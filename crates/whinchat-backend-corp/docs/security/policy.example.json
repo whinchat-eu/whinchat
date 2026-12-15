@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "updateCheck": false,
+  "betterTogether": false,
+  "teamsRooms": false,
+  "blockedApps": ["26bc2873-6023-480c-a11b-76b66605ce8c"],
+  "copilot": false,
+  "connectedExperiences": false,
+  "maxLogLevel": "info",
+  "extendedDiagnostics": false,
+  "feedback": false,
+  "fileOpenIn": "web",
+  "linkBrowser": "default",
+  "downloadFolder": "~/Downloads",
+  "askDownloadLocation": false,
+  "autoStart": false,
+  "allowedCameras": ["Logitech", "Integrated"],
+  "personalAccounts": false,
+  "allowedTenants": ["00000000-0000-0000-0000-000000000000"]
+}
