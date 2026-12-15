@@ -7,9 +7,22 @@ use std::sync::Arc;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 use whinchat_backend_corp::CorpBackend;
-use whinchat_protocol::Backend;
+use whinchat_protocol::{AccountKind, Backend};
+
+use crate::core::demo::DemoBackend;
+use crate::core::options::Options;
 
 fn main() {
+    let options = match Options::parse(std::env::args().skip(1)) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("whinchat: {e}");
+            eprintln!(
+                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]"
+            );
+            std::process::exit(2);
+        }
+    };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("WHINCHAT_LOG")
@@ -21,11 +34,26 @@ fn main() {
         .enable_all()
         .build()
         .expect("the async runtime starts");
-    let backends: Vec<Arc<dyn Backend>> = vec![Arc::new(CorpBackend::new())];
+    let backends: Vec<Arc<dyn Backend>> = if options.demo {
+        vec![
+            Arc::new(DemoBackend::new("demo-a", "Demo Alpha", AccountKind::Work)),
+            Arc::new(DemoBackend::new(
+                "demo-b",
+                "Demo Beta",
+                AccountKind::Personal,
+            )),
+        ]
+    } else {
+        vec![Arc::new(CorpBackend::new())]
+    };
     let core = core::Core::start(
         rt.handle(),
         backends,
-        core::SettingsStore::default(),
+        core::SettingsStore {
+            path: options.settings,
+            language_override: options.language,
+            theme_override: options.theme,
+        },
         Arc::new(bridge::app::notify_change),
     );
     bridge::app::install_core(core);
