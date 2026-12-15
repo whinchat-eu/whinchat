@@ -187,7 +187,10 @@ mod tests {
         let logs = d.join("state");
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o777)).unwrap();
-        let (path, prev) = (logs.join("whinchat.log"), logs.join("whinchat.previous.log"));
+        let (path, prev) = (
+            logs.join("whinchat.log"),
+            logs.join("whinchat.previous.log"),
+        );
         // What main does: the folder, then the log.
         crate::private_fs::create_private_dir(&logs).unwrap();
         assert_eq!(mode(&logs), 0o700);

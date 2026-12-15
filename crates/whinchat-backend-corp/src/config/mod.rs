@@ -1093,8 +1093,8 @@ pub fn other_personal_account<'a>(list: &'a [Account], me: &str) -> Option<&'a A
 }
 
 fn accounts_path() -> Result<PathBuf> {
-    let proj_dirs = ProjectDirs::from("", "", "whinchat")
-        .context("Could not determine config directory")?;
+    let proj_dirs =
+        ProjectDirs::from("", "", "whinchat").context("Could not determine config directory")?;
     Ok(proj_dirs.config_dir().join("accounts.json"))
 }
 
@@ -1228,8 +1228,8 @@ pub fn write_hub_summary(json: &str) -> Result<()> {
 pub const MAX_PINNED_ORGS: usize = 2;
 
 fn hub_pins_path() -> Result<PathBuf> {
-    let proj_dirs = ProjectDirs::from("", "", "whinchat")
-        .context("Could not determine config directory")?;
+    let proj_dirs =
+        ProjectDirs::from("", "", "whinchat").context("Could not determine config directory")?;
     Ok(proj_dirs.config_dir().join("hub-pins.json"))
 }
 
@@ -2044,7 +2044,11 @@ mod storage_tests {
             .unwrap();
         let c = Config::load_locked(&path, &store, true, &account, None).unwrap();
         assert_eq!(c.refresh_token.as_deref(), Some("refresh-secret"));
-        assert_eq!(opened.get(), 0, "an WHINCHAT_NO_KEYRING run opened the keyring");
+        assert_eq!(
+            opened.get(),
+            0,
+            "an WHINCHAT_NO_KEYRING run opened the keyring"
+        );
         Config::load_from(&path, Some(&keyring), false, &account).unwrap();
         let c = Config::load_locked(&path, &store, true, &account, None).unwrap();
         assert_eq!(c.refresh_token.as_deref(), Some("refresh-secret"));

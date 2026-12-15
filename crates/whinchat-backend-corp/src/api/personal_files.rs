@@ -3,7 +3,6 @@
 
 //! The part of OST's personal-account file handling that files need.
 
-
 /// The media store object id in an AMS view address
 /// (`…/v1/objects/{id}/views/imgo`).
 pub fn ams_object_id(url: &str) -> Option<String> {

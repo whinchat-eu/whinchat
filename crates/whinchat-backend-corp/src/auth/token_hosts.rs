@@ -449,7 +449,8 @@ pub(crate) mod test_route {
             std::sync::OnceLock::new();
         PROCESS
             .get_or_init(|| {
-                let addr: SocketAddr = std::env::var("WHINCHAT_MOCK_SERVICES").ok()?.parse().ok()?;
+                let addr: SocketAddr =
+                    std::env::var("WHINCHAT_MOCK_SERVICES").ok()?.parse().ok()?;
                 if !addr.ip().is_loopback() {
                     return None;
                 }

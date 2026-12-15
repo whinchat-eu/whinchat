@@ -9,8 +9,8 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use super::client::TeamsClient;
 use super::chat_sync::{TOWNHALL_TEMPLATE, WEBINAR_TEMPLATE};
+use super::client::TeamsClient;
 
 /// How Teams shows a phone number it holds in international form (a call
 /// history row's or Details' name for a `4:` person): "+1 805-697-1662"
@@ -2592,9 +2592,7 @@ pub fn backroom_kind(
         .find_map(|p| meeting.pointer(p).and_then(|v| v.as_str()))
         .unwrap_or_default()
         .to_lowercase();
-    if template == TOWNHALL_TEMPLATE
-        || template == WEBINAR_TEMPLATE
-    {
+    if template == TOWNHALL_TEMPLATE || template == WEBINAR_TEMPLATE {
         "event"
     } else {
         "meeting"

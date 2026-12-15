@@ -33,7 +33,10 @@ pub const SYSTEM_PATH: &str = "/etc/whinchat/policy.json";
 
 /// Where the Flatpak reads it: its policy extension's mount point, then the
 /// host's /etc when `--filesystem=host-etc` is granted.
-pub const FLATPAK_PATHS: [&str; 2] = ["/app/etc/whinchat/policy.json", "/run/host/etc/whinchat/policy.json"];
+pub const FLATPAK_PATHS: [&str; 2] = [
+    "/app/etc/whinchat/policy.json",
+    "/run/host/etc/whinchat/policy.json",
+];
 
 /// The log levels a policy may cap OST's logs at.
 pub const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
