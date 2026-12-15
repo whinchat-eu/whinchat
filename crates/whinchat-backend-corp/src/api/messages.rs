@@ -4081,7 +4081,8 @@ fn sanitize_core(
     // more nesting, release candidate 3 M-5).
     let mut open: Vec<String> = Vec::new();
     let mut tables = 0usize;
-    let mut too_deep: std::collections::HashMap<String, usize> = Default::default();
+    let mut too_deep: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::default();
     // Teams' code block editor's marker (`<p itemtype=…CodeBlockEditor>`)
     // was just seen: the <pre> right after it gets Teams' code block header
     // (CodeBlockEditorDeserializer, TASK-0711); a bare <pre> doesn't.

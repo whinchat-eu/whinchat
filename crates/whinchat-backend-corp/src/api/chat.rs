@@ -1276,7 +1276,8 @@ async fn generated_titles(
     if let Some(path) = &kept {
         KEPT_LOADED.call_once(|| load_kept_names(path, me));
     }
-    let mut members: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut members: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::default();
     let mut need: Vec<(String, String)> = Vec::new();
     {
         let cache = TITLE_MEMBERS
@@ -1721,8 +1722,9 @@ pub async fn chat_members(client: &TeamsClient, thread: &str) -> Result<Vec<Memb
     // Teams free people's addresses: Teams' work client asks for the one
     // who started a chat with the chat (`invitersToThreads`), which is how
     // a request shows "{name} ({email}) wants to chat with you".
-    let mut private: std::collections::HashSet<String> = Default::default();
-    let mut inviter_mail: std::collections::HashMap<String, String> = Default::default();
+    let mut private: std::collections::HashSet<String> = std::collections::HashSet::default();
+    let mut inviter_mail: std::collections::HashMap<String, String> =
+        std::collections::HashMap::default();
     for r in &records {
         let mri = r["mri"].as_str().unwrap_or_default().to_ascii_lowercase();
         if !crate::identity::is_consumer_mri(&mri) {
