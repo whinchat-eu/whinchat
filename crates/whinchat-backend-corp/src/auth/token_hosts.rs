@@ -723,8 +723,8 @@ mod tests {
         assert!(!redirect_allowed("https://10.0.0.1/x"));
     }
 
-    /// The lists given to the media gate (microsoft_service_hosts) accept
-    /// exactly what redirect_allowed does.
+    /// The lists given to the media gate (`microsoft_service_hosts`) accept
+    /// exactly what `redirect_allowed` does.
     #[test]
     fn the_service_host_lists_match_redirect_allowed() {
         let (domains, hosts) = microsoft_service_hosts();
@@ -763,7 +763,7 @@ mod tests {
 
     /// A chain that started at Teams' services (whose requests may carry
     /// the Skype token in headers reqwest keeps) leaves them only for
-    /// another Teams service or SharePoint's downloads; others keep to
+    /// another Teams service or `SharePoint`'s downloads; others keep to
     /// Microsoft's services as before.
     #[test]
     fn teams_token_chains_stay_where_the_token_may_go() {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Teams' team list, team order and tags against the local test server
-//! (src/test_support.rs).
+//! (`src/test_support.rs`).
 
 use super::*;
 use crate::test_support::{MockServer, Reply};

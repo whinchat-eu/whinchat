@@ -98,9 +98,8 @@ async fn connect_refuses_a_socket_off_microsoft() {
         "https://10.0.0.1/",
         &format!("https://{SOCKET}.example.com/"),
     ] {
-        let err = match TrouterSocket::connect(&session(socketio), "SID", "e").await {
-            Err(e) => e,
-            Ok(_) => panic!("{socketio} was opened"),
+        let Err(err) = TrouterSocket::connect(&session(socketio), "SID", "e").await else {
+            panic!("{socketio} was opened")
         };
         assert!(format!("{err:#}").contains("Trouter socket"), "{err:#}");
     }
@@ -115,9 +114,9 @@ async fn connect_reports_a_socket_that_cant_be_reached() {
     };
     let server = MockServer::start();
     server.websocket_at(addr);
-    let err = match TrouterSocket::connect(&session(&format!("https://{SOCKET}")), "S", "e").await {
-        Err(e) => e,
-        Ok(_) => panic!("a closed port was opened"),
+    let Err(err) = TrouterSocket::connect(&session(&format!("https://{SOCKET}")), "S", "e").await
+    else {
+        panic!("a closed port was opened")
     };
     assert!(
         format!("{err:#}").contains("WebSocket connection failed"),
@@ -131,9 +130,8 @@ async fn connect_reports_a_socket_that_cant_be_reached() {
 async fn an_unanswered_upgrade_times_out() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/", listener.local_addr().unwrap());
-    let err = match connect_with_timeout(url.as_str()).await {
-        Err(e) => e,
-        Ok(_) => panic!("an unanswered upgrade connected"),
+    let Err(err) = connect_with_timeout(url.as_str()).await else {
+        panic!("an unanswered upgrade connected")
     };
     assert_eq!(err.to_string(), "WebSocket connection timed out after 20 s");
     drop(listener);

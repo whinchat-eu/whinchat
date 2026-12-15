@@ -240,7 +240,7 @@ async fn azure_ad_failures_are_reported_as_teams_does() {
 /// A work account's device-code sign-in (Teams desktop's own client: OST's
 /// "Use a passkey from your browser or password manager", issue #402)
 /// brokers embedded apps' tokens through that client, as Teams desktop's
-/// host does: brk_client_id is Teams desktop's and brk_redirect_uri its
+/// host does: `brk_client_id` is Teams desktop's and `brk_redirect_uri` its
 /// native return address (Azure AD minted such a token, 2026-12-13).
 #[tokio::test]
 async fn a_device_code_sign_in_brokers_through_teams_desktops_client() {

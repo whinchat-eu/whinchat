@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 //! Downloading Teams' string resources against the local test server
-//! (src/test_support.rs): the locale chunks, the other bundles' tables and
-//! the WebView2 cabinet's ranges.
+//! (`src/test_support.rs)`: the locale chunks, the other bundles' tables and
+//! the `WebView2` cabinet's ranges.
 
 use super::*;
 use crate::test_support::{MockServer, Reply};
@@ -370,7 +370,7 @@ fn json_and_esm_tables_skip_what_isnt_theirs() {
     assert_eq!(m["tab.o.p"], "q");
     assert!(!m.contains_key("tab.t") && !m.contains_key("tab.n"));
     // A broken literal isn't one.
-    assert!(parse_esm_tables(r#"const o={a b};e.t=o;"#).is_empty());
+    assert!(parse_esm_tables(r"const o={a b};e.t=o;").is_empty());
     assert!(parse_loc_table("loc:new a(1)").is_empty());
     assert!(parse_loc_table("nothing").is_empty());
 }

@@ -706,7 +706,7 @@ mod tests {
         file_used(
             &base.join("videos/old.mp4"),
             600,
-            now - Duration::from_secs(86400),
+            now - Duration::from_hours(24),
         );
         file_used(
             &base.join("videos/playing.mp4"),

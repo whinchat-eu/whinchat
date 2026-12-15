@@ -12,7 +12,7 @@ fn every_escape_reads_as_javascript_reads_it() {
     assert_eq!(s, "a\tb\rc\0d\u{8}e\u{c}f\u{b}g\nh");
     assert_eq!(end, lit.len());
     // \u{…}, \uXXXX, \xXX, and an escaped quote or other character.
-    let (s, _) = js_string(r#"'\u{1F600}é\x41\'\q'"#, 0).unwrap();
+    let (s, _) = js_string(r"'\u{1F600}é\x41\'\q'", 0).unwrap();
     assert_eq!(s, "\u{1F600}éA'q");
     // A surrogate pair in \uXXXX form.
     let (s, _) = js_string(r#""😀""#, 0).unwrap();

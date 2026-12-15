@@ -1281,7 +1281,7 @@ mod tests {
     }
 
     /// TASK-0728 (Codex on #457): a throttle is one under any context, as
-    /// a gate refusal wrapped by chat_get; other errors aren't.
+    /// a gate refusal wrapped by `chat_get`; other errors aren't.
     #[test]
     fn a_wrapped_throttle_is_still_a_throttle() {
         let e = throttled(None).context("Chat GET https://chat/x failed");
@@ -1343,7 +1343,7 @@ mod tests {
     #[test]
     fn a_huge_retry_after_does_not_panic() {
         // `Duration::from_secs_f64(1e20)` panicked (TASK-0456).
-        let day = Duration::from_secs(24 * 60 * 60);
+        let day = Duration::from_hours(24);
         let mut h = reqwest::header::HeaderMap::new();
         for v in ["1e20", "inf", "18446744073709551615", "1e15"] {
             h.insert(reqwest::header::RETRY_AFTER, v.parse().unwrap());

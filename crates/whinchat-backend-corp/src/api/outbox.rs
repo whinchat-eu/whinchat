@@ -581,14 +581,11 @@ fn location_id(resp: &reqwest::Response) -> Option<String> {
 
 /// POST the message, retrying as Teams' transport does.
 pub async fn post(o: &Outgoing) -> PostResult {
-    let mut client = match TeamsClient::new().await {
-        Ok(c) => c,
-        Err(_) => {
-            return PostResult::Failed {
-                status: None,
-                body: String::new(),
-            };
-        }
+    let Ok(mut client) = TeamsClient::new().await else {
+        return PostResult::Failed {
+            status: None,
+            body: String::new(),
+        };
     };
     // Teams' send-time preview (URLPreviewSerializer): the first link,
     // within postSendTimeoutInMs (3 s).
@@ -1304,11 +1301,7 @@ mod tests {
     fn transport_retries_as_teams() {
         let mut c = Counts::default();
         let d: Vec<u64> = (0..5)
-            .map(|a| {
-                transport_retry(a, None, &mut c, None)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0)
-            })
+            .map(|a| transport_retry(a, None, &mut c, None).map_or(0, |d| d.as_millis() as u64))
             .collect();
         assert_eq!(d, vec![1000, 2000, 4000, 8000, 0]);
         let mut c = Counts::default();

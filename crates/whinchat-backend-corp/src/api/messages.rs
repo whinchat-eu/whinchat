@@ -8364,7 +8364,7 @@ mod quote_tests {
         );
     }
 
-    /// Message HTML nests no deeper than html_safe allows; the text inside
+    /// Message HTML nests no deeper than `html_safe` allows; the text inside
     /// stays.
     #[test]
     fn message_html_nesting_is_bounded() {
@@ -8870,7 +8870,7 @@ mod quote_tests {
 #[cfg(test)]
 #[cfg_attr(ost_coverage, coverage(off))]
 mod tests {
-    /// A card nests no deeper than MAX_CARD_JSON_DEPTH: what is deeper is
+    /// A card nests no deeper than `MAX_CARD_JSON_DEPTH`: what is deeper is
     /// emptied, what is shallower kept (Q25 preview #29).
     #[test]
     fn card_nesting_is_bounded() {
@@ -9102,7 +9102,7 @@ mod tests {
             "<p>Hello <b>bold</b> and <i><u>both</u></i> &lt;tag&gt;</p><ul><li>one</li></ul><p><a href=\"https://example.com/x\" rel=\"noreferrer noopener\" target=\"_blank\" title=\"https://example.com/x\"><u>link</u></a> <a>bad</a>evil()</p>"
         );
         assert!(super::editor_has_formatting(qt));
-        let plain = r#"<html><body><p>just text</p></body></html>"#;
+        let plain = r"<html><body><p>just text</p></body></html>";
         assert!(!super::editor_has_formatting(plain));
     }
 
@@ -10278,8 +10278,8 @@ mod paging_and_event_tests {
 
     /// TASK-0400 (D-11, D-12): a Meet now chat as Teams desktop showed
     /// "OST AUDITD 1" (winpc, 2026-11-29): the organizer's own join reads
-    /// "joined the conversation." (an AddMember of only themselves, Teams'
-    /// self-join), a meeting's MemberJoined still "was invited to the
+    /// "joined the conversation." (an `AddMember` of only themselves, Teams'
+    /// self-join), a meeting's `MemberJoined` still "was invited to the
     /// meeting.", and the chat setting's control message.
     #[test]
     fn meet_now_chat_rows_read_as_teams() {
@@ -10774,7 +10774,7 @@ mod channel_meeting_tests {
 
     /// A Meet now in a channel (as the chat service sent it in OST test
     /// channel, 2026-11-27, ids shortened): the call's root carries
-    /// `properties.meeting` as ScheduledMeetingCreated with no title and
+    /// `properties.meeting` as `ScheduledMeetingCreated` with no title and
     /// the .NET zero date. Teams shows "Meeting in … ended" and no calendar
     /// card (its card needs a start after 1970), so OST has no card either
     /// (it showed "No title, Sunday, December 31, -0001").

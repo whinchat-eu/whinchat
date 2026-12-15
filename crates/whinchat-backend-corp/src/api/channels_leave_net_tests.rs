@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Leaving a channel and a channel meeting's People suggestions against
-//! the local test server (src/test_support.rs).
+//! the local test server (`src/test_support.rs`).
 
 use super::*;
 use crate::test_support::{self as ts, MockServer, Reply, signed_in_config};

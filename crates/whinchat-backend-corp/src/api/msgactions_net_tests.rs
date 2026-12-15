@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The message menu's requests against the local test server
-//! (src/test_support.rs): what each action sends, and how its answers and
+//! (`src/test_support.rs)`: what each action sends, and how its answers and
 //! errors are read.
 
 use super::*;

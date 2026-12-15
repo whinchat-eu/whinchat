@@ -1790,11 +1790,11 @@ mod tests {
             true,
             &HashMap::new(),
         );
-        linkless.iter_mut().for_each(|t| {
+        for t in linkless.iter_mut() {
             if t.id == "tab::q" {
                 t.creator = "8:orgid:other".into();
             }
-        });
+        }
         let tabs = settle_pages(linkless.clone(), me, false, "19:lie3@thread.tacv2");
         assert_eq!(
             names(&tabs)
@@ -1804,11 +1804,11 @@ mod tests {
             0
         );
         assert!(tabs.iter().any(|t| t.lie));
-        linkless.iter_mut().for_each(|t| {
+        for t in linkless.iter_mut() {
             if t.id == "tab::q" {
                 t.creator = me.into();
             }
-        });
+        }
         let tabs = settle_pages(linkless, me, false, "19:lie4@thread.tacv2");
         assert!(names(&tabs).contains(&"Untitled page".to_string()) && !tabs.iter().any(|t| t.lie));
     }

@@ -723,7 +723,7 @@ mod tests {
         let g = Group {
             id: "g".into(),
             name: "G".into(),
-            description: "".into(),
+            description: String::new(),
             mail: "g@x".into(),
             members: 3,
         };

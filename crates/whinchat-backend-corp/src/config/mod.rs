@@ -1810,7 +1810,7 @@ mod storage_tests {
         assert_eq!(store.gets.get(), 4);
     }
 
-    /// Writing any config file through write_private (a save) forgets the
+    /// Writing any config file through `write_private` (a save) forgets the
     /// process' kept config.
     #[test]
     fn a_write_invalidates_the_process_cache() {

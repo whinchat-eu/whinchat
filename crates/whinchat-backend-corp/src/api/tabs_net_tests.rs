@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! A channel's tabs against the local test server (src/test_support.rs):
+//! A channel's tabs against the local test server (`src/test_support.rs)`:
 //! the middle tier's pinned tabs, Graph's team settings, and the chat
 //! service's thread properties, as Teams reads and writes them.
 

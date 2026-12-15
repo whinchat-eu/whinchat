@@ -71,7 +71,7 @@ pub fn users_own_dir(dir: &Path) -> bool {
     };
     // SAFETY: geteuid has no preconditions and can't fail.
     let me = unsafe { libc::geteuid() };
-    m.is_dir() && m.uid() == me && m.permissions().mode() & 0o077 == 0
+    m.is_dir() && m.uid() == me && m.permissions().mode().trailing_zeros() >= 6
 }
 
 /// A new file `name` in `dir` (one of ours from an earlier run is replaced),

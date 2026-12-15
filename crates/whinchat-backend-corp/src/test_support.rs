@@ -84,9 +84,7 @@ impl Request {
 
     /// The URL's path, without host or query.
     pub fn path(&self) -> String {
-        url::Url::parse(&self.url)
-            .map(|u| u.path().to_string())
-            .unwrap_or_default()
+        url::Url::parse(&self.url).map_or_default(|u| u.path().to_string())
     }
 }
 
@@ -268,7 +266,7 @@ pub struct MockServer {
     /// Where it listens (HTTPS), and its certificate authority (PEM).
     addr: SocketAddr,
     ca_pem: Vec<u8>,
-    /// The listeners' addresses (HTTPS, and WebSockets once asked for),
+    /// The listeners' addresses (HTTPS, and `WebSockets` once asked for),
     /// to wake their accept loops when the server is dropped.
     listeners: Mutex<Vec<SocketAddr>>,
     stopped: Arc<AtomicBool>,
@@ -423,7 +421,7 @@ impl MockServer {
         )
     }
 
-    /// Answers this thread's WebSockets (any host, through
+    /// Answers this thread's `WebSockets` (any host, through
     /// [`crate::trouter::websocket::connect_with_timeout`]) with `handler`,
     /// called on a thread of its own for each connection. Plain `ws://` to
     /// a local port: the client's TLS isn't what these tests are about.
@@ -451,8 +449,7 @@ impl MockServer {
             let url = headers
                 .iter()
                 .find(|(k, _)| k == WS_URL_HEADER)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_default();
+                .map_or_default(|(_, v)| v.clone());
             handler(WsPeer { url, headers, ws });
         });
         self.listeners.lock().unwrap().push(addr);
@@ -460,7 +457,7 @@ impl MockServer {
         self
     }
 
-    /// Sends this thread's WebSockets (through
+    /// Sends this thread's `WebSockets` (through
     /// [`crate::trouter::websocket::connect_with_timeout`]) to a server the
     /// test runs itself, plain `ws://` at `addr`, for tests that drive a
     /// socket from their own async server; [`websockets_opened`] lists the
@@ -516,15 +513,14 @@ pub fn ws_route(
     let path = req
         .uri()
         .path_and_query()
-        .map(|p| p.as_str().to_string())
-        .unwrap_or_else(|| "/".into());
+        .map_or_else(|| "/".into(), |p| p.as_str().to_string());
     *req.uri_mut() = format!("ws://{addr}{path}").parse().unwrap();
     req.headers_mut()
         .insert(WS_URL_HEADER, asked.parse().unwrap());
     req
 }
 
-/// The addresses this thread's WebSockets asked for while routed to a
+/// The addresses this thread's `WebSockets` asked for while routed to a
 /// test server ([`MockServer::websocket`], [`MockServer::websocket_at`]).
 pub fn websockets_opened() -> Vec<String> {
     WS_OPENED.with(|o| o.borrow().clone())
@@ -901,7 +897,7 @@ mod tests {
         // The server closes.
         assert!(matches!(
             ws.next().await,
-            None | Some(Ok(Message::Close(_))) | Some(Err(_))
+            None | Some(Ok(Message::Close(_)) | Err(_))
         ));
     }
 }
