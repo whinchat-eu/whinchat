@@ -4,9 +4,18 @@
 //! [`Snapshot`] whenever the `on_change` callback fires. Nothing in here
 //! depends on Qt; everything is unit-testable.
 
-use std::sync::Arc;
+pub mod demo;
+mod hub;
+mod i18n;
+mod ids;
+pub mod options;
+mod settings;
+mod state;
+#[cfg(test)]
+mod tests;
 
-use whinchat_protocol::{AccountKind, Backend};
+pub use hub::Core;
+use whinchat_protocol::AccountKind;
 
 /// A user action. Never blocks; the work runs on the tokio runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,50 +60,10 @@ pub struct Snapshot {
 /// Where the settings (language, theme) live. No secrets in there.
 #[derive(Debug, Clone, Default)]
 pub struct SettingsStore {
+    /// The settings file; `None` is `$XDG_CONFIG_HOME/whinchat/gui.json`.
     pub path: Option<std::path::PathBuf>,
-}
-
-pub struct Core {
-    snapshot: std::sync::Mutex<Snapshot>,
-}
-
-impl Core {
-    /// Starts the work: loads the settings, then for every backend the accounts,
-    /// the conversations and the event stream (this registers the endpoint, so
-    /// the presence is right). `on_change` is called from any thread.
-    pub fn start(
-        _rt: &tokio::runtime::Handle,
-        _backends: Vec<Arc<dyn Backend>>,
-        _settings: SettingsStore,
-        _on_change: Arc<dyn Fn() + Send + Sync>,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            snapshot: std::sync::Mutex::new(Snapshot {
-                language: "en".into(),
-                theme: "system".into(),
-                signed_in: false,
-                sign_in_state: "idle".into(),
-                connection: "offline".into(),
-                presence: "unknown".into(),
-                accounts_json: "[]".into(),
-                conversations_json: "[]".into(),
-                messages_json: "[]".into(),
-                ..Snapshot::default()
-            }),
-        })
-    }
-
-    pub fn dispatch(&self, _command: Command) {}
-
-    pub fn snapshot(&self) -> Snapshot {
-        self.snapshot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Fluent text of the GUI in the current language; the key itself when missing.
-    pub fn tr(&self, key: &str, _args_json: Option<&str>) -> String {
-        key.to_string()
-    }
+    /// Language (`en`, `de`) for this run only; never saved.
+    pub language_override: Option<String>,
+    /// Theme (`system`, `light`, `dark`) for this run only; never saved.
+    pub theme_override: Option<String>,
 }
