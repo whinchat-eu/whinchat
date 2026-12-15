@@ -694,7 +694,7 @@ mod group_picture_tests {
         assert_eq!(
             consumer_image_uri("8:live:.cid.a1b2c3d4e5f6071").as_deref(),
             Some(
-                "https://substrate.office.com/profile/v1.0/users/cid:000614444E5F6071/image/$value?hashKey=''"
+                "https://substrate.office.com/profile/v1.0/users/cid:0A1B2C3D4E5F6071/image/$value?hashKey=''"
             )
         );
         assert_eq!(consumer_image_uri("8:live:someone"), None);

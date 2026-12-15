@@ -497,7 +497,7 @@ async fn teams_free_pictures_use_the_middle_tiers_cookie_and_origin() {
     assert_eq!(
         got[0].query("imageUri").as_deref(),
         Some(
-            "https://substrate.office.com/profile/v1.0/users/cid:000614444E5F6071/image/$value?hashKey=''"
+            "https://substrate.office.com/profile/v1.0/users/cid:0A1B2C3D4E5F6071/image/$value?hashKey=''"
         )
     );
     assert_eq!(got[0].header("origin"), Some("https://teams.live.com"));
