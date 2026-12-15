@@ -3386,7 +3386,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
 
     // Teams' Most recent order (checked on winpc 2026-11-15: an empty Meet
     // now chat joined after a one-on-one's last message lists above it).
-    chats.sort_by(|a, b| b.activity_ms.cmp(&a.activity_ms));
+    chats.sort_by_key(|c| std::cmp::Reverse(c.activity_ms));
     Ok(chats)
 }
 

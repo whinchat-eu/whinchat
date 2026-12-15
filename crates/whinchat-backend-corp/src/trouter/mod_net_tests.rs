@@ -6,6 +6,8 @@
 //! [`MockServer::websocket_at`]), registration and the event loop, against
 //! the local HTTPS test server ([`crate::test_support`]).
 
+#![allow(clippy::result_large_err)] // the handshake callback's error type is fixed by tungstenite
+
 use super::*;
 use crate::event_hub::{Event, EventKind};
 use crate::test_support::{MockServer, Reply, Request, signed_in_config};

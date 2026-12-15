@@ -3,6 +3,8 @@
 
 //! The Trouter socket against a local WebSocket server.
 
+#![allow(clippy::result_large_err)] // the handshake callback's error type is fixed by tungstenite
+
 use super::tests::{WsServer, connect_local, local_server};
 use super::*;
 use crate::test_support::{MockServer, websockets_opened};

@@ -485,6 +485,7 @@ pub fn team_link(
 /// does, show it for its creator (`favorite`), and with Recommend, show it
 /// for everyone (`PUT {mt}/beta/teams/{channel}/setDefaultChannel`, then
 /// `lastTimeFavorited`). Returns the new channel's id.
+#[allow(clippy::too_many_arguments)] // mirrors the request fields one to one
 pub async fn create_channel(
     client: &TeamsClient,
     team_thread: &str,
