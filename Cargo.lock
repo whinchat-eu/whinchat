@@ -2677,6 +2677,8 @@ name = "whinchat-protocol"
 version = "0.1.0"
 dependencies = [
  "fluent-bundle",
+ "futures-core",
+ "tokio",
  "unic-langid",
 ]
 
