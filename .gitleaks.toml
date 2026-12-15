@@ -1,0 +1,62 @@
+# Gitleaks configuration: default ruleset plus project rules.
+title = "Whinchat gitleaks config"
+
+[extend]
+useDefault = true
+
+# Real e-mail addresses must never appear in the repository. Only clearly fake
+# documentation domains (RFC 2606 / RFC 6761) are tolerated.
+[[rules]]
+id = "whinchat-email-address"
+description = "E-mail address"
+# The leading boundary rules out URL userinfo ("scheme://user:pw@host"), which the
+# redaction tests use; the address itself is group 1.
+regex = '''(?i)(?:^|[^a-z0-9._%+:/-])([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})\b'''
+secretGroup = 1
+keywords = ["@"]
+[[rules.allowlists]]
+description = "Documentation domains: example.com/.org/.net, *.invalid, *.test, *.example"
+regexTarget = "match"
+regexes = [
+  '''(?i)@(?:[a-z0-9-]+\.)*example\.(?:com|org|net)$''',
+  '''(?i)@(?:[a-z0-9-]+\.)*[a-z0-9-]+\.(?:invalid|test|example)$''',
+  # Microsoft's fictitious sample company (contoso.com, contoso.sharepoint.com).
+  '''(?i)@(?:[a-z0-9-]+\.)*contoso\.(?:com|sharepoint\.com)$''',
+  # Single-letter placeholder domains used in unit tests (x.com, b.com, x.onmicrosoft.com, x.microsoft).
+  '''(?i)@(?:x|b)\.(?:com|microsoft|onmicrosoft\.com)$''',
+  # Teams/Skype identifiers (e.g. "...@thread.v2") look like addresses but are not.
+  '''(?i)@(?:thread\.(?:skype|v2|tacv2)|unq\.gbl\.spaces)$''',
+]
+
+# JWT-like triples (header.payload.signature), as used by Microsoft access and id tokens.
+[[rules]]
+id = "whinchat-jwt-like-token"
+description = "JWT-like token (eyJ... triple)"
+regex = '''\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'''
+keywords = ["eyj"]
+[[rules.allowlists]]
+description = "Dummy test JWTs whose payload is only {\"sub\":\"1\"} or {\"sub\":\"x\"}"
+regexTarget = "match"
+regexes = ['''\.eyJzdWIiOi(?:Ix|J4)In0\.''']
+
+# Long base64url strings assigned to token/secret/password style keys
+# (Microsoft refresh tokens are opaque strings of this shape).
+[[rules]]
+id = "whinchat-token-assignment"
+description = "Long base64url value assigned to a token/secret/password key"
+regex = '''(?i)(?:refresh[_-]?token|access[_-]?token|id[_-]?token|token|secret|password|passwd|client[_-]?secret)["']?\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{40,}={0,2}["']?'''
+keywords = ["token", "secret", "password", "passwd"]
+
+[[allowlists]]
+description = "Lockfile (checksums look like secrets) and build output"
+paths = [
+  '''(^|/)Cargo\.lock$''',
+  '''(^|/)target/''',
+]
+
+# Prose in a doc comment (a TLS group name) trips the generic key rule.
+[[allowlists]]
+description = "Non-secret identifier in a doc comment"
+targetRules = ["generic-api-key"]
+paths = ['''^crates/whinchat-backend-corp/src/auth/token_hosts\.rs$''']
+regexes = ['''X25519MLKEM768''']
