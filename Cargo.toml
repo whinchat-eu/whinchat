@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/whinchat-protocol", "crates/whinchat-backend-corp"]
+members = ["crates/whinchat-protocol", "crates/whinchat-backend-corp", "crates/whinchat-cli"]
 
 [workspace.package]
 version = "0.1.0"
