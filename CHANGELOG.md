@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Cargo workspace with two crates: `whinchat-protocol` and
-  `whinchat-backend-corp`.
+- Cargo workspace with three crates: `whinchat-protocol`,
+  `whinchat-backend-corp` and `whinchat-cli`.
 - `whinchat-protocol`: the `Backend` trait and its types for accounts,
   conversations, messages and presence.
 - `whinchat-protocol`: Fluent localisation scaffold (`Localizer`), English as
@@ -23,7 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   patterns. German texts fall back to English where missing.
 - `whinchat-cli`: command-line client on top of the `Backend` trait (login,
   accounts, chats, read, send, presence, watch). Tokens stay in the keyring.
-
 - Logo and branding files in `assets/branding` (CC BY-SA 4.0, name and logo
   reserved as trademarks), shown in the README.
 - Linux integration prepared: application id `eu.whinchat.Whinchat`, a desktop
