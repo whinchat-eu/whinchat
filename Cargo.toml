@@ -8,6 +8,3 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/whinchat"
 publish = false
-
-[workspace.dependencies]
-whinchat-protocol = { path = "crates/whinchat-protocol" }
