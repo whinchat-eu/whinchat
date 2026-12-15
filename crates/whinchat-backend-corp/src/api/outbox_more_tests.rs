@@ -116,12 +116,12 @@ fn a_failed_message_says_why_and_whether_it_can_be_retried() {
     for (pipeline, text, retry) in [
         (
             Some("MessageTooLong"),
-            "Failed to send. Message too large.",
+            "Not sent: the message is too large.",
             true,
         ),
         (
             Some("CONVERSATION_DELETED"),
-            "Message didn't send. Check your connection or try again later.",
+            "The message was not sent. Check your connection or try again later.",
             true,
         ),
         (
@@ -141,12 +141,12 @@ fn a_failed_message_says_why_and_whether_it_can_be_retried() {
         ),
         (
             Some("QUARANTINE_URLS_BLOCKED"),
-            "You can't send links in this message until the invite is accepted.",
+            "Links cannot be sent until the invitation is accepted.",
             true,
         ),
         (
             Some("THREADED_CHAT_NOT_ELIGIBLE_FOR_CONVERSION"),
-            "This chat doesn't support threading yet.",
+            "Threaded replies are not available in this chat yet.",
             false,
         ),
         (Some("THREAD_READ_ONLY"), "Failed to send.", false),
@@ -167,19 +167,19 @@ fn the_pending_icon_says_what_its_waiting_for() {
     for (pipeline, text) in [
         (
             Some("REJECT_HTTP_ERROR"),
-            "Retrying... Message delayed due to connection issues. Please check your network.",
+            "Retrying... The message is delayed by connection problems. Check your network.",
         ),
         (
             Some("DEPENDENT_OAM_ACTION"),
-            "Waiting for another message action to complete. We'll send this soon.",
+            "Waiting for an earlier action on this message to finish. It will be sent shortly.",
         ),
         (
             Some("SERVICE_THROTTLED"),
-            "Retrying... You've reached the current limit. Please wait a moment.",
+            "Retrying... There are too many requests right now. Please wait a little.",
         ),
         (
             Some("SERVICE_ISSUE_GENERIC"),
-            "The service is temporarily unavailable. We'll retry when it's back.",
+            "The service is temporarily unavailable. Sending will be retried automatically.",
         ),
         (None, "Retrying..."),
     ] {

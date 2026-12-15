@@ -175,7 +175,6 @@ fn a_conversation_is_named_by_its_topic_then_sender_then_id() {
 }
 
 #[test]
-#[ignore = "needs the Fluent localisation"]
 fn group_chats_without_a_name_are_named_after_their_members() {
     let me = "8:orgid:me";
     let people = |names: &[(&str, &str)]| -> Vec<ChatPerson> {
@@ -449,7 +448,7 @@ fn recording_rows_name_who_started_and_stopped_them() {
     let auto = r#"<URIObject><RecordingStatus status="Initial"/><RecordingInitiatorId value="8:orgid:x" isAutoRecording="True"/></URIObject>"#;
     assert_eq!(
         recording_summary(auto, None).unwrap(),
-        "Recording started automatically per the organizer's setting."
+        "Recording started automatically, as the organizer has set it up."
     );
     let started = format!(
         r#"<URIObject><RecordingStatus status="Initial"/><RecordingInitiatorId value="{who}"/></URIObject>"#
@@ -463,7 +462,7 @@ fn recording_rows_name_who_started_and_stopped_them() {
     );
     assert_eq!(
         recording_summary(&stopped, None).unwrap(),
-        "Ivy Init stopped recording. Saving recording…"
+        "Ivy Init stopped recording. The recording is being saved…"
     );
     // The organizer from the message when not given; hours only; an
     // unreadable duration is left out.

@@ -36,7 +36,6 @@ pub mod tab_add;
 pub mod tabs;
 pub mod team_create;
 pub mod teams;
-pub mod teams_strings;
 pub mod url_preview;
 
 pub use chat::{forget_kept_names, strip_html};

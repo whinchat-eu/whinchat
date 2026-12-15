@@ -3153,7 +3153,7 @@ pub fn suggested_actions(v: Option<&serde_json::Value>) -> Vec<serde_json::Value
 /// A Channel Agent's own app added to a channel (Teams 26304, module 75579
 /// `cn` with isProjectAgent): its AddCustomApp names the agent's app
 /// instance, the same id its messages carry as fromAppMetadata.id. Teams
-/// words that row "{agent} has been added to the channel." (posts layout);
+/// words that row "{agent} was added to the channel." (posts layout);
 /// in a threads-layout channel it shows no row (seen on winpc 2026-11-21,
 /// "OST TEST 206 agent G"). Such events become `AgentAdded`.
 pub fn mark_agent_adds(out: &mut [MessageView]) {
@@ -9102,7 +9102,7 @@ mod tests {
         assert_eq!(e.kind, "AgentAdded");
         assert_eq!(
             super::event_text(e, &|_: &str| String::new(), false),
-            "OST TEST channel Agent has been added to the channel."
+            "OST TEST channel Agent was added to the channel."
         );
         let plain = serde_json::json!({"id": "2", "messagetype": "RichText/Html", "content": "<p>x</p>", "from": "https://x/contacts/28:bot", "imdisplayname": "Workflows", "properties": {}});
         let v = super::view_of(&plain, "8:orgid:me", "Me").unwrap();
@@ -10218,7 +10218,6 @@ mod paging_and_event_tests {
     use super::*;
 
     #[test]
-    #[ignore = "needs the Fluent localisation"]
     fn durations_as_teams_writes_them() {
         assert_eq!(duration_text("call", 660), "11m");
         assert_eq!(duration_text("call", 354), "5m 54s");
@@ -10253,7 +10252,7 @@ mod paging_and_event_tests {
         .unwrap();
         assert_eq!(
             backroom_event_text(&joined, &names, "event", t).unwrap(),
-            "Ann joined the Event Group Chat: OST TEST 217 town hall 2 for organizers, presenters, and people helping with the event."
+            "Ann joined the event group chat OST TEST 217 town hall 2, for organizers, presenters and helpers of the event."
         );
         // A meeting's own MemberJoined isn't one of these (Teams' `za`).
         let invited = ChatEvent {
@@ -10271,7 +10270,7 @@ mod paging_and_event_tests {
         };
         assert_eq!(
             backroom_event_text(&with, &names, "meeting", t).unwrap(),
-            "Ann and Bo joined the Planning Group: OST TEST 217 town hall 2 for organizers, presenters, and people helping with the meeting."
+            "Ann and Bo joined the planning group chat OST TEST 217 town hall 2, for organizers, presenters and helpers of the meeting."
         );
         let many = ChatEvent {
             targets: vec!["8:orgid:b".into(), "8:orgid:c".into(), "8:orgid:d".into()],
@@ -10279,7 +10278,7 @@ mod paging_and_event_tests {
         };
         assert_eq!(
             backroom_event_text(&many, &names, "event", t).unwrap(),
-            "Ann and Bo and 2 others joined the Event Group Chat: OST TEST 217 town hall 2 for organizers, presenters, and people helping with the event."
+            "Ann, Bo and 2 others joined the event group chat OST TEST 217 town hall 2, for organizers, presenters and helpers of the event."
         );
         // added by someone else: the chat's plain line, no shared history
         // (winpc: "OST Test 1 added OST Test 3 to the chat.")
@@ -10364,21 +10363,15 @@ mod paging_and_event_tests {
         );
         assert_eq!(
             event_text(&policy, &names, true),
-            "Chat has been turned on for this meeting."
+            "Chat was turned on for this meeting."
         );
         for (value, text) in [
-            ("ChatDisabled", "Chat has been turned off for this meeting."),
-            (
-                "InMeeting",
-                "Chat has been turned on for the duration of the meeting.",
-            ),
-            (
-                "Unknown",
-                "Chat has been turned on for the duration of the meeting.",
-            ),
+            ("ChatDisabled", "Chat was turned off for this meeting."),
+            ("InMeeting", "Chat is on during the meeting only."),
+            ("Unknown", "Chat is on during the meeting only."),
             (
                 "InMeetingAnonymousDisabled",
-                "Due to org policy, external people might not have access to the meeting chat.",
+                "External participants may not be able to use the meeting chat, because of the organization's policy.",
             ),
         ] {
             assert_eq!(meeting_policy_text(value), text, "{value}");
@@ -10386,7 +10379,6 @@ mod paging_and_event_tests {
     }
 
     #[test]
-    #[ignore = "needs the Fluent localisation"]
     fn system_events_read_as_teams_says_them() {
         let add = "<addmember><eventtime>1793904854879</eventtime><initiator>8:orgid:a</initiator><target>8:orgid:a</target><detailedtargetinfo><id>8:orgid:a</id></detailedtargetinfo><target>8:orgid:b</target><detailedtargetinfo><id>8:orgid:b</id><friendlyName>Bo</friendlyName></detailedtargetinfo></addmember>";
         let e = chat_event("ThreadActivity/AddMember", add).unwrap();
@@ -10411,7 +10403,7 @@ mod paging_and_event_tests {
         };
         assert_eq!(
             event_text(&many, &names, false),
-            "Ann added Bo and 2 others to the chat and shared chat history from the past 3 days."
+            "Ann added Bo and 2 others to the chat and shared the history of the last 3 days."
         );
         // Teams' plural message: its =0 and =1 forms, and one other
         let all = ChatEvent {
@@ -10421,7 +10413,7 @@ mod paging_and_event_tests {
         };
         assert_eq!(
             event_text(&all, &names, false),
-            "Ann added Bo and Cy to the chat and shared all chat history."
+            "Ann added Bo and Cy to the chat and shared the whole chat history."
         );
         let day = ChatEvent {
             history_days: Some(1),
@@ -10429,7 +10421,7 @@ mod paging_and_event_tests {
         };
         assert_eq!(
             event_text(&day, &names, true),
-            "Ann added Bo and 2 others to the chat and shared chat history from the past day."
+            "Ann added Bo and 2 others to the chat and shared the history of the last day."
         );
         let removed = ChatEvent {
             kind: "DeleteMember".into(),
@@ -10448,7 +10440,7 @@ mod paging_and_event_tests {
         };
         assert_eq!(
             event_text(&other, &names, false),
-            "Bo and Cy no longer have access to the chat."
+            "Bo and Cy can no longer access the chat."
         );
         let one_other = ChatEvent {
             kind: "MemberJoined".into(),
@@ -10477,7 +10469,7 @@ mod paging_and_event_tests {
         .unwrap();
         assert_eq!(
             event_text(&topic, &names, false),
-            "Ann changed the group name to OST group test."
+            "Ann renamed the group to OST group test."
         );
         let left = ChatEvent {
             kind: "DeleteMember".into(),
@@ -10552,7 +10544,7 @@ mod paging_and_event_tests {
         assert_eq!(e.kind, "NotesCreated");
         assert_eq!(
             event_text(&e, &names, false),
-            "Notes have been created in this chat."
+            "Notes were created in this chat."
         );
         assert!(
             chat_event(
@@ -10687,7 +10679,7 @@ mod paging_and_event_tests {
         assert_eq!(saved.actor, "8:orgid:me");
         assert_eq!(
             event_text(&saved, &names, true),
-            "Recording has been saved to OST Test 1's OneDrive and will expire in 119 days."
+            "The recording was saved to the OneDrive of OST Test 1 and expires in 119 days."
         );
         assert_eq!(saved.link, "https://x-my.sharepoint.com/rec.mp4");
         // Legacy transcript messages: nothing in a meeting chat.
@@ -10730,7 +10722,7 @@ mod paging_and_event_tests {
                 &|id| lobby.names.get(id).cloned().unwrap_or_default(),
                 true
             ),
-            "Attendee is in the lobby."
+            "Attendee is waiting in the lobby."
         );
         assert_eq!(
             event_text(&joined, &names, true),

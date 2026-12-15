@@ -59,15 +59,15 @@ fn people_added_with_and_without_shared_history() {
         };
         assert_eq!(
             text(&shared(&["8:orgid:b"]), meeting),
-            "Ann added Bo to the chat and shared chat history from the past 7 days."
+            "Ann added Bo to the chat and shared the history of the last 7 days."
         );
         assert_eq!(
             text(&shared(&["8:orgid:b", "8:orgid:c"]), meeting),
-            "Ann added Bo and Cy to the chat and shared chat history from the past 7 days."
+            "Ann added Bo and Cy to the chat and shared the history of the last 7 days."
         );
         assert_eq!(
             text(&shared(&["8:orgid:b", "8:orgid:c", "8:orgid:d"]), meeting),
-            "Ann added Bo and 2 others to the chat and shared chat history from the past 7 days."
+            "Ann added Bo and 2 others to the chat and shared the history of the last 7 days."
         );
     }
 }
@@ -124,11 +124,11 @@ fn people_leaving_and_removed() {
     assert_eq!(text(&left, true), "Bo and Cy left the chat.");
     assert_eq!(
         text(&left, false),
-        "Bo and Cy no longer have access to the chat."
+        "Bo and Cy can no longer access the chat."
     );
     assert_eq!(
         text(&ev("MemberLeft", "", &["8:orgid:b"]), false),
-        "Bo no longer has access to the chat."
+        "Bo can no longer access the chat."
     );
 }
 
@@ -141,16 +141,19 @@ fn names_pictures_and_layout() {
     };
     assert_eq!(
         text(&topic(""), false),
-        "Ann removed the group name for this conversation."
+        "Ann removed the name of this group chat."
     );
     assert_eq!(
         text(&topic("Crew"), false),
-        "Ann changed the group name to Crew."
+        "Ann renamed the group to Crew."
     );
-    assert_eq!(text(&topic("Sync"), true), "Ann named the meeting Sync.");
+    assert_eq!(
+        text(&topic("Sync"), true),
+        "Ann set the meeting name to Sync."
+    );
     assert_eq!(
         text(&ev("PictureUpdate", a, &[]), false),
-        "Ann changed the group profile picture."
+        "Ann changed the group picture."
     );
     let renamed = ChatEvent {
         value: "Annie".into(),
@@ -199,11 +202,11 @@ fn joining_and_the_lobby() {
     );
     assert_eq!(
         text(&ev("LobbyJoined", "", &["8:orgid:b"]), true),
-        "Bo is in the lobby."
+        "Bo is waiting in the lobby."
     );
     assert_eq!(
         text(&ev("LobbyJoined", "", &three), true),
-        "Bo and 2 others are in the lobby."
+        "Bo and 2 others are waiting in the lobby."
     );
 }
 
@@ -224,16 +227,16 @@ fn apps_notes_and_recordings() {
     );
     assert_eq!(
         text(&valued("AgentAdded", "", "Facilitator"), false),
-        "Facilitator has been added to the channel."
+        "Facilitator was added to the channel."
     );
     assert_eq!(
         text(&ev("NotesCreated", a, &[]), false),
-        "Notes have been created in this chat."
+        "Notes were created in this chat."
     );
     assert_eq!(text(&ev("Transcript", a, &[]), true), "Transcript");
     assert_eq!(
         text(&valued("RecordingStarted", a, "auto"), true),
-        "Recording started automatically per the organizer's setting."
+        "Recording started automatically, as the organizer has set it up."
     );
     assert_eq!(
         text(&ev("RecordingStarted", "", &[]), true),
@@ -253,15 +256,15 @@ fn apps_notes_and_recordings() {
     );
     assert_eq!(
         text(&ev("RecordingSaved", "", &[]), true),
-        "Recording has been saved to OneDrive"
+        "The recording was saved to OneDrive"
     );
     assert_eq!(
         text(&valued("RecordingSaved", a, "30"), true),
-        "Recording has been saved to Ann's OneDrive and will expire in 30 days."
+        "The recording was saved to the OneDrive of Ann and expires in 30 days."
     );
     assert_eq!(
         text(&valued("MeetingPolicyUpdated", a, "ChatDisabled"), true),
-        "Chat has been turned off for this meeting."
+        "Chat was turned off for this meeting."
     );
     assert_eq!(text(&ev("SomethingNew", a, &[]), false), "");
 }
@@ -275,7 +278,7 @@ fn backroom_rows_for_every_count() {
     let joined = ev("SelfJoined", "8:orgid:a", &["8:orgid:a"]);
     assert_eq!(
         backroom_event_text(&joined, &name, "meeting", t).unwrap(),
-        "Ann joined the Planning Group: Launch for organizers, presenters, and people helping with the meeting."
+        "Ann joined the planning group chat Launch, for organizers, presenters and helpers of the meeting."
     );
     let with = |targets: &[&str]| ChatEvent {
         actor_added: true,
@@ -283,15 +286,15 @@ fn backroom_rows_for_every_count() {
     };
     assert_eq!(
         backroom_event_text(&with(&["8:orgid:b"]), &name, "event", t).unwrap(),
-        "Ann and Bo joined the Event Group Chat: Launch for organizers, presenters, and people helping with the event."
+        "Ann and Bo joined the event group chat Launch, for organizers, presenters and helpers of the event."
     );
     assert_eq!(
         backroom_event_text(&with(&["8:orgid:b", "8:orgid:c"]), &name, "event", t).unwrap(),
-        "Ann and Bo and Cy joined the Event Group Chat: Launch for organizers, presenters, and people helping with the event."
+        "Ann, Bo and Cy joined the event group chat Launch, for organizers, presenters and helpers of the event."
     );
     assert_eq!(
         backroom_event_text(&with(&["8:orgid:b", "8:orgid:c"]), &name, "meeting", t).unwrap(),
-        "Ann and Bo and Cy joined the Planning Group: Launch for organizers, presenters, and people helping with the meeting."
+        "Ann, Bo and Cy joined the planning group chat Launch, for organizers, presenters and helpers of the meeting."
     );
     assert_eq!(
         backroom_event_text(
@@ -301,7 +304,7 @@ fn backroom_rows_for_every_count() {
             t
         )
         .unwrap(),
-        "Ann and Bo and 2 others joined the Planning Group: Launch for organizers, presenters, and people helping with the meeting."
+        "Ann, Bo and 2 others joined the planning group chat Launch, for organizers, presenters and helpers of the meeting."
     );
     // Nobody added, or not an add: not a backroom row.
     assert_eq!(backroom_event_text(&with(&[]), &name, "meeting", t), None);

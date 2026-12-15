@@ -4094,15 +4094,15 @@ mod tests {
         );
         assert_eq!(
             name_error("_x", false).as_deref(),
-            Some("Channel name cannot start with an underscore (_) or a period (.)")
+            Some("A channel name cannot begin with an underscore (_) or a period (.)")
         );
         assert_eq!(
             name_error("x.", false).as_deref(),
-            Some("Channel name cannot end with a period (.)")
+            Some("A channel name cannot end with a period (.)")
         );
         assert_eq!(
             name_error("see www.example.com", false).as_deref(),
-            Some("Links are not allowed in the channel name")
+            Some("A channel name cannot contain a link")
         );
         assert_eq!(name_error("Weekly sync", false).as_deref(), None);
         assert_eq!(name_error("x/", true).as_deref(), None);

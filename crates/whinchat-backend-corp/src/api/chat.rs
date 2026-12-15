@@ -3853,7 +3853,7 @@ mod tui_message_tests {
                 None
             )
             .unwrap(),
-            "Recording stopped. Saving recording…"
+            "Recording stopped. The recording is being saved…"
         );
     }
 
@@ -4869,7 +4869,6 @@ mod list_preview_tests {
     }
 
     #[test]
-    #[ignore = "needs the Fluent localisation"]
     fn unnamed_group_chats_are_named_after_their_members_as_teams_does() {
         use super::{ChatPerson, generated_title};
         let p = |mri: &str, display: &str, given: &str, surname: &str| ChatPerson {
@@ -4931,7 +4930,6 @@ mod list_preview_tests {
     }
 
     #[test]
-    #[ignore = "needs the Fluent localisation"]
     fn lists_in_the_app_language() {
         use crate::i18n::list_and;
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();

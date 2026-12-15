@@ -9,7 +9,7 @@
 //! `fileReferences` (`GET /v1/threads/{id}`); opening the tab when there is
 //! none asks the chat service to make it (`POST /v1/threads/{id}/files`,
 //! `{"type":"loop","subType":"loopThread"}`), which also posts the chat's
-//! "Notes have been created in this chat." row (ThreadActivity/FileAdd).
+//! "Notes were created in this chat." row (ThreadActivity/FileAdd).
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};

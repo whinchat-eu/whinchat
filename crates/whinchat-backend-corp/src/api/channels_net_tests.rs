@@ -1117,7 +1117,7 @@ fn channel_names_follow_teams_rules() {
     // (A full address is refused for its characters first.)
     assert_eq!(name_error("see https://x", false).as_deref(), Some(chars));
     for n in ["www.example", "go WWW.x now"] {
-        assert!(name_error(n, false).unwrap().contains("Links"), "{n}");
+        assert!(name_error(n, false).unwrap().contains("link"), "{n}");
     }
 }
 

@@ -21,8 +21,7 @@ Whole, with the tests that belong to them:
   `html_safe.rs`, `svg.rs`, `private_fs.rs`, `private_files.rs`,
   `log_file.rs`
 - `api/`: `chat`, `chat_notes`, `chat_shared`, `chat_sync`, `channels`,
-  `channel_meetings`, `messages`, `msgactions`, `team_create`, `teams`,
-  `teams_strings`
+  `channel_meetings`, `messages`, `msgactions`, `team_create`, `teams`
 
 Helper modules the files above cannot do without:
 
