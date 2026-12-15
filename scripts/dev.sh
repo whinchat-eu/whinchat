@@ -12,7 +12,8 @@ Usage: scripts/dev.sh <command>
   build    cargo build --workspace --locked
   test     cargo test --workspace --locked
   check    fmt --check, clippy -D warnings, audit, deny, gitleaks
-  install  install whinchat-cli to ~/.local/bin and the icons to ~/.local/share/icons
+  install  install whinchat and whinchat-cli to ~/.local/bin, the desktop entry
+           to ~/.local/share/applications and the icons to ~/.local/share/icons
   hooks    enable the git hooks in .githooks
   all      build, test, install
 USAGE
@@ -31,11 +32,20 @@ check() {
 }
 
 install_cli() {
-    if [ ! -d crates/whinchat-cli ]; then
-        echo "crates/whinchat-cli does not exist yet; nothing to install."
-        return 0
-    fi
     cargo install --path crates/whinchat-cli --locked --root "$HOME/.local" --force -j "$JOBS"
+}
+
+install_gui() {
+    cargo install --path crates/whinchat-gui --locked --root "$HOME/.local" --force -j "$JOBS"
+    local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$apps"
+    # The session's PATH may not include ~/.local/bin, so the entry points at the binary.
+    sed "s|^Exec=whinchat|Exec=$HOME/.local/bin/whinchat|" \
+        assets/linux/eu.whinchat.Whinchat.desktop > "$apps/eu.whinchat.Whinchat.desktop"
+    chmod 644 "$apps/eu.whinchat.Whinchat.desktop"
+    if command -v update-desktop-database >/dev/null; then
+        update-desktop-database "$apps" || true
+    fi
 }
 
 install_icons() {
@@ -56,8 +66,8 @@ case "${1:-}" in
     build) build ;;
     test) run_tests ;;
     check) check ;;
-    install) install_cli; install_icons ;;
+    install) install_cli; install_gui; install_icons ;;
     hooks) scripts/install-hooks.sh ;;
-    all) build; run_tests; install_cli; install_icons ;;
+    all) build; run_tests; install_cli; install_gui; install_icons ;;
     *) usage; [ -z "${1:-}" ] || exit 2 ;;
 esac

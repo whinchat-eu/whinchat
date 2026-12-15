@@ -1,0 +1,52 @@
+# Draft PKGBUILD for Arch Linux and derivatives (CachyOS). Not published.
+pkgname=whinchat
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Multi-protocol desktop messenger (Qt Quick, Rust)'
+arch=('x86_64')
+url='https://github.com/chrweiss123/whinchat'
+license=('GPL-3.0-or-later')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'dbus' 'gnome-keyring')
+makedepends=('cargo' 'gcc' 'pkgconf' 'git')
+optdepends=('keepassxc: Secret Service provider instead of gnome-keyring')
+# Replace with a release tarball and its checksum once there is a release.
+source=("$pkgname::git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release -p whinchat-gui -p whinchat-cli
+}
+
+check() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo test --frozen --workspace
+}
+
+package() {
+    cd "$pkgname"
+    install -Dm755 target/release/whinchat "$pkgdir/usr/bin/whinchat"
+    install -Dm755 target/release/whinchat-cli "$pkgdir/usr/bin/whinchat-cli"
+    install -Dm644 assets/linux/eu.whinchat.Whinchat.desktop \
+        "$pkgdir/usr/share/applications/eu.whinchat.Whinchat.desktop"
+    local size
+    for size in 16 24 32 48 64 128 256 512; do
+        install -Dm644 "assets/branding/png/icon/whinchat-$size.png" \
+            "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/eu.whinchat.Whinchat.png"
+    done
+    install -Dm644 assets/branding/svg/whinchat-icon.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/eu.whinchat.Whinchat.svg"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 THIRD-PARTY-LICENSES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-LICENSES.md"
+    install -Dm644 assets/branding/LICENSE "$pkgdir/usr/share/licenses/$pkgname/BRANDING-LICENSE"
+}
