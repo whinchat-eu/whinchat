@@ -1,0 +1,76 @@
+[package]
+name = "whinchat-backend-corp"
+description = "Whinchat backend for a corporate messaging service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+aes = "0.9"
+anyhow = "1"
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "secret"] }
+base64 = "0.23"
+bytes = "1"
+ctr = "0.10"
+directories = "6"
+flate2 = { version = "1", features = ["zlib-rs"], default-features = false }
+foreign-types = "0.3"
+futures = "0.3"
+getrandom = "0.4"
+hmac = "0.13"
+html5ever = "0.40"
+icu_list = { version = "2.4", features = ["alloc"] }
+icu_locale_core = "2.4"
+jiff = "=1.0.3"
+keyring-core = "1"
+libc = "0.2"
+native-tls = "0.2"
+openssl = "0.10"
+openssl-sys = "0.9"
+regex = "1"
+reqwest = { version = "0.13", features = ["json", "native-tls", "http2", "charset", "query", "form"], default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-native-tls = "0.3"
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+toml = "1"
+tower-layer = "0.3"
+tower-service = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio-test = "0.4"
+
+# The credential store per platform, as keyring 4's `v1` feature picks them.
+# Not keyring itself: on Linux it brings zbus 5 (unmaintained zvariant and
+# zbus_names, RUSTSEC-2026-0370..0372), so Secret Service goes through libdbus.
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "1"
+
+[features]
+default = []
+# Protocol research aids (see `dev_env`); never in a release.
+dev-hooks = []
+# Test-only hooks of the local HTTPS test server; never in a release.
+test-support = []
+# Hooks into private parsers for fuzz targets; adds `fuzzing` modules only.
+fuzzing = []
+
+[lints]
+workspace = true

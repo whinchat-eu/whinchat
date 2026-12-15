@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: Copyright the OST contributors
+// SPDX-License-Identifier: MIT
+
+//! Backend for a corporate messaging service.
+//!
+//! Parts of this crate are derived from OST (see THIRD-PARTY-LICENSES.md at
+//! the repository root); files keep their original notices.
+
+pub mod api;
+pub mod auth;
+pub mod clock;
+pub mod config;
+pub mod corp_backend;
+pub mod event_hub;
+pub mod html_safe;
+pub mod i18n;
+pub mod identity;
+pub mod log_file;
+pub mod net;
+pub mod policy;
+pub mod private_files;
+pub mod private_fs;
+pub mod redact;
+pub mod svg;
+pub mod task_guard;
+#[cfg(test)]
+pub mod test_support;
+pub mod text;
+pub mod tls;
+pub mod trouter;
+
+/// A developer-only environment variable: the protocol research aids that
+/// write traffic to disk or redirect requests. Read only in builds with the
+/// `dev-hooks` feature; release builds ignore them.
+pub fn dev_env(name: &str) -> Option<std::ffi::OsString> {
+    if cfg!(feature = "dev-hooks") {
+        std::env::var_os(name)
+    } else {
+        None
+    }
+}
+
+/// [`dev_env`] as text (None when it isn't UTF-8).
+pub fn dev_env_string(name: &str) -> Option<String> {
+    dev_env(name).and_then(|v| v.into_string().ok())
+}
+pub use corp_backend::CorpBackend;

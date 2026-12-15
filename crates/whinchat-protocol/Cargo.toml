@@ -1,0 +1,19 @@
+[package]
+name = "whinchat-protocol"
+description = "Backend-independent protocol traits and types for Whinchat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fluent-bundle = "0.16.0"
+futures-core = "0.3"
+unic-langid = "0.9.6"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

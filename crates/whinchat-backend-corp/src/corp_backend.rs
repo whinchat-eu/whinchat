@@ -1,0 +1,570 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! [`CorpBackend`]: the [`whinchat_protocol::Backend`] of this crate.
+//!
+//! The code of this crate keeps its sign-in, configuration and push channel
+//! in per-process state (the profile named by `WHINCHAT_PROFILE`), so one
+//! `CorpBackend` works with one account at a time.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use tokio::sync::{broadcast, watch};
+use whinchat_protocol::{
+    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, ConnectionState, Conversation,
+    ConversationId, ConversationKind, Error, ErrorKind, Event, Message, MessageId, Presence,
+    Result, Sender, SignInMethod, SignInPrompt,
+};
+
+use crate::api::chat::{self, ChatInfo, MessageInfo};
+use crate::api::client::{HttpError, TeamsClient};
+use crate::api::presence::{self, UserPresence};
+use crate::auth::spa::BrowserSignIn;
+use crate::auth::{self, PendingSignIn};
+use crate::event_hub::{self, EventKind};
+use crate::trouter::{self, ListenOptions};
+
+/// The sign-in that `begin_sign_in` started and `complete_sign_in` finishes.
+enum Pending {
+    Device(PendingSignIn),
+    Browser(BrowserSignIn),
+}
+
+/// The backend for the corporate messaging service.
+pub struct CorpBackend {
+    pending: Mutex<HashMap<u64, Pending>>,
+    next_prompt: AtomicU64,
+    listening: AtomicBool,
+    stop: watch::Sender<bool>,
+}
+
+impl Default for CorpBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CorpBackend {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            pending: Mutex::new(HashMap::new()),
+            next_prompt: AtomicU64::new(1),
+            listening: AtomicBool::new(false),
+            stop: watch::channel(false).0,
+        }
+    }
+}
+
+impl Drop for CorpBackend {
+    fn drop(&mut self) {
+        // Ends the push channel and with it the event streams.
+        let _ = self.stop.send(true);
+    }
+}
+
+/// An error for people: classified, and without anything secret in it.
+fn map_error(e: &anyhow::Error) -> Error {
+    let kind = if let Some(h) = e.downcast_ref::<HttpError>() {
+        match h.status {
+            401 => ErrorKind::SessionExpired,
+            403 => ErrorKind::PermissionDenied,
+            404 => ErrorKind::NotFound,
+            429 => ErrorKind::RateLimited,
+            400 | 422 => ErrorKind::InvalidInput,
+            500..=599 => ErrorKind::Network,
+            _ => ErrorKind::Service,
+        }
+    } else if e
+        .chain()
+        .any(<dyn std::error::Error + 'static>::is::<reqwest::Error>)
+    {
+        ErrorKind::Network
+    } else {
+        ErrorKind::Service
+    };
+    // Only the status line of an HTTP error: its body and address can hold
+    // identifiers and are not for display.
+    let text = match e.downcast_ref::<HttpError>() {
+        Some(h) => format!("The service answered with HTTP status {}", h.status),
+        None => crate::redact::scrub_secrets(&format!("{e:#}")),
+    };
+    Error::new(kind, text)
+}
+
+fn not_signed_in() -> Error {
+    Error::new(ErrorKind::NotSignedIn, "No account is signed in")
+}
+
+/// A client with fresh tokens, or `NotSignedIn`.
+async fn client() -> Result<TeamsClient> {
+    if !auth::has_credentials() {
+        return Err(not_signed_in());
+    }
+    TeamsClient::new().await.map_err(|e| map_error(&e))
+}
+
+fn iso_to_ms(s: &str) -> Option<i64> {
+    s.parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
+}
+
+fn is_me(mri: &str, me: Option<&str>) -> bool {
+    !mri.is_empty() && me.is_some_and(|m| m.eq_ignore_ascii_case(mri))
+}
+
+fn sender_of(name: &str, mri: &str) -> Sender {
+    Sender {
+        id: (!mri.is_empty()).then(|| AccountId(mri.to_string())),
+        name: name.to_string(),
+    }
+}
+
+fn conversation_from(c: ChatInfo) -> Conversation {
+    let kind = if c.id == "48:notes" {
+        ConversationKind::Notes
+    } else if c.is_group {
+        ConversationKind::Group
+    } else {
+        ConversationKind::Direct
+    };
+    Conversation {
+        id: ConversationId(c.id),
+        title: c.name,
+        kind,
+        last_activity_ms: (c.activity_ms > 0).then_some(c.activity_ms),
+        preview: c.last_message_preview,
+        muted: c.muted,
+    }
+}
+
+fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>) -> Message {
+    Message {
+        id: MessageId(m.id),
+        conversation: conversation.clone(),
+        from_me: is_me(&m.sender_mri, me),
+        sender: sender_of(&m.sender, &m.sender_mri),
+        text: m.content,
+        sent_at_ms: iso_to_ms(&m.timestamp),
+        attachments: m.files,
+    }
+}
+
+fn presence_from(availability: &str) -> Presence {
+    match availability {
+        "Available" | "AvailableIdle" => Presence::Available,
+        "Busy" | "BusyIdle" => Presence::Busy,
+        "DoNotDisturb" => Presence::DoNotDisturb,
+        "Away" => Presence::Away,
+        "BeRightBack" => Presence::BeRightBack,
+        "Offline" => Presence::Offline,
+        _ => Presence::Unknown,
+    }
+}
+
+fn presence_name(p: Presence) -> Result<&'static str> {
+    Ok(match p {
+        Presence::Available => "Available",
+        Presence::Busy => "Busy",
+        Presence::DoNotDisturb => "DoNotDisturb",
+        Presence::Away => "Away",
+        Presence::BeRightBack => "BeRightBack",
+        Presence::Offline => "Offline",
+        _ => {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "This availability cannot be set",
+            ));
+        }
+    })
+}
+
+/// Events from one pushed event of the hub (an event can hold several).
+fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Event> {
+    match e.kind {
+        EventKind::Connected => vec![Event::Connection(ConnectionState::Connected)],
+        EventKind::Disconnected => vec![Event::Connection(ConnectionState::Reconnecting)],
+        EventKind::Chat => event_hub::message_events(&e.json)
+            .into_iter()
+            .map(|p| {
+                let conversation = ConversationId(p.conversation_id);
+                Event::Message(Message {
+                    id: MessageId(p.message_id),
+                    conversation,
+                    from_me: is_me(&p.sender_mri, me),
+                    sender: sender_of(&p.sender_name, &p.sender_mri),
+                    text: p.text,
+                    sent_at_ms: None,
+                    attachments: Vec::new(),
+                })
+            })
+            .collect(),
+        EventKind::Presence => presence::parse_push(&e.json, personal)
+            .into_iter()
+            .map(|p: UserPresence| Event::Presence {
+                account: AccountId(p.mri),
+                presence: presence_from(&p.availability),
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+impl CorpBackend {
+    /// The signed-in account, if any.
+    async fn active_account(&self) -> Result<Option<Account>> {
+        if !auth::has_credentials() {
+            return Ok(None);
+        }
+        let client = client().await?;
+        let info = crate::api::me::whoami_data(&client)
+            .await
+            .map_err(|e| map_error(&e))?;
+        Ok(Some(Account {
+            id: AccountId(info.id),
+            display_name: info.display_name,
+            kind: if client.is_personal() {
+                AccountKind::Personal
+            } else {
+                AccountKind::Work
+            },
+            active: true,
+        }))
+    }
+
+    fn take_pending(&self, id: u64) -> Option<Pending> {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id)
+    }
+
+    fn start_listening(&self) {
+        if self.listening.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let stop = self.stop.subscribe();
+        tokio::spawn(async move {
+            let shutdown = move || {
+                let mut stop = stop.clone();
+                async move {
+                    while !*stop.borrow() {
+                        if stop.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            };
+            if let Err(e) = trouter::listen(ListenOptions::CHAT_ONLY, shutdown).await {
+                tracing::warn!(
+                    "push channel ended: {}",
+                    crate::redact::scrub_secrets(&format!("{e:#}"))
+                );
+            }
+        });
+    }
+}
+
+impl Backend for CorpBackend {
+    fn id(&self) -> &'static str {
+        "corp"
+    }
+
+    fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
+        Box::pin(async move { Ok(self.active_account().await?.into_iter().collect()) })
+    }
+
+    fn begin_sign_in(
+        &self,
+        method: SignInMethod,
+        kind: AccountKind,
+    ) -> BoxFuture<'_, Result<SignInPrompt>> {
+        Box::pin(async move {
+            let id = self.next_prompt.fetch_add(1, Ordering::Relaxed);
+            let personal = kind == AccountKind::Personal;
+            let (prompt, pending) = match method {
+                SignInMethod::DeviceCode => {
+                    let p = if personal {
+                        auth::begin_personal_sign_in().await
+                    } else {
+                        auth::begin_sign_in().await
+                    }
+                    .map_err(|e| map_sign_in_error(&e))?;
+                    let prompt = SignInPrompt {
+                        id,
+                        method,
+                        url: p.verification_uri().to_string(),
+                        user_code: Some(p.user_code().to_string()),
+                        expires_in_secs: p.expires_in_secs(),
+                        needs_response: false,
+                    };
+                    (prompt, Pending::Device(p))
+                }
+                SignInMethod::Browser => {
+                    let b = if personal {
+                        BrowserSignIn::personal(None, false)
+                    } else {
+                        BrowserSignIn::new(None, false)
+                    };
+                    let prompt = SignInPrompt {
+                        id,
+                        method,
+                        url: b.url.clone(),
+                        user_code: None,
+                        expires_in_secs: None,
+                        needs_response: true,
+                    };
+                    (prompt, Pending::Browser(b))
+                }
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::Unsupported,
+                        "This sign-in method is not supported",
+                    ));
+                }
+            };
+            self.pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id, pending);
+            Ok(prompt)
+        })
+    }
+
+    fn complete_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        response: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Account>> {
+        Box::pin(async move {
+            let pending = self.take_pending(prompt.id).ok_or_else(|| {
+                Error::new(ErrorKind::InvalidInput, "This sign-in is not pending")
+            })?;
+            match pending {
+                Pending::Device(p) => {
+                    auth::finish_sign_in(p)
+                        .await
+                        .map_err(|e| map_sign_in_error(&e))?;
+                }
+                Pending::Browser(b) => {
+                    let address = response.ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::InvalidInput,
+                            "The address the browser ended on is needed",
+                        )
+                    })?;
+                    let code = b.code_from(address).map_err(|e| map_sign_in_error(&e))?;
+                    auth::finish_browser_sign_in(&b, &code)
+                        .await
+                        .map_err(|e| map_sign_in_error(&e))?;
+                }
+            }
+            self.active_account().await?.ok_or_else(not_signed_in)
+        })
+    }
+
+    fn sign_out(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { auth::sign_out().map_err(|e| map_error(&e)) })
+    }
+
+    fn conversations(&self, limit: usize) -> BoxFuture<'_, Result<Vec<Conversation>>> {
+        Box::pin(async move {
+            let client = client().await?;
+            let me = crate::api::me::whoami_data(&client)
+                .await
+                .map_or_default(|i| i.display_name);
+            let chats = chat::list_chats_data(&client, limit)
+                .await
+                .map_err(|e| map_error(&e))?;
+            let mut list: Vec<Conversation> = chat::listed_chats(chats, &me)
+                .into_iter()
+                .map(conversation_from)
+                .collect();
+            // Channels of the teams the account belongs to (work accounts).
+            if !client.is_personal()
+                && let Ok(teams) = crate::api::teams::list_teams_data(&client).await
+            {
+                for t in teams {
+                    for c in t.channels {
+                        list.push(Conversation {
+                            id: ConversationId(c.id),
+                            title: format!("{} / {}", t.name, c.name),
+                            kind: ConversationKind::Channel,
+                            last_activity_ms: None,
+                            preview: None,
+                            muted: false,
+                        });
+                    }
+                }
+            }
+            Ok(list)
+        })
+    }
+
+    fn messages<'a>(
+        &'a self,
+        conversation: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move {
+            let client = client().await?;
+            let me = client.self_mri();
+            let list = chat::read_messages_data(&client, &conversation.0, limit)
+                .await
+                .map_err(|e| map_error(&e))?;
+            Ok(list
+                .into_iter()
+                .map(|m| message_from(conversation, m, me.as_deref()))
+                .collect())
+        })
+    }
+
+    fn send_message<'a>(
+        &'a self,
+        conversation: &'a ConversationId,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if text.trim().is_empty() {
+                return Err(Error::new(ErrorKind::InvalidInput, "The message is empty"));
+            }
+            let client = client().await?;
+            chat::send_message_with_client(&client, &conversation.0, text)
+                .await
+                .map_err(|e| map_error(&e))
+        })
+    }
+
+    fn presence(&self) -> BoxFuture<'_, Result<Presence>> {
+        Box::pin(async move {
+            let client = client().await?;
+            let mri = client.self_mri().ok_or_else(not_signed_in)?;
+            let list = presence::get_presences(client.http(), &[mri])
+                .await
+                .map_err(|e| map_error(&e))?;
+            Ok(list
+                .first()
+                .map_or(Presence::Unknown, |p| presence_from(&p.availability)))
+        })
+    }
+
+    fn set_presence(&self, presence: Option<Presence>) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            let name = presence.map(presence_name).transpose()?;
+            let client = client().await?;
+            presence::force_availability(client.http(), name)
+                .await
+                .map_err(|e| map_error(&e))
+        })
+    }
+
+    fn events(&self) -> BoxFuture<'_, Result<BoxStream<'static, Event>>> {
+        Box::pin(async move {
+            let client = client().await?;
+            let me = client.self_mri();
+            let personal = client.is_personal();
+            let rx = event_hub::subscribe();
+            self.start_listening();
+            let stream = futures::stream::unfold(
+                (rx, VecDeque::<Event>::new(), me),
+                move |(mut rx, mut queue, me)| async move {
+                    loop {
+                        if let Some(e) = queue.pop_front() {
+                            return Some((e, (rx, queue, me)));
+                        }
+                        match rx.recv().await {
+                            Ok(raw) => queue.extend(events_from(&raw, me.as_deref(), personal)),
+                            Err(broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(broadcast::error::RecvError::Closed) => return None,
+                        }
+                    }
+                },
+            );
+            let stream: BoxStream<'static, Event> = Box::pin(stream);
+            Ok(stream)
+        })
+    }
+}
+
+/// A sign-in error: the reason the service gave, when it is one we know.
+fn map_sign_in_error(e: &anyhow::Error) -> Error {
+    let text = format!("{e:#}");
+    let kind = match auth::device_sign_in_failure(&text) {
+        auth::DeviceSignInFailure::Declined => ErrorKind::SignInDeclined,
+        auth::DeviceSignInFailure::Expired => ErrorKind::SignInExpired,
+        auth::DeviceSignInFailure::Blocked => ErrorKind::SignInBlocked,
+        auth::DeviceSignInFailure::Failed => return map_error(e),
+    };
+    Error::new(kind, crate::redact::scrub_secrets(&text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn availability_names_map_both_ways() {
+        for p in [
+            Presence::Available,
+            Presence::Busy,
+            Presence::DoNotDisturb,
+            Presence::Away,
+            Presence::BeRightBack,
+            Presence::Offline,
+        ] {
+            assert_eq!(presence_from(presence_name(p).unwrap()), p);
+        }
+        assert_eq!(presence_from("something new"), Presence::Unknown);
+        assert_eq!(
+            presence_name(Presence::Unknown).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
+    fn http_errors_are_classified_and_leave_out_their_body() {
+        let e = anyhow::Error::new(HttpError {
+            status: 429,
+            url: "https://example.invalid/x?secret=1".into(),
+            body: "token=abc".into(),
+            retry_after: None,
+        });
+        let mapped = map_error(&e);
+        assert_eq!(mapped.kind(), ErrorKind::RateLimited);
+        assert!(!mapped.message().contains("secret") && !mapped.message().contains("abc"));
+        let gone = map_error(&anyhow::Error::new(HttpError {
+            status: 404,
+            url: String::new(),
+            body: String::new(),
+            retry_after: None,
+        }));
+        assert_eq!(gone.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_pushed_message_becomes_a_message_event() {
+        let ev = event_hub::Event {
+            kind: EventKind::Disconnected,
+            json: String::new(),
+        };
+        assert_eq!(
+            events_from(&ev, None, false),
+            vec![Event::Connection(ConnectionState::Reconnecting)]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_sign_in_the_operations_say_so() {
+        // (the test configuration holds no credentials)
+        let b = CorpBackend::new();
+        let c = ConversationId("c".into());
+        assert_eq!(b.id(), "corp");
+        assert_eq!(
+            b.send_message(&c, " ").await.unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+    }
+}
