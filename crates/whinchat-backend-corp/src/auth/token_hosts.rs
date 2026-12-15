@@ -103,11 +103,11 @@ fn microsoft_tld(host: &str) -> bool {
     host.rsplit('.').next() == Some("microsoft") && host.contains('.')
 }
 
-/// SharePoint Online's domain: every tenant's sites are on a subdomain.
+/// `SharePoint` Online's domain: every tenant's sites are on a subdomain.
 const SHAREPOINT_DOMAIN: &str = "sharepoint.com";
 
-/// The `https://{host}` origin of a SharePoint Online address, the one
-/// form a SharePoint token's audience (`{origin}/.default`) and request
+/// The `https://{host}` origin of a `SharePoint` Online address, the one
+/// form a `SharePoint` token's audience (`{origin}/.default`) and request
 /// may take: the address must parse as `https` with no user name or
 /// password and a DNS host that is a subdomain of `sharepoint.com` on a
 /// label boundary (`contoso.sharepoint.com`, `contoso-my.sharepoint.com`;
@@ -176,7 +176,7 @@ pub fn service_url(
     {
         let mut path = u
             .path_segments_mut()
-            .map_err(|_| anyhow::anyhow!("Not a service address"))?;
+            .map_err(|()| anyhow::anyhow!("Not a service address"))?;
         path.pop_if_empty();
         for s in segments {
             path.push(s);
@@ -229,7 +229,7 @@ const LOOP_CLIPBOARD_HOSTS: &[&str] = &[
 /// Whether a page of `origin` in a Loop component's view may use the
 /// clipboard: https on the default port, on one of
 /// [`LOOP_CLIPBOARD_HOSTS`] exactly (not every Microsoft host: a tenant's
-/// SharePoint pages and other frames inside Loop don't get it).
+/// `SharePoint` pages and other frames inside Loop don't get it).
 pub fn loop_clipboard_allowed(origin: &str) -> bool {
     https_host(origin).is_some_and(|h| LOOP_CLIPBOARD_HOSTS.contains(&h.as_str()))
         && url::Url::parse(origin.trim()).is_ok_and(|u| u.port().is_none())
@@ -240,7 +240,7 @@ pub fn loop_clipboard_allowed(origin: &str) -> bool {
 /// `Cookie` on a redirect to another host, but not Teams' own headers
 /// (`X-Skypetoken`, `Authentication`), which only requests to Teams'
 /// services carry: a chain that started there moves to another host only
-/// when that host may have the Skype token too, or is SharePoint Online
+/// when that host may have the Skype token too, or is `SharePoint` Online
 /// (file downloads); any other chain stays on Microsoft's services
 /// ([`redirect_allowed`]). Never to plain http.
 pub fn redirect_followed(first: &str, from: &str, to: &str) -> bool {
@@ -311,7 +311,7 @@ fn token_builder() -> reqwest::ClientBuilder {
 /// request (or a redirect) to an http:// address fails before anything is
 /// sent, so no token, mail address or directory id can leave in cleartext
 /// even if a caller builds a URL from a server-provided endpoint without
-/// checking its scheme. Local helpers that serve http://127.0.0.1 (live
+/// checking its scheme. Local helpers that serve <http://127.0.0.1> (live
 /// streaming, the diagnostics viewer) build their own clients.
 ///
 /// One client for the whole process (a clone shares it): its connections
@@ -723,8 +723,8 @@ mod tests {
         assert!(!redirect_allowed("https://10.0.0.1/x"));
     }
 
-    /// The lists given to the media gate (microsoft_service_hosts) accept
-    /// exactly what redirect_allowed does.
+    /// The lists given to the media gate (`microsoft_service_hosts`) accept
+    /// exactly what `redirect_allowed` does.
     #[test]
     fn the_service_host_lists_match_redirect_allowed() {
         let (domains, hosts) = microsoft_service_hosts();
@@ -763,7 +763,7 @@ mod tests {
 
     /// A chain that started at Teams' services (whose requests may carry
     /// the Skype token in headers reqwest keeps) leaves them only for
-    /// another Teams service or SharePoint's downloads; others keep to
+    /// another Teams service or `SharePoint`'s downloads; others keep to
     /// Microsoft's services as before.
     #[test]
     fn teams_token_chains_stay_where_the_token_may_go() {

@@ -103,8 +103,7 @@ impl Catalog {
         let (id, _) = parse_key(key);
         self.get(asset_id(&id))
             .or_else(|| self.get(&id))
-            .map(|e| e.unicode.clone())
-            .unwrap_or_default()
+            .map_or_default(|e| e.unicode.clone())
     }
 
     /// The image URL for a key at `size` (one of Teams' asset sizes).
@@ -328,11 +327,15 @@ impl ReactionPrefs {
                 .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
                 .filter(|l| !l.is_empty())
         };
-        let owned = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let owned = |l: &[&str]| {
+            l.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         let tone = v
             .get("preferredSkinToneIndex")
             .and_then(|t| t.as_u64().or_else(|| t.as_str()?.trim().parse().ok()))
-            .filter(|t| *t <= MAX_TONE as u64)
+            .filter(|t| *t <= u64::from(MAX_TONE))
             .unwrap_or(0) as u8;
         let quick =
             list("defaultMessageReactions").unwrap_or_else(|| owned(&DEFAULT_QUICK_REACTIONS));
@@ -583,7 +586,7 @@ pub async fn fun_media_file(url: &str, cache_dir: &Path) -> Result<PathBuf> {
         .filter_map(|u| {
             picture_base(cache_dir, &folder, u)
                 .file_name()
-                .map(|n| n.to_owned())
+                .map(std::borrow::ToOwned::to_owned)
         })
         .collect();
     if !make_room(&cache_dir.join(&folder), FUN_MEDIA_ROOM_BUDGET, &keep) {
@@ -661,7 +664,9 @@ static FUN_PINNED: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync:
 
 /// A message's GIF or sticker starts (`on`) or stops showing somewhere.
 pub fn pin_fun_media(url: &str, on: bool) {
-    let mut g = FUN_PINNED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = FUN_PINNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let m = g.get_or_insert_with(HashMap::new);
     if on {
         *m.entry(url.to_string()).or_insert(0) += 1;
@@ -675,10 +680,10 @@ pub fn pin_fun_media(url: &str, on: bool) {
 
 /// The addresses of the GIFs and stickers on screen.
 fn pinned_fun_media() -> Vec<String> {
-    let g = FUN_PINNED.lock().unwrap_or_else(|e| e.into_inner());
-    g.as_ref()
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default()
+    let g = FUN_PINNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    g.as_ref().map_or_default(|m| m.keys().cloned().collect())
 }
 
 /// Delete the oldest files in `dir` (by modification time), except those
@@ -699,7 +704,7 @@ fn make_room(
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
         .flatten()
         .filter_map(|e| {
-            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            let m = e.metadata().ok().filter(std::fs::Metadata::is_file)?;
             let modified = m.modified().ok()?;
             let temp = e.file_name().to_string_lossy().starts_with('.');
             if temp && now.duration_since(modified).unwrap_or_default() < STALE_TEMP {
@@ -804,7 +809,7 @@ fn picture_ext(bytes: &[u8], svg: bool) -> Result<&'static str> {
     match raster_kind(bytes) {
         Some(ext) => Ok(ext),
         None if svg && looks_like_svg(bytes) => Ok("svg"),
-        None => anyhow::bail!("Not a picture OST shows ({})", content_kind(bytes)),
+        None => anyhow::bail!("Not a picture that can be shown ({})", content_kind(bytes)),
     }
 }
 
@@ -813,7 +818,7 @@ fn picture_ext(bytes: &[u8], svg: bool) -> Result<&'static str> {
 /// their SVG icons: https, a DNS name under `static.microsoft`,
 /// `office.net` or `microsoft.com`. Not Teams' services under
 /// `teams.microsoft.com` (its URL proxy relays any site's picture), and
-/// not the hosts of people's own files (SharePoint, OneDrive, the media
+/// not the hosts of people's own files (`SharePoint`, `OneDrive`, the media
 /// store), which aren't on these domains.
 fn microsoft_static(url: &str) -> bool {
     let Ok(u) = url::Url::parse(url) else {
@@ -1401,7 +1406,7 @@ mod tests {
         assert_eq!(asset_size("small", false), 20);
         let base: Vec<String> = DEFAULT_RECENT_REACTIONS
             .iter()
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
         let r = note_recent(&base, "fire");
         assert_eq!(

@@ -3,9 +3,9 @@
 
 //! A channel's meetings, as Teams' View meetings lists them (the channel
 //! header's meeting menu and its ··· menu; Teams 26304's contextual search
-//! with the ContextualMeetings tab, worker getGroupCalendarEvents): the
+//! with the `ContextualMeetings` tab, worker getGroupCalendarEvents): the
 //! team's group calendar (`GET graph/v1.0/groups/{group}/calendarView`)
-//! narrowed to the channel by the meeting's SkypeTeamsProperties (`"cid"`),
+//! narrowed to the channel by the meeting's `SkypeTeamsProperties` (`"cid"`),
 //! three months back (newest first) and three months ahead (soonest first),
 //! 50 of each, shown oldest first with "now" between them.
 
@@ -56,7 +56,7 @@ pub struct ChannelMeeting {
     pub location: String,
     pub organizer_name: String,
     pub organizer_address: String,
-    /// Who set it up (SkypeTeamsProperties' `uid`, as an MRI): a group
+    /// Who set it up (`SkypeTeamsProperties`' `uid`, as an MRI): a group
     /// calendar names the team itself as the organizer, so Teams' card
     /// reads the person from here.
     pub organizer_mri: String,
@@ -89,7 +89,7 @@ pub struct Filters {
     pub organizer: String,
 }
 
-/// OData string quoting (Teams' zG).
+/// `OData` string quoting (Teams' zG).
 fn quote(s: &str) -> String {
     s.replace('\'', "''")
 }
@@ -168,7 +168,11 @@ pub fn meetings_from(v: &serde_json::Value) -> Vec<ChannelMeeting> {
             .unwrap_or_default()
             .to_string()
     };
-    let b = |e: &serde_json::Value, k: &str| e.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let b = |e: &serde_json::Value, k: &str| {
+        e.get(k)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
     v.get("value")
         .and_then(|x| x.as_array())
         .into_iter()
@@ -197,7 +201,7 @@ pub fn meetings_from(v: &serde_json::Value) -> Vec<ChannelMeeting> {
         .collect()
 }
 
-/// The organizer's MRI from an event's SkypeTeamsProperties (`uid`).
+/// The organizer's MRI from an event's `SkypeTeamsProperties` (`uid`).
 pub(crate) fn teams_uid(e: &serde_json::Value) -> String {
     let props: serde_json::Value = e
         .pointer("/singleValueExtendedProperties/0/value")
@@ -212,7 +216,7 @@ pub(crate) fn teams_uid(e: &serde_json::Value) -> String {
 }
 
 /// Add to calendar (a channel meeting read from its team's calendar, not
-/// in yours), as Teams' calendar service does (AddToMyCalendar,
+/// in yours), as Teams' calendar service does (`AddToMyCalendar`,
 /// worker `executeAddToMyCalendar`): `POST {mt}/beta/teams/{team
 /// address}/addtomycalendar/{eventId}?useICalUId=false` (204), the team's
 /// group mail as the address and the event id the group calendar gave.

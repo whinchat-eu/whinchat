@@ -209,7 +209,11 @@ fn localizer_for(locale: &str) -> Localizer {
 
 fn current() -> Arc<Localizer> {
     static ENGLISH: LazyLock<Arc<Localizer>> = LazyLock::new(|| Arc::new(localizer_for("en")));
-    match ACTIVE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    match ACTIVE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
         Some(a) => a.localizer.clone(),
         None => ENGLISH.clone(),
     }
@@ -221,7 +225,9 @@ fn current() -> Arc<Localizer> {
 pub fn install(locale: &str) {
     let locale = normalise(locale);
     let localizer = Arc::new(localizer_for(&locale));
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = Some(Active { localizer, locale });
+    *ACTIVE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Active { localizer, locale });
 }
 
 fn normalise(locale: &str) -> String {
@@ -231,7 +237,11 @@ fn normalise(locale: &str) -> String {
 /// The active language tag as installed (`de-de`); empty in the default
 /// English.
 pub fn locale() -> String {
-    match ACTIVE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    match ACTIVE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
         Some(a) => a.locale.clone(),
         None => String::new(),
     }
@@ -508,7 +518,11 @@ mod tests {
 
     #[test]
     fn lists_are_joined_in_the_language() {
-        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let l = |v: &[&str]| {
+            v.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(list_and(&l(&["A", "B", "C"]), "de-de"), "A, B und C");
         assert_eq!(list_and(&l(&["A", "B", "C"]), ""), "A, B, and C");
         assert_eq!(list_and(&l(&["A"]), "de"), "A");

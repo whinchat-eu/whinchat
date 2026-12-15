@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Files in chats, as Teams does them: the sender uploads to their own
-//! OneDrive ("Microsoft Teams Chat Files"), shares the file with the chat's
+//! `OneDrive` ("Microsoft Teams Chat Files"), shares the file with the chat's
 //! members, and posts the message with a `properties.files` record. The
 //! record format here mirrors what the Teams desktop client sends. (A
 //! channel's files go to the channel's folder: `channel_upload`.)
@@ -31,7 +31,7 @@ pub struct FileAttachment {
     pub object_url: String,
     /// A sharing link, when the sender made one.
     pub share_url: String,
-    /// A deeplink's target: the channel tab it links ("tab::…"; Teams'
+    /// A deeplink's target: the channel tab it links ("`tab::`…"; Teams'
     /// tab conversation post links its tab this way).
     #[serde(default)]
     pub item_id: String,
@@ -40,7 +40,7 @@ pub struct FileAttachment {
     /// breadcrumbs.
     #[serde(default)]
     pub location: String,
-    /// Its SharePoint site ("https://…/personal/…"), for Favorite.
+    /// Its `SharePoint` site ("https://…/personal/…"), for Favorite.
     #[serde(default)]
     pub site_url: String,
     /// A picture's preview in the media store (Teams free records its
@@ -60,8 +60,8 @@ pub struct FileAttachment {
 }
 
 /// Teams' location line under a file's name (FileChicletBreadcrumbs):
-/// "{team} > {channel}"; a SharePoint list names its team alone unless it
-/// is in your OneDrive ("personal"); nothing without both names.
+/// "{team} > {channel}"; a `SharePoint` list names its team alone unless it
+/// is in your `OneDrive` ("personal"); nothing without both names.
 pub fn location(crumbs: &serde_json::Value, kind: &str) -> String {
     let get = |k: &str| crumbs.get(k).and_then(|v| v.as_str()).unwrap_or_default();
     let (team, channel) = (get("sourceTeamName"), get("sourceChannelName"));
@@ -105,8 +105,7 @@ pub fn parse_files(files: &serde_json::Value) -> Vec<FileAttachment> {
                         .and_then(|u| u.as_str())
                         .map(str::to_string)
                 })
-                .map(|u| web_address(&u))
-                .unwrap_or_default();
+                .map_or_default(|u| web_address(&u));
             let share_url = f
                 .pointer("/fileInfo/shareUrl")
                 .and_then(|u| u.as_str())
@@ -186,10 +185,10 @@ fn ext_of(name: &str) -> String {
 
 /// A file's address as a browser and Graph's `/shares` take it. Teams'
 /// record for a file it uploaded to a channel names the file by its decoded
-/// SharePoint path ("…/Shared Documents/notes#1.txt"); such an address
+/// `SharePoint` path ("…/Shared Documents/notes#1.txt"); such an address
 /// (one with a space or a `#`) has its path percent-encoded, so `#` stays
 /// part of the name instead of starting a fragment. An encoded address
-/// (OneDrive's webUrl) is kept as it is.
+/// (`OneDrive`'s webUrl) is kept as it is.
 pub fn web_address(url: &str) -> String {
     let Some(rest) = url.strip_prefix("https://") else {
         return url.to_string();
@@ -312,8 +311,7 @@ pub async fn upload_for_chat(
         .to_string();
     let unique = ids["listItemUniqueId"]
         .as_str()
-        .map(|u| u.to_ascii_lowercase())
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_ascii_lowercase);
     let final_name = full["name"].as_str().unwrap_or(&name).to_string();
     let file_type = ext_of(&final_name);
     Ok(serde_json::json!({
@@ -347,7 +345,7 @@ pub async fn upload_for_chat(
 }
 
 /// The `properties.files` entry Teams' "Share this file" posts for a file
-/// already in OneDrive or SharePoint: its item, addresses and the link the
+/// already in `OneDrive` or `SharePoint`: its item, addresses and the link the
 /// chat may open (`share_id` empty for the item's own address).
 pub fn shared_record(
     name: &str,
@@ -704,8 +702,8 @@ pub async fn download(client: &TeamsClient, file: &FileAttachment, dir: &Path) -
 }
 
 /// A file's preview picture as Teams' search file cards fetch it (the
-/// RichFilePreview's thumbnail, size "c960x540"): `Ok(None)` when the file
-/// has none (OneNote sections, pages, folders).
+/// `RichFilePreview`'s thumbnail, size "c960x540"): `Ok(None)` when the file
+/// has none (`OneNote` sections, pages, folders).
 pub async fn thumbnail(client: &TeamsClient, url: &str) -> Result<Option<Vec<u8>>> {
     if !url.starts_with("https://") {
         return Ok(None);
@@ -775,8 +773,7 @@ fn create_unique(dir: &Path, name: &str) -> Result<(std::fs::File, PathBuf)> {
     let ext = Path::new(&safe)
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| format!(".{e}"))
-        .unwrap_or_default();
+        .map_or_default(|e| format!(".{e}"));
     let mut n = 1;
     loop {
         match std::fs::File::options()

@@ -173,7 +173,7 @@ pub struct ListChannel {
     pub notify: crate::api::channels::NotifyMode,
     /// You own it (Edit channel, Manage channel, the email address).
     pub owner: bool,
-    /// Its layout: "PostReply" (Posts) or "Conversational" (Threads).
+    /// Its layout: "`PostReply`" (Posts) or "Conversational" (Threads).
     pub layout: String,
     /// When it was last active (its last message's compose time, ISO);
     /// Manage team's "Last active".
@@ -181,7 +181,7 @@ pub struct ListChannel {
     /// Teams' channelType: 0 standard, 1 private, 2 shared.
     pub channel_type: u8,
     pub archived: bool,
-    /// Its own SharePoint site, for private and shared channels
+    /// Its own `SharePoint` site, for private and shared channels
     /// (sharepointSiteUrl; empty for standard ones).
     pub site_url: String,
     /// Shared into this team from another one.
@@ -216,13 +216,13 @@ pub struct ListTeam {
     pub deleted_channels: Vec<ListChannel>,
     /// The team's description.
     pub description: String,
-    /// Its SharePoint site (teamSiteInformation.sharepointSiteUrl).
+    /// Its `SharePoint` site (teamSiteInformation.sharepointSiteUrl).
     pub site_url: String,
     /// You own the team (memberRoleString "admin").
     pub owner: bool,
     /// A public team (CSA accessType 3; 1 is private).
     pub public: bool,
-    /// A secret team (accessType 2, Teams' TeamAccessType SECRET): the
+    /// A secret team (accessType 2, Teams' `TeamAccessType` SECRET): the
     /// list's tooltip says Secret.
     pub secret: bool,
     /// Your role: "admin" (Owner), "user" (Member) or "guest" (Guest).
@@ -232,7 +232,7 @@ pub struct ListTeam {
     pub people: u64,
     /// Teams' teamType (0 a team; class, PLC, staff… for education).
     pub team_type: u64,
-    /// The team picture's ETag (it changes with the picture).
+    /// The team picture's `ETag` (it changes with the picture).
     pub picture_etag: String,
     /// Pinned to the top of your list (Teams' isFavorite).
     pub favorite: bool,
@@ -249,20 +249,29 @@ pub struct ListTeam {
 
 fn read_horizon(c: &serde_json::Value) -> bool {
     c.pointer("/consumptionHorizon/originalArrivalTime")
-        .and_then(|t| t.as_i64())
+        .and_then(serde_json::Value::as_i64)
         .is_some_and(|t| t > 0)
 }
 
 /// A team's people as Teams counts them (owners + members + guests, less
 /// bots, from its membershipSummary).
 pub fn people_count(summary: &serde_json::Value) -> u64 {
-    let n = |k: &str| summary.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
+    let n = |k: &str| {
+        summary
+            .get(k)
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0)
+    };
     (n("adminRoleCount") + n("userRoleCount") + n("guestRoleCount") - n("botCount")).max(0) as u64
 }
 
 /// Read Teams' team list (`{csa}/api/v1/teams/users/me/teams`).
 pub fn list_teams_from(v: &serde_json::Value) -> Vec<ListTeam> {
-    let b = |x: &serde_json::Value, k: &str| x.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let b = |x: &serde_json::Value, k: &str| {
+        x.get(k)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
     let s = |x: &serde_json::Value, k: &str| {
         x.get(k)
             .and_then(|v| v.as_str())
@@ -290,19 +299,21 @@ pub fn list_teams_from(v: &serde_json::Value) -> Vec<ListTeam> {
                 // isGeneralChannelFavorite (Hide / Show set it there).
                 shown: if b(c, "isGeneral") {
                     t.get("isGeneralChannelFavorite")
-                        .and_then(|v| v.as_bool())
+                        .and_then(serde_json::Value::as_bool)
                         .unwrap_or(true)
                 } else {
                     b(c, "isFavorite")
                 },
-                unread: c.get("isMessageRead").and_then(|r| r.as_bool()) == Some(false),
+                unread: c.get("isMessageRead").and_then(serde_json::Value::as_bool) == Some(false),
                 muted: b(c, "isMuted"),
                 general: b(c, "isGeneral"),
                 new: !b(c, "isGeneral") && !read_horizon(c),
                 description: s(c, "description"),
                 notify: crate::api::channels::Notify::from_properties(
                     &s(c, "channelNotificationSettings"),
-                    c.get("alerts").and_then(|a| a.as_bool()).unwrap_or(true),
+                    c.get("alerts")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(true),
                 )
                 .mode,
                 owner: s(c, "memberRoleString") == "admin",
@@ -326,7 +337,7 @@ pub fn list_teams_from(v: &serde_json::Value) -> Vec<ListTeam> {
                     _ if b(c, "isShared") => 2,
                     _ => c
                         .get("channelType")
-                        .and_then(|v| v.as_u64())
+                        .and_then(serde_json::Value::as_u64)
                         .unwrap_or(0)
                         .min(1) as u8,
                 },
@@ -391,8 +402,8 @@ pub fn list_teams_from(v: &serde_json::Value) -> Vec<ListTeam> {
                     .unwrap_or_default()
                     .to_string(),
                 owner: s(t, "memberRoleString") == "admin",
-                public: t.get("accessType").and_then(|a| a.as_u64()) == Some(3),
-                secret: t.get("accessType").and_then(|a| a.as_u64()) == Some(2),
+                public: t.get("accessType").and_then(serde_json::Value::as_u64) == Some(3),
+                secret: t.get("accessType").and_then(serde_json::Value::as_u64) == Some(2),
                 role: Some(s(t, "memberRoleString").to_lowercase())
                     .filter(|r| !r.is_empty())
                     .unwrap_or_else(|| "user".into()),
@@ -400,24 +411,27 @@ pub fn list_teams_from(v: &serde_json::Value) -> Vec<ListTeam> {
                     t.get("membershipSummary")
                         .unwrap_or(&serde_json::Value::Null),
                 ),
-                team_type: t.get("teamType").and_then(|v| v.as_u64()).unwrap_or(0),
+                team_type: t
+                    .get("teamType")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
                 picture_etag: s(t, "pictureETag"),
                 favorite: b(t, "isFavorite"),
                 member_apps: t
                     .pointer("/teamSettings/installAndUninstallApps")
-                    .and_then(|v| v.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(true),
                 guest_apps: t
                     .pointer("/teamGuestSettings/installAndUninstallApps")
-                    .and_then(|v| v.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
                 member_delete_channels: t
                     .pointer("/teamSettings/deleteTopic")
-                    .and_then(|v| v.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
                 guest_delete_channels: t
                     .pointer("/teamGuestSettings/deleteTopic")
-                    .and_then(|v| v.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
             }
         })
@@ -599,10 +613,13 @@ pub fn team_tags_from(v: &serde_json::Value) -> Vec<TeamTag> {
             Some(TeamTag {
                 id: t.get("tagId")?.as_str()?.to_string(),
                 name: t.get("tagName")?.as_str()?.to_string(),
-                count: t.get("memberCount").and_then(|c| c.as_u64()).unwrap_or(0),
+                count: t
+                    .get("memberCount")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
                 mine: t
                     .get("currentMemberIsPartOfTag")
-                    .and_then(|m| m.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
             })
         })
@@ -621,7 +638,7 @@ pub fn is_my_tag(id: &str) -> bool {
 #[cfg(test)]
 #[cfg_attr(ost_coverage, coverage(off))]
 pub(crate) fn note_tags_for_test(tags: &[TeamTag]) {
-    note_tags(tags)
+    note_tags(tags);
 }
 
 fn note_tags(tags: &[TeamTag]) {
@@ -703,14 +720,17 @@ pub fn tag_cards_from(v: &serde_json::Value) -> Vec<TagCard> {
                 description: s("tagDescription"),
                 count: t
                     .get("memberCount")
-                    .and_then(|c| c.as_u64())
+                    .and_then(serde_json::Value::as_u64)
                     .unwrap_or(member_ids.len() as u64),
                 member_ids,
                 mine: t
                     .get("currentMemberIsPartOfTag")
-                    .and_then(|m| m.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
-                version: t.get("version").and_then(|n| n.as_u64()).unwrap_or(0),
+                version: t
+                    .get("version")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
                 source: s("tagSource"),
             })
         })
@@ -828,8 +848,7 @@ pub async fn tag_list(client: &TeamsClient, team_thread: &str) -> Result<TagList
         None,
     )
     .await
-    .map(|d| tag_cards_from(&d))
-    .unwrap_or_default();
+    .map_or_default(|d| tag_cards_from(&d));
     let tags = tag_cards_from(&v);
     note_tags(
         &tags
@@ -847,7 +866,7 @@ pub async fn tag_list(client: &TeamsClient, team_thread: &str) -> Result<TagList
         deleted,
         only_owners: v
             .pointer("/teamTagSettings/onlyOwnersCanUpdate")
-            .and_then(|b| b.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
     })
 }

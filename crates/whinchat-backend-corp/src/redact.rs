@@ -41,7 +41,7 @@ const HIDDEN: &str = "<hidden>";
 const MAX_JSON_STARTS: usize = 64;
 
 /// A JSON key as compared: lower case, without `_`, `-` and `.`
-/// ("access_token", "accessToken" and "Access-Token" are one key).
+/// ("`access_token`", "accessToken" and "Access-Token" are one key).
 fn norm(key: &str) -> String {
     key.chars()
         .filter(|c| !matches!(c, '_' | '-' | '.'))
@@ -572,7 +572,7 @@ mod tests {
         assert!(out.starts_with("INFO reply {"));
     }
 
-    /// An HLS stream's decryption key, PKCE's code_verifier and the device
+    /// An HLS stream's decryption key, PKCE's `code_verifier` and the device
     /// flow's codes go in JSON (whole or cut short), form bodies and Debug
     /// output; the key's neighbours stay.
     #[test]
@@ -619,7 +619,7 @@ mod tests {
                 "status=200",
             ),
             (r#"x-ms-auth-token: "SECRETa"SECRETb"#, ""),
-            (r#"Authentication: skypetoken=SECRETa"#, ""),
+            (r"Authentication: skypetoken=SECRETa", ""),
             (r#"Authorization: Basic "SECRETa":SECRETb"#, ""),
             ("cookie=SECRETa\nnext line stays", "next line stays"),
         ] {
@@ -810,7 +810,7 @@ mod tests {
             }
         }
         struct Make<'c>(&'c AtomicUsize, std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl<'w, 'c> MakeWriter<'w> for Make<'c> {
+        impl<'w> MakeWriter<'w> for Make<'_> {
             type Writer = Counting;
             fn make_writer(&'w self) -> Self::Writer {
                 self.0.fetch_add(1, Ordering::SeqCst);

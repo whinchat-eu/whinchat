@@ -43,7 +43,7 @@ pub struct UserInfo {
 
 /// Fetch current user info and return structured data.
 /// A personal account's comes from its sign-in: Teams free's Graph token
-/// reaches only its OneDrive (`Files.ReadWrite`), so `/me` is refused.
+/// reaches only its `OneDrive` (`Files.ReadWrite`), so `/me` is refused.
 pub async fn whoami_data(client: &TeamsClient) -> Result<UserInfo> {
     if let Some(me) = client.identity().filter(|i| i.is_personal()) {
         return Ok(UserInfo {

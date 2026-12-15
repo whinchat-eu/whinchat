@@ -91,7 +91,7 @@ fn touching_a_file_marks_it_used_now() {
     let dir = tmp("touch");
     let p = dir.join("t.jpg");
     std::fs::write(&p, b"x").unwrap();
-    let old = SystemTime::now() - Duration::from_secs(10 * 24 * 3600);
+    let old = SystemTime::now() - Duration::from_hours(240);
     let f = std::fs::File::options().write(true).open(&p).unwrap();
     f.set_times(
         std::fs::FileTimes::new()
@@ -146,7 +146,7 @@ fn sweeping_missing_folders_does_nothing() {
     // Files under the cap stay however old.
     std::fs::create_dir_all(dir.join("thumbs")).unwrap();
     std::fs::write(dir.join("thumbs/a.jpg"), b"1234").unwrap();
-    let later = SystemTime::now() + Duration::from_secs(365 * 24 * 3600);
+    let later = SystemTime::now() + Duration::from_hours(8760);
     let s = sweep(&dir, &["thumbs"], 4, MIN_AGE, later);
     assert_eq!((s.files, s.left), (0, 4));
     // Over it, and old enough: gone, its folder kept.

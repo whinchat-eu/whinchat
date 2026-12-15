@@ -25,7 +25,10 @@ fn ev(kind: &str, actor: &str, targets: &[&str]) -> ChatEvent {
     ChatEvent {
         kind: kind.into(),
         actor: actor.into(),
-        targets: targets.iter().map(|t| t.to_string()).collect(),
+        targets: targets
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect(),
         ..Default::default()
     }
 }

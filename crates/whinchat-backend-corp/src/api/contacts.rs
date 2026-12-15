@@ -9,7 +9,7 @@
 //! `GET {mt}/beta/contactsv3/?pageSize=200` with the Teams token, captured
 //! on winpc 2026-11-26), not from Graph: OST's Graph token has no
 //! Contacts.Read, so Graph's `/me/contacts` answers 403. Favorites are the
-//! "SfbFavorites" system tag and categories the contacts' own tags.
+//! "`SfbFavorites`" system tag and categories the contacts' own tags.
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -136,7 +136,7 @@ fn parse(c: &Value) -> Option<Contact> {
                 .find(|a| !a.is_empty())
         })
         .unwrap_or_default();
-    let mut name = names.first().map(|n| name_of(n)).unwrap_or_default();
+    let mut name = names.first().map_or_default(|n| name_of(n));
     if name.is_empty() {
         name = if email.is_empty() {
             "(No name)".into()
@@ -166,13 +166,13 @@ fn parse(c: &Value) -> Option<Contact> {
             || !s(p, "/detail/company/displayName").is_empty()
             || !s(p, "/detail/company/officeLocation").is_empty()
     });
-    let pos = |p: &str| position.map(|x| s(x, p)).unwrap_or_default();
+    let pos = |p: &str| position.map_or_default(|x| s(x, p));
     Some(Contact {
         id,
         mri: s(c, "/mri"),
         name,
-        first: names.first().map(|n| s(n, "/first")).unwrap_or_default(),
-        last: names.first().map(|n| s(n, "/last")).unwrap_or_default(),
+        first: names.first().map_or_default(|n| s(n, "/first")),
+        last: names.first().map_or_default(|n| s(n, "/last")),
         email,
         mobile,
         phone,
@@ -338,7 +338,7 @@ pub fn new_body(c: &NewContact) -> Result<Value> {
     let display = [first, last]
         .iter()
         .filter(|p| !p.is_empty())
-        .cloned()
+        .copied()
         .collect::<Vec<_>>()
         .join(" ");
     let mut body = serde_json::json!({
@@ -570,7 +570,7 @@ fn joined(first: &str, last: &str) -> String {
     [first, last]
         .iter()
         .filter(|p| !p.is_empty())
-        .cloned()
+        .copied()
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -591,9 +591,9 @@ fn typed_phones(phone: &str) -> Value {
     }
 }
 
-/// The edit as Teams makes it (its PersonUpdateContact resolver): the
+/// The edit as Teams makes it (its `PersonUpdateContact` resolver): the
 /// contact as the service holds it, with each changed entry marked — a
-/// new one "Post" (UserProvided), a changed one "Patch" (its id kept), an
+/// new one "Post" (`UserProvided`), a changed one "Patch" (its id kept), an
 /// emptied one "Delete" — sent back whole.
 pub fn edit_body(raw: &Value, c: &Contact, e: &ContactEdit) -> Result<Value> {
     let mut body = raw.clone();
@@ -606,8 +606,7 @@ pub fn edit_body(raw: &Value, c: &Contact, e: &ContactEdit) -> Result<Value> {
         let mut list = body
             .get_mut(key)
             .and_then(|v| v.as_array_mut())
-            .map(std::mem::take)
-            .unwrap_or_default();
+            .map_or_default(std::mem::take);
         let own = list
             .iter()
             .position(shown)
@@ -690,8 +689,7 @@ pub fn edit_body(raw: &Value, c: &Contact, e: &ContactEdit) -> Result<Value> {
         let mut list = body
             .get_mut("positions")
             .and_then(|v| v.as_array_mut())
-            .map(std::mem::take)
-            .unwrap_or_default();
+            .map_or_default(std::mem::take);
         let at = list
             .iter()
             .position(|x| !c.company.is_empty() && company_of(x) == c.company)
@@ -775,13 +773,12 @@ pub fn candidate_from(v: &Value) -> Option<Candidate> {
         .unwrap_or_default();
     let tenant_id = g("id")
         .split_once('@')
-        .map(|(_, t)| t.to_string())
-        .unwrap_or_default();
+        .map_or_default(|(_, t)| t.to_string());
     Some(Candidate {
-        mri: v["mri"]
-            .as_str()
-            .map(str::to_string)
-            .unwrap_or_else(|| crate::identity::work_user_mri(&object_id)),
+        mri: v["mri"].as_str().map_or_else(
+            || crate::identity::work_user_mri(&object_id),
+            str::to_string,
+        ),
         object_id,
         tenant_id,
         name: g("displayName"),

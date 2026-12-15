@@ -4,7 +4,7 @@
 //! The part of OST's store content that tabs need.
 
 /// Whether an app shows in an in-meeting app picker (Teams' worker, Teams
-/// 26334: `ze` picks the tab context "MeetingSidePanel" whenever the picker
+/// 26334: `ze` picks the tab context "`MeetingSidePanel`" whenever the picker
 /// has a call, and `Se` then finds the app's tab): a gallery
 /// (configurable) tab in `scope` whose context includes meetingSidePanel or
 /// whose `meetingSurfaces` include sidePanel, or a static tab in `scope`

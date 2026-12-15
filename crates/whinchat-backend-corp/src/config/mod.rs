@@ -45,7 +45,7 @@ pub struct Config {
     /// Not a secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token_ends: Option<u64>,
-    /// Teams' authz `licenseDetails` (JSON as a string, like region_gtms).
+    /// Teams' authz `licenseDetails` (JSON as a string, like `region_gtms`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license_details: Option<String>,
     /// True when the tokens above live in the desktop keyring instead of
@@ -192,7 +192,7 @@ fn keyring_entry(tokens_in_keyring: impl FnOnce() -> bool) -> Option<Box<dyn Sec
 }
 
 /// Where this profile's tokens are kept: in OST's Flatpak, a file sealed
-/// with the desktop's Secret portal (portal_secret: the sandbox needs no
+/// with the desktop's Secret portal (`portal_secret`: the sandbox needs no
 /// access to the session's Secret Service); otherwise, or when the portal
 /// gives no secret, the desktop keyring (Secret Service).
 fn open_secret_store() -> Option<Box<dyn SecretStore>> {
@@ -228,15 +228,12 @@ fn init_keyring_store() -> bool {
         ))]
         let store = dbus_secret_service_keyring_store::Store::new();
         #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
-        match store {
-            Ok(store) => {
-                keyring_core::set_default_store(store);
-                true
-            }
-            Err(_) => {
-                tracing::debug!("the keyring's Secret Service store didn't open");
-                false
-            }
+        if let Ok(store) = store {
+            keyring_core::set_default_store(store);
+            true
+        } else {
+            tracing::debug!("the keyring's Secret Service store didn't open");
+            false
         }
         #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
         false
@@ -322,7 +319,7 @@ static STORAGE: std::sync::Mutex<Option<TokenStorage>> = std::sync::Mutex::new(N
 fn memory_get(account: &str) -> Option<Secrets> {
     MEMORY
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .find(|(a, _)| a == account)
         .map(|(_, s)| s.clone())
@@ -330,7 +327,9 @@ fn memory_get(account: &str) -> Option<Secrets> {
 
 fn memory_set(account: &str, secrets: Option<Secrets>) {
     invalidate_cache();
-    let mut m = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = MEMORY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     m.retain(|(a, _)| a != account);
     if let Some(s) = secrets {
         m.push((account.to_string(), s));
@@ -338,7 +337,9 @@ fn memory_set(account: &str, secrets: Option<Secrets>) {
 }
 
 fn note_storage(s: TokenStorage) {
-    *STORAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+    *STORAGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(s);
 }
 
 /// Where this run keeps the tokens (for Settings): the file when opted
@@ -349,7 +350,7 @@ pub fn token_storage() -> TokenStorage {
     }
     STORAGE
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .unwrap_or(TokenStorage::Keyring)
 }
 
@@ -470,7 +471,10 @@ impl ConfigCache {
 
     fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
-        *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// The kept config for this profile when its file hasn't changed;
@@ -485,7 +489,11 @@ impl ConfigCache {
     ) -> Result<Arc<Config>> {
         let before = FileStamp::of(path);
         let generation = self.generation.load(Ordering::SeqCst);
-        if let Some(k) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        if let Some(k) = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
             && k.path == path
             && k.account == account
             && k.no_keyring == no_keyring
@@ -505,7 +513,10 @@ impl ConfigCache {
         // (A load that moved the tokens wrote the file: kept from the next
         // load on, which finds nothing to move.)
         if FileStamp::of(path) == before {
-            let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+            let mut kept = self
+                .kept
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.generation.load(Ordering::SeqCst) == generation {
                 *kept = Some(Kept {
                     path: path.to_path_buf(),
@@ -675,7 +686,7 @@ impl Config {
             // where the config says they are. With WHINCHAT_NO_KEYRING=1 that is
             // a keyring another run of this profile moved them to: they
             // move back to the file at this run's next save.
-            match store().map(|s| s.get()) {
+            match store().map(SecretStore::get) {
                 Some(Ok(Some(json))) => {
                     config.apply_secrets(
                         serde_json::from_str(&json).context("Keyring entry is not valid")?,
@@ -743,7 +754,7 @@ impl Config {
                         memory_set(account, Some(secrets));
                         note_storage(TokenStorage::Memory);
                         tracing::warn!(
-                            "No keyring: removed the sign-in from the config file; it lasts until OST quits"
+                            "No keyring: removed the sign-in from the config file; it lasts until the app quits"
                         );
                         write_private(path, toml::to_string_pretty(&on_disk)?.as_bytes())?;
                     }
@@ -822,7 +833,7 @@ impl Config {
             // keyring and its loads never ask for one (TASK-0471). The
             // keyring is only opened when the config names it.
             if (self.tokens_in_keyring || on_disk_in_keyring(path))
-                && let Some(Err(e)) = store().map(|s| s.delete())
+                && let Some(Err(e)) = store().map(SecretStore::delete)
             {
                 tracing::warn!("Could not remove the sign-in from the keyring: {e}");
             }
@@ -846,7 +857,7 @@ impl Config {
                         to_file(&mut on_disk, secrets);
                     } else {
                         tracing::warn!(
-                            "Keyring unavailable ({why}); keeping the sign-in in memory until OST quits"
+                            "Keyring unavailable ({why}); keeping the sign-in in memory until the app quits"
                         );
                         memory_set(account, secrets.any().then_some(secrets));
                         note_storage(TokenStorage::Memory);
@@ -856,7 +867,7 @@ impl Config {
         }
         let content = toml::to_string_pretty(&on_disk).context("Failed to serialize config")?;
         write_private(path, content.as_bytes())?;
-        if drop_keyring_copy && let Some(Err(e)) = store().map(|s| s.delete()) {
+        if drop_keyring_copy && let Some(Err(e)) = store().map(SecretStore::delete) {
             tracing::warn!("Could not remove the keyring's copy of the sign-in: {e}");
         }
         Ok(())
@@ -1041,9 +1052,9 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     let mut f = opts.open(&tmp).context("Failed to write config file")?;
     let written = f
         .write_all(bytes)
-        .and_then(|_| f.sync_all())
+        .and_then(|()| f.sync_all())
         .context("Failed to write config file")
-        .and_then(|_| fs::rename(&tmp, path).context("Failed to replace config file"));
+        .and_then(|()| fs::rename(&tmp, path).context("Failed to replace config file"));
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -1259,7 +1270,7 @@ pub fn hub_pins() -> Vec<String> {
 }
 
 /// The list with `upn` pinned (added at the end, at most
-/// MAX_PINNED_ORGS) or unpinned.
+/// `MAX_PINNED_ORGS`) or unpinned.
 pub fn with_hub_pin(mut list: Vec<String>, upn: &str, on: bool) -> Vec<String> {
     let upn = upn.to_lowercase();
     list.retain(|u| u != &upn);
@@ -1294,7 +1305,7 @@ pub fn profile_folders() -> Vec<String> {
 
 /// The note a sign-out leaves for the desktop app's next start (in the
 /// profile's config folder): wipe this profile's web storage (the embedded
-/// pages' Microsoft session, cookies and site data) before Qt WebEngine
+/// pages' Microsoft session, cookies and site data) before Qt `WebEngine`
 /// opens it.
 pub const WEB_WIPE_MARKER: &str = "wipe-web-storage";
 
@@ -1809,7 +1820,7 @@ mod storage_tests {
         assert_eq!(store.gets.get(), 4);
     }
 
-    /// Writing any config file through write_private (a save) forgets the
+    /// Writing any config file through `write_private` (a save) forgets the
     /// process' kept config.
     #[test]
     fn a_write_invalidates_the_process_cache() {

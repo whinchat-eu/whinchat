@@ -77,7 +77,10 @@ fn map_error(e: &anyhow::Error) -> Error {
             500..=599 => ErrorKind::Network,
             _ => ErrorKind::Service,
         }
-    } else if e.chain().any(|c| c.is::<reqwest::Error>()) {
+    } else if e
+        .chain()
+        .any(<dyn std::error::Error + 'static>::is::<reqwest::Error>)
+    {
         ErrorKind::Network
     } else {
         ErrorKind::Service
@@ -372,8 +375,7 @@ impl Backend for CorpBackend {
             let client = client().await?;
             let me = crate::api::me::whoami_data(&client)
                 .await
-                .map(|i| i.display_name)
-                .unwrap_or_default();
+                .map_or_default(|i| i.display_name);
             let chats = chat::list_chats_data(&client, limit)
                 .await
                 .map_err(|e| map_error(&e))?;
@@ -494,7 +496,7 @@ fn map_sign_in_error(e: &anyhow::Error) -> Error {
         auth::DeviceSignInFailure::Declined => ErrorKind::SignInDeclined,
         auth::DeviceSignInFailure::Expired => ErrorKind::SignInExpired,
         auth::DeviceSignInFailure::Blocked => ErrorKind::SignInBlocked,
-        _ => return map_error(e),
+        auth::DeviceSignInFailure::Failed => return map_error(e),
     };
     Error::new(kind, crate::redact::scrub_secrets(&text))
 }
@@ -560,6 +562,9 @@ mod tests {
         let b = CorpBackend::new();
         let c = ConversationId("c".into());
         assert_eq!(b.id(), "corp");
-        assert!(b.send_message(&c, " ").await.unwrap_err().kind() == ErrorKind::InvalidInput);
+        assert_eq!(
+            b.send_message(&c, " ").await.unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
     }
 }

@@ -19,8 +19,7 @@ fn the_edit_box_keeps_links_stickers_emoji_and_contact_icons() {
             .to_string(),
     ];
     let marked = format!(
-        r#"<p>see <img src="{p}0"> and <img src="{p}1"><img src="{p}2"><img src="{p}9"><img src="{CUSTOM_EMOJI_SRC}doc-1" alt="party"><img src="{CONTACT_CARD_SRC}"></p>"#,
-        p = PIC_SRC
+        r#"<p>see <img src="{PIC_SRC}0"> and <img src="{PIC_SRC}1"><img src="{PIC_SRC}2"><img src="{PIC_SRC}9"><img src="{CUSTOM_EMOJI_SRC}doc-1" alt="party"><img src="{CONTACT_CARD_SRC}"></p>"#
     );
     let (html, media) = edit_form(&marked, &pics, &[]);
     // The Loop link goes back as its address.

@@ -58,11 +58,8 @@ impl Notify {
         let v: serde_json::Value = serde_json::from_str(settings).unwrap_or_default();
         let on = |k: &str| v.get(k).and_then(|x| x.as_str()) == Some("On");
         let all = on("allNewPosts");
-        let tag = v.get("tag").map(|_| on("tag")).unwrap_or(true);
-        let channel_team = v
-            .get("channelTeam")
-            .map(|_| on("channelTeam"))
-            .unwrap_or(true);
+        let tag = v.get("tag").is_none_or(|_| on("tag"));
+        let channel_team = v.get("channelTeam").is_none_or(|_| on("channelTeam"));
         let mode = if !alerts {
             NotifyMode::Mute
         } else if all {
@@ -238,8 +235,7 @@ fn follow_open(follow_all_rc: &str) -> bool {
         && follow_all_rc
             .rsplit(';')
             .next()
-            .map(|l| !l.contains(':'))
-            .unwrap_or(false)
+            .is_some_and(|l| !l.contains(':'))
 }
 
 pub fn chat_notify_from(
@@ -299,10 +295,7 @@ pub fn chat_notify_write(
         .get("dskNotif")
         .cloned()
         .unwrap_or(serde_json::Value::Null);
-    o.insert(
-        "everyone".into(),
-        everyone.map(on_off).unwrap_or(old_everyone),
-    );
+    o.insert("everyone".into(), everyone.map_or(old_everyone, on_off));
     o.insert(
         "dskNotif".into(),
         match dsk {
@@ -362,7 +355,7 @@ pub async fn chat_conversation(client: &TeamsClient, chat: &str) -> Result<serde
 /// else the chat's creation time.
 pub fn follow_mark(conv: &serde_json::Value) -> String {
     let last = conv["lastMessage"]["id"].as_str().unwrap_or_default();
-    if last.parse::<u64>().map(|n| n > 0).unwrap_or(false) {
+    if last.parse::<u64>().is_ok_and(|n| n > 0) {
         return last.to_string();
     }
     conv["threadProperties"]["createdat"]
@@ -485,6 +478,7 @@ pub fn team_link(
 /// does, show it for its creator (`favorite`), and with Recommend, show it
 /// for everyone (`PUT {mt}/beta/teams/{channel}/setDefaultChannel`, then
 /// `lastTimeFavorited`). Returns the new channel's id.
+#[allow(clippy::too_many_arguments)] // mirrors the request fields one to one
 pub async fn create_channel(
     client: &TeamsClient,
     team_thread: &str,
@@ -753,7 +747,7 @@ pub async fn add_private_channel_members(
     {
         let codes: Vec<String> = bad
             .iter()
-            .filter_map(|s| s.get("statusSubCode").map(|c| c.to_string()))
+            .filter_map(|s| s.get("statusSubCode").map(std::string::ToString::to_string))
             .collect();
         bail!("Some people couldn't be added ({})", codes.join(", "));
     }
@@ -848,7 +842,7 @@ pub async fn leave_channel(
 
 /// Teams' provisioning service and a token for it (its resource is
 /// teamsAndChannelsProvisioningServiceConstants.resource, prod
-/// https://templates.teams.microsoft.com).
+/// <https://templates.teams.microsoft.com>).
 pub(crate) async fn provisioning(client: &TeamsClient) -> Result<(String, String)> {
     let base = client
         .region_endpoint("teamsAndChannelsProvisioningService")
@@ -931,14 +925,14 @@ pub async fn archive_team(
 }
 
 /// Teams' body for a membership change (`updateType` Promoted, Demoted,
-/// Left or DemotedAndLeft).
+/// Left or `DemotedAndLeft`).
 pub fn membership_body(mri: &str, update_type: &str, group_id: &str) -> serde_json::Value {
     serde_json::json!({ "userMri": mri, "updateType": update_type, "groupId": group_id })
 }
 
 /// Change someone's membership of a team (`PUT {mt}/beta/teams/{teamThread}/members`):
 /// make them an owner (Promoted) or a member (Demoted), remove them (Left),
-/// or leave yourself (DemotedAndLeft). The service's error code when it
+/// or leave yourself (`DemotedAndLeft`). The service's error code when it
 /// says no (`OperationDeniedAsMemberIsLastAdminInTeam` for the last owner).
 pub async fn update_membership(
     client: &TeamsClient,
@@ -976,7 +970,7 @@ pub async fn update_membership(
     Ok(None)
 }
 
-/// Leave a team (DemotedAndLeft for yourself).
+/// Leave a team (`DemotedAndLeft` for yourself).
 pub async fn leave_team(
     client: &TeamsClient,
     team_thread: &str,
@@ -1016,7 +1010,7 @@ pub fn roster_from(v: &serde_json::Value) -> Vec<RosterMember> {
 }
 
 /// How many people the channel header's people popover shows (Teams'
-/// ChannelInfoPaneManager `sV`).
+/// `ChannelInfoPaneManager` `sV`).
 pub const RECENT_CONTRIBUTORS: usize = 6;
 
 /// Whether an MRI is a person's (Teams' recent contributors take users
@@ -1026,7 +1020,7 @@ fn is_person_mri(mri: &str) -> bool {
 }
 
 /// The channel's recent contributors as Teams' people popover finds them
-/// (ChannelInfoPaneGetDataHelper `M$n`): its reply chains newest activity
+/// (`ChannelInfoPaneGetDataHelper` `M$n`): its reply chains newest activity
 /// first, each chain's messages newest first, the people who wrote them,
 /// each once, up to [`RECENT_CONTRIBUTORS`]. `messages` is the channel's
 /// newest page (any order); a reply belongs to its post's chain.
@@ -1068,7 +1062,7 @@ pub fn recent_contributors(messages: &[super::messages::MessageView]) -> Vec<Str
 }
 
 /// The channel's recent contributors as Teams' roster asks for them
-/// (membersConnection RECENT_CONTRIBUTORS with `first`: a channel
+/// (membersConnection `RECENT_CONTRIBUTORS` with `first`: a channel
 /// meeting's People pane Suggestions take 5), then the channel thread's
 /// members until there are `first`, each with a display name.
 pub async fn channel_people_first(
@@ -1139,7 +1133,7 @@ pub async fn thread_members_in_order(
 }
 
 /// The channel header popover's People (Teams' membersConnection
-/// RECENT_CONTRIBUTORS): the channel's recent contributors, then its
+/// `RECENT_CONTRIBUTORS)`: the channel's recent contributors, then its
 /// members (the team's for a standard channel, the channel's own for a
 /// private or shared one; 20 of them, Teams' `KFe`) until there are six,
 /// named by one batched profile read; kept five minutes per channel
@@ -1264,7 +1258,7 @@ pub async fn team_roster(client: &TeamsClient, team_thread: &str) -> Result<Vec<
     with_users(&mut out, &at, &users);
     let ids: Vec<String> = out.iter().map(|m| m.mri.clone()).collect();
     if let Ok(tags) = super::teams::member_tags(client, team_thread, &ids).await {
-        for m in out.iter_mut() {
+        for m in &mut out {
             if let Some(t) = tags.iter().find(|(id, _)| id.eq_ignore_ascii_case(&m.mri)) {
                 m.tags = t.1.clone();
             }
@@ -1501,7 +1495,7 @@ pub struct Edit {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// "Conversational" (Threads) or "PostReply" (Posts).
+    /// "Conversational" (Threads) or "`PostReply`" (Posts).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1742,8 +1736,7 @@ pub fn general_channel_setting(settings: &str) -> u8 {
     serde_json::from_str::<serde_json::Value>(settings)
         .ok()
         .and_then(|v| v["userSettings"]["generalChannelSetting"].as_u64())
-        .map(|n| n.min(2) as u8)
-        .unwrap_or(0)
+        .map_or(0, |n| n.min(2) as u8)
 }
 
 /// The settings with General's posting choice changed and everything else
@@ -1780,7 +1773,7 @@ pub fn with_general_channel_setting(settings: &str, value: u8) -> Result<String>
     Ok(v.to_string())
 }
 
-/// Where one JSON value that starts at `at` ends (serde_json reads it, so
+/// Where one JSON value that starts at `at` ends (`serde_json` reads it, so
 /// commas and braces inside strings are skipped correctly).
 fn json_value_end(s: &str, at: usize) -> Option<usize> {
     let mut it =
@@ -1790,11 +1783,7 @@ fn json_value_end(s: &str, at: usize) -> Option<usize> {
 }
 
 fn skip_ws(s: &str, mut at: usize) -> usize {
-    while s
-        .as_bytes()
-        .get(at)
-        .is_some_and(|b| b.is_ascii_whitespace())
-    {
+    while s.as_bytes().get(at).is_some_and(u8::is_ascii_whitespace) {
         at += 1;
     }
     at
@@ -2134,15 +2123,11 @@ pub fn channel_settings_from(s: &str) -> ChannelSettings {
     };
     let n = |k: &str| v[k].as_u64();
     ChannelSettings {
-        post: n("postPermissions")
-            .map(|p| p.min(2) as u8)
-            .unwrap_or(d.post),
-        replies: n("allowReplies").map(|x| x == 0).unwrap_or(d.replies),
-        pins: n("allowPinPosts").map(|x| x == 0).unwrap_or(d.pins),
-        bots: n("allowBotsPost").map(|x| x != 0).unwrap_or(d.bots),
-        connectors: n("allowConnectorsPost")
-            .map(|x| x != 0)
-            .unwrap_or(d.connectors),
+        post: n("postPermissions").map_or(d.post, |p| p.min(2) as u8),
+        replies: n("allowReplies").map_or(d.replies, |x| x == 0),
+        pins: n("allowPinPosts").map_or(d.pins, |x| x == 0),
+        bots: n("allowBotsPost").map_or(d.bots, |x| x != 0),
+        connectors: n("allowConnectorsPost").map_or(d.connectors, |x| x != 0),
     }
 }
 
@@ -2342,7 +2327,7 @@ pub async fn profile_search(
 }
 
 /// How many people Teams' channel @ suggests before anything is typed
-/// (MentionsManagerUsers' zero state: getFilteredThreadMembers(…, 10)).
+/// (`MentionsManagerUsers`' zero state: getFilteredThreadMembers(…, 10)).
 pub const MENTION_ZERO_STATE: usize = 10;
 /// How many people Teams' channel @ search asks the profile service for
 /// (defaultNumberOfTopResultsFromUps, 15 on winpc 2026-12-01).
@@ -2478,7 +2463,7 @@ pub fn mention_channels_from(
 }
 
 /// `mention_channels_from` for a team's thread, read from the chat service
-/// and kept a minute (Teams' MentionsManagerTeamsChannels thread cache).
+/// and kept a minute (Teams' `MentionsManagerTeamsChannels` thread cache).
 pub async fn mention_channels(
     client: &TeamsClient,
     team_thread: &str,
@@ -2498,23 +2483,22 @@ pub async fn mention_channels(
         .ok()
         .and_then(|c| c.as_ref()?.get(team_thread).cloned())
         .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(60));
-    let thread = match cached {
-        Some((_, v)) => v,
-        None => {
-            let url = format!(
-                "{}/v1/threads/{}?view=msnp24Equivalent",
-                client.chat_service_url(),
-                enc(team_thread)
+    let thread = if let Some((_, v)) = cached {
+        v
+    } else {
+        let url = format!(
+            "{}/v1/threads/{}?view=msnp24Equivalent",
+            client.chat_service_url(),
+            enc(team_thread)
+        );
+        let v: serde_json::Value = client.chat_get(&url).await?.json().await.context("Team")?;
+        if let Ok(mut c) = CACHE.lock() {
+            c.get_or_insert_with(HashMap::new).insert(
+                team_thread.to_string(),
+                (std::time::Instant::now(), v.clone()),
             );
-            let v: serde_json::Value = client.chat_get(&url).await?.json().await.context("Team")?;
-            if let Ok(mut c) = CACHE.lock() {
-                c.get_or_insert_with(HashMap::new).insert(
-                    team_thread.to_string(),
-                    (std::time::Instant::now(), v.clone()),
-                );
-            }
-            v
         }
+        v
     };
     let me = client.self_mri().unwrap_or_default();
     Ok(mention_channels_from(&thread, &me, owner))
@@ -2605,10 +2589,10 @@ pub fn add_candidate_from(v: &serde_json::Value) -> Option<AddCandidate> {
         mri: if group {
             String::new()
         } else {
-            v["mri"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| crate::identity::work_user_mri(&object_id))
+            v["mri"].as_str().map_or_else(
+                || crate::identity::work_user_mri(&object_id),
+                str::to_string,
+            )
         },
         object_id,
         name: s("displayName"),
@@ -2700,7 +2684,7 @@ pub async fn team_member_mris(client: &TeamsClient, team_thread: &str) -> Result
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|m| m["id"].as_str().map(|s| s.to_ascii_lowercase()))
+        .filter_map(|m| m["id"].as_str().map(str::to_ascii_lowercase))
         .collect())
 }
 
@@ -2763,7 +2747,7 @@ pub async fn add_team_members(
         v["value"][k]
             .as_array()
             .or_else(|| v[k].as_array())
-            .map(|a| a.len())
+            .map(std::vec::Vec::len)
     };
     let failed = count("erroredMembers").unwrap_or(0);
     Ok(AddOutcome {
@@ -2833,7 +2817,7 @@ pub struct Analytics {
 pub fn analytics_from(v: &serde_json::Value) -> Result<Analytics> {
     if let Some(code) = v.get("errorCode").filter(|c| !c.is_null())
         && code.as_str() != Some("")
-        && !matches!(code.as_i64(), Some(0) | Some(2))
+        && !matches!(code.as_i64(), Some(0 | 2))
     {
         bail!("Analytics error {code}");
     }
@@ -2964,7 +2948,7 @@ pub struct CrossTeamAnalytics {
 pub fn cross_team_analytics_from(v: &serde_json::Value) -> Result<CrossTeamAnalytics> {
     if let Some(code) = v.get("errorCode").filter(|c| !c.is_null())
         && code.as_str() != Some("")
-        && !matches!(code.as_i64(), Some(0) | Some(2))
+        && !matches!(code.as_i64(), Some(0 | 2))
     {
         bail!("Analytics error {code}");
     }
@@ -3102,8 +3086,7 @@ pub fn invitations_from(v: &serde_json::Value) -> Vec<ChannelInvitation> {
                 // OID:{group}@{tenant}
                 channel_tenant: prefixed
                     .rsplit_once('@')
-                    .map(|(_, t)| t.to_string())
-                    .unwrap_or_default(),
+                    .map_or_default(|(_, t)| t.to_string()),
                 inviter: Some(s(i, "/inviter/displayName"))
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| s(i, "/inviter/decoratedDisplayName")),
@@ -3214,11 +3197,8 @@ pub async fn share_with_team_owner(
         .into_iter()
         .flatten()
         .filter_map(|e| {
-            e.get("errorCode").map(|c| {
-                c.as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| c.to_string())
-            })
+            e.get("errorCode")
+                .map(|c| c.as_str().map_or_else(|| c.to_string(), str::to_string))
         })
         .collect())
 }

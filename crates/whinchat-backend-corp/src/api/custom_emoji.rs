@@ -72,10 +72,7 @@ pub fn valid_name(name: &str) -> bool {
 /// non-word characters and `_` as `-`, runs of `-` collapsed and trimmed;
 /// empty unless it is a valid name.
 pub fn default_name(file_name: &str) -> String {
-    let stem = file_name
-        .rsplit_once('.')
-        .map(|(s, _)| s)
-        .unwrap_or(file_name);
+    let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
     let mut out = String::new();
     for c in stem.to_lowercase().chars() {
         let c = if c.is_alphanumeric() && c.is_ascii() {
@@ -135,7 +132,7 @@ pub fn parse_list(v: &serde_json::Value) -> Vec<CustomEmoji> {
         .flatten()
         .filter_map(|c| c.get("emoticons")?.as_array())
         .flatten()
-        .filter(|e| e.get("isDeleted").and_then(|d| d.as_bool()) != Some(true))
+        .filter(|e| e.get("isDeleted").and_then(serde_json::Value::as_bool) != Some(true))
         .filter_map(parse)
         .collect();
     out.sort_by_key(|e| std::cmp::Reverse(e.created_on));
@@ -303,7 +300,7 @@ pub async fn effective_policies(
     serde_json::from_str(&text).context("Effective policies reply")
 }
 
-/// Your Teams messaging policy (effective_policies' teamsMessagingPolicy).
+/// Your Teams messaging policy (`effective_policies`' teamsMessagingPolicy).
 pub async fn messaging_policy(client: &TeamsClient) -> Result<serde_json::Value> {
     effective_policies(client, &["teamsMessagingPolicy"]).await
 }
@@ -319,7 +316,7 @@ pub fn find_bool(v: &serde_json::Value, key: &str) -> Option<bool> {
     match v {
         serde_json::Value::Object(m) => m
             .get(key)
-            .and_then(|b| b.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .or_else(|| m.values().find_map(|c| find_bool(c, key))),
         serde_json::Value::Array(a) => a.iter().find_map(|c| find_bool(c, key)),
         _ => None,

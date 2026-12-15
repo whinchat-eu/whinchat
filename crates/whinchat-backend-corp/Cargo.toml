@@ -72,5 +72,5 @@ test-support = []
 # Hooks into private parsers for fuzz targets; adds `fuzzing` modules only.
 fuzzing = []
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ost_coverage)"] }
+[lints]
+workspace = true

@@ -83,7 +83,7 @@ pub struct Outgoing {
     /// a video clip's.
     #[serde(default)]
     pub ams_references: Vec<String>,
-    /// Pasted pictures' BlurHash (Teams' `properties.blurHash`,
+    /// Pasted pictures' `BlurHash` (Teams' `properties.blurHash`,
     /// `[{blurhash, imageId}]`); empty for none.
     #[serde(default)]
     pub blur_hash: Vec<(String, String)>,
@@ -103,10 +103,10 @@ pub struct Outgoing {
     /// message that isn't fanned out to bots (`skipfanouttobots`).
     #[serde(default)]
     pub bot_message_back: bool,
-    /// A Loop component made in the compose box (Teams' FluidEmbedCard).
+    /// A Loop component made in the compose box (Teams' `FluidEmbedCard`).
     #[serde(default)]
     pub loop_component: Option<LoopEmbed>,
-    /// A channel post's Change permissions: "AuthorAndOwners" (You and
+    /// A channel post's Change permissions: "`AuthorAndOwners`" (You and
     /// moderators); "" for everyone (Teams then sends none).
     #[serde(default)]
     pub reply_permission: String,
@@ -124,7 +124,7 @@ pub struct LoopEmbed {
     pub card_client_id: String,
 }
 
-/// The message's FluidEmbedCard span (as Teams writes it after the text,
+/// The message's `FluidEmbedCard` span (as Teams writes it after the text,
 /// captured 2026-11-20, "OST TEST 85 loop component from Teams").
 pub fn loop_embed_span(card_client_id: &str) -> String {
     format!(
@@ -162,7 +162,7 @@ fn is_channel_post(conversation: &str) -> bool {
 
 /// Teams' announcement banner card (`announcement-card-` and 32 hex): a
 /// colour scheme, or a picture (Teams sends the crop as both images, with
-/// appName "AnnouncementBanner").
+/// appName "`AnnouncementBanner`").
 fn banner_card(theme: &str, image: Option<&BannerImage>) -> String {
     let mut b = [0u8; 16];
     if getrandom::fill(&mut b).is_err() {
@@ -581,14 +581,11 @@ fn location_id(resp: &reqwest::Response) -> Option<String> {
 
 /// POST the message, retrying as Teams' transport does.
 pub async fn post(o: &Outgoing) -> PostResult {
-    let mut client = match TeamsClient::new().await {
-        Ok(c) => c,
-        Err(_) => {
-            return PostResult::Failed {
-                status: None,
-                body: String::new(),
-            };
-        }
+    let Ok(mut client) = TeamsClient::new().await else {
+        return PostResult::Failed {
+            status: None,
+            body: String::new(),
+        };
     };
     // Teams' send-time preview (URLPreviewSerializer): the first link,
     // within postSendTimeoutInMs (3 s).
@@ -601,7 +598,7 @@ pub async fn post(o: &Outgoing) -> PostResult {
             )
             .await
             .ok()
-            .and_then(|r| r.ok())
+            .and_then(std::result::Result::ok)
             .flatten(),
             None => None,
         };
@@ -663,7 +660,7 @@ pub async fn post(o: &Outgoing) -> PostResult {
                 let v: serde_json::Value = resp.json().await.unwrap_or_default();
                 let arrival_ms = v
                     .get("OriginalArrivalTime")
-                    .and_then(|t| t.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(o.arrival_ms);
                 return match id {
                     Some(id) => PostResult::Delivered {
@@ -811,26 +808,20 @@ pub fn lie_view(o: &Outgoing) -> MessageView {
             .map(|t| super::messages::Announcement {
                 title: o.title.clone(),
                 color_theme: t.clone(),
-                image_url: o
-                    .banner_image
-                    .as_ref()
-                    .map(|i| i.src.clone())
-                    .unwrap_or_default(),
+                image_url: o.banner_image.as_ref().map_or_default(|i| i.src.clone()),
                 image_width: o.banner_image.as_ref().map_or(0, |i| i.width),
                 image_height: o.banner_image.as_ref().map_or(0, |i| i.height),
                 image_local: o
                     .banner_image
                     .as_ref()
-                    .map(|i| format!("file://{}", i.path))
-                    .unwrap_or_default(),
+                    .map_or_default(|i| format!("file://{}", i.path)),
                 ..Default::default()
             }),
         // A channel reply goes under its post.
         root_id: o
             .conversation_id
             .split_once(";messageid=")
-            .map(|(_, post)| post.to_string())
-            .unwrap_or_default(),
+            .map_or_default(|(_, post)| post.to_string()),
         // Its link preview (from compose, or found as it went), as the
         // service's copy will carry it.
         url_preview: o.url_preview.clone().filter(|p| p.enabled && p.is_valid()),
@@ -888,7 +879,7 @@ impl Outbox {
     /// Open the outbox stored at `path` (None: memory only). Messages that
     /// were in flight when OST stopped are replayed like Retrying ones.
     pub fn open(path: Option<PathBuf>) -> Arc<Self> {
-        let mut entries: Vec<Outgoing> = path.as_deref().map(load).unwrap_or_default();
+        let mut entries: Vec<Outgoing> = path.as_deref().map_or_default(load);
         let now = now_ms();
         entries.retain(|o| {
             !(o.state == SendState::Delivered && now - o.arrival_ms > DELIVERED_KEEP_MS)
@@ -909,7 +900,10 @@ impl Outbox {
 
     fn save_and_notify(&self) {
         if let Some(p) = &self.path {
-            let _order = self.persist.lock().unwrap_or_else(|e| e.into_inner());
+            let _order = self
+                .persist
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let entries = self.entries.lock().unwrap().clone();
             let write = || -> Result<()> {
                 // (Owner-only, atomic: a unique temporary file, synced and
@@ -1307,11 +1301,7 @@ mod tests {
     fn transport_retries_as_teams() {
         let mut c = Counts::default();
         let d: Vec<u64> = (0..5)
-            .map(|a| {
-                transport_retry(a, None, &mut c, None)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0)
-            })
+            .map(|a| transport_retry(a, None, &mut c, None).map_or(0, |d| d.as_millis() as u64))
             .collect();
         assert_eq!(d, vec![1000, 2000, 4000, 8000, 0]);
         let mut c = Counts::default();

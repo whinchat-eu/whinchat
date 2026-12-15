@@ -235,7 +235,7 @@ impl TrouterSocket {
                                     "body": body
                                 })
                             ),
-                            None => format!("3:::{{\"id\":{},\"status\":200}}", req_id),
+                            None => format!("3:::{{\"id\":{req_id},\"status\":200}}"),
                         };
                         tracing::debug!("Trouter response: {}", resp);
                         self.outbox.push_back(Message::Text(resp.into()));
@@ -244,7 +244,7 @@ impl TrouterSocket {
                     // Auto-ack Socket.IO event frames (5:ID::)
                     // Without acks, the server retries indefinitely and blocks new events.
                     if let Some(ack_id) = extract_socketio_ack_id(&frame.text) {
-                        let ack = format!("6:{}::", ack_id);
+                        let ack = format!("6:{ack_id}::");
                         tracing::debug!("Socket.IO ack: {}", ack);
                         self.outbox.push_back(Message::Text(ack.into()));
                     }
@@ -347,9 +347,8 @@ pub(crate) mod tests {
         .await;
         let mut sock = connect_local(&url).await;
         let started = std::time::Instant::now();
-        let err = match sock.recv_live(Duration::from_millis(300)).await {
-            Err(e) => e,
-            Ok(_) => panic!("a silent socket returned a frame"),
+        let Err(err) = sock.recv_live(Duration::from_millis(300)).await else {
+            panic!("a silent socket returned a frame")
         };
         assert!(err.to_string().contains("sent nothing"), "{err:#}");
         let waited = started.elapsed();
@@ -386,7 +385,7 @@ pub(crate) mod tests {
                     let f = f.unwrap().unwrap();
                     ids.push(f.data.and_then(|d| d.id).unwrap());
                 }
-                _ = tokio::time::sleep(Duration::from_micros(20)) => {}
+                () = tokio::time::sleep(Duration::from_micros(20)) => {}
             }
         }
         assert_eq!(ids, (1..=N).collect::<Vec<_>>());

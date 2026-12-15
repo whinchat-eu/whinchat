@@ -12,5 +12,8 @@ fluent-bundle = "0.16.0"
 futures-core = "0.3"
 unic-langid = "0.9.6"
 
+[lints]
+workspace = true
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }

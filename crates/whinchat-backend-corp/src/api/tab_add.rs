@@ -136,7 +136,9 @@ pub fn stored_name(name: &str, others: &[String]) -> String {
 pub const CALENDAR_APP: &str = "44263ed4-f1ac-4e96-93aa-d24dd50459ea";
 
 fn order_of(t: &serde_json::Value) -> f64 {
-    t.get("order").and_then(|o| o.as_f64()).unwrap_or(f64::MAX)
+    t.get("order")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(f64::MAX)
 }
 
 /// A conversation thread id (or a channel post, [`meeting_post`]),

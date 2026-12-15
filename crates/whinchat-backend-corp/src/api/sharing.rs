@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The part of OST's SharePoint sharing that people's pictures need.
+//! The part of OST's `SharePoint` sharing that people's pictures need.
 
 use anyhow::{Context, Result};
 
@@ -11,9 +11,9 @@ pub fn user_photo_path(address: &str) -> String {
     format!("/users/{who}/photos/96x96/$value")
 }
 
-/// The picture SharePoint's dialogs show for someone, by sign-in address:
+/// The picture `SharePoint`'s dialogs show for someone, by sign-in address:
 /// their directory photo (Graph), or `None` when they have none (the
-/// dialogs then show SharePoint's grey figure, which the app draws).
+/// dialogs then show `SharePoint`'s grey figure, which the app draws).
 pub async fn user_photo(
     client: &super::client::TeamsClient,
     address: &str,

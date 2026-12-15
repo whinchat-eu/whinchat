@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The message requests against the local test server
-//! (src/test_support.rs): reading pages and single messages, editing,
+//! (`src/test_support.rs)`: reading pages and single messages, editing,
 //! deleting, reactions, read state and the user properties behind them.
 
 use super::*;

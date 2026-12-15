@@ -90,7 +90,7 @@ pub fn current_endpoint() -> Option<(String, String)> {
     }
     CURRENT_ENDPOINT
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
 }
 
@@ -200,12 +200,16 @@ type EndpointSlot = std::sync::Mutex<Option<(String, String)>>;
 impl PublishedEndpoints {
     fn publish(call: Option<(String, String)>, better_together: Option<(String, String)>) -> Self {
         if let Some(c) = &call {
-            *CURRENT_ENDPOINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(c.clone());
+            *CURRENT_ENDPOINT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(c.clone());
             // A call waiting for the push channel goes on now.
             ENDPOINT_PUBLISHED.notify_waiters();
         }
         if let Some(b) = &better_together {
-            *BETTER_TOGETHER.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.clone());
+            *BETTER_TOGETHER
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(b.clone());
         }
         Self {
             call,
@@ -217,7 +221,9 @@ impl PublishedEndpoints {
 impl Drop for PublishedEndpoints {
     fn drop(&mut self) {
         fn withdraw(slot: &EndpointSlot, ours: &Option<(String, String)>) {
-            let mut cur = slot.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cur = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if ours.is_some() && *cur == *ours {
                 *cur = None;
             }
@@ -262,8 +268,7 @@ async fn current_skype_token(session_token: &str) -> String {
         Ok(c) => c
             .get_skype_token()
             .filter(|t| !t.is_expired())
-            .map(|t| t.token)
-            .unwrap_or_else(|| session_token.to_string()),
+            .map_or_else(|| session_token.to_string(), |t| t.token),
         Err(e) => {
             tracing::warn!("Trouter: no renewed Skype token ({e:#}); using the session's");
             session_token.to_string()
@@ -374,9 +379,8 @@ where
 {
     // A personal account runs a second socket for its calls, as Teams for
     // personal use does.
-    let personal = Config::load()
-        .ok()
-        .is_some_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()));
+    let personal =
+        Config::load().is_ok_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()));
     if personal && opts.calling_socket {
         let (chat, calls) = tokio::join!(
             listen_chat(opts, &shutdown),
@@ -409,8 +413,8 @@ where
                 );
 
                 tokio::select! {
-                    _ = time::sleep(Duration::from_secs(1)) => {}
-                    _ = shutdown() => {
+                    () = time::sleep(Duration::from_secs(1)) => {}
+                    () = shutdown() => {
                         if opts.console { println!("Shutting down..."); }
                         return Ok(());
                     }
@@ -425,8 +429,8 @@ where
                 );
 
                 tokio::select! {
-                    _ = time::sleep(Duration::from_secs(backoff)) => {}
-                    _ = shutdown() => {
+                    () = time::sleep(Duration::from_secs(backoff)) => {}
+                    () = shutdown() => {
                         if opts.console { println!("Shutting down..."); }
                         return Ok(());
                     }
@@ -461,8 +465,8 @@ where
                     backoff
                 );
                 tokio::select! {
-                    _ = time::sleep(Duration::from_secs(backoff)) => {}
-                    _ = shutdown() => return Ok(()),
+                    () = time::sleep(Duration::from_secs(backoff)) => {}
+                    () = shutdown() => return Ok(()),
                 }
                 backoff = (backoff * 2).min(64);
             }
@@ -528,7 +532,7 @@ where
                     break DisconnectReason::Error(e.context("Heartbeat send failed"));
                 }
             }
-            _ = &mut re_register_deadline => {
+            () = &mut re_register_deadline => {
                 let (h, tok, surl, ep) = (http.clone(), token.clone(), session.surl.clone(), epid.clone());
                 re_registering = Some(crate::task_guard::AbortOnDrop::spawn(renew_registration(tok, move |t| {
                     let (h, surl, ep) = (h.clone(), surl.clone(), ep.clone());
@@ -545,14 +549,14 @@ where
                     }
                 }
             }
-            _ = &mut session_deadline => {
+            () = &mut session_deadline => {
                 if defer_rotation() {
                     session_deadline = Box::pin(time::sleep(ROTATION_RETRY));
                     continue;
                 }
                 break DisconnectReason::Error(anyhow::anyhow!("Session max age reached"));
             }
-            _ = shutdown() => break DisconnectReason::Shutdown,
+            () = shutdown() => break DisconnectReason::Shutdown,
         }
     };
     Ok(reason)
@@ -572,23 +576,16 @@ where
     let config = config_with_live_token().await?;
 
     let skype_token = config.get_skype_token().with_context(|| {
-        if crate::api::client::desktop_wording() {
-            format!(
-                "No skype token found. {}",
-                crate::api::client::sign_in_first()
-            )
-        } else {
-            "No skype token found. Run `teams-cli login` first.".to_string()
-        }
+        format!(
+            "No skype token found. {}",
+            crate::api::client::sign_in_first()
+        )
     })?;
     if skype_token.is_expired() {
-        if crate::api::client::desktop_wording() {
-            anyhow::bail!(
-                "Skype token expired. {}",
-                crate::api::client::sign_in_again()
-            );
-        }
-        anyhow::bail!("Skype token expired. Run `teams-cli login` to refresh.");
+        anyhow::bail!(
+            "Skype token expired. {}",
+            crate::api::client::sign_in_again()
+        );
     }
 
     let skype_token_str = &skype_token.token;
@@ -626,10 +623,10 @@ where
         .await?
         .context("Connection closed before handshake")?;
 
-    if !frame.text.starts_with("1::") {
-        tracing::warn!("Expected 1:: handshake, got: {}", frame.text);
-    } else {
+    if frame.text.starts_with("1::") {
         tracing::info!("Received handshake frame");
+    } else {
+        tracing::warn!("Expected 1:: handshake, got: {}", frame.text);
     }
 
     // 5. Register with registrar. Nothing is pushed to an unregistered
@@ -749,7 +746,7 @@ where
                             if let Some(ref reg_url) = session.registrar_url {
                                 let (h, tok, reg, surl, ep) = (
                                     http.clone(),
-                                    skype_token_str.to_string(),
+                                    skype_token_str.clone(),
                                     reg_url.clone(),
                                     session.surl.clone(),
                                     epid.clone(),
@@ -771,7 +768,7 @@ where
                         {
                             awaiting_ack = None;
                         }
-                        handle_frame(&frame, &http, skype_token_str, opts).await
+                        handle_frame(&frame, &http, skype_token_str, opts).await;
                     }
                     Ok(None) => {
                         break DisconnectReason::Error(anyhow::anyhow!("WebSocket closed by server"));
@@ -789,7 +786,7 @@ where
                     }
                 });
             }
-            _ = &mut second_report, if !second_sent => {
+            () = &mut second_report, if !second_sent => {
                 second_sent = true;
                 awaiting_ack = report_activity(&mut ws, &cv_base, reported_locked, &mut msg_id, &mut cv_n).await.or(awaiting_ack);
             }
@@ -807,7 +804,7 @@ where
                     }
                 }
             }
-            _ = async { unlock_debounce.as_mut().unwrap().await }, if unlock_debounce.is_some() => {
+            () = async { unlock_debounce.as_mut().unwrap().await }, if unlock_debounce.is_some() => {
                 unlock_debounce = None;
                 if !presence.borrow().locked && reported_locked {
                     reported_locked = false;
@@ -821,9 +818,9 @@ where
                     });
                 }
             }
-            _ = async {
+            () = async {
                 let (_, at) = awaiting_ack.expect("guarded");
-                time::sleep_until((at + Duration::from_secs(10)).into()).await
+                time::sleep_until((at + Duration::from_secs(10)).into()).await;
             }, if awaiting_ack.is_some() => {
                 break DisconnectReason::Error(anyhow::anyhow!("user.activity not acknowledged in 10 s"));
             }
@@ -832,11 +829,11 @@ where
                     break DisconnectReason::Error(e.context("Heartbeat send failed"));
                 }
             }
-            _ = &mut re_register_deadline => {
+            () = &mut re_register_deadline => {
                 tracing::info!("Re-registering with registrar (TTL refresh)");
                 let (h, tok, reg, surl, ep, btt) = (
                     http.clone(),
-                    skype_token_str.to_string(),
+                    skype_token_str.clone(),
                     session.registrar_url.clone(),
                     session.surl.clone(),
                     epid.clone(),
@@ -860,7 +857,7 @@ where
                     }
                 }
             }
-            _ = &mut session_deadline => {
+            () = &mut session_deadline => {
                 if defer_rotation() {
                     session_deadline = Box::pin(time::sleep(ROTATION_RETRY));
                     continue;
@@ -868,7 +865,7 @@ where
                 tracing::info!("Session max age reached (1h), forcing reconnect for fresh session");
                 break DisconnectReason::Error(anyhow::anyhow!("Session max age reached"));
             }
-            _ = shutdown() => {
+            () = shutdown() => {
                 if opts.console { println!("Shutting down..."); }
                 break DisconnectReason::Shutdown;
             }
@@ -900,7 +897,7 @@ static BETTER_TOGETHER: std::sync::Mutex<Option<(String, String)>> = std::sync::
 pub fn better_together_endpoint() -> Option<(crate::api::better_together::Endpoint, String)> {
     let (surl, registrar) = BETTER_TOGETHER
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()?;
     let ep = crate::api::better_together::Endpoint::from_surl(
         registrar::calling_registration_id(),
@@ -926,8 +923,7 @@ fn dump_frame(frame: &str) {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_millis());
     let path = std::path::Path::new(&dir).join(format!("{ts}-{n:05}.txt"));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -991,7 +987,7 @@ async fn handle_frame(
             if is_call {
                 let (body, internal) = socket_call_event(json_str);
                 if internal {
-                    tracing::warn!("dropped a pushed call event on one of OST's own paths");
+                    tracing::warn!("dropped a pushed call event on one of its own paths");
                     return;
                 }
                 publish(EventKind::Call, body.clone());
@@ -1046,7 +1042,7 @@ async fn handle_frame(
 
         if let Some((body, internal)) = data_frame_call(data) {
             if internal {
-                tracing::warn!("dropped a pushed call event on one of OST's own paths");
+                tracing::warn!("dropped a pushed call event on one of its own paths");
                 return;
             }
             say!("[CALL] Event: {}", body);
@@ -1115,7 +1111,7 @@ impl DataFrame {
         let Value::Object(mut obj) = parse_json(payload)? else {
             return None;
         };
-        let id = obj.get("id").and_then(|i| i.as_i64());
+        let id = obj.get("id").and_then(serde_json::Value::as_i64);
         let mut data = match take(&mut obj, "data") {
             Some(Value::Object(d)) => Some(d),
             _ => None,
@@ -1264,7 +1260,7 @@ pub(crate) fn data_frame_event(data: &DataFrame) -> Option<String> {
 }
 
 /// A calendar change pushed to Teams' `/tpsUpdate` listener (its CDL
-/// worker's DesktopCalendar and TPS sync engines): `…/tpsUpdate/calendar`
+/// worker's `DesktopCalendar` and TPS sync engines): `…/tpsUpdate/calendar`
 /// with a `CalendarScenario` body, e.g. `{"eventType":"CalendarScenario",
 /// "rawPayload":"{\"ActionType\":\"Create\",…,\"EventInfo\":{…}}"}`
 /// (seen on OST's socket and Teams' for OST Test 2, 2026-12-09: Create,
@@ -1311,7 +1307,7 @@ pub(crate) fn data_frame_call(data: &DataFrame) -> Option<(String, bool)> {
         let body_json = data
             .json
             .as_ref()
-            .map_or_else(|| "null".to_string(), |v| v.to_string());
+            .map_or_else(|| "null".to_string(), std::string::ToString::to_string);
         let mut v = format!(
             "{{\"body\":{body_json},\"callAgentPath\":{}",
             serde_json::Value::from(path)
@@ -1347,9 +1343,9 @@ pub(crate) fn data_frame_call(data: &DataFrame) -> Option<(String, bool)> {
 /// to the socket's own path, `…/v4/f/<id>/`, for its `SkypeSpacesWeb`
 /// registration; captured from Teams for personal use 2026-11-28).
 fn is_call_controller_event(v: &serde_json::Value) -> bool {
-    v.get("evt").is_some_and(|e| e.is_u64())
-        && (v.get("gp").is_some_and(|p| p.is_string())
-            || v.get("cp").is_some_and(|p| p.is_string()))
+    v.get("evt").is_some_and(serde_json::Value::is_u64)
+        && (v.get("gp").is_some_and(serde_json::Value::is_string)
+            || v.get("cp").is_some_and(serde_json::Value::is_string))
 }
 
 /// Call-controller events wrap the notification as `{callId, callerId,
@@ -1381,7 +1377,7 @@ fn unwrap_call_value(v: &serde_json::Value) -> Option<String> {
 /// call acceptance (its "synchronous Trouter response"). The Call
 /// Controller waits for this acknowledgement in the reply itself and ends
 /// the call with 408/10056 after 30 s without it, even when the same
-/// acknowledgement is also POSTed to the acceptance's link.
+/// acknowledgement is also `POSTed` to the acceptance's link.
 pub(crate) fn sync_reply(data: &DataFrame) -> Option<(u16, String)> {
     if let Some(ack) = better_together_ack(data) {
         return Some(ack);
@@ -1390,7 +1386,7 @@ pub(crate) fn sync_reply(data: &DataFrame) -> Option<(u16, String)> {
 }
 
 /// Teams' acknowledgement of a Better Together command, sent in the
-/// Trouter reply (SlimCore's sendIncomingCommandResponse).
+/// Trouter reply (`SlimCore`'s sendIncomingCommandResponse).
 fn better_together_ack(data: &DataFrame) -> Option<(u16, String)> {
     let body = data.body.as_deref()?;
     let url = data.url.as_str();
@@ -1435,15 +1431,12 @@ pub(crate) fn trouter_callback(trouter_surl: &str, endpoint_id: &str, path: &str
         // Simple hash from endpoint_id + path to produce unique per-path values
         let mut h: u32 = 0x811c9dc5; // FNV-1a init
         for b in endpoint_id.bytes().chain(path.bytes()) {
-            h ^= b as u32;
+            h ^= u32::from(b);
             h = h.wrapping_mul(0x01000193);
         }
         h
     });
-    format!(
-        "{}callAgent/{}/{}/{}",
-        trouter_surl, endpoint_id, hash, path
-    )
+    format!("{trouter_surl}callAgent/{endpoint_id}/{hash}/{path}")
 }
 
 /// `callAcceptanceAcknowledgement` with the links Teams sends back.
@@ -1551,7 +1544,7 @@ async fn report_activity(
         "name": "user.activity",
         "args": [{"state": if locked { "inactive" } else { "active" }, "cv": format!("{cv_base}.0.{cv_n}")}],
     });
-    match ws.send_text(&format!("5:{}+::{}", msg_id, activity)).await {
+    match ws.send_text(&format!("5:{msg_id}+::{activity}")).await {
         Ok(()) => Some((*msg_id, Instant::now())),
         Err(e) => {
             tracing::warn!("user.activity send failed: {:#}", e);
@@ -1912,8 +1905,8 @@ mod data_frame_tests {
 
     fn counts() -> (usize, usize) {
         (
-            super::test_counts::PARSES.with(|c| c.get()),
-            super::test_counts::GUNZIPS.with(|c| c.get()),
+            super::test_counts::PARSES.with(std::cell::Cell::get),
+            super::test_counts::GUNZIPS.with(std::cell::Cell::get),
         )
     }
 
@@ -2004,7 +1997,7 @@ mod data_frame_tests {
         let bt = || {
             super::BETTER_TOGETHER
                 .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone()
         };
         let first = super::PublishedEndpoints::publish(ep("a"), ep("a"));

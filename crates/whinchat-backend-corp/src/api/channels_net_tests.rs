@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The channel and team requests against the local test server
-//! (src/test_support.rs): what each sends and how it reads the answers.
+//! (`src/test_support.rs)`: what each sends and how it reads the answers.
 
 use super::*;
 use crate::test_support::{MockServer, Reply, Request, signed_in_config};

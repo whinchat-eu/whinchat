@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The send pipeline against the local test server (src/test_support.rs):
+//! The send pipeline against the local test server (`src/test_support.rs)`:
 //! the POST and its retries, replays, Retry and the queue's states.
 
 use super::*;
@@ -504,7 +504,7 @@ async fn a_retry_that_fails_again_can_be_retried() {
 
 /// A send the chat service refuses with 401 is sent once more with a
 /// renewed token, even when the stored one wasn't near its expiry (so
-/// TeamsClient::new alone would have kept it).
+/// `TeamsClient::new` alone would have kept it).
 #[tokio::test]
 async fn an_unauthorized_send_goes_again_with_a_renewed_token() {
     let _one = crate::auth::oauth::net_tests::ONE_AT_A_TIME.lock().await;

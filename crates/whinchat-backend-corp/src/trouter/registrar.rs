@@ -41,8 +41,8 @@ const REGISTRATIONS: &[RegEntry] = &[
 
 /// Register our trouter endpoint with the Teams registrar service.
 ///
-/// Performs three separate registrations (TeamsCDLWebWorker, SkypeSpacesWeb,
-/// NextGenCalling) as the real Teams client does.
+/// Performs three separate registrations (`TeamsCDLWebWorker`, `SkypeSpacesWeb`,
+/// `NextGenCalling`) as the real Teams client does.
 pub async fn register(
     http: &reqwest::Client,
     skype_token: &str,
@@ -126,7 +126,7 @@ fn calling_id_from(env: Option<String>, path: Option<std::path::PathBuf>) -> Str
 }
 
 /// Like [`register_with_endpoint`]; with `better_together` the calling
-/// (NextGenCalling) registration also carries Teams' Better Together
+/// (`NextGenCalling`) registration also carries Teams' Better Together
 /// transport, as Teams desktop registers it: a second Trouter transport
 /// with context `BetterTogether` at `<base>bettertogether/send` (`base`:
 /// the session's `url`, the socket's address for user-token senders), under the
@@ -297,7 +297,7 @@ pub async fn register_cdl(
         .context("Registrar POST failed")?;
     let status = resp.status();
     if !status.is_success() {
-        anyhow::bail!("Registrar CDL {} returned {}", template_key, status);
+        anyhow::bail!("Registrar CDL {template_key} returned {status}");
     }
     tracing::info!("Registrar CDL {} registration succeeded", template_key);
     Ok(())

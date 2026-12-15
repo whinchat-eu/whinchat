@@ -71,7 +71,7 @@ fn items(v: &Value, key: &str) -> Vec<Value> {
 }
 
 /// A hero, thumbnail or sign-in card (Teams' `_` with images and buttons;
-/// its labels, botcards_aria_label_*, in the app language).
+/// its labels, `botcards_aria_label`_*, in the app language).
 fn rich_card(c: &Value) -> String {
     use crate::i18n::{fill, tr_id};
     let mut s = String::new();

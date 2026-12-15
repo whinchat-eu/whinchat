@@ -721,6 +721,6 @@ fn share_this_file_records_are_teams() {
 #[test]
 fn message_ids_are_positive_and_differ() {
     let (a, b) = (rand_id(), rand_id());
-    assert!(a <= i64::MAX as u64 && b <= i64::MAX as u64);
+    assert!(i64::try_from(a).is_ok() && i64::try_from(b).is_ok());
     assert_ne!(a, b);
 }

@@ -93,7 +93,7 @@ struct SyncState {
 
 /// A Viva Engage community you belong to, as Teams' chat list lists it
 /// under Communities: the sync's `engageCommunities` (Teams 26304 keeps
-/// them as EngageCommunity conversations; read for test-account1 on
+/// them as `EngageCommunity` conversations; read for test-account1 on
 /// 2026-11-29).
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct Community {
@@ -129,7 +129,11 @@ pub(crate) fn communities_from(v: &serde_json::Value) -> (Vec<Community>, Vec<St
             .unwrap_or_default()
             .to_string()
     };
-    let b = |c: &serde_json::Value, k: &str| c.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let b = |c: &serde_json::Value, k: &str| {
+        c.get(k)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
     let mut out = Vec::new();
     let mut gone = Vec::new();
     for c in v
@@ -151,12 +155,10 @@ pub(crate) fn communities_from(v: &serde_json::Value) -> (Vec<Community>, Vec<St
             .and_then(|t| t.as_str())
             .unwrap_or_default()
             .to_string();
-        let last_ms = crate::clock::parse_instant(&last)
-            .map(crate::clock::millis)
-            .unwrap_or(0);
+        let last_ms = crate::clock::parse_instant(&last).map_or(0, crate::clock::millis);
         let horizon = c
             .pointer("/consumptionHorizon/originalArrivalTime")
-            .and_then(|t| t.as_i64())
+            .and_then(serde_json::Value::as_i64)
             .unwrap_or(0);
         let picture = c
             .get("picture")
@@ -217,8 +219,7 @@ fn communities_list(s: &SyncState) -> Vec<Community> {
     let mut list: Vec<Community> = s
         .communities
         .as_ref()
-        .map(|m| m.values().cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|m| m.values().cloned().collect());
     list.sort_by(|a, b| b.last_ms.cmp(&a.last_ms).then_with(|| a.name.cmp(&b.name)));
     list
 }
@@ -228,7 +229,9 @@ static STATE: std::sync::Mutex<Option<SyncState>> = std::sync::Mutex::new(None);
 /// Forget what the syncs kept (signing out or in: the chats, their
 /// members and the delta token are the account's).
 pub(crate) fn forget() {
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// One sync at a time: list reads that overlap wait for the one in flight.
@@ -237,7 +240,7 @@ static IN_FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 fn with_state<T>(f: impl FnOnce(&mut SyncState) -> T) -> T {
     f(STATE
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get_or_insert_with(Default::default))
 }
 
@@ -266,7 +269,7 @@ pub(crate) fn members_from(v: &serde_json::Value) -> HashMap<String, Vec<String>
 /// The chat list's roster versions of meeting chats (id, version): a chat
 /// whose members a sync gave at another version makes the next sync due.
 pub(crate) fn note_meeting_rosters(versions: impl IntoIterator<Item = (String, String)>) {
-    with_state(|s| note_rosters(s, versions))
+    with_state(|s| note_rosters(s, versions));
 }
 
 fn note_rosters(s: &mut SyncState, versions: impl IntoIterator<Item = (String, String)>) {
@@ -460,7 +463,7 @@ pub(crate) async fn meeting_kinds(
 }
 
 /// Whether the communities are due again: never named, or named longer
-/// ago than COMMUNITIES_EVERY, and no refused sync's wait is running.
+/// ago than `COMMUNITIES_EVERY`, and no refused sync's wait is running.
 fn communities_due(s: &SyncState, now: Instant) -> bool {
     if s.retry_at.is_some_and(|at| now < at) {
         return false;
@@ -504,7 +507,10 @@ pub async fn engage_communities(client: &TeamsClient) -> Result<Vec<Community>> 
                 s.failures = 0;
                 tracing::info!(
                     delta,
-                    communities = s.communities.as_ref().map_or(0, |c| c.len()),
+                    communities = s
+                        .communities
+                        .as_ref()
+                        .map_or(0, std::collections::HashMap::len),
                     requests = s.requests,
                     "chat sync read (communities)"
                 );
@@ -560,7 +566,7 @@ fn mark_read_url(base: &str, id: &str) -> String {
 }
 
 /// `{csa}/v1/teams/users/me/EngageCommunity/{op}?communityId={id}`, as
-/// Teams' CSA transport addresses a community (26304: MarkAsRead,
+/// Teams' CSA transport addresses a community (26304: `MarkAsRead`,
 /// Unfollow, Leave, Delete, Get).
 fn community_url(base: &str, op: &str, id: &str) -> String {
     format!(
@@ -610,7 +616,7 @@ const ENGAGE_APP: &str = "683f3525-d193-4a67-8d91-22093beab1ca";
 /// A community's link, as its ··· Copy link puts it on the clipboard
 /// (Teams desktop 26304, 2026-12-11): Viva Engage's entity link, its
 /// context naming the conversation and the group's "all" page.
-/// `community_id` is the group id (Community::community_id).
+/// `community_id` is the group id (`Community::community_id`).
 pub fn community_link(id: &str, community_id: &str) -> String {
     let q = |s: &str| serde_json::Value::from(s).to_string();
     let sub = format!(

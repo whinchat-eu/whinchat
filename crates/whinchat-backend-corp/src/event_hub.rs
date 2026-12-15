@@ -209,7 +209,7 @@ pub struct WholeMessages {
 const WHOLE_MESSAGE_TYPES: [&str; 3] = ["Text", "RichText", "RichText/Html"];
 
 /// Whether an event is a new message a client can show as it came: a
-/// NewMessage of a [`WHOLE_MESSAGE_TYPES`] type in a chat, not an edit or
+/// `NewMessage` of a [`WHOLE_MESSAGE_TYPES`] type in a chat, not an edit or
 /// a delete, with its id, sender, time and content.
 fn is_whole_new_message(ev: &Value) -> bool {
     if ev.get("resourceType").and_then(Value::as_str) != Some("NewMessage") {
@@ -258,16 +258,15 @@ fn whole_messages_in(events: &[Value]) -> Vec<WholeMessages> {
             continue;
         };
         let whole = is_chat_conversation(&id) && is_whole_new_message(ev);
-        let i = match out.iter().position(|w| w.conversation_id == id) {
-            Some(i) => i,
-            None => {
-                out.push(WholeMessages {
-                    conversation_id: id,
-                    messages: Vec::new(),
-                    complete: true,
-                });
-                out.len() - 1
-            }
+        let i = if let Some(i) = out.iter().position(|w| w.conversation_id == id) {
+            i
+        } else {
+            out.push(WholeMessages {
+                conversation_id: id,
+                messages: Vec::new(),
+                complete: true,
+            });
+            out.len() - 1
         };
         if whole && let Some(r) = ev.get("resource") {
             out[i].messages.push(r.clone());
@@ -303,10 +302,10 @@ pub fn notification_streams(json: &str) -> Vec<String> {
 }
 
 /// Whether a chat-service push says a call started or ended in a chat
-/// (a NewMessage of type `Event/Call`: a meeting or call starting, or its
+/// (a `NewMessage` of type `Event/Call`: a meeting or call starting, or its
 /// `<ended/>` record). Your call on another device starts and ends with
 /// one, so the user call store is worth reading again then (Teams hears
-/// of it as SlimCore's pushed ActiveCallStart / ActiveCallEnd).
+/// of it as `SlimCore`'s pushed `ActiveCallStart` / `ActiveCallEnd`).
 pub fn call_activity(json: &str) -> bool {
     ChatPush::parse(json).call_activity()
 }
@@ -398,10 +397,10 @@ fn event_conversation_id(ev: &serde_json::Value) -> Option<String> {
 }
 
 /// Whether a chat-service push says a call started or ended in a chat
-/// (a NewMessage of type `Event/Call`: a meeting or call starting, or its
+/// (a `NewMessage` of type `Event/Call`: a meeting or call starting, or its
 /// `<ended/>` record). Your call on another device starts and ends with
 /// one, so the user call store is worth reading again then (Teams hears
-/// of it as SlimCore's pushed ActiveCallStart / ActiveCallEnd).
+/// of it as `SlimCore`'s pushed `ActiveCallStart` / `ActiveCallEnd`).
 fn call_activity_in(events: &[Value]) -> bool {
     events.iter().any(|ev| {
         ev.get("resourceType").and_then(|t| t.as_str()) == Some("NewMessage")

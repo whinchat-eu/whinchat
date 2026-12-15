@@ -235,16 +235,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Command::Presence { set } => {
             ensure_keyring()?;
-            match set {
-                Some(s) => {
-                    backend.set_presence(s.presence()).await?;
-                    println!("set");
-                }
-                None => {
-                    let p = backend.presence().await?;
-                    let name = output::presence_name(p);
-                    print(json, &serde_json::json!({ "presence": name }), name);
-                }
+            if let Some(s) = set {
+                backend.set_presence(s.presence()).await?;
+                println!("set");
+            } else {
+                let p = backend.presence().await?;
+                let name = output::presence_name(p);
+                print(json, &serde_json::json!({ "presence": name }), name);
             }
             Ok(())
         }

@@ -8,3 +8,45 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/whinchat"
 publish = false
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ost_coverage)"] }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that would only churn the large body of code taken over from OST:
+module_name_repetitions = "allow" # type names repeat their module on purpose
+must_use_candidate = "allow" # hundreds of public helpers; callers use the results anyway
+return_self_not_must_use = "allow" # same as must_use_candidate
+missing_errors_doc = "allow" # the Result type and the function docs already say what fails
+missing_panics_doc = "allow" # panics are rare invariants, documented where they matter
+too_many_lines = "allow" # long protocol builders and parsers read better in one piece
+cast_possible_truncation = "allow" # sizes and timestamps in protocol fields, range-checked by context
+cast_possible_wrap = "allow" # same as cast_possible_truncation
+cast_sign_loss = "allow" # same as cast_possible_truncation
+cast_precision_loss = "allow" # display-only ratios
+unreadable_literal = "allow" # test data copied from captured traffic keeps its digits as they are
+assert_is_empty = "allow" # clippy's suggested rewrite is worse than assert!(x.is_empty())
+format_push_string = "allow" # push_str(&format!(..)) is clear and not on a hot path
+format_collect = "allow" # same as format_push_string
+items_after_statements = "allow" # helper items next to their only use
+many_single_char_names = "allow" # short names in small parsers and tests
+similar_names = "allow" # same as many_single_char_names
+struct_excessive_bools = "allow" # state and option records mirroring the service's flags
+struct_field_names = "allow" # field names follow the wire format
+needless_pass_by_value = "allow" # by-value arguments keep call sites simple (moved into tasks)
+implicit_hasher = "allow" # helpers are only used with the default hasher
+assigning_clones = "allow" # clone_from gains nothing here
+default_trait_access = "allow" # Default::default() in struct updates and tests
+match_same_arms = "allow" # arms kept apart to name each case
+unnecessary_wraps = "allow" # signatures match sibling functions or trait-like call sites
+ref_option = "allow" # &Option<T> in existing signatures; changing them touches many callers
+unused_async = "allow" # async kept for a uniform interface
+unused_async_trait_impl = "allow" # same as unused_async
+needless_continue = "allow" # explicit continue states the intent in loops
+borrow_as_ptr = "allow" # raw pointers for libc calls
+explicit_iter_loop = "allow" # .iter() in for loops reads clearer next to .iter_mut()
+unchecked_time_subtraction = "allow" # test-only Instant arithmetic on short spans
+trivially_copy_pass_by_ref = "allow" # signatures kept as they are
+enum_glob_use = "allow" # local use Enum::* in one match-heavy function
+maybe_infinite_iter = "allow" # false positive on a bounded iterator

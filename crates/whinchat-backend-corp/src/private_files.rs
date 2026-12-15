@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OST's own short-lived files (the KWin script, developer dumps): in its
+//! OST's own short-lived files (the `KWin` script, developer dumps): in its
 //! runtime folder ([`crate::private_fs::runtime_dir`], `$XDG_RUNTIME_DIR/whinchat`),
 //! a folder only the user can enter (0700), each file created new (0600),
 //! never in the shared `/tmp` where another user could plant a file or a
@@ -71,7 +71,7 @@ pub fn users_own_dir(dir: &Path) -> bool {
     };
     // SAFETY: geteuid has no preconditions and can't fail.
     let me = unsafe { libc::geteuid() };
-    m.is_dir() && m.uid() == me && m.permissions().mode() & 0o077 == 0
+    m.is_dir() && m.uid() == me && m.permissions().mode().trailing_zeros() >= 6
 }
 
 /// A new file `name` in `dir` (one of ours from an earlier run is replaced),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Creating and joining teams against the local test server
-//! (src/test_support.rs).
+//! (`src/test_support.rs`).
 
 use super::*;
 use crate::test_support::{MockServer, Reply, signed_in_config};

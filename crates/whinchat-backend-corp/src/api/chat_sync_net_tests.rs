@@ -22,7 +22,9 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// (`chat::net_tests`) takes it too: listing chats runs the sync.
 pub(in crate::api) async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
     let g = SERIAL.lock().await;
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     g
 }
 
@@ -67,7 +69,12 @@ async fn the_sync_state_goes_with_the_sign_in() {
             .insert("19:a@thread.v2".into(), vec!["8:orgid:x".into()]);
     });
     forget();
-    assert!(STATE.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+    assert!(
+        STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none()
+    );
     assert_eq!(with_state(|s| s.token.clone()), None);
     assert!(with_state(|s| s.members.is_empty()));
 }

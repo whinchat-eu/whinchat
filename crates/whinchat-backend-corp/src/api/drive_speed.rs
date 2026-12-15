@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OneDrive and SharePoint requests made fast (TASK-0470): Graph `$batch`
+//! `OneDrive` and `SharePoint` requests made fast (TASK-0470): Graph `$batch`
 //! in place of one GET per item, at most a few batches or requests in
 //! flight at once, and debug-level timing lines.
 //!
@@ -110,7 +110,7 @@ pub async fn graph_gets(client: &TeamsClient, paths: &[String]) -> Vec<Option<Va
 
 /// Listings kept to show again at once, newest last (TASK-0470): a folder,
 /// view or library opened before shows its last answer while OST asks
-/// again, as Teams' OneDrive does, and the answer replaces it only when
+/// again, as Teams' `OneDrive` does, and the answer replaces it only when
 /// the files differ.
 pub struct Kept {
     cap: usize,

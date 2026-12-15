@@ -3,11 +3,11 @@
 
 //! Minimal Azure AD (Microsoft identity platform) client for a public client.
 //!
-//! Teams needs exactly two OAuth2 grants: the device authorization grant
+//! Teams needs exactly two `OAuth2` grants: the device authorization grant
 //! (RFC 8628) for interactive sign-in, and the refresh-token grant to mint
 //! tokens for further audiences. Both are a form-encoded POST, so this module
 //! implements them directly on the shared `reqwest` client instead of pulling
-//! in a general OAuth2 framework and its separate TLS stack.
+//! in a general `OAuth2` framework and its separate TLS stack.
 //!
 //! Tokens never appear in errors or logs: failures report only the
 //! endpoint's `error` code and its description.
@@ -33,7 +33,7 @@ pub struct TokenSet {
     pub access_token: String,
     #[serde(default)]
     pub refresh_token: Option<String>,
-    /// The OpenID token (when `openid` was asked for).
+    /// The `OpenID` token (when `openid` was asked for).
     #[serde(default)]
     pub id_token: Option<String>,
     /// Lifetime in seconds. Azure AD sends a number; some proxies send a string.
@@ -89,7 +89,7 @@ impl std::fmt::Debug for DeviceCode {
     }
 }
 
-/// An OAuth2 error body (RFC 6749 §5.2).
+/// An `OAuth2` error body (RFC 6749 §5.2).
 #[derive(Debug, Deserialize)]
 struct ErrorBody {
     error: String,
@@ -216,7 +216,7 @@ impl AadClient {
                 Ok(tokens) => return Ok(tokens),
                 Err(PollOutcome::Pending) => {}
                 Err(PollOutcome::SlowDown) => {
-                    interval = poll_interval(interval.saturating_add(SLOW_DOWN_STEP_SECS))
+                    interval = poll_interval(interval.saturating_add(SLOW_DOWN_STEP_SECS));
                 }
             }
         }
@@ -285,7 +285,7 @@ impl AadClient {
     }
 }
 
-/// Decode a success body, or turn an OAuth2 error body into an error.
+/// Decode a success body, or turn an `OAuth2` error body into an error.
 async fn parse_json<T: for<'de> Deserialize<'de>>(
     response: reqwest::Response,
     what: &str,

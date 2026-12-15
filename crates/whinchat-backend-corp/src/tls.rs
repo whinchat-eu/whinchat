@@ -49,7 +49,7 @@ pub const MIN_VERSION: SslVersion = SslVersion::TLS1_2;
 
 /// The Microsoft services whose TLS `teams-cli tls-check` measures: sign-in,
 /// Teams (both domains), chat, the Skype-era APIs, push (Trouter), Graph,
-/// Substrate, SharePoint / OneDrive and the Teams CDN.
+/// Substrate, `SharePoint` / `OneDrive` and the Teams CDN.
 pub const MICROSOFT_HOSTS: &[&str] = &[
     "login.microsoftonline.com",
     "teams.microsoft.com",
@@ -74,7 +74,7 @@ const SSL_CTRL_GET_NEGOTIATED_GROUP: c_int = 134;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `TLSEXT_nid_unknown`: OpenSSL reports a group that has no NID (the
-/// ML-KEM ones) as this flag ORed with its TLS code point.
+/// ML-KEM ones) as this flag `ORed` with its TLS code point.
 const TLSEXT_NID_UNKNOWN: c_int = 0x0100_0000;
 
 /// The TLS name of a group id as `SSL_get1_groups` and
@@ -105,8 +105,7 @@ fn group_name(id: c_int) -> String {
         Nid::X9_62_PRIME256V1 => "secp256r1".to_string(),
         nid => nid
             .short_name()
-            .map(str::to_string)
-            .unwrap_or_else(|_| format!("group {id:#x}")),
+            .map_or_else(|_| format!("group {id:#x}"), str::to_string),
     }
 }
 
@@ -119,7 +118,7 @@ pub struct Handshake {
     /// The key-exchange group ("X25519MLKEM768", "secp384r1"), empty when
     /// the key exchange used none.
     pub group: String,
-    /// The cipher suite in OpenSSL's naming ("TLS_AES_256_GCM_SHA384").
+    /// The cipher suite in OpenSSL's naming ("`TLS_AES_256_GCM_SHA384`").
     pub cipher: String,
 }
 
@@ -164,8 +163,7 @@ pub fn negotiated(ssl: &SslRef) -> Handshake {
         group,
         cipher: ssl
             .current_cipher()
-            .map(|c| c.name().to_string())
-            .unwrap_or_default(),
+            .map_or_default(|c| c.name().to_string()),
     }
 }
 
@@ -179,7 +177,7 @@ fn connector() -> Result<SslConnector> {
 }
 
 /// The key-exchange groups the peer of a server-side connection offered
-/// (its ClientHello's supported_groups), most preferred first.
+/// (its `ClientHello`'s `supported_groups`), most preferred first.
 fn peer_groups(ssl: &SslRef) -> Vec<String> {
     // SAFETY: the live SSL behind the borrow. SSL_CTRL_GET_GROUPS
     // (SSL_get1_groups) with a null array only returns how many groups the

@@ -185,10 +185,10 @@ pub const SWEPT: &[&str] = &[
 pub const CAP_BYTES: u64 = 512 * 1024 * 1024;
 /// Files newer than this are never swept (they may be in use: a video
 /// playing, a file just opened in an app).
-pub const MIN_AGE: Duration = Duration::from_secs(60 * 60);
+pub const MIN_AGE: Duration = Duration::from_hours(1);
 /// How often the sweeper runs (and how long after the start, first).
-const FIRST_SWEEP: Duration = Duration::from_secs(2 * 60);
-const SWEEP_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const FIRST_SWEEP: Duration = Duration::from_mins(2);
+const SWEEP_EVERY: Duration = Duration::from_hours(6);
 
 /// What a sweep did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -341,14 +341,16 @@ pub struct FetchMap {
 
 impl FetchMap {
     pub const RETRY: Duration = Duration::from_secs(15);
-    pub const RETRY_MAX: Duration = Duration::from_secs(30 * 60);
+    pub const RETRY_MAX: Duration = Duration::from_mins(30);
 
     pub fn new() -> Self {
         Self::default()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, State>> {
-        self.map.lock().unwrap_or_else(|e| e.into_inner())
+        self.map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The pause after `failures` failures in a row.
@@ -401,7 +403,7 @@ impl FetchMap {
 
     /// The fetch of `key` failed.
     pub fn failed(&self, key: &str) {
-        self.failed_at(key, Instant::now())
+        self.failed_at(key, Instant::now());
     }
 
     /// Nothing is known of `key` (its fetch didn't happen, and nothing
@@ -704,7 +706,7 @@ mod tests {
         file_used(
             &base.join("videos/old.mp4"),
             600,
-            now - Duration::from_secs(86400),
+            now - Duration::from_hours(24),
         );
         file_used(
             &base.join("videos/playing.mp4"),

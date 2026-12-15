@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Groups OpenSSL reports by IANA code point (with TLSEXT_NID_UNKNOWN):
+/// Groups OpenSSL reports by IANA code point (with `TLSEXT_NID_UNKNOWN)`:
 /// ML-KEM alone and its hybrids, and the finite-field groups.
 #[test]
 fn code_point_groups_have_their_rfc_names() {

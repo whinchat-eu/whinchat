@@ -197,10 +197,8 @@ fn parse_parts(s: &str) -> Option<(Timestamp, Offset)> {
                 (false, t)
             } else if let Some(t) = rest.strip_prefix('-') {
                 (true, t)
-            } else if let Some(t) = rest.strip_prefix('\u{2212}') {
-                (true, t)
             } else {
-                return None;
+                (true, rest.strip_prefix('\u{2212}')?)
             };
             let t = tail.as_bytes();
             if t.len() < 5 || t[2] != b':' {

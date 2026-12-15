@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! OST's download history: what Settings and more ▸ Downloads lists (Teams
-//! shows WebView2's downloads hub there: each file with Open file, Open
+//! shows `WebView2`'s downloads hub there: each file with Open file, Open
 //! containing folder and Delete file, a removed one struck through). Every
 //! file OST saves into the Downloads folder is recorded here, newest first,
 //! in `$XDG_STATE_HOME/ost/downloads.json` (else ~/.local/state).
@@ -83,8 +83,7 @@ pub fn record(path: &Path) {
 /// The downloads, newest first, with whether each file still exists.
 pub fn list() -> Vec<Listed> {
     history_path()
-        .map(|f| load_from(&f))
-        .unwrap_or_default()
+        .map_or_default(|f| load_from(&f))
         .into_iter()
         .map(|d| {
             let exists = Path::new(&d.path).is_file();

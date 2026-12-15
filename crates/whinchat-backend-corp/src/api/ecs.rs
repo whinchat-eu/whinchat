@@ -6,17 +6,17 @@
 //!
 //! OST asks exactly as Teams desktop's main settings provider does (its
 //! request on winpc, 2026-11-09): `GET /config/v1/MicrosoftTeams/49_1.0.0.0`
-//! with the client, user and licence filters and the agents TeamsNorthstar,
-//! TeamsBuilds, Segmentation and TeamsNorthstarUserOverrides. Teams reads a
-//! setting from TeamsNorthstarUserOverrides first, then TeamsNorthstar
-//! (namespace, then key). The reply is kept with its ETag and asked again
+//! with the client, user and licence filters and the agents `TeamsNorthstar`,
+//! `TeamsBuilds`, Segmentation and `TeamsNorthstarUserOverrides`. Teams reads a
+//! setting from `TeamsNorthstarUserOverrides` first, then `TeamsNorthstar`
+//! (namespace, then key). The reply is kept with its `ETag` and asked again
 //! with If-None-Match.
 //!
 //! A personal account (Teams for personal use) asks as Teams desktop does
 //! for it (the same app id, captured 2026-11-28): `environment=life`, the
 //! personal-account tenant, its own object id, no licence filters and the
-//! agents TflNorthstar, TeamsBuilds and Segmentation. Its settings are read
-//! from TflNorthstar.
+//! agents `TflNorthstar`, `TeamsBuilds` and Segmentation. Its settings are read
+//! from `TflNorthstar`.
 
 use std::path::Path;
 use std::sync::RwLock;
@@ -26,13 +26,13 @@ use anyhow::{Context, Result};
 use super::client::TeamsClient;
 
 const ENDPOINT: &str = "https://config.teams.microsoft.com/config/v1/MicrosoftTeams/49_1.0.0.0";
-/// The Teams desktop build OST follows (winpc, MSTeams 26276.513), as Teams
+/// The Teams desktop build OST follows (winpc, `MSTeams` 26276.513), as Teams
 /// sends it: its web build and the desktop host version.
 const EXPERIENCE_BUILD: &str = "26101515220";
 const DESKTOP_VERSION: &str = "26276.513.5241.9675";
 const AGENTS: &str = "TeamsNorthstar,TeamsBuilds,Segmentation,TeamsNorthstarUserOverrides";
 /// The agents Teams asks for a personal account (Teams free's
-/// `ecsNamespaces`, critical namespace TflNorthstar).
+/// `ecsNamespaces`, critical namespace `TflNorthstar`).
 const AGENTS_PERSONAL: &str = "TflNorthstar,TeamsBuilds,Segmentation";
 /// The tenant ECS is told for a personal Microsoft account.
 const MSA_TENANT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
@@ -54,13 +54,12 @@ pub fn query(
     let categories = license
         .and_then(|l| l.get("experimentationTeamsLicenseCategories"))
         .and_then(|c| c.as_array())
-        .map(|c| {
+        .map_or_default(|c| {
             c.iter()
                 .filter_map(|x| x.as_str())
                 .collect::<Vec<_>>()
                 .join(",")
-        })
-        .unwrap_or_default();
+        });
     let room = license
         .and_then(|l| l.get("meetingRoomLicenseCategories"))
         .and_then(|c| c.as_array())
@@ -151,7 +150,7 @@ pub fn query_personal(
 }
 
 /// A setting as Teams reads it: the user overrides first, then
-/// TeamsNorthstar; a personal account's reply has TflNorthstar instead.
+/// `TeamsNorthstar`; a personal account's reply has `TflNorthstar` instead.
 pub fn setting_in(v: &serde_json::Value, namespace: &str, key: &str) -> Option<serde_json::Value> {
     [
         "TeamsNorthstarUserOverrides",
@@ -189,7 +188,7 @@ pub async fn wait_loaded(limit: std::time::Duration) -> bool {
     true
 }
 
-/// A Segmentation value (TeamsRing, AudienceGroup, …).
+/// A Segmentation value (`TeamsRing`, `AudienceGroup`, …).
 pub fn segment(key: &str) -> Option<String> {
     SETTINGS
         .read()
@@ -228,7 +227,9 @@ static FETCHED: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::
 /// Forget the licence details fetched this session (signing out or in:
 /// they are the account's).
 pub(crate) fn forget_fetched_license() {
-    *FETCHED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *FETCHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// [`license`] as Microsoft issued it.
@@ -261,7 +262,7 @@ pub async fn refresh_license() -> Option<serde_json::Value> {
     if crate::config::Config::load()
         .ok()?
         .identity()
-        .is_some_and(|i| i.is_personal())
+        .is_some_and(super::super::identity::AccountIdentity::is_personal)
     {
         crate::auth::oauth::refresh().await.ok()?;
         return crate::config::Config::load().ok()?.get_license_details();
@@ -340,7 +341,7 @@ pub async fn load(client: &TeamsClient, cache_dir: &Path) -> Result<()> {
 }
 
 /// The cached reply's file: each profile keeps its own, and a personal
-/// account's (TflNorthstar) is kept apart from a work account's.
+/// account's (`TflNorthstar`) is kept apart from a work account's.
 pub fn cache_name(profile: Option<&str>, personal: bool) -> String {
     let kind = if personal { "-life" } else { "" };
     match profile {
@@ -374,7 +375,7 @@ async fn work_query(
 
 /// About's ring line (settings-app `by` / `wy` / `Ty`): shown when the
 /// user's ring is Early Access (Teams' host takes the ring from ECS
-/// Segmentation.TeamsRing, "ring3_6" for Targeted release users), with
+/// Segmentation.TeamsRing, "`ring3_6`" for Targeted release users), with
 /// the link Teams' core.aboutRingInfoLinks gives (its defaults below).
 /// Returns (link text, url) or None.
 pub fn about_ring_in(v: &serde_json::Value) -> Option<(String, String)> {
@@ -418,9 +419,9 @@ pub fn about_ring() -> Option<(String, String)> {
 }
 
 /// Teams' client ring (its settings' Metadata.ring.id), in `v` (the ECS
-/// reply): the host takes it from Segmentation.TeamsRing ("ring3_6" for a
+/// reply): the host takes it from Segmentation.TeamsRing ("`ring3_6`" for a
 /// Targeted release user; measured on winpc 2026-11-23, TASK-0263: the
-/// Copilot frame's hostRing and TeamsJS ringId), else a metadata.ring
+/// Copilot frame's hostRing and `TeamsJS` ringId), else a metadata.ring
 /// setting, else "general".
 pub fn ring_in(v: &serde_json::Value) -> String {
     v.get("Segmentation")

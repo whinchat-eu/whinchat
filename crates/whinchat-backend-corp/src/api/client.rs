@@ -3,7 +3,7 @@
 
 //! Authenticated HTTP client for Teams APIs
 //!
-//! Wraps reqwest::Client with automatic token injection and refresh.
+//! Wraps `reqwest::Client` with automatic token injection and refresh.
 
 use anyhow::{Context, Result, bail};
 
@@ -12,56 +12,30 @@ use crate::auth::token_hosts::{self, Audience};
 use crate::config::Config;
 use crate::net::TimedSend;
 
-/// Whether sign-in errors use the desktop app's words. The TUI and
-/// teams-cli tell someone to run `teams-cli login`; the desktop app signs
-/// in in its own window, so it says so instead (and tells "not signed in"
-/// apart from "expired"). The desktop app sets it at start
-/// ([`use_desktop_wording`]).
-static DESKTOP_WORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Word sign-in errors for the desktop app from now on (see
-/// [`DESKTOP_WORDING`]).
-pub fn use_desktop_wording() {
-    DESKTOP_WORDING.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub(crate) fn desktop_wording() -> bool {
-    DESKTOP_WORDING.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// The error when the stored sign-in needs renewing and has no refresh
-/// token. The TUI and teams-cli keep their wording; the desktop app tells
-/// "never signed in" (no token at all, a fresh profile) apart from
-/// "expired", and doesn't name teams-cli.
-fn no_refresh_token_message(desktop: bool, has_access_token: bool) -> &'static str {
-    match (desktop, has_access_token) {
-        (false, _) => "Token expired and no refresh token. Run 'teams-cli login'.",
-        (true, false) => "Not signed in.",
-        (true, true) => "The sign-in has expired and can't be renewed. Sign in to OST again.",
+/// token. A fresh profile ("never signed in") is told apart from an
+/// expired sign-in.
+fn no_refresh_token_message(has_access_token: bool) -> &'static str {
+    if has_access_token {
+        "The sign-in has expired and can't be renewed. Sign in again."
+    } else {
+        "Not signed in."
     }
 }
 
 /// The end of a sign-in error: how to sign in again.
 pub(crate) fn sign_in_again() -> &'static str {
-    if desktop_wording() {
-        "Sign in to OST again."
-    } else {
-        "Run 'teams-cli login'."
-    }
+    "Sign in again."
 }
 
 /// The end of a "no token" error: how to sign in.
 pub(crate) fn sign_in_first() -> &'static str {
-    if desktop_wording() {
-        "Sign in to OST first."
-    } else {
-        "Run 'teams-cli login' first."
-    }
+    "Sign in first."
 }
 
 const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 /// Teams web's User-Agent on Linux. AMS reads the platform from its
-/// `Teams/{version}/{platform}` part; SharePoint words friendly dates only
+/// `Teams/{version}/{platform}` part; `SharePoint` words friendly dates only
 /// for browsers.
 pub const TEAMS_WEB_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Teams/26276.513.5241.9675/1415";
 const DEFAULT_CHAT_SERVICE: &str = "https://amer.ng.msg.teams.microsoft.com";
@@ -112,7 +86,8 @@ impl TeamsClient {
 
     /// Whether a personal Microsoft account (Teams free) is signed in.
     pub fn is_personal(&self) -> bool {
-        self.identity().is_some_and(|i| i.is_personal())
+        self.identity()
+            .is_some_and(super::super::identity::AccountIdentity::is_personal)
     }
 
     /// Teams free's product headers on a chat-service request, as its web
@@ -172,10 +147,7 @@ impl TeamsClient {
             } else {
                 bail!(
                     "{}",
-                    no_refresh_token_message(
-                        desktop_wording(),
-                        config.get_access_token().is_some()
-                    )
+                    no_refresh_token_message(config.get_access_token().is_some())
                 );
             }
         }
@@ -244,7 +216,7 @@ impl TeamsClient {
     /// GET request to Microsoft Graph API (bearer auth with Graph token).
     pub async fn graph_get(&self, path: &str) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         tracing::debug!("Graph GET {}", url);
 
@@ -254,7 +226,7 @@ impl TeamsClient {
             .bearer_auth(&token)
             .send_timed()
             .await
-            .with_context(|| format!("Graph GET {} failed", url))?;
+            .with_context(|| format!("Graph GET {url} failed"))?;
 
         check_response(resp, &url).await
     }
@@ -267,7 +239,7 @@ impl TeamsClient {
         headers: &[(&str, &str)],
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         tracing::debug!("Graph GET {}", url);
         let mut req = self.http.get(&url).bearer_auth(token);
@@ -277,14 +249,14 @@ impl TeamsClient {
         let resp = req
             .send_timed()
             .await
-            .with_context(|| format!("Graph GET {} failed", url))?;
+            .with_context(|| format!("Graph GET {url} failed"))?;
         check_response(resp, &url).await
     }
 
     /// GET a Graph resource that may not exist: `Ok(None)` for 404.
     pub async fn graph_get_opt(&self, path: &str) -> Result<Option<reqwest::Response>> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let resp = self
             .http
@@ -292,7 +264,7 @@ impl TeamsClient {
             .bearer_auth(&token)
             .send_timed()
             .await
-            .with_context(|| format!("Graph GET {} failed", url))?;
+            .with_context(|| format!("Graph GET {url} failed"))?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -305,7 +277,7 @@ impl TeamsClient {
         body: &serde_json::Value,
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         tracing::debug!("Graph POST {}", url);
 
@@ -316,7 +288,7 @@ impl TeamsClient {
             .json(body)
             .send_timed()
             .await
-            .with_context(|| format!("Graph POST {} failed", url))?;
+            .with_context(|| format!("Graph POST {url} failed"))?;
 
         check_response(resp, &url).await
     }
@@ -329,7 +301,7 @@ impl TeamsClient {
         body: Option<&serde_json::Value>,
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("https://graph.microsoft.com/beta{}", path);
+        let url = format!("https://graph.microsoft.com/beta{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let req = match body {
             Some(b) => self.http.post(&url).json(b),
@@ -339,11 +311,11 @@ impl TeamsClient {
         let resp = req
             .send_timed()
             .await
-            .with_context(|| format!("Graph beta {} failed", url))?;
+            .with_context(|| format!("Graph beta {url} failed"))?;
         check_response(resp, &url).await
     }
 
-    /// POST a raw body with its content type (OneNote takes XHTML).
+    /// POST a raw body with its content type (`OneNote` takes XHTML).
     pub async fn graph_post_raw(
         &self,
         path: &str,
@@ -351,7 +323,7 @@ impl TeamsClient {
         body: String,
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let resp = self
             .http
@@ -361,7 +333,7 @@ impl TeamsClient {
             .body(body)
             .send_timed()
             .await
-            .with_context(|| format!("Graph {} failed", url))?;
+            .with_context(|| format!("Graph {url} failed"))?;
         check_response(resp, &url).await
     }
 
@@ -372,7 +344,7 @@ impl TeamsClient {
         body: &serde_json::Value,
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("https://graph.microsoft.com/beta{}", path);
+        let url = format!("https://graph.microsoft.com/beta{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let resp = self
             .http
@@ -381,7 +353,7 @@ impl TeamsClient {
             .json(body)
             .send_timed()
             .await
-            .with_context(|| format!("Graph beta {} failed", url))?;
+            .with_context(|| format!("Graph beta {url} failed"))?;
         check_response(resp, &url).await
     }
 
@@ -392,7 +364,7 @@ impl TeamsClient {
         body: &serde_json::Value,
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let resp = self
             .http
@@ -401,7 +373,7 @@ impl TeamsClient {
             .json(body)
             .send_timed()
             .await
-            .with_context(|| format!("Graph PATCH {} failed", url))?;
+            .with_context(|| format!("Graph PATCH {url} failed"))?;
         check_response(resp, &url).await
     }
 
@@ -414,7 +386,7 @@ impl TeamsClient {
         headers: &[(&str, &str)],
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let mut req = match body {
             Some(b) => self.http.patch(&url).json(b),
@@ -427,14 +399,14 @@ impl TeamsClient {
         let resp = req
             .send_timed()
             .await
-            .with_context(|| format!("Graph change {} failed", url))?;
+            .with_context(|| format!("Graph change {url} failed"))?;
         check_response(resp, &url).await
     }
 
     /// DELETE a Graph path.
     pub async fn graph_delete(&self, path: &str) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let resp = self
             .http
@@ -442,7 +414,7 @@ impl TeamsClient {
             .bearer_auth(&token)
             .send_timed()
             .await
-            .with_context(|| format!("Graph DELETE {} failed", url))?;
+            .with_context(|| format!("Graph DELETE {url} failed"))?;
         check_response(resp, &url).await
     }
 
@@ -454,7 +426,7 @@ impl TeamsClient {
         content_type: &str,
     ) -> Result<reqwest::Response> {
         let token = self.graph_token()?;
-        let url = format!("{}{}", GRAPH_BASE, path);
+        let url = format!("{GRAPH_BASE}{path}");
         token_hosts::ensure(&url, Audience::Graph)?;
         let resp = token_hosts::transfer_client()
             .put(&url)
@@ -463,7 +435,7 @@ impl TeamsClient {
             .body(bytes)
             .send_timed()
             .await
-            .with_context(|| format!("Graph PUT {} failed", url))?;
+            .with_context(|| format!("Graph PUT {url} failed"))?;
         check_response(resp, &url).await
     }
 
@@ -479,7 +451,7 @@ impl TeamsClient {
             .header("X-SkypeToken", &token)
             .send_timed()
             .await
-            .with_context(|| format!("Teams GET {} failed", url))?;
+            .with_context(|| format!("Teams GET {url} failed"))?;
 
         check_response(resp, url).await
     }
@@ -501,12 +473,12 @@ impl TeamsClient {
             .json(body)
             .send_timed()
             .await
-            .with_context(|| format!("Teams POST {} failed", url))?;
+            .with_context(|| format!("Teams POST {url} failed"))?;
 
         check_response(resp, url).await
     }
 
-    /// Chat service base URL from region_gtms, falling back to default. A
+    /// Chat service base URL from `region_gtms`, falling back to default. A
     /// personal account's is Teams free's front door (`chatServiceAfd`,
     /// `https://teams.live.com/api/chatsvc/consumer`), which its web client
     /// uses.
@@ -549,7 +521,7 @@ impl TeamsClient {
     }
 
     /// The Teams middle-tier base URL (e.g. …/api/mt/part/amer-03) from
-    /// region_gtms, which serves pictures among other things.
+    /// `region_gtms`, which serves pictures among other things.
     pub fn middle_tier_url(&self) -> Option<String> {
         self.config
             .get_region_gtms()?
@@ -559,7 +531,7 @@ impl TeamsClient {
             .map(|u| u.trim_end_matches('/').to_string())
     }
 
-    /// Any endpoint from region_gtms by its key (such as
+    /// Any endpoint from `region_gtms` by its key (such as
     /// "appsSuggestionService"). These and the ones above carry Teams'
     /// tokens, so each must be on Teams' services
     /// ([`token_hosts::allowed`]), where every regional endpoint authsvc
@@ -573,7 +545,7 @@ impl TeamsClient {
             .map(|u| u.trim_end_matches('/').to_string())
     }
 
-    /// Teams' media store (AMS) base URL from region_gtms ("ams").
+    /// Teams' media store (AMS) base URL from `region_gtms` ("ams").
     pub fn ams_url(&self) -> Option<String> {
         self.config
             .get_region_gtms()?
@@ -583,7 +555,7 @@ impl TeamsClient {
             .map(|u| u.trim_end_matches('/').to_string())
     }
 
-    /// The AMS v2 gateway (asyncgw) base URL from region_gtms ("amsV2"),
+    /// The AMS v2 gateway (asyncgw) base URL from `region_gtms` ("amsV2"),
     /// where custom emoji pictures are served.
     pub fn ams_v2_url(&self) -> Option<String> {
         self.config
@@ -607,7 +579,7 @@ impl TeamsClient {
         token_hosts::transfer_client()
     }
 
-    /// Chat service aggregator URL from region_gtms, falling back to default.
+    /// Chat service aggregator URL from `region_gtms`, falling back to default.
     pub fn chatsvcagg_url(&self) -> String {
         self.config
             .get_region_gtms()
@@ -632,7 +604,7 @@ impl TeamsClient {
             .header("x-ms-client-version", "1416/1.0.0.2024050301")
             .send_timed()
             .await
-            .with_context(|| format!("CSA GET {} failed", url))?;
+            .with_context(|| format!("CSA GET {url} failed"))?;
 
         check_response(resp, url).await
     }
@@ -659,7 +631,7 @@ impl TeamsClient {
         }
         req.send_timed()
             .await
-            .with_context(|| format!("CSA POST {} failed", url))
+            .with_context(|| format!("CSA POST {url} failed"))
     }
 
     /// GET using `Authentication: skypetoken=...` header (native chat API).
@@ -671,11 +643,11 @@ impl TeamsClient {
         let resp = self
             .http
             .get(url)
-            .header("Authentication", format!("skypetoken={}", token));
+            .header("Authentication", format!("skypetoken={token}"));
         let resp = self
             .chat_send(url, self.chat_product(resp))
             .await
-            .with_context(|| format!("Chat GET {} failed", url))?;
+            .with_context(|| format!("Chat GET {url} failed"))?;
 
         check_response(resp, url).await
     }
@@ -692,14 +664,14 @@ impl TeamsClient {
         let req = self
             .http
             .get(url)
-            .header("Authentication", format!("skypetoken={}", token));
+            .header("Authentication", format!("skypetoken={token}"));
         let req = headers
             .iter()
             .fold(self.chat_product(req), |r, (k, v)| r.header(*k, *v));
         let resp = self
             .chat_send(url, req)
             .await
-            .with_context(|| format!("Chat GET {} failed", url))?;
+            .with_context(|| format!("Chat GET {url} failed"))?;
         check_response(resp, url).await
     }
 
@@ -716,12 +688,12 @@ impl TeamsClient {
         let resp = self
             .http
             .post(url)
-            .header("Authentication", format!("skypetoken={}", token))
+            .header("Authentication", format!("skypetoken={token}"))
             .json(body);
         let resp = self
             .chat_send(url, self.chat_product(resp))
             .await
-            .with_context(|| format!("Chat POST {} failed", url))?;
+            .with_context(|| format!("Chat POST {url} failed"))?;
 
         check_response(resp, url).await
     }
@@ -735,13 +707,13 @@ impl TeamsClient {
         let resp = self
             .http
             .post(url)
-            .header("Authentication", format!("skypetoken={}", token))
+            .header("Authentication", format!("skypetoken={token}"))
             .header("Content-Type", "application/json")
             .body(body.to_string());
         let resp = self
             .chat_send(url, self.chat_product(resp))
             .await
-            .with_context(|| format!("Chat POST {} failed", url))?;
+            .with_context(|| format!("Chat POST {url} failed"))?;
         check_response(resp, url).await
     }
 
@@ -760,7 +732,7 @@ impl TeamsClient {
         let mut req = self
             .http
             .post(url)
-            .header("Authentication", format!("skypetoken={}", token))
+            .header("Authentication", format!("skypetoken={token}"))
             .json(body);
         req = self.chat_product(req);
         for (k, v) in headers {
@@ -770,7 +742,7 @@ impl TeamsClient {
         // own per-message retry, Retry-After included.)
         req.send_timed()
             .await
-            .with_context(|| format!("Chat POST {} failed", url))
+            .with_context(|| format!("Chat POST {url} failed"))
     }
 
     /// GET from Teams' media store (AMS), which wants `skype_token`.
@@ -780,7 +752,7 @@ impl TeamsClient {
         let resp = self
             .http
             .get(url)
-            .header("Authorization", format!("skype_token {}", token))
+            .header("Authorization", format!("skype_token {token}"))
             .send_timed()
             .await
             .context("Media GET failed")?;
@@ -796,7 +768,7 @@ impl TeamsClient {
         let resp = self
             .http
             .get(url)
-            .header("Authorization", format!("skype_token {}", token))
+            .header("Authorization", format!("skype_token {token}"))
             .send_timed()
             .await
             .context("Media GET failed")?;
@@ -819,7 +791,7 @@ impl TeamsClient {
         self.ams_upload_image_for(conv, bytes, filename).await
     }
 
-    /// As ams_upload_image, readable by `conv`: a conversation id, or
+    /// As `ams_upload_image`, readable by `conv`: a conversation id, or
     /// `*:tid:{tenant}` for the whole organisation (custom emoji).
     pub async fn ams_upload_image_for(
         &self,
@@ -831,7 +803,7 @@ impl TeamsClient {
             .await
     }
 
-    /// As ams_upload_image, as Teams free stores a picture file's preview
+    /// As `ams_upload_image`, as Teams free stores a picture file's preview
     /// (captured 2026-11-28): `sharingMode: Attached`, also in the
     /// `x-ams-post-sharing-mode` header.
     pub async fn ams_upload_image_attached(
@@ -856,7 +828,7 @@ impl TeamsClient {
             .ams_url()
             .context("No media store address for this account")?;
         token_hosts::ensure(&base, Audience::Teams)?;
-        let auth = format!("skype_token {}", token);
+        let auth = format!("skype_token {token}");
         // AMS reads the caller's platform from the User-Agent's
         // `Teams/{version}/{platform}` part (Teams desktop sends …/49) and
         // refuses a request without it; OST is platform 1415 elsewhere.
@@ -921,7 +893,7 @@ impl TeamsClient {
             .ams_url()
             .context("No media store address for this account")?;
         token_hosts::ensure(&base, Audience::Teams)?;
-        let auth = format!("skype_token {}", token);
+        let auth = format!("skype_token {token}");
         const UA: &str = TEAMS_WEB_UA;
         let created = self
             .http
@@ -980,7 +952,7 @@ impl TeamsClient {
         let req = self
             .http
             .request(method.clone(), url)
-            .header("Authentication", format!("skypetoken={}", token));
+            .header("Authentication", format!("skypetoken={token}"));
         let req = self.chat_product(req);
         let req = headers
             .iter()
@@ -989,7 +961,7 @@ impl TeamsClient {
         let resp = self
             .chat_send(url, req)
             .await
-            .with_context(|| format!("Chat {} {} failed", method, url))?;
+            .with_context(|| format!("Chat {method} {url} failed"))?;
         check_response(resp, url).await
     }
 
@@ -1006,12 +978,12 @@ impl TeamsClient {
         let resp = self
             .http
             .request(method.clone(), url)
-            .header("Authentication", format!("skypetoken={}", token))
+            .header("Authentication", format!("skypetoken={token}"))
             .json(body);
         let resp = self
             .chat_send(url, self.chat_product(resp))
             .await
-            .with_context(|| format!("Chat {} {} failed", method, url))?;
+            .with_context(|| format!("Chat {method} {url} failed"))?;
         check_response(resp, url).await
     }
 
@@ -1059,16 +1031,14 @@ pub mod chat_gate {
     /// with the test's own server, so tests running side by side don't
     /// share one).
     fn key(url: &str) -> String {
-        let k = url::Url::parse(url)
-            .map(|u| {
-                format!(
-                    "{}://{}:{}",
-                    u.scheme(),
-                    u.host_str().unwrap_or_default(),
-                    u.port_or_known_default().unwrap_or(0)
-                )
-            })
-            .unwrap_or_default();
+        let k = url::Url::parse(url).map_or_default(|u| {
+            format!(
+                "{}://{}:{}",
+                u.scheme(),
+                u.host_str().unwrap_or_default(),
+                u.port_or_known_default().unwrap_or(0)
+            )
+        });
         #[cfg(any(test, feature = "test-support"))]
         if let Some(addr) = crate::auth::token_hosts::test_route::addr() {
             return format!("{k}@{addr}");
@@ -1089,7 +1059,7 @@ pub mod chat_gate {
         let now = Instant::now();
         GATES
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .and_then(|m| m.get(&key(url)))
             .map_or(Duration::ZERO, |g| g.until.saturating_duration_since(now))
@@ -1122,7 +1092,9 @@ pub mod chat_gate {
     /// After a reply: a 429 closes the gate (for its Retry-After, else the
     /// backoff); anything else opens it once its wait is over.
     pub fn note(url: &str, status: u16, retry_after: Option<Duration>) {
-        let mut gates = GATES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gates = GATES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let gates = gates.get_or_insert_with(HashMap::new);
         let k = key(url);
         if status != 429 {
@@ -1154,16 +1126,7 @@ pub mod chat_gate {
 async fn check_response(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        if desktop_wording() {
-            bail!(
-                "401 Unauthorized for {}. The sign-in may be invalid: sign in to OST again.",
-                url
-            );
-        }
-        bail!(
-            "401 Unauthorized for {}. Token may be invalid -- run 'teams-cli login'.",
-            url
-        );
+        bail!("401 Unauthorized for {url}. The sign-in may be invalid: sign in again.");
     }
     if !status.is_success() {
         let retry_after = retry_after(resp.headers());
@@ -1225,7 +1188,7 @@ pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<std::t
 }
 
 /// The longest wait a `Retry-After` is read as.
-const RETRY_AFTER_CAP: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+const RETRY_AFTER_CAP: std::time::Duration = std::time::Duration::from_hours(24);
 
 /// The longest `Retry-After` waited for before asking again; a longer one
 /// fails the request.
@@ -1261,7 +1224,7 @@ pub fn throttle_wait(
 
 /// Teams' HTTP layer waits and asks again when a service throttles a
 /// request (HTTP 429): as long as its `Retry-After` says (Teams'
-/// HttpThrottleHandler), or 2, 4 and 8 s apart when it says nothing; up
+/// `HttpThrottleHandler`), or 2, 4 and 8 s apart when it says nothing; up
 /// to three more times.
 pub async fn retry_throttled<T, F, Fut>(mut f: F) -> Result<T>
 where
@@ -1295,19 +1258,14 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn the_desktop_app_words_a_missing_sign_in_without_teams_cli() {
-        // The TUI and teams-cli keep theirs.
-        for signed_in in [false, true] {
-            assert_eq!(
-                no_refresh_token_message(false, signed_in),
-                "Token expired and no refresh token. Run 'teams-cli login'."
-            );
-        }
-        // The desktop app: a fresh profile isn't "expired".
-        assert_eq!(no_refresh_token_message(true, false), "Not signed in.");
-        let expired = no_refresh_token_message(true, true);
+    fn a_missing_sign_in_is_worded_without_a_front_end() {
+        // A fresh profile isn't "expired".
+        assert_eq!(no_refresh_token_message(false), "Not signed in.");
+        let expired = no_refresh_token_message(true);
         assert!(
-            expired.contains("expired") && !expired.contains("teams-cli"),
+            expired.contains("expired")
+                && !expired.contains("teams-cli")
+                && !expired.contains("OST"),
             "{expired}"
         );
     }
@@ -1323,7 +1281,7 @@ mod tests {
     }
 
     /// TASK-0728 (Codex on #457): a throttle is one under any context, as
-    /// a gate refusal wrapped by chat_get; other errors aren't.
+    /// a gate refusal wrapped by `chat_get`; other errors aren't.
     #[test]
     fn a_wrapped_throttle_is_still_a_throttle() {
         let e = throttled(None).context("Chat GET https://chat/x failed");
@@ -1385,7 +1343,7 @@ mod tests {
     #[test]
     fn a_huge_retry_after_does_not_panic() {
         // `Duration::from_secs_f64(1e20)` panicked (TASK-0456).
-        let day = Duration::from_secs(24 * 60 * 60);
+        let day = Duration::from_hours(24);
         let mut h = reqwest::header::HeaderMap::new();
         for v in ["1e20", "inf", "18446744073709551615", "1e15"] {
             h.insert(reqwest::header::RETRY_AFTER, v.parse().unwrap());

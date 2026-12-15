@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The message menu's requests against the local test server
-//! (src/test_support.rs): what each action sends, and how its answers and
+//! (`src/test_support.rs)`: what each action sends, and how its answers and
 //! errors are read.
 
 use super::*;
@@ -242,7 +242,7 @@ async fn rc_metadata_reads_saved_follow_read_state_and_reminders() {
         saved,
         ["100", "201"]
             .iter()
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect::<HashSet<_>>()
     );
     assert_eq!(follow.get("100"), Some(&1));
