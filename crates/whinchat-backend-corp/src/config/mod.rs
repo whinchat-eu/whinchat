@@ -203,31 +203,44 @@ fn open_secret_store() -> Option<Box<dyn SecretStore>> {
     {
         return Some(Box::new(store));
     }
-    keyring_store_off_tokio();
-    keyring::Entry::new(KEYRING_SERVICE, &keyring_account())
+    if !init_keyring_store() {
+        return None;
+    }
+    keyring_core::Entry::new(KEYRING_SERVICE, &keyring_account())
         .ok()
         .map(|e| Box::new(e) as Box<dyn SecretStore>)
 }
 
-/// Opens keyring's Secret Service store (its D-Bus connection) on a thread
-/// of its own, once. zbus 6 puts a new connection on Tokio when a Tokio
-/// runtime is current on the thread that builds it, and the store keeps its
-/// connection for the life of the process: built on a Tokio worker, every
-/// later keyring call would wait on that runtime's workers, and a call made
-/// from one of them could wait on itself. Built where no runtime is current,
-/// the connection runs on zbus's own runtime, which each blocking call drives
-/// on the calling thread, as zbus 5's async-io did (TASK-0516).
-fn keyring_store_off_tokio() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let opened = std::thread::Builder::new()
-            .name("keyring-open".into())
-            .spawn(|| keyring::Entry::store_status().is_ok())
-            .map(|t| t.join().unwrap_or(false));
-        if !matches!(opened, Ok(true)) {
-            tracing::debug!("the keyring's Secret Service store didn't open");
+/// Sets keyring-core's default credential store for the platform, once:
+/// Secret Service through libdbus on Linux and the other Unixes (no Tokio
+/// or zbus involved, so a call from a Tokio worker cannot wait on itself),
+/// the Keychain on macOS, the Credential Manager on Windows.
+fn init_keyring_store() -> bool {
+    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STORE.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new();
+        #[cfg(target_os = "windows")]
+        let store = windows_native_keyring_store::Store::new();
+        #[cfg(all(
+            unix,
+            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+        ))]
+        let store = dbus_secret_service_keyring_store::Store::new();
+        #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
+        match store {
+            Ok(store) => {
+                keyring_core::set_default_store(store);
+                true
+            }
+            Err(_) => {
+                tracing::debug!("the keyring's Secret Service store didn't open");
+                false
+            }
         }
-    });
+        #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
+        false
+    })
 }
 
 /// This profile's keyring entry, opened on first use: a load or save asks
@@ -281,11 +294,11 @@ trait SecretStore {
     fn delete(&self) -> std::result::Result<(), String>;
 }
 
-impl SecretStore for keyring::Entry {
+impl SecretStore for keyring_core::Entry {
     fn get(&self) -> std::result::Result<Option<String>, String> {
         match self.get_password() {
             Ok(j) => Ok(Some(j)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -294,7 +307,7 @@ impl SecretStore for keyring::Entry {
     }
     fn delete(&self) -> std::result::Result<(), String> {
         match self.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
     }
