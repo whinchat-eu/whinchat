@@ -24,5 +24,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Texts of the backend are English only: `crate::i18n` in
   `whinchat-backend-corp` returns the source text. Five tests that need real
   localisation are ignored until the backend uses Fluent.
-- `cargo audit` reports three unmaintained crates (`zvariant`,
-  `zvariant_derive`, `zbus_names`), pulled in by `keyring`.
