@@ -23,7 +23,7 @@ pub mod private_fs;
 pub mod redact;
 pub mod svg;
 pub mod task_guard;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod text;
 pub mod tls;
