@@ -6,8 +6,9 @@
 //! [`Localizer::with_sources`]; they are read after the protocol's own, so a
 //! message id defined twice takes the later definition.
 
+pub use fluent_bundle::FluentArgs;
+use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource};
 use unic_langid::LanguageIdentifier;
 
 /// The languages that ship: language tag and Fluent source.
@@ -181,6 +182,49 @@ mod tests {
         let de = Localizer::with_sources("de", &extra);
         assert_eq!(de.tr("own"), "Eins");
         assert_eq!(de.lookup("no-such-message", None), None);
+    }
+
+    #[test]
+    fn plural_categories_follow_cldr() {
+        // Polish has one, few, many and other; English and German only one
+        // and other.
+        let pl = [(
+            "pl",
+            "m = { $n ->\n [one] one\n [few] few\n [many] many\n *[other] other\n }\n",
+        )];
+        let l = Localizer::with_sources("pl", &pl);
+        let at = |n: i64| {
+            let mut a = FluentArgs::new();
+            a.set("n", n);
+            l.tr_args("m", &a)
+        };
+        assert_eq!(
+            (at(1), at(2), at(5), at(22), at(112)),
+            (
+                "one".into(),
+                "few".into(),
+                "many".into(),
+                "few".into(),
+                "many".into()
+            )
+        );
+        // English and German: only 1 is "one", 0 is "other".
+        for lang in ["en", "de"] {
+            let l = Localizer::with_sources(
+                lang,
+                &[(lang, "m = { $n ->\n [one] one\n *[other] other\n }\n")],
+            );
+            let at = |n: i64| {
+                let mut a = FluentArgs::new();
+                a.set("n", n);
+                l.tr_args("m", &a)
+            };
+            assert_eq!(
+                (at(0), at(1), at(2)),
+                ("other".into(), "one".into(), "other".into()),
+                "{lang}"
+            );
+        }
     }
 
     #[test]

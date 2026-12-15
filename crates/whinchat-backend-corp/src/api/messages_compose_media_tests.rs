@@ -70,15 +70,15 @@ fn the_organizations_meeting_chat_settings_have_their_sentences() {
     for (value, text) in [
         (
             "InMeetingRestrictOrganizer",
-            "Chat has been turned on for the duration of the meeting due to org policy.",
+            "Chat is on during the meeting only, as the organization's policy requires.",
         ),
         (
             "ChatEnabledAnonymousDisabled",
-            "Due to org policy, external people might not have access to the meeting chat.",
+            "External participants may not be able to use the meeting chat, because of the organization's policy.",
         ),
         (
             "InMeetingAnonymousDisabledRestrictOrganizer",
-            "Due to org policy, external people might not have access to the meeting chat, and chat has been turned on for the duration of the meeting.",
+            "External participants may not be able to use the meeting chat, and chat is on during the meeting only, because of the organization's policy.",
         ),
     ] {
         assert_eq!(meeting_policy_text(value), text, "{value}");

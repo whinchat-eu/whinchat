@@ -1644,7 +1644,7 @@ mod tests {
         );
         assert_eq!(
             rename_error(" notes ", &others).as_deref(),
-            Some("You already have a tab with that name. Try a different one.")
+            Some("A tab with this name already exists. Choose another name.")
         );
         assert_eq!(rename_error("Plans", &others).as_deref(), None);
     }

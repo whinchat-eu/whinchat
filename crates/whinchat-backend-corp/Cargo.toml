@@ -21,6 +21,8 @@ futures = "0.3"
 getrandom = "0.4"
 hmac = "0.13"
 html5ever = "0.40"
+icu_list = { version = "2.4", features = ["alloc"] }
+icu_locale_core = "2.4"
 jiff = "=1.0.3"
 keyring = "4"
 libc = "0.2"
@@ -44,6 +46,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+whinchat-protocol = { path = "../whinchat-protocol" }
 
 [dev-dependencies]
 tokio-test = "0.4"

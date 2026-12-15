@@ -9,13 +9,13 @@ use super::*;
 #[test]
 fn every_meeting_chat_setting_has_its_sentence() {
     let restrict = meeting_policy_text("InMeetingRestrictOrganizer");
-    assert!(restrict.contains("org policy"), "{restrict}");
-    assert!(restrict.contains("turned on"));
+    assert!(restrict.contains("policy"), "{restrict}");
+    assert!(restrict.contains("is on"));
     let anon = meeting_policy_text("ChatEnabledAnonymousDisabled");
-    assert!(anon.contains("external people"), "{anon}");
+    assert!(anon.contains("External participants"), "{anon}");
     let both = meeting_policy_text("InMeetingAnonymousDisabledRestrictOrganizer");
     assert!(
-        both.contains("external people") && both.contains("duration"),
+        both.contains("External participants") && both.contains("during the meeting"),
         "{both}"
     );
     assert_ne!(both, anon);

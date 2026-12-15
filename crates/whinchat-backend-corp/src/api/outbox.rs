@@ -1344,7 +1344,7 @@ mod tests {
         let (f, p) = classify(Some(400), big, false);
         assert_eq!(
             (f, failure_text(p.as_deref()).as_str()),
-            (Failure::Terminal, "Failed to send. Message too large.")
+            (Failure::Terminal, "Not sent: the message is too large.")
         );
         let (f, p) = classify(Some(413), "", false);
         assert_eq!(
@@ -1356,14 +1356,14 @@ mod tests {
             (f, failure_text(p.as_deref()).as_str()),
             (
                 Failure::Terminal,
-                "Message didn't send. Check your connection or try again later."
+                "The message was not sent. Check your connection or try again later."
             )
         );
         let (f, p) = classify(None, "", false);
         assert_eq!(f, Failure::Retryable);
         assert_eq!(
             pending_tooltip(SendState::Retrying, p.as_deref()),
-            "Retrying... Message delayed due to connection issues. Please check your network."
+            "Retrying... The message is delayed by connection problems. Check your network."
         );
         let (f, p) = classify(Some(503), "", false);
         assert_eq!(

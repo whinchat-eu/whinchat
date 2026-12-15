@@ -432,7 +432,7 @@ async fn renames_are_checked_and_saved_trimmed() {
     assert_eq!(sent[0][0]["order"], json!(110000));
 
     let e = rename(&client, channel, &a, "b").await.unwrap_err();
-    assert!(format!("{e}").contains("already have a tab"));
+    assert!(format!("{e}").contains("already exists"));
     assert!(rename(&client, channel, &a, "   ").await.is_err());
     assert!(
         rename(&client, channel, &new_tab_id(), "New")
