@@ -1533,7 +1533,7 @@ pub async fn read_messages(chat_id: &str, limit: usize) -> Result<()> {
 pub async fn send_message(chat_id: &str, message: &str) -> Result<()> {
     let client = TeamsClient::new().await?;
     send_message_with_client(&client, chat_id, message).await?;
-    println!("Message sent.");
+    tracing::info!("message sent");
     Ok(())
 }
 

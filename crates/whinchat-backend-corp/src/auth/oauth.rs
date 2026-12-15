@@ -672,11 +672,13 @@ pub async fn login(force: bool, device_code: bool, personal: bool) -> Result<()>
                         "AAD token valid but some derived tokens missing, refreshing..."
                     );
                     if let Ok(true) = refresh().await {
-                        println!("Tokens refreshed (acquired missing derived tokens).");
+                        tracing::info!("tokens refreshed (acquired missing derived tokens)");
                         return Ok(());
                     }
                 }
-                println!("Already logged in (AAD token valid). Use --force to re-authenticate.");
+                tracing::info!(
+                    "already logged in (AAD token valid); force a new sign-in to re-authenticate"
+                );
                 return Ok(());
             }
             // Try refresh before falling through to device code
@@ -684,7 +686,7 @@ pub async fn login(force: bool, device_code: bool, personal: bool) -> Result<()>
                 tracing::info!("Tokens expired, attempting refresh...");
                 match refresh_expired().await {
                     Ok(true) => {
-                        println!("Token refreshed successfully.");
+                        tracing::info!("token refreshed");
                         return Ok(());
                     }
                     Ok(false) => {}
@@ -711,6 +713,7 @@ pub async fn login(force: bool, device_code: bool, personal: bool) -> Result<()>
         begin_sign_in().await?
     };
 
+    // The prompt is the command's own output: the user has to see the code.
     println!();
     println!("To sign in, visit: {}", pending.verification_uri());
     println!("Enter code:        {}", pending.user_code());
@@ -719,13 +722,13 @@ pub async fn login(force: bool, device_code: bool, personal: bool) -> Result<()>
     tracing::info!("Waiting for authentication...");
     let missing = finish_sign_in(pending).await?;
     if missing.is_empty() {
-        println!("Login successful.");
+        tracing::info!("login successful");
     } else {
         for what in &missing {
-            eprintln!("Warning: {what} token acquisition failed; some features may not work.");
+            tracing::warn!("{what} token acquisition failed; some features may not work");
         }
-        println!(
-            "Login partially successful (missing: {}).",
+        tracing::warn!(
+            "login partially successful (missing: {})",
             missing.join(", ")
         );
     }
@@ -1363,7 +1366,7 @@ pub async fn logout() -> Result<()> {
         remove_desktop_account_files(&cache, &state, crate::config::profile().as_deref());
     }
     signed_out?;
-    println!("Logged out.");
+    tracing::info!("logged out");
     Ok(())
 }
 

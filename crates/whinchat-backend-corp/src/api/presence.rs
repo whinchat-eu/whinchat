@@ -186,7 +186,7 @@ pub async fn set_presence(status: &str) -> Result<()> {
         .graph_post("/me/presence/setUserPreferredPresence", &body)
         .await?;
 
-    println!("Presence set to: {status}");
+    tracing::info!(%status, "presence set");
     Ok(())
 }
 
