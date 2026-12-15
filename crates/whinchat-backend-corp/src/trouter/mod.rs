@@ -28,6 +28,9 @@ pub struct ListenOptions {
     /// Register a Better Together endpoint (Teams desktop does; the CLI
     /// has no use for paired phones).
     pub better_together: bool,
+    /// A personal account also runs a second socket for its calls. A host
+    /// that cannot answer calls leaves it off, so calls do not ring here.
+    pub calling_socket: bool,
 }
 
 impl ListenOptions {
@@ -38,12 +41,21 @@ impl ListenOptions {
         console: true,
         auto_answer: false,
         better_together: false,
+        calling_socket: true,
+    };
+    /// A chat-only host: quiet, no Better Together, no calling socket.
+    pub const CHAT_ONLY: Self = Self {
+        console: false,
+        auto_answer: false,
+        better_together: false,
+        calling_socket: false,
     };
     /// A library host: quiet, events only via [`crate::event_hub`].
     pub const EMBEDDED: Self = Self {
         console: false,
         auto_answer: false,
         better_together: true,
+        calling_socket: true,
     };
 }
 
@@ -365,7 +377,7 @@ where
     let personal = Config::load()
         .ok()
         .is_some_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()));
-    if personal {
+    if personal && opts.calling_socket {
         let (chat, calls) = tokio::join!(
             listen_chat(opts, &shutdown),
             listen_calling(opts, &shutdown)
@@ -390,6 +402,7 @@ where
             Ok(DisconnectReason::Error(e)) => {
                 // Connection was stable (>60s), reset backoff before reconnecting.
                 backoff = 1;
+                crate::event_hub::publish(crate::event_hub::EventKind::Disconnected, String::new());
                 tracing::warn!(
                     "Trouter disconnected after stable session: {:#}. Reconnecting in 1s...",
                     e,
@@ -404,6 +417,7 @@ where
                 }
             }
             Err(e) => {
+                crate::event_hub::publish(crate::event_hub::EventKind::Disconnected, String::new());
                 tracing::warn!(
                     "Trouter disconnected: {:#}. Reconnecting in {}s...",
                     e,
@@ -1779,6 +1793,7 @@ mod data_frame_tests {
             console: false,
             auto_answer: false,
             better_together: false,
+            calling_socket: true,
         };
         let http = reqwest::Client::new();
         let data = |url: &str, body: serde_json::Value| {
@@ -1941,6 +1956,7 @@ mod data_frame_tests {
             console: false,
             auto_answer: false,
             better_together: false,
+            calling_socket: true,
         };
         for id in [41, 42] {
             reset_counts();

@@ -30,6 +30,7 @@ const QUIET: ListenOptions = ListenOptions {
     console: false,
     auto_answer: false,
     better_together: false,
+    calling_socket: true,
 };
 
 const REGISTRAR: &str = "https://teams.microsoft.com/registrar/prod/V2/registrations";
@@ -82,6 +83,7 @@ async fn handle(text: &str) {
         console: true,
         auto_answer: true,
         better_together: false,
+        calling_socket: true,
     };
     let http = reqwest::Client::new();
     handle_frame(&websocket::Frame::new(text.to_string()), &http, "tok", opts).await;

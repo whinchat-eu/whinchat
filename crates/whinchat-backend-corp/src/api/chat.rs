@@ -636,6 +636,8 @@ fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Op
         "Unknown".to_string()
     };
     Some(MessageInfo {
+        id: view.id.clone(),
+        sender_mri: view.sender_mri.clone(),
         sender,
         timestamp: view.time.clone(),
         content: text.to_string(),
@@ -2721,6 +2723,10 @@ pub fn hidden_until_newer(hidden_ms: Option<i64>, last_ms: Option<i64>) -> bool 
 /// A single message for TUI display.
 #[derive(Default)]
 pub struct MessageInfo {
+    /// The message's id.
+    pub id: String,
+    /// The sender's MRI, or "".
+    pub sender_mri: String,
     pub sender: String,
     pub timestamp: String,
     pub content: String,

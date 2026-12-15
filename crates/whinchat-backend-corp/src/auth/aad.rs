@@ -57,6 +57,13 @@ pub struct DeviceCode {
     interval: Option<u64>,
 }
 
+impl DeviceCode {
+    /// Seconds the code stays valid, when the service says.
+    pub fn expires_in_secs(&self) -> Option<u64> {
+        self.expires_in
+    }
+}
+
 impl std::fmt::Debug for TokenSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use super::tokens::{Redacted, redacted};

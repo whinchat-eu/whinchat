@@ -2670,6 +2670,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "whinchat-protocol",
 ]
 
 [[package]]

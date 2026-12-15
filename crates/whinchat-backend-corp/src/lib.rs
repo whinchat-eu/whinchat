@@ -10,6 +10,7 @@ pub mod api;
 pub mod auth;
 pub mod clock;
 pub mod config;
+pub mod corp_backend;
 pub mod event_hub;
 pub mod html_safe;
 pub mod i18n;
@@ -43,3 +44,4 @@ pub fn dev_env(name: &str) -> Option<std::ffi::OsString> {
 pub fn dev_env_string(name: &str) -> Option<String> {
     dev_env(name).and_then(|v| v.into_string().ok())
 }
+pub use corp_backend::CorpBackend;

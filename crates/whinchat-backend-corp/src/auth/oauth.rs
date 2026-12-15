@@ -748,6 +748,11 @@ impl PendingSignIn {
     pub fn verification_uri(&self) -> &str {
         &self.code.verification_uri
     }
+
+    /// Seconds the code stays valid, when the service says.
+    pub fn expires_in_secs(&self) -> Option<u64> {
+        self.code.expires_in_secs()
+    }
 }
 
 /// Start a device-code sign-in. Show the user its code and page, then call

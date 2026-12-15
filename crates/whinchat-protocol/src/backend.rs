@@ -8,7 +8,8 @@ use futures_core::Stream;
 use crate::error::Result;
 use crate::event::Event;
 use crate::model::{
-    Account, Conversation, ConversationId, Message, Presence, SignInMethod, SignInPrompt,
+    Account, AccountKind, Conversation, ConversationId, Message, Presence, SignInMethod,
+    SignInPrompt,
 };
 
 /// A boxed future, so that `dyn Backend` works.
@@ -30,7 +31,11 @@ pub trait Backend: Send + Sync {
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>>;
 
     /// Starts a sign-in and tells what the person has to do.
-    fn begin_sign_in(&self, method: SignInMethod) -> BoxFuture<'_, Result<SignInPrompt>>;
+    fn begin_sign_in(
+        &self,
+        method: SignInMethod,
+        kind: AccountKind,
+    ) -> BoxFuture<'_, Result<SignInPrompt>>;
 
     /// Finishes the sign-in `prompt` started. A device-code sign-in waits
     /// until the person is done; `response` is then `None`. A browser
@@ -77,7 +82,7 @@ pub trait Backend: Send + Sync {
 mod tests {
     use super::*;
     use crate::error::{Error, ErrorKind};
-    use crate::model::{AccountId, AccountKind};
+    use crate::model::AccountId;
 
     /// A backend that knows one account and nothing else.
     struct Fake;
@@ -96,7 +101,11 @@ mod tests {
                 }])
             })
         }
-        fn begin_sign_in(&self, _: SignInMethod) -> BoxFuture<'_, Result<SignInPrompt>> {
+        fn begin_sign_in(
+            &self,
+            _: SignInMethod,
+            _: AccountKind,
+        ) -> BoxFuture<'_, Result<SignInPrompt>> {
             Box::pin(async { Err(Error::new(ErrorKind::Unsupported, "no sign-in")) })
         }
         fn complete_sign_in<'a>(

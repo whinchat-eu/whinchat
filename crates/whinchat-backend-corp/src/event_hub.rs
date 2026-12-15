@@ -23,6 +23,9 @@ pub enum EventKind {
     /// Trouter (re)connected; `json` is empty. Teams replays its offline
     /// queue then.
     Connected,
+    /// The Trouter connection broke and is being re-established; `json` is
+    /// empty.
+    Disconnected,
     /// A Better Together command from one of the user's Teams devices
     /// (`api::better_together::Message` JSON), already acknowledged.
     BetterTogether,
