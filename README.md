@@ -16,6 +16,45 @@ respective owners.
 
 Early development. Not ready for daily use.
 
+What exists today:
+
+- `whinchat-protocol`: the `Backend` trait, its error, event and data
+  types, and the Fluent localisation scaffold. A UI talks to this crate only.
+- `whinchat-backend-corp`: the Microsoft Teams backend, implementing the trait
+  (accounts, conversations, messages, presence, live events).
+- `whinchat-cli`: a small command-line client on top of the trait.
+
+There is no graphical interface yet.
+
+## Build and test
+
+Rust (edition 2024) and a C compiler are needed; the keyring support links
+libdbus on Linux and needs a running Secret Service (GNOME Keyring, KeePassXC
+and similar).
+
+```sh
+scripts/dev.sh build     # build the workspace
+scripts/dev.sh test      # run the tests
+scripts/dev.sh check     # fmt, clippy, cargo audit, cargo deny, gitleaks
+scripts/dev.sh install   # install whinchat-cli to ~/.local/bin
+scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
+```
+
+## Command line
+
+```sh
+whinchat-cli login                 # personal account; --kind work, --browser
+whinchat-cli accounts
+whinchat-cli chats --limit 10
+whinchat-cli read notes            # `notes` is your notes chat
+whinchat-cli send notes "hello"
+whinchat-cli presence busy         # or: presence, presence auto
+whinchat-cli watch                 # live events, Ctrl+C ends
+```
+
+`--json` prints JSON, `--profile NAME` keeps a separate sign-in. Tokens are
+stored in the desktop keyring only; without one the CLI refuses to work with an account.
+
 ## Priorities
 
 1. Security
