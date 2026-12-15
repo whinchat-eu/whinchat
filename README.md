@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/svg/whinchat-logo-dark.svg">
+    <img src="assets/branding/svg/whinchat-logo-light.svg" alt="Whinchat" height="96">
+  </picture>
+</p>
+
 # Whinchat
 
 A multi-protocol desktop messenger for Linux, written in Rust.
@@ -80,6 +87,10 @@ before using it. If you find a problem, please open an issue.
 ## Licence
 
 GPL-3.0-or-later. See LICENSE.
+
+The logo and branding files in `assets/branding` are licensed under CC BY-SA 4.0.
+The name "Whinchat" and the logo are reserved as trademarks. See
+`assets/branding/LICENSE`.
 
 Portions derived from OST (https://github.com/RandyNorthrup/ost),
 Copyright (c) 2026 Randy Northrup, MIT licence. See

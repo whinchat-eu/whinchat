@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `whinchat-cli`: command-line client on top of the `Backend` trait (login,
   accounts, chats, read, send, presence, watch). Tokens stay in the keyring.
 
+- Logo and branding files in `assets/branding` (CC BY-SA 4.0, name and logo
+  reserved as trademarks), shown in the README.
+- Linux integration prepared: application id `eu.whinchat.Whinchat`, a desktop
+  entry in `assets/linux`, and `scripts/dev.sh install` puts the icons into the
+  hicolor theme under `~/.local/share/icons`.
+
 ### Changed
 
 - Sign-in and error texts no longer mention OST, teams-cli or a text UI.

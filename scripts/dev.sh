@@ -12,7 +12,7 @@ Usage: scripts/dev.sh <command>
   build    cargo build --workspace --locked
   test     cargo test --workspace --locked
   check    fmt --check, clippy -D warnings, audit, deny, gitleaks
-  install  build and install whinchat-cli to ~/.local/bin
+  install  install whinchat-cli to ~/.local/bin and the icons to ~/.local/share/icons
   hooks    enable the git hooks in .githooks
   all      build, test, install
 USAGE
@@ -38,12 +38,26 @@ install_cli() {
     cargo install --path crates/whinchat-cli --locked --root "$HOME/.local" --force -j "$JOBS"
 }
 
+install_icons() {
+    local app_id=eu.whinchat.Whinchat
+    local theme="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
+    local size
+    for size in 16 24 32 48 64 128 256 512; do
+        install -Dm644 "assets/branding/png/icon/whinchat-$size.png" \
+            "$theme/${size}x${size}/apps/$app_id.png"
+    done
+    install -Dm644 assets/branding/svg/whinchat-icon.svg "$theme/scalable/apps/$app_id.svg"
+    if command -v gtk-update-icon-cache >/dev/null; then
+        gtk-update-icon-cache -q -t -f "$theme" || true
+    fi
+}
+
 case "${1:-}" in
     build) build ;;
     test) run_tests ;;
     check) check ;;
-    install) install_cli ;;
+    install) install_cli; install_icons ;;
     hooks) scripts/install-hooks.sh ;;
-    all) build; run_tests; install_cli ;;
+    all) build; run_tests; install_cli; install_icons ;;
     *) usage; [ -z "${1:-}" ] || exit 2 ;;
 esac
