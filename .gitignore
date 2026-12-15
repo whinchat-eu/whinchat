@@ -1,0 +1,23 @@
+# Rust-Build-Verzeichnis
+/target
+
+# Qt und C++-Zwischenstaende
+*.o
+*.so
+*.qmlc
+*.jsc
+moc_*.cpp
+qrc_*.cpp
+
+# Lokale Konfiguration und Zugangsdaten
+.env
+*.local
+/config.local.toml
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Betriebssystem
+.directory
