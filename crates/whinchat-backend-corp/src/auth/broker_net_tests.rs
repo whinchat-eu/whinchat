@@ -237,7 +237,7 @@ async fn azure_ad_failures_are_reported_as_teams_does() {
     assert_eq!(v["error"]["isExpected"], false);
 }
 
-/// A work account's device-code sign-in (Teams desktop's own client: OST's
+/// A work account's device-code sign-in (Teams desktop's own client: the app's
 /// "Use a passkey from your browser or password manager", issue #402)
 /// brokers embedded apps' tokens through that client, as Teams desktop's
 /// host does: `brk_client_id` is Teams desktop's and `brk_redirect_uri` its

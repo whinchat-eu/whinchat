@@ -18,7 +18,7 @@ const CHAT_FILES_FOLDER: &str = "Microsoft Teams Chat Files";
 const SIMPLE_UPLOAD_MAX: usize = 4 * 1024 * 1024;
 /// Upload session chunk: a multiple of 320 KiB, as Graph requires.
 const CHUNK: usize = 16 * 320 * 1024;
-/// The largest file OST will send.
+/// The largest file the app will send.
 pub const MAX_FILE_BYTES: u64 = 250 * 1024 * 1024;
 
 /// A file attached to a message.
@@ -558,7 +558,7 @@ fn other_people(me: Option<&crate::identity::AccountIdentity>, mris: Vec<String>
 /// chat's members from its own copy of the chat (module 300373: a group
 /// call's `participants` are the chat's `memberIds`), so a call placed
 /// while the chat service throttles reads (HTTP 429, right after sign-in)
-/// still rings them. OST does the same with the members it read last; a
+/// still rings them. The app does the same with the members it read last; a
 /// chat it hasn't read yet is read now, asking again when throttled.
 pub async fn call_member_mris(client: &TeamsClient, chat_id: &str) -> Result<Vec<String>> {
     let known = super::chat::known_member_ids(chat_id);
@@ -814,7 +814,7 @@ mod tests {
         let me = "00000000-0000-4000-8000-000000000001";
         let thread = "19:ost-test-350-call@thread.v2";
         assert!(crate::api::chat::known_member_ids(thread).is_none());
-        // What opening the chat read: us, OST Test 2, a bot.
+        // What opening the chat read: us, Test 2, a bot.
         crate::api::chat::remember_members(
             thread,
             vec![
@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn cards_say_where_files_live_as_teams_does() {
-        // OST TEST 118's record (Teams, 2026-11-13) and Teams' own rule.
+        // TEST 118's record (Teams, 2026-11-13) and Teams' own rule.
         let got = parse_files(&serde_json::json!([{
             "fileName": "ost-share-test.txt", "fileType": "txt",
             "objectUrl": "https://x-my.sharepoint.com/personal/test-account1_x_com/Documents/ost-share-test.txt",

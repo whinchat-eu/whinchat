@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The part of OST's app details that link previews need: your apps and the
+//! The part of the app-details handling that link previews need: your apps and the
 //! catalog.
 
 use std::collections::HashMap;

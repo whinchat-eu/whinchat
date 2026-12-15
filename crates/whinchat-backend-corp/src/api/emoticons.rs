@@ -398,7 +398,7 @@ pub async fn load_catalog(cache_dir: &Path, locale: &str) -> Result<Catalog> {
 
 /// The most a remote card picture (or bot icon) may weigh. Teams' own
 /// card pictures are well under it; a bigger answer is given up while it
-/// streams, so a card can't make OST download or keep an arbitrary amount.
+/// streams, so a card can't make the app download or keep an arbitrary amount.
 pub const REMOTE_IMAGE_MAX_BYTES: usize = 10 * 1024 * 1024;
 /// How long fetching one remote picture may take in all.
 pub const REMOTE_IMAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -439,7 +439,7 @@ pub fn fun_media_host(url: &str) -> bool {
 }
 
 /// The raster formats a remote picture may be in, by their magic bytes,
-/// with the extension the cached file gets (Qt picks its decoder by it).
+/// with the extension the cached file gets (the UI toolkit picks its decoder by it).
 fn raster_kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
@@ -456,8 +456,8 @@ fn raster_kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Whether bytes are a picture in one of the raster formats OST shows
-/// (PNG, JPEG, GIF, WebP, BMP): never an SVG or another document Qt's
+/// Whether bytes are a picture in one of the raster formats the app shows
+/// (PNG, JPEG, GIF, WebP, BMP): never an SVG or another document the UI toolkit's
 /// loaders would parse.
 pub fn is_raster(bytes: &[u8]) -> bool {
     raster_kind(bytes).is_some()
@@ -465,7 +465,7 @@ pub fn is_raster(bytes: &[u8]) -> bool {
 
 /// Whether base64 text (standard or URL-safe alphabet, whitespace
 /// skipped) starts with a raster picture's magic bytes ([`is_raster`]):
-/// what a `data:` picture holds, whatever type it declares, since Qt's
+/// what a `data:` picture holds, whatever type it declares, since the UI toolkit's
 /// image reader goes by the bytes (an SVG declared as PNG is still read as
 /// an SVG). Only the first 24 characters are decoded.
 pub fn base64_raster(text: &str) -> bool {
@@ -498,7 +498,7 @@ const CACHED_EXTS: &[&str] = &["png", "jpg", "gif", "webp", "bmp", "svg"];
 /// Whether a card's `data:` picture may be shown: a base64 raster image
 /// (PNG, JPEG, GIF, WebP or BMP), by its declared type and by its bytes
 /// ([`base64_raster`]), no bigger than a remote one may be. An SVG (which
-/// Qt renders with its own loader), even one declared as PNG, or any other
+/// the UI toolkit renders with its own loader), even one declared as PNG, or any other
 /// type is refused.
 pub fn raster_data_url(url: &str) -> bool {
     let Some(rest) = url
@@ -785,7 +785,7 @@ async fn picture_file(
         )
     })?;
     let path = base.with_extension(ext);
-    // Readable by its owner only (0600 in 0700 folders), like OST's other
+    // Readable by its owner only (0600 in 0700 folders), like the app's other
     // private data, written whole through a fresh file of its own.
     if let Some(dir) = path.parent() {
         crate::private_fs::create_private_dir(dir)?;

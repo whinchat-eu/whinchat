@@ -75,8 +75,8 @@ impl AuthConfig {
         }
     }
 
-    /// A personal account's device-code sign-in (`teams-cli login
-    /// --personal`): Teams' own native client for personal accounts
+    /// A personal account's device-code sign-in (the personal option of
+    /// the command-line login): Teams' own native client for personal accounts
     /// ("Microsoft Teams-T4L"), as Teams on phones and Teams desktop's
     /// account broker sign in. Teams on the web for personal use's client is
     /// a single-page app, which Microsoft refuses a device code
@@ -114,11 +114,11 @@ pub const TEAMS_WEB_FLOW: &str = "teams-web";
 /// sign-in (Teams on the web for personal use).
 pub const TEAMS_LIVE_FLOW: &str = "teams-live";
 /// [`crate::config::Config::auth_flow`] for a personal account's
-/// device-code sign-in (`teams-cli login --personal`).
+/// device-code sign-in (the command-line login's personal option).
 pub const TEAMS_LIVE_DEVICE_FLOW: &str = "teams-live-device";
 
 /// Whether a stored sign-in's flow is a personal account's (either way).
-/// Whether `flow` is a sign-in in OST's web view (work or personal), whose
+/// Whether `flow` is a sign-in in the app's web view (work or personal), whose
 /// refresh token lasts 24 hours and is renewed there.
 pub fn is_browser_flow(flow: Option<&str>) -> bool {
     matches!(flow, Some(TEAMS_WEB_FLOW | TEAMS_LIVE_FLOW))

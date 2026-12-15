@@ -120,12 +120,12 @@ pub fn tag_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// A remote https picture address QML may load as it is: on a host
+/// A remote https picture address the front end may load as it is: on a host
 /// `host_ok` accepts, with no user info, port, backslash, whitespace or
 /// control character, and written out again as parsed. The check here
-/// parses as browsers do (WHATWG), but QML's Image and text documents load
-/// through Qt's `QUrl`, which reads some addresses differently: in
-/// `https://allowed\@other/x.gif` this check sees `allowed` and Qt fetches
+/// parses as browsers do (WHATWG), but the front end's Image and text documents load
+/// through the toolkit's `QUrl`, which reads some addresses differently: in
+/// `https://allowed\@other/x.gif` this check sees `allowed` and the UI toolkit fetches
 /// `other`. Without those characters both read one host.
 pub fn qt_picture_url(url: &str, host_ok: impl Fn(&str) -> bool) -> Option<String> {
     let raw = url.trim();

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OST desktop's log file, kept to a size limit while the app runs.
+//! the desktop app's log file, kept to a size limit while the app runs.
 //!
 //! The file is owner-only (0600). Once it reaches its limit, it moves to
 //! the "previous" log (replacing an older one) and a fresh file starts, at
@@ -52,7 +52,7 @@ impl RotatingLog {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() > limit) {
                 let _ = std::fs::rename(&path, &previous);
             }
-            // A previous log kept from an older OST may have the umask's
+            // A previous log kept from an older version may have the umask's
             // mode; the current one is fixed as it opens below.
             crate::private_fs::make_private(&previous);
         } else {
@@ -172,7 +172,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Logs an older OST left readable by others (a permissive umask, or a
+    /// Logs an older version left readable by others (a permissive umask, or a
     /// version that didn't set the mode) become owner-only, and so does
     /// every log made after that, rotated ones included.
     #[cfg(unix)]

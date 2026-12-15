@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! What OST's TLS offers and what it negotiates (TASK-0520,
+//! What the app's TLS offers and what it negotiates (TASK-0520,
 //! docs/security/cryptography.md).
 //!
-//! Every HTTPS and WebSocket connection OST makes goes through native-tls,
-//! which on Linux (the only platform OST ships for) is the system's
+//! Every HTTPS and WebSocket connection the app makes goes through native-tls,
+//! which on Linux (the only platform the app ships for) is the system's
 //! OpenSSL with its own configuration: the distribution's defaults or the
 //! administrator's crypto policy (Fedora's crypto-policies, an
-//! `openssl.cnf` `Groups =` line). OST doesn't override the key-exchange
-//! groups, so a policy that adds or removes one applies to OST too. Since
+//! `openssl.cnf` `Groups =` line). The app doesn't override the key-exchange
+//! groups, so a policy that adds or removes one applies to the app too. Since
 //! OpenSSL 3.5 the default list starts with the post-quantum hybrid
 //! X25519MLKEM768 ([`HYBRID_GROUP`]), sent as the first key share.
 //!
@@ -17,7 +17,7 @@
 //! offers, without touching the network; [`probe`] makes one handshake the
 //! same way and reports the version, group and cipher the server picked;
 //! [`negotiated`] reads them from any OpenSSL connection (call media's DTLS
-//! too). `teams-cli tls-check` prints both for the Microsoft services OST
+//! too). a TLS check can print both for the Microsoft services the app
 //! talks to.
 
 use std::ffi::{c_int, c_void};
@@ -41,13 +41,13 @@ use openssl::x509::{X509, X509NameBuilder};
 /// IETF's `X25519MLKEM768`, code point 0x11EC).
 pub const HYBRID_GROUP: &str = "X25519MLKEM768";
 
-/// The lowest TLS version OST accepts: 1.2, which some Microsoft services
+/// The lowest TLS version the app accepts: 1.2, which some Microsoft services
 /// still need (api.flightproxy.teams.microsoft.com answered only TLS 1.2
 /// on 2026-12-03). TLS 1.3 is preferred: OpenSSL picks the highest version
 /// both ends support.
 pub const MIN_VERSION: SslVersion = SslVersion::TLS1_2;
 
-/// The Microsoft services whose TLS `teams-cli tls-check` measures: sign-in,
+/// The Microsoft services whose TLS the TLS check measures: sign-in,
 /// Teams (both domains), chat, the Skype-era APIs, push (Trouter), Graph,
 /// Substrate, `SharePoint` / `OneDrive` and the Teams CDN.
 pub const MICROSOFT_HOSTS: &[&str] = &[
@@ -167,7 +167,7 @@ pub fn negotiated(ssl: &SslRef) -> Handshake {
     }
 }
 
-/// The connector OST's TLS is made with: OpenSSL's defaults and system
+/// The connector the app's TLS is made with: OpenSSL's defaults and system
 /// configuration, TLS 1.2 at least (what native-tls sets up for reqwest
 /// and tokio-tungstenite).
 fn connector() -> Result<SslConnector> {
@@ -227,7 +227,7 @@ fn throwaway_identity(host: &str) -> Result<(X509, PKey<Private>)> {
     Ok((b.build(), key))
 }
 
-/// The key-exchange groups OST's TLS connections offer, most preferred
+/// The key-exchange groups the app's TLS connections offer, most preferred
 /// first, as the system's OpenSSL and its configuration set them: read
 /// from one handshake between [`connector`] and a local server over an
 /// in-memory socket pair (no network).
@@ -278,7 +278,7 @@ pub fn summary() -> String {
     }
 }
 
-/// One TLS handshake with `host:443` as OST's connections make it, and
+/// One TLS handshake with `host:443` as the app's connections make it, and
 /// what the server picked. The certificate and host name are checked
 /// against the system's trust store. It connects directly, without the
 /// system proxy: behind a proxy that inspects TLS it reports the proxy's
@@ -355,7 +355,7 @@ mod tests {
         (port, cert, rx)
     }
 
-    /// OST's shared HTTP client (the one every Teams, Graph and token
+    /// The app's shared HTTP client (the one every Teams, Graph and token
     /// request uses), trusting the test certificate.
     fn client(cert: &X509, port: u16) -> reqwest::Client {
         crate::auth::token_hosts::shared_builder()
@@ -389,7 +389,7 @@ mod tests {
     }
 
     /// The server takes only X25519MLKEM768, so the handshake succeeds
-    /// only if OST's client offers it (TLS 1.3).
+    /// only if the app's client offers it (TLS 1.3).
     #[tokio::test]
     async fn http_client_negotiates_the_post_quantum_hybrid() {
         if !has_ml_kem() {

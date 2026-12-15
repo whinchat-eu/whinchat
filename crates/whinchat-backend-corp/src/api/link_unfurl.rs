@@ -4,7 +4,7 @@
 //! App link unfurling: links to sites that have a Teams app get that app's
 //! card instead of the plain preview (read from Teams' `AppBasedLinkService`
 //! and app-based-link helpers, and captured on winpc 2026-11-16 with
-//! Wikipedia Search, "OST TEST 168a").
+//! Wikipedia Search, "TEST 168a").
 //!
 //! - **Which app.** An app's message extension declares the links it
 //!   unfurls (`messageExtensions[0].messageHandlers[0]` of type `link`, its
@@ -324,7 +324,7 @@ pub fn invoke_name(app: &LinkApp) -> &'static str {
     }
 }
 
-/// Teams' queryLink body (as sent on winpc, OST TEST 168a).
+/// Teams' queryLink body (as sent on winpc, TEST 168a).
 pub fn query_body(
     app: &LinkApp,
     url: &str,
@@ -584,7 +584,7 @@ pub fn forget_entitlements() {
 }
 
 /// The catalog's apps that unfurl links, trimmed to what matching needs
-/// (Teams keeps its app definitions cached; the whole catalog takes OST
+/// (Teams keeps its app definitions cached; the whole catalog takes the app
 /// minutes to page through, so the index is kept on disk).
 static INDEX: std::sync::RwLock<Option<std::sync::Arc<Vec<Value>>>> = std::sync::RwLock::new(None);
 static INDEX_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -1030,7 +1030,7 @@ mod tests {
 
     #[test]
     fn reads_the_reply_and_sends_as_teams() {
-        // Wikipedia Search's reply and Teams' message for it (OST TEST 168a).
+        // Wikipedia Search's reply and Teams' message for it (TEST 168a).
         let reply = json!({"composeExtension":{"attachments":[{"content":{"title":"<a href=\"https://en.wikipedia.org/wiki/Rust%20%28programming%20language%29\" target=\"_blank\">Rust (programming language)</a>","text":"<span>Rust</span> is a general-purpose <span>programming</span> language","images":[{"alt":"Rust (programming language)","url":"https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=x"}]},"contentType":"application/vnd.microsoft.card.thumbnail","preview":{"content":{"title":"Rust (programming language)","text":"<span>Rust</span> is a general-purpose <span>programming</span> language","images":[{"alt":"Rust (programming language)","url":"https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=x"}]},"contentType":"application/vnd.microsoft.card.thumbnail"}}]}});
         let app = find_app(
             "https://en.wikipedia.org/wiki/Rust_(programming_language",

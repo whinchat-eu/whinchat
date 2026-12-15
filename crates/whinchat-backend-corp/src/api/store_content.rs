@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The part of OST's store content that tabs need.
+//! The part of the app's store content that tabs need.
 
 /// Whether an app shows in an in-meeting app picker (Teams' worker, Teams
 /// 26334: `ze` picks the tab context "`MeetingSidePanel`" whenever the picker

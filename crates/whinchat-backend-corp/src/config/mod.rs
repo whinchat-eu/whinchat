@@ -145,7 +145,7 @@ fn valid_profile_name(p: &str) -> bool {
 /// sandbox's own (~/.var/app/{app id}/config) but the desktop keyring is
 /// the host's, so the account also carries the app id
 /// ("teams-tokens@org.whinchat.Whinchat"): the sandbox's sign-in
-/// never replaces an OST installed on the host.
+/// never replaces another installation on the host.
 fn keyring_account() -> String {
     let account = match profile() {
         Some(p) => format!("{KEYRING_ACCOUNT}:{p}"),
@@ -181,8 +181,8 @@ fn no_keyring_opt_in(value: Option<&std::ffi::OsStr>) -> bool {
 
 /// This profile's keyring entry, for signing out. With `WHINCHAT_NO_KEYRING=1`
 /// there is one only while the profile's tokens are in the keyring
-/// (another run of the profile without the variable, such as OST or
-/// `teams-cli`, moved them there; TASK-0368). Otherwise such a run never
+/// (another run of the profile without the variable, such as the app or
+/// the command line, moved them there; TASK-0368). Otherwise such a run never
 /// contacts the keyring.
 fn keyring_entry(tokens_in_keyring: impl FnOnce() -> bool) -> Option<Box<dyn SecretStore>> {
     if keyring_disabled() && !tokens_in_keyring() {
@@ -191,7 +191,7 @@ fn keyring_entry(tokens_in_keyring: impl FnOnce() -> bool) -> Option<Box<dyn Sec
     open_secret_store()
 }
 
-/// Where this profile's tokens are kept: in OST's Flatpak, a file sealed
+/// Where this profile's tokens are kept: in the app's Flatpak, a file sealed
 /// with the desktop's Secret portal (`portal_secret`: the sandbox needs no
 /// access to the session's Secret Service); otherwise, or when the portal
 /// gives no secret, the desktop keyring (Secret Service).
@@ -706,7 +706,7 @@ impl Config {
                     return Self::load_locked(path, store, no_keyring, account, Some(&lock));
                 }
                 Some(Ok(None)) if portal_secret::in_flatpak() && !account.is_empty() => {
-                    // An OST Flatpak from before the Secret portal kept the
+                    // A Flatpak build from before the Secret portal kept the
                     // sign-in in the Secret Service, which this sandbox can
                     // no longer reach: say how to remove that copy.
                     tracing::warn!(
@@ -733,7 +733,7 @@ impl Config {
                 return Self::load_locked(path, store, no_keyring, account, Some(&lock));
             } else {
                 // Tokens in the file: move them to the keyring once it
-                // works (OST 0.2.1 and earlier fell back to the file
+                // works (earlier versions fell back to the file
                 // without asking). Without a keyring they stay in the file
                 // only if the user opted in; otherwise they last this run
                 // and the plaintext copy goes.
@@ -1149,7 +1149,7 @@ pub fn record_account(a: Option<Account>) -> Result<()> {
     if let Some(dir) = path.parent() {
         create_private_dir(dir)?;
     }
-    // Each account's OST reads, changes and writes the one list: they take
+    // Each account's process reads, changes and writes the one list: they take
     // turns, so none drops another's change.
     let _turn = crate::private_fs::FileLock::exclusive(&path);
     let list: Vec<Account> = accounts()
@@ -1259,7 +1259,7 @@ fn hub_pins_path() -> Result<PathBuf> {
 
 /// The orgs pinned to the app bar from "Activity in other accounts and
 /// orgs" ("Pin this org"), in the order they were pinned: each account's
-/// address, lower-case (each OST account is one org). One list for the
+/// address, lower-case (each account is one org). One list for the
 /// device, as Teams keeps it for its one app.
 pub fn hub_pins() -> Vec<String> {
     hub_pins_path()
@@ -1286,7 +1286,7 @@ pub fn set_hub_pin(upn: &str, on: bool) -> Result<()> {
     if let Some(dir) = path.parent() {
         create_private_dir(dir)?;
     }
-    // (Every account's OST changes the one list: one at a time.)
+    // (Every account's process changes the one list: one at a time.)
     let _turn = crate::private_fs::FileLock::exclusive(&path);
     let list = with_hub_pin(hub_pins(), upn, on);
     write_private(&path, serde_json::to_string_pretty(&list)?.as_bytes())
@@ -1305,7 +1305,7 @@ pub fn profile_folders() -> Vec<String> {
 
 /// The note a sign-out leaves for the desktop app's next start (in the
 /// profile's config folder): wipe this profile's web storage (the embedded
-/// pages' Microsoft session, cookies and site data) before Qt `WebEngine`
+/// pages' Microsoft session, cookies and site data) before the embedded web view
 /// opens it.
 pub const WEB_WIPE_MARKER: &str = "wipe-web-storage";
 
@@ -1323,7 +1323,7 @@ pub fn write_web_wipe_marker_in(dir: &std::path::Path) -> std::io::Result<PathBu
 }
 
 /// Ask the desktop app to wipe this profile's web storage at its next
-/// start (`teams-cli logout`, as the desktop's own sign-out does).
+/// start (as the desktop's own sign-out does).
 pub fn request_web_storage_wipe() -> Result<PathBuf> {
     Ok(write_web_wipe_marker_in(&Config::config_dir()?)?)
 }
@@ -1959,7 +1959,7 @@ mod storage_tests {
     fn plaintext_tokens_move_to_the_keyring_once_it_works() {
         let path = dir("migrate");
         let account = format!("test-migrate-{}", uuid::Uuid::new_v4());
-        // A file from OST 0.2.1, written when the keyring wasn't there.
+        // A file from an earlier version, written when the keyring wasn't there.
         signed_in().save_to(&path, None, true, &account).unwrap();
         assert!(on_disk(&path).contains("refresh-secret"));
         let store = FakeStore::new(true);
@@ -1989,9 +1989,9 @@ mod storage_tests {
 
     #[test]
     fn no_keyring_runs_find_tokens_another_run_moved_to_the_keyring() {
-        // TASK-0368: OST signed in with WHINCHAT_NO_KEYRING=1 keeps its tokens in
+        // TASK-0368: the app signed in with WHINCHAT_NO_KEYRING=1 keeps its tokens in
         // the file; a run of the same profile without the variable (another
-        // OST, `teams-cli`) moves them to the keyring. The WHINCHAT_NO_KEYRING run
+        // build, or the command line) moves them to the keyring. The WHINCHAT_NO_KEYRING run
         // then found none ("Token expired and no refresh token").
         let path = dir("mixed");
         let account = format!("test-mixed-{}", uuid::Uuid::new_v4());

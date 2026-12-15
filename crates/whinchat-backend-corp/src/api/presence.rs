@@ -10,8 +10,8 @@ use super::client::TeamsClient;
 
 /// A presence value (the service's availability or activity, any case) as
 /// every view shows it: the badge kind and the status's name. The one
-/// place Rust maps them (the tray, the TUI); QML's twin is
-/// desktop/qml/Presence.qml (presence.mjs), with the same tables.
+/// place Rust maps them (the tray and other clients); a front end may
+/// keep its own copy with the same tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Available,
@@ -59,8 +59,7 @@ impl Kind {
 /// Teams' availability order, most to least available (Microsoft's
 /// presence admin guide: Available > Busy > In a meeting > In a call > Do
 /// not disturb > Be right back > Away > Offline), for a status or an
-/// activity in any case; `None` when it has no place. The same table as
-/// desktop/qml/presence.mjs `rank`.
+/// activity in any case; `None` when it has no place.
 pub fn rank(presence: &str) -> Option<u8> {
     Some(match presence.to_ascii_lowercase().as_str() {
         "available" | "availableidle" => 0,
@@ -140,10 +139,10 @@ pub async fn get_presence() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Data-returning API functions for TUI integration
+// Data-returning API functions for front-end integration
 // ---------------------------------------------------------------------------
 
-/// Presence info for TUI display.
+/// Presence info for display.
 #[allow(dead_code)]
 pub struct PresenceInfo {
     pub availability: String,
@@ -675,7 +674,7 @@ pub fn signed_in_personal() -> bool {
 }
 
 /// The client version Teams' presence requests carry (module 24139; a
-/// Teams web build string, as OST's search sends).
+/// Teams web build string, as the app's search sends).
 const PRESENCE_CLIENT_VERSION: &str = "1415/26110100723";
 
 /// Teams' presence request headers (`services_i` module 93846 `D`).
@@ -895,7 +894,7 @@ pub async fn publish_note(
 /// mention (picked as one token per word) a single span with the person's
 /// whole name and its `data-itemprops`, as Teams sends it (captured on
 /// winpc, 2026-11-09: `<span itemtype=".../Mention" itemscope itemid="0"
-/// data-itemprops="{&quot;mri&quot;:…,&quot;mentionType&quot;:&quot;person&quot;}">OST Test 1</span>`).
+/// data-itemprops="{&quot;mri&quot;:…,&quot;mentionType&quot;:&quot;person&quot;}">Test 1</span>`).
 pub fn note_html(editor_html: &str) -> String {
     let (html, mentions) = super::messages::teams_html_and_mentions(editor_html);
     // A person picked one link per word with its pick (`mention:{mri}#…`,
@@ -931,7 +930,7 @@ pub fn note_html(editor_html: &str) -> String {
         loop {
             let t = open(j);
             let body = &after[t.len()..];
-            // Its closing tag (Qt's editor nests a styled span inside).
+            // Its closing tag (the UI toolkit's editor nests a styled span inside).
             let mut depth = 0;
             let mut end = body.len();
             let mut k = 0;
@@ -1235,7 +1234,7 @@ mod expiry_tests {
 
     #[test]
     fn notes_with_mentions_are_teams_bodies() {
-        // OST's editor: one token per word, as the compose box makes them.
+        // The app's editor: one token per word, as the compose box makes them.
         let editor = r#"<p>OST status mention <a href="mention:8:orgid:00000000-0000-4000-8000-000000000001">OST</a>&nbsp;<a href="mention:8:orgid:00000000-0000-4000-8000-000000000001">Test</a>&nbsp;<a href="mention:8:orgid:00000000-0000-4000-8000-000000000001">1</a></p>"#;
         // Teams' own request (winpc, 2026-11-09).
         assert_eq!(
@@ -1244,7 +1243,7 @@ mod expiry_tests {
         );
         assert_eq!(note_plain(editor), "OST status mention OST Test 1");
         assert_eq!(note_html("<p>a &amp; b</p>"), "<p>a &amp; b</p>");
-        // Qt's TextEdit document (logged from the editor): each word's
+        // The UI toolkit's TextEdit document (logged from the editor): each word's
         // link wraps a styled span, words joined by a raw U+00A0.
         let doc = r#"<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.0//EN" "http://www.w3.org/TR/REC-html40/strict.dtd">
 <html><head><meta name="qrichtext" content="1" /><meta charset="utf-8" /><style type="text/css">
@@ -1260,8 +1259,8 @@ p, li { white-space: pre-wrap; }
         assert_eq!(note_html(&picked), note_html(editor));
         assert_eq!(note_plain(&picked), "OST status mention OST Test 1");
         // Two people, one picked each way, and text between: the space
-        // after a mention as Teams' note has it ("OST TEST 449 note", winpc
-        // 2026-12-02: `OST Test 2</span>&nbsp;and x</p>`, TASK-0449).
+        // after a mention as Teams' note has it ("TEST 449 note", winpc
+        // 2026-12-02: `Test 2</span>&nbsp;and x</p>`, TASK-0449).
         let two = format!(
             r#"<p>{} and <a href="mention:8:orgid:b#p2">Ann</a>&nbsp;<a href="mention:8:orgid:b#p2">Lee</a></p>"#,
             &editor[3..editor.len() - 4]
@@ -1591,7 +1590,7 @@ mod presence_tests {
 
     #[test]
     fn reads_status_notes_with_mentions() {
-        // The service's reply after OST set a note (2026-11-09).
+        // The service's reply after the app set a note (2026-11-09).
         let v = serde_json::json!([{"mri": "8:orgid:a", "presence": {"availability": "Available", "activity": "Available",
             "note": {"expiry": "9999-12-31T08:00:00Z", "message": "<p>OST probe <span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"0\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:a&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">OST Test 1</span></p><pinnednote></pinnednote>"}}}]);
         let p = &parse_presences(&v, false)[0];
@@ -1684,7 +1683,7 @@ mod net_tests;
 mod kind_tests {
     use super::{Kind, label, statuses};
 
-    // The same table as desktop/tests/presence.test.mjs (Presence.qml).
+    // The same table as the front end's copy of it.
     #[test]
     fn availability_order_is_teams_and_holds_back_more_available_picks() {
         use super::{pick_shows, rank};

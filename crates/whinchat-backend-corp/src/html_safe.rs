@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The one sanitizer for HTML from outside OST that Qt's rich text shows
+//! The one sanitizer for HTML from outside the app that the UI toolkit's rich text shows
 //! (security review H-04, C-03): calendar and event bodies, event
 //! descriptions and email templates, a meeting's details, status notes,
 //! Copilot's rewrite of a draft, and the HTML in app and connector cards.
 //!
-//! Qt's rich text has no script, but it loads every `<img src>`, a table's
+//! The UI toolkit's rich text has no script, but it loads every `<img src>`, a table's
 //! `background` and a style's `background-image: url(…)` through the
 //! engine's network access as soon as the text is shown, `file://` ones
 //! included. So the HTML is parsed with html5ever's tokenizer (the HTML
@@ -14,7 +14,7 @@
 //! unquoted attribute reads as a browser reads it) and written out again
 //! from an allowlist: the tags Teams draws in these places, a few
 //! attributes each checked by value, links only to web, mail and phone
-//! addresses (as OST's link gate opens), pictures only as raster `data:`
+//! addresses (as the app's link gate opens), pictures only as raster `data:`
 //! images, styles only for colour, type, alignment, spacing and borders,
 //! with no `url()`. Everything written is escaped, and tags come out
 //! balanced, nested no deeper than [`MAX_DEPTH`].
@@ -184,7 +184,7 @@ pub fn text_content(html: &str) -> String {
     tokenize(sink, html).0.into_inner().out
 }
 
-/// Whether OST would open `href` from content (web, mail and phone links,
+/// Whether the app would open `href` from content (web, mail and phone links,
 /// as the desktop's link gate allows).
 pub fn link_ok(href: &str) -> bool {
     let u = href.trim();
@@ -369,7 +369,7 @@ impl Sanitizer {
         }
         let mut attrs = String::new();
         if name == "a" {
-            // A link only to where OST would open it; else its text.
+            // A link only to where the app would open it; else its text.
             match attr("href").filter(|h| link_ok(h)) {
                 Some(h) => push_attr(&mut attrs, "href", h.trim()),
                 None => return,
@@ -453,7 +453,7 @@ fn push_attr(out: &mut String, name: &str, value: &str) {
 
 /// A raster `data:` picture's address, tidied; None for anything else
 /// (remote, `file:`, SVG, script), judged by its declared type and by its
-/// bytes, which Qt's image reader goes by (an SVG declared as PNG is
+/// bytes, which the UI toolkit's image reader goes by (an SVG declared as PNG is
 /// refused).
 fn data_image(src: &str) -> Option<String> {
     let s = src.trim();
@@ -541,7 +541,7 @@ fn attr_value(name: &str, v: &str) -> Option<String> {
         }),
         "target" => chars_ok(v, 40, |c| c.is_ascii_alphanumeric() || c == '_'),
         "rel" => chars_ok(v, 100, |c| c.is_ascii_alphabetic() || c == ' '),
-        // Outlook's and Teams' own markers (Loop links, file chips): Qt
+        // Outlook's and Teams' own markers (Loop links, file chips): the UI toolkit
         // ignores them; the meeting form keeps them for saving.
         n if n.starts_with("data-") => {
             n.len() <= 60
@@ -989,7 +989,7 @@ mod tests {
             ),
             "<p><strong>a</strong> <a href=\"https://x.example\">l</a>st</p>"
         );
-        // ConnectorCard's QML cleaner let this through as a live <img>.
+        // ConnectorCard's the front end cleaner let this through as a live <img>.
         assert_eq!(
             sanitize_card("<p><<x>img src=\"https://e.example/p\"></p>"),
             "<p>&lt;img src=&quot;https://e.example/p&quot;&gt;</p>"

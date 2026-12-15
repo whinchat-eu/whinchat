@@ -4,7 +4,7 @@
 //! Teams' live settings (ECS, config.teams.microsoft.com): the flags and
 //! values Teams desktop reads for each feature, for this user and tenant.
 //!
-//! OST asks exactly as Teams desktop's main settings provider does (its
+//! The app asks exactly as Teams desktop's main settings provider does (its
 //! request on winpc, 2026-11-09): `GET /config/v1/MicrosoftTeams/49_1.0.0.0`
 //! with the client, user and licence filters and the agents `TeamsNorthstar`,
 //! `TeamsBuilds`, Segmentation and `TeamsNorthstarUserOverrides`. Teams reads a
@@ -26,7 +26,7 @@ use anyhow::{Context, Result};
 use super::client::TeamsClient;
 
 const ENDPOINT: &str = "https://config.teams.microsoft.com/config/v1/MicrosoftTeams/49_1.0.0.0";
-/// The Teams desktop build OST follows (winpc, `MSTeams` 26276.513), as Teams
+/// The Teams desktop build the app follows (winpc, `MSTeams` 26276.513), as Teams
 /// sends it: its web build and the desktop host version.
 const EXPERIENCE_BUILD: &str = "26101515220";
 const DESKTOP_VERSION: &str = "26276.513.5241.9675";
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(get("teamsLicenseCategory"), None);
         assert_eq!(get("Region"), None);
         assert_eq!(q.last().unwrap(), &("ECSCanary", "1".to_string()));
-        // Shaped as the reply for OST Personal 2 on 2026-11-28.
+        // Shaped as the reply for Personal 2 on 2026-11-28.
         let v = serde_json::json!({ "TflNorthstar": { "core": { "isPremiumButtonInAppBarEnabled": true },
             "monetization": { "enableRefreshPlansAndUpgrades": true } } });
         assert_eq!(

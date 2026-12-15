@@ -269,7 +269,7 @@ pub fn browser_renewal_due() -> bool {
 }
 
 /// Whether the browser sign-in's renewal comes within `lead_secs` (it is
-/// due, or will be by then): Qt `WebEngine` is loaded ahead of it, off the UI
+/// due, or will be by then): the embedded web view is loaded ahead of it, off the UI
 /// thread (TASK-0492).
 pub fn browser_renewal_due_within(lead_secs: u64) -> bool {
     let Ok(config) = Config::load() else {
@@ -624,8 +624,8 @@ async fn work_tokens(client: &AadClient, config: &mut Config) -> Result<()> {
     Ok(())
 }
 
-/// Why `teams-cli login` won't start this device-code sign-in for this
-/// profile. A work profile that uses OST desktop's browser sign-in (the
+/// Why the command-line login won't start this device-code sign-in for this
+/// profile. A work profile that uses the desktop app's browser sign-in (the
 /// only one whose tokens broker embedded apps' tokens) is only switched to
 /// a device code with `--device-code` (`device_code`). A personal
 /// account's profile signs in again as a personal account (`--personal`),
@@ -773,8 +773,8 @@ pub async fn begin_sign_in() -> Result<PendingSignIn> {
     })
 }
 
-/// Start a personal account's device-code sign-in (`teams-cli login
-/// --personal`), with Teams' native client for personal accounts (see
+/// Start a personal account's device-code sign-in (the command-line
+/// login's personal option), with Teams' native client for personal accounts (see
 /// [`AuthConfig::teams_live_device`]). Microsoft's page for the code is
 /// microsoft.com/link.
 pub async fn begin_personal_sign_in() -> Result<PendingSignIn> {
@@ -935,16 +935,16 @@ pub fn browser_session() -> Option<bool> {
     }
 }
 
-/// Whether the stored sign-in is a personal account's (in OST's web view
-/// or with `teams-cli login --personal`).
+/// Whether the stored sign-in is a personal account's (in the app's web view
+/// or with the command-line login's personal option).
 pub fn personal_session() -> bool {
     Config::load().is_ok_and(|c| super::is_personal_flow(c.auth_flow.as_deref()))
 }
 
-/// Wait for the user to approve the sign-in, then store every token OST
+/// Wait for the user to approve the sign-in, then store every token the app
 /// needs. Returns the names of the secondary tokens that could not be
 /// acquired (empty on full success); fails if sign-in itself failed.
-/// Why a device-code sign-in didn't finish, as OST desktop's sign-in card
+/// Why a device-code sign-in didn't finish, as the desktop app's sign-in card
 /// tells it (issue #402's "Use a passkey from your browser or password
 /// manager"), from the error [`begin_sign_in`] or [`finish_sign_in`] gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1010,7 +1010,7 @@ pub async fn finish_sign_in(pending: PendingSignIn) -> Result<Vec<&'static str>>
 }
 
 /// Redeem a browser sign-in's code (Teams on the web's sign-in, see
-/// [`super::spa`]) and store every token OST needs, as [`finish_sign_in`].
+/// [`super::spa`]) and store every token the app needs, as [`finish_sign_in`].
 pub async fn finish_browser_sign_in(
     pending: &super::spa::BrowserSignIn,
     code: &str,
@@ -1058,7 +1058,7 @@ async fn finish_personal_sign_in(
     store_personal_sign_in(&client, tokens, super::TEAMS_LIVE_FLOW).await
 }
 
-/// Store a personal account's sign-in (`flow`: in OST's web view, or a
+/// Store a personal account's sign-in (`flow`: in the app's web view, or a
 /// device code): the account's identity from the `OpenID` token, its
 /// refresh token, then its service tokens ([`personal_tokens`]).
 async fn store_personal_sign_in(
@@ -1369,7 +1369,7 @@ pub async fn logout() -> Result<()> {
 
 /// The desktop app's per-account files (its `timeline_cache` folder and
 /// its `state_file`s), named as the desktop names them: under the cache
-/// folder `cache` (`…/ost`) and the state folder `state`, for `profile`
+/// folder `cache` (`…/whinchat`) and the state folder `state`, for `profile`
 /// (None: the first account). Another profile's stay.
 fn remove_desktop_account_files(
     cache: &std::path::Path,
@@ -1398,7 +1398,7 @@ fn remove_desktop_account_files(
 mod device_sign_in_failure_tests {
     use super::{DeviceSignInFailure as F, device_sign_in_failure as kind};
 
-    /// What OST's sign-in card says when a device-code sign-in stops, from
+    /// What the app's sign-in card says when a device-code sign-in stops, from
     /// Azure AD's answers (their OAuth error and first AADSTS line).
     #[test]
     fn the_card_says_why_the_code_sign_in_stopped() {
@@ -1441,7 +1441,7 @@ mod device_sign_in_failure_tests {
 mod logout_tests {
     use super::*;
 
-    /// `teams-cli logout` removes the desktop's files of this account
+    /// A command-line logout removes the desktop's files of this account
     /// only: its timelines and state files, not another profile's.
     #[test]
     fn logout_removes_this_accounts_desktop_files() {

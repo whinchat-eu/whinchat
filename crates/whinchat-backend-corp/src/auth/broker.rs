@@ -265,7 +265,7 @@ pub fn clear() {
     }
 }
 
-/// The signed-in account from OST's stored sign-in (no network).
+/// The signed-in account from the app's stored sign-in (no network).
 pub fn stored_account() -> Option<Account> {
     let c = Config::load().ok()?;
     let oid = c.object_id()?;

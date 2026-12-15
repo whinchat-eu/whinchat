@@ -1,20 +1,20 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! Teams on the web's sign-in, for OST's desktop app.
+//! Teams on the web's sign-in, for the desktop app.
 //!
 //! Teams desktop on Windows signs in through the system's account broker
 //! (WAM), which Linux doesn't have. Teams on the web signs in with
 //! Microsoft's sign-in page instead: MSAL.js runs the authorization-code
 //! flow with PKCE as a single-page app (client 5e3ce6c0…, return address
 //! `https://teams.cloud.microsoft/v2/authv2`), and redeems the code from the
-//! Teams origin. OST does the same in its own web view, so it gets the same
+//! Teams origin. The app does the same in its own web view, so it gets the same
 //! tokens as Teams. Those can broker tokens for embedded apps (NAA,
 //! `brk_client_id`), which Microsoft refuses for a device-code sign-in.
 //!
 //! A single-page app's refresh token lasts 24 hours from sign-in. After
 //! that MSAL.js signs in again silently (`prompt=none`) with the browser's
-//! Microsoft session, and so does OST's desktop app, with the web profile
+//! Microsoft session, and so does the desktop app, with the web profile
 //! that holds that session.
 //!
 //! A personal Microsoft account signs in the way Teams on the web for
@@ -26,9 +26,9 @@
 //! sends a personal address on to login.live.com through Azure AD's own
 //! Microsoft-account federation ([`personal_hand_off`]; going on there
 //! would sign the account in as a guest of some work tenant, or fail), or
-//! refuses it ("You can't sign in here with a personal account"; then OST
+//! refuses it ("You can't sign in here with a personal account"; then the app
 //! asks Microsoft's realm discovery, [`is_personal_address`]). Either way
-//! OST continues with the personal sign-in for that address.
+//! The app continues with the personal sign-in for that address.
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
@@ -195,7 +195,7 @@ const AAD_MSA_FEDERATION_CLIENT: &str = "51483342-085c-4d86-bf88-cf50c7252078";
 /// The address a personal account's sign-in is for, when Microsoft's work
 /// sign-in page hands a personal address on to login.live.com (Azure AD's
 /// Microsoft-account federation, or the work client itself): `Some("")`
-/// when it names none. OST then starts [`BrowserSignIn::personal`]
+/// when it names none. The app then starts [`BrowserSignIn::personal`]
 /// instead, as Teams desktop's sign-in goes on with a personal account.
 pub fn personal_hand_off(url: &str) -> Option<String> {
     let u = url::Url::parse(url).ok()?;

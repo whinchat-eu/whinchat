@@ -62,16 +62,16 @@ struct Conversation {
 ///
 /// A town hall's or webinar's "Event group" (a backroom, `backroom`: its
 /// `meetingChatType`, which the chat sync tells) has no `meetingChatPolicy`
-/// either, and Teams lists it: OST Test 2's "Event group: Quarterly
+/// either, and Teams lists it: Test 2's "Event group: Quarterly
 /// all-hands" (Teams web, 2026-11-29; GitHub #283).
 ///
-/// A group chat you left stays listed: Teams lists "OST TEST 348 invite"
-/// and "OST TEST 348 invite B" for test-account1 and OST Test 2 after both
+/// A group chat you left stays listed: Teams lists "TEST 348 invite"
+/// and "TEST 348 invite B" for test-account1 and Test 2 after both
 /// left them (winpc and Teams web, 2026-11-29), unread while someone
 /// else's message is the last one.
 ///
 /// Your membership's `interest` doesn't count: someone added to a new chat
-/// has none (OST Test 3 in "OST 0.2.0 release", 2026-11-23, even after
+/// has none (seen in a release chat, 2026-11-23, even after
 /// reading it), and Teams lists the chat for them.
 fn unlisted(
     thread: &std::collections::HashMap<String, serde_json::Value>,
@@ -614,7 +614,7 @@ pub fn recording_summary(content: &str, organizer: Option<&str>) -> Option<Strin
     Some(parts.join(" · "))
 }
 
-/// A message as the TUI lists it: the desktop's reading of it, its sender
+/// A message as a client lists it: the desktop's reading of it, its sender
 /// being the name it carries, else your own name (or "You") on yours, else
 /// "Unknown"; None when there's nothing to show (deleted, or no text).
 fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Option<MessageInfo> {
@@ -660,8 +660,7 @@ fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Op
 ///
 /// The result is plain text, not HTML: what someone typed as `<img src=..>`
 /// arrives as `&lt;img src=..&gt;` and comes out as the literal `<img
-/// src=..>` again. Show it only as plain text (QML `textFormat:
-/// Text.PlainText`, enforced by `desktop/tests/qml_text_format.mjs`), or
+/// src=..>` again. Show it only as plain text, or
 /// escape it before it goes into rich text (security review H-05).
 pub fn strip_html(html: &str) -> String {
     crate::html_safe::text(html)
@@ -1640,7 +1639,7 @@ pub(crate) fn remember_members(thread: &str, ids: Vec<String>) {
         .insert(thread.to_string(), ids);
 }
 
-/// Chats' member MRIs (lowercase) as last read, by chat: OST's copy of
+/// Chats' member MRIs (lowercase) as last read, by chat: the app's copy of
 /// each chat's roster, as Teams keeps the chat's `memberIds` in its store.
 static KNOWN_MEMBERS: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>> =
     std::sync::Mutex::new(None);
@@ -2022,7 +2021,7 @@ pub async fn start_personal_chat(
         .send()
         .await?;
     // The groups service refuses some chats (403 "ChatService request
-    // failed": OST Personal 1 with any work user, 2026-11-29, on
+    // failed": Personal 1 with any work user, 2026-11-29, on
     // teams.live.com too, which shows its message as "Failed to send.").
     if resp.status() == reqwest::StatusCode::FORBIDDEN {
         let text = resp.text().await.unwrap_or_default();
@@ -2206,7 +2205,7 @@ mod group_chat_tests {
 
     #[test]
     fn chat_requests_and_teams_free_one_on_ones_are_recognised() {
-        // test-account1's request from OST Personal 2 and OST Test 2's
+        // test-account1's request from Personal 2 and Test 2's
         // accepted chat with them (the chat service's list, 2026-11-27).
         let request = serde_json::json!({
             "id": "19:uni01_dsnpahgaglgokpbmo7a77ouadegypeikx3eqrrbiiz7pek6idxha@thread.v2",
@@ -2242,7 +2241,7 @@ mod group_chat_tests {
 
     #[test]
     fn a_request_is_named_after_its_sender() {
-        // OST Personal 2's request from OST Personal 1 (2026-11-28).
+        // Personal 2's request from Personal 1 (2026-11-28).
         let c = serde_json::json!({"lastMessage": {"from": "https://msgapi.teams.live.com/v1/users/ME/contacts/8:live:.cid.1a2b3c4d5e6f7081", "imdisplayname": "OST Personal 1"}});
         assert_eq!(
             sender_name_unless(&c, "8:live:.cid.a1b2c3d4e5f6071").as_deref(),
@@ -2496,10 +2495,10 @@ pub async fn bot_chat(client: &TeamsClient, bot_id: &str) -> Option<(String, boo
 }
 
 // ---------------------------------------------------------------------------
-// Data-returning API functions for TUI integration
+// Data-returning API functions for front-end integration
 // ---------------------------------------------------------------------------
 
-/// Chat metadata for TUI display.
+/// Chat metadata for display.
 #[allow(dead_code)]
 #[derive(Default)]
 pub struct ChatInfo {
@@ -2753,7 +2752,7 @@ pub fn hidden_until_newer(hidden_ms: Option<i64>, last_ms: Option<i64>) -> bool 
     }
 }
 
-/// A single message for TUI display.
+/// A single message for display.
 #[derive(Default)]
 pub struct MessageInfo {
     /// The message's id.
@@ -2820,7 +2819,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
         .context("Failed to parse conversations response")?;
     // The chat service hands the list out in time slices: the first page
     // holds the chats active lately, its backwardLink the older ones (in
-    // test-account1's case "OST empty chat test" and "OST large chat test",
+    // test-account1's case "empty chat test" and "large chat test",
     // which Teams' chat list shows from its full sync). Read them all.
     // (Older slices change only when a chat in them changes, and then it is
     // on the first page too: they're kept for ten minutes, each kept chat
@@ -2996,7 +2995,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
             .collect::<Vec<_>>(),
     )
     .await;
-    // Each chat's roster version: a chat whose members changed since OST
+    // Each chat's roster version: a chat whose members changed since the app
     // last read them is read again when it's called.
     note_roster_versions(conversations.iter().filter_map(|c| {
         let id = c.id.as_deref()?;
@@ -3094,7 +3093,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
             super::messages::remember_read_position(&id, p);
         }
         // WHINCHAT_DEBUG_UNREAD=1: each chat's read state and what decided it
-        // (TASK-0707: comparing OST's unread chats with Teams').
+        // (TASK-0707: comparing the app's unread chats with Teams').
         if std::env::var_os("WHINCHAT_DEBUG_UNREAD").is_some()
             && let Some(c) = raw_convs.get(i)
         {
@@ -3428,7 +3427,7 @@ pub async fn read_messages_data(
 ) -> Result<Vec<MessageInfo>> {
     // Teams' message pages (the desktop's messages_url), following each
     // page's backward link until there are `limit` messages to show (the
-    // TUI asks for more as you scroll up) or the history ends; a newest
+    // client asks for more as you scroll up) or the history ends; a newest
     // page can hold only events (archival, favourite updates).
     let base = client.chat_service_url();
     let mut raw: Vec<serde_json::Value> = Vec::new();
@@ -3857,7 +3856,7 @@ mod tui_message_tests {
 
     #[test]
     fn recordings_read_as_teams_words_them() {
-        // As the service sent OST calendar test's recording (trimmed).
+        // As the service sent calendar test's recording (trimmed).
         let done = r#"<URIObject type="Video.2/CallRecording.1"><RecordingStatus status="Success" code="200"></RecordingStatus><Title>OST calendar test created from OST</Title><a href="https://x">Play</a><RecordingContent duration="00:01:05.120" contentTypes="Recording"/><MeetingOrganizerId value="8:orgid:nobody" /></URIObject>"#;
         let s = recording_summary(done, None).unwrap();
         assert_eq!(s, "Recording · OST calendar test created from OST · 1m 5s");
@@ -3886,8 +3885,8 @@ mod tui_message_tests {
 
     #[test]
     fn mentions_keep_their_names() {
-        // "OST test 54" as the service holds it: one person mentioned in
-        // two parts. (Its neighbour "OST test 54: mention for check" really
+        // "test 54" as the service holds it: one person mentioned in
+        // two parts. (Its neighbour "test 54: mention for check" really
         // has no mention in its content: nothing was lost on the way.)
         let m = serde_json::json!({"id": "1", "messagetype": "RichText/Html", "from": OWN, "imdisplayname": "OST Test 1",
             "content": "<p>OST test 54: mention for <span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"0\">Rudy</span>&nbsp;<span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"1\">Example</span>&nbsp;check</p>",
@@ -4557,7 +4556,7 @@ mod call_log_tests {
     fn rows_as_teams_lists_them() {
         // test-account1's history of 2026-11-27, as the service holds it
         // (trimmed): a Meet now alone (no target, nobody else), a call in
-        // "OST TEST 348 ost" (target: you), a missed one there, a group
+        // "TEST 348 ost" (target: you), a missed one there, a group
         // call in a chat without a topic, a 1:1 call and a personal
         // attendant's log.
         let alone = serde_json::json!({"startTime": "2026-11-27T14:30:24.2567883Z", "connectTime": "2026-11-27T14:30:24.7715567Z", "endTime": "2026-11-27T14:31:23.092523Z",
@@ -4701,8 +4700,8 @@ mod call_log_tests {
 
     #[test]
     fn transferred_calls_name_who_transferred_them() {
-        // OST Test 2 transferred OST Test 3's call to you (2026-11-17):
-        // "Transferred by OST Test 2".
+        // Test 2 transferred Test 3's call to you (2026-11-17):
+        // "Transferred by Test 2".
         let to_you = serde_json::json!({"startTime": "2026-11-17T21:05:00Z", "callDirection": "incoming", "callType": "twoParty", "callState": "accepted",
             "originator": T3, "target": ME, "originatorParticipant": p(T3, Some("OST Test 3")), "callId": "t1",
             "callAttributes": {"transferor": p(T2, None)}});
@@ -4743,7 +4742,7 @@ mod live_call_tests {
 
     #[test]
     fn a_meeting_chats_meeting_is_read() {
-        // As the OST calendar test meeting's thread has it.
+        // As the calendar test meeting's thread has it.
         let meeting = r#"{"subject":"OST calendar test: created from OST","startTime":"2026-11-06T23:00:00Z","endTime":"2026-11-06T23:30:00Z","iCalUid":"0400","isCancelled":false,"organizerId":"4287","meetingJoinUrl":"https://teams.microsoft.com/l/meetup-join/19%3ameeting_Y%40thread.v2/0?context=x","meetingType":"Scheduled","coOrganizerIds":["9edc"]}"#;
         let m = thread_meeting(&serde_json::json!({ "meeting": meeting })).unwrap();
         assert_eq!(
@@ -4792,7 +4791,7 @@ mod live_call_tests {
         .into();
         assert!(live_call(&ended, 1_794_070_000).is_none());
         // A meeting's call names its code and passcode (meeting3 as
-        // OST Test 1 saw it, 2026-11-17); a chat's call has none.
+        // Test 1 saw it, 2026-11-17); a chat's call has none.
         assert!(call.meeting_data.is_none());
         let meeting = r#"{"conversationUrl":"https://api.flightproxy.teams.microsoft.com/api/v2/ep/conv-usea-02-prod-aks.conv.skype.com/conv/7ImO","conversationId":"59cb","groupCallInitiator":"8:orgid:9edc","expiration":1794992223,"status":"Active","conversationType":"scheduledMeeting","meetingData":{"meetingCode":"2994875690452594","passcode":"jp3nm7Cb"}}"#;
         let props: std::collections::HashMap<String, serde_json::Value> = [(
@@ -4816,7 +4815,7 @@ mod list_preview_tests {
 
     #[test]
     fn system_events_and_media_preview_as_teams() {
-        // OST group test's last message: Polls added (a bot).
+        // group test's last message: Polls added (a bot).
         let add_bot = "<addmember><eventtime>1</eventtime><initiator>8:orgid:a</initiator><target>28:d2d6f9b4</target></addmember>";
         assert_eq!(
             list_preview(add_bot, "ThreadActivity/AddMember", None),
@@ -4906,7 +4905,7 @@ mod list_preview_tests {
         };
         let me = "8:orgid:3";
         let ids = |n: usize| (1..=n).map(|i| format!("8:orgid:{i}")).collect::<Vec<_>>();
-        // OST Test 3's chats with OST Test 1 and 2: their given names, as a list.
+        // Test 3's chats with Test 1 and 2: their given names, as a list.
         let test = vec![
             p("8:orgid:1", "OST Test 1", "OST", "Test 1"),
             p("8:orgid:2", "OST Test 2", "OST", "Test 2"),
@@ -4998,14 +4997,14 @@ mod list_preview_tests {
         let lobby = props(
             serde_json::json!({"threadType": "meeting", "threadSubType": "LobbyChat", "meetingChatPolicy": "ChatEnabledAnonymousDisabled", "lastjoinat": "1795144247449", "lastleaveat": "1795144349966"}),
         );
-        // OST Test 3's room camera meeting: joined, then left.
+        // Test 3's room camera meeting: joined, then left.
         let left = props(
             serde_json::json!({"threadType": "meeting", "meetingChatPolicy": "ChatEnabled", "lastjoinat": "1795224007677", "lastleaveat": "1795230311398"}),
         );
         let back = props(
             serde_json::json!({"threadType": "chat", "lastjoinat": "1795230311399", "lastleaveat": "1795230311398"}),
         );
-        // OST TEST 348 invite: test-account1 was added, then left.
+        // TEST 348 invite: test-account1 was added, then left.
         let left_group = props(
             serde_json::json!({"threadType": "chat", "productThreadType": "Chat", "lastjoinat": "1795779453930", "lastleaveat": "1795783909711"}),
         );
@@ -5021,7 +5020,7 @@ mod list_preview_tests {
         assert!(unlisted(&breakout, false, false, false));
         assert!(unlisted(&lobby, false, false, false));
         assert!(unlisted(&left, false, false, false));
-        // OST Test 2's "Event group: Quarterly all-hands": a town hall's
+        // Test 2's "Event group: Quarterly all-hands": a town hall's
         // backroom, no chat policy either (its thread as the chat service
         // lists it, 2026-12-07), listed by Teams (GitHub #283).
         let event_group = props(
