@@ -146,8 +146,7 @@ pub fn swift_payload(content: &str) -> Option<serde_json::Value> {
     let open_end = lower[start..].find('>').map(|e| start + e + 1)?;
     let close = lower[open_end..]
         .find('<')
-        .map(|e| open_end + e)
-        .unwrap_or(content.len());
+        .map_or(content.len(), |e| open_end + e);
     let text = super::strip_html(content[open_end..close].trim());
     if text.trim_start().starts_with('{') {
         return serde_json::from_str(&text).ok();
@@ -401,12 +400,7 @@ pub fn split_forward(
     };
     let get = |k: &str| {
         ctx.get(k)
-            .map(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| v.to_string())
-            })
-            .unwrap_or_default()
+            .map_or_default(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
     };
     let (sender, message_id) = (get("originalSender"), get("messageId"));
     let arrival_ms = ctx
@@ -436,7 +430,7 @@ pub fn split_forward(
         text: super::strip_html(inner).trim().to_string(),
         deleted: ctx
             .get("isDeleted")
-            .and_then(|d| d.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
     };
     let rest = format!(
@@ -469,14 +463,10 @@ pub fn split_quote(content: &str) -> (Option<Quote>, String) {
     let message_id = attr(open, "itemid").unwrap_or_default();
     let (sender_mri, sender_name) = match inner.find("<strong") {
         Some(i) => {
-            let tag_end = inner[i..]
-                .find('>')
-                .map(|j| i + j + 1)
-                .unwrap_or(inner.len());
+            let tag_end = inner[i..].find('>').map_or(inner.len(), |j| i + j + 1);
             let name_end = inner[tag_end..]
                 .find("</strong>")
-                .map(|j| tag_end + j)
-                .unwrap_or(tag_end);
+                .map_or(tag_end, |j| tag_end + j);
             (
                 attr(&inner[i..tag_end], "itemid").unwrap_or_default(),
                 super::strip_html(&inner[tag_end..name_end])
@@ -488,14 +478,8 @@ pub fn split_quote(content: &str) -> (Option<Quote>, String) {
     };
     let preview = match inner.find("itemprop=\"preview\"") {
         Some(i) => {
-            let body = inner[i..]
-                .find('>')
-                .map(|j| i + j + 1)
-                .unwrap_or(inner.len());
-            let end = inner[body..]
-                .find("</p>")
-                .map(|j| body + j)
-                .unwrap_or(inner.len());
+            let body = inner[i..].find('>').map_or(inner.len(), |j| i + j + 1);
+            let end = inner[body..].find("</p>").map_or(inner.len(), |j| body + j);
             super::strip_html(&inner[body..end]).trim().to_string()
         }
         None => String::new(),
@@ -534,8 +518,7 @@ pub fn quoted_messages_property(q: &Quote) -> String {
     let time: serde_json::Value = q
         .message_id
         .parse::<i64>()
-        .map(serde_json::Value::from)
-        .unwrap_or(serde_json::Value::Null);
+        .map_or(serde_json::Value::Null, serde_json::Value::from);
     serde_json::json!([{ "messageId": q.message_id, "sender": q.sender_mri, "time": time, "replyChainId": null }]).to_string()
 }
 
@@ -603,7 +586,7 @@ pub struct FlowPart {
     pub code: Option<CodeBlock>,
     /// A Loop link Teams unfurls in place (an agent's answer:
     /// `<a itemtype="http://schema.skype.com/FluidAutoEmbedLink" href=…>`,
-    /// Teams' FluidEmbedDeserializer `_unfurlAutoEmbedLink`): the
+    /// Teams' `FluidEmbedDeserializer` `_unfurlAutoEmbedLink`): the
     /// component's link, drawn as the Loop card where the link was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_url: Option<String>,
@@ -680,8 +663,7 @@ pub fn code_language_name(lang: &str) -> &'static str {
     CODE_LANGUAGES
         .iter()
         .find(|(id, _)| id.eq_ignore_ascii_case(lang))
-        .map(|(_, n)| *n)
-        .unwrap_or("Plain Text")
+        .map_or("Plain Text", |(_, n)| *n)
 }
 
 /// A timeline item.
@@ -729,7 +711,7 @@ pub struct MessageView {
     pub importance: String,
     pub deleted: bool,
     /// Deleted by an admin (properties.adminDelete) or hard-deleted for
-    /// data spillage (hardDeleteReason "DataSpillageDeleteMessage" with a
+    /// data spillage (hardDeleteReason "`DataSpillageDeleteMessage`" with a
     /// hardDeleteTime): Teams draws it with no picture and never groups it
     /// (318259 `_p`, 212529 `En`; TASK-0615).
     #[serde(default)]
@@ -892,7 +874,7 @@ pub struct MessageView {
     #[serde(default)]
     pub translation_failed: bool,
     /// Teams' language stamp (properties.languageStamp): the detected
-    /// languages that decide automatic translation (api::translation).
+    /// languages that decide automatic translation (`api::translation`).
     #[serde(default)]
     pub language_stamp: String,
     /// Teams offers "Translate | Never translate …" for this language
@@ -907,7 +889,7 @@ pub struct MessageView {
     #[serde(default)]
     pub subject: String,
     /// Who may reply to a channel post (Teams' `properties.replyPermission`:
-    /// "AuthorAndOwners" for "You and moderators"; "" or "Everyone" for
+    /// "`AuthorAndOwners`" for "You and moderators"; "" or "Everyone" for
     /// everyone).
     #[serde(default)]
     pub reply_permission: String,
@@ -991,9 +973,7 @@ fn utc_instant(v: Option<&serde_json::Value>) -> Option<jiff::Timestamp> {
 
 /// `utc_instant` in RFC 3339 UTC ("" when there is none).
 fn utc_time(v: Option<&serde_json::Value>) -> String {
-    utc_instant(v)
-        .map(crate::clock::rfc3339)
-        .unwrap_or_default()
+    utc_instant(v).map_or_default(crate::clock::rfc3339)
 }
 
 fn scheduled_meeting(meeting: &serde_json::Value) -> Option<ScheduledMeeting> {
@@ -1172,8 +1152,8 @@ pub fn recap_of_call(
         if let Some(subject) = subject {
             r.subject = subject;
         }
-        r.start = start.map(crate::clock::iso_secs).unwrap_or_default();
-        r.end = stop.map(crate::clock::iso_secs).unwrap_or_default();
+        r.start = start.map_or_default(crate::clock::iso_secs);
+        r.end = stop.map_or_default(crate::clock::iso_secs);
     }
     Some(r)
 }
@@ -1249,7 +1229,7 @@ fn transcript_card(kind: &str, content: &str) -> Option<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()
         .or_else(|| serde_json::from_str(&text.replace("&quot;", "\"")).ok())
-        .filter(|v| v.is_object())
+        .filter(serde_json::Value::is_object)
 }
 
 /// A chat's recordings and transcript cards by call id, and each call's
@@ -1454,13 +1434,13 @@ fn finish_recap(mut r: Recap, end: Option<&(String, String, String, String)>) ->
     Some(r)
 }
 
-/// A chat's system event (ThreadActivity/*), as Teams parses it (module
+/// A chat's system event (`ThreadActivity`/*), as Teams parses it (module
 /// 75579): who did it, to whom, and the value (a new name).
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ChatEvent {
-    /// Teams' control type: AddMember, DeleteMember, TopicUpdate,
-    /// PictureUpdate, MemberJoined, MemberLeft, MemberRenamed,
-    /// MeetingPolicyUpdated; SelfJoined is an AddMember of only its
+    /// Teams' control type: `AddMember`, `DeleteMember`, `TopicUpdate`,
+    /// `PictureUpdate`, `MemberJoined`, `MemberLeft`, `MemberRenamed`,
+    /// `MeetingPolicyUpdated`; `SelfJoined` is an `AddMember` of only its
     /// initiator. Its icon is Teams' (module 349533 `ir`).
     pub kind: String,
     pub actor: String,
@@ -1475,7 +1455,7 @@ pub struct ChatEvent {
     /// A link the row offers (a saved recording's "Remove expiration").
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub link: String,
-    /// AddMember: the one who added was among those added (Teams' `p` in
+    /// `AddMember`: the one who added was among those added (Teams' `p` in
     /// module 121919: an event's group chat says "{them} and {others}
     /// joined…" only then).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1533,10 +1513,10 @@ impl ChatEvent {
 /// A meeting recording message (`RichText/Media_CallRecording`) as Teams'
 /// control rows show it (seen in OST calendar test on winpc, 2026-11-10;
 /// docs/spec/message-types.md §17):
-/// - RecordingStarted: "{initiator} started recording." (Record icon);
-/// - RecordingStopped: "{terminator} stopped recording." (RecordStop);
-/// - RecordingSaved: "Recording has been saved to {owner}'s OneDrive and
-///   will expire in {N} days." with "Remove expiration" (CloudArrowUp).
+/// - `RecordingStarted`: "{initiator} started recording." (Record icon);
+/// - `RecordingStopped`: "{terminator} stopped recording." (`RecordStop`);
+/// - `RecordingSaved`: "Recording has been saved to {owner}'s `OneDrive` and
+///   will expire in {N} days." with "Remove expiration" (`CloudArrowUp`).
 ///
 /// Transcript-only messages, and a recording's paired transcript start and
 /// stop, show nothing (Teams keeps them in the meeting's recap).
@@ -1553,7 +1533,7 @@ pub fn recording_event(content: &str, now: jiff::Timestamp) -> Option<ChatEvent>
         return None;
     }
     let status = attr("RecordingStatus", "status").unwrap_or_default();
-    let mri = |v: Option<String>| v.map(|v| crate::identity::user_mri(&v)).unwrap_or_default();
+    let mri = |v: Option<String>| v.map_or_default(|v| crate::identity::user_mri(&v));
     let event = |kind: &str, actor: String| ChatEvent {
         kind: kind.into(),
         actor,
@@ -1622,7 +1602,7 @@ fn tag_values(xml: &str, tag: &str) -> Vec<String> {
     out
 }
 
-/// A ThreadActivity message as Teams reads it: the parts its sentence
+/// A `ThreadActivity` message as Teams reads it: the parts its sentence
 /// needs, or none for types Teams doesn't show.
 pub fn chat_event(message_type: &str, content: &str) -> Option<ChatEvent> {
     let kind = message_type.strip_prefix("ThreadActivity/")?;
@@ -1890,7 +1870,7 @@ pub fn event_text(e: &ChatEvent, name: &dyn Fn(&str) -> String, meeting: bool) -
     use crate::i18n::{fill, tr_id, tr_id_n};
     let ts = &e.targets;
     let n = ts.len();
-    let t = |i: usize| ts.get(i).map(|m| name(m)).unwrap_or_default();
+    let t = |i: usize| ts.get(i).map_or_default(|m| name(m));
     // Teams' {{otherTargets}}: everyone after the first.
     let others = || {
         tr_id_n(
@@ -2163,12 +2143,12 @@ pub fn event_text(e: &ChatEvent, name: &dyn Fn(&str) -> String, meeting: bool) -
 /// formatter's messages, whose counts are ICU `#`: Arabic-Indic digits in
 /// Arabic, "11Min." in German):
 /// - "call": a chat's call and meeting rows (module 75579 `us`,
-///   tmp_calling_duration_mf: hours, minutes, seconds; whole days left
+///   `tmp_calling_duration_mf`: hours, minutes, seconds; whole days left
 ///   out, as Teams shows a 25h 28m meeting as "1h 28m");
-/// - "history": the Calls app's history (call_history_call_duration_long_mf
-///   from an hour, else _short_mf);
+/// - "history": the Calls app's history (`call_history_call_duration_long_mf`
+///   from an hour, else _`short_mf`);
 /// - "attendance": the attendance report (meetingAnalytics'
-///   calling_duration_mf: days, hours, minutes, seconds).
+///   `calling_duration_mf`: days, hours, minutes, seconds).
 pub fn duration_text(kind: &str, seconds: i64) -> String {
     use crate::i18n::tr_id_counts;
     let s = seconds.max(0);
@@ -2380,7 +2360,7 @@ pub async fn read_timeline_page(
 
 /// How long Teams offers Undo after a delete (its `KE`: a day from the
 /// delete time).
-pub const UNDO_DELETE_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+pub const UNDO_DELETE_FOR: std::time::Duration = std::time::Duration::from_hours(24);
 
 /// Whether Teams offers Undo on a deleted message (deletionInfo.
 /// canBeUndeleted, set when this client deleted it): deleted here less
@@ -2629,7 +2609,7 @@ pub fn bot_kind_of(v: Option<&serde_json::Value>) -> String {
 /// them (Teams 26304, 50945 `Q`): the value is JSON
 /// `{actions: {odsl: {statements: [{name, arguments}]}}}`; the
 /// bookkeeping statements (proactiveDiagnostics, orchestratorMetadata,
-/// CustomizationMetadata) are left out. Each comes back as
+/// `CustomizationMetadata`) are left out. Each comes back as
 /// `{name, group}`, `group` being its "group" argument (Teams then shows
 /// the first statement with a menu of all of them). Not JSON: none.
 pub fn odsl_statements(value: &str) -> Vec<serde_json::Value> {
@@ -2668,7 +2648,7 @@ pub fn odsl_statements(value: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// A statement's argument as Teams' ODSL processor reads it (r_data-
+/// A statement's argument as Teams' ODSL processor reads it (`r_data`-
 /// resolvers-chat `nt` / `Ms`): a list of `{name, value}`, or an object
 /// keyed by the argument's name whose entries are typed (`{type: "string",
 /// string}`, `number`, `boolean`, `jsonGrid` with `json` parsed).
@@ -2678,8 +2658,7 @@ pub fn odsl_arg(st: &serde_json::Value, name: &str) -> serde_json::Value {
         Value::Array(a) => a
             .iter()
             .find(|x| x["name"].as_str() == Some(name))
-            .map(|x| x["value"].clone())
-            .unwrap_or(Value::Null),
+            .map_or(Value::Null, |x| x["value"].clone()),
         Value::Object(o) => {
             let Some(x) = o.get(name) else {
                 return Value::Null;
@@ -2741,17 +2720,17 @@ fn odsl_strings(v: &serde_json::Value) -> serde_json::Map<String, serde_json::Va
 /// An ODSL statement as the command Teams' renderer draws (the augloop
 /// resolver's statement → command map, `rt`, then 541316's renderers), for
 /// the commands OST draws; Null for the rest:
-/// - `plan` (PlanCommand, `kc`): a plan's title, its tasks (a hierarchy
+/// - `plan` (`PlanCommand`, `kc`): a plan's title, its tasks (a hierarchy
 ///   when any has a parent or is a summary task), DRAFT or SAVED, the
 ///   save status and the service's strings;
-/// - `tasks` (TasksCommand, `qm`): Planner tasks with their status,
+/// - `tasks` (`TasksCommand`, `qm`): Planner tasks with their status,
 ///   due date and assignees;
-/// - `createMeeting` (CreateMeetingCommand, `$n` / 212672): the meeting a
+/// - `createMeeting` (`CreateMeetingCommand`, `$n` / 212672): the meeting a
 ///   Schedule Meeting button creates;
 /// - `genericBotMention` (`Xu`): a button that mentions the bot with a text;
-/// - `questionsList` (QuestionsListCommand, `td`): the meeting's questions
+/// - `questionsList` (`QuestionsListCommand`, `td`): the meeting's questions
 ///   grouped by topic;
-/// - `agendaTimer` (AgendaTimerCommand, `jt`): start / stop the meeting's
+/// - `agendaTimer` (`AgendaTimerCommand`, `jt`): start / stop the meeting's
 ///   agenda timer (only in its call).
 pub fn odsl_command(name: &str, arg: impl Fn(&str) -> serde_json::Value) -> serde_json::Value {
     use serde_json::{Value, json};
@@ -2782,15 +2761,14 @@ pub fn odsl_command(name: &str, arg: impl Fn(&str) -> serde_json::Value) -> serd
             "parent": text(&t["parentId"]),
             "summary": truthy(&t["isSummaryTask"]),
             "ai": truthy(&t["aiAssistedTask"]),
-            "assignments": t["assignments"].as_array().map(|a| a.iter().map(text).collect::<Vec<_>>()).unwrap_or_default(),
+            "assignments": t["assignments"].as_array().map_or_default(|a| a.iter().map(text).collect::<Vec<_>>()),
         })
     };
     match name {
         "plan" => {
             let tasks: Vec<Value> = parse(arg("tasks"))
                 .as_array()
-                .map(|a| a.iter().map(task).collect())
-                .unwrap_or_default();
+                .map_or_default(|a| a.iter().map(task).collect());
             if tasks.is_empty() {
                 return Value::Null;
             }
@@ -2813,8 +2791,7 @@ pub fn odsl_command(name: &str, arg: impl Fn(&str) -> serde_json::Value) -> serd
         "tasks" => {
             let tasks: Vec<Value> = parse(arg("tasks"))
                 .as_array()
-                .map(|a| a.iter().map(task).collect())
-                .unwrap_or_default();
+                .map_or_default(|a| a.iter().map(task).collect());
             json!({
                 "kind": "tasks",
                 "tasks": tasks,
@@ -2875,7 +2852,7 @@ pub fn odsl_command(name: &str, arg: impl Fn(&str) -> serde_json::Value) -> serd
         "questionsList" => {
             let questions: Vec<Value> = parse(arg("questions"))
                 .as_array()
-                .map(|a| {
+                .map_or_default(|a| {
                     a.iter()
                         .map(|q| {
                             json!({
@@ -2883,14 +2860,13 @@ pub fn odsl_command(name: &str, arg: impl Fn(&str) -> serde_json::Value) -> serd
                                 "topic": text(&q["topic"]),
                                 "question": text(&q["question"]),
                                 "timestamp": text(&q["timestamp"]),
-                                "from": q["from"].as_array().map(|f| f.iter().map(text).collect::<Vec<_>>()).unwrap_or_default(),
+                                "from": q["from"].as_array().map_or_default(|f| f.iter().map(text).collect::<Vec<_>>()),
                                 "reactions": q["reactionsCount"].as_i64().unwrap_or(0),
-                                "citations": q["citations"].as_array().map(|c| c.iter().map(|c| json!({ "title": text(&c["title"]), "link": text(&c["link"]) })).collect::<Vec<_>>()).unwrap_or_default(),
+                                "citations": q["citations"].as_array().map_or_default(|c| c.iter().map(|c| json!({ "title": text(&c["title"]), "link": text(&c["link"]) })).collect::<Vec<_>>()),
                             })
                         })
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             json!({ "kind": "questionsList", "questions": questions })
         }
         "agendaTimer" => json!({
@@ -2903,7 +2879,7 @@ pub fn odsl_command(name: &str, arg: impl Fn(&str) -> serde_json::Value) -> serd
     }
 }
 
-/// A "reasoning" ODSL statement as Teams' ReasoningCommandRenderer reads it
+/// A "reasoning" ODSL statement as Teams' `ReasoningCommandRenderer` reads it
 /// (Teams 26304, 541316 `Ru` / `Eu` / `xu`), from its arguments: the time
 /// it took (`duration`, ms), whether it's still going (`active`), the
 /// service's own strings (`localizedStrings`: [[{KEY: {value}}]], keys in
@@ -2929,7 +2905,7 @@ pub fn reasoning_view(arg: impl Fn(&str) -> serde_json::Value) -> serde_json::Va
     let iterations = parse(arg("iterations"));
     let goals = parse(arg("goals"));
     let list = iterations.as_array().cloned().unwrap_or_default();
-    if list.is_empty() && goals.as_array().is_none_or(|g| g.is_empty()) {
+    if list.is_empty() && goals.as_array().is_none_or(std::vec::Vec::is_empty) {
         return Value::Null;
     }
     // Grouped by iterationNumber, in first-seen order (Teams' Map).
@@ -2949,7 +2925,7 @@ pub fn reasoning_view(arg: impl Fn(&str) -> serde_json::Value) -> serde_json::Va
             let cot = &it["intentResponse"]["chainOfThought"];
             if cot.is_object() {
                 let subs: Vec<Value> = cot["substeps"].as_array().into_iter().flatten().map(|s| {
-                    let trigger = matches!(s["type"].as_str(), Some("TriggerStep") | Some("RoutineTriggerStep"));
+                    let trigger = matches!(s["type"].as_str(), Some("TriggerStep" | "RoutineTriggerStep"));
                     json!({ "title": s["title"].as_str().unwrap_or_default(), "link": if trigger { s.pointer("/arguments/messageLink").cloned().unwrap_or(Value::Null) } else { Value::Null } })
                 }).collect();
                 steps.push(json!({ "title": cot["title"].as_str().unwrap_or_default(), "active": truthy(&it["active"]), "substeps": subs }));
@@ -3151,7 +3127,7 @@ pub fn suggested_actions(v: Option<&serde_json::Value>) -> Vec<serde_json::Value
 }
 
 /// A Channel Agent's own app added to a channel (Teams 26304, module 75579
-/// `cn` with isProjectAgent): its AddCustomApp names the agent's app
+/// `cn` with isProjectAgent): its `AddCustomApp` names the agent's app
 /// instance, the same id its messages carry as fromAppMetadata.id. Teams
 /// words that row "{agent} has been added to the channel." (posts layout);
 /// in a threads-layout channel it shows no row (seen on winpc 2026-11-21,
@@ -3239,8 +3215,7 @@ fn channel_meeting(m: &serde_json::Value, content: &str) -> ChannelMeeting {
     };
     let started_at = crate::clock::parse_naive(&tag("conversationStartTime"), "%m/%d/%Y %H:%M:%S")
         .and_then(crate::clock::as_utc)
-        .map(crate::clock::rfc3339)
-        .unwrap_or_default();
+        .map_or_default(crate::clock::rfc3339);
     let s = |v: &serde_json::Value, k: &str| {
         v.get(k)
             .and_then(|x| x.as_str())
@@ -3252,9 +3227,7 @@ fn channel_meeting(m: &serde_json::Value, content: &str) -> ChannelMeeting {
         title: s(&meeting, "meetingtitle"),
         started_at,
         conversation_url: tag("conversationUrl"),
-        linked_root: props
-            .map(|p| s(p, "linkedRootMessageId"))
-            .unwrap_or_default(),
+        linked_root: props.map_or_default(|p| s(p, "linkedRootMessageId")),
     }
 }
 
@@ -3544,8 +3517,7 @@ fn view_of(m: &serde_json::Value, me: &str, own_name: &str) -> Option<MessageVie
     // emotions property lists only some of who reacted.)
     let reactions = props
         .and_then(|p| p.get("emotions"))
-        .map(|e| reactions_counted(e, m.pointer("/annotationsSummary/emotions"), me))
-        .unwrap_or_default();
+        .map_or_default(|e| reactions_counted(e, m.pointer("/annotationsSummary/emotions"), me));
     let follow_explicit = props
         .and_then(|p| p.get("emotions"))
         .and_then(|e| follow_of(e, me));
@@ -3578,8 +3550,7 @@ fn view_of(m: &serde_json::Value, me: &str, own_name: &str) -> Option<MessageVie
     } else {
         props
             .and_then(|p| p.get("files"))
-            .map(super::files::parse_files)
-            .unwrap_or_default()
+            .map_or_default(super::files::parse_files)
     };
     // A forward with no note of its own still shows (its card), with its
     // reactions, cards and media like any other message.
@@ -3832,7 +3803,7 @@ pub fn with_my_reaction(
     let mut out = reactions_of(&serde_json::Value::Array(raw), me);
     // (Who the message's emotions didn't list still count, a pill they
     // alone hold too: agy on #359.)
-    for p in out.iter_mut() {
+    for p in &mut out {
         if let Some(old) = pills.iter().find(|o| o.key == p.key) {
             p.count += old.count.saturating_sub(old.users.len());
         }
@@ -3916,16 +3887,15 @@ fn reactions_counted(
             continue;
         }
         let common = common_key(key);
-        let i = match pills.iter().position(|p| p.key == common) {
-            Some(i) => i,
-            None => {
-                pills.push(Reaction {
-                    key: common.to_string(),
-                    emoji: reaction_emoji(common).to_string(),
-                    ..Default::default()
-                });
-                pills.len() - 1
-            }
+        let i = if let Some(i) = pills.iter().position(|p| p.key == common) {
+            i
+        } else {
+            pills.push(Reaction {
+                key: common.to_string(),
+                emoji: reaction_emoji(common).to_string(),
+                ..Default::default()
+            });
+            pills.len() - 1
         };
         let pill = &mut pills[i];
         if users.iter().any(|u| u.me) {
@@ -3955,13 +3925,7 @@ fn reactions_counted(
     // as listed.
     let (mut mine, rest): (Vec<_>, Vec<_>) = pills.into_iter().partition(|p| p.mine);
     // Equal counts: the one we reacted to first (Teams' `at`).
-    let my_time = |p: &Reaction| {
-        p.users
-            .iter()
-            .find(|u| u.me)
-            .map(|u| u.time)
-            .unwrap_or_default()
-    };
+    let my_time = |p: &Reaction| p.users.iter().find(|u| u.me).map_or_default(|u| u.time);
     mine.sort_by(|a, b| b.count.cmp(&a.count).then(my_time(a).cmp(&my_time(b))));
     mine.extend(rest);
     mine
@@ -3972,8 +3936,8 @@ fn reactions_counted(
 /// images become their alt text, other tags and all attributes except a
 /// link's href are dropped. A web address that isn't in a link stays text,
 /// as Teams draws it: its message renderer only links `<a>` elements (its
-/// TextDeserializer, 721466, passes text through), and links come from the
-/// compose box's AutoLink when the message is written.
+/// `TextDeserializer`, 721466, passes text through), and links come from the
+/// compose box's `AutoLink` when the message is written.
 pub fn sanitize_html(html: &str) -> String {
     sanitize_html_marking(html, &[])
 }
@@ -4134,7 +4098,7 @@ fn sanitize_core(
         let name: String = tag
             .trim_start_matches('/')
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
+            .take_while(char::is_ascii_alphanumeric)
             .collect::<String>()
             .to_ascii_lowercase();
         // Any element opened between Teams' code block editor marker and a
@@ -4215,8 +4179,7 @@ fn sanitize_core(
                 let at = html.len() - rest.len() - end - 1;
                 let span = html[..at.min(html.len())]
                     .rfind("<span")
-                    .map(|i| &html[i..at.min(html.len())])
-                    .unwrap_or("");
+                    .map_or("", |i| &html[i..at.min(html.len())]);
                 if span.contains("Share_Contact_Card") {
                     out.push_str(&format!(
                         "<img src=\"{CONTACT_CARD_SRC}\" width=\"20\" height=\"20\" alt=\"{}\">",
@@ -4669,7 +4632,7 @@ fn split_flow(
             });
             rest = &at[end..];
         } else if at.starts_with("<pre") {
-            let open_end = at.find('>').map(|e| e + 1).unwrap_or(at.len());
+            let open_end = at.find('>').map_or(at.len(), |e| e + 1);
             let lang = attr(&at[..open_end], "class")
                 .and_then(|c| c.strip_prefix("language-").map(str::to_string))
                 .unwrap_or_default();
@@ -4691,7 +4654,7 @@ fn split_flow(
             });
             rest = &at[(close + "</pre>".len()).min(at.len())..];
         } else {
-            let end = at.find('>').map(|e| e + 1).unwrap_or(at.len());
+            let end = at.find('>').map_or(at.len(), |e| e + 1);
             let n = at[lead.len()..end]
                 .split('"')
                 .next()
@@ -4733,7 +4696,7 @@ enum FlowRef {
     Loop(String),
 }
 
-/// A marked tag that is a FluidAutoEmbedLink (`sanitize_core`).
+/// A marked tag that is a `FluidAutoEmbedLink` (`sanitize_core`).
 fn is_loop_link(tag: &str) -> bool {
     tag.starts_with("a ") || tag.starts_with("A ")
 }
@@ -4756,7 +4719,7 @@ fn block_end(html: &str, name: &str) -> usize {
             depth += 1;
             i += open.len();
         } else {
-            i += rest.chars().next().map(char::len_utf8).unwrap_or(1);
+            i += rest.chars().next().map_or(1, char::len_utf8);
         }
     }
     html.len()
@@ -4769,7 +4732,7 @@ fn without_pic_markers(html: &str) -> String {
     let mut rest = html;
     while let Some(i) = rest.find(&lead) {
         out.push_str(&rest[..i]);
-        let end = rest[i..].find('>').map(|e| i + e + 1).unwrap_or(rest.len());
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e + 1);
         rest = &rest[end..];
     }
     out.push_str(rest);
@@ -4803,7 +4766,7 @@ pub fn edit_form(
     let mut rest = marked;
     while let Some(i) = rest.find("<img src=\"ost-") {
         out.push_str(&rest[..i]);
-        let end = rest[i..].find('>').map(|e| i + e + 1).unwrap_or(rest.len());
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e + 1);
         let tag = &rest[i..end];
         rest = &rest[end..];
         let src = attr(tag, "src").unwrap_or_default();
@@ -4943,11 +4906,10 @@ fn mentions_as_tokens(html: &str, mentions: &[(String, String)]) -> String {
     let mut in_word_run = false;
     while let Some(i) = rest.find("<span class=\"mention") {
         out.push_str(&rest[..i]);
-        let open_end = rest[i..].find('>').map(|e| i + e + 1).unwrap_or(rest.len());
+        let open_end = rest[i..].find('>').map_or(rest.len(), |e| i + e + 1);
         let close = rest[open_end..]
             .find("</span>")
-            .map(|e| open_end + e)
-            .unwrap_or(rest.len());
+            .map_or(rest.len(), |e| open_end + e);
         let text = &rest[open_end..close];
         let after = &rest[(close + "</span>".len()).min(rest.len())..];
         // One word each, the same person, only a space between (a person
@@ -5029,7 +4991,7 @@ fn between_tags_trimmed(html: &str) -> String {
 }
 
 /// What a quoted reply to a message shows of it, as Teams' quoted-reply
-/// preview (QuotedReplyContent) builds it: the text, with emoticons as
+/// preview (`QuotedReplyContent`) builds it: the text, with emoticons as
 /// their character, custom emoji as `:name:`, any picture (GIF, sticker,
 /// AMS image) as " 📷 ", an AMS video as " 🎥 " and list items numbered or
 /// bulleted; whitespace collapsed. Teams stops taking parts once it has
@@ -5062,7 +5024,7 @@ pub fn quote_preview(content: &str) -> String {
         let name: String = tag
             .trim_start_matches('/')
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
+            .take_while(char::is_ascii_alphanumeric)
             .collect::<String>()
             .to_ascii_lowercase();
         if let Some(until) = &skip_until {
@@ -5169,7 +5131,7 @@ fn custom_emoji_as_text(html: &str) -> String {
     let mut rest = html;
     while let Some(i) = rest.find("<img src=\"ost-") {
         out.push_str(&rest[..i]);
-        let end = rest[i..].find('>').map(|e| i + e + 1).unwrap_or(rest.len());
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e + 1);
         let tag = &rest[i..end];
         let alt = attr(tag, "alt").unwrap_or_default();
         if tag.contains(CUSTOM_EMOJI_SRC) {
@@ -5204,7 +5166,7 @@ pub fn big_emoticons(html: &str) -> bool {
     let mut others = String::new();
     while let Some(i) = rest.find("<img") {
         others.push_str(&rest[..i]);
-        let end = rest[i..].find('>').map(|e| i + e + 1).unwrap_or(rest.len());
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e + 1);
         if !rest[i..end].starts_with("<img src=\"ost-") {
             return false;
         }
@@ -5257,7 +5219,7 @@ fn message_media(html: &str) -> Vec<MessageMedia> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(i) = rest.find("<img") {
-        let end = rest[i..].find('>').map(|e| i + e).unwrap_or(rest.len());
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e);
         let tag = &rest[i..end];
         rest = &rest[end..];
         let Some((kind, src)) = media_kind(tag) else {
@@ -5276,9 +5238,7 @@ fn message_media(html: &str) -> Vec<MessageMedia> {
             },
             width: num("width"),
             height: num("height"),
-            alt: attr(tag, "alt")
-                .map(|a| super::strip_html(&a))
-                .unwrap_or_default(),
+            alt: attr(tag, "alt").map_or_default(|a| super::strip_html(&a)),
         });
     }
     out
@@ -5290,7 +5250,7 @@ fn inline_images(html: &str) -> Vec<InlineImage> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(i) = rest.find("<img") {
-        let end = rest[i..].find('>').map(|e| i + e).unwrap_or(rest.len());
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e);
         let tag = &rest[i..end];
         rest = &rest[end..];
         if !tag.contains("AMSImage") {
@@ -5324,7 +5284,7 @@ fn inline_videos(html: &str) -> Vec<VideoClip> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(i) = rest.find("<video") {
-        let end = rest[i..].find('>').map(|e| i + e).unwrap_or(rest.len());
+        let end = rest[i..].find('>').map_or(rest.len(), |e| i + e);
         let tag = &rest[i..end];
         rest = &rest[end..];
         if !attr(tag, "itemtype").is_some_and(|t| t.ends_with("schema.skype.com/AMSVideo")) {
@@ -5343,9 +5303,7 @@ fn inline_videos(html: &str) -> Vec<VideoClip> {
         let num = |k: &str| attr(tag, k).and_then(|v| v.parse().ok()).unwrap_or(0);
         out.push(VideoClip {
             thumb_url: format!("{base}/views/thumbnail"),
-            duration: attr(tag, "data-duration")
-                .map(|d| iso_seconds(&d))
-                .unwrap_or_default(),
+            duration: attr(tag, "data-duration").map_or_default(|d| iso_seconds(&d)),
             width: num("width"),
             height: num("height"),
             id,
@@ -5449,7 +5407,7 @@ fn linkify(text: &str, keep: bool) -> String {
         while url.ends_with(['.', ',', ')', '!', '?', ';', ':']) {
             url = &url[..url.len() - 1];
         }
-        out.push_str(&format!("<a href=\"{0}\">{0}</a>", url));
+        out.push_str(&format!("<a href=\"{url}\">{url}</a>"));
         rest = &rest[i + url.len()..];
     }
     out.push_str(rest);
@@ -5589,8 +5547,7 @@ pub async fn set_reaction(
     );
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_millis());
     let (method, body) = if on {
         (
             reqwest::Method::PUT,
@@ -5691,8 +5648,7 @@ pub async fn edit_message_html(
     let original: serde_json::Value = client.chat_get(&url).await?.json().await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_millis() as i64);
     let mut body = edit_body(&original, content, quote, now);
     // The edited text's own mentions (an edit can add or remove them).
     if let Some(m) = mentions {
@@ -5729,7 +5685,7 @@ pub struct EditExtras {
     /// The message's own video clips taken out (their media-store ids).
     pub removed_clips: Vec<String>,
     /// A channel post's edit (Teams' post composer): its subject, who may
-    /// reply ("Everyone" / "AuthorAndOwners"), and the post's type.
+    /// reply ("Everyone" / "`AuthorAndOwners`"), and the post's type.
     pub subject: Option<String>,
     pub reply_permission: Option<String>,
     pub post: bool,
@@ -5803,12 +5759,11 @@ pub async fn cross_post_channels(client: &TeamsClient, cross_post_id: &str) -> R
         .await?;
     Ok(v.get("successfulChannelIds")
         .and_then(|a| a.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|c| c.as_str().map(str::to_string))
                 .collect()
-        })
-        .unwrap_or_default())
+        }))
 }
 
 /// One CSA cross-post request; its reply's JSON.
@@ -5955,7 +5910,7 @@ pub fn ams_video_elements(html: &str) -> Vec<(String, String)> {
 
 /// Apply `x` to an edit's body (from [`edit_body`]), as Teams' PUT carries
 /// them: `importance`, the files list (the message's less those removed,
-/// then the new ones, in a send's form), a Loop component's FluidEmbedCard
+/// then the new ones, in a send's form), a Loop component's `FluidEmbedCard`
 /// span after the content with its card, the message's own Loop cards kept
 /// (their spans written back when the editor dropped them), and
 /// `amsreferences`.
@@ -6129,8 +6084,7 @@ pub async fn edit_message_with(
     let original: serde_json::Value = client.chat_get(&url).await?.json().await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_millis() as i64);
     let mut body = edit_body(&original, content, quote, now);
     if let Some(m) = mentions {
         body["properties"]["mentions"] = serde_json::to_string(m)
@@ -6158,8 +6112,7 @@ pub async fn edit_message(
     let (quote, _) = split_quote(original["content"].as_str().unwrap_or_default());
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_millis() as i64);
     let content = format!("<p>{}</p>", html_escape(text));
     let body = edit_body(&original, &content, quote.as_ref(), now);
     client
@@ -6226,8 +6179,7 @@ pub async fn mark_read(
     );
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_millis());
     let body = serde_json::json!({
         "consumptionhorizon": format!("{last_message_id};{now};{last_client_message_id}")
     });
@@ -6409,7 +6361,7 @@ pub struct ConversationFacts {
     /// messages up to then aren't shown.
     pub cleared_ms: Option<u64>,
     /// A channel's layout (`threadProperties.chatModalityType`:
-    /// "Conversational" or "PostReply"); the teams list leaves it out for
+    /// "Conversational" or "`PostReply`"); the teams list leaves it out for
     /// some members.
     pub modality: Option<String>,
 }
@@ -6501,7 +6453,7 @@ pub async fn conversation_state(
 }
 
 /// The read position this run last knew for each chat: the chat list's
-/// (its loads) and our own (mark_read), whichever is later. Teams keeps its
+/// (its loads) and our own (`mark_read`), whichever is later. Teams keeps its
 /// own horizon until it opens a chat, so another device reading the chat
 /// meanwhile doesn't take its "Last read" line away (Teams desktop 26334,
 /// 278429 `y` / 982756 `_`; TASK-0770).
@@ -6511,7 +6463,9 @@ static KNOWN_READ: std::sync::Mutex<Option<std::collections::HashMap<String, u64
 /// Note a read position for `chat_id` (kept only if it's later than the
 /// one known).
 pub fn remember_read_position(chat_id: &str, position: u64) {
-    let mut known = KNOWN_READ.lock().unwrap_or_else(|e| e.into_inner());
+    let mut known = KNOWN_READ
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = known
         .get_or_insert_with(Default::default)
         .entry(chat_id.to_string())
@@ -6525,7 +6479,7 @@ pub fn remember_read_position(chat_id: &str, position: u64) {
 pub fn bookmark_read_position(chat_id: &str, position: u64) {
     KNOWN_READ
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get_or_insert_with(Default::default)
         .insert(chat_id.to_string(), position);
 }
@@ -6534,7 +6488,7 @@ pub fn bookmark_read_position(chat_id: &str, position: u64) {
 pub fn known_read_position(chat_id: &str) -> Option<u64> {
     KNOWN_READ
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|m| m.get(chat_id).copied())
 }
@@ -6569,7 +6523,7 @@ pub fn read_position(horizon: Option<&str>, bookmark: Option<&str>) -> Option<u6
 
 /// Teams' "deleted by admin" (properties.adminDelete, any truthy value)
 /// or a hard delete for data spillage (`hardDeleteReason`
-/// "DataSpillageDeleteMessage" with a `hardDeleteTime`).
+/// "`DataSpillageDeleteMessage`" with a `hardDeleteTime`).
 pub fn deleted_by_admin(props: &serde_json::Value) -> bool {
     let truthy = |v: &serde_json::Value| match v {
         serde_json::Value::Bool(b) => *b,
@@ -6727,7 +6681,7 @@ fn spaces_between(html: &str) -> Option<bool> {
         let name: String = tag
             .trim_start_matches('/')
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
+            .take_while(char::is_ascii_alphanumeric)
             .collect();
         if !matches!(name.as_str(), "span" | "b" | "i" | "u" | "s") {
             return None;
@@ -6884,12 +6838,12 @@ fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
         return (max_w.min(w.max(1)), max_h.min(h.max(1)));
     }
-    let scale = (max_w as f64 / w as f64)
-        .min(max_h as f64 / h as f64)
+    let scale = (f64::from(max_w) / f64::from(w))
+        .min(f64::from(max_h) / f64::from(h))
         .min(1.0);
     (
-        (w as f64 * scale).floor() as u32,
-        (h as f64 * scale).round() as u32,
+        (f64::from(w) * scale).floor() as u32,
+        (f64::from(h) * scale).round() as u32,
     )
 }
 
@@ -6929,7 +6883,7 @@ pub fn teams_html_with_media(qt: &str, media: &[ComposeMedia]) -> (String, Vec<O
     let mut pending_space: Option<usize> = None;
     let body = match (qt.find("<body"), qt.rfind("</body>")) {
         (Some(b), Some(e)) if b < e => {
-            let start = qt[b..].find('>').map(|i| b + i + 1).unwrap_or(b);
+            let start = qt[b..].find('>').map_or(b, |i| b + i + 1);
             &qt[start..e]
         }
         _ => qt,
@@ -6959,7 +6913,7 @@ pub fn teams_html_with_media(qt: &str, media: &[ComposeMedia]) -> (String, Vec<O
         if !text.trim().is_empty()
             && let Some(at) = pending_space.take()
         {
-            out.replace_range(at..at + 1, "&nbsp;");
+            out.replace_range(at..=at, "&nbsp;");
         }
         if let Some(t) = mention_text.as_mut() {
             t.push_str(text);
@@ -6975,7 +6929,7 @@ pub fn teams_html_with_media(qt: &str, media: &[ComposeMedia]) -> (String, Vec<O
         let name: String = tag
             .trim_start_matches('/')
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
+            .take_while(char::is_ascii_alphanumeric)
             .collect::<String>()
             .to_ascii_lowercase();
         // (Only the text's own formatting may come between. Another
@@ -6990,7 +6944,7 @@ pub fn teams_html_with_media(qt: &str, media: &[ComposeMedia]) -> (String, Vec<O
                 && !closing
                 && matches!(name.as_str(), "a" | "img")
             {
-                out.replace_range(at..at + 1, "&nbsp;");
+                out.replace_range(at..=at, "&nbsp;");
             }
         }
         let style = editor_attr(tag, "style")
@@ -7157,10 +7111,9 @@ pub fn teams_html_with_media(qt: &str, media: &[ComposeMedia]) -> (String, Vec<O
                     out.truncate(name_start);
                     // (A space only where the words had one: a word with
                     // part of it formatted comes in two runs.)
-                    mention_prefix = mentions
-                        .last()
-                        .map(|m| format!("{}{}", m.display_name, if space { " " } else { "" }))
-                        .unwrap_or_default();
+                    mention_prefix = mentions.last().map_or_default(|m| {
+                        format!("{}{}", m.display_name, if space { " " } else { "" })
+                    });
                     open_group = Some(href.clone());
                     open_wrapped = true;
                     anchors.push(true);
@@ -7566,7 +7519,7 @@ fn last_author(last: &serde_json::Value) -> String {
 /// Teams' unread rule for a conversation (a `/users/ME/conversations`
 /// row), as its shared worker reads it (37184 `V`/`j`, read 2026-11-29):
 /// the last message, of any kind, arrived after your consumption horizon
-/// and someone else wrote it (for a control message such as AddMember,
+/// and someone else wrote it (for a control message such as `AddMember`,
 /// whoever did it) or it's your own but not a control message, or you
 /// marked the chat unread. So a group chat you
 /// were added to and never opened stays unread after you leave it, as
@@ -8448,7 +8401,7 @@ mod quote_tests {
                 let name: String = t
                     .trim_start_matches('/')
                     .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .take_while(char::is_ascii_alphanumeric)
                     .collect();
                 if t.starts_with('/') {
                     if let Some(at) = stack.iter().rposition(|n| *n == name) {
@@ -8866,7 +8819,11 @@ mod quote_tests {
         assert_eq!(r[0].count, 3);
         assert_eq!(r[0].variants, vec!["yes-tone2", "yes"]);
         assert_eq!(r[0].kinds, 2);
-        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let v = |l: &[&str]| {
+            l.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             shown_variants(
                 &v(&["yes", "yes-tone1", "yes-tone3", "yes-tone4"]),

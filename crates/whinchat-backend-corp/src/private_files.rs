@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OST's own short-lived files (the KWin script, developer dumps): in its
+//! OST's own short-lived files (the `KWin` script, developer dumps): in its
 //! runtime folder ([`crate::private_fs::runtime_dir`], `$XDG_RUNTIME_DIR/whinchat`),
 //! a folder only the user can enter (0700), each file created new (0600),
 //! never in the shared `/tmp` where another user could plant a file or a

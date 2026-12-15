@@ -9,7 +9,7 @@ use serde::de;
 
 fn string_or_u64<'de, D: de::Deserializer<'de>>(d: D) -> std::result::Result<u64, D::Error> {
     struct Visitor;
-    impl<'de> de::Visitor<'de> for Visitor {
+    impl de::Visitor<'_> for Visitor {
         type Value = u64;
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
             f.write_str("u64 or stringified u64")
@@ -136,7 +136,7 @@ pub async fn negotiate_at(
     host: &str,
 ) -> Result<(SessionResponse, String)> {
     let epid = uuid::Uuid::new_v4().to_string();
-    let url = format!("https://{host}/v4/a?epid={}", epid);
+    let url = format!("https://{host}/v4/a?epid={epid}");
 
     tracing::info!("Negotiating trouter session (epid={})", epid);
 
@@ -150,7 +150,7 @@ pub async fn negotiate_at(
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("Trouter session negotiation failed: {} — {}", status, body);
+        anyhow::bail!("Trouter session negotiation failed: {status} — {body}");
     }
 
     let session: SessionResponse = resp
@@ -208,7 +208,7 @@ pub async fn get_session_id(
     let text = resp.text().await.unwrap_or_default();
 
     if !status.is_success() {
-        anyhow::bail!("Socket.io session request failed: {} — {}", status, text);
+        anyhow::bail!("Socket.io session request failed: {status} — {text}");
     }
     // Its first field is the session id, the socket's credential: only the
     // reply's length is logged.

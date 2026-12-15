@@ -3,8 +3,8 @@
 
 //! Teams' Better Together: a Teams phone paired with the desktop
 //! (Settings ▸ Devices ▸ Manage devices), as Teams does it. Read from
-//! Teams' bundles (its TransportConnectionHandler, TransportCommandRouter
-//! and BttDeviceSettings) and its SlimCore Better Together transport
+//! Teams' bundles (its `TransportConnectionHandler`, `TransportCommandRouter`
+//! and `BttDeviceSettings`) and its `SlimCore` Better Together transport
 //! ("BTT", SlimCoreWebview2.dll):
 //!
 //! - **Endpoints.** Each Teams client signed in as the user registers a
@@ -34,8 +34,8 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-/// The Trouter path Better Together endpoints listen on (SlimCore's
-/// CBTTransportUser registers its listener for it); commands go to
+/// The Trouter path Better Together endpoints listen on (`SlimCore`'s
+/// `CBTTransportUser` registers its listener for it); commands go to
 /// `<surl>bettertogether/send`.
 pub const TROUTER_PATH: &str = "bettertogether";
 /// The registrar transport's context for it (Teams desktop's calling
@@ -44,10 +44,10 @@ pub const TRANSPORT_CONTEXT: &str = "BetterTogether";
 /// `transportDetails.endpointType` of a Better Together endpoint (a room
 /// remote's is `RemoteControl`).
 pub const ENDPOINT_TYPE: &str = "BetterTogether";
-/// SlimCore's registrar when the Trouter session names none.
+/// `SlimCore`'s registrar when the Trouter session names none.
 pub const REGISTRAR_URL: &str = "https://prod.registrar.skype.com/v2/registrations";
 
-/// The commands of Teams' TransportCommandRouter (its incoming `He` and
+/// The commands of Teams' `TransportCommandRouter` (its incoming `He` and
 /// outgoing `tt` names, lower case on the wire).
 pub mod command {
     pub const RESPONSE: &str = "response";
@@ -63,7 +63,7 @@ pub mod command {
     pub const UNLOCK: &str = "unlock";
 }
 
-/// Teams' acknowledgement status codes (TransportCommandRouter's NT/sg).
+/// Teams' acknowledgement status codes (`TransportCommandRouter`'s NT/sg).
 pub const STATUS_OK: u16 = 200;
 pub const STATUS_FAILED: u16 = 300;
 pub const STATUS_ERROR: u16 = 400;
@@ -74,7 +74,7 @@ pub const ERROR_NOT_PAIRED: &str = "DEVICE_NOT_PAIRED";
 pub const ERROR_WRONG_ENDPOINT: &str = "INCORRECT_ENDPOINT_ID";
 pub const ERROR_NOT_IN_PROXIMITY: &str = "NOT_IN_PROXIMITY";
 pub const ERROR_INVALID_REQUEST: &str = "INVALID_COMMAND_REQUEST";
-/// The user turned the pairing down (Teams' RejectedByUser / RejectedByTimeout).
+/// The user turned the pairing down (Teams' `RejectedByUser` / `RejectedByTimeout`).
 pub const REJECTED_BY_USER: &str = "RejectedByUser";
 pub const REJECTED_BY_TIMEOUT: &str = "RejectedByTimeout";
 
@@ -105,7 +105,7 @@ pub struct DebugContent {
     pub cause_id: String,
 }
 
-/// One Better Together message (SlimCore's command request).
+/// One Better Together message (`SlimCore`'s command request).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
@@ -116,7 +116,7 @@ pub struct Message {
     pub command: String,
     #[serde(default)]
     pub command_sequence_number: u64,
-    /// The command's details, a JSON text (Teams' JS hands SlimCore the
+    /// The command's details, a JSON text (Teams' JS hands `SlimCore` the
     /// stringified details and parses them back on receipt).
     #[serde(default, deserialize_with = "text_or_json")]
     pub command_details: String,
@@ -219,7 +219,7 @@ pub const STATUS_CONNECTED: u8 = 0;
 pub const STATUS_PAIRED_NOT_CONNECTED: u8 = 1;
 pub const STATUS_LOCKED: u8 = 2;
 
-/// A paired phone, with Teams' field names (its BetterTogetherPairedDevice).
+/// A paired phone, with Teams' field names (its `BetterTogetherPairedDevice`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairedDevice {
@@ -260,7 +260,9 @@ impl PairedDevice {
             device_name: s("deviceName"),
             client_type: s("clientType"),
             client_version: s("clientVersion"),
-            endpoint_signature: details.get("endpointSignature").and_then(|v| v.as_i64()),
+            endpoint_signature: details
+                .get("endpointSignature")
+                .and_then(serde_json::Value::as_i64),
             connection_type: connection_type(details),
             connection_status: STATUS_CONNECTED,
         }
@@ -386,7 +388,7 @@ fn unpacked_guid(g: &[u8]) -> String {
     )
 }
 
-/// Teams' BluetoothLEService for a phone: the manufacturer data `34 F0`,
+/// Teams' `BluetoothLEService` for a phone: the manufacturer data `34 F0`,
 /// a kind/version byte, then the payload: the user's packed object id,
 /// one byte, the salt (bytes 17-18, little-endian) and the signature
 /// (19-20). Teams books a companion from a companion beacon or a room's
@@ -566,10 +568,12 @@ static PAIRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new())
 
 /// The paired phones' endpoint ids, for the socket's acknowledgements.
 pub fn set_paired_ids(ids: Vec<String>) {
-    *PAIRED.lock().unwrap_or_else(|e| e.into_inner()) = ids;
+    *PAIRED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = ids;
 }
 
-/// Teams' acknowledgement of a command (TransportCommandRouter's
+/// Teams' acknowledgement of a command (`TransportCommandRouter`'s
 /// validateIncomingCommand and shouldCreateCommand): 200 `{}` when it
 /// takes it, 300 `{errorCode}` when it's from a phone that isn't paired
 /// (only broadcast, pair, autopair and log uploads come from strangers).
@@ -602,7 +606,7 @@ pub fn acknowledgement(body: &str, own_endpoint: Option<&str>) -> (u16, String) 
     let name = msg.name();
     let paired = PAIRED
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .contains(&msg.registration_id);
     if !open.contains(&name.as_str()) && !paired {
         return (

@@ -3,7 +3,7 @@
 
 //! Authentication module for Microsoft Teams
 //!
-//! Implements OAuth2 device code flow for Azure AD authentication,
+//! Implements `OAuth2` device code flow for Azure AD authentication,
 //! then exchanges the AAD token for a Skype token.
 
 pub mod aad;
@@ -26,9 +26,9 @@ pub use tokens::{StoredToken, TokenStore};
 
 /// Azure AD client configuration for Teams
 pub struct AuthConfig {
-    /// OAuth2 client ID (public client)
+    /// `OAuth2` client ID (public client)
     pub client_id: &'static str,
-    /// OAuth2 redirect URI
+    /// `OAuth2` redirect URI
     pub redirect_uri: &'static str,
     /// Token requests' `Origin` (a single-page app's sign-in), if any.
     pub origin: Option<&'static str>,
@@ -39,7 +39,7 @@ pub struct AuthConfig {
 }
 
 impl AuthConfig {
-    /// Config for work/school accounts (Teams desktop client_id)
+    /// Config for work/school accounts (Teams desktop `client_id`)
     pub fn work() -> Self {
         Self {
             client_id: "1fec8e78-bce4-4aaf-ab1b-5451cc387264",

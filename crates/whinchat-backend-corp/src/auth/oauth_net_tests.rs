@@ -785,7 +785,7 @@ async fn another_tests_sign_out_keeps_this_tests_minted_tokens() {
                 access_token_for(scope).await.unwrap();
                 // Its own token was forgotten: minted again.
                 assert_eq!(other.requests().len(), 2);
-            })
+            });
     })
     .join()
     .unwrap();

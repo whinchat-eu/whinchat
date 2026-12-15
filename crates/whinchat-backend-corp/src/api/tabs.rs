@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use super::client::TeamsClient;
 
-/// Files (Shared): a predefined StaticExtensionTab.
+/// Files (Shared): a predefined `StaticExtensionTab`.
 pub const FILES_APP: &str = "3ed5b337-c2c9-4d5d-b7b4-84ff09a8fc1c";
 /// Channel Pages (Loop).
 pub const PAGES_APP: &str = "5ae80e49-7ada-461a-a6bd-c5df2e0cdb06";
@@ -34,7 +34,7 @@ pub enum Kind {
     Website,
     /// An app tab (the current Notes app is one).
     Extension,
-    /// A legacy OneNote tab (settings with a section URL).
+    /// A legacy `OneNote` tab (settings with a section URL).
     OneNote,
 }
 
@@ -96,7 +96,7 @@ pub struct Tab {
     pub lie: bool,
     /// Its app has a meeting side panel in this conversation's scope
     /// ([`AppFlags::side_panel_in`]): a meeting's tab the call window can
-    /// open (PlatformTabSection).
+    /// open (`PlatformTabSection`).
     pub meeting_side_panel: bool,
 }
 
@@ -352,7 +352,7 @@ fn mid(mut a: f64, b: f64) -> f64 {
     if a < WALL && b > WALL {
         a = WALL;
     }
-    let c = (a + b) / 2.0;
+    let c = f64::midpoint(a, b);
     let f = c.floor();
     if f > a { f } else { c }
 }
@@ -381,8 +381,8 @@ pub fn new_order(i: usize, orders: &[f64]) -> f64 {
 fn djb2(s: &str) -> u32 {
     let mut u: f64 = 5381.0;
     for c in s.encode_utf16() {
-        let shifted = ((u as i64 as i32) << 5) as f64;
-        u = shifted + u + c as f64;
+        let shifted = f64::from((u as i64 as i32) << 5);
+        u = shifted + u + f64::from(c);
     }
     (u as i64) as u32
 }
@@ -473,7 +473,7 @@ pub async fn middle_tier(client: &TeamsClient) -> Result<(String, String)> {
     Ok((base, token))
 }
 
-/// The middle tier's pinned tabs of a channel (Teams' GetPinnedTabs).
+/// The middle tier's pinned tabs of a channel (Teams' `GetPinnedTabs`).
 async fn pinned(client: &TeamsClient, channel_id: &str) -> Result<Vec<serde_json::Value>> {
     check_channel(channel_id)?;
     let (base, token) = middle_tier(client).await?;
@@ -499,7 +499,9 @@ async fn pinned(client: &TeamsClient, channel_id: &str) -> Result<Vec<serde_json
 }
 
 fn order_of(t: &serde_json::Value) -> f64 {
-    t.get("order").and_then(|o| o.as_f64()).unwrap_or(f64::MAX)
+    t.get("order")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(f64::MAX)
 }
 
 fn str_at(t: &serde_json::Value, p: &str) -> String {
@@ -573,7 +575,7 @@ pub fn app_flags(d: &serde_json::Value) -> AppFlags {
             .is_some_and(|p| !p.is_empty()),
         can_update_config: d
             .pointer("/galleryTabs/0/canUpdateConfiguration")
-            .and_then(|v| v.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         side_panel_chat: super::store_content::meeting_side_panel(d, "groupchat"),
         side_panel_team: super::store_content::meeting_side_panel(d, "team"),
@@ -613,7 +615,7 @@ pub fn description_html(md: &str) -> String {
         let mut rest = s;
         while !rest.is_empty() {
             if let Some(stripped) = rest.strip_prefix('\\')
-                && let Some(c) = stripped.chars().next().filter(|c| c.is_ascii_punctuation())
+                && let Some(c) = stripped.chars().next().filter(char::is_ascii_punctuation)
             {
                 out.push_str(&esc(&c.to_string()));
                 rest = &stripped[c.len_utf8()..];
@@ -705,12 +707,12 @@ pub fn about_from(d: &serde_json::Value) -> AppAbout {
         terms_url: s("termsOfUseUrl"),
         needs_identity: !d
             .get("isFullTrust")
-            .and_then(|v| v.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
     }
 }
 
-/// An app's definition from the middle tier (Teams' GetAppDefinition).
+/// An app's definition from the middle tier (Teams' `GetAppDefinition`).
 pub async fn app_about(client: &TeamsClient, app_id: &str) -> Result<AppAbout> {
     let (base, token) = middle_tier(client).await?;
     let enc: String = url::form_urlencoded::byte_serialize(app_id.as_bytes()).collect();
@@ -746,7 +748,7 @@ async fn can_update_tabs(client: &TeamsClient, team_id: &str) -> bool {
     let Some(team) = team else { return false };
     if team
         .get("isArchived")
-        .and_then(|a| a.as_bool())
+        .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
     {
         return false;
@@ -772,7 +774,7 @@ async fn can_update_tabs(client: &TeamsClient, team_id: &str) -> bool {
     owner
         || team
             .pointer("/memberSettings/allowCreateUpdateRemoveTabs")
-            .and_then(|a| a.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
 }
 
@@ -854,7 +856,7 @@ pub async fn channel_tabs(
     let hidden = props.as_ref().is_some_and(page_tab_hidden);
     let mut tabs = settle_pages(tabs, &me, hidden, channel_id);
     fill_menus(&mut tabs, can_update, &perms);
-    for t in tabs.iter_mut() {
+    for t in &mut tabs {
         let (icon, config) = icons.get(&t.app_id).cloned().unwrap_or_default();
         t.icon = icon;
         if t.menu.iter().any(|m| m.key == "updateTab") {
@@ -1003,7 +1005,7 @@ pub fn page_tab_hidden(props: &serde_json::Value) -> bool {
 }
 
 /// Teams hides a Page tab whose page isn't made yet when someone else made
-/// it (worker STt: no componentUrl and a creatorUserMri that isn't you).
+/// it (worker `STt`: no componentUrl and a creatorUserMri that isn't you).
 fn hidden_page(t: &Tab, me: &str) -> bool {
     t.kind == Kind::ChannelPage
         && t.content_url.is_empty()
@@ -1017,7 +1019,9 @@ fn hidden_page(t: &Tab, me: &str) -> bool {
 static LIE_IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 fn lie_page_id(channel_id: &str) -> String {
-    let mut ids = LIE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids = LIE_IDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     ids.get_or_insert_with(HashMap::new)
         .entry(channel_id.to_string())
         .or_insert_with(|| format!("tab::{}", uuid::Uuid::new_v4()))
@@ -1058,7 +1062,9 @@ fn lie_page(channel_id: &str, taken: &[String]) -> Tab {
 
 /// Whether `tab` is the channel's stand-in Page (no tab of its own yet).
 pub fn is_lie_page(channel_id: &str, tab: &str) -> bool {
-    let ids = LIE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+    let ids = LIE_IDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     ids.as_ref()
         .and_then(|m| m.get(channel_id))
         .is_some_and(|id| id == tab)
@@ -1071,7 +1077,9 @@ pub fn is_lie_page(channel_id: &str, tab: &str) -> bool {
 fn settle_pages(mut tabs: Vec<Tab>, me: &str, hidden: bool, channel_id: &str) -> Vec<Tab> {
     tabs.retain(|t| !hidden_page(t, me));
     if tabs.iter().any(|t| t.kind == Kind::ChannelPage) || hidden {
-        let mut ids = LIE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ids = LIE_IDS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(m) = ids.as_mut() {
             m.remove(channel_id);
         }
@@ -1084,7 +1092,7 @@ fn settle_pages(mut tabs: Vec<Tab>, me: &str, hidden: bool, channel_id: &str) ->
 
 /// Move a tab one place left or right among the movable tabs, as Teams
 /// does: only the moved tab gets a new order (Teams' algorithm), saved
-/// with one UpdatePinnedTabs PATCH.
+/// with one `UpdatePinnedTabs` PATCH.
 pub async fn move_tab(
     client: &TeamsClient,
     channel_id: &str,
@@ -1191,7 +1199,7 @@ pub fn rename_error(name: &str, others: &[String]) -> Option<String> {
     }
 }
 
-/// Rename a tab, as Teams saves it (UpdatePinnedTabs with the new name).
+/// Rename a tab, as Teams saves it (`UpdatePinnedTabs` with the new name).
 pub async fn rename(client: &TeamsClient, channel_id: &str, tab: &str, name: &str) -> Result<()> {
     check_tab(tab)?;
     let tabs = pinned(client, channel_id).await?;
@@ -1368,7 +1376,7 @@ pub async fn start_conversation(
         .context("Post reply")?;
     let root = reply
         .get("OriginalArrivalTime")
-        .and_then(|v| v.as_i64())
+        .and_then(serde_json::Value::as_i64)
         .context("The post has no id")?
         .to_string();
     // The tab's thread property, with the root.

@@ -253,7 +253,7 @@ pub fn from_message(props: Option<&serde_json::Value>, html: &str) -> Option<Url
         thumbnail_meta: meta,
         enabled: e
             .get("previewenabled")
-            .and_then(|b| b.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         url: safe_url(&url),
     };

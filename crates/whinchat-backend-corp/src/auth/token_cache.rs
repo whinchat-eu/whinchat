@@ -50,7 +50,10 @@ impl<T: Clone> TokenCache<T> {
     }
 
     fn slot(&self, key: &str) -> Slot<T> {
-        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         slots
             .get_or_insert_with(HashMap::new)
             .entry(key.to_string())
@@ -103,7 +106,10 @@ impl<T: Clone> TokenCache<T> {
             return;
         }
         self.generation.fetch_add(1, Ordering::SeqCst);
-        *self.slots.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Tests sign in on many threads at once, each its own "profile"
@@ -116,7 +122,10 @@ impl<T: Clone> TokenCache<T> {
     fn clear_this_threads(&self) -> bool {
         const MARK: &str = "\nThreadId(";
         let mine = format!("\n{:?}\n", std::thread::current().id());
-        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(map) = slots.as_mut() else {
             return false;
         };

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! A chat's Shared tab (TASK-0639): everything shared in the chat, from
-//! Substrate's AllFiles service, as Teams 26304 asks for it (captured on
+//! Substrate's `AllFiles` service, as Teams 26304 asks for it (captured on
 //! winpc, 2026-12-09):
 //!
 //! `GET https://substrate.office.com/AllFiles/api/users('OID:{me}@{tenant}')/AllShared?ThreadId={chat}&ItemTypes=File&ItemTypes=Link&ItemTypes=Media&PageSize=100`
@@ -10,7 +10,7 @@
 //! with a Substrate token, `x-anchormailbox: Oid:{me}@{tenant}`,
 //! `x-client-localtime` and `client-request-id`. The reply is `{Items,
 //! Bookmark, HasMoreItems}`: each item is a File (`FileData`: name,
-//! extension, SharePoint ids, the sharing link and the file's address), a
+//! extension, `SharePoint` ids, the sharing link and the file's address), a
 //! Link (`WeblinkData`: address, title, description, preview picture) or
 //! Media (`MediaData`: an AMS picture), with who shared it, when, and the
 //! message it came in. The next page passes `Bookmark`.
@@ -160,8 +160,7 @@ pub fn page(v: &Value) -> Page {
     Page {
         items: v["Items"]
             .as_array()
-            .map(|a| a.iter().filter_map(item).collect())
-            .unwrap_or_default(),
+            .map_or_default(|a| a.iter().filter_map(item).collect()),
         bookmark: v["Bookmark"].as_str().unwrap_or_default().to_string(),
         more: v["HasMoreItems"].as_bool().unwrap_or(false),
     }

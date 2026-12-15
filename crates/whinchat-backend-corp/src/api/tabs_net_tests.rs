@@ -365,7 +365,7 @@ fn patched(server: &MockServer, channel: &str) -> Vec<Value> {
     server
         .requests_to(&patch_url(channel))
         .iter()
-        .map(|r| r.json())
+        .map(crate::test_support::Request::json)
         .collect()
 }
 

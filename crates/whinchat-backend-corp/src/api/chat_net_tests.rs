@@ -181,7 +181,9 @@ fn group_chats_without_a_name_are_named_after_their_members() {
     let people = |names: &[(&str, &str)]| -> Vec<ChatPerson> {
         names.iter().map(|(m, n)| person(m, n)).collect()
     };
-    let members = |ids: &[&str]| -> Vec<String> { ids.iter().map(|s| s.to_string()).collect() };
+    let members = |ids: &[&str]| -> Vec<String> {
+        ids.iter().map(std::string::ToString::to_string).collect()
+    };
     // Only you.
     assert_eq!(
         generated_title(&members(&["8:ORGID:ME"]), &[], me, "en-us"),

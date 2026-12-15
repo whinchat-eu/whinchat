@@ -41,7 +41,7 @@ pub const FLATPAK_PATHS: [&str; 2] = [
 /// The log levels a policy may cap OST's logs at.
 pub const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
-/// What "Open Word, PowerPoint and Excel files in" may be locked to.
+/// What "Open Word, `PowerPoint` and Excel files in" may be locked to.
 pub const FILE_OPEN_IN: [&str; 3] = ["teams", "desktop", "web"];
 
 /// The policy's settings. `None`: not managed, the user decides.
@@ -81,7 +81,7 @@ pub struct Policy {
     /// surveys and View Diagnostic Data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feedback: Option<bool>,
-    /// Where Word, PowerPoint and Excel files open: teams, desktop or web.
+    /// Where Word, `PowerPoint` and Excel files open: teams, desktop or web.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_open_in: Option<String>,
     /// Which browser web links open in (a browser key from Settings ▸
@@ -269,7 +269,7 @@ fn in_flatpak() -> bool {
 }
 
 /// The policy files this version reads, first found wins. Test builds may name
-/// another with WHINCHAT_POLICY_FILE (crate::dev_env); release builds can't.
+/// another with `WHINCHAT_POLICY_FILE` (`crate::dev_env`); release builds can't.
 pub fn paths() -> Vec<PathBuf> {
     if let Some(p) = crate::dev_env("WHINCHAT_POLICY_FILE") {
         return vec![PathBuf::from(p)];
@@ -510,7 +510,7 @@ impl Policy {
     }
 }
 
-/// Microsoft 365 Copilot's app IDs (the app bar's Copilot, BizChat).
+/// Microsoft 365 Copilot's app IDs (the app bar's Copilot, `BizChat`).
 pub const COPILOT_APP_IDS: [&str; 1] = ["b5abf2ae-c16b-4310-8f8a-d3bcdb52f162"];
 
 fn device_allowed(list: Option<&[String]>, name: &str) -> bool {
@@ -539,8 +539,7 @@ pub fn print_text(l: &Loaded) -> String {
             out.push_str(&format!(
                 "Schema version: {} (this version reads {SCHEMA_VERSION})\n",
                 l.schema_version
-                    .map(|v| v.to_string())
-                    .unwrap_or_else(|| "missing".into())
+                    .map_or_else(|| "missing".into(), |v| v.to_string())
             ));
             let effective = serde_json::json!({
                 "policy": l.policy,

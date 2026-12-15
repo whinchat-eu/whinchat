@@ -88,7 +88,7 @@ impl AccountIdentity {
         ))
     }
 
-    /// A personal account's identity from its sign-in's OpenID token
+    /// A personal account's identity from its sign-in's `OpenID` token
     /// (`name`, `preferred_username`, `oid`): the `oid` is
     /// `00000000-0000-0000-<cid>`, and the MRI is `8:live:.cid.<cid>` with
     /// the cid's leading zeros dropped, as Teams writes it (OST Personal 2:

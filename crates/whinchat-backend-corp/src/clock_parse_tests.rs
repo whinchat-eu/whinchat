@@ -8,7 +8,7 @@ use super::*;
 
 #[test]
 fn rfc3339_shapes_accepted_and_refused() {
-    let at = |s: &str| parse_instant(s).map(|t| t.as_second());
+    let at = |s: &str| parse_instant(s).map(jiff::Timestamp::as_second);
     let base = at("2026-12-11T10:00:00Z").unwrap();
     assert_eq!(at("2026-12-11t10:00:00z"), Some(base), "lower case");
     assert_eq!(at("2026-12-11 10:00:00Z"), Some(base), "a space");

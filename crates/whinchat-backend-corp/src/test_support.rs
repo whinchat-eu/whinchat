@@ -320,7 +320,7 @@ impl MockServer {
         let served = state.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         accept_loop(listener, stopped.clone(), move |stream| {
-            serve(&acceptor, stream, &served)
+            serve(&acceptor, stream, &served);
         });
         crate::auth::token_hosts::test_route::set(Some((
             addr,
@@ -508,7 +508,7 @@ const WS_URL_HEADER: &str = "x-ost-test-url";
 pub fn ws_route(
     mut req: tokio_tungstenite::tungstenite::handshake::client::Request,
 ) -> tokio_tungstenite::tungstenite::handshake::client::Request {
-    let Some(addr) = WS_ROUTE.with(|r| r.get()) else {
+    let Some(addr) = WS_ROUTE.with(std::cell::Cell::get) else {
         return req;
     };
     let asked = req.uri().to_string();

@@ -107,7 +107,7 @@ pub fn statuses() -> [(&'static str, String); 6] {
 /// The status as Teams names it on cards, lists and the tray ("Available",
 /// "Be right back", "Offline"…) in the app language: idle is the status
 /// itself, a call or meeting is Busy, off work or unknown is Offline. None
-/// for a value with no status of its own (Presenting, OutOfOffice).
+/// for a value with no status of its own (Presenting, `OutOfOffice`).
 pub fn label(presence: &str) -> Option<String> {
     use crate::i18n::tr;
     Some(match presence.to_ascii_lowercase().as_str() {
@@ -172,10 +172,7 @@ pub async fn set_presence(status: &str) -> Result<()> {
         "dnd" | "donotdisturb" => ("DoNotDisturb", "Presenting"),
         "away" => ("Away", "Away"),
         "offline" => ("Offline", "OffWork"),
-        other => bail!(
-            "Unknown status: {}. Use: available, busy, dnd, away, offline",
-            other
-        ),
+        other => bail!("Unknown status: {other}. Use: available, busy, dnd, away, offline"),
     };
 
     let client = TeamsClient::new().await?;
@@ -190,7 +187,7 @@ pub async fn set_presence(status: &str) -> Result<()> {
         .graph_post("/me/presence/setUserPreferredPresence", &body)
         .await?;
 
-    println!("Presence set to: {}", status);
+    println!("Presence set to: {status}");
     Ok(())
 }
 
@@ -219,8 +216,7 @@ struct Target {
 impl Target {
     async fn current() -> Result<Self> {
         let personal = crate::config::Config::load()
-            .ok()
-            .is_some_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()));
+            .is_ok_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()));
         if personal {
             let c = TeamsClient::new().await?;
             return Ok(Self {
@@ -268,14 +264,14 @@ fn consumer_base(regional: Option<String>) -> String {
 }
 
 /// Set your status as Teams' profile menu does ("Available", "Busy",
-/// "DoNotDisturb", "BeRightBack", "Away", "Offline"), or `None` to reset it
+/// "`DoNotDisturb`", "`BeRightBack`", "Away", "Offline"), or `None` to reset it
 /// to what your activity says (PUT …/v1/me/forceavailability/).
 pub async fn force_availability(http: &reqwest::Client, availability: Option<&str>) -> Result<()> {
     force_availability_until(http, availability, None).await
 }
 
 /// Teams' expiry choices (worker module 49107 `Rn`), from local time `now`:
-/// HalfHour, OneHour, TwoHours, FourHours, Today (23:59:59.999), ThisWeek
+/// `HalfHour`, `OneHour`, `TwoHours`, `FourHours`, Today (23:59:59.999), `ThisWeek`
 /// (the Saturday of this week, 00:00), or Never (none).
 pub fn expiry_for(choice: &str, now: &jiff::ZonedDateTime) -> Option<jiff::ZonedDateTime> {
     use jiff::SignedDuration;
@@ -435,7 +431,7 @@ pub fn set_machine_locked(locked: bool) {
 }
 
 /// The pair Teams publishes for a state (worker module 67431 `rU`): the
-/// call state first, then the machine; none when locked (BeRightBack is
+/// call state first, then the machine; none when locked (`BeRightBack` is
 /// never sent).
 pub fn endpoint_pair(s: &EndpointState) -> Option<(&'static str, &'static str)> {
     match s.call {
@@ -473,7 +469,7 @@ pub async fn set_call_state(http: &reqwest::Client, call: CallState) {
 // ---- Pushed presence (Teams' presenceUpdateEvent) ----
 
 /// Whose presence the service pushes to this endpoint: you, and the
-/// people tagged Notify when available (Teams' PresenceSyncStrategy
+/// people tagged Notify when available (Teams' `PresenceSyncStrategy`
 /// follows both), lowercase MRIs.
 fn followed() -> &'static std::sync::Mutex<Vec<String>> {
     static F: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
@@ -565,7 +561,9 @@ const SUBSCRIBE_RETRIES: [u64; 2] = [5, 15];
 /// before the subscription runs beside it, so the socket's end always
 /// clears it after).
 pub fn pushes_started(surl: &str, epid: &str) {
-    *push_target().lock().unwrap_or_else(|e| e.into_inner()) =
+    *push_target()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some((push_uri(surl), epid.to_string()));
 }
 
@@ -574,11 +572,19 @@ pub async fn subscribe_pushes(http: &reqwest::Client, surl: &str, epid: &str, me
     let uri = push_uri(surl);
     let target = Some((uri.clone(), epid.to_string()));
     // (The socket went before this ran: nothing to subscribe.)
-    if *push_target().lock().unwrap_or_else(|e| e.into_inner()) != target {
+    if *push_target()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        != target
+    {
         return;
     }
     let mut add: Vec<String> = me.map(str::to_ascii_lowercase).into_iter().collect();
-    for m in followed().lock().unwrap_or_else(|e| e.into_inner()).iter() {
+    for m in followed()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+    {
         if !add.contains(m) {
             add.push(m.clone());
         }
@@ -599,7 +605,11 @@ pub async fn subscribe_pushes(http: &reqwest::Client, surl: &str, epid: &str, me
         let Some(wait) = waits.next() else { return };
         tokio::time::sleep(std::time::Duration::from_secs(*wait)).await;
         // (The socket closed or reconnected meanwhile: the new one subscribes.)
-        if *push_target().lock().unwrap_or_else(|e| e.into_inner()) != target {
+        if *push_target()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            != target
+        {
             return;
         }
     }
@@ -607,7 +617,9 @@ pub async fn subscribe_pushes(http: &reqwest::Client, surl: &str, epid: &str, me
 
 /// The socket closed: nothing is pushed until the next one subscribes.
 pub fn pushes_stopped() {
-    *push_target().lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *push_target()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// Follow these people's presence by push (Notify when available, and
@@ -617,16 +629,22 @@ pub async fn follow(http: &reqwest::Client, mris: Vec<String>) {
     let _turn = subscriptions_turn().lock().await;
     let mris: Vec<String> = mris.into_iter().map(|m| m.to_ascii_lowercase()).collect();
     let (add, remove) = {
-        let f = followed().lock().unwrap_or_else(|e| e.into_inner());
+        let f = followed()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let add: Vec<String> = mris.iter().filter(|m| !f.contains(m)).cloned().collect();
         let remove: Vec<String> = f.iter().filter(|m| !mris.contains(m)).cloned().collect();
         (add, remove)
     };
     let target = push_target()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    let commit = || *followed().lock().unwrap_or_else(|e| e.into_inner()) = mris.clone();
+    let commit = || {
+        *followed()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = mris.clone();
+    };
     let (Some((uri, epid)), false) = (target, add.is_empty() && remove.is_empty()) else {
         // (No socket: the next one subscribes the whole list.)
         commit();
@@ -646,23 +664,21 @@ pub async fn follow(http: &reqwest::Client, mris: Vec<String>) {
 pub fn parse_push(body: &str, consumer: bool) -> Vec<UserPresence> {
     serde_json::from_str::<serde_json::Value>(body)
         .ok()
-        .map(|v| parse_presences(&v["presence"], consumer))
-        .unwrap_or_default()
+        .map_or_default(|v| parse_presences(&v["presence"], consumer))
 }
 
 /// Whether the signed-in account is a personal one (its presence notes
 /// are plain text).
 pub fn signed_in_personal() -> bool {
     crate::config::Config::load()
-        .ok()
-        .is_some_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()))
+        .is_ok_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()))
 }
 
 /// The client version Teams' presence requests carry (module 24139; a
 /// Teams web build string, as OST's search sends).
 const PRESENCE_CLIENT_VERSION: &str = "1415/26110100723";
 
-/// Teams' presence request headers (services_i module 93846 `D`).
+/// Teams' presence request headers (`services_i` module 93846 `D`).
 fn headers(
     req: reqwest::RequestBuilder,
     epid: Option<&str>,
@@ -711,7 +727,7 @@ async fn put_endpoint(
 /// Trouter connected with endpoint `epid`: create the presence endpoint
 /// as Teams does (onTrouterConnected): only for a new epid, or when the
 /// last success was 240 s or more ago; never while locked (the pair would
-/// be BeRightBack, which Teams doesn't send).
+/// be `BeRightBack`, which Teams doesn't send).
 pub async fn publish_endpoint(http: &reqwest::Client, epid: &str) -> Result<()> {
     let new_epid = state().borrow().epid.as_deref() != Some(epid);
     state().send_modify(|s| s.epid = Some(epid.to_string()));
@@ -1287,7 +1303,7 @@ p, li { white-space: pre-wrap; }
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct UserPresence {
     pub mri: String,
-    /// Available, Busy, DoNotDisturb, BeRightBack, Away, Offline, …
+    /// Available, Busy, `DoNotDisturb`, `BeRightBack`, Away, Offline, …
     pub availability: String,
     pub activity: String,
     /// The status message for display: Teams' note HTML made safe, its
@@ -1304,11 +1320,11 @@ pub struct UserPresence {
     /// ISO UTC; only your own), or "" when it doesn't.
     pub forced_until: String,
     /// Where they work today (`workLocation.location`: "Office", "Remote"
-    /// or "TimeOff"), or "".
+    /// or "`TimeOff`"), or "".
     pub work_location: String,
-    /// How it was set (`workLocation.locationSource`): "VerifiedLocation"
-    /// (workplace check-in), "ForcedLocation" (set by hand),
-    /// "ScheduledLocation" (the work plan), or "".
+    /// How it was set (`workLocation.locationSource`): "`VerifiedLocation`"
+    /// (workplace check-in), "`ForcedLocation`" (set by hand),
+    /// "`ScheduledLocation`" (the work plan), or "".
     pub work_location_source: String,
     /// The building it names (`workLocation.approximateDetails.name`), or "".
     pub work_location_building: String,
@@ -1328,7 +1344,7 @@ pub struct UserPresence {
 const PRESENCE_BATCH: usize = 200;
 
 /// Look up several users' presence by MRI (`8:orgid:<oid>`), at most
-/// PRESENCE_BATCH per request, the requests sent at once. Fails only when
+/// `PRESENCE_BATCH` per request, the requests sent at once. Fails only when
 /// every request failed.
 pub async fn get_presences(http: &reqwest::Client, mris: &[String]) -> Result<Vec<UserPresence>> {
     if mris.is_empty() {
@@ -1454,7 +1470,7 @@ fn parse_presences(v: &serde_json::Value, consumer: bool) -> Vec<UserPresence> {
                     .to_string(),
                 out_of_office: p
                     .pointer("/calendarData/isOutOfOffice")
-                    .and_then(|x| x.as_bool())
+                    .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false),
                 // (Teams' `USe`: any truthy value.)
                 focus: p.pointer("/extensions/focus/value").is_some_and(|v| {

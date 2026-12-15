@@ -59,7 +59,7 @@ impl RotatingLog {
             let _ = std::fs::remove_file(&previous);
         }
         let file = open_owner_only(&path, keep)?;
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let len = file.metadata().map_or(0, |m| m.len());
         Ok(Self {
             path,
             previous,
@@ -103,7 +103,7 @@ impl Write for RotatingLog {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.file.as_mut().map_or(Ok(()), |f| f.flush())
+        self.file.as_mut().map_or(Ok(()), std::io::Write::flush)
     }
 }
 

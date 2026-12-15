@@ -242,7 +242,7 @@ async fn rc_metadata_reads_saved_follow_read_state_and_reminders() {
         saved,
         ["100", "201"]
             .iter()
-            .map(|s| s.to_string())
+            .map(std::string::ToString::to_string)
             .collect::<HashSet<_>>()
     );
     assert_eq!(follow.get("100"), Some(&1));

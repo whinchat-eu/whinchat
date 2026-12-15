@@ -132,7 +132,7 @@ pub async fn set_saved(
         .chat_request(
             reqwest::Method::PUT,
             &url,
-            &serde_json::json!({ "s": if save { 1 } else { 0 }, "mid": mid }),
+            &serde_json::json!({ "s": i32::from(save), "mid": mid }),
         )
         .await?;
     Ok(())
@@ -279,8 +279,7 @@ pub fn reminders_from(v: &serde_json::Value) -> std::collections::HashMap<String
     {
         let root = item
             .get("rootMessageId")
-            .map(|r| r.to_string().trim_matches('"').to_string())
-            .unwrap_or_default();
+            .map_or_default(|r| r.to_string().trim_matches('"').to_string());
         let md = item.get("rcMetadata");
         if let Some(r) = md.and_then(|m| m.get("r")).map(num).filter(|r| *r > 0) {
             out.insert(root, r);
@@ -318,9 +317,11 @@ pub fn follow_from(v: &serde_json::Value) -> std::collections::HashMap<String, i
     {
         let root = item
             .get("rootMessageId")
-            .map(|r| r.to_string().trim_matches('"').to_string())
-            .unwrap_or_default();
-        if let Some(f) = item.pointer("/rcMetadata/f").and_then(|f| f.as_i64()) {
+            .map_or_default(|r| r.to_string().trim_matches('"').to_string());
+        if let Some(f) = item
+            .pointer("/rcMetadata/f")
+            .and_then(serde_json::Value::as_i64)
+        {
             out.insert(root, f);
         }
     }
@@ -358,11 +359,10 @@ pub fn horizons_from(v: &serde_json::Value) -> std::collections::HashMap<String,
     {
         let root = item
             .get("rootMessageId")
-            .map(|r| r.to_string().trim_matches('"').to_string())
-            .unwrap_or_default();
+            .map_or_default(|r| r.to_string().trim_matches('"').to_string());
         let n = |k: &str| {
             item.pointer(&format!("/rcMetadata/{k}"))
-                .and_then(|x| x.as_i64())
+                .and_then(serde_json::Value::as_i64)
                 .unwrap_or(0)
         };
         let h = ThreadHorizon {
@@ -483,7 +483,7 @@ pub async fn set_following(
                 "{base}/messages/{}/properties?name=emotions",
                 path_segment(root_id)
             ),
-            &serde_json::json!({ "emotions": { "key": "follow", "value": if follow { 1 } else { 0 } } }),
+            &serde_json::json!({ "emotions": { "key": "follow", "value": i32::from(follow) } }),
         )
         .await?;
     Ok(())
@@ -499,10 +499,13 @@ pub fn saved_from(v: &serde_json::Value) -> HashSet<String> {
     {
         let root = item
             .get("rootMessageId")
-            .map(|r| r.to_string().trim_matches('"').to_string())
-            .unwrap_or_default();
+            .map_or_default(|r| r.to_string().trim_matches('"').to_string());
         let md = item.get("rcMetadata");
-        if md.and_then(|m| m.get("s")).and_then(|s| s.as_i64()) == Some(1) {
+        if md
+            .and_then(|m| m.get("s"))
+            .and_then(serde_json::Value::as_i64)
+            == Some(1)
+        {
             out.insert(root);
         }
         for id in md
@@ -710,7 +713,10 @@ pub async fn forward(
     let results = v.as_array().cloned().unwrap_or_default();
     let mut ids = Vec::new();
     for r in &results {
-        let status = r.get("statusCode").and_then(|s| s.as_u64()).unwrap_or(200);
+        let status = r
+            .get("statusCode")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(200);
         if !(200..300).contains(&status) || r.get("error").is_some_and(|e| !e.is_null()) {
             anyhow::bail!("Failed to forward ({status})");
         }
@@ -841,8 +847,8 @@ async fn csa_token() -> Result<String> {
 /// One message's on-demand translation (CSA's reply item).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Translation {
-    /// Teams' status: Done, TranslationNotNeeded, MessageNotFound,
-    /// VersionNotFound, LanguageDetectionFailed or UnknownError.
+    /// Teams' status: Done, `TranslationNotNeeded`, `MessageNotFound`,
+    /// `VersionNotFound`, `LanguageDetectionFailed` or `UnknownError`.
     pub status: String,
     pub content: String,
     pub detected_language: String,
@@ -1214,7 +1220,7 @@ pub enum RequestAnswer {
 
 /// The middle-tier list call and body behind an answer: Accept puts the
 /// person on your accept list (`POST {mt}/beta/userSettings/acceptlist/
-/// manage`, `{"add": [mri]}`, Teams' AcceptListService), Block on your
+/// manage`, `{"add": [mri]}`, Teams' `AcceptListService`), Block on your
 /// block list (`…/blocklist/manage`, the same body, Teams' blockService).
 pub fn request_list_call(answer: RequestAnswer, mri: &str) -> (&'static str, serde_json::Value) {
     let path = match answer {
@@ -1231,7 +1237,7 @@ pub fn request_list_call(answer: RequestAnswer, mri: &str) -> (&'static str, ser
 /// (`relationshipState.inQuarantine` false after Accept, live check
 /// 2026-11-27). Teams also records the chat's `interopconversationstatus`
 /// (Accepted / Blocked), but only in its own store: the chat service
-/// refuses that property (400 ThreadPropertyNotAllowed).
+/// refuses that property (400 `ThreadPropertyNotAllowed`).
 pub async fn answer_chat_request(
     client: &TeamsClient,
     chat_id: &str,
@@ -1453,8 +1459,7 @@ pub async fn add_chat_members(
     );
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_millis() as i64);
     client
         .chat_request(
             reqwest::Method::PUT,
@@ -1488,8 +1493,8 @@ pub fn adds_call_invitee(
     // A channel or a meeting's own chat, as Teams reads the thread type and,
     // failing that, the thread id.
     let channel_or_meeting = match thread_type.map(str::to_ascii_lowercase).as_deref() {
-        Some("meeting") | Some("space") | Some("topic") => true,
-        Some("breakoutroom") | Some("breakout") | Some("chat") => false,
+        Some("meeting" | "space" | "topic") => true,
+        Some("breakoutroom" | "breakout" | "chat") => false,
         _ => {
             thread.starts_with("19:meeting_")
                 || thread.ends_with("@thread.tacv2")

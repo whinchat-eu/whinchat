@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Teams' broker for embedded apps: nested app authentication (NAA), as
-//! Teams' host answers TeamsJS `nestedAppAuth.execute`.
+//! Teams' host answers `TeamsJS` `nestedAppAuth.execute`.
 //!
 //! Measured in Teams on the web (the same React client as Teams desktop)
 //! hosting the channel Notes tab, 2026-11-16 (docs/spec/app-host.md):
@@ -13,11 +13,11 @@
 //!   claims?, authority?, platformBrokerId?, forceRefresh?,
 //!   authenticationScheme, extraParameters}}`.
 //! - Teams answers a `NestedAppAuthResponse` string (Teams' module 711436):
-//!   - GetInitContext: `initContext: {sdkName: "Teams Auth SDK",
+//!   - `GetInitContext`: `initContext: {sdkName: "Teams Auth SDK",
 //!     sdkVersion: "V1", accountContext?}`, the account context only for an
 //!     origin Teams trusts (the app's valid domains, or one the app added
 //!     with `manageNAATrustedOrigins`);
-//!   - GetToken / GetTokenPopup: `token: {access_token, id_token,
+//!   - `GetToken` / `GetTokenPopup`: `token: {access_token, id_token,
 //!     expires_in, scope (as asked), account}` and `account`, the account
 //!     `{homeAccountId (the user's object id), environment, username, name,
 //!     __typename: "NestedAppUser"}`; the token is minted for the app's
@@ -59,8 +59,8 @@ impl Account {
         json!({ "homeAccountId": self.oid, "environment": ENVIRONMENT, "username": self.username, "name": self.name, "__typename": "NestedAppUser" })
     }
 
-    /// The account from an OpenID token's claims (oid, tid,
-    /// preferred_username, name); the signature isn't checked, the token
+    /// The account from an `OpenID` token's claims (oid, tid,
+    /// `preferred_username`, name); the signature isn't checked, the token
     /// came straight from Azure AD.
     pub fn from_id_token(id_token: &str) -> Option<Self> {
         let payload = id_token.split('.').nth(1)?;
@@ -157,7 +157,7 @@ fn response(request_id: &str, body: Value) -> String {
     v.to_string()
 }
 
-/// GetInitContext's answer; the account context only for a trusted origin.
+/// `GetInitContext`'s answer; the account context only for a trusted origin.
 pub fn init_context(request_id: &str, account: Option<&Account>) -> String {
     let mut ctx = json!({ "sdkName": "Teams Auth SDK", "sdkVersion": "V1" });
     if let Some(a) = account {
@@ -185,7 +185,7 @@ pub fn token(
     )
 }
 
-/// Teams' error statuses (TeamsJS / MSAL's NAA error statuses).
+/// Teams' error statuses (`TeamsJS` / MSAL's NAA error statuses).
 pub const USER_INTERACTION_REQUIRED: &str = "USER_INTERACTION_REQUIRED";
 pub const NO_NETWORK: &str = "NO_NETWORK";
 pub const TRANSIENT_ERROR: &str = "TRANSIENT_ERROR";
@@ -284,7 +284,7 @@ pub fn stored_account() -> Option<Account> {
 /// frame (deeply nested NAA) that is neither trusted nor one of
 /// Microsoft's own services in a Microsoft app (see
 /// `api::app_host::nested_naa_tokens_allowed`), so a page the app merely
-/// frames can't mint tokens through it. Its GetInitContext is still
+/// frames can't mint tokens through it. Its `GetInitContext` is still
 /// answered (without the account).
 pub async fn execute(request: &str, origin: &str, trusted: bool, may_mint: bool) -> String {
     match Request::parse(request) {

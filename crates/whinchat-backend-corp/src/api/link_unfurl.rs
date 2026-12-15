@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! App link unfurling: links to sites that have a Teams app get that app's
-//! card instead of the plain preview (read from Teams' AppBasedLinkService
+//! card instead of the plain preview (read from Teams' `AppBasedLinkService`
 //! and app-based-link helpers, and captured on winpc 2026-11-16 with
 //! Wikipedia Search, "OST TEST 168a").
 //!
@@ -48,7 +48,7 @@ pub struct LinkApp {
     pub privacy_url: String,
     pub terms_url: String,
     /// A match you haven't installed that can't unfurl anonymously
-    /// (Teams' MatchButNotInstalled: the Install permission card).
+    /// (Teams' `MatchButNotInstalled`: the Install permission card).
     #[serde(default)]
     pub needs_install: bool,
     /// The manifest's validDomains: where its sign-in window may talk to
@@ -184,7 +184,9 @@ fn path_pattern(d: &str) -> Option<regex::Regex> {
     static CACHE: std::sync::LazyLock<
         std::sync::Mutex<std::collections::HashMap<String, Option<regex::Regex>>>,
     > = std::sync::LazyLock::new(Default::default);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(re) = cache.get(d) {
         return re.clone();
     }
@@ -218,15 +220,14 @@ pub fn link_handler(def: &Value) -> Option<(String, Vec<String>, bool)> {
     let domains = v
         .get("domains")
         .and_then(|d| d.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|x| x.as_str().map(str::to_string))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let anon = v
         .get("supportsAnonymousAccess")
-        .and_then(|b| b.as_bool())
+        .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let bot = me
         .get("botId")
@@ -288,12 +289,11 @@ pub fn find_app(
                 valid_domains: def
                     .get("validDomains")
                     .and_then(|v| v.as_array())
-                    .map(|a| {
+                    .map_or_default(|a| {
                         a.iter()
                             .filter_map(|x| x.as_str().map(str::to_string))
                             .collect()
-                    })
-                    .unwrap_or_default(),
+                    }),
             },
             anonymous,
         ))
@@ -528,7 +528,7 @@ fn anonymous_allowed() -> bool {
 }
 
 /// Teams' commercial default for ECS `anonymousAppBasedLinkApps`
-/// (config-prod): Wikipedia Search and YouTube.
+/// (config-prod): Wikipedia Search and `YouTube`.
 pub const DEFAULT_ANONYMOUS_APPS: [&str; 2] = [
     "25492237-70ef-4c56-a36e-dd3405edd40e",
     "com.microsoft.teamspace.tab.youtube",
@@ -537,17 +537,19 @@ pub const DEFAULT_ANONYMOUS_APPS: [&str; 2] = [
 fn anonymous_ids() -> Vec<String> {
     super::ecs::setting("extensibility", "anonymousAppBasedLinkApps")
         .and_then(|v| v.as_array().cloned())
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_else(|| {
-            DEFAULT_ANONYMOUS_APPS
-                .iter()
-                .map(|s| s.to_string())
-                .collect()
-        })
+        .map_or_else(
+            || {
+                DEFAULT_ANONYMOUS_APPS
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect()
+            },
+            |a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            },
+        )
 }
 
 /// The app for a link, from the catalog and your apps (None when no app
@@ -556,17 +558,16 @@ pub async fn app_for(client: &TeamsClient, url: &str) -> Result<Option<LinkApp>>
     if super::url_preview::excluded(url) {
         return Ok(None);
     }
-    let apps = match index() {
-        Some(a) => a,
-        None => {
-            // Links unfurled at the same time share one build.
-            static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-            let _one = BUILDING.lock().await;
-            if index().is_none() {
-                build_index(client, INDEX_FILE.get().map(|p| p.as_path())).await?;
-            }
-            index().unwrap_or_default()
+    let apps = if let Some(a) = index() {
+        a
+    } else {
+        // Links unfurled at the same time share one build.
+        static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = BUILDING.lock().await;
+        if index().is_none() {
+            build_index(client, INDEX_FILE.get().map(std::path::PathBuf::as_path)).await?;
         }
+        index().unwrap_or_default()
     };
     let ents = entitlements(client).await;
     let anon = anonymous_ids();
@@ -577,7 +578,9 @@ pub async fn app_for(client: &TeamsClient, url: &str) -> Result<Option<LinkApp>>
 /// Forget your apps so the next link asks again (after Show Preview
 /// installs one).
 pub fn forget_entitlements() {
-    *ENTITLEMENTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ENTITLEMENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The catalog's apps that unfurl links, trimmed to what matching needs
@@ -596,7 +599,7 @@ fn index() -> Option<std::sync::Arc<Vec<Value>>> {
 async fn entitlements(client: &TeamsClient) -> std::collections::HashMap<String, String> {
     if let Some(e) = ENTITLEMENTS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
     {
         return e;
@@ -604,7 +607,9 @@ async fn entitlements(client: &TeamsClient) -> std::collections::HashMap<String,
     let e = super::app_details::entitlements(client)
         .await
         .unwrap_or_default();
-    *ENTITLEMENTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+    *ENTITLEMENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e.clone());
     e
 }
 
@@ -639,7 +644,9 @@ async fn build_index(client: &TeamsClient, file: Option<&std::path::Path>) -> Re
         let _ = crate::private_fs::write_private(f, &serde_json::to_vec(&apps)?);
     }
     tracing::info!("app link index: {} apps", apps.len());
-    *INDEX.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(apps));
+    *INDEX
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::sync::Arc::new(apps));
     Ok(())
 }
 
@@ -655,10 +662,12 @@ pub async fn load_index(client: &TeamsClient, cache_dir: &std::path::Path) -> Re
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age < std::time::Duration::from_secs(24 * 3600));
+        .is_some_and(|age| age < std::time::Duration::from_hours(24));
     if let Some(apps) = saved {
         tracing::info!("app link index: {} apps saved (fresh {fresh})", apps.len());
-        *INDEX.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(apps));
+        *INDEX
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::sync::Arc::new(apps));
     }
     let _ = entitlements(client).await;
     if !fresh || index().is_none() {
@@ -675,9 +684,9 @@ pub async fn unfurl(client: &TeamsClient, url: &str, thread: &str) -> Result<Opt
 
 /// The invoke's `value.state` for a sign-in result, as Teams' chat-service
 /// transport builds it (the worker's botsinvoke body): the window's result
-/// is a BotAuthResult `{type, value}`; a JsonAuthResult goes as its value
-/// parsed, a StringAuthResult as its text (the whole result when the text
-/// is empty). Text that isn't a BotAuthResult goes as it is.
+/// is a `BotAuthResult` `{type, value}`; a `JsonAuthResult` goes as its value
+/// parsed, a `StringAuthResult` as its text (the whole result when the text
+/// is empty). Text that isn't a `BotAuthResult` goes as it is.
 pub fn auth_state_value(result: &str) -> Value {
     let r: Value = match serde_json::from_str(result) {
         Ok(v @ Value::Object(_)) if v.get("type").is_some() => v,
@@ -706,7 +715,7 @@ pub fn auth_state_shape(result: &str) -> String {
 }
 
 /// Ask again after signing in: `state` is the sign-in window's result
-/// (Teams' BotAuthResult, see auth_state_value).
+/// (Teams' `BotAuthResult`, see `auth_state_value`).
 pub async fn unfurl_with(
     client: &TeamsClient,
     url: &str,
@@ -898,7 +907,10 @@ mod tests {
                 );
             }
         }
-        let all: Vec<String> = domains.iter().map(|d| d.to_string()).collect();
+        let all: Vec<String> = domains
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
         for u in urls {
             assert_eq!(
                 domains_match(u, &all),
@@ -910,7 +922,11 @@ mod tests {
 
     #[test]
     fn matches_domains_as_teams() {
-        let d = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let d = |v: &[&str]| {
+            v.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         assert!(domains_match(
             "https://en.wikipedia.org/wiki/Rust_(programming_language",
             &d(&["*.wikipedia.org"])

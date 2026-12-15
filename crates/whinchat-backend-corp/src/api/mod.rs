@@ -125,7 +125,7 @@ pub fn tag_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 /// `host_ok` accepts, with no user info, port, backslash, whitespace or
 /// control character, and written out again as parsed. The check here
 /// parses as browsers do (WHATWG), but QML's Image and text documents load
-/// through Qt's QUrl, which reads some addresses differently: in
+/// through Qt's `QUrl`, which reads some addresses differently: in
 /// `https://allowed\@other/x.gif` this check sees `allowed` and Qt fetches
 /// `other`. Without those characters both read one host.
 pub fn qt_picture_url(url: &str, host_ok: impl Fn(&str) -> bool) -> Option<String> {

@@ -55,7 +55,7 @@ struct Conversation {
 /// list on winpc, 2026-11-15). Teams lists chats nothing has been said in
 /// yet (group chats and meeting chats alike), but not:
 /// - an empty one-on-one chat;
-/// - a meeting's lobby chat (`threadSubType` LobbyChat);
+/// - a meeting's lobby chat (`threadSubType` `LobbyChat`);
 /// - a breakout room's chat (a meeting thread with no `meetingChatPolicy`
 ///   that isn't a backroom);
 /// - a meeting's chat you aren't a member of any more (see `left`).
@@ -143,7 +143,7 @@ fn left(thread: &std::collections::HashMap<String, serde_json::Value>) -> bool {
 /// haven't accepted or blocked it). Teams (shared worker `isInQuarantine`)
 /// reads your membership's `relationshipState.inQuarantine` (an object, or
 /// the same as a JSON string), else the conversation's `conversationstatus`
-/// "AcceptPendingRecipient".
+/// "`AcceptPendingRecipient`".
 pub fn is_chat_request(conversation: &serde_json::Value) -> bool {
     let state = &conversation["memberProperties"]["relationshipState"];
     let parsed;
@@ -166,7 +166,7 @@ pub fn is_chat_request(conversation: &serde_json::Value) -> bool {
 
 /// Whether a chat thread is a one-on-one chat although its id is a
 /// thread's (`19:uni01_…@thread.v2`, as every chat with a Teams free user
-/// is): its `productThreadType` "OneToOneChat" (a chat they started), or,
+/// is): its `productThreadType` "`OneToOneChat`" (a chat they started), or,
 /// as Teams' worker decides it, `uniquerosterthread` or `isStickyThread`
 /// "true" (a chat a work user started with them is a sticky thread).
 pub fn is_one_on_one_thread(thread: &std::collections::HashMap<String, serde_json::Value>) -> bool {
@@ -201,7 +201,7 @@ static ONE_ON_ONE_THREADS: std::sync::RwLock<Option<std::collections::HashSet<St
 pub fn known_one_on_one_thread(chat_id: &str) -> bool {
     ONE_ON_ONE_THREADS
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .is_some_and(|s| s.contains(chat_id))
 }
@@ -268,7 +268,7 @@ pub fn thread_meeting(properties: &serde_json::Value) -> Option<ThreadMeeting> {
         ical_uid: s("iCalUid"),
         cancelled: m
             .get("isCancelled")
-            .and_then(|c| c.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         start: s("startTime"),
         end: s("endTime"),
@@ -276,20 +276,18 @@ pub fn thread_meeting(properties: &serde_json::Value) -> Option<ThreadMeeting> {
         co_organizer_ids: m
             .get("coOrganizerIds")
             .and_then(|c| c.as_array())
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|x| x.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
         meeting_type: s("meetingType"),
         tenant_id: s("tenantId"),
         network_id: s("networkId"),
         scenario: s("scenario"),
         keys: m
             .as_object()
-            .map(|o| o.keys().cloned().collect())
-            .unwrap_or_default(),
+            .map_or_default(|o| o.keys().cloned().collect()),
     };
     (!meeting.join_url.is_empty()).then_some(meeting)
 }
@@ -330,8 +328,7 @@ pub async fn thread_live_call(client: &TeamsClient, thread: &str) -> Result<Opti
         .unwrap_or_default();
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     Ok(live_call(&properties, now_secs))
 }
 
@@ -366,7 +363,7 @@ pub fn live_call(
         .find(|v| {
             v.get("status").and_then(|s| s.as_str()) == Some("Active")
                 && v.get("expiration")
-                    .and_then(|e| e.as_u64())
+                    .and_then(serde_json::Value::as_u64)
                     .is_some_and(|e| e > now_secs)
         })
         .map(|v| {
@@ -662,7 +659,7 @@ fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Op
 /// The result is plain text, not HTML: what someone typed as `<img src=..>`
 /// arrives as `&lt;img src=..&gt;` and comes out as the literal `<img
 /// src=..>` again. Show it only as plain text (QML `textFormat:
-/// Text.PlainText`, enforced by desktop/tests/qml_text_format.mjs), or
+/// Text.PlainText`, enforced by `desktop/tests/qml_text_format.mjs`), or
 /// escape it before it goes into rich text (security review H-05).
 pub fn strip_html(html: &str) -> String {
     crate::html_safe::text(html)
@@ -823,7 +820,7 @@ struct KeptNames {
 }
 
 /// How old a kept profile may be and still name a chat at start.
-const KEPT_PROFILES_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+const KEPT_PROFILES_MAX_AGE: std::time::Duration = std::time::Duration::from_hours(168);
 /// When each profile loaded from disk was read (seconds since the epoch),
 /// until it is read again: saving keeps that time, not the start's.
 static KEPT_PROFILE_READ: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> =
@@ -857,8 +854,7 @@ fn kept_names_path() -> Option<std::path::PathBuf> {
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default()
+        .map_or_default(|d| d.as_secs())
 }
 
 /// Fill the chat names' caches from `path` (once per run, for `me`):
@@ -876,9 +872,13 @@ fn load_kept_names(path: &std::path::Path, me: &str) {
     let now = unix_now();
     let at = std::time::Instant::now();
     {
-        let mut cache = TITLE_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cache = TITLE_PROFILES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cache = cache.get_or_insert_with(Default::default);
-        let mut read_at = KEPT_PROFILE_READ.lock().unwrap_or_else(|e| e.into_inner());
+        let mut read_at = KEPT_PROFILE_READ
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let read_at = read_at.get_or_insert_with(Default::default);
         for (mri, (read, p)) in kept.people {
             if now.saturating_sub(read) <= KEPT_PROFILES_MAX_AGE.as_secs()
@@ -889,7 +889,9 @@ fn load_kept_names(path: &std::path::Path, me: &str) {
             }
         }
     }
-    let mut cache = TITLE_MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = TITLE_MEMBERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cache = cache.get_or_insert_with(Default::default);
     for (id, m) in kept.chats {
         cache.entry(id).or_insert(m);
@@ -904,7 +906,9 @@ fn save_kept_names(path: &std::path::Path, me: &str, chats: &[(String, String)])
         ..Default::default()
     };
     {
-        let members = TITLE_MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
+        let members = TITLE_MEMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (id, _) in chats {
             if let Some(m) = members.as_ref().and_then(|c| c.get(id)) {
                 kept.chats.insert(id.clone(), m.clone());
@@ -913,8 +917,12 @@ fn save_kept_names(path: &std::path::Path, me: &str, chats: &[(String, String)])
     }
     let now = unix_now();
     {
-        let profiles = TITLE_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
-        let read_at = KEPT_PROFILE_READ.lock().unwrap_or_else(|e| e.into_inner());
+        let profiles = TITLE_PROFILES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let read_at = KEPT_PROFILE_READ
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for mri in kept.chats.values().flat_map(|(_, m)| m) {
             let mri = mri.to_ascii_lowercase();
             if let Some((at, p)) = profiles.as_ref().and_then(|c| c.get(&mri)) {
@@ -955,8 +963,12 @@ async fn fetch_title_profiles(client: &TeamsClient, people: &[String]) -> bool {
     wanted.sort();
     wanted.dedup();
     let missing: Vec<String> = {
-        let cache = TITLE_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
-        let misses = PROFILE_MISSES.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = TITLE_PROFILES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let misses = PROFILE_MISSES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = std::time::Instant::now();
         wanted
             .iter()
@@ -974,17 +986,18 @@ async fn fetch_title_profiles(client: &TeamsClient, people: &[String]) -> bool {
     for chunk in missing.chunks(50) {
         // (Once more after a moment: right after start the middle tier's
         // token can still be on its way.)
-        let read = match super::directory::short_profile_records(client, chunk).await {
-            Ok(r) => Ok(r),
-            Err(_) => {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                super::directory::short_profile_records(client, chunk).await
-            }
+        let read = if let Ok(r) = super::directory::short_profile_records(client, chunk).await {
+            Ok(r)
+        } else {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            super::directory::short_profile_records(client, chunk).await
         };
         match read {
             Ok(records) => {
                 fetched |= !records.is_empty();
-                let mut cache = TITLE_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
+                let mut cache = TITLE_PROFILES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let cache = cache.get_or_insert_with(Default::default);
                 for r in records {
                     let s = |k: &str| {
@@ -1005,7 +1018,7 @@ async fn fetch_title_profiles(client: &TeamsClient, people: &[String]) -> bool {
                     };
                     if let Some(r) = KEPT_PROFILE_READ
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .as_mut()
                     {
                         r.remove(&mri);
@@ -1015,7 +1028,9 @@ async fn fetch_title_profiles(client: &TeamsClient, people: &[String]) -> bool {
                 // (People it doesn't know, such as deleted accounts, aren't
                 // asked for again on every reload.)
                 let now = std::time::Instant::now();
-                let mut misses = PROFILE_MISSES.lock().unwrap_or_else(|e| e.into_inner());
+                let mut misses = PROFILE_MISSES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 for m in chunk {
                     if cache
                         .get(m)
@@ -1028,7 +1043,9 @@ async fn fetch_title_profiles(client: &TeamsClient, people: &[String]) -> bool {
             Err(e) => {
                 tracing::debug!("short profiles for chat names: {e:#}");
                 let now = std::time::Instant::now();
-                let mut misses = PROFILE_MISSES.lock().unwrap_or_else(|e| e.into_inner());
+                let mut misses = PROFILE_MISSES
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 for m in chunk {
                     misses.note(m, now + NAME_ERROR_TTL);
                 }
@@ -1124,7 +1141,9 @@ fn names_wanted(mris: &[String], now: std::time::Instant) -> Vec<String> {
         .collect();
     wanted.sort();
     wanted.dedup();
-    let misses = NAME_MISSES.lock().unwrap_or_else(|e| e.into_inner());
+    let misses = NAME_MISSES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     wanted.retain(|m| !misses.fresh(m, now) || cached_person_name(m).is_some());
     wanted
 }
@@ -1146,14 +1165,16 @@ fn split_known(wanted: Vec<String>) -> (std::collections::HashMap<String, String
 
 /// Take Graph's answers for the people still unnamed: the names found are
 /// remembered (and returned); the rest are misses, asked for again after
-/// NAME_ERROR_TTL when the request failed, else after NAME_MISS_TTL.
+/// `NAME_ERROR_TTL` when the request failed, else after `NAME_MISS_TTL`.
 fn settle_names(
     unnamed: Vec<String>,
     found: &std::collections::HashMap<String, std::result::Result<String, bool>>,
     now: std::time::Instant,
 ) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
-    let mut misses = NAME_MISSES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut misses = NAME_MISSES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for m in unnamed {
         match found.get(&m) {
             Some(Ok(n)) => {
@@ -1258,7 +1279,9 @@ async fn generated_titles(
     let mut members: std::collections::HashMap<String, Vec<String>> = Default::default();
     let mut need: Vec<(String, String)> = Vec::new();
     {
-        let cache = TITLE_MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = TITLE_MEMBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (id, roster) in chats {
             match cache
                 .as_ref()
@@ -1288,7 +1311,9 @@ async fn generated_titles(
                 chunk.iter().map(|(id, _)| thread_member_ids(client, id)),
             )
             .await;
-            let mut cache = TITLE_MEMBERS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cache = TITLE_MEMBERS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let cache = cache.get_or_insert_with(Default::default);
             for ((id, roster), m) in chunk.iter().zip(read) {
                 match m {
@@ -1298,7 +1323,7 @@ async fn generated_titles(
                     }
                     Ok(_) => {}
                     Err(e) if super::client::is_throttled(&e) => {
-                        again.push((id.clone(), roster.clone()))
+                        again.push((id.clone(), roster.clone()));
                     }
                     Err(e) => tracing::debug!("chat members for its name: {e:#}"),
                 }
@@ -1315,7 +1340,9 @@ async fn generated_titles(
         crate::auth::save_in_session(session, || save_kept_names(path, me, chats));
     }
     let locale = crate::i18n::locale();
-    let cache = TITLE_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = TITLE_PROFILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     members
         .into_iter()
         .map(|(id, m)| {
@@ -1352,7 +1379,9 @@ pub fn horizon_arrival(h: &str) -> i64 {
 /// (members whose profile isn't known are left out). Teams' go-to matches
 /// group and meeting chats on it (gotoEnableRosterMatchForNamedGroups).
 fn title_member_names(members: &[String]) -> Vec<String> {
-    let cache = TITLE_PROFILES.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = TITLE_PROFILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut names: Vec<String> = members
         .iter()
         .filter_map(|m| {
@@ -1401,7 +1430,7 @@ fn sender_name_if(conv: &serde_json::Value, mri: &str) -> Option<String> {
 fn known_person_name(mri: &str) -> Option<String> {
     TITLE_PROFILES
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|c| c.get(&mri.to_ascii_lowercase()))
         .map(|(_, p)| p.display.clone())
@@ -1411,11 +1440,10 @@ fn known_person_name(mri: &str) -> Option<String> {
 fn known_title_members(id: &str) -> Vec<String> {
     TITLE_MEMBERS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|c| c.get(id))
-        .map(|(_, m)| m.clone())
-        .unwrap_or_default()
+        .map_or_default(|(_, m)| m.clone())
 }
 
 /// The other participant of a 1:1 chat, from its id
@@ -1467,7 +1495,7 @@ pub async fn list_chats(limit: usize) -> Result<()> {
         println!("  ID: {}", chat.id);
 
         if let Some(ref time) = chat.last_message_time {
-            println!("  Last: {}", time);
+            println!("  Last: {time}");
         }
         if let Some(ref preview) = chat.last_message_preview
             && !preview.trim().is_empty()
@@ -1532,7 +1560,7 @@ pub async fn thread_member_ids(client: &TeamsClient, thread: &str) -> Result<Vec
         .filter_map(|m| {
             m.get("id")
                 .and_then(|i| i.as_str())
-                .map(|i| i.to_ascii_lowercase())
+                .map(str::to_ascii_lowercase)
         })
         .collect();
     tracing::debug!(thread, members = ids.len(), "chat members read");
@@ -1542,7 +1570,9 @@ pub async fn thread_member_ids(client: &TeamsClient, thread: &str) -> Result<Vec
         c.as_bool()
             .unwrap_or_else(|| c.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true")))
     });
-    let mut set = CFET_THREADS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut set = CFET_THREADS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (set, read) = set.get_or_insert_with(Default::default);
     read.insert(thread.to_string());
     if cfet {
@@ -1558,7 +1588,9 @@ pub async fn thread_member_ids(client: &TeamsClient, thread: &str) -> Result<Vec
 /// start, which offers no app there.
 pub async fn cfet_threads(client: &TeamsClient, chats: &[String]) -> Vec<String> {
     let unread: Vec<&String> = {
-        let state = CFET_THREADS.lock().unwrap_or_else(|e| e.into_inner());
+        let state = CFET_THREADS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         chats
             .iter()
             .filter(|c| c.starts_with("19:") && c.ends_with("@thread.v2"))
@@ -1592,7 +1624,7 @@ static CFET_THREADS: std::sync::Mutex<Option<ThreadSets>> = std::sync::Mutex::ne
 fn cfet_thread(thread: &str) -> bool {
     CFET_THREADS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .is_some_and(|(s, _)| s.contains(thread))
 }
@@ -1600,7 +1632,7 @@ fn cfet_thread(thread: &str) -> bool {
 pub(crate) fn remember_members(thread: &str, ids: Vec<String>) {
     KNOWN_MEMBERS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get_or_insert_with(Default::default)
         .insert(thread.to_string(), ids);
 }
@@ -1620,7 +1652,9 @@ static ROSTER_VERSIONS: std::sync::Mutex<Option<std::collections::HashMap<String
 pub(crate) fn note_roster_versions<'a>(chats: impl IntoIterator<Item = (&'a str, String)>) {
     let mut changed = Vec::new();
     {
-        let mut versions = ROSTER_VERSIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut versions = ROSTER_VERSIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let versions = versions.get_or_insert_with(Default::default);
         for (id, version) in chats {
             if versions
@@ -1636,7 +1670,7 @@ pub(crate) fn note_roster_versions<'a>(chats: impl IntoIterator<Item = (&'a str,
     }
     if let Some(known) = KNOWN_MEMBERS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_mut()
     {
         for id in changed {
@@ -1650,7 +1684,7 @@ pub(crate) fn note_roster_versions<'a>(chats: impl IntoIterator<Item = (&'a str,
 pub fn known_member_ids(thread: &str) -> Option<Vec<String>> {
     KNOWN_MEMBERS
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()?
         .get(thread)
         .cloned()
@@ -1676,10 +1710,7 @@ pub struct Member {
 /// for the whole roster (guests too); anyone it leaves out is looked up in
 /// Graph (`8:orgid:` users). Members with no name are left out.
 pub async fn chat_members(client: &TeamsClient, thread: &str) -> Result<Vec<Member>> {
-    let me = client
-        .self_mri()
-        .map(|m| m.to_ascii_lowercase())
-        .unwrap_or_default();
+    let me = client.self_mri().map_or_default(|m| m.to_ascii_lowercase());
     let ids = thread_member_ids(client, thread).await?;
     let records = super::directory::short_profile_records(client, &ids)
         .await
@@ -2628,8 +2659,8 @@ pub fn backroom_of(chat_id: &str) -> Option<(String, String)> {
 }
 
 /// A backroom chat's title as Teams shows it: "Event group: {title}"
-/// (event_backroom_chat_title_prefix) or "Planning group: {title}"
-/// (meeting_backroom_chat_title_prefix), in the app language.
+/// (`event_backroom_chat_title_prefix`) or "Planning group: {title}"
+/// (`meeting_backroom_chat_title_prefix`), in the app language.
 pub fn backroom_title(kind: &str, title: &str) -> String {
     match kind {
         "event" => crate::i18n::fill(
@@ -2645,7 +2676,7 @@ pub fn backroom_title(kind: &str, title: &str) -> String {
 }
 
 /// Your notes-to-self chat's name, as Teams lists it: "{you} (You)"
-/// (chat_self_chat_header_title, in the app language).
+/// (`chat_self_chat_header_title`, in the app language).
 pub fn notes_name(my_name: &str) -> String {
     crate::i18n::fill(
         &crate::i18n::tr_id("%1 (You)", "messaging:kdq26mx1z"),
@@ -2738,8 +2769,7 @@ pub struct MessageInfo {
 pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<ChatInfo>> {
     // Strategy 1: CSA AFD endpoint with Bearer auth
     let csa_url = format!(
-        "https://teams.microsoft.com/api/csa/api/v1/teams/users/ME/conversations?view=mychats&pageSize={}",
-        limit
+        "https://teams.microsoft.com/api/csa/api/v1/teams/users/ME/conversations?view=mychats&pageSize={limit}"
     );
     tracing::debug!("Trying CSA endpoint: {}", csa_url);
     // A personal account's chats are on Teams free's chat service (its
@@ -2760,10 +2790,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
             tracing::debug!("CSA endpoint failed: {:#}, trying chatsvcagg", e);
             // Strategy 2: chatsvcagg with skypetoken auth
             let base = client.chatsvcagg_url();
-            let url = format!(
-                "{}/api/v2/users/ME/conversations?view=mychats&pageSize={}",
-                base, limit
-            );
+            let url = format!("{base}/api/v2/users/ME/conversations?view=mychats&pageSize={limit}");
             tracing::debug!("Trying chatsvcagg: {}", url);
             match client.chat_get(&url).await {
                 Ok(r) => r,
@@ -2771,10 +2798,8 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                     tracing::debug!("chatsvcagg failed: {:#}, trying chat service", e2);
                     // Strategy 3: chat service (amer.ng.msg) with skypetoken auth
                     let base = client.chat_service_url();
-                    let url = format!(
-                        "{}/v1/users/ME/conversations?view=mychats&pageSize={}",
-                        base, limit
-                    );
+                    let url =
+                        format!("{base}/v1/users/ME/conversations?view=mychats&pageSize={limit}");
                     client.chat_get(&url).await?
                 }
             }
@@ -2798,7 +2823,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
         std::sync::Mutex::new(None);
     let fresh = OLDER
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .is_some_and(|(at, _, _)| at.elapsed() < std::time::Duration::from_secs(600));
     // A slice that failed isn't kept: this list shows what was read, and
@@ -2829,8 +2854,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
             let page = more
                 .get_mut("conversations")
                 .and_then(|c| c.as_array_mut())
-                .map(std::mem::take)
-                .unwrap_or_default();
+                .map_or_default(std::mem::take);
             if page.is_empty() {
                 break;
             }
@@ -2841,16 +2865,19 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                 .unwrap_or_default()
                 .to_string();
         }
-        *OLDER.lock().unwrap_or_else(|e| e.into_inner()) =
+        *OLDER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some((std::time::Instant::now(), older, pages));
     }
     let (extra, pages) = {
-        let mut kept = OLDER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut kept = OLDER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let first: &[serde_json::Value] = raw
             .get("conversations")
             .and_then(|c| c.as_array())
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+            .map_or_default(Vec::as_slice);
         match kept.as_mut() {
             Some((_, older, pages)) => {
                 refresh_older(older, first);
@@ -2873,7 +2900,9 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
         }
     };
     if failed {
-        *OLDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *OLDER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
     if let Some(list) = raw.get_mut("conversations").and_then(|c| c.as_array_mut()) {
         list.extend(extra);
@@ -2886,16 +2915,14 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
     let raw_convs: &[serde_json::Value] = raw
         .get("conversations")
         .and_then(|c| c.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or_default(Vec::as_slice);
 
     let own_oid = client.object_id();
     let me = client.self_mri().unwrap_or_default();
     let personal = client.is_personal();
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default();
+        .map_or_default(|d| d.as_secs());
     // 1:1 chats' other people's names, from what's known, the rest in
     // batches (not one request per chat on every reload).
     let peer_mris: Vec<String> = conversations
@@ -2990,8 +3017,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                     .extra
                     .get("rosterVersion")
                     .or_else(|| p.extra.get("version"))
-                    .map(|v| v.to_string())
-                    .unwrap_or_default();
+                    .map_or_default(std::string::ToString::to_string);
                 (id.to_string(), roster)
             })
         })
@@ -3014,8 +3040,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                     .extra
                     .get("rosterVersion")
                     .or_else(|| p.extra.get("version"))
-                    .map(|v| v.to_string())
-                    .unwrap_or_default();
+                    .map_or_default(std::string::ToString::to_string);
                 (id.to_string(), roster)
             })
         })
@@ -3094,7 +3119,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
         if one_on_one_thread {
             ONE_ON_ONE_THREADS
                 .write()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_or_insert_with(Default::default)
                 .insert(id.clone());
         }
@@ -3146,8 +3171,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
         let mut backroom = conv
             .thread_properties
             .as_ref()
-            .map(|p| backroom_kind(&p.extra))
-            .unwrap_or_default()
+            .map_or_default(|p| backroom_kind(&p.extra))
             .to_string();
         if backroom.is_empty() && id.starts_with("19:meeting_") && has_topic(conv) {
             backroom = backrooms.get(&id).cloned().unwrap_or_default();
@@ -3160,7 +3184,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
             name = backroom_title(&backroom, &name);
             BACKROOMS
                 .write()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_or_insert_with(Default::default)
                 .insert(id.clone(), (backroom.clone(), topic.clone()));
         }
@@ -3232,8 +3256,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                 .as_ref()
                 .and_then(|p| p.get("consumptionhorizon"))
                 .and_then(|h| h.as_str())
-                .map(horizon_arrival)
-                .unwrap_or(0),
+                .map_or(0, horizon_arrival),
             created_ms: thread_ms("createdat"),
             member_title: if named && group_chat {
                 member_title
@@ -3323,7 +3346,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                 .thread_properties
                 .as_ref()
                 .and_then(|p| p.extra.get("isCreator"))
-                .and_then(|c| c.as_bool())
+                .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
             retention_ms: conv
                 .thread_properties
@@ -3358,8 +3381,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                     .as_ref()
                     .and_then(|m| m.original_arrival_time.as_deref())
                     .and_then(crate::clock::parse_instant)
-                    .map(crate::clock::millis)
-                    .unwrap_or(0);
+                    .map_or(0, crate::clock::millis);
                 let joined = conv
                     .thread_properties
                     .as_ref()
@@ -3954,7 +3976,7 @@ pub struct CallParticipant {
 }
 
 /// One row of the Calls history (from the `48:calllogs` stream), with what
-/// Teams' call log model (CallLogDbRow / CallLogItem) works out of it.
+/// Teams' call log model (`CallLogDbRow` / `CallLogItem`) works out of it.
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct CallRecord {
     /// The log message's id (what Remove from view and Report call name).
@@ -4038,7 +4060,7 @@ fn voicemail_of(m: &serde_json::Value) -> Option<CallVoicemail> {
     let v = m
         .pointer("/properties/voicemail")
         .filter(|v| v.is_object())?;
-    if v.get("isDeleted").and_then(|d| d.as_bool()) == Some(true) {
+    if v.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true) {
         return None;
     }
     let s = |k: &str| {
@@ -4242,7 +4264,7 @@ pub async fn report_call(
 pub fn call_time_ms(iso: &str) -> Option<i64> {
     iso.parse::<jiff::Timestamp>()
         .ok()
-        .map(|t| t.as_millisecond())
+        .map(jiff::Timestamp::as_millisecond)
 }
 
 /// The rows of a `48:calllogs` reply, as Teams' reduceCallHistoryMessages
@@ -4280,7 +4302,7 @@ pub fn call_records(reply: &serde_json::Value, me: &str) -> Vec<CallRecord> {
         .collect();
     let deleted: std::collections::HashSet<String> = logs
         .iter()
-        .filter(|(_, l, _)| l.get("isDeleted").and_then(|d| d.as_bool()) == Some(true))
+        .filter(|(_, l, _)| l.get("isDeleted").and_then(serde_json::Value::as_bool) == Some(true))
         .filter_map(|(_, l, _)| l.get("callId").and_then(|c| c.as_str()).map(String::from))
         .collect();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -4397,7 +4419,7 @@ fn parse_call_log(message_id: &str, v: &serde_json::Value, me: &str) -> Option<P
         (Some(o), _) if missed => Some(o.clone()),
         _ => None,
     };
-    let (peer_mri, mut peer_name) = person.map(|p| (p.0, p.1)).unwrap_or_default();
+    let (peer_mri, mut peer_name) = person.map_or_default(|p| (p.0, p.1));
     let pstn = !is_group && peer_mri.starts_with("4:");
     let peer_number = if pstn {
         phone_display(&peer_mri[2..])
@@ -4442,8 +4464,8 @@ fn parse_call_log(message_id: &str, v: &serde_json::Value, me: &str) -> Option<P
         .unwrap_or_default();
     let parked = (!park.is_empty() && park != "none" && park != "Unknown")
         || [
-            target.as_ref().map(|t| t.2.clone()).unwrap_or_default(),
-            originator.as_ref().map(|o| o.2.clone()).unwrap_or_default(),
+            target.as_ref().map_or_default(|t| t.2.clone()),
+            originator.as_ref().map_or_default(|o| o.2.clone()),
             kind_of(v.pointer("/callAttributes/transferor")),
         ]
         .iter()
@@ -4458,7 +4480,7 @@ fn parse_call_log(message_id: &str, v: &serde_json::Value, me: &str) -> Option<P
         .filter(|_| !parked);
     let transfer_target = !parked
         && v.pointer("/transferInfo/transferTarget")
-            .is_some_and(|t| t.is_object());
+            .is_some_and(serde_json::Value::is_object);
     let (transferor_mri, transferor_name) = match transferor {
         Some(t) if !transfer_target => {
             let id = t.get("id").and_then(|i| i.as_str()).unwrap_or_default();
@@ -4471,7 +4493,7 @@ fn parse_call_log(message_id: &str, v: &serde_json::Value, me: &str) -> Option<P
         }
         _ => (String::new(), String::new()),
     };
-    let (originator_mri, originator_name) = originator.map(|o| (o.0, o.1)).unwrap_or_default();
+    let (originator_mri, originator_name) = originator.map_or_default(|o| (o.0, o.1));
     let call_id = s("callId").unwrap_or_default();
     Some(ParsedLog {
         leg: s("userParticipantId").unwrap_or_default(),
@@ -4928,7 +4950,11 @@ mod list_preview_tests {
     #[ignore = "needs the Fluent localisation"]
     fn lists_in_the_app_language() {
         use crate::i18n::list_and;
-        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let l = |v: &[&str]| {
+            v.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(list_and(&l(&["A", "B"]), ""), "A and B");
         assert_eq!(list_and(&l(&["A", "B", "C"]), "en-us"), "A, B, and C");
         assert_eq!(list_and(&l(&["A", "B", "C"]), "en-gb"), "A, B and C");

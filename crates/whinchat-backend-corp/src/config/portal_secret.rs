@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The sign-in's store in the Flatpak: the desktop's Secret portal
-//! (`org.freedesktop.portal.Secret`, which GNOME Keyring and KWallet
+//! (`org.freedesktop.portal.Secret`, which GNOME Keyring and `KWallet`
 //! serve) hands the app a secret of its own, kept in the desktop keyring;
 //! the tokens are sealed with keys made from it (AES-256-CTR, then
 //! HMAC-SHA-256 over the profile, the IV and the ciphertext) in a file in
@@ -90,19 +90,20 @@ fn app_secret() -> Option<&'static [u8]> {
         return Some(s.as_slice());
     }
     // One caller asks at a time; the others wait for its answer.
-    let mut retry = RETRY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut retry = RETRY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(s) = SECRET.get() {
         return Some(s.as_slice());
     }
     if !retry.due(Instant::now()) {
         return None;
     }
-    match retrieve() {
-        Some(s) => Some(SECRET.get_or_init(|| s).as_slice()),
-        None => {
-            retry.failed(Instant::now());
-            None
-        }
+    if let Some(s) = retrieve() {
+        Some(SECRET.get_or_init(|| s).as_slice())
+    } else {
+        retry.failed(Instant::now());
+        None
     }
 }
 

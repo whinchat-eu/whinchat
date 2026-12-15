@@ -41,7 +41,7 @@ const HIDDEN: &str = "<hidden>";
 const MAX_JSON_STARTS: usize = 64;
 
 /// A JSON key as compared: lower case, without `_`, `-` and `.`
-/// ("access_token", "accessToken" and "Access-Token" are one key).
+/// ("`access_token`", "accessToken" and "Access-Token" are one key).
 fn norm(key: &str) -> String {
     key.chars()
         .filter(|c| !matches!(c, '_' | '-' | '.'))

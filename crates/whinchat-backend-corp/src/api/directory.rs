@@ -190,9 +190,9 @@ pub enum PhotoOwner {
     /// client asks for their picture under its own user, as for a work
     /// user (`{me}/profilepicturev2/8:live:.cid.…`, live check 2026-11-27).
     Consumer,
-    /// Someone in SharePoint's sharing dialogs, by sign-in address: their
+    /// Someone in `SharePoint`'s sharing dialogs, by sign-in address: their
     /// directory photo, or none (no initials picture: the dialogs show
-    /// SharePoint's grey figure, as Copy link's pictures, the people picker
+    /// `SharePoint`'s grey figure, as Copy link's pictures, the people picker
     /// and Manage Access show them in Teams, 2026-12-08).
     SharePoint,
 }
@@ -395,7 +395,10 @@ pub(crate) async fn middle_tier_token() -> Result<String> {
     // A personal account's middle-tier token (Teams free's `mtsvc.fl`
     // audience) is its primary token, kept fresh with the others.
     let config = crate::config::Config::load()?;
-    if config.identity().is_some_and(|i| i.is_personal()) {
+    if config
+        .identity()
+        .is_some_and(super::super::identity::AccountIdentity::is_personal)
+    {
         return crate::auth::TokenStore::get_access_token(&config)
             .filter(|t| !t.is_expired())
             .map(|t| t.token)
@@ -477,14 +480,12 @@ pub async fn photo(
         // (A Teams free person's own picture comes only with its Microsoft
         // account image address, as Teams free asks; without it the
         // service draws the initials even after Change profile picture.)
-        let image = consumer_image_uri(&mri)
-            .map(|u| {
-                format!(
-                    "&imageUri={}",
-                    url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>()
-                )
-            })
-            .unwrap_or_default();
+        let image = consumer_image_uri(&mri).map_or_default(|u| {
+            format!(
+                "&imageUri={}",
+                url::form_urlencoded::byte_serialize(u.as_bytes()).collect::<String>()
+            )
+        });
         format!("{base}/beta/users/{mri}/profilepicturev2?displayname={name}{image}&size=HR196x196")
     } else if owner == PhotoOwner::Consumer {
         let mri = crate::identity::user_mri(id);
@@ -547,7 +548,9 @@ static PICTURE_COOKIE: std::sync::Mutex<Option<(String, std::time::Instant)>> =
 
 /// Forget the picture cookie (signing out or in: it is the account's).
 pub(crate) fn forget_picture_cookie() {
-    *PICTURE_COOKIE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *PICTURE_COOKIE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The cookie Teams free's middle tier wants on picture requests, from
@@ -558,9 +561,9 @@ async fn picture_cookie(client: &TeamsClient, base: &str, token: &str) -> Result
     use std::time::{Duration, Instant};
     if let Some((c, at)) = PICTURE_COOKIE
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
-        && at.elapsed() < Duration::from_secs(30 * 60)
+        && at.elapsed() < Duration::from_mins(30)
     {
         return Ok(c.clone());
     }
@@ -583,7 +586,9 @@ async fn picture_cookie(client: &TeamsClient, base: &str, token: &str) -> Result
             .filter_map(|v| v.to_str().ok()),
     );
     anyhow::ensure!(!cookie.is_empty(), "No picture cookie");
-    *PICTURE_COOKIE.lock().unwrap_or_else(|e| e.into_inner()) =
+    *PICTURE_COOKIE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some((cookie.clone(), Instant::now()));
     Ok(cookie)
 }
@@ -835,7 +840,7 @@ pub async fn short_profile_records(
 
 /// People's short profiles as a personal account's client (Teams free)
 /// reads them from its own middle tier: Teams free people with `POST
-/// {mt}/beta/users/fetchShortProfile?…&ggEnabled=true` (`type` "TFLUser"; it answers an
+/// {mt}/beta/users/fetchShortProfile?…&ggEnabled=true` (`type` "`TFLUser`"; it answers an
 /// empty name for a work user), and work users (`8:orgid:`) with `POST
 /// {mt}/beta/users/fetchFederated` (`type` "Federated", with their
 /// `email` and `tenantName`). Both with the bearer and Skype token
@@ -916,7 +921,7 @@ pub fn with_listed_email(mut p: serde_json::Value) -> serde_json::Value {
 /// fetchShortProfile's shape (`{mri, displayName, email, type}`): Teams'
 /// work client resolves `8:live:` members with `POST {mt}/beta/users/
 /// fetchTflProfiles?edEnabled=false&includeDisabledAccounts=true` and
-/// `{"mris": […]}`; the reply's `resolvedUsers` are `type` "TflConsumer"
+/// `{"mris": […]}`; the reply's `resolvedUsers` are `type` "`TflConsumer`"
 /// with their `displayName`, `skypeId` and `emailsInfo` (an address only
 /// when they share it). Remembered for an hour, so every chat, roster and
 /// name lookup doesn't ask again.
@@ -929,7 +934,9 @@ pub async fn tfl_profiles(client: &TeamsClient, mris: &[String]) -> Result<Vec<s
     let mut out = Vec::new();
     let mut want = Vec::new();
     {
-        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for m in mris {
             let key = m.to_ascii_lowercase();
             match cache
@@ -967,7 +974,9 @@ pub async fn tfl_profiles(client: &TeamsClient, mris: &[String]) -> Result<Vec<s
         .flatten()
         .filter_map(tfl_profile_record)
         .collect();
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cache = cache.get_or_insert_with(Default::default);
     for p in &found {
         if let Some(m) = p["mri"].as_str() {
@@ -999,7 +1008,7 @@ pub async fn tfl_inviter(
     let key = format!("{}|{thread}", mri.to_ascii_lowercase());
     if let Some((_, v)) = CACHE
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|c| c.get(&key))
         .filter(|(at, _)| at.elapsed() < Duration::from_secs(3600))
@@ -1046,7 +1055,7 @@ pub async fn tfl_inviter(
         });
     CACHE
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get_or_insert_with(Default::default)
         .insert(key, (Instant::now(), found.clone()));
     found
@@ -1123,7 +1132,7 @@ pub fn short_name(locale: &str, surname: &str, given: &str, display: &str) -> St
     }
 }
 
-/// People's display names by MRI (short_profile_records' `displayName`).
+/// People's display names by MRI (`short_profile_records`' `displayName`).
 pub async fn short_profiles(
     client: &TeamsClient,
     mris: &[String],

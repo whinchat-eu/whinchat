@@ -8,7 +8,7 @@
 //! is (desktop/i18n/ids.json; OST for Teams). For any other language it
 //! downloads that locale's string resources from Teams' CDN, the same
 //! `<namespace>-locale-<locale>-<hash>.js` webpack chunks Teams loads
-//! (desktop/i18n/teams_resources.json lists them, pinned to one Teams build
+//! (`desktop/i18n/teams_resources.json` lists them, pinned to one Teams build
 //! by the content hash in their names), and turns the ids it needs into a
 //! catalogue in Qt's form:
 //!
@@ -20,15 +20,15 @@
 //!   "other": …}`), its count `%n`;
 //! - Teams' product name becomes OST (`ostify`), for strings that name it.
 //!
-//! Text Teams shows from its other bundles (the clip recorder, OneDrive's
+//! Text Teams shows from its other bundles (the clip recorder, `OneDrive`'s
 //! and Stream's web apps, …) keeps its translations outside that table:
 //! webpack chunks whose modules are JSON string tables, one chunk per
-//! language (teams_resources.json's `extra`, also pinned to the build that
+//! language (`teams_resources.json`'s `extra`, also pinned to the build that
 //! Teams 26304 loads). Their ids are `x.<source>:<module>.<key path>`.
 //!
-//! The Downloads panel is WebView2's own downloads hub, whose text is only
-//! in the WebView2 runtime's `Locales/<lang>.pak` resource packs. Microsoft
-//! serves the runtime as one cabinet (the WebView2 Fixed Version runtime);
+//! The Downloads panel is `WebView2`'s own downloads hub, whose text is only
+//! in the `WebView2` runtime's `Locales/<lang>.pak` resource packs. Microsoft
+//! serves the runtime as one cabinet (the `WebView2` Fixed Version runtime);
 //! OST fetches by HTTP range just the few MSZIP blocks that hold the
 //! strings it needs (`kind: "cabpak"`, desktop/i18n/cabpak.py lists them
 //! per language) and inflates them with `mszip_known`.
@@ -74,7 +74,7 @@ pub struct ExtraSource {
     /// chunk); else only the key path counts.
     #[serde(default)]
     pub ids: bool,
-    /// "json": modules holding `JSON.parse('…')` tables (OneDrive's resx
+    /// "json": modules holding `JSON.parse('…')` tables (`OneDrive`'s resx
     /// chunks); "esm": an ES module exporting object literals
     /// (`const n={…};…e.common=n`, the clip recorder's); "flatjson": a
     /// plain JSON table (Outlook's calendar); "loc": the Stream web
@@ -88,7 +88,7 @@ pub struct ExtraSource {
     pub parts: HashMap<String, CabPart>,
 }
 
-/// One language's strings in the WebView2 runtime cabinet: the byte ranges
+/// One language's strings in the `WebView2` runtime cabinet: the byte ranges
 /// to fetch (`[start, end)`, each starting at an MSZIP block, and the
 /// offset in the cabinet's folder that block inflates to) and each needed
 /// resource's (folder offset, size).
@@ -888,7 +888,7 @@ pub fn build(ids: &[IdRow], strings: &Strings, locale: &str) -> Map<String, Valu
 pub fn fingerprint(data: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in data.bytes() {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(0x100000001b3);
     }
     format!("{h:016x}")
@@ -981,7 +981,7 @@ pub async fn fetch(
     }))
 }
 
-/// A language's strings from the WebView2 runtime cabinet: its byte ranges
+/// A language's strings from the `WebView2` runtime cabinet: its byte ranges
 /// fetched by HTTP range and inflated (`mszip_known`); a resource counts
 /// only when every byte of it came out exact.
 async fn cab_strings(
@@ -1074,7 +1074,7 @@ fn mszip_inflate(data: &[u8], fill: u8) -> anyhow::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// A WebView2 pak string in Teams' form: `$1` as `{0}`, `$$` a dollar.
+/// A `WebView2` pak string in Teams' form: `$1` as `{0}`, `$$` a dollar.
 fn pak_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
@@ -1221,7 +1221,11 @@ mod tests {
 
     #[test]
     fn messages_in_qt_form() {
-        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let a = |v: &[&str]| {
+            v.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             to_qt("{{name}} schreibt", &a(&["name"])),
             Some(Value::String("%1 schreibt".into()))

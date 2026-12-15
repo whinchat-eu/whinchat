@@ -19,7 +19,7 @@ const GRAPH_SCOPE: &str = "https://graph.microsoft.com/.default offline_access";
 const IC3_SCOPE: &str = "https://ic3.teams.office.com/.default offline_access";
 const RECORDER_SCOPE: &str = "4580fd1d-e5a3-4f56-9ad1-aab0e3bf8f76/.default offline_access";
 
-/// Build the Azure AD client from an AuthConfig
+/// Build the Azure AD client from an `AuthConfig`
 fn build_client(auth_config: &AuthConfig) -> AadClient {
     AadClient::new(
         crate::auth::token_hosts::http_client(),
@@ -74,7 +74,7 @@ pub async fn access_token_for(scope: &str) -> Result<String> {
 /// Tokens minted by [`access_token_expiring`], kept until they near expiry.
 static MINTED: super::token_cache::TokenCache<String> = super::token_cache::TokenCache::new();
 
-/// Tokens minted by [`brokered_tokens`] (the access and OpenID tokens).
+/// Tokens minted by [`brokered_tokens`] (the access and `OpenID` tokens).
 static BROKERED: super::token_cache::TokenCache<(String, Option<String>)> =
     super::token_cache::TokenCache::new();
 
@@ -128,7 +128,7 @@ fn identity_key(config: &Config) -> String {
         crate::config::profile().unwrap_or_default(),
         config.auth_flow.as_deref().unwrap_or_default(),
         config.tenant_id().unwrap_or_default(),
-        me.map(|m| m.mri.as_str()).unwrap_or_default(),
+        me.map_or_default(|m| m.mri.as_str()),
     );
     // Tests sign the same test account in on many threads at once, each
     // against its own server: each thread is its own "profile".
@@ -269,7 +269,7 @@ pub fn browser_renewal_due() -> bool {
 }
 
 /// Whether the browser sign-in's renewal comes within `lead_secs` (it is
-/// due, or will be by then): Qt WebEngine is loaded ahead of it, off the UI
+/// due, or will be by then): Qt `WebEngine` is loaded ahead of it, off the UI
 /// thread (TASK-0492).
 pub fn browser_renewal_due_within(lead_secs: u64) -> bool {
     let Ok(config) = Config::load() else {
@@ -364,7 +364,9 @@ impl Session {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, u64> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The session now. Read before the config a refresh starts from.
@@ -478,7 +480,7 @@ pub async fn refresh_expired() -> Result<bool> {
     Ok(renewed)
 }
 
-/// Refresh the AAD access token using a stored refresh_token, then
+/// Refresh the AAD access token using a stored `refresh_token`, then
 /// re-exchange for a Skype token. Returns Ok(true) if refresh succeeded.
 /// Callers asking at once (each found a token refused) share one refresh:
 /// one that finished while a caller waited is that caller's too.
@@ -651,7 +653,7 @@ fn device_code_refusal(
     )
 }
 
-/// Perform OAuth2 login flow. A profile that uses the browser sign-in is
+/// Perform `OAuth2` login flow. A profile that uses the browser sign-in is
 /// only switched to the device code with `device_code`; `personal` signs
 /// in a personal Microsoft account.
 pub async fn login(force: bool, device_code: bool, personal: bool) -> Result<()> {
@@ -788,7 +790,7 @@ pub async fn begin_personal_sign_in() -> Result<PendingSignIn> {
 /// Teams' broker for embedded apps (nested app authentication): a token
 /// for `app_client_id` with `scope` (space-separated), asked by a page
 /// served from `app_origin`, minted from the stored browser sign-in, as
-/// Teams on the web answers an app's GetToken. The hub's refresh token is
+/// Teams on the web answers an app's `GetToken`. The hub's refresh token is
 /// left as it is.
 pub async fn brokered_token(
     app_client_id: &str,
@@ -800,7 +802,7 @@ pub async fn brokered_token(
     Ok((tokens.access_token, tokens.expires_in))
 }
 
-/// [`brokered_token`] with the whole answer (the app's OpenID token too, for
+/// [`brokered_token`] with the whole answer (the app's `OpenID` token too, for
 /// the account Teams returns with it; never a refresh token). A token
 /// minted earlier for this app, origin, scope, claims and account is
 /// reused until five minutes before it expires (`expires_in` is then what
@@ -931,9 +933,7 @@ pub fn browser_session() -> Option<bool> {
 /// Whether the stored sign-in is a personal account's (in OST's web view
 /// or with `teams-cli login --personal`).
 pub fn personal_session() -> bool {
-    Config::load()
-        .ok()
-        .is_some_and(|c| super::is_personal_flow(c.auth_flow.as_deref()))
+    Config::load().is_ok_and(|c| super::is_personal_flow(c.auth_flow.as_deref()))
 }
 
 /// Wait for the user to approve the sign-in, then store every token OST
@@ -1027,14 +1027,14 @@ pub async fn finish_browser_sign_in(
 }
 
 /// The Graph scope Teams free's client asks for: its token can reach the
-/// user's OneDrive only (`Files.ReadWrite`).
+/// user's `OneDrive` only (`Files.ReadWrite`).
 const PERSONAL_GRAPH_SCOPE: &str = "https://graph.microsoft.com/.default offline_access";
 /// Teams free's middle tier, the personal account's primary token.
 const PERSONAL_MT_SCOPE: &str =
     "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite offline_access";
 
 /// Redeem a personal account's sign-in (Teams on the web for personal
-/// use's, see [`super::spa`]): the account's identity from the OpenID
+/// use's, see [`super::spa`]): the account's identity from the `OpenID`
 /// token, then its service tokens ([`personal_tokens`]).
 async fn finish_personal_sign_in(
     pending: &super::spa::BrowserSignIn,
@@ -1054,7 +1054,7 @@ async fn finish_personal_sign_in(
 }
 
 /// Store a personal account's sign-in (`flow`: in OST's web view, or a
-/// device code): the account's identity from the OpenID token, its
+/// device code): the account's identity from the `OpenID` token, its
 /// refresh token, then its service tokens ([`personal_tokens`]).
 async fn store_personal_sign_in(
     client: &AadClient,
@@ -1293,9 +1293,7 @@ pub async fn save_license_details(started: u64, details: serde_json::Value) -> R
 
 /// Whether credentials are stored (they may still need a refresh).
 pub fn has_credentials() -> bool {
-    Config::load()
-        .map(|c| c.get_refresh_token().is_some())
-        .unwrap_or(false)
+    Config::load().is_ok_and(|c| c.get_refresh_token().is_some())
 }
 
 /// The sign-in session now. Work that keeps account data on disk (the
@@ -1373,7 +1371,7 @@ fn remove_desktop_account_files(
     state: &std::path::Path,
     profile: Option<&str>,
 ) {
-    let suffix = profile.map(|p| format!("-{p}")).unwrap_or_default();
+    let suffix = profile.map_or_default(|p| format!("-{p}"));
     let timelines = cache.join(format!("timelines{suffix}"));
     match std::fs::remove_dir_all(&timelines) {
         Ok(()) => {}
@@ -1490,7 +1488,7 @@ pub async fn status() -> Result<()> {
         Some(token) if !token.is_expired() => {
             println!("AAD token:   valid");
             if let Some(exp) = token.expires_at {
-                println!("  expires_at: {}", exp);
+                println!("  expires_at: {exp}");
             }
         }
         Some(_) => {
@@ -1512,7 +1510,7 @@ pub async fn status() -> Result<()> {
         Some(token) if !token.is_expired() => {
             println!("Graph token: valid");
             if let Some(exp) = token.expires_at {
-                println!("  expires_at: {}", exp);
+                println!("  expires_at: {exp}");
             }
         }
         Some(_) => {
@@ -1528,7 +1526,7 @@ pub async fn status() -> Result<()> {
         Some(token) if !token.is_expired() => {
             println!("IC3 token:   valid");
             if let Some(exp) = token.expires_at {
-                println!("  expires_at: {}", exp);
+                println!("  expires_at: {exp}");
             }
         }
         Some(_) => {
@@ -1544,7 +1542,7 @@ pub async fn status() -> Result<()> {
         Some(token) if !token.is_expired() => {
             println!("Recorder tk: valid");
             if let Some(exp) = token.expires_at {
-                println!("  expires_at: {}", exp);
+                println!("  expires_at: {exp}");
             }
         }
         Some(_) => {
@@ -1560,7 +1558,7 @@ pub async fn status() -> Result<()> {
         Some(token) if !token.is_expired() => {
             println!("Skype token: valid");
             if let Some(exp) = token.expires_at {
-                println!("  expires_at: {}", exp);
+                println!("  expires_at: {exp}");
             }
         }
         Some(_) => {

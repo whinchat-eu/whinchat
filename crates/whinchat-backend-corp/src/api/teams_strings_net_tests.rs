@@ -26,7 +26,7 @@ fn row(source: &str, id: &str, args: &[&str]) -> IdRow {
         source.into(),
         String::new(),
         id.into(),
-        args.iter().map(|a| a.to_string()).collect(),
+        args.iter().map(std::string::ToString::to_string).collect(),
         None,
     )
 }

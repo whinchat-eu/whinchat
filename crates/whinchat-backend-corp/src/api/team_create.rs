@@ -187,7 +187,7 @@ pub struct TemplateDetails {
     pub channels: Vec<serde_json::Value>,
     /// The same, as the details list them (General, then by name).
     pub listed_channels: Vec<serde_json::Value>,
-    /// The apps the details list: {id, name, icon, items: [SharePoint
+    /// The apps the details list: {id, name, icon, items: [`SharePoint`
     /// lists or pages it adds]}.
     pub apps: Vec<serde_json::Value>,
     /// Every app the template installs (the create body sends them all).
@@ -458,7 +458,10 @@ pub fn groups_from(v: &serde_json::Value) -> Vec<Group> {
                     .into_iter()
                     .find(|x| !x.is_empty())
                     .unwrap_or_default(),
-                members: g.get("memberCount").and_then(|x| x.as_u64()).unwrap_or(0),
+                members: g
+                    .get("memberCount")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0),
             }
         })
         .collect()
@@ -514,7 +517,7 @@ pub struct JoinableTeam {
     pub description: String,
     pub private: bool,
     pub members: u64,
-    /// "NotJoined", "Pending" or "Joined".
+    /// "`NotJoined`", "Pending" or "Joined".
     pub status: String,
     /// People you know in it: {id, name, email}.
     pub people: Vec<serde_json::Value>,
@@ -527,13 +530,13 @@ pub fn joinable_from(v: &serde_json::Value) -> (Vec<JoinableTeam>, String) {
         .flatten()
         .map(|t| {
             let s = |k: &str| t.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-            let access = t.get("accessType").map(|a| a.as_str().map(str::to_string).unwrap_or_else(|| a.to_string())).unwrap_or_default();
+            let access = t.get("accessType").map_or_default(|a| a.as_str().map_or_else(|| a.to_string(), str::to_string));
             JoinableTeam {
                 group_id: [s("groupId"), s("id")].into_iter().find(|x| !x.is_empty()).unwrap_or_default(),
                 name: s("displayName"),
                 description: s("description"),
                 private: access.eq_ignore_ascii_case("private") || access == "1",
-                members: t.get("memberCount").and_then(|x| x.as_u64()).unwrap_or(0),
+                members: t.get("memberCount").and_then(serde_json::Value::as_u64).unwrap_or(0),
                 status: Some(s("joinStatus")).filter(|x| !x.is_empty()).unwrap_or_else(|| "NotJoined".into()),
                 people: t["relevantUsers"]
                     .as_array()
@@ -601,13 +604,13 @@ pub async fn join(client: &TeamsClient, group_id: &str) -> Result<serde_json::Va
 }
 
 /// Join with a team code: Teams posts the code as a JSON string and gets
-/// the team's JoinTeamInfo, `{value: {isTeamOwnerApprovalRequired,
+/// the team's `JoinTeamInfo`, `{value: {isTeamOwnerApprovalRequired,
 /// objectId, displayName, accessType, skypeThreadId, description,
 /// siteInfo: {groupId}}, type}` (Teams web, 2026-12-13); this returns the
 /// `value` (an older reply came without it). A public team's code joins it;
 /// a private team's only describes it (isTeamOwnerApprovalRequired), and
 /// Teams' Join then asks with joinRequest. The service now refuses
-/// restrictJoinToPublicTeam=false (400 InvalidArgument,
+/// restrictJoinToPublicTeam=false (400 `InvalidArgument`,
 /// "restrictJoinToPublicTeam query parameter must be set to true"); Teams
 /// web sends true (2026-12-13).
 pub async fn join_by_code(client: &TeamsClient, code: &str) -> Result<serde_json::Value> {

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! A chat's Notes tab (Teams' "FluidThread", docs/spec/chat-tabs.md).
+//! A chat's Notes tab (Teams' "`FluidThread`", docs/spec/chat-tabs.md).
 //!
 //! The notes are one Loop page per chat, `loop_loopThread.loop`, which the
-//! chat service keeps in a SharePoint Embedded container (Loop's) in a
+//! chat service keeps in a `SharePoint` Embedded container (Loop's) in a
 //! folder named after the thread. The thread lists it under
 //! `fileReferences` (`GET /v1/threads/{id}`); opening the tab when there is
 //! none asks the chat service to make it (`POST /v1/threads/{id}/files`,
@@ -31,7 +31,7 @@ pub struct NotesFile {
     pub item_id: String,
 }
 
-/// What the tab shows (Teams' FluidThread container and its pages).
+/// What the tab shows (Teams' `FluidThread` container and its pages).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum NotesState {

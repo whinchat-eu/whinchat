@@ -22,7 +22,7 @@ pub async fn reminder_records(client: &TeamsClient) -> Result<(Vec<serde_json::V
             .and_then(|l| l.as_str())
             .unwrap_or_default()
             .to_string();
-        let page = v["messages"].as_array().map_or(0, |m| m.len());
+        let page = v["messages"].as_array().map_or(0, std::vec::Vec::len);
         if back.is_empty() || page < 100 {
             whole = true;
             break;
