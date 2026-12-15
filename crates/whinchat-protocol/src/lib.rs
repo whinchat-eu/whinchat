@@ -5,6 +5,8 @@
 
 use std::future::Future;
 
+pub mod i18n;
+
 /// Opaque identifier of an account, unique within one backend.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AccountId(pub String);
