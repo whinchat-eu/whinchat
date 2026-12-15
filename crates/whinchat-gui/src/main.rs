@@ -1,0 +1,41 @@
+//! Whinchat, the Qt Quick front end.
+
+mod bridge;
+mod core;
+
+use std::sync::Arc;
+
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+use whinchat_backend_corp::CorpBackend;
+use whinchat_protocol::Backend;
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("WHINCHAT_LOG")
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .with_writer(whinchat_backend_corp::redact::Scrubbed(std::io::stderr))
+        .init();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("the async runtime starts");
+    let backends: Vec<Arc<dyn Backend>> = vec![Arc::new(CorpBackend::new())];
+    let core = core::Core::start(
+        rt.handle(),
+        backends,
+        core::SettingsStore::default(),
+        Arc::new(bridge::app::notify_change),
+    );
+    bridge::app::install_core(core);
+
+    let mut app = QGuiApplication::new();
+    let mut engine = QQmlApplicationEngine::new();
+    if let Some(engine) = engine.as_mut() {
+        engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
+    }
+    if let Some(app) = app.as_mut() {
+        std::process::exit(app.exec());
+    }
+}
