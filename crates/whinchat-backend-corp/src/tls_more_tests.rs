@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! TLS key-exchange groups named as `ost-desktop --tls-info` and the call
-//! media's DTLS log report them.
+//! TLS key-exchange groups as the TLS report and the call media's DTLS log
+//! name them.
 
 use super::*;
 

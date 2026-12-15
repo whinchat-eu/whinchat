@@ -831,7 +831,7 @@ impl TeamsClient {
         let auth = format!("skype_token {token}");
         // AMS reads the caller's platform from the User-Agent's
         // `Teams/{version}/{platform}` part (Teams desktop sends …/49) and
-        // refuses a request without it; OST is platform 1415 elsewhere.
+        // refuses a request without it; the app is platform 1415 elsewhere.
         const UA: &str = TEAMS_WEB_UA;
         let mut body = serde_json::json!({
             "type": "pish/image",

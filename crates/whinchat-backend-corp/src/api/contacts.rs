@@ -7,7 +7,7 @@
 //!
 //! Teams reads them from its middle tier's contacts service (contacts v3,
 //! `GET {mt}/beta/contactsv3/?pageSize=200` with the Teams token, captured
-//! on winpc 2026-11-26), not from Graph: OST's Graph token has no
+//! on winpc 2026-11-26), not from Graph: the app's Graph token has no
 //! Contacts.Read, so Graph's `/me/contacts` answers 403. Favorites are the
 //! "`SfbFavorites`" system tag and categories the contacts' own tags.
 
@@ -1116,7 +1116,7 @@ mod tests {
     #[test]
     fn picker_reads_numbers_as_teams() {
         // Teams' picker on winpc (2026-11-26): "OST" → "+1678",
-        // "5551234567" → "+1 555-123-4567", "OST Test 2" → "+167883782".
+        // "5551234567" → "+1 555-123-4567", "Test 2" → "+167883782".
         assert_eq!(typed_number("OST").as_deref(), Some("+1678"));
         assert_eq!(
             typed_number("5551234567").as_deref(),
@@ -1128,7 +1128,7 @@ mod tests {
         assert_eq!(typed_number("  "), None);
     }
 
-    /// OST Test 2 as Teams' picker search (searchV2) returned it.
+    /// Test 2 as Teams' picker search (searchV2) returned it.
     fn test2() -> Value {
         serde_json::json!({
             "alias": "test-account2", "mail": "test-account2@example.com", "objectType": "User",
@@ -1151,7 +1151,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((guest.detail.as_str(), guest.guest), ("OSTGUEST02", true));
-        // The body Teams posted for OST Test 2 (winpc, 2026-11-26).
+        // The body Teams posted for Test 2 (winpc, 2026-11-26).
         let teams: Value = serde_json::from_str(r#"{"mri":"8:orgid:00000000-0000-4000-8000-000000000003","defaultEmail":"test-account2@example.com","names":[{"displayName":"OST Test 2","first":"OST","last":"Test 2","middle":"","nickname":"","suffix":"","title":"","pronunciation":{"first":"","last":""},"source":{"type":"Profile"}}],"emails":[{"address":"test-account2@example.com","type":"Main","source":{"type":"UserProvided"}}],"phones":[],"addresses":[],"positions":[],"notes":[],"anniversaries":[],"relationships":[],"websites":[],"webAccounts":[{"userId":"test-account2@example.com","source":{"type":"Profile"}},{"userId":"OID:00000000-0000-4000-8000-000000000003@00000000-0000-4000-8000-000000000008","service":{"name":"Profile"},"source":{"type":"Profile"}}],"tags":[]}"#).unwrap();
         let body = picked_body(&PickedContact {
             person: c,
@@ -1184,7 +1184,7 @@ mod tests {
 
     #[test]
     fn unnamed_directory_contacts_take_profile_names() {
-        // The contact Teams' add made for OST Test 2: no name of its own.
+        // The contact Teams' add made for Test 2: no name of its own.
         let raw = serde_json::json!({
             "id": "RgAA=", "mri": "8:orgid:00000000-0000-4000-8000-000000000003",
             "names": [{ "displayName": "", "pronunciation": {} }],

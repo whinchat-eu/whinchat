@@ -21,9 +21,9 @@
 //! its 7 backrooms; of the 66 listed meeting chats it left out, none of
 //! the 63 whose threads answered was a backroom. Teams' later
 //! `GET {csa}/api/v1/teams/users/me/nonrecentchats?skipNonRecentMeeting=…`
-//! added one chat, so OST doesn't read it.
+//! added one chat, so the app doesn't read it.
 //!
-//! OST does the same: one clean sync per session, then a delta, only when
+//! The app does the same: one clean sync per session, then a delta, only when
 //! the chat list shows a titled meeting chat no sync has been asked about
 //! yet (a new one), at most once a minute. A chat a sync left out stays
 //! unnamed (its plain title) rather than being asked about again. A
@@ -579,7 +579,7 @@ fn community_url(base: &str, op: &str, id: &str) -> String {
 /// unfollowEngageCommunity and leaveEngageCommunity): `POST {csa}/v1/
 /// teams/users/me/EngageCommunity/Unfollow` (Hide) or `…/Leave`
 /// `?communityId={conversation id}` with no body; Teams then drops the
-/// community from its list (isDeleted), as OST does here. Returns the list
+/// community from its list (isDeleted), as the app does here. Returns the list
 /// as it now stands.
 pub async fn community_unfollow_or_leave(
     client: &TeamsClient,
@@ -676,8 +676,8 @@ mod tests {
 
     #[test]
     fn a_community_link_is_teams_own() {
-        // OST Test Community's Copy link on Teams desktop 26304
-        // (OST Test 2, 2026-12-11).
+        // Test Community's Copy link on Teams desktop 26304
+        // (Test 2, 2026-12-11).
         let g = "eyJfdHlwZSI6Ikdyb3VwIiwiaWQiOiIyMTA0Nzg1Mzg4MTU4OTc2In0";
         assert_eq!(
             community_link(&format!("19:{g}@EngageCommunity"), g),

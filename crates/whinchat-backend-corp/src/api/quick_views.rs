@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The part of OST's quick views that message actions need: the reminders
+//! The part of the app's quick views that message actions need: the reminders
 //! stream.
 
 use anyhow::Result;

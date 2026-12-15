@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keyring access uses `keyring-core` with the Secret Service store, which
   removes three unmaintained crates from the dependency tree.
 - Test data uses placeholder names, addresses and ids only.
+- Cleanup: comments no longer refer to the former project, its CLI or UI toolkit; confirmations log through `tracing`; the `test-support` feature builds; the policy example path in the licence notes is complete.
 
 ### Security
 

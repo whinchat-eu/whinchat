@@ -180,7 +180,7 @@ pub async fn read(client: &TeamsClient, thread_id: &str) -> Result<NotesState> {
 mod tests {
     use super::*;
 
-    // The thread of OST group test after Teams made its notes (captured
+    // The thread of group test after Teams made its notes (captured
     // 2026-11-16, ids shortened).
     fn group_thread(status: &str) -> Value {
         json!({ "id": "19:ef21@thread.v2", "fileReferences": { "00000000-0000-4000-8000-000000000025": {

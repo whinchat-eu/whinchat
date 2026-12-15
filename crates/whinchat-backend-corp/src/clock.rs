@@ -3,8 +3,8 @@
 
 //! Time on jiff, in the shapes Teams and Graph use.
 //!
-//! OST used chrono until it was declared unmaintained (RUSTSEC-2026-0543);
-//! these helpers keep chrono's results where OST depends on them: its RFC
+//! The app used chrono until it was declared unmaintained (RUSTSEC-2026-0543);
+//! these helpers keep chrono's results where the app depends on them: its RFC
 //! 3339 grammar (the times every Teams and Graph reply carries), its
 //! timestamp shapes (`.000Z` milliseconds, `+00:00`), whole-millisecond
 //! epoch values, and local times in the system's time zone (TZ, else
@@ -92,7 +92,7 @@ pub fn iso_secs(t: Timestamp) -> String {
 }
 
 /// RFC 3339 in UTC with `+00:00` and only the fraction digits it needs (3,
-/// 6 or 9): chrono's `to_rfc3339` on a UTC time, which OST hands to QML.
+/// 6 or 9): chrono's `to_rfc3339` on a UTC time, which the app hands to the front end.
 pub fn rfc3339(t: Timestamp) -> String {
     rfc3339_in(&utc(t))
 }
@@ -278,7 +278,7 @@ pub fn single(tz: &TimeZone, dt: civil::DateTime) -> Option<ZonedDateTime> {
 /// hour a DST change repeats, the earlier moment, at the offset in force
 /// before the change (daylight time when clocks go back); none in an hour
 /// it skips except that hour's first instant (see `single`). chrono, which
-/// OST used before, took the later, standard-time reading.
+/// The app used before, took the later, standard-time reading.
 pub fn earliest(tz: &TimeZone, dt: civil::DateTime) -> Option<ZonedDateTime> {
     match tz.to_ambiguous_timestamp(dt).offset() {
         AmbiguousOffset::Unambiguous { offset } => read(tz, offset, dt),

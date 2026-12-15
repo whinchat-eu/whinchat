@@ -457,7 +457,7 @@ pub async fn photo(
             anyhow::bail!("No name to draw");
         }
         // Teams asks for a guest's picture by name (HR64 for its 32 px
-        // avatars); 196 px keeps it sharp at every size OST draws.
+        // avatars); 196 px keeps it sharp at every size the app draws.
         format!("{base}/beta/users/defaultProfilePictureV2?displayname={name}&size=HR196x196")
     } else if client.is_personal() && matches!(owner, PhotoOwner::Consumer | PhotoOwner::User) {
         // Teams free's client: `users/{mri}/profilepicturev2` on its own
@@ -690,7 +690,7 @@ mod group_picture_tests {
                 "https://substrate.office.com/profile/v1.0/users/cid:1A2B3C4D5E6F7081/image/$value?hashKey=''"
             )
         );
-        // (The cid is 16 digits there, as Teams free writes OST Personal 2's.)
+        // (The cid is 16 digits there, as Teams free writes Personal 2's.)
         assert_eq!(
             consumer_image_uri("8:live:.cid.a1b2c3d4e5f6071").as_deref(),
             Some(
@@ -703,7 +703,7 @@ mod group_picture_tests {
 
     #[test]
     fn teams_free_profiles_read_as_short_profiles() {
-        // fetchTflProfiles' answers for OST Personal 2 seen from test-account1
+        // fetchTflProfiles' answers for Personal 2 seen from test-account1
         // (2026-11-27): by MRI, and as the one who started a chat.
         let plain = serde_json::json!({"skypeId":"live:.cid.a1b2c3d4e5f6071","isShortProfile":false,"userPrincipalName":"live:.cid.a1b2c3d4e5f6071","emailsInfo":[],"accountEnabled":true,"displayName":"OST Personal 2","type":"TflConsumer","mri":"8:live:.cid.a1b2c3d4e5f6071"});
         let p = tfl_profile_record(&plain).unwrap();
@@ -1102,7 +1102,7 @@ pub fn tfl_profile_record(u: &serde_json::Value) -> Option<serde_json::Value> {
 }
 
 /// The short name Teams uses for someone in a group chat's notification
-/// ("OST: hello" for OST Test 2; Teams' 99234 `ob`): the given name when
+/// ("OST: hello" for Test 2; Teams' 99234 `ob`): the given name when
 /// the display name starts with it (and not with the surname); the display
 /// name up to any "(" when it starts with the surname instead; in Japanese
 /// the surname; otherwise the display name.

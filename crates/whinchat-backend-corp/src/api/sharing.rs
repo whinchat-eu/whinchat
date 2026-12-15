@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The part of OST's `SharePoint` sharing that people's pictures need.
+//! The part of the app's `SharePoint` sharing that people's pictures need.
 
 use anyhow::{Context, Result};
 

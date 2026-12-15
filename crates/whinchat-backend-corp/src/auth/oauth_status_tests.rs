@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! `teams-cli status`: each token said valid (with its expiry), expired or
+//! The token status report: each token said valid (with its expiry), expired or
 //! missing, and the sign-in hint when there's no access token.
 
 use super::*;

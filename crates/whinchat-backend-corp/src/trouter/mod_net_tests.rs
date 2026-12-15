@@ -181,7 +181,7 @@ async fn data_frames_are_published_by_kind() {
 
 #[tokio::test]
 async fn calendar_changes_are_published_for_the_calendar() {
-    // Teams' /tpsUpdate/calendar push, as OST Test 2's socket got it on
+    // Teams' /tpsUpdate/calendar push, as Test 2's socket got it on
     // 2026-12-09 for an event created in Outlook (the body a JSON string
     // whose rawPayload is JSON again).
     let m = marker();

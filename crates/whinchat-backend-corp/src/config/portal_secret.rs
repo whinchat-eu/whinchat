@@ -33,14 +33,14 @@ const DOMAIN: &[u8] = b"ost-sealed-tokens-v1\0";
 /// How long the portal may take (it may ask to unlock the keyring first).
 const PORTAL_WAIT: Duration = Duration::from_secs(120);
 
-/// Whether this is OST's Flatpak (the sandbox's own info file is there).
+/// Whether this is the app's Flatpak (the sandbox's own info file is there).
 pub(super) fn in_flatpak() -> bool {
     std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
         && Path::new("/.flatpak-info").exists()
 }
 
 /// What to tell someone whose sign-in is in the desktop keyring from an
-/// OST Flatpak up to 0.4.0, which kept it in the Secret Service: this
+/// Flatpak build up to 0.4.0, which kept it in the Secret Service: this
 /// sandbox can't read or remove that entry any more, so they sign in again
 /// and remove it on the host.
 pub(super) fn earlier_sign_in_note(service: &str, account: &str) -> String {

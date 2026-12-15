@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OST's disk cache (`$XDG_CACHE_HOME/ost`): bodies streamed to files
+//! The app's disk cache (`$XDG_CACHE_HOME/whinchat`): bodies streamed to files
 //! without holding them in memory, freshness checks for cached files, a
 //! size sweeper that trims the cache's picture and file folders (least
 //! recently used first), and a map of fetches in flight that forgets a
@@ -126,7 +126,7 @@ pub async fn read_prefix<S: ChunkSource>(src: &mut S, limit: usize) -> Result<Ve
 // ---------------------------------------------------------------------------
 // Cached files
 
-/// OST's cache folder: `$XDG_CACHE_HOME/ost` (`~/.cache/ost`).
+/// The app's cache folder: `$XDG_CACHE_HOME/whinchat` (`~/.cache/whinchat`).
 pub fn base() -> Option<PathBuf> {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -167,7 +167,7 @@ pub fn tag(s: &str) -> String {
 /// The cache's folders that hold only re-fetchable copies whose users
 /// look for the file again before using it (pictures, previews, videos):
 /// the sweeper trims these and leaves everything else. Not swept: models,
-/// recordings, backgrounds; `photos` (the profile pictures OST keeps in
+/// recordings, backgrounds; `photos` (the profile pictures the app keeps in
 /// memory by file name for the session) and `open` (files opened in a
 /// desktop app, which you may have edited there).
 pub const SWEPT: &[&str] = &[
@@ -275,7 +275,7 @@ fn remove_empty_dirs(dir: &Path, remove_self: bool) {
     }
 }
 
-/// Sweep OST's cache now and then, on a thread of its own: a couple of
+/// Sweep the app's cache now and then, on a thread of its own: a couple of
 /// minutes after the start, then every few hours.
 pub fn spawn_sweeper() {
     let Some(base) = base() else { return };

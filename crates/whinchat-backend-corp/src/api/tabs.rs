@@ -600,7 +600,7 @@ pub struct AppAbout {
 
 /// An app's description as Teams shows it (module 160381: markdown-it's
 /// "zero" profile with link, emphasis, list, newline and escape, each line
-/// its own block), as Qt rich text: runs of text lines joined by line
+/// its own block), as the UI toolkit rich text: runs of text lines joined by line
 /// breaks, "- " / "* " / "+ " lines as a list, `[text](https://…)` links and
 /// `*` / `**` emphasis; everything else escaped.
 pub fn description_html(md: &str) -> String {
@@ -1014,7 +1014,7 @@ fn hidden_page(t: &Tab, me: &str) -> bool {
 }
 
 /// The stand-in Pages' ids by channel: Teams makes one `tab::{uuid}` per
-/// channel view and keeps it until the view goes; OST keeps it while it
+/// channel view and keeps it until the view goes; the app keeps it while it
 /// runs, so a reload of the tab list never starts a second page.
 static LIE_IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
@@ -1220,7 +1220,7 @@ pub async fn rename(client: &TeamsClient, channel_id: &str, tab: &str, name: &st
 }
 
 /// Remove a tab, as Teams does: its channel thread property set to null
-/// (captured on winpc 2026-11-16, removing a website tab from OST Test
+/// (captured on winpc 2026-11-16, removing a website tab from Test
 /// Team › General: `PUT {chatsvc}/v1/threads/{channel}/properties?name=tab::{id}`
 /// with `{"tab::{id}": null}`).
 ///
@@ -1456,7 +1456,7 @@ mod tests {
         assert!(!app_flags(&serde_json::json!({})).side_panel_in(false));
     }
 
-    /// The menus Windows Teams showed for OST Test Team › General
+    /// The menus Windows Teams showed for Test Team › General
     /// (read from the live client, 2026-11-06).
     #[test]
     fn the_channel_calendar_tab_has_teams_menu() {

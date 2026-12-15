@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! Owner-only files and folders for what OST keeps on disk (its state,
+//! Owner-only files and folders for what the app keeps on disk (its state,
 //! settings and per-account files): folders 0700, files 0600, written
 //! atomically so a crash or a second writer never leaves a torn file.
 
@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// `$XDG_STATE_HOME/whinchat`, else `~/.local/state/whinchat`. None without either:
-/// OST never falls back to the shared temp folder for its state.
+/// The app never falls back to the shared temp folder for its state.
 pub fn state_dir() -> Option<PathBuf> {
     state_dir_from(&|n| std::env::var_os(n))
 }
@@ -130,7 +130,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Make an existing file owner-only (an older OST may have written it
+/// Make an existing file owner-only (an older version may have written it
 /// with the umask's mode).
 pub fn make_private(path: &Path) {
     #[cfg(unix)]
@@ -148,7 +148,7 @@ pub fn make_private(path: &Path) {
 }
 
 /// An exclusive advisory lock (`flock`) on `<file>.lock` next to a file
-/// that several OST processes read, change and write back (one per
+/// that several processes read, change and write back (one per
 /// profile): held until dropped. `None` where the file system can't lock;
 /// the caller then goes ahead unlocked.
 pub struct FileLock {

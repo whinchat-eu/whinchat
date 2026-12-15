@@ -2400,7 +2400,7 @@ pub async fn mention_people(
 /// (`topicThreadTopic`, else "General") and the team's other channels
 /// (`topics`, without deleted ones, by id: the chat service lists them
 /// as they were made, Teams' own copy of the thread by id, and it offers
-/// them in that order; OST Test Team on winpc, 2026-12-01). Teams reads
+/// them in that order; Test Team on winpc, 2026-12-01). Teams reads
 /// its copy (ECS People enableThreadFetchFromConversationMgrInMentions,
 /// on by default), whose `topics` it builds from the team list's channels
 /// and writes ordered by id (`orderBy(topics, ["id"], ["asc"])`); only
@@ -3456,8 +3456,8 @@ mod tests {
     }
 
     /// Teams' channel @ suggestions come by name: the profile service
-    /// answered "@OST" in OST Test Team with OST Test 3 before OST Test 2,
-    /// and Teams listed OST Test 2 first (winpc, 2026-12-01).
+    /// answered "@OST" in Test Team with Test 3 before Test 2,
+    /// and Teams listed Test 2 first (winpc, 2026-12-01).
     #[test]
     fn mention_people_sort_by_name_as_teams() {
         let p = |m: &str, n: &str| (m.to_string(), n.to_string(), String::new());
@@ -3471,8 +3471,8 @@ mod tests {
         assert_eq!(names, ["ost alpha", "OST Test 2", "OST Test 3"]);
     }
 
-    /// OST Test Team's thread (winpc, 2026-12-01): the service lists its
-    /// channels as they were made (OST test channel, then OST threads
+    /// Test Team's thread (winpc, 2026-12-01): the service lists its
+    /// channels as they were made (test channel, then threads
     /// test); Teams offers them by id, deleted ones left out. A member may
     /// mention the team and channels only where the team's settings say
     /// so, an owner always.
@@ -3680,7 +3680,7 @@ mod tests {
 
     #[test]
     fn channel_settings_are_teams() {
-        // Teams' writes on "OST test channel" (2026-11-09): moderation On,
+        // Teams' writes on "test channel" (2026-11-09): moderation On,
         // then Off.
         let on = ChannelSettings {
             post: 1,
@@ -3746,7 +3746,7 @@ mod tests {
             guest_body(" a@example.com ", "A")["emailAddress"],
             "a@example.com"
         );
-        // A guest goes with role 2, as Teams added OST Guest 02 (2026-11-16).
+        // A guest goes with role 2, as Teams added Guest 02 (2026-11-16).
         assert!(!p.is_guest);
         let g2: serde_json::Value = serde_json::json!({"displayName": "OST Guest 02", "objectId": "21ffda01", "mri": "8:orgid:21ffda01", "userType": "Guest", "userPrincipalName": "ostguest02_x#EXT#@y.onmicrosoft.com"});
         let g2 = add_candidate_from(&g2).unwrap();
@@ -3841,7 +3841,7 @@ mod tests {
 
     #[test]
     fn invitations_read_as_teams() {
-        // Teams' answer for OST Test 1 (2026-11-09).
+        // Teams' answer for Test 1 (2026-11-09).
         assert!(invitations_from(&serde_json::json!({"invitations": []})).is_empty());
         let v = serde_json::json!({"invitations": [{"id": "i1", "state": "Sent", "systemExpirationDateTime": "2026-11-20T00:00:00Z",
             "inviter": {"displayName": "Someone"},
@@ -3958,7 +3958,7 @@ mod tests {
 
     #[test]
     fn join_requests_are_teams() {
-        // Teams' empty reply for OST Test Team, and the shape Teams reads.
+        // Teams' empty reply for Test Team, and the shape Teams reads.
         assert!(join_requests_from(&serde_json::json!({"joinRequestsPerTeam":{}}), "g").is_empty());
         let v = serde_json::json!({"joinRequestsPerTeam":{"g":[{"user":{"mri":"8:orgid:a","displayName":"A","jobTitle":"T","userLocation":"L"},"sponsors":[{"displayName":"S"}]}]}});
         assert_eq!(
@@ -4012,7 +4012,7 @@ mod tests {
 
     #[test]
     fn team_link_is_teams() {
-        // Teams' Copy link on OST Test Team's row (winpc clipboard,
+        // Teams' Copy link on Test Team's row (winpc clipboard,
         // 2026-11-09).
         let (url, html) = team_link(
             "19:ekCPvoD9glVOIeBqbQQXdfV-vTnBPkGFtas97c_IYnA1@thread.tacv2",
@@ -4033,7 +4033,7 @@ mod tests {
 
     #[test]
     fn channel_link_is_teams() {
-        // Teams' Copy link for OST Test Team > General (read from the
+        // Teams' Copy link for Test Team > General (read from the
         // clipboard on winpc).
         let (url, html) = channel_link(
             "19:ekCPvoD9glVOIeBqbQQXdfV-vTnBPkGFtas97c_IYnA1@thread.tacv2",

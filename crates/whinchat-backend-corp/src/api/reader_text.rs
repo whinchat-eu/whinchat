@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn thumbnail_card_reads_as_measured() {
-        // The link card measured in Teams on the web (OST group test).
+        // The link card measured in Teams on the web (group test).
         let card = json!({"title": "Rust (programming language)",
             "text": "Rust is a general-purpose programming language that emphasizes performance, type safety, concurrency, and memory safety. Rust supports multiple programming",
             "images": [{"url": "https://x/rust.png"}]});

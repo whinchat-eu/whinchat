@@ -57,10 +57,10 @@ pub async fn list_teams() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Data-returning API functions for TUI integration
+// Data-returning API functions for front-end integration
 // ---------------------------------------------------------------------------
 
-/// Team metadata for TUI display.
+/// Team metadata for display.
 pub struct TeamInfo {
     pub id: String,
     pub name: String,
@@ -69,7 +69,7 @@ pub struct TeamInfo {
     pub expanded: bool,
 }
 
-/// Channel metadata for TUI display.
+/// Channel metadata for display.
 pub struct ChannelInfo {
     pub id: String,
     pub name: String,
@@ -77,7 +77,7 @@ pub struct ChannelInfo {
     pub unread: bool,
 }
 
-/// Your teams for the TUI as Teams' chat list has them (the channels you
+/// Your teams for a client as Teams' chat list has them (the channels you
 /// show, unread flags, collapsed teams), or from Graph when Teams' list
 /// can't be read (no unread state then).
 pub async fn tui_teams(client: &TeamsClient) -> Result<Vec<TeamInfo>> {
@@ -1198,7 +1198,7 @@ mod tag_tests {
 
     #[test]
     fn tags_are_read_and_written_as_teams() {
-        // Teams' reply on OST Test Team's Tags tab (2026-11-09).
+        // Teams' reply on Test Team's Tags tab (2026-11-09).
         let v = serde_json::json!({"tagCards":[{"tagId":"tmu3aacUko","tagName":"OST test tag","memberIds":["8:orgid:00000000-0000-4000-8000-000000000001"],"memberCount":1,"tagType":"team","currentMemberIsPartOfTag":true,"scheduledMembers":[],"version":1}],"teamTagSettings":{"onlyOwnersCanUpdate":false,"tagCount":1,"disallowedSources":[],"enableAutomaticTags":null,"automaticTagsNeedsRefresh":true,"version":134},"continuationToken":""});
         let t = tag_cards_from(&v);
         assert_eq!(t.len(), 1);
@@ -1243,7 +1243,7 @@ mod list_tests {
 
     #[test]
     fn tag_cards_read_as_teams_picker_shows_them() {
-        // As Teams read OST Test Team's tags on winpc.
+        // As Teams read Test Team's tags on winpc.
         let v = serde_json::json!({"tagCards":[{"tagId":"tmu3aacUko","tagName":"OST test tag","memberIds":["8:orgid:00000000-0000-4000-8000-000000000001"],"memberCount":1,"tagType":"team","currentMemberIsPartOfTag":true,"scheduledMembers":[],"version":1}],"continuationToken":""});
         let tags = team_tags_from(&v);
         assert_eq!(
@@ -1295,7 +1295,7 @@ mod list_tests {
             {"id": "c1", "displayName": "General", "isFavorite": true, "isGeneral": true}]}]);
         assert!(!list_teams_from(&hidden)[0].channels[0].shown);
         // Who may delete channels (CSA's teamSettings.deleteTopic, as read
-        // for OST Test Team on 2026-11-27).
+        // for Test Team on 2026-11-27).
         let perms = serde_json::json!([{"id": "t1", "displayName": "T", "channels": [],
             "teamSettings": {"deleteTopic": true, "createTopic": true}, "teamGuestSettings": {"deleteTopic": false}}]);
         let p = &list_teams_from(&perms)[0];
@@ -1339,7 +1339,7 @@ mod list_tests {
 
     #[test]
     fn people_role_and_type_as_your_teams_page_shows_them() {
-        // OST Test Team's membershipSummary as CSA gave it: one owner, three
+        // Test Team's membershipSummary as CSA gave it: one owner, three
         // bots (counted as users); Teams shows "1 people".
         let v = serde_json::json!([{"id": "t1", "displayName": "OST Test Team", "memberRoleString": "admin", "teamType": 0,
             "membershipSummary": {"botCount": 3, "mutedMembersCount": 0, "totalMemberCount": 4, "adminRoleCount": 1, "userRoleCount": 3},

@@ -14,9 +14,9 @@
 //! links, truncated bodies, long opaque runs.
 //!
 //! [`Level::Secrets`] is what every log writer applies ([`Scrubbed`]): no
-//! log OST writes holds a credential. [`Level::Personal`] also hides what
+//! log the app writes holds a credential. [`Level::Personal`] also hides what
 //! identifies people (names, e-mail addresses and UPNs, phone numbers,
-//! message text and subjects); OST's log file uses it ([`Masked`]), and the
+//! message text and subjects); the app's log file uses it ([`Masked`]), and the
 //! logs a report takes go further still (the report masks).
 
 use std::sync::OnceLock;
@@ -78,7 +78,7 @@ const SECRET_KEYS: &[&str] = &[
     // user code signs the device in.
     "devicecode",
     "usercode",
-    // An HLS key as OST names it (live_stream::Stream).
+    // An HLS key as the app names it (live_stream::Stream).
     "decryptionkeyvalue",
 ];
 
@@ -444,7 +444,7 @@ pub fn redact(text: &str, level: Level) -> String {
     }
 }
 
-/// Credentials taken out of log text ([`Level::Secrets`]). OST's log writers
+/// Credentials taken out of log text ([`Level::Secrets`]). The app's log writers
 /// ([`Scrubbed`], [`Masked`]) apply this to every event before it is
 /// written, so logs never hold a token.
 pub fn scrub_secrets(text: &str) -> String {
@@ -459,7 +459,7 @@ pub fn mask_personal(text: &str) -> String {
 
 /// A log writer factory whose writers take credentials out of each event
 /// ([`scrub_secrets`]) before the wrapped writer sees it: for the terminal
-/// (stderr) and the TUI's log pane.
+/// (stderr) and any in-app log view.
 pub struct Scrubbed<M>(pub M);
 
 /// A log writer factory whose writers also take out what identifies people
