@@ -5403,7 +5403,7 @@ pub async fn fetch_image(client: &TeamsClient, url: &str) -> Result<Vec<u8>> {
     let bytes = client.ams_get_capped(url, INLINE_IMAGE_MAX_BYTES).await?;
     anyhow::ensure!(
         super::emoticons::is_raster(&bytes),
-        "Not a picture OST shows inline"
+        "Not a picture that can be shown inline"
     );
     Ok(bytes)
 }

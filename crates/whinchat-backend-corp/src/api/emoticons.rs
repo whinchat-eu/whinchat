@@ -804,7 +804,7 @@ fn picture_ext(bytes: &[u8], svg: bool) -> Result<&'static str> {
     match raster_kind(bytes) {
         Some(ext) => Ok(ext),
         None if svg && looks_like_svg(bytes) => Ok("svg"),
-        None => anyhow::bail!("Not a picture OST shows ({})", content_kind(bytes)),
+        None => anyhow::bail!("Not a picture that can be shown ({})", content_kind(bytes)),
     }
 }
 

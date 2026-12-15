@@ -558,23 +558,16 @@ where
     let config = config_with_live_token().await?;
 
     let skype_token = config.get_skype_token().with_context(|| {
-        if crate::api::client::desktop_wording() {
-            format!(
-                "No skype token found. {}",
-                crate::api::client::sign_in_first()
-            )
-        } else {
-            "No skype token found. Run `teams-cli login` first.".to_string()
-        }
+        format!(
+            "No skype token found. {}",
+            crate::api::client::sign_in_first()
+        )
     })?;
     if skype_token.is_expired() {
-        if crate::api::client::desktop_wording() {
-            anyhow::bail!(
-                "Skype token expired. {}",
-                crate::api::client::sign_in_again()
-            );
-        }
-        anyhow::bail!("Skype token expired. Run `teams-cli login` to refresh.");
+        anyhow::bail!(
+            "Skype token expired. {}",
+            crate::api::client::sign_in_again()
+        );
     }
 
     let skype_token_str = &skype_token.token;
@@ -977,7 +970,7 @@ async fn handle_frame(
             if is_call {
                 let (body, internal) = socket_call_event(json_str);
                 if internal {
-                    tracing::warn!("dropped a pushed call event on one of OST's own paths");
+                    tracing::warn!("dropped a pushed call event on one of its own paths");
                     return;
                 }
                 publish(EventKind::Call, body.clone());
@@ -1032,7 +1025,7 @@ async fn handle_frame(
 
         if let Some((body, internal)) = data_frame_call(data) {
             if internal {
-                tracing::warn!("dropped a pushed call event on one of OST's own paths");
+                tracing::warn!("dropped a pushed call event on one of its own paths");
                 return;
             }
             say!("[CALL] Event: {}", body);

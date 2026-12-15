@@ -45,7 +45,7 @@ pub(super) fn in_flatpak() -> bool {
 /// and remove it on the host.
 pub(super) fn earlier_sign_in_note(service: &str, account: &str) -> String {
     format!(
-        "Sign in again: this sign-in was kept in the desktop keyring by OST's Flatpak up to 0.4.0, which the sandbox no longer reaches (it now uses the Secret portal). Remove that copy with: secret-tool clear service {service} username {account}"
+        "Sign in again: this sign-in was kept in the desktop keyring by an earlier Flatpak build, which the sandbox no longer reaches (it now uses the Secret portal). Remove that copy with: secret-tool clear service {service} username {account}"
     )
 }
 

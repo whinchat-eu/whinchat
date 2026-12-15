@@ -720,7 +720,7 @@ async fn login_with_a_valid_sign_in_does_nothing_and_refuses_a_cross_account_dev
     c.auth_flow = Some(super::super::TEAMS_WEB_FLOW.into());
     server.sign_in_with(c);
     let e = login(true, false, false).await.unwrap_err();
-    assert!(format!("{e}").contains("--device-code"), "{e}");
+    assert!(format!("{e}").contains("device-code"), "{e}");
     assert!(server.requests().is_empty());
 }
 

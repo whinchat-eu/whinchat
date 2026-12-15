@@ -637,17 +637,17 @@ fn device_code_refusal(
 ) -> Option<&'static str> {
     if personal {
         return (work_identity || auth_flow == Some(super::TEAMS_WEB_FLOW)).then_some(
-            "This profile holds a work or school account. Sign the personal account in under its own profile:              WHINCHAT_PROFILE=<name> teams-cli login --personal",
+            "This profile holds a work or school account. Sign the personal account in under its own profile (set WHINCHAT_PROFILE=<name>).",
         );
     }
     if super::is_personal_flow(auth_flow) {
         return Some(
-            "This profile holds a personal Microsoft account. Run `teams-cli login --personal` to sign it in again.",
+            "This profile holds a personal Microsoft account. Sign in again as a personal account.",
         );
     }
     (auth_flow == Some(super::TEAMS_WEB_FLOW) && !device_code).then_some(
-        "This profile signs in through OST desktop's browser sign-in, which the desktop's embedded apps need. \
-         Run ost-desktop to sign in again, or run `teams-cli login --device-code` to switch this profile to a device-code sign-in.",
+        "This profile signs in through the browser sign-in, which embedded apps need. \
+         Sign in again with the browser, or switch this profile to a device-code sign-in explicitly.",
     )
 }
 
@@ -1579,7 +1579,7 @@ pub async fn status() -> Result<()> {
     }
 
     if config.get_access_token().is_none() {
-        println!("\nRun 'teams-cli login' to authenticate.");
+        println!("\nSign in to authenticate.");
     }
 
     Ok(())
@@ -1861,7 +1861,7 @@ mod login_tests {
     fn device_code_login_needs_the_flag_on_a_browser_profile() {
         let web = Some(crate::auth::TEAMS_WEB_FLOW);
         let why = device_code_refusal(web, true, false, false).expect("refused");
-        assert!(why.contains("ost-desktop") && why.contains("--device-code"));
+        assert!(why.contains("browser sign-in") && why.contains("device-code"));
         assert_eq!(device_code_refusal(web, true, true, false), None);
         assert_eq!(device_code_refusal(None, false, false, false), None);
     }
@@ -1876,7 +1876,7 @@ mod login_tests {
         assert_eq!(device_code_refusal(device, false, false, true), None);
         // A personal profile isn't turned into a work one...
         let why = device_code_refusal(live, false, true, false).expect("refused");
-        assert!(why.contains("--personal"));
+        assert!(why.contains("personal account"));
         assert!(device_code_refusal(device, false, false, false).is_some());
         // ...nor a work profile into a personal one.
         let why = device_code_refusal(None, true, false, true).expect("refused");

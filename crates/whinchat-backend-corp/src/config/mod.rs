@@ -730,7 +730,7 @@ impl Config {
                         memory_set(account, Some(secrets));
                         note_storage(TokenStorage::Memory);
                         tracing::warn!(
-                            "No keyring: removed the sign-in from the config file; it lasts until OST quits"
+                            "No keyring: removed the sign-in from the config file; it lasts until the app quits"
                         );
                         write_private(path, toml::to_string_pretty(&on_disk)?.as_bytes())?;
                     }
@@ -833,7 +833,7 @@ impl Config {
                         to_file(&mut on_disk, secrets);
                     } else {
                         tracing::warn!(
-                            "Keyring unavailable ({why}); keeping the sign-in in memory until OST quits"
+                            "Keyring unavailable ({why}); keeping the sign-in in memory until the app quits"
                         );
                         memory_set(account, secrets.any().then_some(secrets));
                         note_storage(TokenStorage::Memory);

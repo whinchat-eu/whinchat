@@ -23,7 +23,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// The schema version this OST reads. A file with a newer one is still
+/// The schema version this version reads. A file with a newer one is still
 /// read: the keys this OST knows apply, the rest are ignored with a
 /// warning.
 pub const SCHEMA_VERSION: u64 = 1;
@@ -172,7 +172,7 @@ pub fn parse(text: &str) -> Result<(Policy, Option<u64>, Vec<String>), String> {
                 Some(n) => {
                     if n > SCHEMA_VERSION {
                         w.push(format!(
-                            "schemaVersion {n} is newer than this OST reads ({SCHEMA_VERSION}); keys it doesn't know are ignored"
+                            "schemaVersion {n} is newer than this version reads ({SCHEMA_VERSION}); keys it doesn't know are ignored"
                         ));
                     }
                     version = Some(n);
@@ -268,7 +268,7 @@ fn in_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
 }
 
-/// The policy files this OST reads, first found wins. Test builds may name
+/// The policy files this version reads, first found wins. Test builds may name
 /// another with WHINCHAT_POLICY_FILE (crate::dev_env); release builds can't.
 pub fn paths() -> Vec<PathBuf> {
     if let Some(p) = crate::dev_env("WHINCHAT_POLICY_FILE") {
@@ -537,7 +537,7 @@ pub fn print_text(l: &Loaded) -> String {
         Some(src) => {
             out.push_str(&format!("Policy file: {}\n", src.display()));
             out.push_str(&format!(
-                "Schema version: {} (this OST reads {SCHEMA_VERSION})\n",
+                "Schema version: {} (this version reads {SCHEMA_VERSION})\n",
                 l.schema_version
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "missing".into())
