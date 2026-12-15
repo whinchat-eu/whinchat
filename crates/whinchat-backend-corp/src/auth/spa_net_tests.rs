@@ -22,7 +22,11 @@ async fn realm_discovery_tells_personal_addresses_from_work_ones() {
         )
     });
     let http = crate::auth::token_hosts::http_client();
-    assert!(is_personal_address(&http, "pat@outlook.test").await.unwrap());
+    assert!(
+        is_personal_address(&http, "pat@outlook.test")
+            .await
+            .unwrap()
+    );
     assert!(
         is_personal_address(&http, "sam@live.example")
             .await

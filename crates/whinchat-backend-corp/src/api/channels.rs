@@ -4003,7 +4003,10 @@ mod tests {
             moderation_detail("test-account1@example.com", ""),
             "(TEST-ACCOUNT1)"
         );
-        assert_eq!(moderation_detail("ab@example.com", "Engineer"), "(AB) Engineer");
+        assert_eq!(
+            moderation_detail("ab@example.com", "Engineer"),
+            "(AB) Engineer"
+        );
         assert_eq!(moderation_detail("", "Engineer"), "Engineer");
     }
 

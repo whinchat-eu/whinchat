@@ -22,8 +22,11 @@ regexes = [
   '''(?i)@(?:[a-z0-9-]+\.)*[a-z0-9-]+\.(?:invalid|test|example)$''',
   # Microsoft's fictitious sample company (contoso.com, contoso.sharepoint.com).
   '''(?i)@(?:[a-z0-9-]+\.)*contoso\.(?:com|sharepoint\.com)$''',
-  # Single-letter placeholder domains used in unit tests (x.com, b.com, x.onmicrosoft.com, x.microsoft).
-  '''(?i)@(?:x|b)\.(?:com|microsoft|onmicrosoft\.com)$''',
+  # Placeholder domains used in unit tests (x.onmicrosoft.com, x.microsoft).
+  '''(?i)@x\.(?:microsoft|onmicrosoft\.com)$''',
+  # Fixture of the Teams channel mail gateway and a keyring account name (not mailboxes).
+  '''(?i)@amer\.teams\.ms$''',
+  '''@org\.whinchat\.Whinchat$''',
   # Teams/Skype identifiers (e.g. "...@thread.v2") look like addresses but are not.
   '''(?i)@(?:thread\.(?:skype|v2|tacv2)|unq\.gbl\.spaces)$''',
 ]

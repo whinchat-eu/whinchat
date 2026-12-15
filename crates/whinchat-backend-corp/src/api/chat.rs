@@ -3845,9 +3845,12 @@ mod tui_message_tests {
         assert_eq!(show(text("", OWN)).unwrap().sender, "OST Test 1");
         // …and someone else's shows as Unknown.
         assert_eq!(
-            show(text(" ", &OWN.replace("00061461", "00000000")))
-                .unwrap()
-                .sender,
+            show(text(
+                " ",
+                &OWN.replace("8000-000000000001", "8000-0000000000ff")
+            ))
+            .unwrap()
+            .sender,
             "Unknown"
         );
     }

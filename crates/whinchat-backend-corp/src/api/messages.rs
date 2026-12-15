@@ -8231,9 +8231,7 @@ mod quote_tests {
             v.flow
         );
         // Without the marker (previews, search) it stays a link.
-        assert!(
-            sanitize_html(content).contains("<a href=\"https://example.sharepoint.com/")
-        );
+        assert!(sanitize_html(content).contains("<a href=\"https://example.sharepoint.com/"));
     }
 
     #[test]
