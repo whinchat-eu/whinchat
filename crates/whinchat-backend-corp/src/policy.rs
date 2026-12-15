@@ -17,7 +17,7 @@
 //! the user. Unknown keys and keys with a wrong value are ignored with a
 //! warning (the policy report lists them); a file that isn't a
 //! JSON object is ignored as a whole, with a warning in the log.
-//! Documented in docs/security/hardening.md ("Admin policy").
+//! An example is in docs/security/policy.example.json.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
