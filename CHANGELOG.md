@@ -112,13 +112,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tab rename checks, link texts in tab descriptions, Trouter frame checks,
   the keyring switch of the command line, Ctrl+C in `watch`.
 
+### Changed
+
+- TLS moved from the system's OpenSSL (native-tls) to rustls with aws-lc-rs, in
+  both backends; the new crate `whinchat-tls` holds the shared setup. The
+  post-quantum hybrid X25519MLKEM768 is offered first (key share in the first
+  flight), TLS 1.2 is the lowest version, certificates are checked against the
+  system's trust store (rustls-native-certs), so corporate CAs apply.
+  `libssl-dev` is no longer needed to build; see `docs/tls.md`.
+- `SecurityInfo` (version, key exchange, post-quantum) now comes from the real
+  connections: the connector layer reads what each handshake negotiated and
+  hands it to the account's guard (per host and port, latest). The separate
+  probe handshake, its cache and the "key exchange unknown behind a proxy" case
+  are gone; the origin's handshake is seen through a CONNECT tunnel.
+- `require_quantum_safe` is checked on the real connection after its handshake
+  and before any request data is sent (HTTP and WebSocket); a handshake that
+  was not seen is refused. With an `http://` server it now refuses in the Talk
+  backend too (no TLS, no such key exchange).
+
 ### Security
 
 - Connections without TLS are blocked by default. An account whose connection
   would be unprotected is refused (`ErrorKind::InsecureConnection`) until the
   person allows it for that account behind a warning.
 - TLS 1.2 is the lowest version accepted. There is no setting that turns
-  certificate checks off, and the TLS probe never skips them.
+  certificate checks off.
 - Secret scan with gitleaks (pre-commit hook and CI), `cargo audit` and
   `cargo deny` in CI.
 - Fixes from a security review: terminal escapes in command line output,

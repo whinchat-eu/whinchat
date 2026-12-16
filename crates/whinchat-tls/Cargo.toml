@@ -15,7 +15,7 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", 
 rustls-platform-verifier = "0.7"
 tokio = { version = "1", features = ["rt", "sync"] }
 # Only for `test_server` (the local servers of the backends' tests).
-rcgen = { version = "0.14", optional = true }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"], optional = true }
 
 [features]
 # A local rustls server with its own certificate authority; tests only, never in a release.

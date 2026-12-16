@@ -28,6 +28,12 @@ allow = [
     "0BSD",
     "BSL-1.0",
 ]
+# The Mozilla root list that rustls-platform-verifier carries for platforms without a
+# system store (it is not compiled on Linux: the system's roots are read there). A
+# permissive data licence (attribution only), so a single exception, not a general allow.
+exceptions = [
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
 # Accept a crate when the SPDX expression is only partly allowed (e.g. "MIT OR GPL-2.0").
 confidence-threshold = 0.93
 
