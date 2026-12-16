@@ -12,7 +12,8 @@ Usage: scripts/dev.sh <command>
   build    cargo build --workspace --locked
   test     cargo test --workspace --locked
   check    fmt --check, clippy -D warnings, audit, deny, gitleaks
-  install  install whinchat and whinchat-cli to ~/.local/bin, the desktop entry
+  install  install whinchat, whinchat-host (the backend programs, next to whinchat) and
+           whinchat-cli to ~/.local/bin, the desktop entry
            to ~/.local/share/applications and the icons to ~/.local/share/icons
   hooks    enable the git hooks in .githooks
   all      build, test, install
@@ -37,6 +38,8 @@ install_cli() {
 
 install_gui() {
     cargo install --path crates/whinchat-gui --locked --root "$HOME/.local" --force -j "$JOBS"
+    # The interface starts the backends as separate programs and finds them next to itself.
+    cargo install --path crates/whinchat-host --locked --root "$HOME/.local" --force -j "$JOBS"
     local apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     mkdir -p "$apps"
     # The session's PATH may not include ~/.local/bin, so the entry points at the binary.
