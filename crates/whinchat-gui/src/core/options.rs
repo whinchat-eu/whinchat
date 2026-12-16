@@ -43,6 +43,8 @@ pub const VIEWS: &[&str] = &[
     "dataSheet",
     "trafficLog",
     "addAccount",
+    "backup",
+    "privacy",
 ];
 
 impl Options {

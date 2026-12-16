@@ -132,6 +132,22 @@ SettingsPage {
                 color: Theme.muted
                 Layout.fillWidth: true
             }
+            Flow {
+                spacing: Theme.s2
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.s1
+                AppButton {
+                    objectName: "applyButton"
+                    kind: "primary"
+                    text: App.tr("settings-io-apply", App.revision)
+                    onClicked: App.applyImport()
+                }
+                AppButton {
+                    objectName: "cancelButton"
+                    text: App.tr("settings-io-cancel", App.revision)
+                    onClicked: App.cancelImport()
+                }
+            }
             Txt {
                 visible: (root.view.items || []).length === 0
                 text: App.tr("settings-io-nothing", App.revision)
@@ -182,22 +198,6 @@ SettingsPage {
                 text: App.trArgs("settings-io-policy-refused", JSON.stringify({ n: root.view.policyRefused || 0 }), App.revision)
                 color: Theme.warn
                 Layout.fillWidth: true
-            }
-            Flow {
-                spacing: Theme.s2
-                Layout.fillWidth: true
-                Layout.topMargin: Theme.s2
-                AppButton {
-                    objectName: "applyButton"
-                    kind: "primary"
-                    text: App.tr("settings-io-apply", App.revision)
-                    onClicked: App.applyImport()
-                }
-                AppButton {
-                    objectName: "cancelButton"
-                    text: App.tr("settings-io-cancel", App.revision)
-                    onClicked: App.cancelImport()
-                }
             }
         }
     }
