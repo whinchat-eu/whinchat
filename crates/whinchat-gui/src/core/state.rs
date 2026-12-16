@@ -416,6 +416,9 @@ impl State {
 
     /// Fills in label, colour and abbreviation that the person has not set.
     pub fn complete_meta(&self, meta: &mut AccountMeta, server: Option<&str>, name: &str) {
+        if meta.server.is_none() {
+            meta.server = server.and_then(store::clean_server);
+        }
         if meta.label.is_empty() {
             meta.label = suggest::label_for(server, name);
         }
@@ -428,8 +431,8 @@ impl State {
         }
     }
 
-    /// An account that runs now. Another slot of the same backend with the
-    /// same account refuses it (`false`).
+    /// An account that runs now. Another slot of the same backend and server
+    /// with the same account refuses it (`false`).
     pub fn add_slot(
         &mut self,
         meta: AccountMeta,
@@ -437,11 +440,11 @@ impl State {
         caps: Capabilities,
         sheet: DataSheet,
     ) -> bool {
-        if self
-            .slots
-            .iter()
-            .any(|s| s.meta.backend == meta.backend && s.account.id == account.id)
-        {
+        if self.slots.iter().any(|s| {
+            s.meta.backend == meta.backend
+                && s.account.id == account.id
+                && s.meta.maybe_same_server(&meta)
+        }) {
             return false;
         }
         if !self.order.contains(&meta.id) {

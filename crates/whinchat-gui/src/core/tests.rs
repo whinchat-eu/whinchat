@@ -2551,3 +2551,31 @@ async fn the_policy_is_in_force_from_the_creation_of_an_instance_also_for_a_new_
     );
     assert!(options.contains_key(option::SERVER));
 }
+
+#[test]
+fn the_same_user_on_two_servers_is_two_accounts() {
+    let mut s = state();
+    let meta = |profile: &str, server: &str| {
+        let mut m = AccountMeta::new("corp", profile);
+        s.complete_meta(&mut m, Some(server), "Demo Alpha");
+        m
+    };
+    let (a, b, c) = (
+        meta("p1", "one.example.invalid"),
+        meta("p2", "two.example.invalid"),
+        meta("p3", "ONE.example.invalid"),
+    );
+    assert!(s.add_slot(a, account("alice", "Demo Alpha"), all_caps(), sheet()));
+    assert!(s.add_slot(b, account("alice", "Demo Alpha"), all_caps(), sheet()));
+    assert!(
+        !s.add_slot(c, account("alice", "Demo Alpha"), all_caps(), sheet()),
+        "same user on the same server, whatever the case"
+    );
+    // The server is part of the store.
+    let data = s.store_data();
+    assert_eq!(
+        data.accounts[1].server.as_deref(),
+        Some("two.example.invalid")
+    );
+    assert_eq!(StoreData::from_json_str(&data.to_json_string()), data);
+}

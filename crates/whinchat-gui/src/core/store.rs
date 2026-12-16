@@ -35,6 +35,9 @@ pub struct AccountMeta {
     /// Empty for a sign-in from before the interface had accounts: the
     /// backend's first one.
     pub profile: String,
+    /// The server of a backend that asks for one. Part of the account's
+    /// identity: the same user name on two servers is two accounts.
+    pub server: Option<String>,
     /// The person's name for the account; empty until suggested.
     pub label: String,
     /// `#rrggbb`; empty until suggested.
@@ -111,6 +114,11 @@ pub fn clean_area_name(s: &str) -> Option<String> {
     clean_text(s, MAX_AREA_NAME)
 }
 
+/// A server address as typed: trimmed, 1 to 253 characters, no control characters.
+pub fn clean_server(s: &str) -> Option<String> {
+    clean_text(s, 253)
+}
+
 /// 1 to 3 characters, upper case.
 pub fn clean_abbr(s: &str) -> Option<String> {
     clean_text(s, MAX_ABBR).map(|t| t.to_uppercase())
@@ -125,11 +133,21 @@ fn clean_feature(s: &str) -> Option<String> {
 }
 
 impl AccountMeta {
+    /// The two may be on the same server: they are not when both servers are
+    /// known and differ (host names do not differ by case).
+    pub fn maybe_same_server(&self, other: &Self) -> bool {
+        match (&self.server, &other.server) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => true,
+        }
+    }
+
     pub fn new(backend: &str, profile: &str) -> Self {
         Self {
             id: account_id(backend, profile),
             backend: backend.to_string(),
             profile: profile.to_string(),
+            server: None,
             label: String::new(),
             color: String::new(),
             abbr: String::new(),
@@ -144,7 +162,7 @@ impl AccountMeta {
     fn to_json(&self) -> Value {
         json!({
             "id": self.id, "backend": self.backend, "profile": self.profile,
-            "label": self.label, "color": self.color, "abbr": self.abbr,
+            "server": self.server, "label": self.label, "color": self.color, "abbr": self.abbr,
             "area": self.area, "allowUnprotected": self.allow_unprotected,
             "readReceipts": self.read_receipts, "typingIndicator": self.typing_indicator,
             "disabledFeatures": self.disabled_features,
@@ -160,6 +178,7 @@ impl AccountMeta {
         let text = |k: &str| v.get(k).and_then(Value::as_str);
         let flag = |k: &str, d: bool| v.get(k).and_then(Value::as_bool).unwrap_or(d);
         let mut m = Self::new(backend, profile);
+        m.server = text("server").and_then(clean_server);
         m.label = text("label").and_then(clean_label).unwrap_or_default();
         m.color = text("color").and_then(clean_color).unwrap_or_default();
         m.abbr = text("abbr").and_then(clean_abbr).unwrap_or_default();
@@ -255,6 +274,7 @@ mod tests {
     fn sample() -> StoreData {
         let mut a = AccountMeta::new("corp", "acct-1");
         a.label = "Work account".into();
+        a.server = Some("chat.example.invalid".into());
         a.color = "#2563eb".into();
         a.abbr = "WA".into();
         a.area = Some("area-1".into());
