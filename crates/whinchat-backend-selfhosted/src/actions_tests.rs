@@ -827,3 +827,74 @@ async fn system_messages_become_deleted_edited_and_reaction_events() {
         }
     );
 }
+
+/// The server's long poll skips bookkeeping messages posted between two
+/// polls; the look after an idle poll finds them, and only the newer ones.
+#[tokio::test]
+async fn an_idle_poll_is_followed_by_a_look_for_what_it_missed() {
+    let mock = mock_with(&ALL);
+    let rooms = r#"[{"token":"r1","type":2,"displayName":"Demo Group","unreadMessages":0,"lastActivity":300,
+        "lastMessage":{"id":20,"message":"see you","actorId":"bob","actorType":"users"}}]"#;
+    mock.on("GET", ROOMS, vec![ocs(rooms)]);
+    let parent = json!({ "id": 20, "token": "r1", "actorType": "users", "actorId": "bob",
+        "message": "see you", "messageType": "comment", "messageParameters": [],
+        "reactions": { "\u{1F44D}": 1 }, "reactionsSelf": [] });
+    let system = |id: i64| {
+        json!({ "id": id, "token": "r1", "actorType": "users", "actorId": "bob", "message": "",
+                "messageType": "system", "systemMessage": "reaction", "messageParameters": [],
+                "parent": parent })
+    };
+    // The look shows the newest messages: one already known, one new.
+    let seen = json!([system(19), system(21)]);
+    mock.on(
+        "GET",
+        &format!("{CHAT}/r1"),
+        vec![resp(304, ""), ocs(&seen.to_string()), resp(304, "")],
+    );
+    let (b, me) = signed_in(&mock);
+    b.conversations(&me, 5).await.unwrap();
+    let mut s = b.events(&me).await.unwrap();
+    let e = wait_for(&mut s, |e| matches!(e, Event::ReactionsChanged { .. })).await;
+    assert!(matches!(e, Event::ReactionsChanged { ref message, .. } if message.0 == "20"));
+    let asked = mock.requests_to(&format!("{CHAT}/r1"));
+    assert!(asked[0].has_query("lookIntoFuture=1"));
+    assert!(asked[1].has_query("lookIntoFuture=0") && asked[1].has_query("limit=20"));
+}
+
+/// The parent in a reaction's system message can lag behind; the reactions
+/// come from the message as the server holds it now.
+#[tokio::test]
+async fn reactions_come_from_the_message_as_it_is_now() {
+    let mock = mock_with(&ALL);
+    let rooms = r#"[{"token":"r1","type":2,"displayName":"Demo Group","unreadMessages":0,"lastActivity":300,
+        "lastMessage":{"id":20,"message":"see you","actorId":"bob","actorType":"users"}}]"#;
+    mock.on("GET", ROOMS, vec![ocs(rooms)]);
+    let parent = |reactions: Value| {
+        json!({ "id": 20, "token": "r1", "actorType": "users", "actorId": "bob",
+        "message": "see you", "messageType": "comment", "messageParameters": [],
+        "reactions": reactions, "reactionsSelf": [] })
+    };
+    let system = json!({ "id": 21, "token": "r1", "actorType": "users", "actorId": "bob", "message": "",
+        "messageType": "system", "systemMessage": "reaction", "messageParameters": [],
+        "parent": parent(json!({})) });
+    mock.on(
+        "GET",
+        &format!("{CHAT}/r1"),
+        vec![
+            ocs(&json!([system]).to_string()),
+            ocs(&json!([parent(json!({ "\u{1F44D}": 2 }))]).to_string()),
+            resp(304, ""),
+        ],
+    );
+    let (b, me) = signed_in(&mock);
+    b.conversations(&me, 5).await.unwrap();
+    let mut s = b.events(&me).await.unwrap();
+    let e = wait_for(&mut s, |e| matches!(e, Event::ReactionsChanged { .. })).await;
+    let Event::ReactionsChanged { reactions, .. } = e else {
+        unreachable!()
+    };
+    assert_eq!(reactions.len(), 1);
+    assert_eq!(reactions[0].count, 2);
+    let asked = mock.requests_to(&format!("{CHAT}/r1"));
+    assert!(asked[1].has_query("lastKnownMessageId=21") && asked[1].has_query("limit=1"));
+}

@@ -104,6 +104,11 @@ impl ChatMessage {
         )
     }
 
+    /// The id of the message a system message is about.
+    pub fn parent_id(&self) -> Option<i64> {
+        self.parent.get("id").and_then(serde_json::Value::as_i64)
+    }
+
     /// The message was deleted (what is left of it is a tombstone).
     pub fn is_deleted(&self) -> bool {
         self.message_type == "comment_deleted"
@@ -301,8 +306,18 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
 /// What a system message of the chat means for messages already shown: a
 /// deletion, an edit or a change of reactions of its parent message. `None`
 /// for any other message.
-pub fn change_event(m: &ChatMessage, token: &str, me: &str) -> Option<Event> {
+///
+/// The parent that a system message carries is a snapshot that can lag
+/// behind (a reaction just added may be missing from it); `fresh` is the
+/// parent as the server holds it now, when the caller looked it up.
+pub fn change_event(
+    m: &ChatMessage,
+    token: &str,
+    me: &str,
+    fresh: Option<&ChatMessage>,
+) -> Option<Event> {
     let parent: ChatMessage = serde_json::from_value(m.parent.clone()).ok()?;
+    let parent = fresh.filter(|f| f.id == parent.id).unwrap_or(&parent);
     let conversation = ConversationId(token.to_string());
     match m.system_message.as_str() {
         "message_deleted" => Some(Event::MessageDeleted {
@@ -310,14 +325,14 @@ pub fn change_event(m: &ChatMessage, token: &str, me: &str) -> Option<Event> {
             message: MessageId(parent.id.to_string()),
         }),
         "message_edited" => {
-            let mut edited = message_from(&parent, token, me);
+            let mut edited = message_from(parent, token, me);
             edited.edited = true;
             Some(Event::MessageEdited(edited))
         }
         "reaction" | "reaction_deleted" | "reaction_revoked" => Some(Event::ReactionsChanged {
             conversation,
             message: MessageId(parent.id.to_string()),
-            reactions: reactions_of(&parent),
+            reactions: reactions_of(parent),
         }),
         _ => None,
     }
