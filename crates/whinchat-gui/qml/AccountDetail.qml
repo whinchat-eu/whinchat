@@ -142,6 +142,12 @@ SettingsPage {
         onToggledTo: on => on ? allow.ask(root.accountId, root.model.label) : App.setAllowUnprotected(root.accountId, false)
     }
 
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line; visible: root.model.capPresence }
+    StatusSyncCard {
+        model: root.model
+        Layout.fillWidth: true
+    }
+
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
     Flow {
         spacing: Theme.s2

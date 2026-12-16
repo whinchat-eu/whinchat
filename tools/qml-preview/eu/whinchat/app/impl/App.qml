@@ -39,6 +39,13 @@ QtObject {
     property bool notificationHideContent: false
     property string dataSheetAccount: ""
     property string screenshotSpec: ""
+    // Settings export and import, placeholders, update check (docs/gui-contract.md)
+    property string backupJson: JSON.stringify({ state: "idle", error: "", file: "", counts: { added: 0, changed: 0, removed: 0 },
+                                                 policyRefused: 0, items: [], canUndo: false })
+    property string placeholdersJson: "[]"
+    property bool checkUpdates: false
+    property string updateVersion: ""
+    property string updateUrl: ""
 
     // --- derived from the selected conversation's account
     property int stamp: 0   // bumped by refresh(): accounts are changed in place
@@ -113,7 +120,7 @@ QtObject {
         return Object.assign({
             accountId: id, backend: backend, name: name, label: name, color: color, abbr: abbr, areaId: area,
             kind: kind, state: "connected", errorText: "", presence: "available", level: level, unread: 0,
-            allowUnprotected: false, readReceipts: true, typingIndicator: true,
+            allowUnprotected: false, readReceipts: true, typingIndicator: true, syncOut: false, syncIn: false,
             capCalendar: true, capCalls: true, capReactions: true, capAttachments: true, capReadReceipts: true,
             capTypingIndicator: true, capPresence: true, capLinkPreviews: true
         }, extra || {})
@@ -305,6 +312,67 @@ QtObject {
         refresh()
     }
 
+    function setSyncOut(accountId, on) { mutate(accountId, { syncOut: on }) }
+    function setSyncIn(accountId, on) { mutate(accountId, { syncIn: on }) }
+
+    // --- settings export and import (a canned file: a path ending in "bad.json" is refused)
+    property var pending: null
+    function backupView(state, error, file, plan) {
+        const items = plan ? plan.items : []
+        const n = c => items.filter(i => i.change === c).length
+        backupJson = JSON.stringify({ state: state, error: error, file: file,
+            counts: { added: n("added"), changed: n("changed"), removed: n("removed") },
+            policyRefused: plan ? plan.policyRefused : 0, items: items, canUndo: canUndo })
+    }
+    property bool canUndo: false
+    function fileName(path) { return path.split("/").pop() }
+    function exportSettings(path) {
+        backupView(path.charAt(0) === "/" ? "exported" : "failed", path.charAt(0) === "/" ? "" : "write", fileName(path), null)
+    }
+    function previewImport(path) {
+        pending = null
+        if (/bad\.json$/.test(path))
+            return backupView("failed", "not-ours", fileName(path), null)
+        pending = { policyRefused: 1, items: [
+            { group: "settings", name: "theme", change: "changed", from: "system", to: "dark", fields: "" },
+            { group: "settings", name: "load-external-on-click", change: "changed", from: "true", to: "false", fields: "" },
+            { group: "areas", name: "Garden", change: "added", from: "", to: "Garden", fields: "" },
+            { group: "areas", name: "Private", change: "removed", from: "Private", to: "", fields: "" },
+            { group: "accounts", name: accounts.length > 0 ? accounts[0].label : "Work", change: "changed", from: "", to: "", fields: "label,color,sync" },
+            { group: "accounts", name: "Elsewhere", change: "added", from: "", to: "", fields: "new" } ] }
+        backupView("preview", "", fileName(path), pending)
+    }
+    function applyImport() {
+        if (!pending)
+            return
+        const plan = pending
+        pending = null
+        canUndo = true
+        theme = "dark"
+        placeholdersJson = JSON.stringify([{ id: "talk:ph-demo", backend: "talk", label: "Elsewhere", color: "#8A3B9E", abbr: "EW",
+                                              server: "cloud.example.invalid", area: "" }])
+        backupView("applied", "", backupJson ? JSON.parse(backupJson).file : "", plan)
+    }
+    function cancelImport() { pending = null; backupView("idle", "", "", null) }
+    function undoImport() {
+        theme = "system"
+        placeholdersJson = "[]"
+        canUndo = false
+        backupView("undone", "", "", null)
+    }
+    function signInAs(accountId) { adopt = accountId }
+    property string adopt: ""
+    function removePlaceholder(accountId) { placeholdersJson = "[]" }
+    function setCheckUpdates(on) {
+        checkUpdates = on
+        updateVersion = on ? "0.2.0" : ""
+        updateUrl = on ? "https://github.com/chrweiss123/whinchat/releases/tag/v0.2.0" : ""
+        const r = (sheets["app"] || [])[0]
+        if (r)
+            r.enabled = on
+    }
+    function dismissUpdate() { updateVersion = "" }
+
     // --- areas
     function createArea(name) {
         name = name.trim().slice(0, 48)
@@ -407,11 +475,19 @@ QtObject {
     function setLoadExternalOnClick(on) { loadExternalOnClick = on; showMessages() }
     function setNotificationHideContent(on) { notificationHideContent = on }
     function loadDataSheet(accountId) {
+        if (accountId === "app" && !sheets["app"])
+            sheets["app"] = [{ feature: "updates", hosts: "api.github.com", categories: "metadata", thirdParty: true,
+                               optional: true, enabled: checkUpdates }]
         dataSheetAccount = accountId
         Store.data.datasheet = (sheets[accountId] || []).map(r => Object.assign({}, r))
         Store.publish("datasheet")
     }
     function setFeatureEnabled(accountId, feature, enabled) {
+        if (accountId === "app" && feature === "updates") {
+            setCheckUpdates(enabled)
+            loadDataSheet("app")
+            return
+        }
         const r = (sheets[accountId] || []).find(x => x.feature === feature)
         if (r && r.optional) {
             r.enabled = enabled

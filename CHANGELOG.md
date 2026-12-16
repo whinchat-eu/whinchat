@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-gui`: status sync (per account switches to share a presence change with other accounts
+  and to follow others, both off by default, loop-safe), export and import of the settings as a
+  JSON file with a preview, undo and placeholders for accounts that need a sign-in (no credential
+  ever comes from a file), and an optional update check (off by default, one request to the
+  GitHub releases API at most once a day, a notice only, never a download). See
+  `docs/gui-contract.md`.
 - `whinchat-protocol`: the optional parts of the `Backend` contract, all default
   methods that fail with `Unsupported` and new `Capabilities` flags (default
   off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,

@@ -101,6 +101,9 @@ ApplicationWindow {
         ErrorBar {
             Layout.fillWidth: true
         }
+        UpdateNotice {
+            Layout.fillWidth: true
+        }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true

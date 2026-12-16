@@ -13,6 +13,11 @@ Item {
             sheet = false
             return
         }
+        if (id === "app") {   // the data sheet of the update check
+            sheet = true
+            sheetView.show("app", App.tr("sheet-app-name", App.revision))
+            return
+        }
         for (let i = 0; i < AccountsModel.rowCount(); i++) {
             if (AccountsModel.idAt(i) === id) {
                 sheet = true
@@ -75,6 +80,10 @@ Item {
             hint: App.tr("privacy-hide-notification-text-hint", App.revision)
             value: App.notificationHideContent
             onToggledTo: on => App.setNotificationHideContent(on)
+        }
+        UpdateSettings {
+            Layout.fillWidth: true
+            onDataSheetRequested: root.showSheet("app")
         }
         Txt {
             text: App.tr("privacy-accounts", App.revision)
