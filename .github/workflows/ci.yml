@@ -94,3 +94,45 @@ jobs:
           tar -xzf "${archive}" gitleaks
           sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
       - run: gitleaks git . --redact --no-banner
+
+  # Short runs of every fuzz target (see docs/fuzzing.md). A finding is shown
+  # in the run but never blocks a release: the long runs are made by hand.
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 25
+    env:
+      CARGO_FUZZ_VERSION: "0.13.2"
+      FUZZ_SECONDS: "30"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: Cache cargo-fuzz
+        id: cargo-fuzz
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ env.CARGO_FUZZ_VERSION }}-${{ runner.os }}
+      - name: Install cargo-fuzz
+        if: steps.cargo-fuzz.outputs.cache-hit != 'true'
+        run: cargo install cargo-fuzz --version "${CARGO_FUZZ_VERSION}" --locked
+      - name: Build the fuzz targets
+        run: cargo fuzz build
+      - name: Run every target
+        run: |
+          for t in $(cargo fuzz list); do
+            mkdir -p "fuzz/corpus/$t"
+            cargo fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- \
+              -max_total_time="${FUZZ_SECONDS}" -max_len=16384 -timeout=10 -rss_limit_mb=2048
+          done
+      - name: Keep the crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts

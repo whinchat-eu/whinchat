@@ -1,0 +1,1 @@
+{"socketio": "https://go.trouter.example.invalid", "surl": "s", "url": "u", "ttl": 3600, "connectparams": {"sr": "a", "issuer": "b", "sp": "c", "se": "d", "st": "e", "sig": "f"}}

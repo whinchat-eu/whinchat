@@ -1,0 +1,46 @@
+//! Shared helpers of the fuzz targets, and the front end's file readers.
+//!
+//! The Qt front end cannot be built without Qt, so the three readers of its
+//! files (store, traffic log, settings) are compiled here from their own
+//! source files; they depend on `fsutil` and nothing else of the front end.
+
+#![allow(dead_code, clippy::all, clippy::pedantic)]
+
+#[path = "../../crates/whinchat-gui/src/core/fsutil.rs"]
+pub mod fsutil;
+#[path = "../../crates/whinchat-gui/src/core/settings.rs"]
+pub mod settings;
+#[path = "../../crates/whinchat-gui/src/core/store.rs"]
+pub mod store;
+#[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
+pub mod traffic;
+
+use std::path::PathBuf;
+
+/// The input as text; `None` for bytes that are not UTF-8 (the parsers take `&str`).
+pub fn text(data: &[u8]) -> Option<&str> {
+    std::str::from_utf8(data).ok()
+}
+
+/// Splits at the first newline: the arguments of a two-argument parser.
+pub fn split2(s: &str) -> (&str, &str) {
+    s.split_once('\n').unwrap_or((s, ""))
+}
+
+/// A file of this process under the temporary folder (tmpfs where there is
+/// one), which a reader of a file is pointed to.
+pub fn scratch_file(name: &str) -> PathBuf {
+    let dir = if std::path::Path::new("/dev/shm").is_dir() {
+        PathBuf::from("/dev/shm")
+    } else {
+        std::env::temp_dir()
+    };
+    dir.join(format!("whinchat-fuzz-{}-{name}", std::process::id()))
+}
+
+/// Writes `data` to the scratch file `name` and returns its path.
+pub fn file_with(name: &str, data: &[u8]) -> PathBuf {
+    let path = scratch_file(name);
+    std::fs::write(&path, data).expect("scratch file is writable");
+    path
+}

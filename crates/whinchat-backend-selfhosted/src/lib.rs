@@ -76,3 +76,63 @@ mod mock;
 mod tests;
 
 pub use backend::{ID, TalkBackend, TalkFactory};
+
+/// The decoders of the server's answers and addresses, for the fuzzers in
+/// `fuzz/` only (`cfg(fuzzing)`, set by cargo-fuzz; never in a normal build).
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    use crate::talk::{ChatMessage, Room, conversation_from, message_from, ocs_data, render};
+    use whinchat_protocol::SecurityPolicy;
+
+    /// A room list answer.
+    pub fn rooms(body: &[u8]) {
+        if let Ok(rooms) = ocs_data::<Vec<Room>>(body) {
+            for r in &rooms {
+                let _ = crate::ops::valid_token(&r.token);
+                let _ = conversation_from(r);
+            }
+        }
+    }
+
+    /// A chat history answer.
+    pub fn messages(body: &[u8]) {
+        if let Ok(list) = ocs_data::<Vec<ChatMessage>>(body) {
+            for m in &list {
+                let _ = (m.is_noise(), render(m));
+                let _ = message_from(m, "token", "me");
+            }
+        }
+    }
+
+    /// Login flow, user data and refusal answers.
+    pub fn login(body: &[u8]) {
+        crate::login::fuzz_bodies(body);
+    }
+
+    /// A server address as the person typed it, under both policies.
+    pub fn server(input: &str) {
+        for allow_unprotected in [false, true] {
+            let policy = SecurityPolicy {
+                allow_unprotected,
+                ..Default::default()
+            };
+            if let Ok(s) = crate::server::Server::parse(input, policy) {
+                let _ = (s.host(), s.port(), s.is_https(), s.endpoint("/x"));
+                // What a good address prints parses again to the same server.
+                assert_eq!(
+                    crate::server::Server::parse(s.as_str(), policy).ok(),
+                    Some(s)
+                );
+            }
+        }
+    }
+
+    /// A profile file's text.
+    pub fn profile(text: &[u8]) {
+        let dir = std::env::temp_dir().join(format!("whinchat-fuzz-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(crate::profile::path(&dir, "p"), text);
+        let _ = crate::profile::read_server(&dir, "p");
+    }
+}

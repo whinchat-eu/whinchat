@@ -71,8 +71,6 @@ default = []
 dev-hooks = []
 # Test-only hooks of the local HTTPS test server; never in a release.
 test-support = []
-# Hooks into private parsers for fuzz targets; adds `fuzzing` modules only.
-fuzzing = []
 
 [lints]
 workspace = true

@@ -7234,6 +7234,41 @@ pub fn teams_html_with_media(qt: &str, media: &[ComposeMedia]) -> (String, Vec<O
     (html, mentions)
 }
 
+/// The text and JSON readers of message content that are not public, for
+/// the fuzzers in `fuzz/` only (`cfg(fuzzing)`, set by cargo-fuzz; never in
+/// a normal build).
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn html(html: &str) {
+        let _ = super::message_media(html);
+        let _ = super::inline_images(html);
+        let _ = super::inline_videos(html);
+        let _ = super::sized_lines(html);
+        let _ = super::flow_text(html);
+        let _ = super::trailing_breaks_dropped(html);
+        let _ = super::between_tags_trimmed(html);
+        let _ = super::custom_emoji_as_text(html);
+        let _ = super::without_empty_paragraphs(html);
+        let _ = super::has_visible_text(html);
+        let _ = super::text_style(html);
+        let _ = super::linkify(html, false);
+        let _ = super::mentions_as_tokens(html, &[("8:x".into(), "Name".into())]);
+        let _ = super::block_end(html, "blockquote");
+        let _ = super::safe_url(html);
+        let (marked, pics) = super::sanitize_core(html, &[], true, false);
+        let _ = super::split_flow(&marked, &pics, |_| None);
+        let _ = super::edit_form(&marked, &pics, &[("8:x".into(), "Name".into())]);
+    }
+
+    pub fn json(v: &serde_json::Value) {
+        let _ = super::reactions_of(v, "8:me");
+        let _ = super::reaction_users_page_of(v);
+        let _ = super::tombstone_of(v);
+        let _ = super::view_of(v, "8:me", "Me");
+    }
+}
+
 #[cfg(test)]
 #[cfg_attr(ost_coverage, coverage(off))]
 mod compose_media_tests {

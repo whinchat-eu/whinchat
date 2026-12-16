@@ -1,0 +1,1 @@
+{"backend":"demo","flows":[{"feature":"messages","hosts":["*.example.invalid","chat.example.invalid"],"categories":["Messages"],"third_party":false,"optional":true}]}

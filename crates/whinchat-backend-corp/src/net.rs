@@ -285,6 +285,26 @@ fn watch_loop() {
     }
 }
 
+/// The address readers of the connection guard, for the fuzzers in `fuzz/` only.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn target(printed: &str) {
+        let _ = super::target_of(printed);
+    }
+
+    pub fn url(raw: &str) {
+        if let Ok(u) = url::Url::parse(raw) {
+            let _ = super::public_https_url(&u);
+            let _ = super::describe(&reqwest::Method::GET, &u);
+        }
+    }
+
+    pub fn ip(ip: std::net::IpAddr) {
+        let _ = super::public_ip(ip);
+    }
+}
+
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// The scheme, host and port a connector request names. reqwest's request
