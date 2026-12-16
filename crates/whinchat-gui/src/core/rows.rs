@@ -164,6 +164,8 @@ pub struct AccountRow {
     pub process_restarts: u32,
     /// What the host reported about its sandbox; `""` for nothing known.
     pub sandbox_summary: String,
+    /// The backend can verify devices by comparing emoji.
+    pub cap_verification: bool,
 }
 
 impl Row for AccountRow {
@@ -199,6 +201,7 @@ impl Row for AccountRow {
         "processTip",
         "processRestarts",
         "sandboxSummary",
+        "capVerification",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -226,6 +229,7 @@ impl Row for AccountRow {
             28 => s(&self.process_tip),
             29 => Cell::Int(i64::from(self.process_restarts)),
             30 => s(&self.sandbox_summary),
+            31 => Cell::Bool(self.cap_verification),
             _ => Cell::Str(String::new()),
         }
     }
@@ -578,7 +582,7 @@ mod tests {
             "9"
         );
         for (roles, cells) in [
-            (AccountRow::ROLES.len(), 31),
+            (AccountRow::ROLES.len(), 32),
             (ConvRow::ROLES.len(), 14),
             (MsgRow::ROLES.len(), 17),
             (TrafficRow::ROLES.len(), 10),

@@ -24,11 +24,16 @@ QtObject {
     property string signInUrl: ""
     property string signInCode: ""
     property string signInBackend: ""
+    // The input a "step" sign-in (Telegram) asks for: phone, code or password.
+    property string signInStep: ""
+    // The device verification the dialog shows (docs/gui-contract.md).
+    property string verifyJson: JSON.stringify({ state: "idle", account: "", emojis: [], reason: "", error: "" })
     property string lastAddedAccount: ""
     readonly property string backendsJson: JSON.stringify([
         { id: "corp", needsServer: false, needsPassword: false, kinds: ["work", "personal"] },
         { id: "talk", needsServer: true, needsPassword: false, kinds: [] },
-        { id: "matrix", needsServer: true, needsPassword: true, kinds: [] }])
+        { id: "matrix", needsServer: true, needsPassword: true, kinds: [] },
+        { id: "telegram", needsServer: false, needsPassword: false, stepwise: true, experimental: true, kinds: [] }])
     property string currentArea: ""
     property int allUnread: 0
     property string currentKey: ""
@@ -148,7 +153,7 @@ QtObject {
             kind: kind, state: "connected", errorText: "", presence: "available", level: level, unread: 0,
             allowUnprotected: false, readReceipts: true, typingIndicator: true, syncOut: false, syncIn: false,
             capCalendar: true, capCalls: true, capReactions: true, capAttachments: true, capReadReceipts: true,
-            capTypingIndicator: true, capPresence: true, capLinkPreviews: true,
+            capTypingIndicator: true, capPresence: true, capLinkPreviews: true, capVerification: false,
             processState: "", processText: "", processTip: "", processRestarts: 0, sandboxSummary: ""
         }, extra || {})
     }
@@ -356,18 +361,55 @@ QtObject {
         lastPasswordSignIn = { backend: backendId, server: server, user: user, password: password }
         signInState = "idle"
     }
+    // What the form handed over, in order, to let a test check it (a real core never stores it).
+    property var stepInputs: []
+    // A stepwise sign-in: phone number, code, then a password (the mock's account has one).
+    function beginStepwiseSignIn(backendId) {
+        signInBackend = backendId
+        stepInputs = []
+        signInStep = "phone"
+        signInState = "step"
+    }
+    function continueSignIn(input) {
+        stepInputs = stepInputs.concat([input])
+        if (signInStep === "phone")
+            signInStep = "code"
+        else if (signInStep === "code")
+            signInStep = "password"
+        else
+            completeSignIn("")
+    }
     function completeSignIn(address) {
         const id = "corp:new" + nextId++
         accounts = accounts.concat([account(id, signInBackend || "corp", "Demo New", "personal", "", pickColor(accounts.length), "DN",
                                              "encrypted")])
         lastAddedAccount = id
         signInBackend = ""
+        signInStep = ""
         signInState = "done"
         refresh()
         signInState = "idle"
     }
     function pickColor(i) { return ["#3A6593", "#1E7D4F", "#C2570C", "#8A3B9E", "#B3261E"][i % 5] }
-    function cancelSignIn() { signInBackend = ""; signInState = "idle" }
+    function cancelSignIn() { signInBackend = ""; signInStep = ""; signInState = "idle" }
+
+    // --- device verification: the calls a test can follow, and `verifyEmit` plays the service
+    property var verifyCalls: []
+    function verifyView(state, props) {
+        return Object.assign({ state: state, account: "", emojis: [], reason: "", error: "" }, props || {})
+    }
+    function verifyEmit(state, props) { verifyJson = JSON.stringify(verifyView(state, props)) }
+    function startVerification(accountId) {
+        verifyCalls = verifyCalls.concat(["start " + accountId])
+        verifyEmit("waiting", { account: accountId })
+    }
+    function acceptVerification(accountId) { verifyCalls = verifyCalls.concat(["accept " + accountId]); verifyEmit("ready", { account: accountId }) }
+    function confirmVerification(accountId, matches) {
+        verifyCalls = verifyCalls.concat(["confirm " + accountId + " " + matches])
+        verifyEmit(matches ? "confirmed" : "cancelled", { account: accountId, reason: matches ? "" : "Mismatch" })
+    }
+    function cancelVerification(accountId) { verifyCalls = verifyCalls.concat(["cancel " + accountId]); verifyEmit("cancelled", { account: accountId }) }
+    function closeVerification() { verifyCalls = verifyCalls.concat(["close"]); verifyEmit("idle") }
     function signOut(accountId) {
         accounts = accounts.filter(a => a.accountId !== accountId)
         convs = convs.filter(c => c.accountId !== accountId)

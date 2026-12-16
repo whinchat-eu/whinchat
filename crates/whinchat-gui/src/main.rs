@@ -13,6 +13,8 @@ use whinchat_backend_corp::CorpFactory;
 use whinchat_backend_matrix::MatrixFactory;
 #[cfg(debug_assertions)]
 use whinchat_backend_selfhosted::TalkFactory;
+#[cfg(debug_assertions)]
+use whinchat_backend_telegram::TelegramFactory;
 use whinchat_ipc::ProcessBackendFactory;
 use whinchat_protocol::BackendFactory;
 
@@ -24,7 +26,7 @@ use crate::core::{CoreConfig, LocalPaths};
 
 /// The real backends, by id: the one table. A further backend is one more
 /// line here (and one in `registry` of `whinchat-host`).
-const BACKENDS: &[&str] = &["corp", "talk", "matrix"];
+const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram"];
 
 /// The factories of the backends and, by backend id, their supervisors.
 type Registry = (Vec<Arc<dyn BackendFactory>>, Vec<(String, Control)>);
@@ -69,6 +71,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
         Arc::new(CorpFactory),
         Arc::new(TalkFactory::new()),
         Arc::new(MatrixFactory::new()),
+        Arc::new(TelegramFactory::new()),
     ]
 }
 

@@ -12,6 +12,9 @@ error-not-found = Die Unterhaltung wurde nicht gefunden.
 error-permission-denied = Das darfst du nicht.
 error-invalid-input = Diese Eingabe ist nicht gültig.
 error-unsupported = Das wird nicht unterstützt.
+error-stepwise-blocked = Telegram ist nicht eingerichtet oder kann hier nicht weitermachen. Es braucht deine eigene API-ID und deinen API-Hash von Telegram (siehe docs/telegram.md).
+error-stepwise-unsupported = Die Telegram-Bibliothek (TDLib, libtdjson) wurde auf diesem Rechner nicht gefunden. Installiere sie zuerst (siehe docs/telegram.md).
+error-stepwise-invalid-input = Diese Eingabe wurde nicht angenommen. Prüfe sie und versuche es noch einmal.
 error-insecure-connection = Diese Verbindung ist nicht geschützt und wurde deshalb blockiert. Du kannst sie in den Kontoeinstellungen erlauben.
 error-account-exists = Dieses Konto ist schon hinzugefügt.
 

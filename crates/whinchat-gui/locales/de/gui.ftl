@@ -194,6 +194,44 @@ sign-in-password-submit = Anmelden
 sign-in-other-service = Anderen Dienst wählen
 sign-in-login-flow-intro = Öffne die Seite unten, melde dich an und gib Whinchat frei. Dieses Fenster geht von selbst weiter.
 sign-in-browser-instead = Stattdessen im Browser öffnen
+backend-experimental = Experimentell
+sign-in-step-experimental = Experimentell: Das wurde noch nicht gegen den echten Telegram-Dienst ausprobiert.
+sign-in-step-note = Whinchat sendet deine Eingabe nur an Telegram. Es speichert und protokolliert sie nicht.
+sign-in-step-phone-title = Telegram: deine Telefonnummer
+sign-in-step-phone-label = Telefonnummer
+sign-in-step-phone-placeholder = +49 123 4567890
+sign-in-step-phone-hint = Mit Landesvorwahl. Telegram schickt einen Code an deine andere Telegram-App oder per SMS.
+sign-in-step-code-title = Telegram: der Code
+sign-in-step-code-label = Code von Telegram
+sign-in-step-code-hint = Der Code, den Telegram dir gerade geschickt hat.
+sign-in-step-password-title = Telegram: dein Passwort
+sign-in-step-password-label = Passwort der Bestätigung in zwei Schritten
+sign-in-step-password-hint = Dieses Konto hat ein Passwort für die Bestätigung in zwei Schritten. Gib es hier ein.
+
+## Geräteverifizierung
+account-verify = Gerät verifizieren
+account-verify-hint = Vergleiche Emoji mit einem anderen Gerät dieses Kontos, um zu bestätigen, dass beide dir gehören.
+account-verify-pending = Ein anderes Gerät möchte dieses Konto verifizieren.
+verify-title = Gerät verifizieren
+verify-intro = Öffne dieses Konto auf deinem anderen Gerät (zum Beispiel Element) und bitte dort um die Verifizierung. Beide Bildschirme zeigen dann dieselben Emoji.
+verify-limits = Hier lassen sich nur deine eigenen Geräte verifizieren. Andere Personen zu verifizieren ist noch nicht möglich.
+verify-state-starting = Frage deine anderen Geräte…
+verify-state-waiting = Warte darauf, dass das andere Gerät annimmt. Bestätige die Anfrage dort.
+verify-state-requested = Ein anderes Gerät möchte verifizieren. Nimm die Anfrage an, um fortzufahren.
+verify-state-ready = Angenommen. Die Emoji erscheinen gleich.
+verify-state-emojis = Vergleiche diese Emoji mit denen auf dem anderen Gerät. Sie müssen gleich sein und in derselben Reihenfolge stehen.
+verify-state-confirmed = Du hast bestätigt. Warte, bis auch das andere Gerät bestätigt.
+verify-state-done = Verifiziert. Dem anderen Gerät wird jetzt vertraut.
+verify-state-cancelled = Die Verifizierung wurde abgebrochen.
+verify-state-failed = Die Verifizierung konnte nicht gestartet werden.
+verify-reason = Angegebener Grund: { $reason }
+verify-start = Verifizierung starten
+verify-accept = Anfrage annehmen
+verify-match = Sie stimmen überein
+verify-no-match = Sie stimmen nicht überein
+verify-cancel = Verifizierung abbrechen
+verify-close = Schließen
+verify-retry = Erneut versuchen
 
 ## Gesperrte Verbindungen
 blocked-title = { $account } ist gesperrt

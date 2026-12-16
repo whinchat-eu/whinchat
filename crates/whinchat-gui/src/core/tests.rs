@@ -16,7 +16,8 @@ use whinchat_protocol::{
     ConnectionState, Conversation, ConversationId, ConversationKind, DataCategory, DataFlow,
     DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
     Person, Presence, PrivacySettings, Reaction, ReactionAction, Result, SecurityInfo,
-    SecurityPolicy, Sender, SignInMethod, SignInPrompt, TrafficRecord, TransportInfo, Verification,
+    SecurityPolicy, Sender, SignInMethod, SignInOutcome, SignInPrompt, TrafficRecord,
+    TransportInfo, Verification, VerificationId,
 };
 
 use super::settings::{Settings, temp_dir};
@@ -30,6 +31,7 @@ mod messaging;
 mod notify;
 mod process;
 mod settingsio;
+mod stepwise;
 mod sync;
 mod talk;
 mod updates;
@@ -816,7 +818,7 @@ fn the_fresh_state_has_the_contracts_defaults() {
     );
     assert_eq!(
         snap.backends_json,
-        r#"[{"id":"corp","kinds":["work","personal"],"needsPassword":false,"needsServer":false}]"#
+        r#"[{"experimental":false,"id":"corp","kinds":["work","personal"],"needsPassword":false,"needsServer":false,"stepwise":false}]"#
     );
     assert_eq!(snap.all_unread, 0);
 }
@@ -873,6 +875,12 @@ struct Fake {
     complete_gate: Gate<std::result::Result<Account, ErrorKind>>,
     /// The (user, password) pairs `sign_in_with_password` was given.
     passwords: Mutex<Vec<(String, String)>>,
+    /// What `continue_sign_in` answers, one per call; an empty script is `Unsupported`.
+    steps: Mutex<std::collections::VecDeque<std::result::Result<SignInOutcome, ErrorKind>>>,
+    /// The (step, input) pairs `continue_sign_in` was given (the call log never holds the input).
+    inputs: Mutex<Vec<(String, String)>>,
+    /// What the verification methods fail with instead of success.
+    verification_error: Mutex<Option<ErrorKind>>,
     caps: Mutex<Capabilities>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
@@ -939,6 +947,9 @@ impl Fake {
             begin_error: Mutex::new(None),
             complete_gate: Mutex::new(None),
             passwords: Mutex::new(Vec::new()),
+            steps: Mutex::new(std::collections::VecDeque::new()),
+            inputs: Mutex::new(Vec::new()),
+            verification_error: Mutex::new(None),
             caps: Mutex::new(all_caps()),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
@@ -991,6 +1002,13 @@ impl Fake {
         let gate = which.lock().unwrap().take();
         if let Some(g) = gate {
             let _ = g.await;
+        }
+    }
+
+    fn verification_result(&self) -> Result<()> {
+        match *self.verification_error.lock().unwrap() {
+            Some(k) => Err(Error::new(k, "x")),
+            None => Ok(()),
         }
     }
 
@@ -1123,6 +1141,69 @@ impl Backend for Fake {
                 Ok(Err(k)) => Err(Error::new(k, "x")),
                 Err(_) => Err(Error::new(ErrorKind::Service, "gone")),
             }
+        })
+    }
+    fn continue_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        input: &'a str,
+    ) -> BoxFuture<'a, Result<SignInOutcome>> {
+        Box::pin(async move {
+            let step = prompt.user_code.clone().unwrap_or_default();
+            // (The call log never holds the input.)
+            self.log(format!("continue {step}"));
+            self.inputs.lock().unwrap().push((step, input.into()));
+            match self.steps.lock().unwrap().pop_front() {
+                Some(Ok(SignInOutcome::Done(account))) => {
+                    *self.accounts.lock().unwrap() = Ok(vec![account.clone()]);
+                    Ok(SignInOutcome::Done(account))
+                }
+                Some(Ok(next)) => Ok(next),
+                Some(Err(k)) => Err(Error::new(k, "x")),
+                None => Err(Error::new(ErrorKind::Unsupported, "no script")),
+            }
+        })
+    }
+    fn start_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        with: &'a AccountId,
+    ) -> BoxFuture<'a, Result<VerificationId>> {
+        Box::pin(async move {
+            self.log(format!("start_verification {account} {with}"));
+            self.verification_result()?;
+            Ok(VerificationId("v1".into()))
+        })
+    }
+    fn accept_verification<'a>(
+        &'a self,
+        _: &'a AccountId,
+        v: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("accept_verification {}", v.0));
+            self.verification_result()
+        })
+    }
+    fn confirm_verification<'a>(
+        &'a self,
+        _: &'a AccountId,
+        v: &'a VerificationId,
+        matches: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("confirm_verification {} {matches}", v.0));
+            self.verification_result()
+        })
+    }
+    fn cancel_verification<'a>(
+        &'a self,
+        _: &'a AccountId,
+        v: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("cancel_verification {}", v.0));
+            self.verification_result()
         })
     }
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {

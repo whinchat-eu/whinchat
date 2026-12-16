@@ -13,6 +13,9 @@ error-not-found = La conversation est introuvable.
 error-permission-denied = Vous n'êtes pas autorisé à faire cela.
 error-invalid-input = Cette saisie n'est pas valide.
 error-unsupported = Cela n'est pas pris en charge.
+error-stepwise-blocked = Telegram n'est pas configuré ou ne peut pas continuer ici. Il faut votre propre identifiant API et hachage API de Telegram (voir docs/telegram.md).
+error-stepwise-unsupported = La bibliothèque de Telegram (TDLib, libtdjson) est introuvable sur cet ordinateur. Installez-la d'abord (voir docs/telegram.md).
+error-stepwise-invalid-input = Cette saisie n'a pas été acceptée. Vérifiez-la et réessayez.
 error-insecure-connection = Cette connexion n'est pas protégée, elle a donc été bloquée. Vous pouvez l'autoriser dans les paramètres du compte.
 error-account-exists = Ce compte est déjà ajouté.
 

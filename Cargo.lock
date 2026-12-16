@@ -6146,6 +6146,7 @@ dependencies = [
  "whinchat-backend-corp",
  "whinchat-backend-matrix",
  "whinchat-backend-selfhosted",
+ "whinchat-backend-telegram",
  "whinchat-ipc",
  "whinchat-protocol",
  "whinchat-tls",
