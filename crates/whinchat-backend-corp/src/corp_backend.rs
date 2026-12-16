@@ -279,9 +279,20 @@ const COUNTED_MESSAGES: usize = 30;
 /// after the read horizon ([`unread::count_after`]), for the first
 /// [`COUNTED_CHATS`] of them; 1 for the rest (and when the messages can't
 /// be read).
-async fn unread_counts(client: &TeamsClient, chats: &[ChatInfo]) -> HashMap<String, u32> {
+async fn unread_counts(
+    client: &TeamsClient,
+    chats: &[ChatInfo],
+    tracker: &UnreadTracker,
+) -> HashMap<String, u32> {
     let me = client.self_mri();
-    let unread: Vec<&ChatInfo> = chats.iter().filter(|c| c.unread).collect();
+    // (What `mark_read` read without telling the server counts as read: a
+    // chat with nothing newer is not unread, one with newer messages counts
+    // only those.)
+    let read_here = |c: &ChatInfo| tracker.read_until_of(&c.id);
+    let unread: Vec<&ChatInfo> = chats
+        .iter()
+        .filter(|c| c.unread && read_here(c).is_none_or(|t| c.activity_ms > t))
+        .collect();
     let counted = futures::future::join_all(unread.iter().take(COUNTED_CHATS).map(|c| async {
         let list = chat::read_messages_data(client, &c.id, COUNTED_MESSAGES)
             .await
@@ -290,7 +301,8 @@ async fn unread_counts(client: &TeamsClient, chats: &[ChatInfo]) -> HashMap<Stri
             .into_iter()
             .map(|m| (m.sender_mri, iso_to_ms(&m.timestamp)))
             .collect();
-        Some(unread::count_after(&list, c.horizon_ms, me.as_deref()))
+        let horizon = c.horizon_ms.max(read_here(c).unwrap_or(0));
+        Some(unread::count_after(&list, horizon, me.as_deref()))
     }))
     .await;
     unread
@@ -310,6 +322,23 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         sent_at_ms: iso_to_ms(&m.timestamp),
         attachments: m.files,
     }
+}
+
+/// The time of the newest message of `conversation` as the service gives it,
+/// else now: what a conversation was read up to, when the server is not told.
+/// shortcut: only text messages are looked at, so a card newer than the last
+/// text counts as unread again; the chat list would need to be asked for it.
+async fn latest_message_ms(conversation: &str) -> i64 {
+    let latest = async {
+        let client = client().await.ok()?;
+        let list = chat::read_messages_data(&client, conversation, 1)
+            .await
+            .ok()?;
+        list.iter().filter_map(|m| iso_to_ms(&m.timestamp)).max()
+    };
+    latest
+        .await
+        .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond())
 }
 
 /// The conversation id of the notes chat.
@@ -434,6 +463,7 @@ impl CorpBackend {
         drop(stop);
         // (The counting task ends with the old stop signal.)
         *self.unread.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.instance.run(UnreadTracker::current).forget_read();
         *self
             .instance
             .run(|| &*LISTENING)
@@ -475,6 +505,13 @@ impl CorpBackend {
             }
         });
         out
+    }
+
+    /// Hands `event` to the open event streams, if there are any.
+    fn tell_unread(&self, event: Event) {
+        if let Some(tx) = &*self.unread.lock().unwrap_or_else(PoisonError::into_inner) {
+            let _ = tx.send(event);
+        }
     }
 
     /// Starts the push loop unless one runs. It ends by itself when its
@@ -626,14 +663,24 @@ impl Backend for CorpBackend {
             Self::holds(account)?;
             // The read marker is what other people see as a read receipt, so
             // it is not sent when the person turned receipts off; the count
-            // here drops either way.
+            // here drops either way, and stays down when the list is read
+            // again (the server's read position did not move).
             if Guard::current().sends_read_receipts() {
                 let client = client().await?;
                 crate::api::messages::mark_chat_read_to_latest(&client, &conversation.0)
                     .await
                     .map_err(|e| map_error(&e))?;
+            } else {
+                let until = latest_message_ms(&conversation.0).await;
+                UnreadTracker::current().read_until(&conversation.0, until);
             }
             UnreadTracker::current().clear(&conversation.0);
+            // (The server's own push of the moved horizon finds the count
+            // cleared already and says nothing.)
+            self.tell_unread(Event::Unread {
+                conversation: conversation.clone(),
+                count: 0,
+            });
             Ok(())
         })
     }
@@ -755,7 +802,7 @@ impl Backend for CorpBackend {
                 .await
                 .map_err(|e| map_error(&e))?;
             let chats = chat::listed_chats(chats, &me);
-            let counts = unread_counts(&client, &chats).await;
+            let counts = unread_counts(&client, &chats, &UnreadTracker::current()).await;
             let mut list: Vec<Conversation> = chats
                 .into_iter()
                 .map(|c| {
@@ -1231,6 +1278,77 @@ mod tests {
         b.set_privacy(&me, &off).await.unwrap();
         b.mark_read(&me, &c).await.unwrap();
         assert_eq!((marks(), unread.get(&c.0)), (1, 0), "no second marker");
+    }
+
+    /// With receipts off the server's read position stays where it was, so
+    /// the list read again must not make the read messages unread again.
+    #[tokio::test]
+    async fn what_was_read_without_a_receipt_stays_read_in_the_next_list() {
+        use crate::test_support::{MockServer, Reply};
+        let server = MockServer::start();
+        let conv =
+            "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19%3Aa%40thread.v2";
+        let message = |id: &str, at: &str| {
+            serde_json::json!({"id": id, "messagetype": "Text", "content": id,
+                "imdisplayname": "Demo Person", "from": "https://x/contacts/8:orgid:them",
+                "originalarrivaltime": at})
+        };
+        let page = Arc::new(Mutex::new(vec![
+            message("1", "2026-12-04T20:00:00.000Z"),
+            message("2", "2026-12-04T20:05:00.000Z"),
+        ]));
+        let served = page.clone();
+        server.on("GET", &format!("{conv}/messages"), move |_| {
+            let mut newest_first = served.lock().unwrap().clone();
+            newest_first.reverse();
+            Reply::json(200, serde_json::json!({ "messages": newest_first }))
+        });
+        let b = backend();
+        let me = me();
+        let c = ConversationId("19:a@thread.v2".into());
+        let off = PrivacySettings {
+            read_receipts: false,
+            ..PrivacySettings::default()
+        };
+        b.set_privacy(&me, &off).await.unwrap();
+        let mut told = b.instance().run(|| b.unread_events(None));
+        b.mark_read(&me, &c).await.unwrap();
+        assert_eq!(
+            told.recv().await.unwrap(),
+            Event::Unread {
+                conversation: c.clone(),
+                count: 0
+            }
+        );
+        let tracker = unread(&b);
+        assert_eq!(
+            tracker.read_until_of(&c.0),
+            iso_to_ms("2026-12-04T20:05:00.000Z")
+        );
+        let chat = |activity: &str| ChatInfo {
+            id: c.0.clone(),
+            unread: true,
+            activity_ms: iso_to_ms(activity).unwrap(),
+            ..ChatInfo::default()
+        };
+        let counts = |chat: ChatInfo| {
+            let (b, tracker) = (&b, tracker.clone());
+            instance::scope(b.instance().clone(), async move {
+                let client = client().await.unwrap();
+                unread_counts(&client, &[chat], &tracker).await
+            })
+        };
+        // Nothing newer: not unread, though the server still says so.
+        assert!(counts(chat("2026-12-04T20:05:00.000Z")).await.is_empty());
+        // One message more: only that one counts.
+        page.lock()
+            .unwrap()
+            .push(message("3", "2026-12-04T20:10:00.000Z"));
+        let counted = counts(chat("2026-12-04T20:10:00.000Z")).await;
+        assert_eq!(counted.get(&c.0), Some(&1));
+        // A sign-out forgets it.
+        b.stop_listening();
+        assert_eq!(tracker.read_until_of(&c.0), None);
     }
 
     #[test]
