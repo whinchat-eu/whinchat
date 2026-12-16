@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-ipc` and `whinchat-host`: process isolation, first half (the
+  interface does not use it yet). Every backend account can run in its own
+  `whinchat-host` process behind a versioned wire protocol (length-prefixed
+  `postcard` frames, 4 MiB limit, total decoders with `decode_frame` and
+  `decode_message` as fuzz entry points). `serve` answers requests of every
+  `Backend` and `BackendFactory` method with a local backend, with cancellation,
+  chunked lists, credit-controlled event and attachment streams, and a check
+  that every call names the one account of the process. `RemoteBackend`
+  implements `Backend` over the wire and survives restarts of the process
+  (events resume after `Reconnecting`, privacy and security settings are
+  replayed). `ProcessBackendFactory` is a `BackendFactory` that starts,
+  watches (heartbeat) and restarts the host processes with backoff and a
+  `ProcessState` per account; the sandbox has a hook. See `docs/ipc.md`.
 - `whinchat-protocol`: the optional parts of the `Backend` contract, all default
   methods that fail with `Unsupported` and new `Capabilities` flags (default
   off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,
