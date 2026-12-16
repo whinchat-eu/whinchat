@@ -106,12 +106,28 @@ before using it. If you find a problem, please open an issue.
 
 ## Licence
 
-GPL-3.0-or-later. See LICENSE.
+Whinchat is licensed under GPL-3.0-or-later. The full text is in `LICENSE`.
 
-The logo and branding files in `assets/branding` are licensed under CC BY-SA 4.0.
-The name "Whinchat" and the logo are reserved as trademarks. See
-`assets/branding/LICENSE`.
+Parts of the code come from other projects under other licences:
 
-Portions derived from OST (https://github.com/RandyNorthrup/ost),
-Copyright (c) 2026 Randy Northrup, MIT licence. See
-THIRD-PARTY-LICENSES.md.
+- Parts of the protocol layer in `crates/whinchat-backend-corp` are derived
+  from OST (https://github.com/RandyNorthrup/ost), Copyright (c) 2026 Randy
+  Northrup, MIT licence. The files keep their SPDX lines. The list of derived
+  files, the changes made and the MIT text are in `THIRD-PARTY-LICENSES.md`.
+
+Artwork and fonts shipped with the program:
+
+- The logo and branding files in `assets/branding` (also copied to
+  `crates/whinchat-gui/qml/assets/brand`) are an original work of the project,
+  licensed under CC BY-SA 4.0. The text is in `assets/branding/CC-BY-SA-4.0.txt`,
+  the notice in `assets/branding/LICENSE`. The name "Whinchat" and the logo are
+  reserved as trademarks; the licence grants no right to use them in a way that
+  suggests an official or endorsed product.
+- The icons in `crates/whinchat-gui/qml/assets/icons` are Phosphor Icons,
+  Copyright (c) 2023 Phosphor Icons, MIT licence.
+- The fonts in `crates/whinchat-gui/qml/assets/fonts` are Atkinson Hyperlegible
+  (Regular and Bold), Copyright 2020 Braille Institute of America, Inc., SIL
+  Open Font License 1.1.
+
+The MIT text for the icons and the OFL text for the fonts are in
+`THIRD-PARTY-LICENSES.md`.
