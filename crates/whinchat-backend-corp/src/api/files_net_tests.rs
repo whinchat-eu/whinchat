@@ -609,17 +609,17 @@ async fn thumbnails_are_graphs_c960x540_or_none() {
 fn saved_files_stay_in_their_folder_and_take_free_names() {
     let dir = scratch("save");
     let a = save_unique(&dir, "../../escape.txt", b"1").unwrap();
-    assert_eq!(a, dir.join("escape.txt"));
-    let b = save_unique(&dir, "escape.txt", b"2").unwrap();
-    assert_eq!(b, dir.join("escape (1).txt"));
-    let c = save_unique(&dir, "escape.txt", b"3").unwrap();
-    assert_eq!(c, dir.join("escape (2).txt"));
+    assert_eq!(a, dir.join("_.._escape.txt"));
+    let b = save_unique(&dir, "../../escape.txt", b"2").unwrap();
+    assert_eq!(b, dir.join("_.._escape (1).txt"));
+    let c = save_unique(&dir, "../../escape.txt", b"3").unwrap();
+    assert_eq!(c, dir.join("_.._escape (2).txt"));
     assert_eq!(std::fs::read(&c).unwrap(), b"3");
     // A name that is no file name at all.
     let d = save_unique(&dir, "..", b"4").unwrap();
-    assert_eq!(d, dir.join("download"));
+    assert_eq!(d, dir.join("file"));
     let e = save_unique(&dir, "", b"5").unwrap();
-    assert_eq!(e, dir.join("download (1)"));
+    assert_eq!(e, dir.join("file (1)"));
     let f = save_unique(&dir, "README", b"6").unwrap();
     let g = save_unique(&dir, "README", b"7").unwrap();
     assert_eq!((f, g), (dir.join("README"), dir.join("README (1)")));

@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use super::client::TeamsClient;
 
 /// Teams' folder for files shared in chats.
-const CHAT_FILES_FOLDER: &str = "Microsoft Teams Chat Files";
+pub(crate) const CHAT_FILES_FOLDER: &str = "Microsoft Teams Chat Files";
 /// Graph's limit for a single-request upload; larger files use a session.
-const SIMPLE_UPLOAD_MAX: usize = 4 * 1024 * 1024;
+pub(crate) const SIMPLE_UPLOAD_MAX: usize = 4 * 1024 * 1024;
 /// Upload session chunk: a multiple of 320 KiB, as Graph requires.
 const CHUNK: usize = 16 * 320 * 1024;
 /// The largest file the app will send.
@@ -258,6 +258,18 @@ pub async fn upload_for_chat(
         // Read from disk a chunk at a time (TASK-0470).
         upload_file_in_session(client, &item_path, path).await?
     };
+    finish_chat_upload(client, chat_id, &name, &item).await
+}
+
+/// What follows the upload of a chat file: share it with the chat's other
+/// members and make the `properties.files` entry for the message. `item` is
+/// Graph's reply to the upload.
+pub(crate) async fn finish_chat_upload(
+    client: &TeamsClient,
+    chat_id: &str,
+    name: &str,
+    item: &serde_json::Value,
+) -> Result<serde_json::Value> {
     let item_id = item["id"]
         .as_str()
         .context("Upload reply has no id")?
@@ -312,7 +324,7 @@ pub async fn upload_for_chat(
     let unique = ids["listItemUniqueId"]
         .as_str()
         .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_ascii_lowercase);
-    let final_name = full["name"].as_str().unwrap_or(&name).to_string();
+    let final_name = full["name"].as_str().unwrap_or(name).to_string();
     let file_type = ext_of(&final_name);
     Ok(serde_json::json!({
         "itemid": unique,
@@ -426,11 +438,57 @@ pub(crate) async fn upload_file_in_session_with(
     conflict: &str,
     sent: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<serde_json::Value> {
-    use tokio::io::AsyncReadExt;
     let mut file = tokio::fs::File::open(path)
         .await
         .with_context(|| format!("Cannot read {}", path.display()))?;
-    let total = usize::try_from(file.metadata().await?.len()).context("File too large")?;
+    let total = file.metadata().await?.len();
+    upload_in_session(client, item_path, &mut file, total, conflict, sent).await
+}
+
+/// Ends an upload session that was not finished (Graph keeps its partial
+/// file for days otherwise): armed while the session runs, it asks Graph to
+/// drop the session when the upload is dropped half way (the caller gave up)
+/// or failed. The address is pre-authorised and goes without a token.
+struct SessionGuard {
+    url: Option<String>,
+}
+
+impl SessionGuard {
+    fn done(&mut self) {
+        self.url = None;
+    }
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        let Some(url) = self.url.take() else { return };
+        // (Without a runtime, the process is ending; the session expires.)
+        if tokio::runtime::Handle::try_current().is_ok() {
+            crate::instance::spawn(async move {
+                let _ = crate::auth::token_hosts::transfer_client()
+                    .delete(&url)
+                    .send()
+                    .await;
+            });
+        }
+    }
+}
+
+/// Uploads `total` bytes from `reader` through a Graph upload session, one
+/// chunk at a time (never more than [`CHUNK`] bytes are held). The reader
+/// must hold exactly `total` bytes: a shorter one fails, and so does one
+/// with more (the file changed while it went up). The session is ended
+/// again when the upload fails or is dropped.
+pub(crate) async fn upload_in_session(
+    client: &TeamsClient,
+    item_path: &str,
+    reader: &mut (impl tokio::io::AsyncRead + Unpin),
+    total: u64,
+    conflict: &str,
+    sent: &(dyn Fn(u64) + Send + Sync),
+) -> Result<serde_json::Value> {
+    use tokio::io::AsyncReadExt;
+    let total = usize::try_from(total).context("File too large")?;
     if total == 0 {
         bail!("The file is empty");
     }
@@ -447,6 +505,9 @@ pub(crate) async fn upload_file_in_session_with(
         .as_str()
         .context("No upload URL")?
         .to_string();
+    let mut session_guard = SessionGuard {
+        url: Some(url.clone()),
+    };
     // The upload URL is pre-authorised; it must not get a bearer token.
     // One client for all the chunks (the transfer client: no read
     // timeout for a slow chunk).
@@ -455,7 +516,8 @@ pub(crate) async fn upload_file_in_session_with(
     loop {
         let end = (start + CHUNK).min(total);
         let mut body = vec![0; end - start];
-        file.read_exact(&mut body)
+        reader
+            .read_exact(&mut body)
             .await
             .context("Reading the file")?;
         let resp = http
@@ -475,6 +537,13 @@ pub(crate) async fn upload_file_in_session_with(
         }
         sent(end as u64);
         if end == total {
+            // The file may have grown while it went up: then what went up
+            // is not what was meant.
+            let mut extra = [0u8; 1];
+            if reader.read(&mut extra).await.context("Reading the file")? != 0 {
+                bail!("The file changed while it was uploaded");
+            }
+            session_guard.done();
             return resp.json().await.context("Upload reply");
         }
         start = end;
@@ -758,13 +827,8 @@ pub async fn save_unique_stream(
 /// both take it).
 fn create_unique(dir: &Path, name: &str) -> Result<(std::fs::File, PathBuf)> {
     std::fs::create_dir_all(dir)?;
-    // Never let a remote name escape the folder.
-    let safe = Path::new(name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
-        .unwrap_or("download")
-        .to_string();
+    // Never let a remote name escape the folder: the one shared sanitiser.
+    let safe = whinchat_protocol::sanitize_filename(name);
     let mut target = dir.join(&safe);
     let stem = Path::new(&safe)
         .file_stem()
