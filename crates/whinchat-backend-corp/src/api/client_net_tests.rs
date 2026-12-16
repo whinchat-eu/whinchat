@@ -752,6 +752,19 @@ async fn a_short_chat_service_wait_is_waited_out_and_an_answer_opens_the_gate() 
     );
 }
 
+// A test server's port is reused within a run, and `MockServer::start` forgets
+// what an earlier server on it left: a 429 held for a gone server must not
+// throttle a later one.
+#[tokio::test]
+async fn a_test_servers_gate_can_be_forgotten() {
+    let server = MockServer::start();
+    let url = format!("{CHAT}/19%3Agated%40thread.v2");
+    chat_gate::note(&url, 429, Some(Duration::from_secs(30)));
+    assert!(!chat_gate::remaining(&url).is_zero());
+    chat_gate::forget_test_server(server.address());
+    assert!(chat_gate::remaining(&url).is_zero());
+}
+
 #[test]
 fn the_backoff_steps_as_teams_does() {
     let s = |n| chat_gate::backoff(n).as_secs_f64();

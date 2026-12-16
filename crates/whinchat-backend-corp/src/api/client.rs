@@ -1060,6 +1060,19 @@ pub mod chat_gate {
         k
     }
 
+    /// A test's server starts with open gates: its address (an ephemeral
+    /// port) may be one an earlier test's server had, whose 429 is still
+    /// held here.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn forget_test_server(addr: std::net::SocketAddr) {
+        let mut gates = GATES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(m) = gates.as_mut() {
+            m.retain(|k, _| !k.ends_with(&format!("@{addr}")));
+        }
+    }
+
     /// Teams' backoff after the `n`th 429 in a row that named no wait
     /// (without its random part: the low end of each step).
     pub fn backoff(n: u32) -> Duration {
