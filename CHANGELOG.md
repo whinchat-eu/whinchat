@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   findings (release build of `whinchat-gui`, `sigaltstack` in the decoder filter under the
   Flatpak, tray menu).
 
+### Fixed
+
+- `whinchat-gui`: the tray icon now appears. It was a Qt Labs Platform `SystemTrayIcon` whose
+  menu needs Qt Widgets, so under the program's `QGuiApplication` nothing was registered. The core
+  now serves a StatusNotifierItem with a dbusmenu itself (Open, Pause, Quit; the unread number as
+  pixels) through the D-Bus library the notifications already use: no Qt Labs, no new crate.
+  "Closing the window keeps Whinchat in the tray" only takes effect while a tray host really shows
+  the icon; if the panel goes away while the window is hidden, the window comes back.
+
 ### Changed
 
 - The corp, Talk and update-check HTTP clients say `no_gzip()` explicitly (and enable
@@ -120,8 +129,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notification interface), a weekly do-not-disturb schedule and the notification settings per
   area (new settings page "Notifications"), a manual pause (30 minutes, 1 hour, until tomorrow
   morning) in the rail and the tray menu, rate limits (one per conversation per 3 s, ten a
-  minute, then one summary), a tray icon with the number of unread messages (Qt Labs Platform,
-  no new library; closing to the tray is a setting, off by default), the unread number in the
+  minute, then one summary), a tray icon with the number of unread messages (a StatusNotifierItem
+  served by the core, no new library; closing to the tray is a setting, off by default), the unread number in the
   window title and as a launcher badge. Notifications are local and use no network. In `--demo`
   they are listed on the settings page instead of shown. See `docs/gui-contract.md`.
 - Message actions in both backends (`docs/backend-contract.md`): replies, mentions (on send and on

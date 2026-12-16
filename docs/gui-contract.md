@@ -488,19 +488,39 @@ skipped message does not count toward the limits.
   a session bus it does nothing and logs once. Tests use `RecordingSink`; `--demo` records
   instead of showing and lists the notifications on the settings page (`recordedJson`).
   Everything is local, no network request is made.
-- **Tray.** `Tray.qml` is a `Qt.labs.platform` `SystemTrayIcon` (a StatusNotifierItem through
-  Qt; Qt Labs Platform is part of Qt Declarative and needs only Qt Widgets, which Qt Base
-  ships; no extra library, no extra crate). Chosen over `ksni` (it would bring `zbus` 5, whose
-  unmaintained crates the project avoids, see `whinchat-backend-corp/Cargo.toml`, and the
-  Unlicense) and over a hand-written DBusMenu. It is loaded
-  through a `Loader` so that a missing module or tray leaves the rest alone; no tray host: the
-  program logs once (`reportTray`) and keeps working. The icon is the application icon; with
-  unread messages it is a generated 64 by 64 badge with the number (`99+` above 99, drawn in
-  `core/trayicon.rs`, written as a PNG in `$XDG_RUNTIME_DIR/whinchat`, `trayIcon` is its
-  `file://` address). Menu: Open, Pause notifications (30 minutes, 1 hour, until tomorrow,
-  resume), Quit. A click on the icon shows the window. "Closing the window keeps Whinchat in the
-  tray" (`closeToTray`, default off) hides the window instead of closing it, only while a tray
-  exists.
+- **Tray.** The core serves the tray itself (`core/sni.rs`, Linux): a `StatusNotifierItem`
+  (`org.kde.StatusNotifierItem` at `/StatusNotifierItem`) and its menu as `com.canonical.dbusmenu`
+  (at `/MenuBar`), over the connection that already carries the notifications (zbus through
+  `ashpd`; no new crate, no Qt Widgets, no QML). The first version used `Qt.labs.platform`
+  (`SystemTrayIcon` with a `Platform.Menu`); its menu needs a platform menu from the theme or
+  a `QApplication`, which this program (a `QGuiApplication`) does not have, so no icon was
+  ever registered (`No native Menu implementation available. Qt Labs Platform requires Qt
+  Widgets`). `ksni` was rejected for its own `zbus` 5 and the Unlicense; a hand-written item
+  on the `zbus` we have is about 400 lines and gives something Qt cannot: the program *knows*
+  whether an icon is shown. The item registers with `org.kde.StatusNotifierWatcher` by object
+  path (the watcher takes the sender's unique name), so it needs no bus name of its own, which
+  matters in a sandbox. `core/tray.rs` is the pure part: `TrayState` (unread number, pause on,
+  translated labels), the menu (`menu`, `event_of`), the `TrayHost` trait (`update`,
+  `on_event`) with `NoTray` and a recording fake for tests.
+  - Icon: the application icon by name; with unread messages `IconPixmap` is a generated 64 by
+    64 badge with the number (`99+` above 99, `core/trayicon.rs`, sent as ARGB pixels, no file).
+    The tooltip says how many are unread.
+  - Menu: Open, Pause notifications (30 minutes, 1 hour, until tomorrow, resume while paused),
+    a line, Quit. A click on the icon shows the window (`showRequest`); Quit asks the window to
+    quit (`quitRequest`, `Main.qml` calls `Qt.quit()`).
+  - Availability: `trayAvailable` is true only while a watcher exists *and* reports a host
+    (`IsStatusNotifierHostRegistered`). The item registers again when the watcher appears (the
+    panel restarts) and the program learns when it goes. With no session bus, no watcher or no
+    host the program logs once (`no tray icon (...)`) and goes on; nothing waits for the tray.
+  - "Closing the window keeps Whinchat in the tray" (`closeToTray`, default off) is only in
+    force while `keepInTray` is true: chosen *and* `trayAvailable`. Otherwise the window closes
+    and the program quits as usual. When `keepInTray` turns false while the window is hidden
+    (the panel died, or the choice was switched off) `Main.qml` shows the window again, so a
+    hidden window never outlives its icon.
+  - Tests: `core/sni/tests.rs` runs the item against a private `dbus-daemon` (scratch directory,
+    own socket, not the session) with a fake watcher: registration, host flag, late and
+    vanishing watcher, pixels, tooltip, menu layout and clicks, no bus. Without a `dbus-daemon`
+    program they stop early. `core/tests/notify.rs` covers the hub side (`keepInTray`).
 - **Window title** is `(N) Whinchat` while `Notifications.unread` is above 0.
 
 `Notifications` singleton:
@@ -511,10 +531,11 @@ skipped message does not count toward the limits.
 | `pausedUntilMs` | double | end of the manual pause (ms since the epoch), 0 for none |
 | `closeToTray` | bool | the tray choice |
 | `unread` | int | unread of all accounts (same as `App.allUnread`) |
-| `trayIcon` | string | `file://` address of the badge icon, `""` for the plain application icon |
 | `showRequest` | int | grows when the window is to be shown (click on a notification, tray Open); `Main.qml` shows, raises and activates the window |
 | `recordedJson` | string | `[{"title","body"}]` of what a recording sink got (`--demo`); `""` for the real sink |
-| `trayAvailable` | bool | set by `reportTray`; the settings page notes when there is no tray |
+| `quitRequest` | int | grows when the tray menu chose Quit; `Main.qml` quits |
+| `trayAvailable` | bool | a tray host shows the icon; the settings page notes when there is none |
+| `keepInTray` | bool | `closeToTray` and `trayAvailable`: only then closing the window hides it instead of quitting |
 
 | Call | Effect |
 |---|---|
@@ -526,7 +547,6 @@ skipped message does not count toward the limits.
 | `pause(how)` | see above; an unknown `how` is ignored |
 | `windowActive(on)` | `Main.qml` reports whether the window is shown and active |
 | `openConversation(accountId, convId)`, `showWindow()` | what a click on a notification or the tray does (select, then `showRequest`) |
-| `reportTray(available)` | the tray icon is there or not; logs once when not |
 
 ## Update check
 

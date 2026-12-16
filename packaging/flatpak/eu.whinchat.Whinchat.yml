@@ -25,7 +25,8 @@ finish-args:
   # is always reachable and is the preferred way. This name is kept for the fallback
   # to the older interface where there is no portal.
   - --talk-name=org.freedesktop.Notifications
-  # The tray icon (StatusNotifierItem through Qt): the watcher where icons register.
+  # The tray icon (a StatusNotifierItem the app serves itself): the watcher where icons
+  # register. The item is registered by object path, so no --own-name is needed.
   - --talk-name=org.kde.StatusNotifierWatcher
   # Qt WebEngine (sign-in window): Chromium's own sandbox needs user namespaces,
   # which the Flatpak sandbox does not give nested processes (the BaseApp for Qt 6

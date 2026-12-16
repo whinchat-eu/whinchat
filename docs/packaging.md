@@ -38,7 +38,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | `--share=network` | the backends |
 | `--talk-name=org.freedesktop.secrets` | Secret Service (tokens). The crate talks to it directly, so the name is needed. |
 | `--talk-name=org.freedesktop.Notifications` | tested: without it the name is invisible in the sandbox. The app notifies through the portal (`org.freedesktop.portal.Notification`, reachable without any permission) and falls back to this older interface when there is no portal; keep the line for that fallback. |
-| `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon (StatusNotifierItem, through Qt): Qt registers its icon with the watcher. Without the name the tray is not shown and the window closes normally (no crash). Not verified in a running Flatpak (no desktop session on the build machine); if the icon does not appear, the item's own bus name `org.kde.StatusNotifierItem-*` may need `--own-name` as well. |
+| `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon: the app serves a StatusNotifierItem itself and registers it with the watcher by object path, so it needs no bus name of its own (no `--own-name`; verified in a running Flatpak on Plasma/Wayland). Without the watcher name no icon is shown and the window closes normally (no crash). |
 | `--env=QTWEBENGINEPROCESS_PATH=/app/bin/QtWebEngineProcess` | where the BaseApp's WebEngine helper is. |
 | `QTWEBENGINE_DISABLE_SANDBOX=1` | Chromium's own sandbox cannot nest in Flatpak; the Flatpak sandbox is the boundary. |
 
@@ -148,15 +148,21 @@ These were found while packaging; they are not changed by the packaging commits.
    calls `sigaltstack` on exit. Fix: add `libc::SYS_sigaltstack` to `DECODER` (harmless:
    it can only set the stack for the signal handler of the process itself). The check
    `decoder ... ends cleanly` in `package-check.sh` fails until then.
-3. **Tray icon does not appear** in the Flatpak (KDE session, Wayland): the app prints
+3. **Tray icon did not appear** in the Flatpak (KDE session, Wayland): the app printed
    `ERROR: No native Menu implementation available. Qt Labs Platform requires Qt Widgets on
-   this setup.` and no `org.kde.StatusNotifierItem-*` name is registered. The cause is
-   `Platform.Menu` in `qml/Tray.qml`: Qt Labs Platform needs a platform menu from the
-   theme or a `QApplication`; the app is a `QGuiApplication`. The same error appeared with
-   the `kde`, `generic`, `gtk3` and `xdgdesktopportal` platform themes. Not tested on the
-   host outside the Flatpak (no release GUI build of this state), so it may affect Arch too.
-   The `--talk-name=org.kde.StatusNotifierWatcher` line is unchanged; whether
-   `--own-name=org.kde.StatusNotifierItem-*` is needed can only be tested once the menu works.
+   this setup.` and registered no item. Cause: `Platform.Menu` of Qt Labs Platform needs a
+   platform menu from the theme or a `QApplication`; the app is a `QGuiApplication`. Fixed
+   by not using Qt for the tray: the core serves the StatusNotifierItem and its dbusmenu
+   itself (`crates/whinchat-gui/src/core/sni.rs`, `docs/gui-contract.md`). Checked with
+   `scripts/package-check.sh --flatpak-only --keep` and then
+   `flatpak run ... eu.whinchat.Whinchat --demo --delay 40000` on a running Plasma/Wayland
+   session (with the session bus passed through; `package-check.sh` itself runs the app
+   without one): `busctl --user get-property org.kde.StatusNotifierWatcher
+   /StatusNotifierWatcher org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems`
+   gained `:1.N/StatusNotifierItem`; `IconName`, `ToolTip` (`Whinchat, 24 unread`), `Menu` and
+   `GetLayout` of the item answered through the sandbox's bus proxy; `Event` with `clicked`
+   on Quit made the app exit. Not checked: how the panel draws the icon and its menu (no
+   screen access), a click with the mouse.
 4. Without a release profile the binaries are large (`profile.release` has no `lto`, no
    `codegen-units = 1`, no `panic = abort` and relies on `strip` of the packager). Not a bug;
    a size option for later.
