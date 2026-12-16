@@ -9,6 +9,9 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property bool active: true
+    // The account is not connected: the history is read from the cache and nothing can be sent.
+    property bool offline: false
+    readonly property bool usable: active && !offline
     property string accountId: App.currentAccountId
     property string convId: App.currentConvId
     property string accountName: App.currentAccountName
@@ -22,7 +25,7 @@ Rectangle {
     }
     function send() {
         const t = input.text.trim()
-        if (t === "" || !active)
+        if (t === "" || !usable)
             return
         App.sendMessage(accountId, convId, t)
         input.clear()
@@ -81,13 +84,13 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 TextArea {
                     id: input
-                    enabled: root.active
+                    enabled: root.usable
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontBody
                     color: Theme.text
-                    placeholderText: App.tr("composer-placeholder", App.revision)
+                    placeholderText: App.tr(root.offline ? "cache-composer-offline" : "composer-placeholder", App.revision)
                     placeholderTextColor: Theme.muted
                     selectionColor: Theme.accent
                     selectedTextColor: Theme.accentText
@@ -115,7 +118,7 @@ Rectangle {
         IconButton {
             id: sendButton
             Layout.alignment: Qt.AlignBottom
-            enabled: root.active && input.text.trim() !== ""
+            enabled: root.usable && input.text.trim() !== ""
             glyph: "paper-plane-right"
             tip: App.tr(root.ctrlToSend ? "shortcut-send-ctrl-hint" : "composer-send-hint", App.revision)
             Accessible.name: App.tr("composer-send", App.revision)

@@ -85,6 +85,11 @@ ApplicationWindow {
             chatOpen = true
         }
     }
+    // A search hit: the conversation opens in the first pane, scrolled to the message.
+    function openMessage(accountId, convId, messageId) {
+        App.openMessage(accountId, convId, messageId)
+        chatOpen = true
+    }
     function openInSplit(accountId, convId) {
         if (width < Theme.splitBelow)
             return
@@ -271,6 +276,7 @@ ApplicationWindow {
                     Layout.preferredWidth: Theme.sidebarWidth
                     onChosen: (accountId, convId) => win.openConversation(accountId, convId)
                     onSplitRequested: (accountId, convId) => win.openInSplit(accountId, convId)
+                    onMessageRequested: (accountId, convId, messageId) => win.openMessage(accountId, convId, messageId)
                     onSettingsRequested: win.openSettings("general")
                     onAccountsRequested: id => win.openSettings("accounts", id)
                 }

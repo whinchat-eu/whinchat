@@ -1,6 +1,5 @@
-//! The data key and the cipher of the cache: the AEAD "XChaCha20" with "Poly1305"
-//! (`RustCrypto`, pure Rust), a random 192-bit nonce per record, a random
-//! 256-bit secret per account.
+//! The cipher of the cache: `XChaCha20Poly1305` from `RustCrypto` (pure Rust), a random
+//! 192-bit nonce per record and a random 256-bit secret per account.
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
