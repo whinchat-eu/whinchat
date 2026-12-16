@@ -385,8 +385,12 @@ async fn settings_are_saved_forgotten_with_their_area_and_read_back() {
         },
     );
     let path = r.h.dir.join("gui.json");
+    // Every change is its own write; the last one has all of them.
     until_ok("saved", || {
-        read_json(&path)["notifications"]["closeToTray"] == true
+        let n = &read_json(&path)["notifications"];
+        n["closeToTray"] == true
+            && n["areas"][0]["enabled"] == false
+            && n["all"]["schedule"][0]["start"] == "22:00"
     })
     .await;
     let j = read_json(&path);
