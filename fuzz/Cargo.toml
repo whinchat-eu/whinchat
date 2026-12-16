@@ -22,6 +22,7 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 getrandom = "0.4"
 zeroize = "1"
 whinchat-protocol = { path = "../crates/whinchat-protocol" }
+whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
 
@@ -115,6 +116,34 @@ bench = false
 [[bin]]
 name = "cache_segment"
 path = "fuzz_targets/cache_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filename_sanitize"
+path = "fuzz_targets/filename_sanitize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_frame"
+path = "fuzz_targets/wire_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_message"
+path = "fuzz_targets/wire_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decoder_frame"
+path = "fuzz_targets/decoder_frame.rs"
 test = false
 doc = false
 bench = false

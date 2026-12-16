@@ -12,7 +12,8 @@
 //!   Chromium's Flatpaks take policies), else
 //!   `/run/host/etc/whinchat/policy.json` when the admin granted `host-etc`.
 //!
-//! The file is read once, when the app starts. A key that's set locks that
+//! The file is read once for each backend instance (a snapshot, on first use),
+//! and again only when [`reload`] is called. A key that's set locks that
 //! setting to the value given; a key that's left out leaves the setting to
 //! the user. Unknown keys and keys with a wrong value are ignored with a
 //! warning (the policy report lists them); a file that isn't a
@@ -21,7 +22,9 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, PoisonError, RwLock};
+
+use crate::instance::Scoped;
 
 /// The schema version this version reads. A file with a newer one is still
 /// read: the keys this the app knows apply, the rest are ignored with a
@@ -281,16 +284,45 @@ pub fn paths() -> Vec<PathBuf> {
     }
 }
 
-/// The policy in force, read once.
-pub fn loaded() -> &'static Loaded {
-    static LOADED: OnceLock<Loaded> = OnceLock::new();
-    LOADED.get_or_init(|| {
-        paths()
+/// The policy snapshot of each backend instance: read on first use and kept
+/// until [`reload`], so a change of the file moves no instance by itself and
+/// an instance's answers do not depend on when another one started.
+static SNAPSHOT: Scoped<RwLock<Option<Arc<Loaded>>>> = Scoped::new(|| RwLock::new(None));
+
+fn read_files(paths: &[PathBuf]) -> Arc<Loaded> {
+    Arc::new(
+        paths
             .iter()
             .map(|p| load_from(p))
             .find(|l| l.source.is_some())
-            .unwrap_or_default()
-    })
+            .unwrap_or_default(),
+    )
+}
+
+/// The current instance's policy snapshot, read on first use.
+pub fn loaded() -> Arc<Loaded> {
+    if let Some(l) = SNAPSHOT
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return l.clone();
+    }
+    let mut slot = SNAPSHOT.write().unwrap_or_else(PoisonError::into_inner);
+    slot.get_or_insert_with(|| read_files(&paths())).clone()
+}
+
+/// Reads the policy files again for the current instance and returns the
+/// new snapshot (the next [`loaded`] and [`current`] see it).
+pub fn reload() -> Arc<Loaded> {
+    reload_from(&paths())
+}
+
+/// [`reload`] from `paths` (first found wins).
+pub(crate) fn reload_from(paths: &[PathBuf]) -> Arc<Loaded> {
+    let l = read_files(paths);
+    *SNAPSHOT.write().unwrap_or_else(PoisonError::into_inner) = Some(l.clone());
+    l
 }
 
 /// Log where the policy in force came from and what was ignored (once
@@ -305,9 +337,9 @@ pub fn log_in_force() {
     }
 }
 
-/// The policy in force.
-pub fn current() -> &'static Policy {
-    &loaded().policy
+/// The policy in force for the current instance (a copy of its snapshot).
+pub fn current() -> Policy {
+    loaded().policy.clone()
 }
 
 /// Why a sign-in is refused.

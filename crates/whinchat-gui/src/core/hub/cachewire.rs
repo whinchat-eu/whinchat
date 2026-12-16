@@ -211,18 +211,6 @@ impl Inner {
             })
     }
 
-    /// After a reconnect: the lists and the shown histories are asked again; what comes
-    /// replaces and extends what the cache showed (merged by message id).
-    pub(super) fn resync(self: &Arc<Self>, key: &str) {
-        let (inner, key) = (self.clone(), key.to_string());
-        self.spawn(async move {
-            inner.reload_conversations(&key).await;
-            for job in inner.read(|s| s.pane_jobs(&key)) {
-                inner.load_history(job);
-            }
-        });
-    }
-
     // ---- search ----
 
     pub(super) fn search(self: &Arc<Self>, query: &str, filters: &str) {

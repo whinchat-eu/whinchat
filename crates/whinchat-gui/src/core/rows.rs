@@ -154,6 +154,16 @@ pub struct AccountRow {
     /// calendar, calls, reactions, attachments, readReceipts, typingIndicator,
     /// presence, linkPreviews
     pub caps: [bool; 8],
+    /// `starting`, `running`, `restarting`, `failed`, `stopped`; `""` when the
+    /// backend runs in this process.
+    pub process_state: String,
+    /// The plain-language message about the process; `""` while it runs.
+    pub process_text: String,
+    /// The tooltip: the number of restarts (and the reason of a failure).
+    pub process_tip: String,
+    pub process_restarts: u32,
+    /// What the host reported about its sandbox; `""` for nothing known.
+    pub sandbox_summary: String,
 }
 
 impl Row for AccountRow {
@@ -184,6 +194,11 @@ impl Row for AccountRow {
         "capLinkPreviews",
         "syncOut",
         "syncIn",
+        "processState",
+        "processText",
+        "processTip",
+        "processRestarts",
+        "sandboxSummary",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -206,6 +221,11 @@ impl Row for AccountRow {
             r @ 16..=23 => Cell::Bool(self.caps[r - 16]),
             24 => Cell::Bool(self.sync_out),
             25 => Cell::Bool(self.sync_in),
+            26 => s(&self.process_state),
+            27 => s(&self.process_text),
+            28 => s(&self.process_tip),
+            29 => Cell::Int(i64::from(self.process_restarts)),
+            30 => s(&self.sandbox_summary),
             _ => Cell::Str(String::new()),
         }
     }
@@ -247,6 +267,8 @@ pub struct ConvRow {
     pub account_abbr: String,
     pub account_name: String,
     pub level: String,
+    /// What the row shows may be out of date: the account's process does not run.
+    pub stale: bool,
 }
 
 impl Row for ConvRow {
@@ -264,6 +286,7 @@ impl Row for ConvRow {
         "accountAbbr",
         "accountName",
         "level",
+        "stale",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -280,6 +303,7 @@ impl Row for ConvRow {
             10 => s(&self.account_abbr),
             11 => s(&self.account_name),
             12 => s(&self.level),
+            13 => Cell::Bool(self.stale),
             _ => Cell::Str(String::new()),
         }
     }
@@ -524,8 +548,8 @@ mod tests {
             "9"
         );
         for (roles, cells) in [
-            (AccountRow::ROLES.len(), 26),
-            (ConvRow::ROLES.len(), 13),
+            (AccountRow::ROLES.len(), 31),
+            (ConvRow::ROLES.len(), 14),
             (MsgRow::ROLES.len(), 9),
             (TrafficRow::ROLES.len(), 10),
             (SheetRow::ROLES.len(), 6),

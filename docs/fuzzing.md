@@ -67,7 +67,9 @@ A parser that is private gets a small public entry in a `fuzzing` module
 that exists only under `#[cfg(fuzzing)]` (set by cargo-fuzz, never by a normal
 build), marked `#[doc(hidden)]`, for example
 `whinchat_backend_corp::trouter::fuzzing`, `net::fuzzing`,
-`api::messages::fuzzing` and `whinchat_backend_selfhosted::fuzzing`. There is
+`api::messages::fuzzing`, `whinchat_backend_selfhosted::fuzzing` and
+`whinchat_protocol::filename::fuzzing` (target `filename_sanitize`: the file name
+sanitiser, the unique-name helper, the content check and the download guard). There is
 no Cargo feature for it and no change to a shipped binary. The workspace
 lint config lists `cfg(fuzzing)` as a known cfg.
 

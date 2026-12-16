@@ -42,7 +42,7 @@ prepare() {
 build() {
     cd "$(_dir)"
     _rustenv
-    cargo build --frozen --release -p whinchat-gui -p whinchat-cli
+    cargo build --frozen --release -p whinchat-gui -p whinchat-host -p whinchat-cli
 }
 
 check() {
@@ -57,6 +57,8 @@ check() {
 package() {
     cd "$(_dir)"
     install -Dm755 target/release/whinchat "$pkgdir/usr/bin/whinchat"
+    # The backends run in their own processes; whinchat looks for this next to itself.
+    install -Dm755 target/release/whinchat-host "$pkgdir/usr/bin/whinchat-host"
     install -Dm755 target/release/whinchat-cli "$pkgdir/usr/bin/whinchat-cli"
     install -Dm644 assets/linux/eu.whinchat.Whinchat.desktop \
         "$pkgdir/usr/share/applications/eu.whinchat.Whinchat.desktop"

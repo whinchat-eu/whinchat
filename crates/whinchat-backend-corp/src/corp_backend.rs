@@ -18,10 +18,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{broadcast, watch};
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
-    ConnectionState, Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind,
-    Event, Message, MessageId, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy,
-    Sender, SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
+    BackendFactory, BoxFuture, BoxStream, Capabilities, ConnectionState, Conversation,
+    ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Message, MessageId,
+    Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod,
+    SignInPrompt, sanitize_filename,
 };
 
 use whinchat_protocol::privacy::feature;
@@ -50,7 +51,7 @@ enum Pending {
 static LISTENING: Scoped<Mutex<Option<u64>>> = Scoped::new(|| Mutex::new(None));
 
 /// The numbers of push loops.
-static NEXT_LOOP: AtomicU64 = AtomicU64::new(1);
+static NEXT_LOOP: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(1));
 
 /// The backend for the corporate messaging service.
 pub struct CorpBackend {
@@ -107,10 +108,37 @@ impl CorpBackend {
         }
     }
 
+    /// Sets the language of this backend's texts from a tag such as `de`,
+    /// `de-DE` or `en_GB` (English when it has no texts). The language is the
+    /// backend's own: another backend in the process keeps its.
+    pub fn set_language(&self, tag: &str) {
+        self.instance.run(|| crate::i18n::install(tag));
+    }
+
+    /// The language tag set with [`Self::set_language`] (empty: English).
+    #[must_use]
+    pub fn language(&self) -> String {
+        self.instance.run(crate::i18n::locale)
+    }
+
+    /// Reads the organization policy file again for this backend and returns
+    /// whether anything is managed. Each backend keeps a snapshot of its own,
+    /// taken on first use ([`crate::policy`]).
+    pub fn reload_policy(&self) -> bool {
+        !self.instance.run(crate::policy::reload).policy.is_empty()
+    }
+
     /// The instance's network rules and records (policy, privacy settings,
     /// data sheet, traffic log).
     fn guard(&self) -> Guard {
         self.instance.run(Guard::current)
+    }
+
+    /// The folder an `AttachmentSource::Path` of `send_attachment` must lie
+    /// in (made if missing, owner-only): the interface copies the file here
+    /// first. See [`crate::attachments`].
+    pub fn staging_dir(&self) -> Result<std::path::PathBuf> {
+        self.instance.run(crate::attachments::staging_dir)
     }
 
     /// The instance this backend owns (tests).
@@ -172,10 +200,12 @@ impl Drop for CorpBackend {
     fn drop(&mut self) {
         // Ends the push channel and with it the event streams.
         let _ = self.stop_sender().send(true);
-        // An instance's values are never freed (see `crate::instance`), so
-        // what it holds of the account goes now: its tokens, the kept
-        // config (with its tokens), the names and rosters. (The default
-        // instance serves the whole process and is left as it is.)
+        // The instance's values go with the instance (see
+        // `crate::instance`), but another holder of it (a second backend of
+        // the profile) may keep it alive: what it holds of the account goes
+        // now: its tokens, the kept config (with its tokens), the names and
+        // rosters. (The default instance serves the whole process and is
+        // left as it is.)
         if !self.instance.is_default() {
             self.instance.run(|| {
                 auth::oauth::forget_session_tokens();
@@ -187,7 +217,7 @@ impl Drop for CorpBackend {
 }
 
 /// An error for people: classified, and without anything secret in it.
-fn map_error(e: &anyhow::Error) -> Error {
+pub(crate) fn map_error(e: &anyhow::Error) -> Error {
     // A connection the account's security policy, its privacy settings or the
     // data sheet refused (also when reqwest wrapped the refusal).
     let refusal = e.chain().find_map(|c| c.downcast_ref::<Refusal>());
@@ -199,7 +229,10 @@ fn map_error(e: &anyhow::Error) -> Error {
             403 => ErrorKind::PermissionDenied,
             404 => ErrorKind::NotFound,
             429 => ErrorKind::RateLimited,
-            400 | 422 => ErrorKind::InvalidInput,
+            // (413: too large; 507: no room left at the service, which
+            // trying again does not change.)
+            400 | 413 | 422 => ErrorKind::InvalidInput,
+            507 => ErrorKind::Service,
             500..=599 => ErrorKind::Network,
             _ => ErrorKind::Service,
         }
@@ -320,7 +353,8 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         sender: sender_of(&m.sender, &m.sender_mri),
         text: m.content,
         sent_at_ms: iso_to_ms(&m.timestamp),
-        attachments: m.files,
+        attachments: m.files.iter().map(|n| sanitize_filename(n)).collect(),
+        attachment_info: crate::attachments::infos(&m.file_records),
         ..Default::default()
     }
 }
@@ -525,7 +559,9 @@ impl CorpBackend {
         if running.is_some() {
             return;
         }
-        let id = NEXT_LOOP.fetch_add(1, Ordering::Relaxed);
+        let id = self
+            .instance
+            .run(|| NEXT_LOOP.fetch_add(1, Ordering::Relaxed));
         *running = Some(id);
         drop(running);
         let stop = self.stop_sender().subscribe();
@@ -589,6 +625,7 @@ impl Backend for CorpBackend {
             calls: false,
             reactions: false,
             attachments: true,
+            max_attachment_bytes: crate::attachments::MAX_SEND_BYTES,
             read_receipts: true,
             typing_indicator: true,
             presence: true,
@@ -888,6 +925,47 @@ impl Backend for CorpBackend {
             chat::send_message_with_client(&client, &conversation.0, text)
                 .await
                 .map_err(|e| map_error(&e))
+        })
+    }
+
+    fn send_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        upload: &'a AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
+            Self::holds(account)?;
+            let client = client().await?;
+            crate::attachments::send(&client, &self.guard(), &conversation.0, upload).await
+        })
+    }
+
+    fn fetch_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        self.scoped(async move {
+            Self::holds(account)?;
+            let client = client().await?;
+            crate::attachments::fetch(&client, &self.guard(), attachment, max_bytes).await
+        })
+    }
+
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        self.scoped(async move {
+            Self::holds(account)?;
+            let client = client().await?;
+            crate::attachments::fetch_thumbnail(&client, &self.guard(), attachment, max_bytes).await
         })
     }
 
@@ -1208,6 +1286,10 @@ mod tests {
         assert!(c.attachments && c.read_receipts && c.typing_indicator);
         assert!(c.presence && c.link_previews);
         assert!(!c.calendar && !c.calls && !c.reactions);
+        assert_eq!(
+            c.max_attachment_bytes,
+            whinchat_protocol::MAX_ATTACHMENT_BYTES
+        );
         let sheet = backend().data_sheet();
         assert_eq!(sheet, crate::datasheet::corp_sheet());
         assert_eq!(sheet.backend, "corp");
@@ -1471,6 +1553,84 @@ mod tests {
         b.instance()
             .run(|| event_hub::publish(EventKind::Chat, pushed_message("8:orgid:them")));
         assert_eq!(again.recv().await.unwrap(), counted(2));
+    }
+
+    #[tokio::test]
+    async fn the_attachment_calls_of_the_trait_reach_the_attachment_code() {
+        use futures::StreamExt;
+        use whinchat_protocol::{AttachmentSource, AttachmentUpload};
+        let b = backend();
+        let server = crate::test_support::MockServer::start();
+        let mut body = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        body.resize(70_000, 1);
+        let sent = body.clone();
+        server.on(
+            "GET",
+            "https://graph.microsoft.com/v1.0/shares/u!",
+            move |_| crate::test_support::Reply::bytes(200, "image/png", sent.clone()),
+        );
+        let c = ConversationId("19:a@thread.v2".into());
+        let file = crate::api::files::FileAttachment {
+            name: "../a\u{202E}.png".into(),
+            file_type: "png".into(),
+            object_url: "https://contoso-my.sharepoint.com/personal/x/Documents/a.png".into(),
+            ..serde_json::from_str(r#"{"name":"","file_type":"","object_url":"","share_url":""}"#)
+                .unwrap()
+        };
+        let m = message_from(
+            &c,
+            MessageInfo {
+                id: "1".into(),
+                files: vec![file.name.clone()],
+                file_records: vec![file],
+                ..MessageInfo::default()
+            },
+            None,
+        );
+        // The names are safe; the detail has an id and a claimed type.
+        assert_eq!(m.attachments, ["_a.png"]);
+        let info = &m.attachment_info[0];
+        assert_eq!(
+            (info.name.as_str(), info.mime.as_str()),
+            ("_a.png", "image/png")
+        );
+        let mut got = Vec::new();
+        let mut stream = b
+            .fetch_attachment(&me(), &c, &info.id, u64::MAX)
+            .await
+            .unwrap();
+        while let Some(chunk) = stream.next().await {
+            got.extend(chunk.unwrap().data);
+        }
+        assert_eq!(got, body);
+        // Another account is not this instance's.
+        let other = AccountId("someone-else".into());
+        let e = b
+            .fetch_attachment(&other, &c, &info.id, 10)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(e.kind(), ErrorKind::NotFound);
+        let e = b
+            .fetch_thumbnail(&other, &c, &info.id, 10)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(e.kind(), ErrorKind::NotFound);
+        let up = AttachmentUpload {
+            name: "a.txt".into(),
+            mime: String::new(),
+            size: 9,
+            bytes_source: AttachmentSource::Inline(vec![0; 3]),
+        };
+        assert_eq!(
+            b.send_attachment(&other, &c, &up).await.unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        assert_eq!(
+            b.send_attachment(&me(), &c, &up).await.unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
     }
 
     #[test]

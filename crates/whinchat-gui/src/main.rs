@@ -7,23 +7,74 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+#[cfg(debug_assertions)]
 use whinchat_backend_corp::CorpFactory;
+#[cfg(debug_assertions)]
 use whinchat_backend_selfhosted::TalkFactory;
+use whinchat_ipc::ProcessBackendFactory;
 use whinchat_protocol::BackendFactory;
 
 use crate::core::demo::DemoFactory;
 use crate::core::options::Options;
+use crate::core::process::Control;
 use crate::core::{CoreConfig, LocalPaths};
 
-/// The real backends. A further backend is one more line here.
-fn registry() -> Vec<Arc<dyn BackendFactory>> {
+/// The real backends, by id: the one table. A further backend is one more
+/// line here (and one in `registry` of `whinchat-host`).
+const BACKENDS: &[&str] = &["corp", "talk"];
+
+/// The factories of the backends and, by backend id, their supervisors.
+type Registry = (Vec<Arc<dyn BackendFactory>>, Vec<(String, Control)>);
+
+/// The backends in their own processes (`whinchat-host` at `host`), and their
+/// supervisors. The interface process builds no backend of its own here, so it
+/// holds no token and opens no keyring.
+fn process_registry(host: &std::path::Path) -> Registry {
+    let mut factories: Vec<Arc<dyn BackendFactory>> = Vec::new();
+    let mut controls = Vec::new();
+    for id in BACKENDS {
+        let factory = Arc::new(ProcessBackendFactory::new(id, host));
+        controls.push(((*id).to_string(), factory.clone() as Control));
+        factories.push(factory);
+    }
+    (factories, controls)
+}
+
+/// `whinchat-host` next to this executable, never found through `PATH`. Debug
+/// builds also take the absolute path in `WHINCHAT_HOST` (a developer running
+/// `cargo run` without installing).
+fn host_executable(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    let beside =
+        ProcessBackendFactory::default_host_exe().unwrap_or_else(|| "whinchat-host".into());
+    if cfg!(debug_assertions)
+        && !beside.is_file()
+        && let Some(p) = env("WHINCHAT_HOST").map(PathBuf::from)
+        && p.is_absolute()
+        && p.is_file()
+    {
+        return p;
+    }
+    beside
+}
+
+/// The backends inside this process, for debugging (`--in-process`): the old
+/// single-process mode. Debug builds only; a release build has no way to
+/// create a backend here.
+#[cfg(debug_assertions)]
+fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
     vec![Arc::new(CorpFactory), Arc::new(TalkFactory::new())]
+}
+
+#[cfg(not(debug_assertions))]
+fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
+    Vec::new()
 }
 
 /// Where each backend keeps what is stored for a profile, for
 /// `deleteAllLocalData`: the config folder of a corporate profile, the
 /// profile file of a Talk profile. The first account's profile (`""`) is the
 /// backend's own config folder: signing out empties it, nothing removes it.
+#[cfg(debug_assertions)]
 fn profile_dir() -> core::ProfileDir {
     let talk = TalkFactory::new();
     Arc::new(move |backend, profile| match backend {
@@ -33,7 +84,7 @@ fn profile_dir() -> core::ProfileDir {
     })
 }
 
-fn local_paths(options: &Options) -> LocalPaths {
+fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
     if options.demo {
         // Nothing of a demo run is stored; a settings file only on request.
         return LocalPaths {
@@ -54,7 +105,12 @@ fn local_paths(options: &Options) -> LocalPaths {
         Some(path) => LocalPaths::beside(path.clone(), Vec::new()).with_app_dirs(&env),
         None => LocalPaths::standard(&env),
     };
-    paths.profile_dir = Some(profile_dir());
+    // In process mode the host removes what it stored for a profile, through the wire.
+    #[cfg(debug_assertions)]
+    if in_process {
+        paths.profile_dir = Some(profile_dir());
+    }
+    let _ = in_process;
     paths
 }
 
@@ -82,7 +138,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
+                "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
             );
             std::process::exit(2);
         }
@@ -106,10 +162,29 @@ fn main() {
         .enable_all()
         .build()
         .expect("the async runtime starts");
-    let (factories, initial_store): (Vec<Arc<dyn BackendFactory>>, _) = if options.demo {
-        (vec![Arc::new(DemoFactory)], Some(DemoFactory::seed()))
+    let env = |name: &str| std::env::var(name).ok();
+    // The old single-process mode is for developers: debug builds only.
+    let in_process = cfg!(debug_assertions)
+        && !options.demo
+        && (options.in_process || env("WHINCHAT_IN_PROCESS").is_some_and(|v| v == "1"));
+    let (factories, controls, initial_store): (Vec<Arc<dyn BackendFactory>>, _, _) = if options.demo
+    {
+        (
+            vec![Arc::new(DemoFactory)],
+            Vec::new(),
+            Some(DemoFactory::seed()),
+        )
+    } else if in_process {
+        (in_process_registry(), Vec::new(), None)
     } else {
-        (registry(), None)
+        let host = host_executable(&env);
+        if !host.is_file() {
+            eprintln!(
+                "whinchat: the backend program whinchat-host is missing next to this program"
+            );
+        }
+        let (factories, controls) = process_registry(&host);
+        (factories, controls, None)
     };
     // The message cache keeps its keys in the OS keyring only; without one (or with
     // `WHINCHAT_NO_KEYRING`) there is no cache.
@@ -119,7 +194,7 @@ fn main() {
         rt.handle(),
         CoreConfig {
             factories,
-            paths: local_paths(&options),
+            paths: local_paths(&options, in_process),
             language_override: options.language,
             theme_override: options.theme,
             accent_override: options.accent,
@@ -132,6 +207,8 @@ fn main() {
                 .then(|| Arc::new(core::update::Github) as Arc<dyn core::update::ReleaseProvider>),
             app_version: None,
             key_store,
+            controls,
+            demo_process: options.demo.then(|| options.process.clone()).flatten(),
         },
         Arc::new(bridge::notify_change),
     );
@@ -167,6 +244,7 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[cfg(debug_assertions)]
     #[test]
     fn the_profile_folders_are_the_backends_own_and_never_the_first_accounts() {
         let dir = profile_dir();
@@ -201,8 +279,43 @@ mod tests {
     }
 
     #[test]
-    fn both_backends_are_registered() {
-        let ids: Vec<_> = registry().iter().map(|f| f.id()).collect();
-        assert_eq!(ids, ["corp", "talk"]);
+    fn both_backends_are_registered_as_processes_with_a_supervisor_each() {
+        let (factories, controls) = process_registry(std::path::Path::new("/nonexistent/host"));
+        let ids: Vec<_> = factories.iter().map(|f| f.id()).collect();
+        assert_eq!(ids, BACKENDS);
+        let control_ids: Vec<_> = controls.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(control_ids, BACKENDS);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_in_process_table_has_the_same_backends() {
+        let ids: Vec<_> = in_process_registry().iter().map(|f| f.id()).collect();
+        assert_eq!(ids, BACKENDS);
+    }
+
+    #[test]
+    fn the_host_is_found_next_to_the_program_and_never_through_the_path() {
+        let beside = host_executable(&|_| None);
+        assert!(
+            beside.is_absolute() && beside.ends_with("whinchat-host"),
+            "{beside:?}"
+        );
+        // A variable pointing at a file that does not exist changes nothing.
+        let same = host_executable(&|_| Some("/nonexistent/whinchat-host".into()));
+        assert_eq!(beside, same);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_debug_build_takes_the_host_from_the_environment_only_when_none_is_beside() {
+        let exe = std::env::current_exe().unwrap();
+        let named = host_executable(&|n| (n == "WHINCHAT_HOST").then(|| exe.display().to_string()));
+        if !ProcessBackendFactory::default_host_exe().is_some_and(|p| p.is_file()) {
+            assert_eq!(named, exe);
+        }
+        // A relative path is refused.
+        let rel = host_executable(&|_| Some("whinchat-host".into()));
+        assert!(rel.is_absolute());
     }
 }

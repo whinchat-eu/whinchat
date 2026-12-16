@@ -18,6 +18,8 @@ Button {
     signal securityRequested
 
     readonly property string kind: model.kind
+    // The account's helper process is not running (only when backends run in their own processes).
+    readonly property bool procIssue: model.processState !== "" && model.processState !== "running"
     readonly property string stateText: App.tr("account-state-" + accState, App.revision)
     readonly property string kindText: App.tr(kind === "work" ? "account-kind-work" : "account-kind-personal", App.revision)
 
@@ -27,6 +29,10 @@ Button {
     Keys.onReturnPressed: if (enabled) clicked()
     Keys.onEnterPressed: if (enabled) clicked()
     Accessible.name: label + ", " + model.name + ", " + kindText + ", " + stateText
+        + (procIssue ? ", " + model.processText : "")
+    ToolTip.text: model.processTip
+    ToolTip.visible: hovered && model.processTip !== ""
+    ToolTip.delay: 600
     onClicked: activated()
 
     background: Rectangle {
@@ -56,13 +62,22 @@ Button {
                 Layout.fillWidth: true
             }
             Txt {
-                text: root.model.name + " · " + root.kindText + " · " + root.stateText
-                color: root.accState === "blocked" ? Theme.danger : Theme.muted
+                text: root.procIssue ? root.model.processText
+                    : root.model.name + " · " + root.kindText + " · " + root.stateText
+                color: root.accState === "blocked" || root.model.processState === "failed" ? Theme.danger
+                    : root.procIssue ? Theme.warn : Theme.muted
                 font.pixelSize: Theme.fontSmall
                 elide: Text.ElideRight
                 wrapMode: Text.NoWrap
                 Layout.fillWidth: true
             }
+        }
+        Icon {
+            visible: root.procIssue
+            name: root.model.processState === "failed" ? "warning-circle" : "arrow-clockwise"
+            color: root.model.processState === "failed" ? Theme.danger : Theme.warn
+            size: Theme.px(18)
+            Accessible.ignored: true
         }
         SecurityIcon {
             visible: root.showLevel

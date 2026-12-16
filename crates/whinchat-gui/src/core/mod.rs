@@ -12,6 +12,7 @@ mod fsutil;
 mod hub;
 mod i18n;
 pub mod options;
+pub mod process;
 pub mod rows;
 pub use themes::builtin as builtin_theme;
 mod settings;
@@ -150,6 +151,13 @@ pub enum Command {
     },
     /// The interface scrolled to the message of `jump_message`.
     ClearJump,
+    /// Starts the host process of an account again (after it failed).
+    RestartProcess(String),
+    /// The upward scroll reached the top of the conversation: loads older messages.
+    LoadOlder {
+        account: String,
+        conversation: String,
+    },
 }
 
 /// A backend the person can add an account of.
@@ -242,6 +250,15 @@ pub struct Snapshot {
     pub cache_json: String,
     /// The message the interface scrolls to once, `""` for none.
     pub jump_message: String,
+    /// The process of the selected conversation's account, see `AccountsModel.processState`;
+    /// `""` without a process.
+    pub current_process_state: String,
+    /// The message about that process, `""` while it runs.
+    pub current_process_text: String,
+    /// More history can be loaded by scrolling up.
+    pub current_has_older: bool,
+    /// Older history is being loaded.
+    pub current_loading_older: bool,
 }
 
 /// Where Whinchat keeps local files. `None` means: not stored at all.
@@ -381,4 +398,9 @@ pub struct CoreConfig {
     /// Where the message cache keeps its keys; `None` has no cache (demo, tests). The
     /// real one is the OS keyring, tests hand in a fake.
     pub key_store: Option<Arc<dyn cache::KeyStore>>,
+    /// The supervisors of the backends that run in their own processes, by backend
+    /// id. Empty for in-process and demo runs.
+    pub controls: Vec<(String, process::Control)>,
+    /// Demo only: the process state every demo account shows, see `--process`.
+    pub demo_process: Option<String>,
 }

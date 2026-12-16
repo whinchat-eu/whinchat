@@ -1,0 +1,22 @@
+[package]
+name = "whinchat-decoder"
+description = "The decoder process: decodes untrusted images, link previews and attachment headers inside a sandbox with no network and no files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-ipc = { path = "../whinchat-ipc" }
+whinchat-protocol = { path = "../whinchat-protocol" }
+whinchat-sandbox = { path = "../whinchat-sandbox" }
+html5ever = "0.40"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+libc = "0.2"
+
+[lints]
+workspace = true

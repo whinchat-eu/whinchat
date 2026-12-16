@@ -23,6 +23,7 @@ Item {
     function openView(name, accountId) {
         switch (name) {
         case "settings": window.openSettings("general"); break
+        case "accounts": window.openSettings("accounts"); break
         case "accountSettings": window.openSettings("accounts", accountId); break
         case "dataSheet": window.openSettings("privacy", accountId); break
         case "trafficLog": window.openSettings("connections"); break

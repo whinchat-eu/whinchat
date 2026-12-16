@@ -2,7 +2,7 @@
 //! account is not connected, merging it with what the service says, applying
 //! edits and deletions, and the data the search and the cache settings show.
 
-use super::{AccState, Msg, SelectJob, State, conv_key, preview_of};
+use super::{AccState, Msg, State, conv_key, preview_of};
 use whinchat_protocol::{Conversation, ConversationId, Message};
 
 /// What the interface shows about the cache and the search.
@@ -133,23 +133,6 @@ impl State {
             };
             insert_by_time(list, new);
         }
-    }
-
-    /// The history jobs of the panes that show a conversation of this account.
-    pub fn pane_jobs(&self, key: &str) -> Vec<SelectJob> {
-        let Some(slot) = self.slot(key) else {
-            return Vec::new();
-        };
-        self.selected
-            .iter()
-            .chain(self.second.iter().map(|p| &p.sel))
-            .filter(|s| s.account == key)
-            .map(|s| SelectJob {
-                account_key: key.to_string(),
-                account: slot.account.id.clone(),
-                conversation: s.id.clone(),
-            })
-            .collect()
     }
 
     /// A message of a shown conversation changed (one that is not shown is not added).
