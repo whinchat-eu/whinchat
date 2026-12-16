@@ -194,6 +194,44 @@ sign-in-password-submit = Sign in
 sign-in-other-service = Choose another service
 sign-in-login-flow-intro = Open the page below, sign in and approve Whinchat. This window continues on its own.
 sign-in-browser-instead = Open in the browser instead
+backend-experimental = Experimental
+sign-in-step-experimental = Experimental: this has not been tried against the real Telegram service yet.
+sign-in-step-note = Whinchat sends what you type here to Telegram only. It does not save or log it.
+sign-in-step-phone-title = Telegram: your phone number
+sign-in-step-phone-label = Phone number
+sign-in-step-phone-placeholder = +49 123 4567890
+sign-in-step-phone-hint = With the country code. Telegram sends a code to your other Telegram app or by SMS.
+sign-in-step-code-title = Telegram: the code
+sign-in-step-code-label = Code from Telegram
+sign-in-step-code-hint = The code Telegram just sent you.
+sign-in-step-password-title = Telegram: your password
+sign-in-step-password-label = Two-step password
+sign-in-step-password-hint = This account has a password for two-step verification. Type it here.
+
+## Device verification
+account-verify = Verify device
+account-verify-hint = Compare emoji with another device of this account to confirm that both belong to you.
+account-verify-pending = Another device asked to verify this account.
+verify-title = Verify device
+verify-intro = Open this account on your other device (for example Element) and ask it to verify. Both screens then show the same emoji.
+verify-limits = Only your own devices can be verified here. Verifying other people is not available yet.
+verify-state-starting = Asking your other devices…
+verify-state-waiting = Waiting for the other device to accept. Confirm the request there.
+verify-state-requested = Another device asked to verify. Accept the request to continue.
+verify-state-ready = Accepted. The emoji appear in a moment.
+verify-state-emojis = Compare these emoji with the ones on the other device. They must be the same and in the same order.
+verify-state-confirmed = You confirmed. Waiting for the other device to confirm too.
+verify-state-done = Verified. The other device is now trusted.
+verify-state-cancelled = The verification was cancelled.
+verify-state-failed = The verification could not be started.
+verify-reason = Reason given: { $reason }
+verify-start = Start verification
+verify-accept = Accept request
+verify-match = They match
+verify-no-match = They do not match
+verify-cancel = Cancel verification
+verify-close = Close
+verify-retry = Try again
 
 ## Blocked connections
 blocked-title = { $account } is blocked

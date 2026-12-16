@@ -268,7 +268,7 @@ need any of it.
 ## The interface
 
 `whinchat-gui` builds one `ProcessBackendFactory` per backend id from one table
-(`BACKENDS` in `crates/whinchat-gui/src/main.rs`: `corp`, `talk`; a further backend is one
+(`BACKENDS` in `crates/whinchat-gui/src/main.rs`: `corp`, `talk`, `matrix`, `telegram`; a further backend is one
 more entry there and one in the host's `registry`) and gives them to the core as
 ordinary `BackendFactory` values, plus a `ProcessControl` per backend for the
 states. The interface process creates no backend of its own: it holds no token, no

@@ -68,8 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is encrypted with a key in the keyring. Attachments, people search and the
   rest are `Unsupported`. Tested against a scripted fake client only; the
   `dlopen` layer and the sandbox's system call list have not been run against a
-  real TDLib. Fuzz target `telegram_updates`. The Qt front end has no form for
-  the stepwise sign-in yet. See `docs/telegram.md`.
+  real TDLib. Fuzz target `telegram_updates`. See `docs/telegram.md`.
 - Calendar. `whinchat-backend-selfhosted` reads and writes the calendars of a
   Nextcloud server through CalDAV (discovery, time-range queries, own iCalendar
   reader with bounded recurrence expansion, time zones, all-day and cancelled
@@ -277,6 +276,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/talk-test-instance.md`) and `tools/run-gui-tests.sh` for the headless
   QML unit tests, with a CI job.
 - Four security icons (`security-*.svg`), original drawings of the project.
+- `whinchat-gui`: Telegram in the account chooser, marked "Experimental" (en, de, fr), with a
+  sign-in page for the stepwise sign-in: phone number, code and, if the account has one, the
+  two-step password (masked). Each input goes to the backend once (`continue_sign_in`) and is
+  never kept, logged or stored. "Not configured" (API id and hash missing) and "TDLib not
+  found" show their own texts that point to `docs/telegram.md`. New `App` members
+  `beginStepwiseSignIn`, `continueSignIn`, `signInStep` and `signInState` `step`; `BACKENDS`
+  and the debug in-process table list `telegram`.
+- `whinchat-gui`: device verification of a Matrix account. The account settings offer "Verify
+  device" (when the backend has `device_verification`); a dialog asks the account's other
+  devices, shows the seven emoji with their names, confirms or reports a mismatch, and shows
+  every state and error. An incoming request is taken and shown. New `App.verifyJson`, the
+  invokables `startVerification`, `acceptVerification`, `confirmVerification`,
+  `cancelVerification`, `closeVerification` and the role `capVerification`. The trait and the
+  wire protocol needed no change; what the interface still lacks (verifying other people, a
+  notification for an incoming request) is listed in `docs/gui-contract.md`. Tested with a
+  scripted fake backend and in the QML tests.
 
 ### Changed
 

@@ -9,10 +9,11 @@ Item {
     SignInChoose { id: sc; width: 480 }
     SignalSpy { id: picked; target: sc; signalName: "picked" }
     SignalSpy { id: passwordPicked; target: sc; signalName: "passwordPicked" }
+    SignalSpy { id: stepwisePicked; target: sc; signalName: "stepwisePicked" }
 
     TestCase {
         name: "SignInChoose"; when: windowShown
-        function init() { App.language = "en"; App.init(); sc.reset(); picked.clear(); passwordPicked.clear(); find(c => c instanceof CheckBox).checked = false; wait(50) }
+        function init() { App.language = "en"; App.init(); sc.reset(); picked.clear(); passwordPicked.clear(); stepwisePicked.clear(); find(c => c instanceof CheckBox).checked = false; wait(50) }
         function find(pred, item) {
             for (const c of (item || sc).children) {
                 if (pred(c)) return c
@@ -27,7 +28,7 @@ Item {
             const cards = []
             const walk = it => { for (const c of it.children) { if (c.hasOwnProperty("hint") && c.hasOwnProperty("glyph") && c.visible) cards.push(c.title); walk(c) } }
             walk(sc)
-            compare(cards.join("|"), "Microsoft Teams|Nextcloud Talk|Matrix")
+            compare(cards.join("|"), "Microsoft Teams|Nextcloud Talk|Matrix|Telegram")
         }
         function test_teams_asks_for_the_kind() {
             sc.choose("corp")
@@ -94,6 +95,21 @@ Item {
             compare(picked.count, 0, "not the plain sign-in")
             compare(fields[2].text, "", "the form keeps no password")
             verify(!go.enabled)
+        }
+        function test_only_telegram_is_marked_experimental() {
+            const marked = []
+            const walk = it => { for (const c of it.children) { if (c.hasOwnProperty("hint") && c.hasOwnProperty("experimental") && c.visible && c.experimental) marked.push(c.title); walk(c) } }
+            walk(sc)
+            compare(marked.join("|"), "Telegram")
+            const tag = find(c => c instanceof Text && c.visible && c.text === "Experimental")
+            verify(tag, "the card carries the word")
+        }
+        function test_telegram_starts_the_stepwise_sign_in_at_once() {
+            sc.choose("telegram")
+            compare(stepwisePicked.count, 1)
+            compare(stepwisePicked.signalArguments[0][0], "telegram")
+            compare(picked.count, 0, "not the plain sign-in")
+            compare(passwordPicked.count, 0)
         }
         function test_talk_has_no_password_form() {
             sc.choose("talk")

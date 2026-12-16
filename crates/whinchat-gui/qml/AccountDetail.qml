@@ -12,7 +12,12 @@ SettingsPage {
     signal back
     signal dataSheetRequested(string accountId)
 
+    // A request of another device waits for this account (App.verifyJson).
+    readonly property var verifyView: Util.parseObject(App.verifyJson) || ({ state: "idle", account: "" })
+    readonly property bool verifyPending: verifyView.state === "requested" && verifyView.account === accountId
+
     function closePopups() {
+        verify.close()
         allow.close()
         signOut.close()
         security.close()
@@ -25,6 +30,9 @@ SettingsPage {
     }
     AllowUnprotectedDialog {
         id: allow
+    }
+    VerifyDialog {
+        id: verify
     }
     ConfirmDialog {
         id: signOut
@@ -151,6 +159,30 @@ SettingsPage {
     StatusSyncCard {
         model: root.model
         Layout.fillWidth: true
+    }
+
+    ColumnLayout {
+        visible: root.model.capVerification === true
+        spacing: Theme.s2
+        Layout.fillWidth: true
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
+        Txt {
+            text: App.tr("account-verify-hint", App.revision)
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+        }
+        Txt {
+            visible: root.verifyPending
+            text: App.tr("account-verify-pending", App.revision)
+            font.bold: true
+            Layout.fillWidth: true
+        }
+        AppButton {
+            glyph: "check"
+            text: App.tr("account-verify", App.revision)
+            onClicked: verify.show(root.accountId)
+        }
     }
 
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
