@@ -144,3 +144,17 @@ path = "fuzz_targets/decoder_frame.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ical_parse"
+path = "fuzz_targets/ical_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "caldav_multistatus"
+path = "fuzz_targets/caldav_multistatus.rs"
+test = false
+doc = false
+bench = false

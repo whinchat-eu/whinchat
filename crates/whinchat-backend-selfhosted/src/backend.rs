@@ -10,10 +10,11 @@ use std::sync::Arc;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
-    BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
-    DataFlow, DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId,
-    OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInPrompt, TransportInfo, Verification, option,
+    BackendFactory, BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId,
+    Capabilities, Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo,
+    Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
+    PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
+    SignInPrompt, TimeRange, TransportInfo, Verification, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -138,6 +139,9 @@ impl Backend for TalkBackend {
             reactions: offers("reactions") && privacy.feature_enabled(feature::REACTIONS),
             edit_messages: offers("edit-messages") && privacy.feature_enabled(feature::EDIT),
             delete_messages: offers("delete-messages") && privacy.feature_enabled(feature::EDIT),
+            calendar: true,
+            calendar_read: true,
+            calendar_write: true,
             ..Capabilities::default()
         }
     }
@@ -172,6 +176,9 @@ impl Backend for TalkBackend {
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
                 flow(feature::REACTIONS, vec![DataCategory::Messages], true),
                 flow(feature::EDIT, vec![DataCategory::Messages], true),
+                // CalDAV, on the same host with the same app password.
+                flow(feature::CALENDAR, vec![DataCategory::Calendar], true),
+                flow(feature::CALENDAR_SYNC, vec![DataCategory::Calendar], true),
             ],
         }
     }
@@ -381,6 +388,62 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             self.inner.set_presence(presence).await
+        })
+    }
+
+    fn list_calendars<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<Calendar>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.calendars().await
+        })
+    }
+
+    fn list_events<'a>(
+        &'a self,
+        account: &'a AccountId,
+        range: TimeRange,
+    ) -> BoxFuture<'a, Result<Vec<CalendarEvent>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.events(range).await
+        })
+    }
+
+    fn create_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.create(event).await
+        })
+    }
+
+    fn update_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.update(event).await
+        })
+    }
+
+    fn delete_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        calendar: &'a CalendarId,
+        event: &'a CalendarEventId,
+        etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.delete_event(calendar, event, etag).await
         })
     }
 

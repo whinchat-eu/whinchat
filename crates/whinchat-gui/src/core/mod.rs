@@ -6,6 +6,7 @@
 //! unit-testable.
 
 mod backup;
+mod calendar;
 pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;

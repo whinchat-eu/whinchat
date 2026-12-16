@@ -193,6 +193,14 @@ impl TeamsClient {
         Ok(token.token)
     }
 
+    /// The permissions (`scp` claim, space separated) the stored Graph token
+    /// names; None without a token or when it is not a JWT. Read only to decide
+    /// what to offer, never to authorize.
+    pub fn graph_scopes(&self) -> Option<String> {
+        let token = self.config.get_graph_token()?;
+        crate::identity::jwt_claim(&token.token, "scp")
+    }
+
     /// The primary access token (a work account's Teams token, a personal
     /// account's middle tier token), for services that take it as a
     /// bearer next to the Skype token.

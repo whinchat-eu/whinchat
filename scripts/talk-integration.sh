@@ -30,5 +30,10 @@ cd "$REPO_DIR"
 # One test at a time: they share the seeded rooms and users.
 cargo test -p whinchat-backend-selfhosted --features test-support --test integration \
   -- --ignored --test-threads=1 "$@"
+# The calendar (CalDAV) of the same instance: synthetic events, removed again.
+cargo test -p whinchat-backend-selfhosted --features test-support --test calendar_integration \
+  -- --ignored --test-threads=1 "$@"
+# The mirroring engine between alice's and bob's calendars of the same instance.
+cargo test -p whinchat-gui --bin whinchat -- --ignored --test-threads=1 core::calendar::tests::nextcloud "$@"
 # The GUI core with the Talk backend next to a fake one (needs curl, plays the browser).
 cargo test -p whinchat-gui --bin whinchat -- --ignored --test-threads=1 core::tests::talk "$@"

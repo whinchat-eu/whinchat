@@ -22,6 +22,8 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros", "fs", "io-u
 tower-layer = "0.3"
 tower-service = "0.3"
 url = "2"
+quick-xml = "0.42"
+jiff = { version = "=1.0.3", features = ["tzdb-bundle-always"] }
 
 # The credential store per platform, as in whinchat-backend-corp.
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
@@ -40,6 +42,10 @@ test-support = ["whinchat-tls/test-server"]
 
 [[test]]
 name = "integration"
+required-features = ["test-support"]
+
+[[test]]
+name = "calendar_integration"
 required-features = ["test-support"]
 
 [lints]

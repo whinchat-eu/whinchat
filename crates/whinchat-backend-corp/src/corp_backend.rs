@@ -24,9 +24,11 @@ use whinchat_protocol::{
     MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
     SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt, sanitize_filename,
 };
+use whinchat_protocol::{Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
 
 use whinchat_protocol::privacy::feature;
 
+use crate::api::calendar_graph;
 use crate::api::chat::{self, ChatInfo, MessageInfo};
 use crate::api::client::{HttpError, TeamsClient};
 use crate::api::presence::{self, UserPresence};
@@ -155,6 +157,36 @@ impl CorpBackend {
         Box::pin(instance::scope(self.instance.clone(), future))
     }
 
+    /// What the stored Graph token allows for calendars.
+    fn calendar_access(&self) -> calendar_graph::Access {
+        self.instance.run(|| {
+            Config::shared()
+                .ok()
+                .and_then(|c| c.get_graph_token())
+                .map_or(calendar_graph::Access::None, |t| {
+                    calendar_graph::access_of_token(&t.token)
+                })
+        })
+    }
+
+    /// The signed-in client for a calendar call, when the feature is on.
+    /// Runs in the instance's scope.
+    async fn calendar_client(account: &AccountId, sync: bool) -> Result<TeamsClient> {
+        Self::holds(account)?;
+        let key = if sync {
+            feature::CALENDAR_SYNC
+        } else {
+            feature::CALENDAR
+        };
+        if !Guard::current().feature_allowed(key) {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "The calendar is switched off in the privacy settings",
+            ));
+        }
+        client().await
+    }
+
     /// Fails with `NotFound` unless `account` is the one this instance
     /// holds (its stored sign-in's identity, also after the tokens ended).
     /// Runs in the instance's scope.
@@ -233,9 +265,18 @@ pub(crate) fn map_error(e: &anyhow::Error) -> Error {
             // trying again does not change.)
             400 | 413 | 422 => ErrorKind::InvalidInput,
             507 => ErrorKind::Service,
+            // A stale `If-Match` (calendar events).
+            412 => ErrorKind::Conflict,
             500..=599 => ErrorKind::Network,
             _ => ErrorKind::Service,
         }
+    } else if e.is::<calendar_graph::ScopeMissing>() {
+        ErrorKind::PermissionDenied
+    } else if e.is::<calendar_graph::InvalidRange>()
+        || e.is::<calendar_graph::TooManyEvents>()
+        || e.is::<calendar_graph::BadEvent>()
+    {
+        ErrorKind::InvalidInput
     } else if e
         .chain()
         .any(<dyn std::error::Error + 'static>::is::<reqwest::Error>)
@@ -634,8 +675,13 @@ impl Backend for CorpBackend {
         // person switched them off (then they fail closed and the interface
         // hides them).
         let guard = self.guard();
+        // The calendar is offered as far as the Graph token says it may be
+        // (see `calendar_graph`); without a token it is not.
+        let access = self.calendar_access();
         Capabilities {
-            calendar: false,
+            calendar: access.can_read(),
+            calendar_read: access.can_read(),
+            calendar_write: access.can_write(),
             calls: false,
             reactions: guard.feature_allowed(feature::REACTIONS),
             attachments: true,
@@ -649,7 +695,6 @@ impl Backend for CorpBackend {
             people_search: true,
             edit_messages: guard.feature_allowed(feature::EDIT),
             delete_messages: guard.feature_allowed(feature::EDIT),
-            ..Capabilities::default()
         }
     }
 
@@ -1076,6 +1121,73 @@ impl Backend for CorpBackend {
         self.act_search_people(account, query, limit)
     }
 
+    fn list_calendars<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<Calendar>>> {
+        self.scoped(async move {
+            let client = Self::calendar_client(account, false).await?;
+            calendar_graph::calendars(&client)
+                .await
+                .map_err(|e| map_error(&e))
+        })
+    }
+
+    fn list_events<'a>(
+        &'a self,
+        account: &'a AccountId,
+        range: TimeRange,
+    ) -> BoxFuture<'a, Result<Vec<CalendarEvent>>> {
+        self.scoped(async move {
+            let client = Self::calendar_client(account, false).await?;
+            calendar_graph::events(&client, range)
+                .await
+                .map_err(|e| map_error(&e))
+        })
+    }
+
+    fn create_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        self.scoped(async move {
+            let client = Self::calendar_client(account, event.origin_marker.is_some()).await?;
+            calendar_graph::create(&client, event)
+                .await
+                .map_err(|e| map_error(&e))
+        })
+    }
+
+    fn update_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        self.scoped(async move {
+            let client = Self::calendar_client(account, event.origin_marker.is_some()).await?;
+            calendar_graph::update(&client, event)
+                .await
+                .map_err(|e| map_error(&e))
+        })
+    }
+
+    fn delete_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _calendar: &'a CalendarId,
+        event: &'a CalendarEventId,
+        etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
+            // (A delete may remove a mirrored block; it needs the same switch.)
+            let client = Self::calendar_client(account, false).await?;
+            calendar_graph::delete(&client, event, etag)
+                .await
+                .map_err(|e| map_error(&e))
+        })
+    }
+
     fn events<'a>(
         &'a self,
         account: &'a AccountId,
@@ -1353,9 +1465,11 @@ mod tests {
         let c = backend().capabilities();
         assert!(c.attachments && c.read_receipts && c.typing_indicator);
         assert!(c.presence && c.link_previews);
-        assert!(!c.calendar && !c.calls);
+        assert!(!c.calls);
         assert!(c.reactions && c.replies && c.mentions && c.people_search);
         assert!(c.edit_messages && c.delete_messages);
+        // (An opaque test token does not name its permissions: reading only.)
+        assert!(c.calendar && c.calendar_read && !c.calendar_write);
         assert_eq!(
             c.max_attachment_bytes,
             whinchat_protocol::MAX_ATTACHMENT_BYTES
@@ -1373,6 +1487,138 @@ mod tests {
         assert!(m.message().contains("h.example"));
         let e = anyhow::Error::new(Refusal::Unprotected("h.example".into()));
         assert_eq!(map_error(&e).kind(), ErrorKind::InsecureConnection);
+    }
+
+    /// A backend whose Graph token names `scp` (None: an opaque token).
+    fn backend_with_scopes(scp: Option<&str>) -> CorpBackend {
+        use base64::Engine;
+        let b = backend();
+        if let Some(scp) = scp {
+            let part = |v: serde_json::Value| {
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+            };
+            let token = format!(
+                "{}.{}.sig",
+                part(serde_json::json!({"alg": "none"})),
+                part(serde_json::json!({"scp": scp}))
+            );
+            b.instance().run(|| {
+                let mut c = crate::test_support::signed_in_config();
+                c.set_graph_token(token, Some(3600));
+                crate::config::test_config::set(Some(c));
+            });
+        }
+        b
+    }
+
+    #[test]
+    fn the_calendar_capabilities_follow_the_permission_of_the_graph_token() {
+        let caps = |scp| {
+            let c = backend_with_scopes(scp).capabilities();
+            (c.calendar, c.calendar_read, c.calendar_write)
+        };
+        assert_eq!(caps(None), (true, true, false));
+        assert_eq!(caps(Some("User.Read")), (false, false, false));
+        assert_eq!(caps(Some("User.Read Calendars.Read")), (true, true, false));
+        assert_eq!(caps(Some("Calendars.ReadWrite")), (true, true, true));
+        // No sign-in, no calendar.
+        let b = backend();
+        b.instance()
+            .run(|| crate::config::test_config::set(Some(crate::config::Config::default())));
+        assert!(!b.capabilities().calendar_read);
+    }
+
+    #[test]
+    fn calendar_errors_map_to_their_kinds() {
+        let http = |status| {
+            anyhow::Error::new(HttpError {
+                status,
+                url: String::new(),
+                body: String::new(),
+                retry_after: None,
+            })
+        };
+        assert_eq!(map_error(&http(412)).kind(), ErrorKind::Conflict);
+        assert_eq!(map_error(&http(429)).kind(), ErrorKind::RateLimited);
+        let missing = anyhow::Error::new(calendar_graph::ScopeMissing {
+            needed: calendar_graph::SCOPE_WRITE,
+        });
+        let m = map_error(&missing);
+        assert_eq!(m.kind(), ErrorKind::PermissionDenied);
+        assert!(m.message().contains("Calendars.ReadWrite"));
+        let bad = anyhow::Error::new(calendar_graph::BadEvent("no"));
+        assert_eq!(map_error(&bad).kind(), ErrorKind::InvalidInput);
+        let wide = anyhow::Error::new(calendar_graph::InvalidRange);
+        assert_eq!(map_error(&wide).kind(), ErrorKind::InvalidInput);
+    }
+
+    /// The calendar through the trait, against the test server only: the
+    /// privacy switches stop it before any request, a permission-less token
+    /// is a clear error, and a stale etag is a conflict.
+    #[tokio::test]
+    async fn the_calendar_methods_honour_switches_permissions_and_etags() {
+        use crate::test_support::{MockServer, Reply};
+        let server = MockServer::start();
+        let base = "https://graph.microsoft.com/v1.0";
+        server.json(
+            "GET",
+            &format!("{base}/me/calendars?"),
+            200,
+            serde_json::json!({"value": [{"id": "C1", "name": "Calendar", "canEdit": true, "isDefaultCalendar": true}]}),
+        );
+        server.json(
+            "GET",
+            &format!("{base}/me/calendars/C1/calendarView"),
+            200,
+            serde_json::json!({"value": [{"id": "E1", "subject": "S",
+                "start": {"dateTime": "2031-03-01T09:00:00.0000000"},
+                "end": {"dateTime": "2031-03-01T10:00:00.0000000"}}]}),
+        );
+        server.on("PATCH", &format!("{base}/me/events/E1"), |_| {
+            Reply::status(412)
+        });
+        let b = backend();
+        let me = me();
+        let range = TimeRange {
+            start_ms: 1_930_089_600_000,
+            end_ms: 1_930_694_400_000,
+        };
+        assert_eq!(b.list_calendars(&me).await.unwrap().len(), 1);
+        let events = b.list_events(&me, range).await.unwrap();
+        assert_eq!(events.len(), 1);
+        let mut e = events[0].clone();
+        e.etag = Some("W/\"stale\"".into());
+        let err = b.update_event(&me, &e).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        // Another account is not held.
+        let other = AccountId("someone-else".into());
+        assert_eq!(
+            b.list_calendars(&other).await.unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        // The switch stops the call before a request.
+        let before = server.requests().len();
+        let off = PrivacySettings {
+            disabled_features: ["calendar".to_string()].into(),
+            ..PrivacySettings::default()
+        };
+        b.set_privacy(&me, &off).await.unwrap();
+        let err = b.list_events(&me, range).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(server.requests().len(), before);
+        // A mirrored block also needs the sync switch.
+        let on = PrivacySettings {
+            disabled_features: ["calendar-sync".to_string()].into(),
+            ..PrivacySettings::default()
+        };
+        b.set_privacy(&me, &on).await.unwrap();
+        assert!(b.list_events(&me, range).await.is_ok());
+        let mut block = events[0].clone();
+        block.id = CalendarEventId(String::new());
+        block.origin_marker = Some("wcb1.00112233445566778899aabbccddeeff.0a1b2c3d".into());
+        let err = b.create_event(&me, &block).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(server.requests().len(), before + 2);
     }
 
     #[tokio::test]

@@ -139,6 +139,12 @@ pub struct Req {
     pub category: DataCategory,
     auth: Auth,
     timeout: Duration,
+    /// Request headers beyond the standard ones (the calendar's `Depth`, `If-Match`).
+    headers: Vec<(&'static str, String)>,
+    /// A raw body with its content type (`WebDAV` XML, iCalendar).
+    raw: Option<(Vec<u8>, &'static str)>,
+    /// An `Accept` other than JSON.
+    accept: Option<&'static str>,
 }
 
 impl Req {
@@ -159,7 +165,32 @@ impl Req {
             category,
             auth: Auth::Session,
             timeout: REQUEST_TIMEOUT,
+            headers: Vec::new(),
+            raw: None,
+            accept: None,
         }
+    }
+    /// A `WebDAV` method (`PROPFIND`, `REPORT`, ...).
+    pub fn dav(
+        method: &'static str,
+        path: &str,
+        feature: &'static str,
+        category: DataCategory,
+    ) -> Self {
+        let m = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
+        Self::new(m, path, feature, category)
+    }
+    pub fn header(mut self, name: &'static str, value: impl ToString) -> Self {
+        self.headers.push((name, value.to_string()));
+        self
+    }
+    pub fn raw_body(mut self, body: Vec<u8>, content_type: &'static str) -> Self {
+        self.raw = Some((body, content_type));
+        self
+    }
+    pub fn accept(mut self, value: &'static str) -> Self {
+        self.accept = Some(value);
+        self
     }
     pub fn get(path: &str, feature: &'static str, category: DataCategory) -> Self {
         Self::new(Method::GET, path, feature, category)
@@ -203,6 +234,8 @@ impl Req {
 pub struct Resp {
     pub status: u16,
     pub body: Vec<u8>,
+    /// The `ETag` header, quotes as the server sent them.
+    pub etag: Option<String>,
 }
 
 impl Resp {
@@ -258,6 +291,8 @@ pub struct Inner {
     next_stream: std::sync::atomic::AtomicU64,
     pub pending: Mutex<std::collections::HashMap<u64, crate::login::Pending>>,
     pub next_prompt: std::sync::atomic::AtomicU64,
+    /// The calendar home found by discovery (path on the server).
+    pub calendar_home: Mutex<Option<String>>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -321,6 +356,7 @@ impl Inner {
             next_stream: std::sync::atomic::AtomicU64::new(1),
             pending: Mutex::new(std::collections::HashMap::new()),
             next_prompt: std::sync::atomic::AtomicU64::new(1),
+            calendar_home: Mutex::new(None),
         })
     }
 
@@ -592,8 +628,11 @@ impl Inner {
             .http
             .request(r.method.clone(), &url)
             .header("OCS-APIRequest", "true")
-            .header("Accept", "application/json")
+            .header("Accept", r.accept.unwrap_or("application/json"))
             .timeout(r.timeout);
+        for (k, v) in &r.headers {
+            req = req.header(*k, v);
+        }
         if let Some((user, pw)) = &creds {
             req = req.basic_auth(user, Some(pw.expose()));
         }
@@ -601,7 +640,10 @@ impl Inner {
             req = req.query(&r.query);
         }
         let mut bytes_out = r.path.len() as u64;
-        if let Some(j) = &r.json {
+        if let Some((body, ct)) = &r.raw {
+            bytes_out += body.len() as u64;
+            req = req.header("Content-Type", *ct).body(body.clone());
+        } else if let Some(j) = &r.json {
             bytes_out += j.to_string().len() as u64;
             req = req.json(j);
         } else if !r.form.is_empty() {
@@ -619,6 +661,11 @@ impl Inner {
 async fn read(req: reqwest::RequestBuilder) -> Result<Resp> {
     let mut resp = req.send().await.map_err(net_error)?;
     let status = resp.status().as_u16();
+    let etag = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(net_error)? {
         body.extend_from_slice(&chunk);
@@ -629,7 +676,7 @@ async fn read(req: reqwest::RequestBuilder) -> Result<Resp> {
             ));
         }
     }
-    Ok(Resp { status, body })
+    Ok(Resp { status, body, etag })
 }
 
 /// A transport failure without the address or any detail that could hold
