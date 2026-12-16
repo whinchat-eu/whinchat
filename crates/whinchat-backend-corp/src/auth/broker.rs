@@ -30,6 +30,7 @@
 //! claims) until five minutes before they expire, as Teams' worker keeps
 //! them, and never logged.
 
+use crate::instance::Scoped;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -273,11 +274,12 @@ struct Cached {
     until: Instant,
 }
 
-static CACHE: Mutex<Option<HashMap<String, Cached>>> = Mutex::new(None);
+static CACHE: Scoped<Mutex<Option<HashMap<String, Cached>>>> = Scoped::new(|| Mutex::new(None));
 
 /// Bumped by [`clear`]: a token minted for the sign-in before isn't kept
 /// (TASK-0471).
-static CLEARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CLEARED: Scoped<std::sync::atomic::AtomicU64> =
+    Scoped::new(|| std::sync::atomic::AtomicU64::new(0));
 
 fn cache_key(client_id: &str, origin: &str, scope: &str, claims: Option<&str>) -> String {
     format!(

@@ -10,6 +10,7 @@ pub mod registrar;
 pub mod session;
 pub mod websocket;
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 use std::time::{Duration, Instant};
 use tokio::time;
@@ -61,11 +62,12 @@ impl ListenOptions {
 
 /// The live Trouter endpoint: (`surl`, `epid`). Call signalling needs it to
 /// build callback URLs that reach this socket.
-static CURRENT_ENDPOINT: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+static CURRENT_ENDPOINT: Scoped<std::sync::Mutex<Option<(String, String)>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Woken each time an endpoint is published (in tests, also when a
 /// thread's [`test_endpoint`] is set), for [`wait_for_endpoint`].
-static ENDPOINT_PUBLISHED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static ENDPOINT_PUBLISHED: Scoped<tokio::sync::Notify> = Scoped::new(tokio::sync::Notify::new);
 
 /// How long call signalling waits for the push channel when it isn't
 /// connected yet (the app has just started, or the socket is reconnecting)
@@ -369,29 +371,44 @@ pub async fn connect_and_run(auto_answer: bool) -> Result<()> {
     .await
 }
 
-/// Run Trouter until `shutdown()` resolves, reconnecting with backoff.
-/// Every chat and call event is published to [`crate::event_hub`].
+/// Whether the sign-in a push loop started under is still there: the
+/// session (see [`crate::auth::session`]) is the same, so no sign-out or new
+/// sign-in came between, and credentials are stored (a refresh token the
+/// service refused signs the account out). Checked by every loop here; one
+/// that finds it false ends and does not retry.
+fn signed_in(started: u64) -> bool {
+    crate::auth::session() == started && crate::auth::has_credentials()
+}
+
+/// Run Trouter until `shutdown()` resolves, reconnecting with backoff, or
+/// until the account signs out or its sign-in expires (then `Ok`; with no
+/// sign-in to begin with, an error). Every chat and call event is
+/// published to [`crate::event_hub`] of this instance.
 /// `shutdown` is called once per wait, so it must build a fresh future.
 pub async fn listen<S, F>(opts: ListenOptions, shutdown: S) -> Result<()>
 where
     S: Fn() -> F,
     F: std::future::Future<Output = ()>,
 {
+    let started = crate::auth::session();
+    if !signed_in(started) {
+        anyhow::bail!("Not signed in");
+    }
     // A personal account runs a second socket for its calls, as Teams for
     // personal use does.
     let personal =
         Config::load().is_ok_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()));
     if personal && opts.calling_socket {
         let (chat, calls) = tokio::join!(
-            listen_chat(opts, &shutdown),
-            listen_calling(opts, &shutdown)
+            listen_chat(opts, &shutdown, started),
+            listen_calling(opts, &shutdown, started)
         );
         return chat.and(calls);
     }
-    listen_chat(opts, &shutdown).await
+    listen_chat(opts, &shutdown, started).await
 }
 
-async fn listen_chat<S, F>(opts: ListenOptions, shutdown: &S) -> Result<()>
+async fn listen_chat<S, F>(opts: ListenOptions, shutdown: &S, started: u64) -> Result<()>
 where
     S: Fn() -> F,
     F: std::future::Future<Output = ()>,
@@ -399,7 +416,17 @@ where
     let mut backoff = 1u64;
 
     loop {
-        match connect_and_run_inner(opts, shutdown).await {
+        if !signed_in(started) {
+            tracing::info!("Trouter: the account signed out; the push channel ends");
+            return Ok(());
+        }
+        let ended = connect_and_run_inner(opts, shutdown).await;
+        // (checked again before waiting to retry: a sign-out is not retried)
+        if !signed_in(started) {
+            tracing::info!("Trouter: the account signed out; the push channel ends");
+            return Ok(());
+        }
+        match ended {
             Ok(DisconnectReason::Shutdown) => {
                 return Ok(());
             }
@@ -444,16 +471,23 @@ where
 
 /// A personal account's calling socket, reconnecting with backoff like the
 /// chat one.
-async fn listen_calling<S, F>(opts: ListenOptions, shutdown: &S) -> Result<()>
+async fn listen_calling<S, F>(opts: ListenOptions, shutdown: &S, signed_in_at: u64) -> Result<()>
 where
     S: Fn() -> F,
     F: std::future::Future<Output = ()>,
 {
     let mut backoff = 1u64;
     loop {
+        if !signed_in(signed_in_at) {
+            return Ok(());
+        }
         let started = Instant::now();
         // (the session withdraws its call endpoint when it ends)
-        match calling_session(opts, shutdown).await {
+        let ended = calling_session(opts, shutdown).await;
+        if !signed_in(signed_in_at) {
+            return Ok(());
+        }
+        match ended {
             Ok(DisconnectReason::Shutdown) => return Ok(()),
             Ok(DisconnectReason::Error(e)) | Err(e) => {
                 if started.elapsed() >= Duration::from_secs(60) {
@@ -486,6 +520,7 @@ where
     S: Fn() -> F,
     F: std::future::Future<Output = ()>,
 {
+    let signed_in_at = crate::auth::session();
     let config = config_with_live_token().await?;
     let token = config
         .get_skype_token()
@@ -528,6 +563,9 @@ where
                 Err(e) => break DisconnectReason::Error(e.context("WebSocket recv error")),
             },
             _ = heartbeat.tick() => {
+                if !signed_in(signed_in_at) {
+                    break DisconnectReason::Shutdown;
+                }
                 if let Err(e) = ws.send_text("2::").await {
                     break DisconnectReason::Error(e.context("Heartbeat send failed"));
                 }
@@ -573,6 +611,7 @@ where
 {
     // Reload config each attempt so we pick up refreshed tokens; renew them
     // first if the Skype token has lapsed (long-running hosts outlive it).
+    let signed_in_at = crate::auth::session();
     let config = config_with_live_token().await?;
 
     let skype_token = config.get_skype_token().with_context(|| {
@@ -675,7 +714,7 @@ where
     crate::api::presence::pushes_started(&session.surl, &epid);
     let _pushes = {
         let (http, surl, epid) = (http.clone(), session.surl.clone(), epid.clone());
-        PresencePushes(tokio::spawn(async move {
+        PresencePushes(crate::instance::spawn(async move {
             crate::api::presence::subscribe_pushes(&http, &surl, &epid, me.as_deref()).await;
         }))
     };
@@ -751,7 +790,7 @@ where
                                     session.surl.clone(),
                                     epid.clone(),
                                 );
-                                tokio::spawn(async move {
+                                crate::instance::spawn(async move {
                                     if let Err(e) = registrar::register_cdl(
                                         &h, &tok, &reg, &surl, &ep, "TeamsCDLWebWorker_1.9",
                                     )
@@ -780,7 +819,7 @@ where
             }
             _ = presence_heartbeat.tick() => {
                 let h = http.clone();
-                tokio::spawn(async move {
+                crate::instance::spawn(async move {
                     if let Err(e) = crate::api::presence::heartbeat(&h).await {
                         tracing::warn!("Presence heartbeat failed: {:#}", e);
                     }
@@ -811,7 +850,7 @@ where
                     awaiting_ack = report_activity(&mut ws, &cv_base, false, &mut msg_id, &mut cv_n).await.or(awaiting_ack);
                     // Unlocked: Teams' state-change publish of the current pair.
                     let h = http.clone();
-                    tokio::spawn(async move {
+                    crate::instance::spawn(async move {
                         if let Err(e) = crate::api::presence::publish_state(&h).await {
                             tracing::warn!("Presence publish failed: {:#}", e);
                         }
@@ -825,6 +864,9 @@ where
                 break DisconnectReason::Error(anyhow::anyhow!("user.activity not acknowledged in 10 s"));
             }
             _ = heartbeat.tick() => {
+                if !signed_in(signed_in_at) {
+                    break DisconnectReason::Shutdown;
+                }
                 if let Err(e) = ws.send_text("2::").await {
                     break DisconnectReason::Error(e.context("Heartbeat send failed"));
                 }
@@ -889,7 +931,8 @@ where
 
 /// This socket's Better Together endpoint, once registered: (the
 /// session's `url`, the registrar's URL).
-static BETTER_TOGETHER: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+static BETTER_TOGETHER: Scoped<std::sync::Mutex<Option<(String, String)>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// This process's Better Together endpoint (its calling registration id
 /// and `<url>bettertogether/send`) and the registrar that lists the

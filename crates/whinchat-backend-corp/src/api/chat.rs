@@ -6,6 +6,7 @@
 //! Uses the Skype token with `Authentication: skypetoken={token}` header,
 //! bypassing Graph API which requires tenant admin consent for Chat.Read.
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
@@ -193,8 +194,8 @@ pub fn is_system_stream(
 
 /// The one-on-one chats whose ids are a thread's (see
 /// `is_one_on_one_thread`), as the chat list last named them.
-static ONE_ON_ONE_THREADS: std::sync::RwLock<Option<std::collections::HashSet<String>>> =
-    std::sync::RwLock::new(None);
+static ONE_ON_ONE_THREADS: Scoped<std::sync::RwLock<Option<std::collections::HashSet<String>>>> =
+    Scoped::new(|| std::sync::RwLock::new(None));
 
 /// Whether the chat list knows `chat_id` as a one-on-one chat with a
 /// thread's id (a chat with someone on Teams free).
@@ -797,8 +798,10 @@ pub fn generated_title(
 /// the generated chat names.
 type MemberCache = std::collections::HashMap<String, (String, Vec<String>)>;
 type ProfileCache = std::collections::HashMap<String, (std::time::Instant, ChatPerson)>;
-static TITLE_MEMBERS: std::sync::Mutex<Option<MemberCache>> = std::sync::Mutex::new(None);
-static TITLE_PROFILES: std::sync::Mutex<Option<ProfileCache>> = std::sync::Mutex::new(None);
+static TITLE_MEMBERS: Scoped<std::sync::Mutex<Option<MemberCache>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
+static TITLE_PROFILES: Scoped<std::sync::Mutex<Option<ProfileCache>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 /// How long a short profile is used for names before it's read again.
 const TITLE_PROFILE_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 
@@ -824,8 +827,8 @@ struct KeptNames {
 const KEPT_PROFILES_MAX_AGE: std::time::Duration = std::time::Duration::from_hours(168);
 /// When each profile loaded from disk was read (seconds since the epoch),
 /// until it is read again: saving keeps that time, not the start's.
-static KEPT_PROFILE_READ: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> =
-    std::sync::Mutex::new(None);
+static KEPT_PROFILE_READ: Scoped<std::sync::Mutex<Option<std::collections::HashMap<String, u64>>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Teams' retention horizon (`threadProperties.retentionHorizonV2`, a
 /// number or a numeric string, ms; async-entry `S`: anything else is 0).
@@ -1106,11 +1109,9 @@ impl NameMisses {
 }
 
 /// People the short profiles didn't know (or couldn't be read for) lately.
-static PROFILE_MISSES: std::sync::LazyLock<std::sync::Mutex<NameMisses>> =
-    std::sync::LazyLock::new(Default::default);
+static PROFILE_MISSES: Scoped<std::sync::Mutex<NameMisses>> = Scoped::new(Default::default);
 /// People no lookup found a name for lately (Graph didn't know them either).
-static NAME_MISSES: std::sync::LazyLock<std::sync::Mutex<NameMisses>> =
-    std::sync::LazyLock::new(Default::default);
+static NAME_MISSES: Scoped<std::sync::Mutex<NameMisses>> = Scoped::new(Default::default);
 /// How long a person no lookup knows isn't asked for again.
 const NAME_MISS_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 /// How long after a failed request (throttled, offline) the people in it
@@ -1292,7 +1293,7 @@ async fn generated_titles(
     let kept = kept_names_path();
     // (What this read is saved only if the account is still signed in.)
     let session = crate::auth::session();
-    static KEPT_LOADED: std::sync::Once = std::sync::Once::new();
+    static KEPT_LOADED: Scoped<std::sync::Once> = Scoped::new(std::sync::Once::new);
     if let Some(path) = &kept {
         KEPT_LOADED.call_once(|| load_kept_names(path, me));
     }
@@ -1640,7 +1641,8 @@ type ThreadSets = (
     std::collections::HashSet<String>,
     std::collections::HashSet<String>,
 );
-static CFET_THREADS: std::sync::Mutex<Option<ThreadSets>> = std::sync::Mutex::new(None);
+static CFET_THREADS: Scoped<std::sync::Mutex<Option<ThreadSets>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 fn cfet_thread(thread: &str) -> bool {
     CFET_THREADS
@@ -1660,12 +1662,15 @@ pub(crate) fn remember_members(thread: &str, ids: Vec<String>) {
 
 /// Chats' member MRIs (lowercase) as last read, by chat: the app's copy of
 /// each chat's roster, as Teams keeps the chat's `memberIds` in its store.
-static KNOWN_MEMBERS: std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>> =
-    std::sync::Mutex::new(None);
+#[allow(clippy::type_complexity)]
+static KNOWN_MEMBERS: Scoped<
+    std::sync::Mutex<Option<std::collections::HashMap<String, Vec<String>>>>,
+> = Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Chats' roster versions as the chat list last gave them.
-static ROSTER_VERSIONS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
+static ROSTER_VERSIONS: Scoped<
+    std::sync::Mutex<Option<std::collections::HashMap<String, String>>>,
+> = Scoped::new(|| std::sync::Mutex::new(None));
 
 /// The chat list's roster versions (chat id, version): the members kept for
 /// a chat whose roster changed since are dropped (Teams' store takes the
@@ -2655,8 +2660,8 @@ pub fn backroom_kind(
 /// The chats the chat list last read: chat id → its topic ("" unnamed).
 /// Activity names a chat's place from it, as Teams does from its own
 /// store, rather than reading the thread (TASK-0728).
-static LISTED_TOPICS: std::sync::RwLock<Option<std::collections::HashMap<String, String>>> =
-    std::sync::RwLock::new(None);
+static LISTED_TOPICS: Scoped<std::sync::RwLock<Option<std::collections::HashMap<String, String>>>> =
+    Scoped::new(|| std::sync::RwLock::new(None));
 
 /// A chat's topic as the chat list last read it ("" unnamed); `None`
 /// when the list hasn't had the chat.
@@ -2672,8 +2677,10 @@ pub fn remember_listed_topics(topics: impl IntoIterator<Item = (String, String)>
 }
 
 /// The backroom chats seen in the chat list: chat id → (kind, title).
-static BACKROOMS: std::sync::RwLock<Option<std::collections::HashMap<String, (String, String)>>> =
-    std::sync::RwLock::new(None);
+#[allow(clippy::type_complexity)]
+static BACKROOMS: Scoped<
+    std::sync::RwLock<Option<std::collections::HashMap<String, (String, String)>>>,
+> = Scoped::new(|| std::sync::RwLock::new(None));
 
 /// A chat's backroom kind and own title, if the chat list said it is one.
 pub fn backroom_of(chat_id: &str) -> Option<(String, String)> {
@@ -2848,7 +2855,8 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
     // account that read them: after a sign-in as someone else they're
     // that account's no more.)
     type Older = (std::time::Instant, String, Vec<serde_json::Value>, usize);
-    static OLDER: std::sync::Mutex<Option<Older>> = std::sync::Mutex::new(None);
+    static OLDER: Scoped<std::sync::Mutex<Option<Older>>> =
+        Scoped::new(|| std::sync::Mutex::new(None));
     let me = client.self_mri().unwrap_or_default();
     let fresh = OLDER
         .lock()

@@ -1,0 +1,337 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The state of one backend instance.
+//!
+//! The code of this crate was written for one account per process and keeps
+//! its sign-in, caches and push channel in statics. [`Scoped`] turns such a
+//! static into one value per [`Instance`]: the declaration stays a `static`
+//! and every use (`CACHE.lock()`, `COUNTER.fetch_add(..)`) stays as it is,
+//! but the value it reaches is the current instance's.
+//!
+//! The current instance is set by [`scope`] (and [`Instance::run`]) for the
+//! time a future (or closure) runs, on whatever thread polls it. Code that
+//! starts a task of its own uses [`spawn`], which takes the current
+//! instance along. Where no instance is
+//! set (the command line's direct calls, most unit tests) the process-wide
+//! default instance answers, which is the behaviour from before instances
+//! existed.
+//!
+//! shortcut: the values of an instance are leaked when it is dropped (a
+//! static's `Deref` hands out `&'static`); instances are per account and
+//! created a few times per run. Move to `Arc` handles if instances come and
+//! go often.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll};
+
+/// The longest profile name accepted.
+pub const MAX_PROFILE_LEN: usize = 64;
+
+/// A profile's name: letters, digits, `-` and `_` only, at most
+/// [`MAX_PROFILE_LEN`] long (it names a folder, a keyring entry and files,
+/// so never a path).
+#[must_use]
+pub fn valid_profile_name(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= MAX_PROFILE_LEN
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Which profile an instance works on.
+enum Profile {
+    /// The environment's (`WHINCHAT_PROFILE`), read at each use: the
+    /// process-wide default instance.
+    Env,
+    /// A fixed one; `None` is the first account's.
+    Named(Option<String>),
+}
+
+/// The state one backend owns: its profile and the values of every
+/// [`Scoped`] static.
+pub struct Instance {
+    id: u64,
+    profile: Profile,
+    slots: Mutex<HashMap<usize, &'static (dyn Any + Send + Sync)>>,
+    #[cfg(any(test, feature = "test-support"))]
+    test_config: Mutex<Option<Arc<crate::config::Config>>>,
+}
+
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
+impl Instance {
+    fn make(profile: Profile) -> Arc<Self> {
+        Arc::new(Self {
+            id: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            profile,
+            slots: Mutex::new(HashMap::new()),
+            #[cfg(any(test, feature = "test-support"))]
+            test_config: Mutex::new(None),
+        })
+    }
+
+    /// A new instance of its own for `profile` (`None` or empty: the first
+    /// account's). `Err` for a name that is not a profile name.
+    pub fn new(profile: Option<&str>) -> anyhow::Result<Arc<Self>> {
+        let profile = match profile {
+            None | Some("") => None,
+            Some(p) => {
+                anyhow::ensure!(valid_profile_name(p), "Not a profile name");
+                Some(p.to_string())
+            }
+        };
+        Ok(Self::make(Profile::Named(profile)))
+    }
+
+    /// The process-wide default instance: the profile of the environment.
+    #[must_use]
+    pub fn process() -> Arc<Self> {
+        static DEFAULT: OnceLock<Arc<Instance>> = OnceLock::new();
+        DEFAULT.get_or_init(|| Instance::make(Profile::Env)).clone()
+    }
+
+    /// The instance running now: the one set by [`scope`], else the
+    /// process-wide default.
+    #[must_use]
+    pub fn current() -> Arc<Self> {
+        CURRENT
+            .with(|c| c.borrow().clone())
+            .unwrap_or_else(Self::process)
+    }
+
+    /// Whether this is the process-wide default instance.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        matches!(self.profile, Profile::Env)
+    }
+
+    /// Which instance this is (a number, for logs and tests).
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// This instance's profile: `None` for the first account's.
+    #[must_use]
+    pub fn profile(&self) -> Option<String> {
+        match &self.profile {
+            Profile::Env => std::env::var("WHINCHAT_PROFILE")
+                .ok()
+                .map(|p| p.trim().to_string())
+                .filter(|p| valid_profile_name(p)),
+            Profile::Named(p) => p.clone(),
+        }
+    }
+
+    /// Runs `f` with this instance as the current one.
+    pub fn run<R>(self: &Arc<Self>, f: impl FnOnce() -> R) -> R {
+        let _entered = Entered::new(self);
+        f()
+    }
+
+    /// The value of `slot` for this instance, made on first use.
+    fn slot<T: Send + Sync + 'static>(&self, slot: &Scoped<T>) -> &'static T {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let any: &'static (dyn Any + Send + Sync) = *slots.entry(slot.key()).or_insert_with(|| {
+            let value: &'static T = Box::leak(Box::new((slot.init)()));
+            value
+        });
+        any.downcast_ref::<T>().expect("a slot keeps its type")
+    }
+
+    /// This instance's test configuration (tests: in place of the profile's
+    /// file and keyring).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn test_config(&self) -> &Mutex<Option<Arc<crate::config::Config>>> {
+        &self.test_config
+    }
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Instance>>> = const { RefCell::new(None) };
+}
+
+/// Makes an instance the current one on this thread until dropped.
+struct Entered(Option<Arc<Instance>>);
+
+impl Entered {
+    fn new(instance: &Arc<Instance>) -> Self {
+        Self(CURRENT.with(|c| c.borrow_mut().replace(instance.clone())))
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        CURRENT.with(|c| *c.borrow_mut() = before);
+    }
+}
+
+/// A value of its own for each [`Instance`], declared like a static:
+/// `static CACHE: Scoped<Mutex<Option<X>>> = Scoped::new(|| Mutex::new(None));`.
+pub struct Scoped<T: 'static> {
+    init: fn() -> T,
+    key: OnceLock<usize>,
+}
+
+static NEXT_KEY: AtomicUsize = AtomicUsize::new(1);
+
+impl<T: 'static> Scoped<T> {
+    pub const fn new(init: fn() -> T) -> Self {
+        Self {
+            init,
+            key: OnceLock::new(),
+        }
+    }
+
+    fn key(&self) -> usize {
+        *self
+            .key
+            .get_or_init(|| NEXT_KEY.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl<T: Send + Sync + 'static> std::ops::Deref for Scoped<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        CURRENT.with(|c| match &*c.borrow() {
+            Some(i) => i.slot(self),
+            None => Instance::process().slot(self),
+        })
+    }
+}
+
+/// A future (or stream) that runs with an instance as the current one.
+pub struct Scope<F> {
+    instance: Arc<Instance>,
+    inner: Pin<Box<F>>,
+}
+
+/// Runs `future` with `instance` as the current instance.
+pub fn scope<F>(instance: Arc<Instance>, future: F) -> Scope<F> {
+    Scope {
+        instance,
+        inner: Box::pin(future),
+    }
+}
+
+impl<F: Future> Future for Scope<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        let _entered = Entered::new(&self.instance);
+        self.inner.as_mut().poll(cx)
+    }
+}
+
+impl<S: futures::Stream> futures::Stream for Scope<S> {
+    type Item = S::Item;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
+        let _entered = Entered::new(&self.instance);
+        self.inner.as_mut().poll_next(cx)
+    }
+}
+
+/// `tokio::spawn`, carrying the current instance into the task.
+pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(scope(Instance::current(), future))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    static COUNT: Scoped<AtomicU32> = Scoped::new(|| AtomicU32::new(0));
+    static NAMES: Scoped<Mutex<Vec<String>>> = Scoped::new(|| Mutex::new(Vec::new()));
+
+    #[test]
+    fn profile_names_are_checked() {
+        assert!(valid_profile_name("account2"));
+        assert!(valid_profile_name(&"a".repeat(MAX_PROFILE_LEN)));
+        for bad in ["", "..", "a/b", "a\\b", ".", "a b", "ä", &"a".repeat(65)] {
+            assert!(!valid_profile_name(bad), "{bad:?}");
+            if !bad.is_empty() {
+                assert!(Instance::new(Some(bad)).is_err(), "{bad:?}");
+            }
+        }
+        assert_eq!(
+            Instance::new(Some("x")).unwrap().profile().as_deref(),
+            Some("x")
+        );
+        assert_eq!(Instance::new(Some("")).unwrap().profile(), None);
+        assert_eq!(Instance::new(None).unwrap().profile(), None);
+    }
+
+    #[test]
+    fn each_instance_has_its_own_value() {
+        let (a, b) = (
+            Instance::new(Some("a")).unwrap(),
+            Instance::new(Some("b")).unwrap(),
+        );
+        a.run(|| COUNT.fetch_add(5, Ordering::SeqCst));
+        b.run(|| COUNT.fetch_add(1, Ordering::SeqCst));
+        a.run(|| NAMES.lock().unwrap().push("a".into()));
+        assert_eq!(a.run(|| COUNT.load(Ordering::SeqCst)), 5);
+        assert_eq!(b.run(|| COUNT.load(Ordering::SeqCst)), 1);
+        assert!(b.run(|| NAMES.lock().unwrap().is_empty()));
+        // No instance set: the default one, which neither of them touched.
+        assert_eq!(Instance::current().id(), Instance::process().id());
+        assert!(Instance::process().is_default());
+    }
+
+    #[test]
+    fn nested_scopes_restore_the_outer_instance() {
+        let (a, b) = (Instance::new(None).unwrap(), Instance::new(None).unwrap());
+        a.run(|| {
+            b.run(|| assert_eq!(Instance::current().id(), b.id()));
+            assert_eq!(Instance::current().id(), a.id());
+        });
+        assert_eq!(Instance::current().id(), Instance::process().id());
+    }
+
+    #[tokio::test]
+    async fn spawned_tasks_and_streams_carry_the_instance() {
+        use futures::StreamExt;
+        let (a, b) = (Instance::new(None).unwrap(), Instance::new(None).unwrap());
+        let id = |i: &Arc<Instance>| i.id();
+        let seen = scope(a.clone(), async {
+            spawn(async { Instance::current().id() }).await.unwrap()
+        })
+        .await;
+        assert_eq!(seen, id(&a));
+        // Two scoped futures interleaved on one thread keep their own.
+        let both = futures::future::join(
+            scope(a.clone(), async {
+                tokio::task::yield_now().await;
+                Instance::current().id()
+            }),
+            scope(b.clone(), async {
+                tokio::task::yield_now().await;
+                Instance::current().id()
+            }),
+        )
+        .await;
+        assert_eq!(both, (id(&a), id(&b)));
+        let mut s = scope(
+            b.clone(),
+            futures::stream::unfold(0, |n| async move {
+                (n < 2).then(|| (Instance::current().id(), n + 1))
+            }),
+        );
+        assert_eq!(s.next().await, Some(id(&b)));
+    }
+}

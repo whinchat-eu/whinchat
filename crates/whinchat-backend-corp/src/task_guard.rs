@@ -18,7 +18,7 @@ pub struct AbortOnDrop<T>(JoinHandle<T>);
 impl<T: Send + 'static> AbortOnDrop<T> {
     /// Spawn `future` on the current runtime, tied to the returned guard.
     pub fn spawn(future: impl Future<Output = T> + Send + 'static) -> Self {
-        Self(tokio::spawn(future))
+        Self(crate::instance::spawn(future))
     }
 }
 

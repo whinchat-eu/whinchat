@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::auth::{StoredToken, TokenStore};
 use crate::identity::{AccountIdentity, tenant_id_from_jwt};
+use crate::instance::Scoped;
+pub use crate::instance::valid_profile_name;
 
 /// Application configuration
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -125,19 +127,11 @@ const KEYRING_ACCOUNT: &str = "teams-tokens";
 
 /// A second account's profile (`WHINCHAT_PROFILE=name`): its own config folder
 /// and keyring entry, so two accounts can be signed in side by side.
+///
+/// The profile of the running [`crate::instance::Instance`]: a backend made
+/// for a profile works on that one; otherwise it is `WHINCHAT_PROFILE`.
 pub fn profile() -> Option<String> {
-    std::env::var("WHINCHAT_PROFILE")
-        .ok()
-        .map(|p| p.trim().to_string())
-        .filter(|p| valid_profile_name(p))
-}
-
-/// A profile's name: letters, digits, `-` and `_` only (it names a folder
-/// and files, so never a path).
-fn valid_profile_name(p: &str) -> bool {
-    !p.is_empty()
-        && p.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    crate::instance::Instance::current().profile()
 }
 
 /// The keyring account the tokens live under ("teams-tokens", or
@@ -312,9 +306,11 @@ impl SecretStore for keyring_core::Entry {
 
 /// Tokens kept in memory only (no keyring, no opt-in), by keyring account
 /// (one per profile), so every `Config::load` in this run finds them.
-static MEMORY: std::sync::Mutex<Vec<(String, Secrets)>> = std::sync::Mutex::new(Vec::new());
+static MEMORY: Scoped<std::sync::Mutex<Vec<(String, Secrets)>>> =
+    Scoped::new(|| std::sync::Mutex::new(Vec::new()));
 /// Where the last load or save kept the tokens.
-static STORAGE: std::sync::Mutex<Option<TokenStorage>> = std::sync::Mutex::new(None);
+static STORAGE: Scoped<std::sync::Mutex<Option<TokenStorage>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 fn memory_get(account: &str) -> Option<Secrets> {
     MEMORY
@@ -395,7 +391,7 @@ struct ConfigCache {
     reads: AtomicU64,
 }
 
-static CACHE: ConfigCache = ConfigCache::new();
+static CACHE: Scoped<ConfigCache> = Scoped::new(ConfigCache::new);
 
 /// A test's own configuration, in place of the user's file and keyring
 /// ([`crate::test_support::MockServer::sign_in`]): [`Config::shared`]
@@ -406,40 +402,72 @@ static CACHE: ConfigCache = ConfigCache::new();
 #[cfg_attr(ost_coverage, coverage(off))]
 pub(crate) mod test_config {
     use super::Config;
+    use crate::instance::Instance;
     use std::cell::RefCell;
-    use std::sync::Arc;
+    use std::sync::{Arc, PoisonError};
 
+    // The process-wide default instance keeps its test configuration per
+    // thread (tests run side by side); an instance of its own keeps one.
     thread_local! {
         static CONFIG: RefCell<Option<Arc<Config>>> = const { RefCell::new(None) };
     }
 
+    fn own(instance: &Instance) -> std::sync::MutexGuard<'_, Option<Arc<Config>>> {
+        instance
+            .test_config()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn get() -> Option<Arc<Config>> {
-        CONFIG.with(|c| c.borrow().clone())
+        let instance = Instance::current();
+        if instance.is_default() {
+            CONFIG.with(|c| c.borrow().clone())
+        } else {
+            own(&instance).clone()
+        }
     }
 
     /// Whether this thread's process-wide caches (minted tokens, Loop's,
     /// the account's) are kept apart from other threads': always in the
     /// engine's own tests, and with `test-support` only while a test
-    /// signed this thread in (no test server: as in a release).
+    /// signed this thread in (no test server: as in a release). Never for an
+    /// instance of its own: its caches are its own anyway.
     pub(crate) fn isolated() -> bool {
-        cfg!(test) || get().is_some()
+        Instance::current().is_default() && (cfg!(test) || get().is_some())
     }
 
     pub(crate) fn set(config: Option<Config>) {
-        CONFIG.with(|c| *c.borrow_mut() = config.map(Arc::new));
+        let config = config.map(Arc::new);
+        let instance = Instance::current();
+        if instance.is_default() {
+            CONFIG.with(|c| *c.borrow_mut() = config);
+        } else {
+            *own(&instance) = config;
+        }
     }
 
     /// Replaces this thread's test configuration with `config`; false when
     /// there is none (a real save).
     pub(crate) fn replace(config: &Config) -> bool {
-        CONFIG.with(|c| {
-            let mut c = c.borrow_mut();
+        let instance = Instance::current();
+        if instance.is_default() {
+            CONFIG.with(|c| {
+                let mut c = c.borrow_mut();
+                let on = c.is_some();
+                if on {
+                    *c = Some(Arc::new(config.clone()));
+                }
+                on
+            })
+        } else {
+            let mut c = own(&instance);
             let on = c.is_some();
             if on {
                 *c = Some(Arc::new(config.clone()));
             }
             on
-        })
+        }
     }
 }
 
@@ -991,10 +1019,17 @@ impl TokenStore for Config {
 
     fn clear_tokens(&mut self) {
         // With WHINCHAT_NO_KEYRING=1 the keyring is only touched when this
-        // profile's tokens are there (another run moved them).
-        if let Some(entry) = keyring_entry(|| {
-            self.tokens_in_keyring || Self::config_path().is_ok_and(|p| on_disk_in_keyring(&p))
-        }) && let Err(e) = entry.delete()
+        // profile's tokens are there (another run moved them). A test's own
+        // configuration never is in the keyring.
+        #[cfg(any(test, feature = "test-support"))]
+        let test_config = test_config::get().is_some();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let test_config = false;
+        if !test_config
+            && let Some(entry) = keyring_entry(|| {
+                self.tokens_in_keyring || Self::config_path().is_ok_and(|p| on_disk_in_keyring(&p))
+            })
+            && let Err(e) = entry.delete()
         {
             tracing::warn!("Could not remove tokens from the keyring: {e}");
         }
@@ -1204,6 +1239,32 @@ pub fn profile_dir(profile: &str) -> Result<PathBuf> {
     })
 }
 
+/// The profiles that have a config folder: "" (the first account's) when
+/// it has a config file, and each folder under `profiles/` with a valid
+/// name, sorted.
+pub fn existing_profiles() -> Vec<String> {
+    let Ok(base) = profile_dir("") else {
+        return Vec::new();
+    };
+    profiles_in(&base)
+}
+
+pub(crate) fn profiles_in(base: &Path) -> Vec<String> {
+    let mut found: Vec<String> = fs::read_dir(base.join("profiles"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| valid_profile_name(name))
+        .collect();
+    found.sort();
+    if base.join("config.toml").is_file() {
+        found.insert(0, String::new());
+    }
+    found
+}
+
 /// What each account's window last published for Teams' "Activity in
 /// other accounts and orgs" (its missed count and recent activity and
 /// chats), read by the other accounts' windows.
@@ -1215,6 +1276,11 @@ pub fn hub_summary(profile: &str) -> Option<serde_json::Value> {
 /// The desktop's chat list as last shown, kept for its next start
 /// (`chat-list.json` in this profile's config folder; TASK-0491).
 pub fn kept_chat_list_path() -> Option<PathBuf> {
+    // (a test's own configuration has no folder)
+    #[cfg(any(test, feature = "test-support"))]
+    if test_config::get().is_some() {
+        return None;
+    }
     Config::config_dir().ok().map(|d| d.join("chat-list.json"))
 }
 

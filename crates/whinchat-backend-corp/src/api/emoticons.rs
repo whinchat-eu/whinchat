@@ -9,6 +9,7 @@
 //! - metadata: `{statics}/evergreen-assets/personal-expressions/v1/metadata/{emoticonAssetVersion}/{locale}.json`;
 //! - image: `{base}/{id}/default/{size}[_anim]_f[_s{tone+1}].png?v={etag}`.
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -568,7 +569,8 @@ pub fn kept_remote_image(url: &str, cache_dir: &Path, svg: bool) -> Option<PathB
 /// [`FUN_MEDIA_PARALLEL`] at a time, and the folder stays within
 /// [`FUN_MEDIA_DISK_CAP`] (the oldest files go first).
 pub async fn fun_media_file(url: &str, cache_dir: &Path) -> Result<PathBuf> {
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(FUN_MEDIA_PARALLEL);
+    static SLOTS: Scoped<tokio::sync::Semaphore> =
+        Scoped::new(|| tokio::sync::Semaphore::const_new(FUN_MEDIA_PARALLEL));
     anyhow::ensure!(fun_media_host(url), "Not a GIF or sticker address");
     let folder = fun_media_folder();
     let base = picture_base(cache_dir, &folder, url);
@@ -650,7 +652,8 @@ impl std::fmt::Display for FunMediaNoRoom {
 impl std::error::Error for FunMediaNoRoom {}
 
 /// A GIF or sticker is waiting for room (see [`FunMediaNoRoom`]).
-static FUN_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FUN_WAITING: Scoped<std::sync::atomic::AtomicBool> =
+    Scoped::new(|| std::sync::atomic::AtomicBool::new(false));
 
 /// Whether a GIF or sticker was waiting for room (and no longer counts as
 /// waiting): the caller asks for the pictures again.
@@ -660,7 +663,8 @@ pub fn take_fun_media_waiting() -> bool {
 
 /// GIFs and stickers on screen, by address, with how many places show
 /// each: their files are never deleted to make room.
-static FUN_PINNED: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
+static FUN_PINNED: Scoped<std::sync::Mutex<Option<HashMap<String, usize>>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// A message's GIF or sticker starts (`on`) or stops showing somewhere.
 pub fn pin_fun_media(url: &str, on: bool) {
