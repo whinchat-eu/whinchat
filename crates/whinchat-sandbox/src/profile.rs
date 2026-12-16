@@ -33,6 +33,14 @@ pub struct HostSetup {
     pub server: Option<String>,
     /// Further ports the backend may connect to (a stored profile's server).
     pub extra_ports: Vec<u16>,
+    /// The profile this host serves; empty is the first account, whose data
+    /// lies in the base folder itself.
+    pub profile: String,
+    /// Files and folders (absolute, existing) the supervisor allows in
+    /// addition: for the first account, which cannot get its base folder.
+    pub extra_rw: Vec<PathBuf>,
+    /// The one-shot listing of profiles: may list the names in `profiles/`.
+    pub list_profiles: bool,
 }
 
 /// Everything a process allows itself.
@@ -45,6 +53,8 @@ pub struct Profile {
     pub ro_paths: Vec<PathBuf>,
     /// Single files with read and write access (`/dev/null`).
     pub rw_files: Vec<PathBuf>,
+    /// Folders whose entries may be listed (names only, no file is readable).
+    pub list_dirs: Vec<PathBuf>,
     /// Unix sockets the process may connect to (the session bus).
     pub unix_sockets: Vec<PathBuf>,
     pub net: NetPolicy,
@@ -99,7 +109,7 @@ impl Profile {
     /// A folder cannot be created.
     pub fn for_host(setup: &HostSetup, env: Env) -> io::Result<Self> {
         let home = env("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
-        let mut rw_dirs = Vec::new();
+        let (mut rw_dirs, mut rw_files, mut list_dirs) = (Vec::new(), Vec::new(), Vec::new());
         for (var, below_home) in [
             ("XDG_CONFIG_HOME", ".config"),
             ("XDG_DATA_HOME", ".local/share"),
@@ -118,7 +128,15 @@ impl Profile {
             if let Some(base) = base.filter(|b| b.is_absolute()) {
                 let dir = base.join("whinchat");
                 private_dir(&dir)?;
-                rw_dirs.push(dir);
+                own_folders(&dir, setup, &mut rw_dirs, &mut rw_files, &mut list_dirs)?;
+            }
+        }
+        rw_files.push(PathBuf::from("/dev/null"));
+        for extra in setup.extra_rw.iter().filter(|p| p.is_absolute()) {
+            if extra.is_dir() {
+                rw_dirs.push(extra.clone());
+            } else {
+                rw_files.push(extra.clone());
             }
         }
         let mut ports = vec![443, 53];
@@ -152,7 +170,8 @@ impl Profile {
             name: setup.backend.clone(),
             rw_dirs,
             ro_paths: SYSTEM_READ.iter().map(PathBuf::from).collect(),
-            rw_files: vec![PathBuf::from("/dev/null")],
+            rw_files,
+            list_dirs,
             unix_sockets,
             net: NetPolicy::ConnectPorts(ports),
             scope_abstract_unix: !abstract_bus,
@@ -171,6 +190,7 @@ impl Profile {
             rw_dirs: Vec::new(),
             ro_paths: Vec::new(),
             rw_files: Vec::new(),
+            list_dirs: Vec::new(),
             unix_sockets: Vec::new(),
             net: NetPolicy::None,
             scope_abstract_unix: true,
@@ -205,6 +225,56 @@ impl Profile {
             Ok(SandboxReport::none(&self.name))
         }
     }
+}
+
+/// What of the app's folder `dir` (`<XDG dir>/whinchat`) this host may use.
+///
+/// A named profile lives in `dir/profiles/<name>`; the first account's data
+/// lies in `dir` itself, next to the `profiles/` folder of all others.
+/// Landlock rules add up and cannot exclude a subfolder, so the first account
+/// gets the entries that exist in `dir` now, except `profiles`, and not `dir`
+/// itself: it cannot read or write another account. The price: it cannot
+/// create new top-level entries (the supervisor lists those with
+/// `--allow-rw`; see `docs/sandbox.md`).
+fn own_folders(
+    dir: &Path,
+    setup: &HostSetup,
+    rw_dirs: &mut Vec<PathBuf>,
+    rw_files: &mut Vec<PathBuf>,
+    list_dirs: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    if setup.list_profiles {
+        let profiles = dir.join("profiles");
+        if profiles.is_dir() {
+            list_dirs.push(profiles);
+        }
+    }
+    if !setup.profile.is_empty() {
+        let own = dir.join("profiles").join(&setup.profile);
+        private_dir(&own)?;
+        rw_dirs.push(own);
+        // Talk keeps one small file per profile in a shared folder, and its
+        // sign-in files are the only thing in it.
+        if setup.backend == "talk" {
+            let talk = dir.join("talk");
+            private_dir(&talk)?;
+            rw_dirs.push(talk);
+        }
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        if entry.file_name() == "profiles" {
+            continue;
+        }
+        let path = entry.path();
+        // A link would lead out of `dir` (and Landlock follows it).
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => rw_dirs.push(path),
+            Ok(t) if t.is_file() => rw_files.push(path),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn private_dir(dir: &Path) -> io::Result<()> {
@@ -312,9 +382,11 @@ mod tests {
         ]);
         let p = Profile::for_host(
             &HostSetup {
-                backend: "talk".into(),
+                backend: "corp".into(),
                 server: Some("https://cloud.example.invalid:8443".into()),
                 extra_ports: vec![9000],
+                profile: "acc1".into(),
+                ..HostSetup::default()
             },
             &env,
         )
@@ -323,7 +395,9 @@ mod tests {
         assert!(
             p.rw_dirs
                 .iter()
-                .all(|d| d.ends_with("whinchat") && d.is_dir())
+                .all(|d| d.ends_with("whinchat/profiles/acc1") && d.is_dir()),
+            "{:?}",
+            p.rw_dirs
         );
         assert_eq!(
             p.net,
@@ -331,6 +405,47 @@ mod tests {
         );
         assert!(p.unix_sockets.contains(&PathBuf::from("/run/user/7/bus")));
         assert!(p.scope_abstract_unix);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_first_account_never_gets_the_folder_of_the_others() {
+        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let base = tmp.join("whinchat");
+        std::fs::create_dir_all(base.join("profiles/other")).unwrap();
+        std::fs::create_dir_all(base.join("cache-dir")).unwrap();
+        std::fs::write(base.join("config.json"), "{}").unwrap();
+        let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
+        let setup = HostSetup {
+            backend: "corp".into(),
+            profile: String::new(),
+            ..HostSetup::default()
+        };
+        let p = Profile::for_host(&setup, &env).unwrap();
+        assert!(!p.rw_dirs.contains(&base), "{:?}", p.rw_dirs);
+        assert!(p.rw_dirs.contains(&base.join("cache-dir")));
+        assert!(p.rw_files.contains(&base.join("config.json")));
+        assert!(
+            ![&p.rw_dirs, &p.rw_files]
+                .iter()
+                .flat_map(|v| v.iter())
+                .any(|x| x.starts_with(base.join("profiles"))),
+            "{p:?}"
+        );
+        // The supervisor's explicit list is added.
+        let with = HostSetup {
+            extra_rw: vec![base.join("cache-dir")],
+            ..setup.clone()
+        };
+        assert!(Profile::for_host(&with, &env).unwrap().rw_dirs.len() >= 2);
+        // A named profile gets its own folder below `profiles/` and nothing else.
+        let named = HostSetup {
+            profile: "mine".into(),
+            ..setup
+        };
+        let p = Profile::for_host(&named, &env).unwrap();
+        assert_eq!(p.rw_dirs, [base.join("profiles/mine")]);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

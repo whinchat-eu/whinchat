@@ -162,6 +162,12 @@ fn landlock(p: &Profile, rep: &mut SandboxReport) -> Result<(), SandboxError> {
             .add_rule(PathBeneath::new(fd, access))
             .map_err(|e| failed("landlock rule", e))?;
     }
+    for dir in &p.list_dirs {
+        let Some(fd) = open(dir) else { continue };
+        ruleset = ruleset
+            .add_rule(PathBeneath::new(fd, AccessFs::ReadDir))
+            .map_err(|e| failed("landlock rule", e))?;
+    }
     for path in &p.rw_files {
         let Some(fd) = open(path) else { continue };
         ruleset = ruleset

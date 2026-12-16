@@ -9,6 +9,7 @@
 //! It prints `APPLIED <summary>`, then `ALLOWED`, `DENIED <errno>` or
 //! nothing at all when the filter killed it (the test sees the signal).
 //! `PROBE_PORTS=1,2` lists the TCP ports the host profile may connect to,
+//! `PROBE_PROFILE` is the profile the host serves (empty: the first account),
 //! `PROBE_PARENT` is the id of the process that started it.
 
 #![allow(clippy::too_many_lines)]
@@ -79,6 +80,8 @@ fn main() -> ExitCode {
                 backend: "talk".into(),
                 server: None,
                 extra_ports,
+                profile: std::env::var("PROBE_PROFILE").unwrap_or_default(),
+                ..HostSetup::default()
             };
             match Profile::for_host(&setup, &|n| std::env::var_os(n)) {
                 Ok(p) => p,
@@ -125,7 +128,11 @@ fn main() -> ExitCode {
         "socket" => {
             // arg: "<domain>:<type>[:<protocol>]"
             let mut n = arg.split(':').map(|v| v.parse::<i32>().unwrap_or(0));
-            let (d, t, p) = (n.next().unwrap_or(1), n.next().unwrap_or(1), n.next().unwrap_or(0));
+            let (d, t, p) = (
+                n.next().unwrap_or(1),
+                n.next().unwrap_or(1),
+                n.next().unwrap_or(0),
+            );
             // SAFETY: socket() with numbers from the command line.
             let fd = unsafe { libc::socket(d, t, p) };
             outcome(fd >= 0)
@@ -160,7 +167,15 @@ fn main() -> ExitCode {
             let dir = CString::new(arg.as_str()).unwrap();
             let tmpfs = CString::new("tmpfs").unwrap();
             // SAFETY: mount with valid strings; it fails for an unprivileged process.
-            let r = unsafe { libc::mount(none.as_ptr(), dir.as_ptr(), tmpfs.as_ptr(), 0, std::ptr::null()) };
+            let r = unsafe {
+                libc::mount(
+                    none.as_ptr(),
+                    dir.as_ptr(),
+                    tmpfs.as_ptr(),
+                    0,
+                    std::ptr::null(),
+                )
+            };
             outcome(r == 0)
         }
         "io_uring" => raw(libc::SYS_io_uring_setup),
@@ -176,7 +191,10 @@ fn main() -> ExitCode {
             outcome(r == 0)
         }
         "raise-nofile" => {
-            let lim = libc::rlimit { rlim_cur: 1 << 20, rlim_max: 1 << 20 };
+            let lim = libc::rlimit {
+                rlim_cur: 1 << 20,
+                rlim_max: 1 << 20,
+            };
             // SAFETY: setrlimit with a local struct.
             outcome(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const lim) } == 0)
         }
@@ -196,7 +214,10 @@ fn main() -> ExitCode {
         "state" => {
             // SAFETY: queries.
             let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE) };
-            let mut core = libc::rlimit { rlim_cur: 9, rlim_max: 9 };
+            let mut core = libc::rlimit {
+                rlim_cur: 9,
+                rlim_max: 9,
+            };
             let mut nofile = core;
             // SAFETY: getrlimit into local structs.
             unsafe {

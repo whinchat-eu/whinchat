@@ -22,7 +22,26 @@ use crate::SyscallSet;
 
 type Rules = BTreeMap<i64, Vec<SeccompRule>>;
 
-/// Calls every profile needs: memory, threads, time, signals, exit.
+/// The decoder: it reads one pipe, writes another and computes. Measured with
+/// the trace tool on every request type (the list the tracer printed, plus
+/// `mremap`, `mprotect` and `madvise`, which the allocator uses for large
+/// buffers, and `exit`).
+const DECODER: &[i64] = &[
+    libc::SYS_read,
+    libc::SYS_write,
+    libc::SYS_mmap,
+    libc::SYS_munmap,
+    libc::SYS_mremap,
+    libc::SYS_mprotect,
+    libc::SYS_madvise,
+    libc::SYS_brk,
+    libc::SYS_rt_sigprocmask,
+    libc::SYS_getrandom,
+    libc::SYS_exit,
+    libc::SYS_exit_group,
+];
+
+/// Calls a host needs: memory, threads, time, signals, exit.
 const CORE: &[i64] = &[
     libc::SYS_brk,
     libc::SYS_mmap,
@@ -65,7 +84,6 @@ const CORE: &[i64] = &[
     libc::SYS_fstat,
     libc::SYS_lseek,
     libc::SYS_fcntl,
-    // The decoder's two pipes: poll-free blocking reads need nothing more.
 ];
 
 /// What a host needs besides [`CORE`]: files below its folders, descriptors
@@ -214,15 +232,16 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
             r.insert(*nr, Vec::new());
         }
     };
+    if *set == SyscallSet::Decoder {
+        allow(DECODER);
+        return r;
+    }
     allow(CORE);
     allow(ARCH_ONLY);
-    match set {
-        SyscallSet::Decoder => {}
-        SyscallSet::Host(backend) => {
-            allow(HOST);
-            allow(HOST_LEGACY);
-            allow(host_extras(backend));
-        }
+    if let SyscallSet::Host(backend) = set {
+        allow(HOST);
+        allow(HOST_LEGACY);
+        allow(host_extras(backend));
     }
     // Calls with arguments that matter.
     // prctl: the thread name, the name of an anonymous mapping (glibc), and a

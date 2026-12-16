@@ -147,7 +147,13 @@ mod tests {
         let dev = developer_switch_compiled_in();
         assert_eq!(dev, cfg!(any(debug_assertions, feature = "developer")));
         // A release build without the feature ignores the variable.
-        assert_eq!(mode_from(Some("off")), if dev { Mode::Off } else { Mode::Enforce });
-        assert_eq!(mode_from(Some("log")), if dev { Mode::Log } else { Mode::Enforce });
+        assert_eq!(
+            mode_from(Some("off")),
+            if dev { Mode::Off } else { Mode::Enforce }
+        );
+        assert_eq!(
+            mode_from(Some("log")),
+            if dev { Mode::Log } else { Mode::Enforce }
+        );
     }
 }

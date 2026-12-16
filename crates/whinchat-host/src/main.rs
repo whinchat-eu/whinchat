@@ -2,7 +2,7 @@
 //! protocol of `whinchat-ipc`.
 //!
 //! ```text
-//! whinchat-host --backend <id> --profile <name> --fd <n> [--data-dir <path>] [--option k=v]...
+//! whinchat-host --backend <id> --profile <name> --fd <n> [--data-dir <path>] [--option k=v]... [--allow-rw <path>]...
 //! whinchat-host --backend <id> --list-profiles
 //! whinchat-host --backend <id> --profile <name> --remove-profile
 //! ```
@@ -40,6 +40,8 @@ struct Args {
     profile: String,
     data_dir: Option<PathBuf>,
     options: BTreeMap<String, String>,
+    /// Extra files and folders the supervisor allows (`--allow-rw`).
+    allow_rw: Vec<PathBuf>,
     mode: Mode,
 }
 
@@ -55,6 +57,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut it = args.into_iter();
     let (mut backend, mut profile, mut fd, mut data_dir) = (None, None, None, None);
     let mut options = BTreeMap::new();
+    let mut allow_rw = Vec::new();
     let (mut list, mut remove) = (false, false);
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -67,6 +70,13 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 let kv = value()?;
                 let (k, v) = kv.split_once('=').ok_or("--option needs key=value")?;
                 options.insert(k.to_string(), v.to_string());
+            }
+            "--allow-rw" => {
+                let p = PathBuf::from(value()?);
+                if !p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
+                    return Err("--allow-rw needs an absolute path".into());
+                }
+                allow_rw.push(p);
             }
             "--list-profiles" => list = true,
             "--remove-profile" => remove = true,
@@ -91,6 +101,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         profile,
         data_dir,
         options,
+        allow_rw,
         mode,
     })
 }
@@ -128,6 +139,9 @@ fn sandbox(args: &Args) -> Result<whinchat_sandbox::SandboxReport, String> {
         backend: args.backend.clone(),
         server: args.options.get(whinchat_protocol::option::SERVER).cloned(),
         extra_ports,
+        profile: args.profile.clone(),
+        extra_rw: args.allow_rw.clone(),
+        list_profiles: args.mode == Mode::ListProfiles,
     };
     let mut profile = whinchat_sandbox::Profile::for_host(&setup, &|n| std::env::var_os(n))
         .map_err(|e| format!("cannot prepare the sandbox ({:?})", e.kind()))?;

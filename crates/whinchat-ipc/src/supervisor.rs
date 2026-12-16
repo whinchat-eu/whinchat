@@ -360,6 +360,7 @@ struct Spec {
     sandbox: Arc<dyn Sandbox>,
     env: Vec<(String, String)>,
     data_dir: Option<PathBuf>,
+    allow_rw: Vec<PathBuf>,
 }
 
 /// A `BackendFactory` whose backends run in their own host process.
@@ -380,6 +381,7 @@ impl ProcessBackendFactory {
                 sandbox: Arc::new(HostSandbox),
                 env: Vec::new(),
                 data_dir: None,
+                allow_rw: Vec::new(),
             }),
             entries: Mutex::new(HashMap::new()),
         }
@@ -417,6 +419,17 @@ impl ProcessBackendFactory {
     #[must_use]
     pub fn with_env(self, name: &str, value: &str) -> Self {
         self.edit(|s| s.env.push((name.to_string(), value.to_string())))
+    }
+
+    /// Lets the hosts' sandbox read and write one more file or folder
+    /// (absolute, existing). The first account (empty profile name) keeps its
+    /// files in the app's base folder, which also holds the folders of all
+    /// other accounts, so its sandbox cannot be given that folder; it gets the
+    /// entries that exist and this list.
+    #[must_use]
+    pub fn with_allowed_rw(self, path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        self.edit(|s| s.allow_rw.push(path))
     }
 
     /// Gives the hosts a separate data directory (`--data-dir`).
@@ -731,6 +744,9 @@ impl Actor {
             .arg(fd.to_string());
         if let Some(dir) = &self.spec.data_dir {
             cmd.arg("--data-dir").arg(dir);
+        }
+        for p in &self.spec.allow_rw {
+            cmd.arg("--allow-rw").arg(p);
         }
         for (k, v) in &self.options {
             cmd.arg("--option").arg(format!("{k}={v}"));

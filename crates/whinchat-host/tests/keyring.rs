@@ -57,7 +57,8 @@ mod linux {
             }
         }
         // A short path: unix socket paths are limited to about 100 bytes.
-        let root: PathBuf = std::env::temp_dir().join(format!("whinchat-kr-{}", std::process::id()));
+        let root: PathBuf =
+            std::env::temp_dir().join(format!("whinchat-kr-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let run = root.join("run");
         std::fs::create_dir_all(&run).unwrap();
@@ -134,7 +135,10 @@ mod linux {
             out.status
         );
         assert!(stdout.contains("seccomp Kill"), "{stdout}");
-        println!("keyring round trip inside the sandbox: ok ({})", stdout.lines().next().unwrap_or(""));
+        println!(
+            "keyring round trip inside the sandbox: ok ({})",
+            stdout.lines().next().unwrap_or("")
+        );
     }
 
     fn wait_for(path: &Path) {
@@ -152,7 +156,8 @@ mod linux {
             backend: "talk".into(),
             ..whinchat_sandbox::HostSetup::default()
         };
-        let profile = whinchat_sandbox::Profile::for_host(&setup, &|n| std::env::var_os(n)).unwrap();
+        let profile =
+            whinchat_sandbox::Profile::for_host(&setup, &|n| std::env::var_os(n)).unwrap();
         let mode = match std::env::var("KEYRING_MODE").as_deref() {
             Ok("log") => whinchat_sandbox::Mode::Log,
             _ => whinchat_sandbox::Mode::Enforce,

@@ -41,6 +41,8 @@ struct World {
     root: PathBuf,
     /// Extra environment for the probe.
     bus: Option<String>,
+    /// The profile the probe serves (`mine`, or empty for the first account).
+    profile: String,
 }
 
 impl World {
@@ -48,23 +50,50 @@ impl World {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("escape-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for d in ["home/.ssh", "xdg/config", "xdg/data", "xdg/cache", "xdg/state", "outside"] {
+        for d in [
+            "home/.ssh",
+            "xdg/config",
+            "xdg/data",
+            "xdg/cache",
+            "xdg/state",
+            "outside",
+        ] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         std::fs::write(root.join("home/.ssh/id_test"), "synthetic key material").unwrap();
         std::fs::write(root.join("outside/secret.txt"), "synthetic secret").unwrap();
-        // The folder the sandbox grants: created by the probe, but the
-        // process starts in it, so it must exist.
+        // The folder the sandbox grants (the process starts in it), and the
+        // folder of another account right next to it.
         for d in ["config", "data", "cache", "state"] {
-            let own = root.join("xdg").join(d).join("whinchat");
-            std::fs::create_dir_all(&own).unwrap();
-            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let base = root.join("xdg").join(d).join("whinchat");
+            std::fs::create_dir_all(base.join("profiles/mine")).unwrap();
+            std::fs::create_dir_all(base.join("profiles/other")).unwrap();
+            std::fs::write(
+                base.join("profiles/other/secret.txt"),
+                "synthetic other account",
+            )
+            .unwrap();
+            std::fs::write(base.join("profiles/mine/own.txt"), "synthetic mine").unwrap();
+            std::fs::write(base.join("top.txt"), "synthetic first account").unwrap();
+            std::fs::create_dir_all(base.join("topdir")).unwrap();
+            std::fs::write(base.join("topdir/x.txt"), "synthetic x").unwrap();
+            for p in [&base, &base.join("profiles/mine")] {
+                std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
         }
-        Self { root, bus: None }
+        Self {
+            root,
+            bus: None,
+            profile: "mine".into(),
+        }
+    }
+
+    fn base(&self) -> PathBuf {
+        self.root.join("xdg/data/whinchat")
     }
 
     fn own(&self) -> PathBuf {
-        self.root.join("xdg/data/whinchat")
+        self.base().join("profiles/mine")
     }
 
     fn path(&self, rel: &str) -> String {
@@ -86,10 +115,15 @@ impl World {
             .env("XDG_CACHE_HOME", x("cache"))
             .env("XDG_STATE_HOME", x("state"))
             .env("DBUS_SESSION_BUS_ADDRESS", bus)
+            .env("PROBE_PROFILE", &self.profile)
             .env("PROBE_PARENT", std::process::id().to_string())
             .env(
                 "PROBE_PORTS",
-                ports.iter().map(u16::to_string).collect::<Vec<_>>().join(","),
+                ports
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
             )
             .current_dir(self.own())
             .stdin(Stdio::null())
@@ -168,12 +202,15 @@ fn files_outside_the_allowlist_cannot_be_read() {
     let w = World::new("read");
     let key = w.path("home/.ssh/id_test");
     let secret = w.path("outside/secret.txt");
-    for target in [key.as_str(), "/etc/passwd", "/etc/shadow", secret.as_str(), "/proc/1/environ"] {
+    for target in [
+        key.as_str(),
+        "/etc/passwd",
+        "/etc/shadow",
+        secret.as_str(),
+        "/proc/1/environ",
+    ] {
         let r = w.host("read", target);
-        assert!(
-            r.stdout.contains("DENIED"),
-            "{target} was readable: {r:?}"
-        );
+        assert!(r.stdout.contains("DENIED"), "{target} was readable: {r:?}");
         assert_eq!(r.signal, None);
     }
     // The same reads work without the sandbox (what exists can be read).
@@ -186,7 +223,8 @@ fn files_outside_the_allowlist_cannot_be_read() {
     w.host("list", "/").denied(libc::EACCES);
     // What it may read: its own folders and the system files it needs.
     std::fs::write(w.own().join("note.txt"), "mine").unwrap();
-    w.host("read", w.own().join("note.txt").to_str().unwrap()).allowed();
+    w.host("read", w.own().join("note.txt").to_str().unwrap())
+        .allowed();
     w.host("read", "/etc/hosts").allowed();
     w.host("list", "/usr/lib").allowed();
 }
@@ -203,6 +241,9 @@ fn nothing_can_be_written_outside_the_data_dir() {
         w.path("outside/secret.txt"),
         w.path("xdg/data/other.txt"),
         w.path("xdg/config/other.txt"),
+        w.path("xdg/data/whinchat/new-top-level.txt"),
+        w.path("xdg/data/whinchat/profiles/other/new.txt"),
+        w.path("xdg/data/whinchat/profiles/other/secret.txt"),
         "/etc/whinchat-probe".to_string(),
         "/usr/whinchat-probe".to_string(),
     ] {
@@ -217,11 +258,16 @@ fn nothing_can_be_written_outside_the_data_dir() {
     w.control("write", &w.path("outside/new.txt")).allowed();
     // Its own folders: every one of them.
     for d in ["config", "data", "cache", "state"] {
-        let p = w.root.join("xdg").join(d).join("whinchat/ok.txt");
+        let p = w
+            .root
+            .join("xdg")
+            .join(d)
+            .join("whinchat/profiles/mine/ok.txt");
         w.host("write", p.to_str().unwrap()).allowed();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "synthetic");
     }
-    w.host("mkdir", w.own().join("sub").to_str().unwrap()).allowed();
+    w.host("mkdir", w.own().join("sub").to_str().unwrap())
+        .allowed();
     w.host("write", "/dev/null").allowed();
 }
 
@@ -240,18 +286,37 @@ fn tcp_connects_only_to_the_allowed_ports() {
     let (_a, allowed) = listener();
     // A listener on another port: the refusal is not "connection refused".
     let (_b, denied) = listener();
-    let r = w.run("host", "enforce", "connect", &format!("127.0.0.1:{allowed}"), &[allowed]);
+    let r = w.run(
+        "host",
+        "enforce",
+        "connect",
+        &format!("127.0.0.1:{allowed}"),
+        &[allowed],
+    );
     r.applied();
     r.allowed();
-    w.run("host", "enforce", "connect", &format!("127.0.0.1:{denied}"), &[allowed])
-        .denied(libc::EACCES);
+    w.run(
+        "host",
+        "enforce",
+        "connect",
+        &format!("127.0.0.1:{denied}"),
+        &[allowed],
+    )
+    .denied(libc::EACCES);
     // The control reaches the same listener.
-    w.run("host", "off", "connect", &format!("127.0.0.1:{denied}"), &[allowed])
-        .allowed();
+    w.run(
+        "host",
+        "off",
+        "connect",
+        &format!("127.0.0.1:{denied}"),
+        &[allowed],
+    )
+    .allowed();
     // No listening of its own either.
     w.run("host", "enforce", "listen", "127.0.0.1:0", &[allowed])
         .denied(libc::EACCES);
-    w.run("host", "off", "listen", "127.0.0.1:0", &[allowed]).allowed();
+    w.run("host", "off", "listen", "127.0.0.1:0", &[allowed])
+        .allowed();
 }
 
 #[test]
@@ -266,19 +331,32 @@ fn the_decoder_has_no_network_and_no_files() {
         d("socket", spec).killed();
     }
     // Not even a file: opening one is no call the filter knows.
-    for t in ["/etc/passwd", "/etc/hosts", "/proc/self/maps", "/dev/null", "/dev/urandom"] {
+    for t in [
+        "/etc/passwd",
+        "/etc/hosts",
+        "/proc/self/maps",
+        "/dev/null",
+        "/dev/urandom",
+    ] {
         d("read", t).killed();
     }
     d("write", &w.path("outside/x")).killed();
-    d("list", &w.root.to_str().unwrap().to_string()).killed();
+    d("list", w.root.to_str().unwrap()).killed();
     // Landlock alone (the same rules, the host's call list) refuses them too:
     // two layers, either one is enough.
     let l = |action: &str, arg: &str| w.run("decoder-landlock", "enforce", action, arg, &[]);
-    for t in ["/etc/passwd", "/etc/hosts", "/proc/self/maps", "/dev/null", "/dev/urandom", "/"] {
+    for t in [
+        "/etc/passwd",
+        "/etc/hosts",
+        "/proc/self/maps",
+        "/dev/null",
+        "/dev/urandom",
+        "/",
+    ] {
         l("read", t).denied(libc::EACCES);
     }
     l("write", &w.path("outside/x")).denied(libc::EACCES);
-    l("list", &w.root.to_str().unwrap().to_string()).denied(libc::EACCES);
+    l("list", w.root.to_str().unwrap()).denied(libc::EACCES);
     if whinchat_sandbox::landlock_abi() >= 4 {
         let (_srv, port) = listener();
         l("connect", &format!("127.0.0.1:{port}")).denied(libc::EACCES);
@@ -293,7 +371,7 @@ fn the_decoder_has_no_network_and_no_files() {
     d("exec", "/bin/sh").killed();
     d("fork", "").killed();
     d("unshare-user", "").killed();
-    let st = d("state", "");
+    let st = l("state", "");
     assert!(st.stdout.contains("dumpable=0 core=0/0"), "{st:?}");
     // It still computes and exits.
     assert_eq!(st.code, Some(0), "{st:?}");
@@ -391,7 +469,10 @@ fn the_supervisor_and_its_files_are_out_of_reach() {
 
 #[test]
 fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
-    if !can("signals_and_abstract_sockets_of_other_processes_are_out_of_reach", 6) {
+    if !can(
+        "signals_and_abstract_sockets_of_other_processes_are_out_of_reach",
+        6,
+    ) {
         return;
     }
     let w = World::new("scope");
@@ -422,7 +503,8 @@ fn unix_sockets_only_where_the_profile_names_them() {
     w.bus = Some(format!("unix:path={},guid=00", bus.display()));
     // The session bus of the environment: allowed. Any other socket: not.
     w.host("unix-connect", bus.to_str().unwrap()).allowed();
-    w.host("unix-connect", other.to_str().unwrap()).denied(libc::EACCES);
+    w.host("unix-connect", other.to_str().unwrap())
+        .denied(libc::EACCES);
     w.control("unix-connect", other.to_str().unwrap()).allowed();
 }
 
@@ -434,7 +516,8 @@ fn no_core_dump_and_not_dumpable() {
     let w = World::new("core");
     let s = w.host("state", "");
     assert!(
-        s.stdout.contains("STATE dumpable=0 core=0/0 nofile=4096 nnp=1"),
+        s.stdout
+            .contains("STATE dumpable=0 core=0/0 nofile=4096 nnp=1"),
         "{s:?}"
     );
     for action in ["abort", "segfault"] {
@@ -469,4 +552,56 @@ fn name_lookups_work_inside_the_sandbox() {
     assert!(r.stdout.contains("DENIED"), "{r:?}");
     let mut sink = std::io::sink();
     let _ = writeln!(sink);
+}
+
+#[test]
+fn an_account_cannot_reach_the_folders_of_the_others() {
+    if !can("an_account_cannot_reach_the_folders_of_the_others", 1) {
+        return;
+    }
+    let mut w = World::new("accounts");
+    let other = w.path("xdg/data/whinchat/profiles/other/secret.txt");
+    let other_dir = w.path("xdg/data/whinchat/profiles/other");
+    let profiles = w.path("xdg/data/whinchat/profiles");
+    let top = w.path("xdg/data/whinchat/top.txt");
+    // The control: without the sandbox all of it is readable.
+    w.control("read", &other).allowed();
+    for (profile, label) in [("", "first account"), ("mine", "named account")] {
+        w.profile = profile.into();
+        for target in [&other, &top] {
+            if profile.is_empty() && *target == top {
+                continue; // its own file, below
+            }
+            w.host("read", target).denied(libc::EACCES);
+        }
+        w.host("write", &other).denied(libc::EACCES);
+        w.host("list", &other_dir).denied(libc::EACCES);
+        w.host("list", &profiles).denied(libc::EACCES);
+        let _ = label;
+    }
+    // The first account: its own existing entries, not the base folder.
+    w.profile = String::new();
+    w.host("read", &top).allowed();
+    w.host("write", &top).allowed();
+    w.host("read", &w.path("xdg/data/whinchat/topdir/x.txt"))
+        .allowed();
+    w.host("write", &w.path("xdg/data/whinchat/topdir/y.txt"))
+        .allowed();
+    // A new top-level entry would need rights on the base folder, which holds
+    // the others: refused (the supervisor can list such entries explicitly).
+    w.host("write", &w.path("xdg/data/whinchat/new-top-level.txt"))
+        .denied(libc::EACCES);
+    // The named account: its own folder only.
+    w.profile = "mine".into();
+    w.host("read", &w.path("xdg/data/whinchat/profiles/mine/own.txt"))
+        .allowed();
+    w.host("write", &w.path("xdg/data/whinchat/profiles/mine/new.txt"))
+        .allowed();
+    w.host("read", &w.path("xdg/data/whinchat/topdir/x.txt"))
+        .denied(libc::EACCES);
+    assert_eq!(
+        std::fs::read_to_string(w.root.join("xdg/data/whinchat/profiles/other/secret.txt"))
+            .unwrap(),
+        "synthetic other account"
+    );
 }

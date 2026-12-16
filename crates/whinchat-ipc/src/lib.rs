@@ -12,9 +12,15 @@
 //! - [`supervisor`] (Unix): [`ProcessBackendFactory`] starts, watches and
 //!   restarts the host processes behind a plain `BackendFactory`.
 //!
-//! See `docs/ipc.md`.
+//! - [`decoder`] (Unix): the interface's handle on `whinchat-decoder`, the
+//!   sandboxed process that decodes images, link previews and attachment
+//!   headers.
+//!
+//! See `docs/ipc.md` and `docs/sandbox.md`.
 
 pub mod client;
+#[cfg(unix)]
+pub mod decoder;
 #[cfg(unix)]
 pub mod fd;
 pub mod server;

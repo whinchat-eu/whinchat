@@ -113,12 +113,21 @@ fn main() {
             }
             libc::ptrace(libc::PTRACE_SYSCALL, tid, 0, inject);
         }
-        // `*` marks a call that the host profile does not allow.
-        let host = whinchat_sandbox::syscalls::allowed(&whinchat_sandbox::SyscallSet::Host(
-            std::env::var("TRACE_BACKEND").unwrap_or_else(|_| "talk".into()),
-        ));
+        // `*` marks a call that the profile (`TRACE_BACKEND`: a backend id or
+        // `decoder`) does not allow.
+        let which = std::env::var("TRACE_BACKEND").unwrap_or_else(|_| "talk".into());
+        let set = if which == "decoder" {
+            whinchat_sandbox::SyscallSet::Decoder
+        } else {
+            whinchat_sandbox::SyscallSet::Host(which)
+        };
+        let host = whinchat_sandbox::syscalls::allowed(&set);
         for (nr, a, b) in seen {
-            let mark = if host.contains(&(nr as i64)) { "" } else { " *" };
+            let mark = if host.contains(&(nr as i64)) {
+                ""
+            } else {
+                " *"
+            };
             println!("{nr} {a} {b}{mark}");
         }
     }
