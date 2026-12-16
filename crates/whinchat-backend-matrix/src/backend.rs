@@ -595,6 +595,18 @@ impl MatrixFactory {
             .map(|d| profile::path(d, profile))
     }
 
+    /// The staging folder of `profile` (`<data dir>/staging/<profile>`, see
+    /// `staging_dir` of the backend); it need not exist. `None` for a name that is
+    /// not a profile's or without a data dir. A front end copies a file there
+    /// before it sends it by path.
+    #[must_use]
+    pub fn staging_path(&self, profile: &str) -> Option<PathBuf> {
+        profile::valid_name(profile)
+            .then_some(self.data_dir.as_deref())
+            .flatten()
+            .map(|d| d.join("staging").join(profile))
+    }
+
     fn env(&self, profile: &str) -> Env {
         Env {
             secrets: (self.secrets)(profile),

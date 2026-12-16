@@ -98,9 +98,11 @@ fn profile_dir() -> core::ProfileDir {
 /// the (sandboxed) host may read it.
 fn staging_resolver() -> core::StagingResolver {
     let talk = TalkFactory::new();
+    let matrix = MatrixFactory::new();
     Arc::new(move |backend, profile| match backend {
         "corp" => whinchat_backend_corp::attachments::staging_path(profile),
         "talk" => talk.staging_path(profile),
+        "matrix" => matrix.staging_path(profile),
         _ => None,
     })
 }
