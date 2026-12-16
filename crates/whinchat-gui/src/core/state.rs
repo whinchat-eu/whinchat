@@ -1328,7 +1328,7 @@ impl State {
                 "method": i.end_to_end.method,
                 "postQuantum": i.end_to_end.post_quantum,
                 "verification": match i.end_to_end.verification {
-                    Verification::Unverified => "unverified",
+                    Verification::Unverified | Verification::Partial => "unverified",
                     Verification::Verified => "verified",
                     _ => "notApplicable",
                 },

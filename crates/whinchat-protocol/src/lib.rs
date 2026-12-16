@@ -12,6 +12,7 @@ pub mod i18n;
 pub mod model;
 pub mod privacy;
 pub mod security;
+pub mod verification;
 
 pub use attachment::{
     Attachment, AttachmentChunk, AttachmentKind, AttachmentSource, AttachmentUpload, CHUNK_BYTES,
@@ -30,6 +31,7 @@ pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRec
 pub use security::{
     EndToEndInfo, ProtectionLevel, SecurityInfo, SecurityPolicy, TransportInfo, Verification,
 };
+pub use verification::{VerificationEmoji, VerificationId, VerificationInfo, VerificationState};
 
 #[cfg(test)]
 mod wire_tests {
@@ -112,6 +114,12 @@ mod wire_tests {
             needs_response: true,
         });
         round_trip(&Capabilities::default());
+        round_trip(&Capabilities {
+            password_sign_in: true,
+            device_verification: true,
+            ..Capabilities::default()
+        });
+        round_trip(&Verification::Partial);
         round_trip(&Capabilities {
             calendar_read: true,
             max_attachment_bytes: MAX_ATTACHMENT_BYTES,
@@ -242,6 +250,21 @@ mod wire_tests {
                 message: MessageId("m".into()),
                 reactions: msg.reactions.clone(),
             },
+            Event::Verification(VerificationInfo {
+                id: VerificationId("v".into()),
+                with: AccountId("a".into()),
+                state: VerificationState::EmojisReady(vec![VerificationEmoji {
+                    symbol: "x".into(),
+                    description: "Dog".into(),
+                }]),
+            }),
+            Event::Verification(VerificationInfo {
+                id: VerificationId("v".into()),
+                with: AccountId("a".into()),
+                state: VerificationState::Cancelled {
+                    reason: "no".into(),
+                },
+            }),
             Event::CalendarChanged { calendar: None },
             Event::CalendarChanged {
                 calendar: Some(CalendarId("cal".into())),
@@ -274,7 +297,9 @@ mod wire_tests {
                 || c.calendar_write
                 || c.calendar
                 || c.reactions
-                || c.attachments)
+                || c.attachments
+                || c.password_sign_in
+                || c.device_verification)
                 && c.max_attachment_bytes == 0
         );
     }

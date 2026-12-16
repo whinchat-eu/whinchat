@@ -45,6 +45,9 @@ pub enum Verification {
     NotApplicable,
     Unverified,
     Verified,
+    /// Some of the other side's keys are verified, some are not (a group
+    /// conversation, or a person with several devices).
+    Partial,
 }
 
 /// End-to-end encryption of a conversation.
