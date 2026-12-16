@@ -181,8 +181,8 @@ const ARCH_ONLY: &[i64] = &[];
 #[cfg(not(target_arch = "x86_64"))]
 const HOST_LEGACY: &[i64] = &[];
 
-/// What a backend needs beyond the common host list. Matrix and Telegram have
-/// no code yet and take the common list.
+/// What a backend needs beyond the common host list. Matrix (traced against a
+/// local Synapse) takes the common list; Telegram has no code yet.
 fn host_extras(backend: &str) -> &'static [i64] {
     match backend {
         // Seen only with the Teams backend: its cache handling.
