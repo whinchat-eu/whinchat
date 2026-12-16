@@ -193,6 +193,8 @@ pub enum Command {
     Notify(NotifyCommand),
     /// Message actions, files and drafts, see [`MessageCommand`].
     Message(MessageCommand),
+    /// The calendar view and the mirroring settings, see [`CalendarCommand`].
+    Calendar(CalendarCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -270,6 +272,49 @@ pub enum MessageCommand {
     },
     /// Writes the drafts now (the program ends).
     FlushDrafts,
+}
+
+/// A user action of the calendar (see `core::calendar`). Accounts are the ids of
+/// `AccountsModel`. Every kind of mirroring is off until the person switches it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CalendarCommand {
+    /// The view shows this period (milliseconds since the epoch, UTC); the events
+    /// are fetched when they are not at hand.
+    SetRange { start_ms: i64, end_ms: i64 },
+    /// Fetches the events again; `force` also skips the time to live.
+    Refresh { force: bool },
+    /// Mirror the events of `source` as "Busy" blocks into `target` on request.
+    /// Switching it off switches real time off too.
+    SetBusyBlock {
+        source: String,
+        target: String,
+        on: bool,
+    },
+    /// Keep the blocks in step by itself. Switching it on needs `confirmed`
+    /// (the person saw the warning) and the mirroring being on.
+    SetRealtime {
+        source: String,
+        target: String,
+        on: bool,
+        confirmed: bool,
+    },
+    /// Works out what mirroring would do, without writing anything.
+    DryRun { source: String, target: String },
+    /// Mirrors now (needs the mirroring to be on for the pair).
+    MirrorNow { source: String, target: String },
+}
+
+/// What the `Calendar` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CalendarView {
+    /// At least one account offers a calendar (or says what permission it lacks).
+    pub available: bool,
+    /// The events are being fetched.
+    pub loading: bool,
+    /// `{"startMs","endMs","accounts","events","conflicts"}`; `""` before the first fetch.
+    pub agenda_json: String,
+    /// `[{"source","target","busyBlock","realtime",...}]`, see `docs/gui-contract.md`.
+    pub pairs_json: String,
 }
 
 /// What the `Messaging` singleton shows.

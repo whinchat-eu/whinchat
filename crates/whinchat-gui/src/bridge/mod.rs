@@ -7,6 +7,7 @@
     clippy::unused_self
 )]
 pub mod app;
+pub mod calendar;
 pub mod messaging;
 pub mod models;
 pub mod notifications;

@@ -51,6 +51,18 @@ impl BackendAccess {
     }
 }
 
+impl BackendAccess {
+    /// Like [`BackendAccess::new`], but asks the backend for the events even
+    /// when it says it has no calendar: the backend refuses by itself (before
+    /// any request), and its answer names the missing permission.
+    pub fn trying(backend: Arc<dyn Backend>, account: AccountId) -> Self {
+        Self {
+            read: true,
+            ..Self::new(backend, account)
+        }
+    }
+}
+
 impl CalendarAccess for BackendAccess {
     fn can_read(&self) -> bool {
         self.read

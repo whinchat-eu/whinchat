@@ -20,6 +20,7 @@ use whinchat_protocol::{
     SignInPrompt, option,
 };
 
+mod calendar;
 mod messaging;
 mod notifications;
 
@@ -34,7 +35,9 @@ use super::traffic::{self, TrafficEntry, TrafficLog};
 use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
-use super::{BackendInfo, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot};
+use super::{
+    BackendInfo, CalendarView, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot,
+};
 
 mod cachewire;
 
@@ -52,6 +55,9 @@ const UPDATE_POLL: Duration = Duration::from_secs(3600);
 
 /// How often waiting notifications and the end of a pause are looked at.
 const NOTIFY_EVERY: Duration = Duration::from_secs(5);
+
+/// How often the real-time calendar mirroring is looked at.
+const CALENDAR_EVERY: Duration = Duration::from_secs(60);
 
 /// How often the traffic log is cut to 24 hours.
 const PRUNE_EVERY: Duration = Duration::from_secs(600);
@@ -159,6 +165,8 @@ struct Inner {
     previews: tokio::sync::Semaphore,
     /// What the person typed and did not send, sealed on disk.
     drafts: Arc<super::vault::Drafts>,
+    /// The calendar view, the mirroring engine and what they show.
+    cal: calendar::Cal,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -1610,6 +1618,7 @@ impl Inner {
                     inner.drafts.remove_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
+                    inner.calendar_forget(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
                     if !inner.remove_profile(&meta.backend, &meta.profile).await {
@@ -1682,6 +1691,7 @@ impl Inner {
                 inner.rewrite_traffic();
                 return inner.update(|s| s.set_error(ErrorKind::Service));
             }
+            inner.calendar_clear();
             let io = inner.clone();
             let _ = inner
                 .rt
@@ -1918,6 +1928,7 @@ impl Inner {
             | Command::ClearJump) => self.cache_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
             Command::Message(c) => self.message_command(c),
+            Command::Calendar(c) => self.calendar_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2059,6 +2070,7 @@ impl Core {
             decoder: config.decoder,
             previews: tokio::sync::Semaphore::new(3),
             drafts,
+            cal: calendar::Cal::new(),
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2137,6 +2149,31 @@ impl Core {
                 tokio::time::sleep(UPDATE_POLL).await;
             }
         });
+    }
+
+    /// Starts the scheduler of the real-time calendar mirroring: once a minute
+    /// every pair that is switched on for it is looked at. A real run calls this;
+    /// a demo run and the tests do not, so nothing is ever mirrored there by itself.
+    pub fn start_calendar_scheduler(&self) {
+        let weak: Weak<Inner> = Arc::downgrade(&self.inner);
+        self.inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(CALENDAR_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.calendar_tick().await;
+            }
+        });
+    }
+
+    /// One step of the calendar scheduler (tests drive it by hand).
+    #[cfg(test)]
+    pub async fn calendar_tick(&self) {
+        self.inner.calendar_tick().await;
+    }
+
+    /// What the `Calendar` singleton shows.
+    pub fn calendar_view(&self) -> CalendarView {
+        self.inner.calendar_view()
     }
 
     /// Writes what is pending (the message cache); call when the program ends.

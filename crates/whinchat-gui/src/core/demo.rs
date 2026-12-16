@@ -15,6 +15,7 @@ use whinchat_protocol::{
     SignInMethod, SignInPrompt, TrafficRecord, TransportInfo, Verification,
 };
 
+mod calendar;
 mod files;
 
 use super::state::now_ms;
@@ -181,6 +182,8 @@ struct Shared {
     sign_in_delay: Duration,
     event_every: Duration,
     data: Mutex<Data>,
+    /// The appointments of the account (the work account has its own).
+    calendar: calendar::DemoCalendar,
 }
 
 pub struct DemoBackend {
@@ -226,6 +229,7 @@ impl DemoBackend {
                 counter: 0,
                 policy: SecurityPolicy::default(),
             }),
+            calendar: calendar::DemoCalendar::new(spec.kind == AccountKind::Work),
         };
         Self {
             shared: Arc::new(shared),
@@ -455,9 +459,20 @@ impl Shared {
         }
     }
 
+    /// The account has no calendar (the third demo account).
+    fn require_calendar(&self) -> Result<()> {
+        if self.calendar_and_calls {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::Unsupported, "no calendar"))
+        }
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             calendar: self.calendar_and_calls,
+            calendar_read: self.calendar_and_calls,
+            calendar_write: self.calendar_and_calls,
             calls: self.calendar_and_calls,
             reactions: true,
             attachments: true,
@@ -692,7 +707,15 @@ impl Shared {
                 &[own],
                 &[DataCategory::Calendar],
                 false,
+                true,
+            ));
+            // The events that mirror busy time into this account (with an origin marker).
+            flows.push(flow(
+                feature::CALENDAR_SYNC,
+                &[own],
+                &[DataCategory::Calendar],
                 false,
+                true,
             ));
         }
         DataSheet {
@@ -794,6 +817,67 @@ impl Backend for DemoBackend {
 
     fn data_sheet(&self) -> DataSheet {
         self.shared.data_sheet()
+    }
+
+    fn list_calendars<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::Calendar>>> {
+        Box::pin(async move {
+            Shared::require_sign_in(&lock(&self.shared.data))?;
+            self.shared.require_calendar()?;
+            Ok(calendar::DemoCalendar::calendars())
+        })
+    }
+
+    fn list_events<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        range: whinchat_protocol::TimeRange,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::CalendarEvent>>> {
+        Box::pin(async move {
+            Shared::require_sign_in(&lock(&self.shared.data))?;
+            self.shared.require_calendar()?;
+            Ok(self.shared.calendar.events(range, now_ms()))
+        })
+    }
+
+    fn create_event<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        event: &'a whinchat_protocol::CalendarEvent,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CalendarEvent>> {
+        Box::pin(async move {
+            Shared::require_sign_in(&lock(&self.shared.data))?;
+            self.shared.require_calendar()?;
+            self.shared.calendar.create(event)
+        })
+    }
+
+    fn update_event<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        event: &'a whinchat_protocol::CalendarEvent,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CalendarEvent>> {
+        Box::pin(async move {
+            Shared::require_sign_in(&lock(&self.shared.data))?;
+            self.shared.require_calendar()?;
+            self.shared.calendar.update(event)
+        })
+    }
+
+    fn delete_event<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _calendar: &'a whinchat_protocol::CalendarId,
+        event: &'a whinchat_protocol::CalendarEventId,
+        etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            Shared::require_sign_in(&lock(&self.shared.data))?;
+            self.shared.require_calendar()?;
+            self.shared.calendar.delete(event, etag)
+        })
     }
 
     fn security<'a>(
@@ -1444,5 +1528,69 @@ mod tests {
         b.mark_read(&acct(), &unread.id).await.unwrap();
         let after = b.conversations(&acct(), 50).await.unwrap();
         assert_eq!(after.iter().find(|c| c.id == unread.id).unwrap().unread, 0);
+    }
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    use super::*;
+    use whinchat_protocol::{BusyStatus, CalendarEvent, TimeRange};
+
+    async fn events(p: &str) -> Vec<CalendarEvent> {
+        let b = DemoFactory.create(p).unwrap();
+        let a = AccountId(format!("{p}-account"));
+        let now = now_ms();
+        b.list_events(
+            &a,
+            TimeRange {
+                start_ms: now - 86_400_000,
+                end_ms: now + 14 * 86_400_000,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_work_and_the_private_account_have_appointments_that_overlap() {
+        let (w, p) = (events("demo-alpha").await, events("demo-beta").await);
+        assert!(w.len() >= 5 && p.len() >= 5);
+        let overlap = w.iter().any(|a| {
+            !a.all_day
+                && p.iter()
+                    .any(|b| !b.all_day && a.start_ms < b.end_ms && b.start_ms < a.end_ms)
+        });
+        assert!(overlap, "the demo shows a conflict between the accounts");
+        assert!(w.iter().any(|e| e.title.is_none()), "one hidden title");
+        assert!(w.iter().all(|e| e.origin_marker.is_none()));
+    }
+
+    #[tokio::test]
+    async fn the_account_without_a_calendar_offers_none_and_blocks_can_be_made_and_removed() {
+        let c = DemoFactory.create("demo-gamma").unwrap();
+        assert!(!c.capabilities().calendar_read);
+        let a = DemoFactory.create("demo-alpha").unwrap();
+        let acct = AccountId("demo-alpha-account".into());
+        let block = CalendarEvent {
+            title: Some("Busy".into()),
+            busy_status: BusyStatus::Busy,
+            origin_marker: Some("wcb1.00.00".into()),
+            ..CalendarEvent::default()
+        };
+        let made = a.create_event(&acct, &block).await.unwrap();
+        assert_eq!(
+            a.create_event(&acct, &block).await.unwrap_err().kind(),
+            ErrorKind::Conflict
+        );
+        a.delete_event(&acct, &made.calendar_id, &made.id, made.etag.as_deref())
+            .await
+            .unwrap();
+        assert_eq!(
+            a.delete_event(&acct, &made.calendar_id, &made.id, None)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
     }
 }

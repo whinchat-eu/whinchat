@@ -75,6 +75,18 @@ struct Entry {
     failures: u32,
     retry_at_ms: i64,
     last_error: Option<ErrorKind>,
+    /// The permission a failed fetch named (`Calendars.Read`), kept for the interface.
+    last_scope: Option<String>,
+}
+
+/// The permission an error text names (`Calendars.ReadWrite`), if it names one.
+pub fn scope_in(message: &str) -> Option<String> {
+    let at = message.find("Calendars.")?;
+    let scope: String = message[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .collect();
+    Some(scope.trim_end_matches('.').to_string())
 }
 
 /// What a refresh did for one account.
@@ -142,6 +154,13 @@ impl AgendaCache {
         self.entries.get(account).and_then(|e| e.last_error)
     }
 
+    /// The permission named by the last failure of an account, while it lasts.
+    pub fn last_scope(&self, account: &str) -> Option<&str> {
+        self.entries
+            .get(account)
+            .and_then(|e| e.last_scope.as_deref())
+    }
+
     /// Fetches what is due. `force` skips the time to live (not the gap and
     /// not the back-off). Accounts are fetched concurrently.
     pub async fn refresh(
@@ -200,6 +219,7 @@ impl AgendaCache {
                             failures: 0,
                             retry_at_ms: 0,
                             last_error: None,
+                            last_scope: None,
                         },
                     );
                     report.push((key, Outcome::Fetched));
@@ -215,6 +235,7 @@ impl AgendaCache {
                         failures: 0,
                         retry_at_ms: 0,
                         last_error: None,
+                        last_scope: None,
                     });
                     entry.failures = entry.failures.saturating_add(1);
                     let wait = policy
@@ -223,6 +244,9 @@ impl AgendaCache {
                         .min(policy.backoff_max_ms);
                     entry.retry_at_ms = now_ms.saturating_add(wait);
                     entry.last_error = Some(kind);
+                    entry.last_scope = (kind == ErrorKind::PermissionDenied)
+                        .then(|| scope_in(e.message()))
+                        .flatten();
                     // (A fetch of a wider range that failed leaves the older
                     // range's events in place: their range is theirs.)
                     report.push((key, Outcome::Failed(kind)));

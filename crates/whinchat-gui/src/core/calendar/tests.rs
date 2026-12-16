@@ -8,6 +8,7 @@ mod marker;
 mod nextcloud;
 mod settings;
 mod sync;
+mod view;
 
 pub const H: i64 = 3_600_000;
 pub const DAY: i64 = 24 * H;
