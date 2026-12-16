@@ -1,12 +1,22 @@
-//! The settings file: language, theme and the global privacy switches, as
+//! The settings file: language, theme, accent colour and the global privacy switches, as
 //! JSON (private file). No secrets in there.
 
 use std::path::Path;
 
 use serde::Serialize;
 
-pub const LANGUAGES: &[&str] = &["en", "de"];
-pub const THEMES: &[&str] = &["system", "light", "dark"];
+pub const LANGUAGES: &[&str] = &["en", "de", "fr"];
+/// `system` follows the desktop (light or dark); the others are the built-in
+/// theme files in `qml/themes/` and are named like them.
+pub const THEMES: &[&str] = &[
+    "system",
+    "light",
+    "dark",
+    "high-contrast-light",
+    "high-contrast-dark",
+    "solarized-light",
+    "solarized-dark",
+];
 /// The settings file is a few lines; a bigger one is not ours.
 const MAX_FILE: u64 = 64 * 1024;
 
@@ -14,6 +24,8 @@ const MAX_FILE: u64 = 64 * 1024;
 pub struct Settings {
     pub language: String,
     pub theme: String,
+    /// The accent colour as `#rrggbb`; empty keeps the theme's own.
+    pub accent: String,
     /// Only connections with a post-quantum key exchange (default off).
     pub require_quantum_safe: bool,
     /// Images, link previews and GIFs from other hosts load only on click.
@@ -28,6 +40,7 @@ pub struct Settings {
 struct File {
     language: Option<String>,
     theme: Option<String>,
+    accent: Option<String>,
     require_quantum_safe: Option<bool>,
     load_external_on_click: Option<bool>,
     notification_hide_content: Option<bool>,
@@ -39,6 +52,30 @@ pub fn valid_language(code: &str) -> bool {
 
 pub fn valid_theme(name: &str) -> bool {
     THEMES.contains(&name)
+}
+
+/// The accent in its stored form: `#rrggbb` in lower case (`#abc` and a missing
+/// `#` are accepted), or empty for the theme's own. `None` when it is neither.
+pub fn normalize_accent(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(String::new());
+    }
+    let h = t.strip_prefix('#').unwrap_or(t);
+    if !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match h.len() {
+        3 => Some(format!(
+            "#{}",
+            h.chars()
+                .flat_map(|c| [c, c])
+                .collect::<String>()
+                .to_ascii_lowercase()
+        )),
+        6 => Some(format!("#{}", h.to_ascii_lowercase())),
+        _ => None,
+    }
 }
 
 /// `de_DE.UTF-8` gives `de`; anything unknown or unset gives `en`.
@@ -56,6 +93,7 @@ impl Settings {
         Self {
             language: language_from_locale(lang).into(),
             theme: "system".into(),
+            accent: String::new(),
             require_quantum_safe: false,
             load_external_on_click: true,
             notification_hide_content: false,
@@ -79,6 +117,9 @@ impl Settings {
         if let Some(t) = text("theme").filter(|t| valid_theme(t)) {
             s.theme = t.to_string();
         }
+        if let Some(a) = text("accent").and_then(normalize_accent) {
+            s.accent = a;
+        }
         s.require_quantum_safe = flag("requireQuantumSafe", s.require_quantum_safe);
         s.load_external_on_click = flag("loadExternalOnClick", s.load_external_on_click);
         s.notification_hide_content = flag("notificationHideContent", s.notification_hide_content);
@@ -90,6 +131,7 @@ impl Settings {
         let file = File {
             language: Some(self.language.clone()),
             theme: Some(self.theme.clone()),
+            accent: Some(self.accent.clone()),
             require_quantum_safe: Some(self.require_quantum_safe),
             load_external_on_click: Some(self.load_external_on_click),
             notification_hide_content: Some(self.notification_hide_content),
@@ -117,7 +159,9 @@ mod tests {
         assert_eq!(language_from_locale(Some("de_DE.UTF-8")), "de");
         assert_eq!(language_from_locale(Some("de")), "de");
         assert_eq!(language_from_locale(Some("en_US.UTF-8")), "en");
-        assert_eq!(language_from_locale(Some("fr_FR.UTF-8")), "en");
+        assert_eq!(language_from_locale(Some("fr_FR.UTF-8")), "fr");
+        assert_eq!(language_from_locale(Some("fr")), "fr");
+        assert_eq!(language_from_locale(Some("es_ES.UTF-8")), "en");
         assert_eq!(language_from_locale(Some("C")), "en");
         assert_eq!(language_from_locale(None), "en");
     }
@@ -129,6 +173,7 @@ mod tests {
         let s = Settings {
             language: "de".into(),
             theme: "dark".into(),
+            accent: "#3a6593".into(),
             require_quantum_safe: true,
             load_external_on_click: false,
             notification_hide_content: true,
@@ -140,7 +185,31 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(json["language"], "de");
         assert_eq!(json["theme"], "dark");
+        assert_eq!(json["accent"], "#3a6593");
         assert_eq!(json["requireQuantumSafe"], true);
+    }
+
+    #[test]
+    fn theme_names_are_validated() {
+        assert!(valid_theme("high-contrast-dark") && valid_theme("system"));
+        assert!(!valid_theme("hc-dark") && !valid_theme(""));
+    }
+
+    #[test]
+    fn the_accent_is_a_hex_colour_or_empty() {
+        let n = |t: &str| normalize_accent(t);
+        assert_eq!(n("#A8430A").as_deref(), Some("#a8430a"));
+        assert_eq!(n("abc").as_deref(), Some("#aabbcc"));
+        assert_eq!(n("  ").as_deref(), Some(""));
+        for bad in ["#12345", "#12345g", "red", "#1234567", "##aabbcc", "#ÄÄÄ"] {
+            assert!(n(bad).is_none(), "{bad}");
+        }
+        let dir = temp_dir("settings-accent");
+        let path = dir.join("gui.json");
+        std::fs::write(&path, r##"{"accent":"#C2570C"}"##).unwrap();
+        assert_eq!(Settings::load(&path, None).accent, "#c2570c");
+        std::fs::write(&path, r#"{"accent":"orange"}"#).unwrap();
+        assert_eq!(Settings::load(&path, None).accent, "");
     }
 
     #[test]

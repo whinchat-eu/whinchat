@@ -56,8 +56,9 @@ are the usual `<name>Changed`.
 | `connection` | string | see enums; the offline/reconnect banner |
 | `busy` | bool | a request is running |
 | `errorText` | string | last error, already translated, `""` when none (clear with `clearError`) |
-| `language` | string | `en`, `de` (change: `setLanguage`) |
-| `theme` | string | `system`, `light`, `dark` (change: `setTheme`) |
+| `language` | string | `en`, `de`, `fr` (change: `setLanguage`) |
+| `theme` | string | `system`, `light`, `dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark` (change: `setTheme`); see `docs/themes.md` |
+| `accent` | string | the person's accent colour as `#rrggbb`, `""` = the theme's own (change: `setAccent`) |
 | `revision` | int | grows when texts change; pass it to `tr` so bindings refresh |
 | `signInState` | string | see enums |
 | `signInUrl` | string | page the person opens |
@@ -223,7 +224,9 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | Call | Effect |
 |---|---|
 | `init()` | call once from `Main.qml` (`Component.onCompleted`) |
-| `setLanguage(code)`, `setTheme(name)` | saved in `gui.json` |
+| `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
+| `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
+| `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
 | `clearError()` | |
 
 ## `securityDetails` JSON
@@ -311,6 +314,9 @@ must add:
 | `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 
+Command line: `--lang en|de|fr`, `--theme <name>` (the values of `theme`), `--accent <#rrggbb>`
+override the saved language, theme and accent for one run; they are never saved.
+
 The hook order is: resize, `selectArea`, `selectConversation`, open `view`, then
 save the picture of the window and quit. `ScreenshotHook.qml` implements it.
 
@@ -332,7 +338,8 @@ Events of the demo backends include traffic records, so `TrafficModel` fills.
 ## Rules
 
 - Every visible text comes from `tr`/`trArgs` (Fluent). No literal UI text in QML.
-- Colours, spacing, radii and fonts come from the `Theme` singleton only.
+- Colours, spacing, radii and fonts come from the `Theme` singleton only; its colours
+  come from the theme file (`docs/themes.md`), never from literals in components.
   Account colours are data (`#rrggbb` from the model); derive text colour for
   badges from their luminance in `Util`.
 - Icons are Phosphor SVGs in `qml/assets/icons/`, tinted by the theme, except `security-*.svg` (the four protection levels): original Whinchat drawings, see `THIRD-PARTY-LICENSES.md`. Shields are reserved for verification.

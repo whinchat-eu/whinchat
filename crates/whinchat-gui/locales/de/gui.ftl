@@ -81,9 +81,20 @@ settings-language = Sprache
 settings-theme = Darstellung
 language-name-en = English
 language-name-de = Deutsch
+language-name-fr = Français
 theme-system = System
 theme-light = Hell
 theme-dark = Dunkel
+theme-high-contrast-light = Hoher Kontrast hell
+theme-high-contrast-dark = Hoher Kontrast dunkel
+theme-solarized-light = Solarized hell
+theme-solarized-dark = Solarized dunkel
+settings-accent = Akzentfarbe
+settings-accent-hint = Wird für Schaltflächen, Links und die Auswahl benutzt. Whinchat passt sie an, wenn der Text darauf schwer lesbar wäre.
+accent-reset = Farbe des Themes verwenden
+accent-contrast-ok = Die Farbe ist gut lesbar. Text auf Schaltflächen: { $fill }:1. Links: { $link }:1.
+accent-contrast-fill = Schaltflächen nehmen stattdessen { $color }, damit ihr Text lesbar bleibt ({ $ratio }:1, nötig sind mindestens { $min }:1).
+accent-contrast-link = Links nehmen stattdessen { $color }, damit sie auf dem Hintergrund lesbar bleiben ({ $ratio }:1, nötig sind mindestens { $min }:1).
 
 conversation-notes = Notizen
 sign-in-browser-hint = Die Seite entfernt die Anmeldeantwort oft sofort aus der Adresse. Hat die Adresse keinen Teil "#code=", öffne die Entwicklerwerkzeuge des Browsers (F12), wähle den Reiter Netzwerk, aktiviere "Log beibehalten" und melde dich erneut an. Kopiere dann den Wert "Location" der letzten Weiterleitung oder nur den Teil nach "#" und füge ihn hier ein. Einfacher geht es mit dem Geräte-Code.

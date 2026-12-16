@@ -1,0 +1,304 @@
+# Machine translated from the English source (locales/en/gui.ftl); not reviewed by a native speaker.
+# Textes de l'interface Qt Quick. Le noyau ajoute core.ftl (error-*, noms presence-*).
+
+app-name = Whinchat
+busy-label = Un instant…
+copied = Copié
+dismiss = Fermer
+field-clear = Effacer
+
+## Machine translated: Connexion
+sign-in-title = Se connecter à Whinchat
+sign-in-subtitle = Quel compte voulez-vous connecter ?
+sign-in-kind-personal = Compte personnel
+sign-in-kind-personal-hint = Pour vos conversations privées
+sign-in-kind-work = Compte professionnel
+sign-in-kind-work-hint = Pour votre organisation
+sign-in-back = Retour
+sign-in-cancel = Annuler
+sign-in-code-title = Saisissez ce code
+sign-in-code-intro = Ouvrez la page ci-dessous sur n'importe quel appareil et saisissez-y le code.
+sign-in-code-label = Code de l'appareil
+sign-in-code-waiting = En attente de la fin de la connexion dans le navigateur…
+sign-in-page-label = Page à ouvrir
+sign-in-open-page = Ouvrir la page
+sign-in-copy-link = Copier le lien
+sign-in-copy-code = Copier le code
+sign-in-switch-browser = Un problème avec le code ? Connectez-vous dans une fenêtre
+sign-in-browser-title = Se connecter avec le navigateur
+sign-in-browser-intro = Ouvrez la page et connectez-vous. Copiez ensuite l'adresse de la barre d'adresse du navigateur et collez-la ci-dessous.
+sign-in-address-label = Adresse du navigateur
+sign-in-address-placeholder = Collez l'adresse ici
+sign-in-continue = Continuer
+sign-in-failed-title = La connexion a échoué
+sign-in-failed-hint = Vérifiez votre connexion et réessayez.
+sign-in-try-again = Réessayer
+
+## Machine translated: Comptes
+accounts-title = Comptes
+accounts-add = Ajouter un compte
+accounts-sign-out-named = Déconnecter { $name }
+account-kind-work = Professionnel
+account-kind-personal = Personnel
+
+## Machine translated: Conversations
+conversations-title = Conversations
+conversations-search = Rechercher des conversations
+conversations-empty = Aucune conversation pour le moment
+conversations-empty-hint = Les nouvelles discussions apparaîtront ici.
+conversations-no-match = Aucun résultat pour votre recherche
+conversation-muted = En sourdine
+unread-count =
+    { $n ->
+        [one] { $n } message non lu
+       *[other] { $n } messages non lus
+    }
+
+## Machine translated: Messages
+messages-select = Sélectionnez une conversation
+messages-select-hint = Choisissez-en une dans la liste pour lire et écrire.
+messages-empty = Aucun message pour le moment
+messages-empty-hint = Écrivez le premier ci-dessous.
+messages-back = Retour aux conversations
+message-from-me = Vous
+message-pending = Envoi…
+message-failed = Non envoyé
+time-today = Aujourd'hui
+time-yesterday = Hier
+composer-placeholder = Écrivez un message…
+composer-send = Envoyer
+composer-send-hint = Envoyer (Entrée), nouvelle ligne (Maj+Entrée)
+
+## Machine translated: État et connexion
+presence-auto = Automatique
+connection-reconnecting = Reconnexion…
+connection-offline = Vous êtes hors ligne.
+
+## Machine translated: Paramètres
+settings-open = Paramètres
+settings-title = Paramètres
+settings-close = Fermer
+settings-language = Langue
+settings-theme = Apparence
+language-name-en = English
+language-name-de = Deutsch
+language-name-fr = Français
+theme-system = Système
+theme-light = Clair
+theme-dark = Sombre
+theme-high-contrast-light = Contraste élevé clair
+theme-high-contrast-dark = Contraste élevé sombre
+theme-solarized-light = Solarized clair
+theme-solarized-dark = Solarized sombre
+settings-accent = Couleur d'accent
+settings-accent-hint = Utilisée pour les boutons, les liens et la sélection. Whinchat l'ajuste lorsque le texte dessus serait difficile à lire.
+accent-reset = Utiliser la couleur du thème
+accent-contrast-ok = La couleur est lisible. Texte sur les boutons : { $fill }:1. Liens : { $link }:1.
+accent-contrast-fill = Les boutons utilisent { $color } à la place, afin que leur texte reste lisible ({ $ratio }:1, au moins { $min }:1 est nécessaire).
+accent-contrast-link = Les liens utilisent { $color } à la place, afin de rester lisibles sur l'arrière-plan ({ $ratio }:1, au moins { $min }:1 est nécessaire).
+
+conversation-notes = Notes
+sign-in-browser-hint = La page peut supprimer immédiatement la réponse de connexion de l'adresse. Si l'adresse ne contient pas de partie « #code= », ouvrez les outils de développement du navigateur (F12), choisissez l'onglet Réseau, cochez « Conserver le journal » et connectez-vous à nouveau. Copiez ensuite la valeur « Location » de la dernière redirection, ou seulement la partie après « # », et collez-la ici. Le code d'appareil est la solution la plus simple.
+sign-in-use-device-code = Utiliser un code d'appareil au lieu d'une fenêtre de connexion
+sign-in-window-title = Se connecter à votre compte
+sign-in-address-instead = Coller une adresse à la place
+
+webauthn-title = Clé de sécurité
+webauthn-touch = Insérez votre clé de sécurité et touchez-la.
+webauthn-touch-hint = Vous pouvez brancher la clé maintenant, même si la page l'a demandé il y a un instant. Cette fenêtre continue toute seule.
+webauthn-pin-intro = Saisissez le code PIN de votre clé de sécurité.
+webauthn-pin-label = Code PIN de la clé de sécurité
+webauthn-pin-wrong = Le code PIN est incorrect. Réessayez.
+webauthn-pin-short = Le code PIN est trop court.
+webauthn-pin-locked = La clé est verrouillée. Retirez-la, rebranchez-la et réessayez.
+webauthn-pin-invalid = Le code PIN contient des caractères que la clé n'accepte pas.
+webauthn-pin-same = Le nouveau code PIN doit être différent de l'actuel.
+webauthn-pin-attempts = Tentatives restantes : { $n }
+webauthn-account-intro = Quel compte voulez-vous utiliser ?
+webauthn-fail-timeout = La clé n'a pas répondu à temps. Réessayez.
+webauthn-fail-not-registered = Cette clé n'est pas enregistrée pour ce compte. Essayez une autre clé ou connectez-vous avec un mot de passe.
+webauthn-fail-pin-blocked = Le code PIN de la clé est bloqué. Utilisez un autre moyen de connexion.
+webauthn-fail-removed = La clé a été retirée pendant la saisie du code PIN. Rebranchez-la et réessayez.
+webauthn-fail-other = La clé n'a pas pu être utilisée. Réessayez ou connectez-vous autrement.
+
+## Machine translated: Espaces et barre latérale
+rail-all = Tout
+rail-add-area = Ajouter un espace
+area-add = Ajouter un espace
+area-add-title = Nouvel espace
+area-rename = Renommer
+area-rename-ok = Renommer
+area-rename-title = Renommer l'espace
+area-name-label = Nom de l'espace
+area-delete = Supprimer
+area-delete-title = Supprimer l'espace ?
+area-delete-text = L'espace « { $name } » sera supprimé. Ses comptes et ses conversations restent, mais les comptes n'appartiennent plus à aucun espace.
+area-rename-named = Renommer { $name }
+area-delete-named = Supprimer { $name }
+area-accounts =
+    { $n ->
+        [one] { $n } compte
+       *[other] { $n } comptes
+    }
+areas-intro = Les espaces regroupent vos comptes, par exemple Travail et Privé. Choisissez un espace à gauche pour n'afficher que ses conversations. Vous placez un compte dans un espace depuis les paramètres du compte.
+
+## Machine translated: Pages des paramètres
+settings-page-general = Général
+settings-page-accounts = Comptes
+settings-page-areas = Espaces
+settings-page-security = Sécurité
+settings-page-privacy = Confidentialité
+settings-page-connections = Connexions
+
+## Machine translated: Paramètres du compte
+account-label = Nom
+account-backend-name = Nom sur le service : { $name }
+account-abbr = Abréviation
+account-abbr-hint = De 1 à 3 caractères, affichés dans l'insigne du compte.
+account-color = Couleur
+account-color-hex = Couleur en code hexadécimal
+account-color-invalid = Utilisez un code hexadécimal comme #3A6593.
+account-area = Espace
+account-area-none = Aucun espace
+account-protection = Connexion
+account-allow-unprotected = Autoriser les connexions non protégées
+account-allow-unprotected-hint = Les messages de ce compte pourront alors circuler sans chiffrement. Uniquement pour des serveurs en qui vous avez entièrement confiance.
+account-data-sheet = Fiche de données
+account-sign-out = Se déconnecter
+account-sign-out-title = Se déconnecter et supprimer le compte ?
+account-sign-out-text = { $account } sera déconnecté et supprimé de Whinchat. Vous pourrez le rajouter plus tard.
+account-suggested = Ce compte est nouveau. Whinchat a proposé un nom, une couleur, une abréviation et un espace. Modifiez-les si vous le souhaitez.
+account-state-connecting = Connexion…
+account-state-connected = Connecté
+account-state-reconnecting = Reconnexion…
+account-state-offline = Hors ligne
+account-state-blocked = Bloqué
+
+## Machine translated: Ajout d'un compte
+backend-corp = Microsoft Teams
+backend-corp-hint = Compte professionnel ou personnel
+backend-talk = Nextcloud Talk
+backend-talk-hint = Sur votre propre serveur ou celui de votre organisation
+sign-in-server-label = Adresse du serveur
+sign-in-server-placeholder = cloud.example.org
+sign-in-server-hint = L'adresse que vous utilisez pour ouvrir Nextcloud dans le navigateur. Une page s'ouvre ensuite pour que vous autorisiez Whinchat.
+sign-in-other-service = Choisir un autre service
+sign-in-login-flow-intro = Ouvrez la page ci-dessous, connectez-vous et autorisez Whinchat. Cette fenêtre continue toute seule.
+sign-in-browser-instead = Ouvrir plutôt dans le navigateur
+
+## Machine translated: Connexions bloquées
+blocked-title = { $account } est bloqué
+blocked-text = La connexion n'est pas protégée, donc Whinchat ne l'a pas établie.
+blocked-details = Détails
+unprotected-allow-anyway = Autoriser quand même
+unprotected-warn-title = Autoriser une connexion non protégée ?
+unprotected-warn-text = Sans protection, toute personne sur le réseau entre vous et le serveur peut lire et modifier vos messages et voir les données de connexion de { $account }. N'autorisez cela que si vous savez pourquoi le serveur n'utilise pas de chiffrement et que vous acceptez le risque. Vous pouvez le désactiver à nouveau dans les paramètres du compte.
+
+## Machine translated: Boîtes de dialogue
+dialog-cancel = Annuler
+dialog-close = Fermer
+dialog-type-word = Saisissez « { $word } » pour confirmer.
+
+## Machine translated: Niveaux de protection
+level-unprotected = Non protégée
+level-unprotected-hint = Les messages sont envoyés sans chiffrement.
+level-encrypted = Chiffrée
+level-encrypted-hint = Protégée pendant le transport. Le fournisseur peut lire les messages.
+level-e2e = Chiffrée de bout en bout
+level-e2e-hint = Seuls les participants peuvent lire les messages.
+level-quantum = Résistante au quantique
+level-quantum-hint = Chiffrée de bout en bout avec de la cryptographie post-quantique.
+level-unknown = Inconnue
+level-unknown-hint = Le service n'a pas indiqué comment cette connexion est protégée.
+
+## Machine translated: Sécurité
+security-title = Comment cette connexion est protégée
+security-yes = Oui
+security-no = Non
+security-unknown = Inconnu
+security-not-reported = Le service n'a pas indiqué comment cette connexion est protégée, Whinchat ne peut donc pas en dire plus.
+security-transport = Connexion au serveur
+security-transport-secure = La connexion au serveur est chiffrée. Personne sur le trajet ne peut la lire.
+security-transport-insecure = La connexion au serveur n'est pas chiffrée. Toute personne sur le chemin réseau peut lire et modifier ce qui est envoyé.
+security-tls-version = Protocole de chiffrement
+security-key-exchange = Échange de clés
+security-post-quantum = Cryptographie post-quantique
+security-host = Serveur
+security-e2e = Entre vous et les autres participants
+security-e2e-enabled = Chiffrement de bout en bout
+security-e2e-method = Méthode
+security-verification = Vérification de l'autre partie
+security-verification-not-applicable = Sans objet
+security-verification-unverified = Non vérifiée
+security-verification-verified = Vérifiée
+security-verification-unknown = Inconnue
+security-e2e-off = Le chiffrement de bout en bout est désactivé. Le fournisseur du service peut lire vos messages.
+security-e2e-off-plain = Le chiffrement de bout en bout est désactivé.
+security-policy = Votre décision
+security-policy-allowed = Vous avez autorisé les connexions non protégées pour ce compte.
+security-require-quantum = Uniquement des connexions résistantes au quantique
+security-require-quantum-hint = Whinchat ne se connecte alors que si la connexion au serveur utilise de la cryptographie post-quantique. Les autres connexions sont bloquées.
+security-accounts = Connexion de chaque compte
+security-legend = Signification des symboles
+
+## Machine translated: Confidentialité
+privacy-external-on-click = Charger le contenu externe seulement après un clic
+privacy-external-on-click-hint = Les images, aperçus de liens et GIF d'autres serveurs ne sont récupérés qu'après un clic sur « Charger ». D'ici là, l'autre serveur ne sait pas que vous avez lu le message.
+privacy-hide-notification-text = Notifications sans texte du message
+privacy-hide-notification-text-hint = Les notifications indiquent seulement que quelque chose de nouveau est arrivé.
+privacy-accounts = Par compte
+privacy-read-receipts = Envoyer les accusés de lecture
+privacy-read-receipts-hint = Les autres peuvent voir quand vous avez lu leurs messages.
+privacy-typing = Afficher quand j'écris
+privacy-typing-hint = Les autres peuvent voir que vous êtes en train d'écrire.
+privacy-delete-intro = Supprime tous les fichiers que Whinchat a enregistrés sur cet appareil et déconnecte tous les comptes.
+privacy-delete-all = Supprimer toutes les données locales…
+privacy-delete-title = Supprimer toutes les données locales ?
+privacy-delete-text = Tous les comptes sont déconnectés et tout ce que Whinchat a enregistré sur cet appareil est supprimé : paramètres, espaces, couleurs et caches. Cette action est irréversible. Les messages sur les services ne sont pas concernés.
+privacy-delete-word = SUPPRIMER
+privacy-delete-confirm = Tout supprimer
+
+## Machine translated: Fiche de données et connexions
+sheet-title = Fiche de données : { $account }
+sheet-intro = Ce que ce compte envoie, à quels serveurs et quel type de données. Les parties facultatives peuvent être désactivées.
+sheet-hosts = Serveurs
+sheet-categories = Données
+sheet-third-party = Tiers
+sheet-optional = Utiliser cette fonction
+sheet-optional-hint = Facultatif. Si vous la désactivez, rien n'est envoyé pour elle.
+sheet-required = Nécessaire au fonctionnement du compte.
+feature-account = Compte et connexion
+feature-messages = Messages
+feature-contacts = Contacts
+feature-presence = Statut
+feature-files = Fichiers
+feature-calendar = Calendrier
+feature-link-previews = Aperçus de liens
+feature-gifs = GIF
+feature-external-images = Images externes
+feature-read-receipts = Accusés de lecture
+feature-typing = Indicateur de saisie
+category-account = Données du compte
+category-messages = Messages
+category-contacts = Contacts
+category-presence = Statut
+category-files = Fichiers
+category-calendar = Calendrier
+category-metadata = Données techniques (adresses, heures)
+traffic-intro = Connexions établies par Whinchat au cours des dernières 24 heures, les plus récentes en premier. Seulement vers où et quel volume, jamais le contenu.
+traffic-clear = Effacer la liste
+traffic-empty = Aucune connexion au cours des dernières 24 heures
+traffic-sent = Envoyé
+traffic-received = Reçu
+
+## Machine translated: Contenu externe, saisie, état
+external-image-from = Image externe de { $host }
+external-preview-from = Aperçu de lien de { $host }
+external-link-from = Lien vers { $host }
+external-hint = Rien n'est chargé tant que vous ne cliquez pas.
+external-load = Charger
+external-load-named = Charger le contenu de { $host }
+external-failed = Le contenu n'a pas pu être chargé.
+composer-writing-as = Écrire en tant que { $account }
+presence-menu-tip-account = Modifier votre statut pour { $account }
+presence-menu-tip-all = Modifier votre statut pour tous les comptes

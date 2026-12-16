@@ -43,6 +43,8 @@ ApplicationWindow {
     }
 
     Binding { target: Theme; property: "mode"; value: App.theme }
+    Binding { target: Theme; property: "accentChoice"; value: App.accent }
+    Binding { target: Theme; property: "themeText"; value: App.themeJson(Theme.themeId) }
     Binding { target: Util; property: "language"; value: App.language || "en" }
 
     // Opens the settings on a page ("general", "accounts", "areas", "security", "privacy",

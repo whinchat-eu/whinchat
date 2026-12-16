@@ -1,0 +1,30 @@
+# Machine translated from the English source (locales/en/core.ftl); not reviewed by a native speaker.
+## Machine translated: Textes du noyau de l'interface, messages d'erreur et noms de présence. L'anglais est la langue source et la langue de repli.
+
+error-generic = Un problème est survenu. Veuillez réessayer.
+error-not-signed-in = Vous n'êtes pas connecté.
+error-session-expired = Votre connexion a expiré. Veuillez vous reconnecter.
+error-sign-in-declined = La connexion a été refusée.
+error-sign-in-expired = Le code de connexion a expiré. Veuillez recommencer.
+error-sign-in-blocked = Votre organisation ou le service n'autorise pas cette connexion.
+error-network = Le service est injoignable. Vérifiez votre connexion.
+error-rate-limited = Le service limite les requêtes. Veuillez réessayer dans un instant.
+error-not-found = La conversation est introuvable.
+error-permission-denied = Vous n'êtes pas autorisé à faire cela.
+error-invalid-input = Cette saisie n'est pas valide.
+error-unsupported = Cela n'est pas pris en charge.
+error-insecure-connection = Cette connexion n'est pas protégée, elle a donc été bloquée. Vous pouvez l'autoriser dans les paramètres du compte.
+error-account-exists = Ce compte est déjà ajouté.
+
+## Machine translated: Noms de présence
+presence-available = Disponible
+presence-busy = Occupé
+presence-dnd = Ne pas déranger
+presence-away = Absent
+presence-brb = De retour dans un instant
+presence-offline = Hors ligne
+presence-unknown = Inconnu
+
+## Machine translated: Suggestions d'espaces
+core-area-suggest-work = Travail
+core-area-suggest-private = Privé

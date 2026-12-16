@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::settings::{valid_language, valid_theme};
+use super::settings::{LANGUAGES, THEMES, normalize_accent, valid_language, valid_theme};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -13,6 +13,8 @@ pub struct Options {
     pub language: Option<String>,
     /// Overrides the saved theme for this run only.
     pub theme: Option<String>,
+    /// Overrides the saved accent colour (`#rrggbb`, or empty for the theme's own) for this run only.
+    pub accent: Option<String>,
     /// Settings file instead of the default.
     pub settings: Option<PathBuf>,
     /// Test hook: save a picture of the window to this file and quit.
@@ -62,20 +64,31 @@ impl Options {
             match name.as_str() {
                 "--demo" => o.demo = true,
                 "--lang" => {
-                    let v = value("en or de")?;
+                    let v = value("a language")?;
                     if !valid_language(&v) {
-                        return Err(format!("--lang: unknown language '{v}' (en, de)"));
+                        return Err(format!(
+                            "--lang: unknown language '{v}' ({})",
+                            LANGUAGES.join(", ")
+                        ));
                     }
                     o.language = Some(v);
                 }
                 "--theme" => {
-                    let v = value("system, light or dark")?;
+                    let v = value("a theme")?;
                     if !valid_theme(&v) {
                         return Err(format!(
-                            "--theme: unknown theme '{v}' (system, light, dark)"
+                            "--theme: unknown theme '{v}' ({})",
+                            THEMES.join(", ")
                         ));
                     }
                     o.theme = Some(v);
+                }
+                "--accent" => {
+                    let v = value("a colour like #3a6593")?;
+                    o.accent = Some(
+                        normalize_accent(&v)
+                            .ok_or_else(|| format!("--accent: '{v}' is not a #rrggbb colour"))?,
+                    );
                 }
                 // Absolute: the wipe only accepts absolute paths.
                 "--settings" => {
@@ -167,6 +180,33 @@ mod tests {
     }
 
     #[test]
+    fn new_themes_languages_and_accent() {
+        let o = parse(&[
+            "--lang=fr",
+            "--theme",
+            "high-contrast-dark",
+            "--accent",
+            "C2570C",
+        ])
+        .unwrap();
+        assert_eq!(o.language.as_deref(), Some("fr"));
+        assert_eq!(o.theme.as_deref(), Some("high-contrast-dark"));
+        assert_eq!(o.accent.as_deref(), Some("#c2570c"));
+        for t in [
+            "system",
+            "light",
+            "dark",
+            "solarized-light",
+            "solarized-dark",
+            "high-contrast-light",
+        ] {
+            assert!(parse(&["--theme", t]).is_ok(), "{t}");
+        }
+        assert!(parse(&["--theme", "high-contrast"]).is_err());
+        assert_eq!(parse(&["--accent="]).unwrap().accent.as_deref(), Some(""));
+    }
+
+    #[test]
     fn a_relative_settings_path_becomes_absolute() {
         let p = parse(&["--settings", "x/y.json"])
             .unwrap()
@@ -195,7 +235,8 @@ mod tests {
 
     #[test]
     fn bad_values_are_errors() {
-        assert!(parse(&["--lang", "fr"]).is_err());
+        assert!(parse(&["--lang", "xx"]).is_err());
+        assert!(parse(&["--accent", "orange"]).is_err());
         assert!(parse(&["--theme", "neon"]).is_err());
         assert!(parse(&["--lang"]).is_err());
         assert!(parse(&["--settings"]).is_err());
