@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-backend-matrix`: backend for Matrix homeservers (id `matrix`) on
+  matrix-rust-sdk with rustls and the SDK's encrypted sqlite store: password
+  sign-in (the password is not stored; token and store passphrase go to the
+  keyring), rooms and history, sending, edit, delete, reactions, replies,
+  mentions, attachments up to 50 MiB, typing, read receipts and presence that
+  follow the privacy settings, end-to-end encryption with emoji verification,
+  transport report from a rustls probe, `require_quantum_safe` and
+  `allow_unprotected` enforcement, and a data sheet that lists only the
+  configured homeserver. Backend tests: unit tests with mock data and
+  integration tests against a local Synapse (`scripts/matrix-instance.sh`,
+  `scripts/matrix-integration.sh`, `docs/matrix-test-instance.md`).
+- `whinchat-protocol`: optional `Backend` methods `sign_in_with_password` and
+  the emoji verification (`start_verification`, `accept_verification`,
+  `verification_emojis`, `confirm_verification`, `cancel_verification`) with
+  `Unsupported` defaults, the `Event::Verification` event and the capability
+  flags `password_sign_in` and `device_verification`. See
+  `docs/backend-contract.md`.
+- `whinchat-gui`: Matrix in the list of backends.
 - `whinchat-protocol`: the optional parts of the `Backend` contract, all default
   methods that fail with `Unsupported` and new `Capabilities` flags (default
   off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,

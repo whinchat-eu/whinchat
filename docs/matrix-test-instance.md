@@ -14,7 +14,7 @@ sh scripts/matrix-integration.sh   # up, run the ignored tests, down (also on fa
 
 Variables: `CONTAINER=podman|docker` (default podman), `MATRIX_PORT` (default
 8448), `MATRIX_STATE_DIR` (default `target/matrix-instance`), `SYNAPSE_IMAGE`
-(pinned tag, digest printed by `up`), `MATRIX_USERS` (default `alice bob`).
+(pinned tag, digest printed by `up`), `MATRIX_USERS` (default `alice bob carol dave`).
 
 ## What it creates
 
@@ -34,14 +34,15 @@ Variables: `CONTAINER=podman|docker` (default podman), `MATRIX_PORT` (default
 - Self-signed CA + `localhost`/`127.0.0.1` server certificate (14 days) in
   `target/matrix-instance/certs/`. Not installed anywhere; the tests trust only
   `ca.crt`. The CA key is deleted right after signing.
-- Users `alice` and `bob` (`@alice:localhost`, display names "Demo alice" and
-  "Demo bob"), random passwords. They are registered through the shared secret
+- Users `alice`, `bob`, `carol` and `dave` (`@alice:localhost`, display names
+  "Demo alice" and so on), random passwords. They are registered through the shared secret
   (HMAC) from inside the container: password and secret travel in the process
   environment, never in an argument list. The homeserver config with its
   secrets is mode 600.
-- Rooms owned by alice, bob joined: "Demo Group" (3 messages), "Demo direct"
-  (a direct chat for both accounts, one message from bob) and "Demo Secret"
-  (encrypted with Megolm, no messages).
+- Two pairs, alice/bob and carol/dave, each with the same rooms owned by the
+  first of the pair, the second one joined: "Demo Group" (3 messages), "Demo
+  direct" (a direct chat, one message from the second, listed in `m.direct`) and
+  "Demo Secret" (encrypted with Megolm, no messages).
 
 ## Env file
 
@@ -71,7 +72,15 @@ them all.
 - Cross-signing keys are created by the backend at the first password sign-in
   of an account that has none (this needs the password once more, for the
   server's user-interactive authentication); that is what the verification
-  tests rely on.
+  tests rely on. Only the first device of an account holds the private
+  cross-signing keys, so the verification tests use the second pair (carol and
+  dave) and need a fresh instance (`down`, `up`) for every run; the integration
+  script does that.
+- Verifying another person needs a direct chat with them (the request travels
+  as a message of that room); that is why each pair has "Demo direct".
+- Synapse counts the sync requests of a signed-in user as activity, so a
+  presence set to offline can flip back to online; the presence test sets it
+  again a few times.
 - Python 3.13 (inside the image) checks the certificate strictly; the CA has a
   subject key identifier and the server certificate an authority key
   identifier for that reason.
