@@ -24,11 +24,45 @@ ApplicationWindow {
     height: 680
     minimumWidth: 360
     minimumHeight: 480
-    title: App.tr("app-name", App.revision)
+    title: Notifications.unread > 0
+        ? App.trArgs("window-title-unread", JSON.stringify({ n: Notifications.unread }), App.revision)
+        : App.tr("app-name", App.revision)
     color: Theme.canvas
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontBody
-    Component.onCompleted: App.init()
+    Component.onCompleted: {
+        App.init()
+        Notifications.init()
+        Notifications.windowActive(inUse)
+    }
+
+    // The window is shown and the person works in it: no notification for what is open.
+    readonly property bool inUse: active && visible
+    onInUseChanged: Notifications.windowActive(inUse)
+    // Closing leaves the program in the tray when that is chosen and there is a tray.
+    onClosing: close => {
+        if (Notifications.closeToTray && Notifications.trayAvailable) {
+            close.accepted = false
+            win.hide()
+        }
+    }
+    // A click on a notification or on the tray icon.
+    function showFromTray() {
+        if (visibility === Window.Minimized)
+            showNormal()
+        else
+            show()
+        raise()
+        requestActivate()
+        if (App.currentKey !== "")
+            chatOpen = true
+    }
+    Connections {
+        target: Notifications
+        function onShowRequestChanged() {
+            win.showFromTray()
+        }
+    }
 
     // Basic-style controls take their colours from the palette.
     palette {
@@ -361,5 +395,11 @@ ApplicationWindow {
     }
     ScreenshotHook {
         window: win
+    }
+
+    // Last child: the screenshot hook grabs the first one, which must be the window's content.
+    Loader {
+        source: "Tray.qml"
+        onStatusChanged: if (status === Loader.Error) Notifications.reportTray(false)
     }
 }
