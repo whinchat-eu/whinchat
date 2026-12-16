@@ -29,6 +29,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry in `assets/linux`, and `scripts/dev.sh install` puts the icons into the
   hicolor theme under `~/.local/share/icons`.
 
+- `whinchat-gui`: the Qt Quick front end (`whinchat`), built with cxx-qt. A Qt-free
+  core talks to the backends through the `Backend` trait only, several backends
+  at once, with a demo backend (`--demo`). The interface covers sign-in (device
+  code and browser), accounts, conversations with unread markers, history,
+  sending, live incoming messages, presence and settings (language, theme).
+  Own design with a light and a dark theme from the logo colours, Phosphor
+  icons (MIT) and Atkinson Hyperlegible (OFL); all texts through Fluent.
+- `scripts/dev.sh install` installs the GUI, the desktop entry and the icons;
+  `packaging/arch/PKGBUILD` is a draft.
+- The notes chat is part of the conversation list of every account.
+
 ### Changed
 
 - Sign-in and error texts no longer mention OST, teams-cli or a text UI.
@@ -38,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keyring access uses `keyring-core` with the Secret Service store, which
   removes three unmaintained crates from the dependency tree.
 - Test data uses placeholder names, addresses and ids only.
+- CI checks out with `actions/checkout@v7` (the repository uses SHA-256 object ids) and
+  installs the Qt development packages.
+- The chat sync is skipped for personal accounts, which have no such service.
 - Cleanup: comments no longer refer to the former project, its CLI or UI toolkit; confirmations log through `tracing`; the `test-support` feature builds; the policy example path in the licence notes is complete.
 
 ### Security
