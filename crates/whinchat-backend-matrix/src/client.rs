@@ -380,6 +380,14 @@ impl Inner {
         Ok((client, session))
     }
 
+    /// Like [`Self::ready`], and the SDK has synced at least once, so the
+    /// rooms the operation refers to exist.
+    pub async fn ready_rooms(self: &Arc<Self>, account: &AccountId) -> Result<(Client, Session)> {
+        let (client, session) = self.ready(account).await?;
+        self.ensure_synced(&client, &session.user).await?;
+        Ok((client, session))
+    }
+
     /// Keeps a new sign-in: the keyring first, memory when it refuses.
     pub async fn store_sign_in(
         &self,

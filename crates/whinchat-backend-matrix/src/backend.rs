@@ -248,7 +248,7 @@ impl Backend for MatrixBackend {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
         Box::pin(async move {
-            let (c, s) = self.inner.ready(account).await?;
+            let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner.messages(&c, &s, conversation, limit).await
         })
     }
@@ -276,7 +276,7 @@ impl Backend for MatrixBackend {
         message: &'a OutgoingMessage,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let (c, _) = self.inner.ready(account).await?;
+            let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.send_message(&c, conversation, message).await
         })
     }
@@ -287,7 +287,7 @@ impl Backend for MatrixBackend {
         conversation: &'a ConversationId,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let (c, _) = self.inner.ready(account).await?;
+            let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.mark_read(&c, conversation).await
         })
     }
@@ -346,7 +346,7 @@ impl Backend for MatrixBackend {
         conversation: Option<&'a ConversationId>,
     ) -> BoxFuture<'a, Result<SecurityInfo>> {
         Box::pin(async move {
-            let (c, _) = self.inner.ready(account).await?;
+            let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.security(&c, conversation).await
         })
     }
@@ -391,7 +391,7 @@ impl Backend for MatrixBackend {
         upload: &'a AttachmentUpload,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let (c, _) = self.inner.ready(account).await?;
+            let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.send_attachment(&c, conversation, upload).await
         })
     }
@@ -404,7 +404,7 @@ impl Backend for MatrixBackend {
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
         Box::pin(async move {
-            let (c, s) = self.inner.ready(account).await?;
+            let (c, s) = self.inner.ready_rooms(account).await?;
             let chunks = self
                 .inner
                 .fetch_attachment(&c, &s, conversation, attachment, max_bytes, false)
@@ -422,7 +422,7 @@ impl Backend for MatrixBackend {
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
         Box::pin(async move {
-            let (c, s) = self.inner.ready(account).await?;
+            let (c, s) = self.inner.ready_rooms(account).await?;
             let chunks = self
                 .inner
                 .fetch_attachment(&c, &s, conversation, attachment, max_bytes, true)
@@ -441,7 +441,7 @@ impl Backend for MatrixBackend {
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let (c, s) = self.inner.ready(account).await?;
+            let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner
                 .edit_message(&c, &s, conversation, message, text, mentions)
                 .await
@@ -455,7 +455,7 @@ impl Backend for MatrixBackend {
         message: &'a MessageId,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let (c, _) = self.inner.ready(account).await?;
+            let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.delete_message(&c, conversation, message).await
         })
     }
@@ -469,7 +469,7 @@ impl Backend for MatrixBackend {
         action: ReactionAction,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let (c, s) = self.inner.ready(account).await?;
+            let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner
                 .react(&c, &s, conversation, message, emoji, action)
                 .await

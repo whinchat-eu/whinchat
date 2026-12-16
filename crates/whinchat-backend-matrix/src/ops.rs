@@ -11,6 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
+use matrix_sdk::attachment::{
+    AttachmentConfig, AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo,
+};
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::room::{MessagesOptions, Receipts};
@@ -647,11 +650,27 @@ impl Inner {
             .parse()
             .unwrap_or(mime::APPLICATION_OCTET_STREAM);
         let len = data.len() as u64;
+        let size = UInt::try_from(len).ok();
+        let info = match mime.type_() {
+            mime::IMAGE => AttachmentInfo::Image(BaseImageInfo {
+                size,
+                ..Default::default()
+            }),
+            mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo {
+                size,
+                ..Default::default()
+            }),
+            mime::AUDIO => AttachmentInfo::Audio(BaseAudioInfo {
+                size,
+                ..Default::default()
+            }),
+            _ => AttachmentInfo::File(BaseFileInfo { size }),
+        };
         room.send_attachment(
             upload.name.clone(),
             &mime,
             data,
-            matrix_sdk::attachment::AttachmentConfig::new(),
+            AttachmentConfig::new().info(info),
         )
         .await
         .map_err(|e| map_err(&e))?;

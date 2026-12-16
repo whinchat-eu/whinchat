@@ -14,4 +14,7 @@ mod sync;
 mod tls;
 mod verify;
 
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
 pub use backend::{ID, MatrixBackend, MatrixFactory};
