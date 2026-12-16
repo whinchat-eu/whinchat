@@ -3085,6 +3085,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "whinchat-backend-corp",
+ "whinchat-backend-selfhosted",
  "whinchat-protocol",
 ]
 

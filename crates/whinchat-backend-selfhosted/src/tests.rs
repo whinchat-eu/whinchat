@@ -1587,3 +1587,51 @@ fn the_profile_file_is_private_and_written_whole() {
         .collect();
     assert_eq!(names, ["p1.json"]);
 }
+
+#[tokio::test]
+async fn the_factory_takes_server_and_policy_from_the_options_and_removes_a_profile() {
+    use std::sync::OnceLock;
+    use whinchat_protocol::option;
+    static SECRETS: OnceLock<Arc<MemoryStore>> = OnceLock::new();
+    let dir = TmpDir::new();
+    let f = TalkFactory {
+        state_dir: Some(dir.0.clone()),
+        secrets: |_| SECRETS.get_or_init(Default::default).clone(),
+    };
+    let mut options = std::collections::BTreeMap::new();
+    options.insert(
+        option::SERVER.to_string(),
+        "http://cloud.example.invalid".into(),
+    );
+    // The policy of the options is in force at the first request.
+    assert_eq!(
+        f.create_with("p", &options).err().unwrap().kind(),
+        ErrorKind::InsecureConnection
+    );
+    options.insert(option::ALLOW_UNPROTECTED.to_string(), "true".into());
+    assert!(f.create_with("p", &options).is_ok());
+    // No server: the profile file decides.
+    let file = f.profile_file("p").unwrap();
+    std::fs::write(&file, r#"{"server":"https://cloud.example.invalid"}"#).unwrap();
+    let b = f
+        .create_with("p", &std::collections::BTreeMap::new())
+        .unwrap();
+    assert_eq!(b.data_sheet().flows[0].hosts, ["cloud.example.invalid"]);
+    assert!(f.profile_file("../x").is_none());
+
+    SECRETS.get_or_init(Default::default).set("{}").unwrap();
+    std::fs::write(dir.0.join("keep.json"), "{}").unwrap();
+    assert_eq!(
+        f.remove_profile("../x").unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        f.remove_profile("").unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    f.remove_profile("p").unwrap();
+    assert!(!file.exists() && dir.0.join("keep.json").exists());
+    assert_eq!(SECRETS.get().unwrap().get().unwrap(), None);
+    // Nothing stored is no error.
+    f.remove_profile("p").unwrap();
+}

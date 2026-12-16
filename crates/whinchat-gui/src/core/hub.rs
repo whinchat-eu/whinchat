@@ -14,7 +14,8 @@ use futures::StreamExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use whinchat_protocol::{
-    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, SignInMethod, SignInPrompt,
+    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, SignInMethod,
+    SignInPrompt, option,
 };
 
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
@@ -204,7 +205,11 @@ impl Inner {
         let meta = self
             .update(|s| s.take_stored(&backend, &profile))
             .unwrap_or_else(|| AccountMeta::new(&backend, &profile));
-        let instance = match factory.create(&profile) {
+        // The policy holds from the first request of the instance on.
+        let mut options = BTreeMap::new();
+        let policy = self.read(|s| s.policy_for(meta.allow_unprotected));
+        option::set_policy(&mut options, &policy);
+        let instance = match factory.create_with(&profile, &options) {
             Ok(i) => i,
             Err(e) => {
                 self.update(|s| {
@@ -556,8 +561,11 @@ impl Inner {
         };
         let mut options = BTreeMap::new();
         if !server.is_empty() {
-            options.insert("server".to_string(), server.to_string());
+            options.insert(option::SERVER.to_string(), server.to_string());
         }
+        // The account does not exist yet: the global policy, and nothing
+        // unprotected, holds for the sign-in's own connections.
+        option::set_policy(&mut options, &self.read(|s| s.policy_for(false)));
         let instance = match factory.create_with(&profile, &options) {
             Ok(i) => i,
             Err(e) => return self.update(|s| s.sign_in_failed(e.kind())),
@@ -634,12 +642,12 @@ impl Inner {
         match done {
             Ok(_) => {
                 let meta = AccountMeta::new(&fresh.backend, &fresh.profile);
-                match self.register(fresh, meta, false).await {
-                    Some(key) => {
-                        self.update(|s| s.sign_in_done(&key));
-                        self.connect(&key).await;
-                    }
-                    None => self.update(State::sign_in_duplicate),
+                if let Some(key) = self.register(fresh, meta, false).await {
+                    self.update(|s| s.sign_in_done(&key));
+                    self.connect(&key).await;
+                } else {
+                    self.update(State::sign_in_duplicate);
+                    self.discard(fresh).await;
                 }
             }
             Err(e) => self.sign_in_failed(fresh, e.kind()).await,
@@ -652,24 +660,35 @@ impl Inner {
         self.discard(fresh).await;
     }
 
-    /// Drops an instance that did not become an account. The trait has no
-    /// call to remove a profile, so what the instance signed in (a sign-in
-    /// that finished while it was being cancelled) is signed out, unless that
-    /// account runs already.
+    /// Drops an instance that did not become an account: signs out what it
+    /// signed in (a sign-in that finished while it was being cancelled) and
+    /// removes its profile. Nothing happens when the profile runs as an
+    /// account already.
     async fn discard(&self, fresh: &Fresh) {
-        let Ok(accounts) = fresh.instance.accounts().await else {
+        if self.read(|s| s.profile_in_use(&fresh.profile)) {
             return;
-        };
-        let known: Vec<_> = self.read(|s| {
-            s.slots
-                .iter()
-                .filter(|x| x.meta.backend == fresh.backend)
-                .map(|x| x.account.id.clone())
-                .collect()
-        });
-        for a in accounts.iter().filter(|a| !known.contains(&a.id)) {
+        }
+        for a in fresh.instance.accounts().await.unwrap_or_default() {
             let _ = fresh.instance.sign_out(&a.id).await;
         }
+        self.remove_profile(&fresh.backend, &fresh.profile).await;
+    }
+
+    /// Removes what a backend stored for a profile (its sign-in, folder,
+    /// files) for good. Never the first account's profile (`""`), and a
+    /// failure is not shown: the profile only holds what was left over.
+    async fn remove_profile(&self, backend: &str, profile: &str) {
+        let Some(factory) = self.factory(backend) else {
+            return;
+        };
+        if profile.is_empty() {
+            return;
+        }
+        let profile = profile.to_string();
+        let _ = self
+            .rt
+            .spawn_blocking(move || factory.remove_profile(&profile))
+            .await;
     }
 
     fn cancel_sign_in(self: &Arc<Self>) {
@@ -689,9 +708,11 @@ impl Inner {
     }
 
     fn sign_out(self: &Arc<Self>, key: &str) {
-        let (Some(instance), Some(account)) =
-            (self.instance(key), self.read(|s| s.account_of(key)))
-        else {
+        let (Some(instance), Some(account), Some(meta)) = (
+            self.instance(key),
+            self.read(|s| s.account_of(key)),
+            self.read(|s| s.slot(key).map(|s| s.meta.clone())),
+        ) else {
             return;
         };
         let (inner, key) = (self.clone(), key.to_string());
@@ -707,6 +728,7 @@ impl Inner {
                     });
                     inner.persist_store();
                     inner.rewrite_traffic();
+                    inner.remove_profile(&meta.backend, &meta.profile).await;
                 }
                 Err(e) => inner.update(|s| s.set_error(e.kind())),
             }
@@ -734,6 +756,9 @@ impl Inner {
                 }
             }
             lock(&inner.instances).clear();
+            for (backend, profile) in &profiles {
+                inner.remove_profile(backend, profile).await;
+            }
             let mut doomed: Vec<std::path::PathBuf> = [
                 inner.paths.settings.clone(),
                 inner.paths.store.clone(),
@@ -971,7 +996,7 @@ impl Core {
             let backend = factory.id().to_string();
             let mut profiles = inner.read(|s| s.stored_profiles(&backend));
             for p in factory.profiles() {
-                if store::valid_name(&p) && !profiles.contains(&p) {
+                if store::valid_profile(&p) && !profiles.contains(&p) {
                     profiles.push(p);
                 }
             }

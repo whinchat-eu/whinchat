@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
+use whinchat_protocol::option;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
@@ -1125,6 +1126,8 @@ struct FakeFactory {
     listed: Vec<String>,
     made: Mutex<Vec<Arc<Fake>>>,
     options: Mutex<Vec<(String, BTreeMap<String, String>)>>,
+    /// The profiles `remove_profile` was asked for, in order.
+    removed: Mutex<Vec<String>>,
     /// Opened by a test to finish the sign-in of an instance that was not signed in.
     gates: Mutex<Vec<oneshot::Sender<std::result::Result<Account, ErrorKind>>>>,
     /// Applied to every new instance before it is used.
@@ -1138,6 +1141,7 @@ impl FakeFactory {
             listed: listed.iter().map(ToString::to_string).collect(),
             made: Mutex::new(Vec::new()),
             options: Mutex::new(Vec::new()),
+            removed: Mutex::new(Vec::new()),
             gates: Mutex::new(Vec::new()),
             setup: Mutex::new(None),
         })
@@ -1212,6 +1216,10 @@ impl BackendFactory for FakeFactory {
             .unwrap()
             .push((profile.into(), options.clone()));
         self.create(profile)
+    }
+    fn remove_profile(&self, profile: &str) -> Result<()> {
+        self.removed.lock().unwrap().push(profile.into());
+        Ok(())
     }
     fn profiles(&self) -> Vec<String> {
         self.listed.clone()
@@ -1365,8 +1373,8 @@ async fn start_restores_the_listed_profiles_and_loads_everything_in_order() {
     assert!(h.changes.load(Ordering::SeqCst) > 0);
     h.idle().await;
     // The accounts were written to the store, with suggested label, colour and abbreviation.
-    until_ok("store", || h.dir.join("accounts.json").exists()).await;
-    let accounts = read_json(&h.dir.join("accounts.json"))["accounts"].clone();
+    until_ok("store", || h.dir.join("gui-accounts.json").exists()).await;
+    let accounts = read_json(&h.dir.join("gui-accounts.json"))["accounts"].clone();
     assert_eq!(accounts.as_array().unwrap().len(), 2);
     assert_eq!(accounts[0]["profile"], "p1");
     assert!(accounts[0]["color"].as_str().unwrap().starts_with('#'));
@@ -1606,7 +1614,7 @@ async fn an_unprotected_connection_is_blocked_until_the_person_allows_it() {
             .allow_unprotected
     );
     until_ok("store", || {
-        read_json(&h.dir.join("accounts.json"))["accounts"][0]["allowUnprotected"] == true
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"][0]["allowUnprotected"] == true
     })
     .await;
 }
@@ -1697,7 +1705,7 @@ async fn privacy_settings_are_pushed_per_account_and_saved() {
         [true, false, false]
     );
     until_ok("store", || {
-        let a = &read_json(&h.dir.join("accounts.json"))["accounts"][0];
+        let a = &read_json(&h.dir.join("gui-accounts.json"))["accounts"][0];
         a["readReceipts"] == false
             && a["typingIndicator"] == false
             && a["disabledFeatures"] == serde_json::json!(["gifs"])
@@ -1897,8 +1905,9 @@ async fn device_code_sign_in_adds_an_account_with_suggestions_and_stores_it() {
             && f.calls().contains(&"complete None".to_string())
     );
     until_ok("stored", || {
-        h.dir.join("accounts.json").exists()
-            && read_json(&h.dir.join("accounts.json"))["accounts"][0]["profile"] == profile.as_str()
+        h.dir.join("gui-accounts.json").exists()
+            && read_json(&h.dir.join("gui-accounts.json"))["accounts"][0]["profile"]
+                == profile.as_str()
     })
     .await;
     // The person renames it; the store follows.
@@ -1907,7 +1916,7 @@ async fn device_code_sign_in_adds_an_account_with_suggestions_and_stores_it() {
         "My cloud".into(),
     ));
     until_ok("renamed", || {
-        read_json(&h.dir.join("accounts.json"))["accounts"][0]["label"] == "My cloud"
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"][0]["label"] == "My cloud"
     })
     .await;
 }
@@ -2106,7 +2115,7 @@ async fn sign_out_removes_only_that_account() {
     );
     assert!(h.core.snapshot().signed_in);
     until_ok("store", || {
-        read_json(&h.dir.join("accounts.json"))["accounts"]
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"]
             .as_array()
             .unwrap()
             .len()
@@ -2137,7 +2146,7 @@ async fn areas_are_created_stored_and_survive_a_restart() {
             .all(|c| c.account_id == "corp:p1")
     );
     until_ok("stored", || {
-        let d = read_json(&h.dir.join("accounts.json"));
+        let d = read_json(&h.dir.join("gui-accounts.json"));
         d["areas"][0]["name"] == "Work" && d["accounts"][0]["area"] == id.as_str()
     })
     .await;
@@ -2153,7 +2162,7 @@ async fn areas_are_created_stored_and_survive_a_restart() {
     })
     .await;
     until_ok("store", || {
-        read_json(&again.dir.join("accounts.json"))["areas"]
+        read_json(&again.dir.join("gui-accounts.json"))["areas"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -2189,7 +2198,7 @@ async fn delete_all_signs_out_every_account_and_removes_every_local_file() {
     )));
     h.send(Command::SetLoadExternalOnClick(false));
     until_ok("files", || {
-        ["gui.json", "accounts.json", "traffic.jsonl"]
+        ["gui.json", "gui-accounts.json", "traffic.jsonl"]
             .iter()
             .all(|f| h.dir.join(f).exists())
     })
@@ -2211,7 +2220,7 @@ async fn delete_all_signs_out_every_account_and_removes_every_local_file() {
     }
     for f in [
         "gui.json",
-        "accounts.json",
+        "gui-accounts.json",
         "traffic.jsonl",
         "chat-names.json",
     ] {
@@ -2346,7 +2355,7 @@ fn standard_paths_follow_xdg_and_stay_inside_whinchats_directories() {
     };
     let p = LocalPaths::standard(&env(&[("XDG_CONFIG_HOME", "/x/cfg"), ("HOME", "/home/u")]));
     assert_eq!(p.settings, Some("/x/cfg/whinchat/gui.json".into()));
-    assert_eq!(p.store, Some("/x/cfg/whinchat/accounts.json".into()));
+    assert_eq!(p.store, Some("/x/cfg/whinchat/gui-accounts.json".into()));
     assert_eq!(p.traffic, Some("/x/cfg/whinchat/traffic.jsonl".into()));
     assert!(p.roots.contains(&"/x/cfg/whinchat".into()));
     assert!(p.roots.contains(&"/home/u/.local/share/whinchat".into()));
@@ -2364,4 +2373,180 @@ fn standard_paths_follow_xdg_and_stay_inside_whinchats_directories() {
         Some("/home/u/.config/whinchat/gui.json".into())
     );
     assert!(LocalPaths::standard(&env(&[])).settings.is_none());
+}
+
+// ---- adoption, profile clean-up, policy at creation ----
+
+#[tokio::test]
+async fn sign_ins_from_before_the_interface_become_accounts_at_the_first_start() {
+    // The first account's profile (`""`) and a named one, and no account store yet.
+    let factory = FakeFactory::new(&["", "named"]);
+    let h = start("adopt", &factory);
+    h.ready(&["", "named"]).await;
+    assert_eq!(h.account_ids(), ["corp:", "corp:named"]);
+    let rows = h.core.accounts_rows();
+    assert_eq!(rows[0].label, "Demo");
+    assert_eq!(rows[1].label, "Demo named");
+    for r in &rows {
+        assert!(r.color.starts_with('#') && !r.abbr.is_empty() && r.area_id.is_empty());
+    }
+    assert_ne!(rows[0].color, rows[1].color);
+    // Stored, so the choices of the person stay at the next start.
+    until_ok("store", || {
+        h.dir.join("gui-accounts.json").exists()
+            && read_json(&h.dir.join("gui-accounts.json"))["accounts"]
+                .as_array()
+                .is_some_and(|a| a.len() == 2)
+    })
+    .await;
+    h.send(Command::RenameAccount("corp:".into(), "Mine".into()));
+    until_ok("renamed", || {
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"][0]["label"] == "Mine"
+    })
+    .await;
+    let again = start_in(h.dir.clone(), &FakeFactory::new(&["", "named"]), |_, _| {});
+    again.ready(&["", "named"]).await;
+    assert_eq!(again.core.accounts_rows()[0].label, "Mine");
+    // Nothing of this removes a profile.
+    assert!(factory.removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_profile_without_a_sign_in_is_no_account_and_nothing_is_removed() {
+    // Listed (a folder is there) but not signed in.
+    let factory = FakeFactory::new(&["left"]);
+    factory.signed_in.lock().unwrap().clear();
+    let h = start("adopt-none", &factory);
+    h.idle().await;
+    until_ok("tried", || factory.made() == ["left"]).await;
+    h.idle().await;
+    assert!(h.account_ids().is_empty() && h.core.snapshot().error_text.is_empty());
+    assert!(factory.removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_cancelled_or_duplicate_sign_in_removes_its_profile() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("signin-clean", &factory);
+    h.ready(&["p1"]).await;
+    let begin = |h: &Harness| {
+        h.send(Command::BeginSignIn {
+            backend: "corp".into(),
+            kind: AccountKind::Work,
+            browser: false,
+            server: String::new(),
+        });
+    };
+    let mut profiles = Vec::new();
+    // Declined, cancelled, a begin error, a duplicate.
+    begin(&h);
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    profiles.push(factory.options.lock().unwrap().last().unwrap().0.clone());
+    factory.finish_sign_in(Err(ErrorKind::SignInDeclined));
+    h.until("failed", |s| s.sign_in_state == "failed").await;
+    begin(&h);
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    profiles.push(factory.options.lock().unwrap().last().unwrap().0.clone());
+    h.send(Command::CancelSignIn);
+    h.until("idle", |s| s.sign_in_state == "idle").await;
+    *factory.setup.lock().unwrap() = Some(Box::new(|f| {
+        *f.begin_error.lock().unwrap() = Some(ErrorKind::Network);
+    }));
+    begin(&h);
+    h.until("failed", |s| s.sign_in_state == "failed").await;
+    profiles.push(factory.options.lock().unwrap().last().unwrap().0.clone());
+    *factory.setup.lock().unwrap() = None;
+    h.send(Command::CancelSignIn);
+    h.until("idle", |s| s.sign_in_state == "idle").await;
+    begin(&h);
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    profiles.push(factory.options.lock().unwrap().last().unwrap().0.clone());
+    factory.finish_sign_in(Ok(account("p1-acct", "Demo p1")));
+    h.until("duplicate", |s| s.sign_in_state == "failed").await;
+    until_ok("removed", || {
+        let removed = factory.removed.lock().unwrap();
+        profiles.iter().all(|p| removed.contains(p))
+    })
+    .await;
+    assert!(
+        !factory.removed.lock().unwrap().iter().any(|p| p == "p1"),
+        "the running account keeps its profile"
+    );
+    assert_eq!(h.account_ids(), ["corp:p1"]);
+}
+
+#[tokio::test]
+async fn removing_an_account_removes_its_profile_but_never_the_first_accounts() {
+    let factory = FakeFactory::new(&["", "p2"]);
+    let h = start("signout-profile", &factory);
+    h.ready(&["", "p2"]).await;
+    h.send(Command::SignOut("corp:p2".into()));
+    until_ok("removed", || {
+        *factory.removed.lock().unwrap() == ["p2".to_string()]
+    })
+    .await;
+    h.send(Command::SignOut("corp:".into()));
+    until_ok("gone", || h.account_ids().is_empty()).await;
+    h.idle().await;
+    assert!(
+        factory
+            .fake("")
+            .calls()
+            .contains(&"sign_out -acct".to_string())
+    );
+    assert_eq!(*factory.removed.lock().unwrap(), ["p2"]);
+}
+
+#[tokio::test]
+async fn delete_all_removes_every_profile_but_the_first_accounts() {
+    let factory = FakeFactory::new(&["", "p2"]);
+    let other = temp_dir("wipe-first");
+    let inside = other.join("p2");
+    std::fs::create_dir_all(&inside).unwrap();
+    let (i, root) = (inside.clone(), other.clone());
+    let h = start_with("wipe-first-run", &factory, move |c, _| {
+        c.paths.profile_dir = Some(Arc::new(move |_, p| (!p.is_empty()).then(|| i.clone())));
+        c.paths.roots.push(root);
+    });
+    h.ready(&["", "p2"]).await;
+    h.send(Command::DeleteAllLocalData);
+    h.until("empty", |s| !s.signed_in && !s.busy).await;
+    assert_eq!(*factory.removed.lock().unwrap(), ["p2"]);
+    assert!(!inside.exists());
+}
+
+#[tokio::test]
+async fn the_policy_is_in_force_from_the_creation_of_an_instance_also_for_a_new_account() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start_with("policy-create", &factory, |_, dir| {
+        std::fs::write(dir.join("gui.json"), r#"{"requireQuantumSafe": true}"#).unwrap();
+    });
+    h.ready(&["p1"]).await;
+    // A restored instance gets the global switch and its stored choice.
+    let (profile, options) = factory.options.lock().unwrap()[0].clone();
+    assert_eq!(profile, "p1");
+    assert_eq!(
+        option::policy(&options),
+        SecurityPolicy {
+            allow_unprotected: false,
+            require_quantum_safe: true
+        }
+    );
+    // The account being added: nothing unprotected, the global switch on.
+    h.send(Command::BeginSignIn {
+        backend: "corp".into(),
+        kind: AccountKind::Work,
+        browser: false,
+        server: "https://cloud.example.invalid".into(),
+    });
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    let options = factory.options.lock().unwrap().last().unwrap().1.clone();
+    assert_eq!(
+        option::policy(&options),
+        SecurityPolicy {
+            allow_unprotected: false,
+            require_quantum_safe: true
+        }
+    );
+    assert!(options.contains_key(option::SERVER));
 }

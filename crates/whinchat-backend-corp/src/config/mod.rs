@@ -1253,13 +1253,38 @@ pub fn new_profile_name(list: &[Account], taken: &[String]) -> String {
 /// profile being removed: signing out leaves an empty entry behind).
 pub fn delete_profile_secrets() {
     // (with WHINCHAT_NO_KEYRING=1, only when another run put the tokens there)
-    if let Some(entry) =
-        keyring_entry(|| Config::config_path().is_ok_and(|p| on_disk_in_keyring(&p)))
+    delete_secrets_from(
+        keyring_entry(|| Config::config_path().is_ok_and(|p| on_disk_in_keyring(&p))),
+        &keyring_account(),
+    );
+}
+
+fn delete_secrets_from(entry: Option<Box<dyn SecretStore>>, account: &str) {
+    if let Some(entry) = entry
         && let Err(e) = entry.delete()
     {
         tracing::warn!("Could not remove the keyring entry: {e}");
     }
-    memory_set(&keyring_account(), None);
+    memory_set(account, None);
+}
+
+/// Removes everything stored for an added account's `profile` for good:
+/// its keyring entry and its config folder (what a failed or cancelled
+/// sign-in leaves, and what a removed account leaves after its sign-out).
+/// Never the first account's profile (`""`): `Err` for that and for a
+/// name that is not a profile's. Nothing stored is no error.
+pub fn remove_profile(profile: &str) -> Result<()> {
+    anyhow::ensure!(valid_profile_name(profile), "Not a profile name");
+    let dir = profile_dir(profile)?;
+    crate::instance::Instance::new(Some(profile))?.run(delete_profile_secrets);
+    remove_dir_if_there(&dir)
+}
+
+fn remove_dir_if_there(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 /// A profile's config folder ("" is the first account's). A name that
@@ -2282,6 +2307,28 @@ mod storage_tests {
         assert!(!test_config::profile_folder_allowed(false, false));
         assert!(test_config::profile_folder_allowed(false, true));
         assert!(test_config::profile_folder_allowed(true, false));
+    }
+
+    #[test]
+    fn removing_a_profile_deletes_its_secrets_and_folder_and_refuses_the_first() {
+        let account = "teams-tokens:removed-test";
+        memory_set(account, Some(signed_in().secrets()));
+        assert!(memory_get(account).is_some());
+        let store = FakeStore::new(true);
+        store.set("{}").unwrap();
+        delete_secrets_from(Some(Box::new(store)), account);
+        assert!(memory_get(account).is_none());
+
+        let folder = dir("removed").parent().unwrap().to_path_buf();
+        fs::write(folder.join("config.toml"), "x").unwrap();
+        remove_dir_if_there(&folder).unwrap();
+        assert!(!folder.exists());
+        remove_dir_if_there(&folder).unwrap();
+
+        // Never the first account's, nothing outside the profiles folder.
+        for bad in ["", "..", "../x", "a/b"] {
+            assert!(remove_profile(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

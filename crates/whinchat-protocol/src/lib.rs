@@ -11,7 +11,7 @@ pub mod model;
 pub mod privacy;
 pub mod security;
 
-pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream};
+pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream, option};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{ConnectionState, Event};
 pub use model::{

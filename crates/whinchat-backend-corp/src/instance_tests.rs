@@ -107,6 +107,13 @@ fn profile_names_are_checked_where_a_backend_is_made() {
             ErrorKind::InvalidInput
         );
     }
+    // The first account's profile is never removed through the factory.
+    for bad in ["", "..", "a/b"] {
+        assert_eq!(
+            CorpFactory.remove_profile(bad).unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+    }
     assert!(CorpBackend::with_profile("account2").is_ok());
     // The first account's profile.
     assert!(CorpBackend::with_profile("").is_ok());

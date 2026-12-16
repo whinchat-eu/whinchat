@@ -150,6 +150,42 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<()>>;
 }
 
+/// Keys of the options of [`BackendFactory::create_with`].
+pub mod option {
+    use std::collections::BTreeMap;
+
+    use crate::security::SecurityPolicy;
+
+    /// The address of a self-hosted server, as the person typed it.
+    pub const SERVER: &str = "server";
+    /// `"true"`: connections without TLS are allowed.
+    pub const ALLOW_UNPROTECTED: &str = "allow_unprotected";
+    /// `"true"`: only post-quantum connections are allowed.
+    pub const REQUIRE_QUANTUM_SAFE: &str = "require_quantum_safe";
+
+    /// Puts `policy` into `options`.
+    pub fn set_policy(options: &mut BTreeMap<String, String>, policy: &SecurityPolicy) {
+        for (key, on) in [
+            (ALLOW_UNPROTECTED, policy.allow_unprotected),
+            (REQUIRE_QUANTUM_SAFE, policy.require_quantum_safe),
+        ] {
+            if on {
+                options.insert(key.to_string(), "true".to_string());
+            }
+        }
+    }
+
+    /// The policy in `options`; what is not there is off.
+    #[must_use]
+    pub fn policy(options: &BTreeMap<String, String>) -> SecurityPolicy {
+        let on = |key: &str| options.get(key).is_some_and(|v| v == "true");
+        SecurityPolicy {
+            allow_unprotected: on(ALLOW_UNPROTECTED),
+            require_quantum_safe: on(REQUIRE_QUANTUM_SAFE),
+        }
+    }
+}
+
 /// Creates instances of one backend. The interface holds one instance per
 /// account; `profile` names the instance's storage (stored sign-in, caches)
 /// and is chosen by the interface.
@@ -162,8 +198,9 @@ pub trait BackendFactory: Send + Sync {
     fn create(&self, profile: &str) -> Result<Arc<dyn Backend>>;
 
     /// Like [`create`](Self::create), with options the person gave before the
-    /// sign-in (`server`: the address of a self-hosted server). The default
-    /// ignores them.
+    /// sign-in, under the keys of [`option`] (the address of a self-hosted
+    /// server, the security policy that holds from the first connection on).
+    /// The default ignores them.
     fn create_with(
         &self,
         profile: &str,
@@ -171,6 +208,17 @@ pub trait BackendFactory: Send + Sync {
     ) -> Result<Arc<dyn Backend>> {
         let _ = options;
         self.create(profile)
+    }
+
+    /// Removes everything stored for `profile`: its stored sign-in (keyring
+    /// entry, tokens), config folder and caches. For a sign-in that failed or
+    /// was cancelled, and for an account the person removed. A profile that has
+    /// nothing stored is not an error. The default does nothing. Never removes
+    /// the first account's profile (`""`): that is the person's own, older
+    /// sign-in.
+    fn remove_profile(&self, profile: &str) -> Result<()> {
+        let _ = profile;
+        Ok(())
     }
 
     /// Profiles that already have stored state, so the interface can pick
@@ -301,5 +349,21 @@ mod tests {
         );
         assert!(b.events(&me.id).await.err().unwrap().needs_sign_in());
         assert!(b.mark_read(&me.id, &c).await.is_ok());
+    }
+
+    #[test]
+    fn the_policy_options_round_trip() {
+        for (allow_unprotected, require_quantum_safe) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let policy = SecurityPolicy {
+                allow_unprotected,
+                require_quantum_safe,
+            };
+            let mut options = BTreeMap::new();
+            option::set_policy(&mut options, &policy);
+            assert_eq!(option::policy(&options), policy);
+        }
+        assert_eq!(option::policy(&BTreeMap::new()), SecurityPolicy::default());
     }
 }

@@ -666,10 +666,17 @@ impl State {
     }
 
     pub fn policy(&self, key: &str) -> Option<SecurityPolicy> {
-        self.slot(key).map(|s| SecurityPolicy {
-            allow_unprotected: s.meta.allow_unprotected,
+        self.slot(key)
+            .map(|s| self.policy_for(s.meta.allow_unprotected))
+    }
+
+    /// The policy of an account that may not exist yet: its own choice and
+    /// the global one.
+    pub fn policy_for(&self, allow_unprotected: bool) -> SecurityPolicy {
+        SecurityPolicy {
+            allow_unprotected,
             require_quantum_safe: self.require_quantum_safe,
-        })
+        }
     }
 
     pub fn keys(&self) -> Vec<String> {
