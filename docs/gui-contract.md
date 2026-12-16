@@ -562,6 +562,42 @@ and `transport`/`e2e` are `null`. `tlsVersion`, `keyExchange`, `method` may be
 `null`. `verification`: `notApplicable`, `unverified`, `verified`. Show only
 what is in there; never fill gaps.
 
+## Calendar
+
+The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
+only except for the mirroring switches. All of it is off by default; the
+switches are never in the settings export and are ignored on import.
+
+Properties: `available` (any account has the calendar feature or is a corp
+account), `loading`, `agendaJson`, `pairsJson`.
+
+Invokables: `init()` (call once), `setRange(startMs, endMs)` (window of the view,
+at most 62 days; the core fetches 7 days more on each side), `refresh(force)`,
+`setBusyBlock(source, target, on)`, `setRealtime(source, target, on, confirmed)`
+(`on` without `confirmed` is refused: nothing changes and `pairsJson` is re-sent unchanged),
+`dryRun(source, target)` (plans, writes nothing, the result is in the pair's
+`status`), `mirrorNow(source, target)`.
+
+`agendaJson`: `{startMs, endMs, loading, accounts:[{key, label, abbr, color,
+status, scope, error}], events:[{id, account, abbr, color, title, startMs, endMs,
+allDay, status, location, mirrored, conflict, conflictWith}], conflicts:[{startMs,
+endMs, accounts, count}]}`. Account `status` is one of `ok`, `loading`, `off`,
+`denied` (then `scope` names the missing permission, for example
+`Calendars.Read`), `failed` (`error` is an error kind) or `blocked`. `title` is
+empty when the service hides it. `conflict` is an index into `conflicts` or -1;
+an overlap counts only between different accounts. `mirrored` marks Busy
+blockers made by Whinchat. All-day events carry their UTC date.
+
+`pairsJson`: `[{source, target, targetLabel, targetAbbr, targetColor, busyBlock,
+realtime, canWrite, writeScope, off, status}]`. `status` is `null` or `{state,
+dry, create, update, delete, unchanged, stop, failed, atMs}` and never holds
+titles.
+
+Texts: `calendar-*`, `calsync-*` and `shortcut-calendar*` in `gui.ftl`; the
+existing `calendar-mirror-notice` and `calendar-sync-warning` explain the
+switches. Features `calendar` and `calendar-sync` appear in the account data
+sheet as optional flows.
+
 ## Messages: replies, editing, reactions, files, emoji and drafts
 
 The singleton `Messaging` (`bridge/messaging.rs`) carries everything beyond plain

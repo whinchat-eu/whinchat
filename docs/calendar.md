@@ -151,9 +151,30 @@ every pair off.
   limiting stops the run and backs the pair off (1 minute, doubling, at most 15);
   a stale etag is a conflict that makes the run read both sides again (at most two
   more plans); other errors are reported and the pair backs off.
-- **Nothing runs in this version.** The engine exists as a library with tests
-  against an in-memory calendar and the local Nextcloud test instance; no code
-  path starts it, and it has never been run against a real account.
+- **What runs.** The engine is wired into the GUI hub (`core/hub/calendar.rs`)
+  and does nothing until the person switches something on:
+  - The calendar view (read only, all accounts with the calendar feature on)
+    reads events only while the dialog is open; nothing is read in the
+    background for the view.
+  - Per account pair, *Busy blocker* is off by default. Switching it on only
+    allows a manual "Mirror now" and the dry-run preview ("would create N
+    blocks").
+  - Per pair and direction, *real time* is off by default, needs the busy
+    blocker, and is asked for with a confirmation that carries the warning
+    (the core refuses it without `confirmed`). Only then does the scheduler
+    (one tick every 60 s, started by a real run only, never with `--demo` and
+    never in tests) run the pair, with the engine's backoff and caps.
+  - A tick skips a pair when either account is not connected, the `calendar`
+    or `calendar-sync` feature is off for either account, or the target
+    calendar is not writable.
+  - Signing an account out removes its pairs; "delete all data" clears the
+    view cache and the engine state.
+  - Tests and the demo use fake backends only; the demo calendars are synthetic.
+- **The switches are never exported.** The settings export is an allow-list
+  that has no calendar key, and the import ignores unknown keys, so a settings
+  file can never switch mirroring on (tests in `core/tests/calendar.rs`).
+- There is no UI for the kill switch; it stays an internal safety stop.
+- The engine has still not been run against a real account.
 
 ## Tests
 

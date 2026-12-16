@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-gui`: calendar. A read-only view (week and agenda) over all accounts with a
+  calendar, in account colours, with overlaps between accounts marked and clear empty, error
+  and permission-missing states (the missing scope is named). Open it with the rail button
+  or Ctrl+Shift+K; keyboard navigation and screen reader names included. In the account
+  settings: an optional "Busy" blocker per account pair (off by default; time block only, no
+  details, origin marker, only own copies are deleted), real-time sync per pair and
+  direction (off by default, strong warning with confirmation, dry-run preview), a manual
+  "Mirror now". The hub runs the sync engine on a 60 s scheduler only in a real run and only
+  for pairs switched on. The switches are never exported and are ignored on import. New
+  singleton `Calendar`, demo calendars with synthetic appointments, French texts machine
+  translated.
 - `whinchat-gui`: message functions and files. Reply with a quote (context menu, bar above the
   input), edit and delete own messages (delete asks first), reactions (chips with counters, the
   own highlighted, the picker follows the backend's list), `@` mentions with a list of people

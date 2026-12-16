@@ -33,6 +33,21 @@ search field, arrow keys in the grid, Enter inserts, Esc closes.
 New conversation (Ctrl+N) is not offered: the backend contract has no way to
 start a conversation yet.
 
+## Calendar
+
+The calendar view is read only and lists the appointments of all accounts that
+have a calendar. Open it with the calendar button in the rail or Ctrl+Shift+K.
+
+| Key | Action |
+|-----|--------|
+| Ctrl+Shift+K | Open the calendar |
+| Left, Right | Previous / next week or day range |
+| T | Jump to today |
+| W, A | Week view, agenda view |
+| Up, Down | Move through the appointments |
+| F5 | Read the calendars again |
+| Esc | Close the calendar (dialog default) |
+
 ## Split view
 
 Two conversations side by side, also of different accounts. Open one with the
