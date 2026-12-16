@@ -64,6 +64,10 @@ Rules that hold for everything below:
   free/busy share). `origin_marker` marks events this program created for a sync,
   so a sync never mirrors its own events back.
 - Event: `CalendarChanged`.
+- Teams reads the permission of its Graph token (`scp`) and offers reading with
+  `Calendars.Read` and writing with `Calendars.ReadWrite`; without it the methods
+  fail with `PermissionDenied` naming the permission. Nextcloud uses CalDAV.
+  Details, limits and the mirroring rules: `docs/calendar.md`.
 - `Capabilities::calendar` is the older, coarse flag for the interface; the
   two new flags say what the trait offers.
 

@@ -6,6 +6,7 @@
 //! unit-testable.
 
 mod backup;
+mod calendar;
 pub mod demo;
 mod fsutil;
 mod hub;

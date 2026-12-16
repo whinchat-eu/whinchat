@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calendar. `whinchat-backend-selfhosted` reads and writes the calendars of a
+  Nextcloud server through CalDAV (discovery, time-range queries, own iCalendar
+  reader with bounded recurrence expansion, time zones, all-day and cancelled
+  events, `If-Match` writes, a stale etag is `Conflict`); `whinchat-backend-corp`
+  reads and writes Teams calendars through Microsoft Graph as far as the Graph
+  token's permission goes (`Calendars.Read` reads, `Calendars.ReadWrite` writes,
+  otherwise a permission error that names it; no consent flow). Both have the
+  feature keys `calendar` and `calendar-sync` in the data sheet and the privacy
+  settings. `whinchat-gui` has a Qt-free core module for a merged agenda,
+  conflict groups between accounts and optional busy-block mirroring between
+  accounts (origin marker, only own blocks are changed, loop free, idempotent,
+  dry run, write caps, kill switch). Everything is off by default, nothing starts
+  the mirroring yet, and the settings export never carries its switches (the
+  account store is version 3). Fuzz targets `ical_parse` and `caldav_multistatus`.
+  See `docs/calendar.md`.
 - `whinchat-gui`: status sync (per account switches to share a presence change with other accounts
   and to follow others, both off by default, loop-safe), export and import of the settings as a
   JSON file with a preview, undo and placeholders for accounts that need a sign-in (no credential

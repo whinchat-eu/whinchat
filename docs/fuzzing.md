@@ -102,6 +102,8 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `gui_traffic` | The front end's traffic log file (JSON lines). |
 | `gui_settings` | The front end's settings file. |
 | `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
+| `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
+| `caldav_multistatus` | The WebDAV `multistatus` reader of the CalDAV client (`dav_xml`), including documents with a DOCTYPE that must be refused. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 
 ### Not yet covered

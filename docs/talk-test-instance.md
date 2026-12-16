@@ -35,7 +35,11 @@ Variables: `CONTAINER=podman|docker` (default podman), `TALK_PORT` (default 8443
 ## Tests
 
 `sh scripts/talk-integration.sh` runs the ignored tests of the backend crate and
-of the GUI core (`crates/whinchat-gui/src/core/tests/talk.rs`). The latter signs in
+of the GUI core (`crates/whinchat-gui/src/core/tests/talk.rs`), and the calendar
+tests (`crates/whinchat-backend-selfhosted/tests/calendar_integration.rs`: CalDAV
+discovery, create, change and delete with etags, the origin marker, series, zones
+and cancelled events from a foreign client, user isolation). The calendar tests use
+alice's app password from the env file, passed to `curl` on stdin only. The latter signs in
 through the core with the real Login Flow v2; `curl` plays the browser and agrees
 with a fresh app password (the page for the alternative login), never with the
 one from the env file, because the client revokes its app password at sign-out.
@@ -67,6 +71,9 @@ Auth: HTTP basic with user and **app password** (also works with the account
 password for the OCS calls above).
 
 ## Quirks
+
+- The script runs `occ` as user id `33` (`www-data`): `podman exec -u www-data` can
+  fail on the name lookup, the numeric id does not.
 
 - Every OCS call needs `OCS-APIRequest: true`, otherwise **412**. Add
   `Accept: application/json` (default is XML).
