@@ -1,0 +1,28 @@
+[package]
+name = "whinchat-ipc"
+description = "Process isolation for backends: wire protocol, server loop, remote client and process supervisor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+futures = "0.3"
+libc = "0.2"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "net", "io-util", "process", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
+
+# A tiny backend process for the supervisor tests: it crashes or freezes on
+# command. Not installed or packaged.
+[[bin]]
+name = "ipc-fake-host"
+path = "src/bin/ipc-fake-host.rs"
+
+[lints]
+workspace = true
