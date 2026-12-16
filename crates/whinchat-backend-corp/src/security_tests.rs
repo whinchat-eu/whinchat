@@ -436,6 +436,8 @@ async fn several_connections_close_with_their_own_bytes() {
     for c in &clients {
         assert_eq!(get(c, server.port).await.unwrap(), "ok");
     }
+    // (A connection that closes before the watcher's first look has no counts.)
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     drop(clients);
     let mut log = g.traffic().recent();
     for _ in 0..100 {
