@@ -380,6 +380,17 @@ impl Ctx {
                     Response::Account(a)
                 },
             ),
+            Request::SignInWithPassword {
+                user,
+                password,
+                kind,
+            } => answer(
+                b.sign_in_with_password(&user, &password.0, kind).await,
+                |a| {
+                    self.binding.learn(Some(&a.id));
+                    Response::Account(a)
+                },
+            ),
             Request::SignOut { account } => answer(b.sign_out(&account).await, |()| {
                 self.binding.forget(&account);
                 Response::Unit
@@ -505,6 +516,34 @@ impl Ctx {
                     Err(e) => Response::Err(e),
                 }
             }
+            Request::StartVerification { account, with } => {
+                answer(b.start_verification(&account, &with).await, |v| {
+                    Response::Text(v.0)
+                })
+            }
+            Request::AcceptVerification {
+                account,
+                verification,
+            } => unit(b.accept_verification(&account, &verification).await),
+            Request::VerificationEmojis {
+                account,
+                verification,
+            } => answer(
+                b.verification_emojis(&account, &verification).await,
+                Response::VerificationEmojis,
+            ),
+            Request::ConfirmVerification {
+                account,
+                verification,
+                matches,
+            } => unit(
+                b.confirm_verification(&account, &verification, matches)
+                    .await,
+            ),
+            Request::CancelVerification {
+                account,
+                verification,
+            } => unit(b.cancel_verification(&account, &verification).await),
             Request::ListCalendars { account } => {
                 answer(b.list_calendars(&account).await, Response::Calendars)
             }

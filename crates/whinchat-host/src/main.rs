@@ -17,12 +17,13 @@ use std::process::ExitCode;
 
 use whinchat_protocol::BackendFactory;
 
-/// The backends this host can run: one line per backend. Matrix and Telegram
-/// follow here when they exist.
+/// The backends this host can run: one line per backend. Telegram follows here
+/// when it exists.
 fn registry(id: &str) -> Option<Box<dyn BackendFactory>> {
     match id {
         "corp" => Some(Box::new(whinchat_backend_corp::CorpFactory)),
         "talk" => Some(Box::new(whinchat_backend_selfhosted::TalkFactory::new())),
+        "matrix" => Some(Box::new(whinchat_backend_matrix::MatrixFactory::new())),
         _ => None,
     }
 }
@@ -130,10 +131,12 @@ fn sandbox(args: &Args) -> Result<whinchat_sandbox::SandboxReport, String> {
     // SAFETY: `main` is single-threaded here (nothing was started yet).
     unsafe { whinchat_sandbox::scrub_env(ENV_KEEP, &["XDG_", "LC_", "WHINCHAT_"]) };
     let mut extra_ports = Vec::new();
-    if args.backend == "talk" {
-        extra_ports.extend(whinchat_backend_selfhosted::stored_server_port(
+    match args.backend.as_str() {
+        "talk" => extra_ports.extend(whinchat_backend_selfhosted::stored_server_port(
             &args.profile,
-        ));
+        )),
+        "matrix" => extra_ports.extend(whinchat_backend_matrix::stored_server_port(&args.profile)),
+        _ => {}
     }
     let setup = whinchat_sandbox::HostSetup {
         backend: args.backend.clone(),
@@ -339,6 +342,7 @@ mod tests {
     fn the_registry_knows_its_backends() {
         assert_eq!(registry("corp").unwrap().id(), "corp");
         assert_eq!(registry("talk").unwrap().id(), "talk");
+        assert_eq!(registry("matrix").unwrap().id(), "matrix");
         assert!(registry("nope").is_none());
     }
 }

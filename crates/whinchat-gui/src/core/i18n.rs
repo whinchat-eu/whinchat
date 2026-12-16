@@ -179,6 +179,18 @@ mod tests {
     }
 
     #[test]
+    fn every_backend_has_a_name_and_a_hint_in_every_language() {
+        for lang in ["en", "de", "fr"] {
+            let l = localizer(lang);
+            for id in ["corp", "talk", "matrix"] {
+                for key in [format!("backend-{id}"), format!("backend-{id}-hint")] {
+                    assert_ne!(l.tr(&key), key, "{lang}: {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn missing_key_gives_the_key_and_unknown_language_english() {
         assert_eq!(
             translate(&localizer("de"), "no-such-key", None),

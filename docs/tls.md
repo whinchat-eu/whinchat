@@ -1,7 +1,7 @@
 # TLS
 
-All network connections of the app and of both backends (Teams and Nextcloud
-Talk) use rustls with the aws-lc-rs provider. OpenSSL is no longer a
+All network connections of the app and of both backends (Teams, Nextcloud
+Talk and Matrix) use rustls with the aws-lc-rs provider. OpenSSL is no longer a
 dependency of the app (`libssl-dev` is not needed to build it). The shared
 setup is the crate `whinchat-tls`.
 
@@ -37,6 +37,10 @@ licence exception for it, CDLA-Permissive-2.0).
   the connection is refused right there when the group is not post-quantum or
   was not seen (fail closed). The latest result per host and port is kept by
   the account's guard.
+- Matrix: the SDK is given a reqwest client built like the Talk backend's (the
+  same connector layer, `no_redirect`, TLS 1.2 minimum), so `security()` and
+  `require_quantum_safe` work on the SDK's own connections. A handshake-only
+  connection answers `security()` before any request has gone out.
 - WebSocket (Teams push channel): the TCP and TLS connection is made by the
   app itself, so the rustls connection is read directly
   (`negotiated_key_exchange_group()`, `protocol_version()`, cipher suite) and

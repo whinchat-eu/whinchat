@@ -108,6 +108,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
 | `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
 | `caldav_multistatus` | The WebDAV `multistatus` reader of the CalDAV client (`dav_xml`), including documents with a DOCTYPE that must be refused. |
+| `matrix_events` | What the Matrix backend parses itself: events as a homeserver sends them (messages, edits, redactions, reactions, media, mentions, undecryptable events, sync-like objects), applied twice to one timeline (the second time changes nothing), the text helpers (reply fallback, mentions, previews, the content of an edit), the homeserver address, the profile file and the stored sign-in. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 
 ### Not yet covered
@@ -115,5 +116,5 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 <!-- PLACEHOLDER (to be added later): -->
 - **Wire protocol** (the interface between front end and backend processes):
   targets are added with the wire protocol itself.
-- **Matrix events** (sync responses and events of the Matrix backend):
-  targets are added with the Matrix backend.
+- **Matrix sync responses** as the SDK's own types: the SDK parses them (ruma),
+  the backend decodes the event JSON, which `matrix_events` covers.

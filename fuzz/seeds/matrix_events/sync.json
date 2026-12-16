@@ -1,0 +1,1 @@
+{"rooms":{"join":{"!r:example.invalid":{"timeline":{"events":[{"type":"m.room.message","event_id":"$s1:example.invalid","sender":"@b:example.invalid","content":{"msgtype":"m.emote","body":"waves"}}]}}}}}

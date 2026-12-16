@@ -18,7 +18,8 @@ use whinchat_protocol::{
     CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
     DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
     Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy,
-    Sender, SignInMethod, SignInPrompt, TimeRange, TransportInfo, Verification,
+    Sender, SignInMethod, SignInPrompt, TimeRange, TransportInfo, Verification, VerificationEmoji,
+    VerificationId,
 };
 
 /// The account of [`FakeBackend`].
@@ -204,6 +205,17 @@ impl Backend for FakeBackend {
     ) -> BoxFuture<'a, Result<Account>> {
         self.note(format!("complete_sign_in:{}", response.unwrap_or("-")));
         Box::pin(async { Ok(Self::account()) })
+    }
+
+    fn sign_in_with_password<'a>(
+        &'a self,
+        user: &'a str,
+        _password: &'a str,
+        _kind: AccountKind,
+    ) -> BoxFuture<'a, Result<Account>> {
+        // (The password is never noted: the tests check it is not logged.)
+        self.note(format!("sign_in_with_password:{user}"));
+        Box::pin(async move { self.optional("sign_in_with_password", Self::account()) })
     }
 
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
@@ -503,6 +515,73 @@ impl Backend for FakeBackend {
                     })
                     .collect(),
             )
+        })
+    }
+
+    fn start_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        with: &'a AccountId,
+    ) -> BoxFuture<'a, Result<VerificationId>> {
+        self.note(format!("start_verification:{}", with.0));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("start_verification", VerificationId("v1".into()))
+        })
+    }
+
+    fn accept_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("accept_verification:{}", verification.0));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("accept_verification", ())
+        })
+    }
+
+    fn verification_emojis<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<Vec<VerificationEmoji>>> {
+        self.note("verification_emojis");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "verification_emojis",
+                vec![VerificationEmoji {
+                    symbol: "D".into(),
+                    description: "Dog".into(),
+                }],
+            )
+        })
+    }
+
+    fn confirm_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a VerificationId,
+        matches: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("confirm_verification:{matches}"));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("confirm_verification", ())
+        })
+    }
+
+    fn cancel_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("cancel_verification");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("cancel_verification", ())
         })
     }
 

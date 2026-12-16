@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The corp, Talk and update-check HTTP clients say `no_gzip()` explicitly (and enable
+  reqwest's `gzip` feature themselves): matrix-sdk turns that feature on for the
+  whole build, which would otherwise make them inflate bodies on their own.
+
 ### Added
 
 - `whinchat-gui`: an encrypted message cache per account with offline reading and full-text
@@ -124,6 +130,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   view, and a split view with two conversations side by side (second pane with
   its own messages model; only the pane in focus marks its conversation read).
   New `--font-scale`, `--compact` and `--split` options for screenshots.
+
+- `whinchat-backend-matrix`: backend for Matrix homeservers (id `matrix`) on
+  matrix-rust-sdk with rustls and the SDK's encrypted sqlite store: password
+  sign-in (the password is not stored; token and store passphrase go to the
+  keyring), rooms and history, sending, edit, delete, reactions, replies,
+  mentions, attachments up to 50 MiB, typing, read receipts and presence that
+  follow the privacy settings, end-to-end encryption with emoji verification,
+  transport report from the real connection (the SDK's HTTP client carries the
+  connector layer of `whinchat-tls`; `require_quantum_safe` is checked before the
+  first request byte), `allow_unprotected` enforcement, and a data sheet that lists only the
+  configured homeserver. Backend tests: unit tests with mock data and
+  integration tests against a local Synapse (`scripts/matrix-instance.sh`,
+  `scripts/matrix-integration.sh`, `docs/matrix-test-instance.md`).
+- `whinchat-protocol`: optional `Backend` methods `sign_in_with_password` and
+  the emoji verification (`start_verification`, `accept_verification`,
+  `verification_emojis`, `confirm_verification`, `cancel_verification`) with
+  `Unsupported` defaults, the `Event::Verification` event and the capability
+  flags `password_sign_in` and `device_verification`. See
+  `docs/backend-contract.md`.
+- `whinchat-gui`: Matrix in the list of backends (en, de, fr texts) and a sign-in
+  form for backends that sign in with a password (`needsPassword`,
+  `beginPasswordSignIn`: server address, user name and password; the password
+  goes to the backend once and is kept nowhere). See `docs/gui-contract.md`.
+- `whinchat-ipc` and `whinchat-host`: `WIRE_VERSION` 2 carries password sign-in
+  and the emoji verification (requests, the emoji response, `Event::Verification`);
+  the password is redacted in `Debug`. `whinchat-host --backend matrix` runs the
+  Matrix backend in its own process.
+- Fuzz target `matrix_events` (event decoding, text helpers, homeserver address,
+  profile file, stored sign-in).
 - `whinchat-protocol`: the optional parts of the `Backend` contract, all default
   methods that fail with `Unsupported` and new `Capabilities` flags (default
   off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,

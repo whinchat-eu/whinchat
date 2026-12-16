@@ -71,7 +71,7 @@ first log line is `SandboxReport::summary()`. The interface does not show it yet
 
 | Profile | Files read-write | Files read-only | TCP connect | Calls |
 |---|---|---|---|---|
-| `corp`, `talk` (and `matrix`, `telegram` until they have code: they take the common host list) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
+| `corp`, `talk` (and `matrix`, and `telegram` until it has code: they take the common host list) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
 | `decoder` | none | none | none, no bind | 12 |
 
 The ports are ports, not hosts: Landlock cannot filter by host (see the next
@@ -404,8 +404,13 @@ once the interface starts the host and the decoder.
   and `Decoder` into it, and showing the report, is the next stage. Decide there how
   the first account gets its top-level entries (`--allow-rw` or a data folder of its
   own).
-- `matrix` and `telegram` have profile lines that reuse the common list; they get
-  their own trace when the code exists.
+- `matrix` runs on the common list: traced with the integration tests against the
+  local Synapse (`TRACE_ALL=1 TRACE_BACKEND=matrix syscall-trace <integration test binary>`:
+  sign-in, rooms, attachments, encrypted rooms, restart; nothing outside the list but
+  the tracer's own `execve`). Its folders are `<config>/whinchat/matrix` (profile files)
+  and `<data>/whinchat/matrix` (one encrypted SDK store per profile), shared by the
+  profiles of the backend like Talk's; the port of the stored homeserver is allowed.
+  `telegram` gets its own trace when the code exists.
 - Hardening ideas that were left out: a separate user id for hosts, cgroup limits
   for memory and tasks (they need the service manager), a per-account Secret Service
   collection (needs the keyring side).

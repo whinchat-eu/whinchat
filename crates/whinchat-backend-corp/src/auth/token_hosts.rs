@@ -302,6 +302,10 @@ pub(crate) fn shared_builder_with(guard: crate::net::GuardLayer) -> reqwest::Cli
     // policy that needs the key exchange refuses.)
     whinchat_tls::install_default();
     reqwest::Client::builder()
+        // No automatic decompression, whichever crate of the build turns reqwest's
+        // `gzip` feature on: bodies are read as sent and inflated by `net::read_capped_decoded`
+        // within a cap.
+        .no_gzip()
         .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)

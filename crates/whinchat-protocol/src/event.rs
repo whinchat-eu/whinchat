@@ -3,6 +3,7 @@
 use crate::calendar::CalendarId;
 use crate::model::{AccountId, ConversationId, Message, MessageId, Presence, Reaction, Sender};
 use crate::privacy::TrafficRecord;
+use crate::verification::VerificationInfo;
 
 /// State of the live connection to the service.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub enum Event {
         sender: Sender,
         active: bool,
     },
+    /// A verification of keys changed its state (see `docs/backend-contract.md`).
+    Verification(VerificationInfo),
     /// The backend opened an outgoing connection (for the local log).
     Traffic(TrafficRecord),
 }

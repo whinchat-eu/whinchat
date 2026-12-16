@@ -1641,7 +1641,7 @@ impl State {
                 "method": i.end_to_end.method,
                 "postQuantum": i.end_to_end.post_quantum,
                 "verification": match i.end_to_end.verification {
-                    Verification::Unverified => "unverified",
+                    Verification::Unverified | Verification::Partial => "unverified",
                     Verification::Verified => "verified",
                     _ => "notApplicable",
                 },
@@ -1667,7 +1667,7 @@ impl State {
         let backends: Vec<Value> = self
             .backends
             .iter()
-            .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "kinds": b.kinds}))
+            .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "needsPassword": b.needs_password, "kinds": b.kinds}))
             .collect();
         let current_process = self.process_pair(selected);
         let current_older = self

@@ -116,6 +116,10 @@ Rectangle {
                     root.kind = kind
                     App.beginSignIn(backend, kind, browser, server)
                 }
+                onPasswordPicked: (backend, server, user, password) => {
+                    root.backend = backend
+                    App.beginPasswordSignIn(backend, server, user, password)
+                }
             }
             SignInCode {
                 visible: root.step === "waiting"

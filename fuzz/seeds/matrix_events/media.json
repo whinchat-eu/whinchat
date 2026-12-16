@@ -1,0 +1,1 @@
+{"type":"m.room.message","event_id":"$f1:example.invalid","sender":"@b:example.invalid","content":{"msgtype":"m.image","body":"photo.png","info":{"mimetype":"image/png","size":2048,"w":10,"h":10},"url":"mxc://example.invalid/abc"}}

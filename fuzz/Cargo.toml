@@ -25,6 +25,7 @@ whinchat-protocol = { path = "../crates/whinchat-protocol" }
 whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
 
 [profile.release]
 debug = 1
@@ -172,6 +173,13 @@ bench = false
 [[bin]]
 name = "markdown_render"
 path = "fuzz_targets/markdown_render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "matrix_events"
+path = "fuzz_targets/matrix_events.rs"
 test = false
 doc = false
 bench = false
