@@ -14,6 +14,7 @@ pub mod rows;
 pub use themes::builtin as builtin_theme;
 mod settings;
 mod state;
+mod statussync;
 mod store;
 mod suggest;
 #[cfg(test)]
@@ -55,6 +56,11 @@ pub enum Command {
         account: String,
         name: Option<String>,
     },
+    /// Status sync: share the presence set on this account with the accounts
+    /// that follow (default off).
+    SetSyncOut(String, bool),
+    /// Status sync: follow the presence set on accounts that share (default off).
+    SetSyncIn(String, bool),
     RenameArea(String, String),
     DeleteArea(String),
     SelectArea(String),

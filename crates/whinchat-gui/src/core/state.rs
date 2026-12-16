@@ -228,6 +228,8 @@ pub struct Applied {
     pub traffic: Option<TrafficEntry>,
 }
 
+mod extras;
+
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
     pub store: StoreData,
@@ -403,6 +405,7 @@ impl State {
         self.store_data()
             .accounts
             .into_iter()
+            .filter(|m| !m.placeholder)
             .map(|m| (m.backend, m.profile))
             .collect()
     }
@@ -411,7 +414,7 @@ impl State {
     pub fn stored_profiles(&self, backend: &str) -> Vec<String> {
         self.orphans
             .iter()
-            .filter(|m| m.backend == backend)
+            .filter(|m| m.backend == backend && !m.placeholder)
             .map(|m| m.profile.clone())
             .collect()
     }
@@ -1162,6 +1165,8 @@ impl State {
                     allow_unprotected: s.meta.allow_unprotected,
                     read_receipts: s.meta.read_receipts,
                     typing_indicator: s.meta.typing_indicator,
+                    sync_out: s.meta.sync_out,
+                    sync_in: s.meta.sync_in,
                     caps: caps_array(c),
                 }
             })

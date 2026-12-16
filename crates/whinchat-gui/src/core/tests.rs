@@ -24,6 +24,7 @@ use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
 
+mod sync;
 mod talk;
 
 // ---- helpers ----
@@ -861,7 +862,7 @@ struct Fake {
     prompt: Mutex<SignInPrompt>,
     begin_error: Mutex<Option<ErrorKind>>,
     complete_gate: Gate<std::result::Result<Account, ErrorKind>>,
-    caps: Capabilities,
+    caps: Mutex<Capabilities>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
     policy: Mutex<SecurityPolicy>,
@@ -914,7 +915,7 @@ impl Fake {
             }),
             begin_error: Mutex::new(None),
             complete_gate: Mutex::new(None),
-            caps: all_caps(),
+            caps: Mutex::new(all_caps()),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
             policies: Mutex::new(Vec::new()),
@@ -979,7 +980,7 @@ impl Backend for Fake {
         "corp"
     }
     fn capabilities(&self) -> Capabilities {
-        self.caps
+        *self.caps.lock().unwrap()
     }
     fn data_sheet(&self) -> DataSheet {
         sheet()

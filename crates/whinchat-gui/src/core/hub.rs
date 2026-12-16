@@ -16,13 +16,14 @@ use futures::StreamExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use whinchat_protocol::{
-    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, SignInMethod,
+    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, Presence, SignInMethod,
     SignInPrompt, option,
 };
 
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
 use super::state::{AccState, Init, State, now_ms, presence_from_name};
+use super::statussync::{self, Guard, Origin};
 use super::store::{self, AccountMeta, StoreData};
 use super::traffic::{self, TrafficEntry, TrafficLog};
 use super::wipe;
@@ -81,6 +82,10 @@ struct Inner {
     /// before one is dropped, so nothing of the old data comes back.
     epoch: AtomicU64,
     lang_env: Option<String>,
+    /// What the status sync remembers of the presences the core set.
+    sync: Mutex<Guard>,
+    /// The origin of the monotonic clock of `sync`.
+    started: std::time::Instant,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -501,6 +506,12 @@ impl Inner {
                         }
                     });
                 }
+                // The service's echo of a presence the core set is not news.
+                if matches!(event, Event::Presence { .. })
+                    && lock(&inner.sync).is_echo(&k, inner.mono_ms())
+                {
+                    continue;
+                }
                 let applied = inner.update(|s| s.apply_event(&k, event));
                 if applied.reload {
                     inner.reload_conversations(&k).await;
@@ -570,6 +581,54 @@ impl Inner {
         });
     }
 
+    fn mono_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Sets the presence of one account and reads it back. The core notes
+    /// what it set (and where it came from) so the service's echo is ignored.
+    async fn write_presence(
+        self: &Arc<Self>,
+        key: &str,
+        wanted: Option<Presence>,
+        origin: Origin,
+    ) -> Result<(), ErrorKind> {
+        let (Some(instance), Some(acct)) = (self.instance(key), self.read(|s| s.account_of(key)))
+        else {
+            return Err(ErrorKind::NotSignedIn);
+        };
+        lock(&self.sync).note_set(key, origin, self.mono_ms());
+        instance
+            .set_presence(&acct, wanted)
+            .await
+            .map_err(|e| e.kind())?;
+        if let Ok(p) = instance.presence(&acct).await {
+            self.update(|s| s.set_presence(key, p));
+        }
+        lock(&self.sync).note_set(key, origin, self.mono_ms());
+        Ok(())
+    }
+
+    /// Hands a presence the person set on `source` to the accounts that follow
+    /// it (status sync). The writes are marked [`Origin::Sync`]: they are not
+    /// propagated again. A failure is quiet, the person did not ask for it.
+    async fn propagate_presence(self: &Arc<Self>, source: &str, wanted: Option<Presence>) {
+        let peers = self.read(State::sync_peers);
+        for target in statussync::targets(source, Origin::User, &peers) {
+            if !lock(&self.sync).allow_sync_write(&target, self.mono_ms()) {
+                tracing::debug!("status sync: rate limit reached for one account");
+                continue;
+            }
+            if self
+                .write_presence(&target, wanted, Origin::Sync)
+                .await
+                .is_err()
+            {
+                tracing::debug!("status sync: an account could not be set");
+            }
+        }
+    }
+
     fn set_presence(self: &Arc<Self>, account: &str, name: Option<&str>) {
         let wanted = match name {
             Some(n) => match presence_from_name(n) {
@@ -583,20 +642,18 @@ impl Inner {
         } else {
             vec![account.to_string()]
         };
+        // For every account at once there is nothing left to share.
+        let share = !account.is_empty();
         let inner = self.clone();
+        let busy = Busy::new(self);
         self.spawn(async move {
+            let _busy = busy;
             for key in keys {
-                let (Some(instance), Some(acct)) =
-                    (inner.instance(&key), inner.read(|s| s.account_of(&key)))
-                else {
-                    continue;
-                };
-                if let Err(e) = instance.set_presence(&acct, wanted).await {
-                    inner.update(|s| s.set_error(e.kind()));
-                    continue;
-                }
-                if let Ok(p) = instance.presence(&acct).await {
-                    inner.update(|s| s.set_presence(&key, p));
+                match inner.write_presence(&key, wanted, Origin::User).await {
+                    Ok(()) if share => inner.propagate_presence(&key, wanted).await,
+                    Ok(()) => {}
+                    Err(ErrorKind::NotSignedIn) => {}
+                    Err(kind) => inner.update(|s| s.set_error(kind)),
                 }
             }
         });
@@ -816,6 +873,7 @@ impl Inner {
                     // The slot goes first: a start that is under way finds
                     // no account and starts no event reader.
                     lock(&inner.instances).remove(&key);
+                    lock(&inner.sync).forget(&key);
                     inner.update(|s| {
                         s.remove_slot(&key);
                         s.sign_in_reset();
@@ -985,6 +1043,14 @@ impl Inner {
                 }
             }
             Command::SetPresence { account, name } => self.set_presence(&account, name.as_deref()),
+            Command::SetSyncOut(key, on) => {
+                let c = self.update(|s| s.set_sync_out(&key, on));
+                stored(self, c);
+            }
+            Command::SetSyncIn(key, on) => {
+                let c = self.update(|s| s.set_sync_in(&key, on));
+                stored(self, c);
+            }
             Command::RenameArea(id, name) => {
                 let c = self.update(|s| s.rename_area(&id, &name));
                 stored(self, c);
@@ -1132,6 +1198,8 @@ impl Core {
             io: Mutex::new(()),
             epoch: AtomicU64::new(0),
             lang_env,
+            sync: Mutex::new(Guard::default()),
+            started: std::time::Instant::now(),
         });
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
