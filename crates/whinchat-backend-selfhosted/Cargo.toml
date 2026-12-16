@@ -10,13 +10,15 @@ publish.workspace = true
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-tls = { path = "../whinchat-tls" }
+base64 = "0.23"
 directories = "6"
 futures = "0.3"
 keyring-core = "1"
-reqwest = { version = "0.13", features = ["json", "rustls", "http2", "query", "form"], default-features = false }
+libc = "0.2"
+reqwest = { version = "0.13", features = ["json", "rustls", "http2", "query", "form", "stream"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "fs", "io-util"] }
 tower-layer = "0.3"
 tower-service = "0.3"
 url = "2"

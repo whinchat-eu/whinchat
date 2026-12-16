@@ -520,6 +520,15 @@ pub(crate) async fn upload_in_session(
             .read_exact(&mut body)
             .await
             .context("Reading the file")?;
+        if end == total {
+            // The file may have grown while it went up: then what went up
+            // is not what was meant. Asked before the last chunk, which
+            // completes the upload at Graph.
+            let mut extra = [0u8; 1];
+            if reader.read(&mut extra).await.context("Reading the file")? != 0 {
+                bail!("The file changed while it was uploaded");
+            }
+        }
         let resp = http
             .put(&url)
             .header("Content-Length", (end - start).to_string())
@@ -537,12 +546,6 @@ pub(crate) async fn upload_in_session(
         }
         sent(end as u64);
         if end == total {
-            // The file may have grown while it went up: then what went up
-            // is not what was meant.
-            let mut extra = [0u8; 1];
-            if reader.read(&mut extra).await.context("Reading the file")? != 0 {
-                bail!("The file changed while it was uploaded");
-            }
             session_guard.done();
             return resp.json().await.context("Upload reply");
         }

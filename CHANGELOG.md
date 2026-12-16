@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Attachments in both backends (`send_attachment`, `Message::attachment_info`,
+  `fetch_attachment`, `fetch_thumbnail`). Teams: OneDrive chat files (simple
+  PUT or upload session, cancelled on drop). Talk: WebDAV `PUT` plus share
+  (`shareType` 10), previews through `core/preview`. Limit 100 MiB; size checked
+  before reading; download only on an explicit call. New in `whinchat-protocol`:
+  `sanitize_filename` (one shared, fuzzed file name sanitiser), content-type
+  checks and a `DownloadGuard` (announced size, truncation, type mismatch).
+  The data-sheet flow `files` is now `attachments` (optional). New fuzz target
+  `filename_sanitize`. See `docs/backend-contract.md`.
 - `whinchat-gui`: status sync (per account switches to share a presence change with other accounts
   and to follow others, both off by default, loop-safe), export and import of the settings as a
   JSON file with a preview, undo and placeholders for accounts that need a sign-in (no credential

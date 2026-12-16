@@ -847,3 +847,40 @@ fn the_sheet_names_the_attachment_hosts_with_the_right_flags() {
     assert!(sheet.lists("contoso.sharepoint.com") && sheet.lists("contoso-my.sharepoint.com"));
     assert!(!sheet.lists("sharepoint.com.evil.example"));
 }
+
+#[tokio::test]
+async fn a_file_that_changes_size_during_a_session_upload_never_completes_it() {
+    let server = MockServer::start();
+    let client = server.sign_in();
+    let session = "https://contoso-my.sharepoint.com/personal/x/_api/v2.0/uploadSession/s3";
+    server.json(
+        "POST",
+        &format!("{GRAPH}/me/drive/root:/"),
+        200,
+        json!({ "uploadUrl": session }),
+    );
+    server.json("PUT", session, 202, json!({}));
+    server.on("DELETE", session, |_| Reply::status(204));
+    let total = 6 * 1024 * 1024u64;
+    let item_path = "/me/drive/root:/x:";
+    // Longer than announced: the last chunk is not sent.
+    let mut longer = std::io::Cursor::new(vec![1u8; total as usize + 5]);
+    let e = files::upload_in_session(&client, item_path, &mut longer, total, "rename", &|_| {})
+        .await
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("changed"), "{e:#}");
+    assert_eq!(
+        server
+            .requests_to(session)
+            .iter()
+            .filter(|r| r.method == "PUT")
+            .count(),
+        1
+    );
+    // Shorter: the read fails.
+    let mut shorter = std::io::Cursor::new(vec![1u8; total as usize - 5]);
+    let e = files::upload_in_session(&client, item_path, &mut shorter, total, "rename", &|_| {})
+        .await
+        .unwrap_err();
+    assert!(format!("{e:#}").contains("Reading the file"), "{e:#}");
+}

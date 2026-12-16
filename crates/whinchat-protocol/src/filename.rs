@@ -472,7 +472,11 @@ mod tests {
         let name = format!("%\u{7f}.{}", "\u{FFFD}".repeat(100));
         let s = sanitize_filename(&name);
         let u = unique_filename(&name, |n| n == s.to_lowercase());
-        assert!(!u.is_empty() && u.len() <= MAX_FILENAME_BYTES, "{}", u.len());
+        assert!(
+            !u.is_empty() && u.len() <= MAX_FILENAME_BYTES,
+            "{}",
+            u.len()
+        );
         assert_ne!(u, s);
         assert_eq!(sanitize_filename(&u), u);
     }

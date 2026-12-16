@@ -56,6 +56,7 @@
 //! those capabilities are false. Standard Talk rooms are not end-to-end
 //! encrypted: `SecurityInfo` says so.
 
+mod attachments;
 mod backend;
 mod client;
 mod events;

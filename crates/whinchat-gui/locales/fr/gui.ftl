@@ -272,6 +272,7 @@ feature-messages = Messages
 feature-contacts = Contacts
 feature-presence = Statut
 feature-files = Fichiers
+feature-attachments = Pièces jointes
 feature-calendar = Calendrier
 feature-link-previews = Aperçus de liens
 feature-gifs = GIF
