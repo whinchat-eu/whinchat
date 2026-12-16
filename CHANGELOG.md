@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Packaging, first pass: Flatpak (`packaging/flatpak`, KDE 6.11 runtime, offline
+  cargo sources, AppStream metadata) and an improved Arch `PKGBUILD` built from a
+  release tarball, with scripts for the build and the release checksum. See
+  `docs/packaging.md`.
 - Cargo workspace with three crates: `whinchat-protocol`,
   `whinchat-backend-corp` and `whinchat-cli`.
 - `whinchat-protocol`: the `Backend` trait and its types for accounts,

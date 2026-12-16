@@ -38,8 +38,6 @@ build-options:
     CARGO_HOME: /run/build/whinchat/cargo
     CARGO_NET_OFFLINE: 'true'
     RUST_BACKTRACE: '0'
-    # cxx-qt-build asks qmake for the Qt paths; the KDE SDK ships it as qmake.
-    QMAKE: /usr/bin/qmake
 
 modules:
   - name: whinchat
@@ -47,7 +45,13 @@ modules:
     build-options:
       env:
         CARGO_TARGET_DIR: /run/build/whinchat/target
+        # cxx-qt-build asks qmake for the Qt paths. Qt is split: the runtime has it in
+        # /usr, Qt WebEngine (BaseApp) in /app. The wrapper hands out one merged lib dir
+        # (see below); the WebEngine headers come in through -I/app/include.
+        QMAKE: /run/build/whinchat/qmake-wrapper
+        CXXFLAGS: -I/app/include
     build-commands:
+      - mkdir -p qt-libs && ln -sf /usr/lib/*/libQt6* /usr/lib/*/libGLX.so /usr/lib/*/libOpenGL.so qt-libs/ && ln -sf /app/lib/*/libQt6* qt-libs/
       # Offline: the vendored crates come from cargo-sources.json (cargo/config).
       - cargo --offline build --release --locked -p whinchat-gui -j "${FLATPAK_BUILDER_N_JOBS}"
       - install -Dm755 /run/build/whinchat/target/release/whinchat /app/bin/whinchat
@@ -67,3 +71,8 @@ modules:
       - type: dir
         path: ../..
       - cargo-sources.json
+      - type: script
+        dest-filename: qmake-wrapper
+        commands:
+          - 'case "$*" in "-query QT_INSTALL_LIBS") echo /run/build/whinchat/qt-libs; exit 0;; esac'
+          - exec /usr/bin/qmake "$@"
