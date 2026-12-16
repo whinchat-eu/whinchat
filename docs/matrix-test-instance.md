@@ -78,10 +78,9 @@ them all.
   script does that.
 - Verifying another person needs a direct chat with them (the request travels
   as a message of that room); that is why each pair has "Demo direct".
-- Synapse keeps a user online while a sync request of the user is in flight, so
-  an account that sets itself offline reads back as online until the running
-  request ends (up to the sync timeout). The presence test therefore checks
-  away and online only, and sets them again a few times.
+- Synapse counts a user that syncs as online and flips a state set through the
+  presence endpoint back on its own schedule, so the presence test checks that
+  every state is accepted and answered, not what reads back.
 - Python 3.13 (inside the image) checks the certificate strictly; the CA has a
   subject key identifier and the server certificate an authority key
   identifier for that reason.
