@@ -886,6 +886,26 @@ async fn a_closed_client_is_started_again_by_the_next_call() {
     assert_eq!(rig.fake.world().clients, 2);
 }
 
+#[tokio::test]
+async fn a_request_on_a_client_that_closes_fails_at_once_not_after_the_timeout() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    rig.fake.world().knobs.mute = true; // the next request is never answered
+    let call = b.conversations(&acc, 5);
+    let close = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        rig.fake.push(&json!({"@type": "updateAuthorizationState",
+            "authorization_state": {"@type": "authorizationStateClosed"}}));
+    };
+    let started = std::time::Instant::now();
+    let (result, ()) = tokio::join!(call, close);
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::Network);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "no wait for the 5 s timeout"
+    );
+}
+
 // ---- protection ----
 
 #[tokio::test]

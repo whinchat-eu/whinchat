@@ -201,7 +201,7 @@ profile folder and the shared `telegram` folder as the only writable places.
 
 ## Tests
 
-`cargo test -p whinchat-backend-telegram` (about 60 tests, no network, no
+`cargo test -p whinchat-backend-telegram` (about 50 tests, no network, no
 library): the sign-in state machine with wrong and right inputs, the errors of
 TDLib classified, keys and secrets (never in an error or a `Debug` output),
 restart with the same key, no keyring, a lost session, sign-out cleaning up,

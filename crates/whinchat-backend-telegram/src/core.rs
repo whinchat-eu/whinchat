@@ -93,15 +93,20 @@ impl Run {
         let extra = seq.fetch_add(1, Ordering::Relaxed);
         request["@extra"] = json!(extra);
         let (tx, rx) = oneshot::channel();
-        self.pending().insert(extra, tx);
+        {
+            // Checked under the lock that `stop` clears the map under, so a
+            // request is never left waiting on a client that was closed.
+            let mut pending = self.pending();
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(closed());
+            }
+            pending.insert(extra, tx);
+        }
         self.td.send(&request.to_string());
         match tokio::time::timeout(wait, rx).await {
             Ok(Ok(v)) if kind(&v) == "error" => Err(decode::td_error(&v)),
             Ok(Ok(v)) => Ok(v),
-            Ok(Err(_)) => Err(Error::new(
-                ErrorKind::Network,
-                "The Telegram client was closed",
-            )),
+            Ok(Err(_)) => Err(closed()),
             Err(_) => {
                 self.pending().remove(&extra);
                 Err(Error::new(
@@ -112,10 +117,20 @@ impl Run {
         }
     }
 
-    fn close(&self) {
+    /// Stops the reader and fails every request that waits for an answer.
+    fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.pending().clear();
+    }
+
+    fn close(&self) {
+        self.stop();
         self.td.send(r#"{"@type":"close"}"#);
     }
+}
+
+fn closed() -> Error {
+    Error::new(ErrorKind::Network, "The Telegram client was closed")
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -409,7 +424,7 @@ impl Core {
                     }
                     AuthState::Closed => {
                         self.st().run = None;
-                        run.stop.store(true, Ordering::Relaxed);
+                        run.stop();
                     }
                     _ => {}
                 }
@@ -941,6 +956,9 @@ impl Core {
         account: &AccountId,
     ) -> Result<mpsc::UnboundedReceiver<Event>> {
         self.ready(account).await?;
+        // shortcut: unbounded queue per subscriber; the host's IPC server
+        // drains it and resyncs a stalled client, so it stays small. Bound it if
+        // another consumer than the IPC server ever subscribes.
         let (tx, rx) = mpsc::unbounded_channel();
         let mut st = self.st();
         if let Some(c) = st.connection {
