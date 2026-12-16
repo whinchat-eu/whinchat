@@ -1,5 +1,6 @@
 import QtQuick
 import QtQml.Models
+import QtQuick.Controls.Basic
 import eu.whinchat.app
 
 // Test hook of `--screenshot`: selects an area and a conversation, opens a view,
@@ -48,20 +49,69 @@ Item {
             }
             if (hook.spec.area !== null && hook.spec.area !== undefined)
                 App.selectArea(AreasModel.idAt(hook.spec.area))
+            later.start()
+        }
+    }
+    // The model follows the area a moment after `selectArea`: select the conversation then.
+    Timer {
+        id: later
+        interval: 400
+        onTriggered: {
             if (hook.spec.open !== null && hook.spec.open !== undefined && hook.spec.open < convs.items.count) {
                 const row = convs.items.get(hook.spec.open).model
                 App.selectConversation(row.accountId, row.convId)
                 hook.window.chatOpen = true
             }
+            view.start()
+        }
+    }
+    // The selection reaches `App.current*` a moment later; the security view reads it.
+    Timer {
+        id: view
+        interval: 300
+        onTriggered: {
             if (hook.spec.view)
                 hook.openView(hook.spec.view, hook.accountAt(hook.spec.account))
             save.start()
         }
     }
+    // Popups live in the window's overlay, a sibling of the content that cannot be
+    // grabbed directly (its root has no QML engine). The content and a copy of the
+    // overlay are grabbed apart and put on top of each other for the final picture.
+    readonly property Item overlayItem: {
+        let r = window.contentItem
+        while (r.parent)
+            r = r.parent
+        return Array.from(r.children).find(c => String(c).startsWith("QQuickOverlay")) || null
+    }
+    ShaderEffectSource {
+        id: overlayCopy
+        sourceItem: hook.overlayItem
+        width: window.width
+        height: window.height
+    }
+    Item {
+        id: composite
+        width: window.width
+        height: window.height
+        Image { id: base; cache: false }
+        Image { id: popups; cache: false }
+    }
     Timer {
         id: save
         interval: 800
-        onTriggered: hook.window.contentItem.children[0].grabToImage(result => {
+        onTriggered: window.contentItem.children[0].grabToImage(content => {
+            overlayCopy.grabToImage(overlay => {
+                base.source = content.url
+                popups.source = overlay.url
+                compose.start()
+            })
+        })
+    }
+    Timer {
+        id: compose
+        interval: 200
+        onTriggered: composite.grabToImage(result => {
             result.saveToFile(hook.spec.path)
             Qt.quit()
         })
