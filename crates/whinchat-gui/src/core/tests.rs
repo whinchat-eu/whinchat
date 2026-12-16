@@ -932,6 +932,24 @@ async fn presence_commands_reach_the_backend_and_are_read_back() {
     h.until("away", |s| s.presence == "away").await;
 }
 
+#[tokio::test]
+async fn presence_is_read_again_after_the_connection_is_up() {
+    let fake = Fake::new("fake");
+    let h = start("presence-again", &[&fake]);
+    h.ready(&fake).await;
+    // The service shows the new endpoint as online a moment after connecting.
+    *fake.presence.lock().unwrap() = Presence::Away;
+    fake.emit(Event::Connection(ConnectionState::Connected));
+    // `until` gives up after a second; the re-read waits two.
+    for _ in 0..300 {
+        if h.core.snapshot().presence == "away" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("presence was not read again");
+}
+
 // ---- sign-in ----
 
 fn demo_account() -> Account {

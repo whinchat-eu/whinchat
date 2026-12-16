@@ -31,7 +31,7 @@ What exists today:
   (accounts, conversations, messages, presence, live events).
 - `whinchat-cli`: a small command-line client on top of the trait.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
-  trait. Sign-in in a window of the app (Qt WebEngine, nothing stored) or with a device code, conversations with
+  trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English
   and German texts (Fluent), light and dark theme. Several backends can run at
   the same time; `whinchat --demo` starts with synthetic data and no network.
