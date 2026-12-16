@@ -61,6 +61,14 @@ impl PermissionStore {
         Self::default()
     }
 
+    /// Nothing granted, saved to `path` on the next change (used after a damaged file).
+    pub fn empty_at(path: &Path) -> Self {
+        Self {
+            path: Some(path.to_path_buf()),
+            file: File::default(),
+        }
+    }
+
     /// Opens the store. A missing file is an empty store. A damaged file is an error: the
     /// caller then runs with nothing granted (and must not save over it without asking).
     pub fn open(path: &Path) -> Result<Self, Error> {

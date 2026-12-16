@@ -9,12 +9,14 @@
 
 pub mod gif;
 pub mod host;
+pub mod manager;
 pub mod manifest;
 pub mod permissions;
 pub mod registry;
 pub mod runtime;
 
 pub use host::{HttpError, HttpProvider, MockHttp, NoNetwork};
+pub use manager::{PluginInfo, PluginManager};
 pub use manifest::{Manifest, ManifestError, Permission};
 pub use permissions::PermissionStore;
 pub use registry::{LoadedPlugin, ScanError, scan};
