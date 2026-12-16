@@ -772,6 +772,13 @@ pub async fn unfurl_with(
     thread: &str,
     state: Option<&str>,
 ) -> Result<Option<AppCard>> {
+    // The link goes to an app's bot (a service of its own), like a preview
+    // request goes to Microsoft's: the same switch decides.
+    if !crate::security::Guard::current()
+        .feature_allowed(whinchat_protocol::privacy::feature::LINK_PREVIEWS)
+    {
+        return Ok(None);
+    }
     let Some(app) = app_for(client, url).await? else {
         return Ok(None);
     };

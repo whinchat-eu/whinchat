@@ -61,6 +61,13 @@ pub struct CorpBackend {
     /// sign-in exists.
     streaming: AtomicBool,
     stop: Mutex<watch::Sender<bool>>,
+    /// The unread events of the one task that counts the pushed messages
+    /// (see [`Self::unread_events`]); none until a stream is asked for and
+    /// again after a sign-out.
+    unread: Mutex<Option<broadcast::Sender<Event>>>,
+    /// The traffic ring went to an event stream already (see
+    /// [`traffic_stream`]).
+    traffic_replayed: AtomicBool,
 }
 
 impl Default for CorpBackend {
@@ -95,6 +102,8 @@ impl CorpBackend {
             next_prompt: AtomicU64::new(1),
             streaming: AtomicBool::new(false),
             stop: Mutex::new(watch::channel(false).0),
+            unread: Mutex::new(None),
+            traffic_replayed: AtomicBool::new(false),
         }
     }
 
@@ -270,9 +279,20 @@ const COUNTED_MESSAGES: usize = 30;
 /// after the read horizon ([`unread::count_after`]), for the first
 /// [`COUNTED_CHATS`] of them; 1 for the rest (and when the messages can't
 /// be read).
-async fn unread_counts(client: &TeamsClient, chats: &[ChatInfo]) -> HashMap<String, u32> {
+async fn unread_counts(
+    client: &TeamsClient,
+    chats: &[ChatInfo],
+    tracker: &UnreadTracker,
+) -> HashMap<String, u32> {
     let me = client.self_mri();
-    let unread: Vec<&ChatInfo> = chats.iter().filter(|c| c.unread).collect();
+    // (What `mark_read` read without telling the server counts as read: a
+    // chat with nothing newer is not unread, one with newer messages counts
+    // only those.)
+    let read_here = |c: &ChatInfo| tracker.read_until_of(&c.id);
+    let unread: Vec<&ChatInfo> = chats
+        .iter()
+        .filter(|c| c.unread && read_here(c).is_none_or(|t| c.activity_ms > t))
+        .collect();
     let counted = futures::future::join_all(unread.iter().take(COUNTED_CHATS).map(|c| async {
         let list = chat::read_messages_data(client, &c.id, COUNTED_MESSAGES)
             .await
@@ -281,7 +301,8 @@ async fn unread_counts(client: &TeamsClient, chats: &[ChatInfo]) -> HashMap<Stri
             .into_iter()
             .map(|m| (m.sender_mri, iso_to_ms(&m.timestamp)))
             .collect();
-        Some(unread::count_after(&list, c.horizon_ms, me.as_deref()))
+        let horizon = c.horizon_ms.max(read_here(c).unwrap_or(0));
+        Some(unread::count_after(&list, horizon, me.as_deref()))
     }))
     .await;
     unread
@@ -301,6 +322,23 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         sent_at_ms: iso_to_ms(&m.timestamp),
         attachments: m.files,
     }
+}
+
+/// The time of the newest message of `conversation` as the service gives it,
+/// else now: what a conversation was read up to, when the server is not told.
+/// shortcut: only text messages are looked at, so a card newer than the last
+/// text counts as unread again; the chat list would need to be asked for it.
+async fn latest_message_ms(conversation: &str) -> i64 {
+    let latest = async {
+        let client = client().await.ok()?;
+        let list = chat::read_messages_data(&client, conversation, 1)
+            .await
+            .ok()?;
+        list.iter().filter_map(|m| iso_to_ms(&m.timestamp)).max()
+    };
+    latest
+        .await
+        .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond())
 }
 
 /// The conversation id of the notes chat.
@@ -422,12 +460,58 @@ impl CorpBackend {
         let mut stop = self.stop_sender();
         let _ = stop.send(true);
         *stop = watch::channel(false).0;
+        drop(stop);
+        // (The counting task ends with the old stop signal.)
+        *self.unread.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.instance.run(UnreadTracker::current).forget_read();
         *self
             .instance
             .run(|| &*LISTENING)
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
         self.streaming.store(false, Ordering::SeqCst);
+    }
+
+    /// The unread events of this backend's pushed messages. Each pushed
+    /// message must count once, however many event streams are open (every
+    /// `events` call makes one), so one task per sign-in evaluates the
+    /// pushes against the instance's tracker and the streams only pass its
+    /// events on.
+    fn unread_events(&self, me: Option<String>) -> broadcast::Receiver<Event> {
+        let mut slot = self.unread.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tx) = &*slot {
+            return tx.subscribe();
+        }
+        let (tx, out) = broadcast::channel(256);
+        *slot = Some(tx.clone());
+        drop(slot);
+        let (mut hub, mut stop) = (event_hub::subscribe(), self.stop_sender().subscribe());
+        let tracker = UnreadTracker::current();
+        instance::spawn(async move {
+            loop {
+                tokio::select! {
+                    r = hub.recv() => match r {
+                        Ok(raw) if matches!(raw.kind, EventKind::Chat) => {
+                            for e in unread::events_from_push(&raw.json, me.as_deref(), &tracker) {
+                                // (No stream open: nobody to tell.)
+                                let _ = tx.send(e);
+                            }
+                        }
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    },
+                    _ = stop.wait_for(|s| *s) => return,
+                }
+            }
+        });
+        out
+    }
+
+    /// Hands `event` to the open event streams, if there are any.
+    fn tell_unread(&self, event: Event) {
+        if let Some(tx) = &*self.unread.lock().unwrap_or_else(PoisonError::into_inner) {
+            let _ = tx.send(event);
+        }
     }
 
     /// Starts the push loop unless one runs. It ends by itself when its
@@ -547,8 +631,10 @@ impl Backend for CorpBackend {
         account: &'a AccountId,
         policy: &'a SecurityPolicy,
     ) -> BoxFuture<'a, Result<()>> {
-        // (Connections that are open keep serving until they close: the
-        // policy decides every new connection.)
+        // (The policy decides every new connection. A change makes the
+        // shared clients start new ones and the push socket reconnect, see
+        // [`Guard::set_policy`]; a client someone still holds keeps its old
+        // connections until it is dropped.)
         self.scoped(async move {
             Self::holds(account)?;
             Guard::current().set_policy(*policy);
@@ -577,14 +663,24 @@ impl Backend for CorpBackend {
             Self::holds(account)?;
             // The read marker is what other people see as a read receipt, so
             // it is not sent when the person turned receipts off; the count
-            // here drops either way.
+            // here drops either way, and stays down when the list is read
+            // again (the server's read position did not move).
             if Guard::current().sends_read_receipts() {
                 let client = client().await?;
                 crate::api::messages::mark_chat_read_to_latest(&client, &conversation.0)
                     .await
                     .map_err(|e| map_error(&e))?;
+            } else {
+                let until = latest_message_ms(&conversation.0).await;
+                UnreadTracker::current().read_until(&conversation.0, until);
             }
             UnreadTracker::current().clear(&conversation.0);
+            // (The server's own push of the moved horizon finds the count
+            // cleared already and says nothing.)
+            self.tell_unread(Event::Unread {
+                conversation: conversation.clone(),
+                count: 0,
+            });
             Ok(())
         })
     }
@@ -706,7 +802,7 @@ impl Backend for CorpBackend {
                 .await
                 .map_err(|e| map_error(&e))?;
             let chats = chat::listed_chats(chats, &me);
-            let counts = unread_counts(&client, &chats).await;
+            let counts = unread_counts(&client, &chats, &UnreadTracker::current()).await;
             let mut list: Vec<Conversation> = chats
                 .into_iter()
                 .map(|c| {
@@ -842,12 +938,17 @@ impl Backend for CorpBackend {
             let personal = client.is_personal();
             let rx = event_hub::subscribe();
             let stop = self.stop_sender().subscribe();
-            let traffic = traffic_stream(&Guard::current(), self.stop_sender().subscribe());
+            let unread = self.unread_events(me.clone());
+            let traffic = traffic_stream(
+                &Guard::current(),
+                self.stop_sender().subscribe(),
+                !self.traffic_replayed.swap(true, Ordering::SeqCst),
+            );
             self.streaming.store(true, Ordering::SeqCst);
             self.start_listening();
             // (the stream is polled by its reader's task: it runs in this
             // backend's instance too)
-            let events = event_stream(rx, stop, me, personal, UnreadTracker::current());
+            let events = event_stream(rx, unread, stop, me, personal);
             let merged: BoxStream<'static, Event> =
                 Box::pin(futures::stream::select(events, traffic));
             let stream: BoxStream<'static, Event> =
@@ -857,9 +958,15 @@ impl Backend for CorpBackend {
     }
 }
 
-/// The outgoing connections logged so far, then the ones that follow, as
+/// The outgoing connections logged so far (only when `replay`: the first
+/// stream of a backend, so a later `events` call doesn't hand an interface
+/// that kept the records the same ones again), then the ones that follow, as
 /// events; ends on the stop signal like [`event_stream`].
-fn traffic_stream(guard: &Guard, stop: watch::Receiver<bool>) -> BoxStream<'static, Event> {
+fn traffic_stream(
+    guard: &Guard,
+    stop: watch::Receiver<bool>,
+    replay: bool,
+) -> BoxStream<'static, Event> {
     use futures::StreamExt;
     let (recent, rx) = guard.traffic().subscribe();
     let live = futures::stream::unfold(rx, |mut rx| async move {
@@ -876,43 +983,48 @@ fn traffic_stream(guard: &Guard, stop: watch::Receiver<bool>) -> BoxStream<'stat
         let _ = stop.wait_for(|s| *s).await;
     };
     Box::pin(
-        futures::stream::iter(recent.into_iter().map(Event::Traffic))
-            .chain(live)
-            .take_until(stopped),
+        futures::stream::iter(
+            recent
+                .into_iter()
+                .filter(move |_| replay)
+                .map(Event::Traffic),
+        )
+        .chain(live)
+        .take_until(stopped),
     )
 }
 
-/// The backend's events from the hub's. The hub outlives the backend, so
-/// the stream ends on the stop signal (sign-out or drop) instead.
+/// The backend's events from the hub's, and the unread events `unread`
+/// brings (computed once per backend, not here: each stream would count
+/// every message again). The hub outlives the backend, so the stream ends on
+/// the stop signal (sign-out or drop) instead.
 fn event_stream(
     rx: broadcast::Receiver<event_hub::Event>,
+    unread: broadcast::Receiver<Event>,
     stop: watch::Receiver<bool>,
     me: Option<String>,
     personal: bool,
-    unread: UnreadTracker,
 ) -> BoxStream<'static, Event> {
     Box::pin(futures::stream::unfold(
-        (rx, VecDeque::<Event>::new(), me, stop),
-        move |(mut rx, mut queue, me, mut stop)| {
-            let unread = unread.clone();
-            async move {
-                loop {
-                    if let Some(e) = queue.pop_front() {
-                        return Some((e, (rx, queue, me, stop)));
-                    }
-                    tokio::select! {
-                        r = rx.recv() => match r {
-                            Ok(raw) => {
-                                queue.extend(events_from(&raw, me.as_deref(), personal));
-                                if matches!(raw.kind, EventKind::Chat) {
-                                    queue.extend(unread::events_from_push(&raw.json, me.as_deref(), &unread));
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Lagged(_)) => {}
-                            Err(broadcast::error::RecvError::Closed) => return None,
-                        },
-                        _ = stop.wait_for(|s| *s) => return None,
-                    }
+        (rx, unread, VecDeque::<Event>::new(), me, stop),
+        move |(mut rx, mut unread, mut queue, me, mut stop)| async move {
+            loop {
+                if let Some(e) = queue.pop_front() {
+                    return Some((e, (rx, unread, queue, me, stop)));
+                }
+                tokio::select! {
+                    r = rx.recv() => match r {
+                        Ok(raw) => queue.extend(events_from(&raw, me.as_deref(), personal)),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                    r = unread.recv() => match r {
+                        Ok(e) => queue.push_back(e),
+                        // (The counts are absolute: the next one makes up.)
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                    _ = stop.wait_for(|s| *s) => return None,
                 }
             }
         },
@@ -1047,19 +1159,19 @@ mod tests {
         let b = CorpBackend::new();
         let mut s = event_stream(
             event_hub::subscribe(),
+            broadcast::channel(1).1,
             b.stop_sender().subscribe(),
             None,
             false,
-            UnreadTracker::new(),
         );
         b.stop_listening();
         assert!(s.next().await.is_none());
         let mut s = event_stream(
             event_hub::subscribe(),
+            broadcast::channel(1).1,
             b.stop_sender().subscribe(),
             None,
             false,
-            UnreadTracker::new(),
         );
         drop(b);
         assert!(s.next().await.is_none());
@@ -1168,6 +1280,77 @@ mod tests {
         assert_eq!((marks(), unread.get(&c.0)), (1, 0), "no second marker");
     }
 
+    /// With receipts off the server's read position stays where it was, so
+    /// the list read again must not make the read messages unread again.
+    #[tokio::test]
+    async fn what_was_read_without_a_receipt_stays_read_in_the_next_list() {
+        use crate::test_support::{MockServer, Reply};
+        let server = MockServer::start();
+        let conv =
+            "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19%3Aa%40thread.v2";
+        let message = |id: &str, at: &str| {
+            serde_json::json!({"id": id, "messagetype": "Text", "content": id,
+                "imdisplayname": "Demo Person", "from": "https://x/contacts/8:orgid:them",
+                "originalarrivaltime": at})
+        };
+        let page = Arc::new(Mutex::new(vec![
+            message("1", "2026-12-04T20:00:00.000Z"),
+            message("2", "2026-12-04T20:05:00.000Z"),
+        ]));
+        let served = page.clone();
+        server.on("GET", &format!("{conv}/messages"), move |_| {
+            let mut newest_first = served.lock().unwrap().clone();
+            newest_first.reverse();
+            Reply::json(200, serde_json::json!({ "messages": newest_first }))
+        });
+        let b = backend();
+        let me = me();
+        let c = ConversationId("19:a@thread.v2".into());
+        let off = PrivacySettings {
+            read_receipts: false,
+            ..PrivacySettings::default()
+        };
+        b.set_privacy(&me, &off).await.unwrap();
+        let mut told = b.instance().run(|| b.unread_events(None));
+        b.mark_read(&me, &c).await.unwrap();
+        assert_eq!(
+            told.recv().await.unwrap(),
+            Event::Unread {
+                conversation: c.clone(),
+                count: 0
+            }
+        );
+        let tracker = unread(&b);
+        assert_eq!(
+            tracker.read_until_of(&c.0),
+            iso_to_ms("2026-12-04T20:05:00.000Z")
+        );
+        let chat = |activity: &str| ChatInfo {
+            id: c.0.clone(),
+            unread: true,
+            activity_ms: iso_to_ms(activity).unwrap(),
+            ..ChatInfo::default()
+        };
+        let counts = |chat: ChatInfo| {
+            let (b, tracker) = (&b, tracker.clone());
+            instance::scope(b.instance().clone(), async move {
+                let client = client().await.unwrap();
+                unread_counts(&client, &[chat], &tracker).await
+            })
+        };
+        // Nothing newer: not unread, though the server still says so.
+        assert!(counts(chat("2026-12-04T20:05:00.000Z")).await.is_empty());
+        // One message more: only that one counts.
+        page.lock()
+            .unwrap()
+            .push(message("3", "2026-12-04T20:10:00.000Z"));
+        let counted = counts(chat("2026-12-04T20:10:00.000Z")).await;
+        assert_eq!(counted.get(&c.0), Some(&1));
+        // A sign-out forgets it.
+        b.stop_listening();
+        assert_eq!(tracker.read_until_of(&c.0), None);
+    }
+
     #[test]
     fn pushed_typing_becomes_a_typing_event_and_own_typing_does_not() {
         let typing = |from: &str, kind: &str| event_hub::Event {
@@ -1215,7 +1398,7 @@ mod tests {
         let b = backend();
         let guard = b.guard();
         guard.record("login.microsoftonline.com", 0, 0);
-        let mut s = traffic_stream(&guard, b.stop_sender().subscribe());
+        let mut s = traffic_stream(&guard, b.stop_sender().subscribe(), true);
         let Some(Event::Traffic(old)) = s.next().await else {
             panic!("the recent record first");
         };
@@ -1230,6 +1413,61 @@ mod tests {
         assert_eq!(live.feature, "contacts");
         b.stop_listening();
         assert!(s.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_traffic_ring_is_replayed_only_to_the_stream_that_asks_for_it() {
+        use futures::StreamExt;
+        let b = backend();
+        let guard = b.guard();
+        guard.record("login.microsoftonline.com", 0, 0);
+        let mut first = traffic_stream(&guard, b.stop_sender().subscribe(), true);
+        let mut later = traffic_stream(&guard, b.stop_sender().subscribe(), false);
+        assert!(matches!(first.next().await, Some(Event::Traffic(_))));
+        guard.record("graph.microsoft.com", 0, 0);
+        let Some(Event::Traffic(r)) = later.next().await else {
+            panic!("only the live record");
+        };
+        assert_eq!(r.feature, "contacts");
+    }
+
+    /// The pushes of a chat service: one message of someone else.
+    fn pushed_message(from: &str) -> String {
+        format!(
+            r#"{{"resourceType":"NewMessage","resource":{{"id":"1","messagetype":"Text","content":"hello","from":"https://x/v1/users/ME/contacts/{from}","originalarrivaltime":"2026-12-04T20:00:00.000Z","conversationLink":"https://x/v1/users/ME/conversations/19:a@thread.v2"}}}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn a_pushed_message_counts_once_however_many_streams_are_open() {
+        let b = backend();
+        let me = Some("8:orgid:me".to_string());
+        let (mut one, mut two) = b
+            .instance()
+            .run(|| (b.unread_events(me.clone()), b.unread_events(me)));
+        b.instance().run(|| {
+            event_hub::publish(EventKind::Chat, pushed_message("8:orgid:them"));
+            event_hub::publish(EventKind::Chat, pushed_message("8:orgid:me"));
+        });
+        let counted = |c| Event::Unread {
+            conversation: ConversationId("19:a@thread.v2".into()),
+            count: c,
+        };
+        for rx in [&mut one, &mut two] {
+            assert_eq!(rx.recv().await.unwrap(), counted(1));
+            assert!(rx.try_recv().is_err(), "nothing for the own message");
+        }
+        assert_eq!(unread(&b).get("19:a@thread.v2"), 1);
+        // A sign-out ends the counting; the next sign-in counts afresh.
+        b.stop_listening();
+        assert!(matches!(
+            one.recv().await,
+            Err(broadcast::error::RecvError::Closed)
+        ));
+        let mut again = b.instance().run(|| b.unread_events(None));
+        b.instance()
+            .run(|| event_hub::publish(EventKind::Chat, pushed_message("8:orgid:them")));
+        assert_eq!(again.recv().await.unwrap(), counted(2));
     }
 
     #[test]

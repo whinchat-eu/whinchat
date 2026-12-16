@@ -67,9 +67,15 @@ where
     );
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
         Ok(r) => {
-            if r.is_ok() {
+            if let Ok((ws, _)) = &r {
                 guard.note_socket_host(&host, port);
-                guard.record(&host, 0, 0);
+                // (Logged when it opens and again, with its bytes, when it ends.)
+                match tcp_addresses(ws) {
+                    Some((local, remote)) => {
+                        crate::net::watch_until_closed(guard, host, local, remote);
+                    }
+                    None => guard.record(&host, 0, 0),
+                }
             }
             r.map_err(anyhow::Error::from)
         }
@@ -78,6 +84,17 @@ where
             CONNECT_TIMEOUT.as_secs()
         ),
     }
+}
+
+/// The local and remote address of the TCP connection under `ws`.
+fn tcp_addresses(ws: &WsStream) -> Option<(std::net::SocketAddr, std::net::SocketAddr)> {
+    use tokio_tungstenite::MaybeTlsStream;
+    let tcp = match ws.get_ref() {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::NativeTls(tls) => tls.get_ref().get_ref().get_ref(),
+        _ => return None,
+    };
+    Some((tcp.local_addr().ok()?, tcp.peer_addr().ok()?))
 }
 
 /// The `wss://` address of a socket the negotiate reply names (as `https`

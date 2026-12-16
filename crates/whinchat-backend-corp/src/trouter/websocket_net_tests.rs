@@ -86,6 +86,50 @@ async fn connect_opens_the_sessions_socket() {
     assert_eq!(got.recv().await.as_deref(), Some("2::"));
 }
 
+/// The socket is logged when it opens and again, with its bytes, when it
+/// ends (its host is its own here, so other tests' records don't mix in).
+#[tokio::test]
+async fn the_socket_logs_its_bytes_when_it_ends() {
+    const OWN: &str = "pub-ent-log-t.trouter.teams.microsoft.com";
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        ws.send(Message::text("1::")).await.unwrap();
+        read_all(&mut ws).await;
+    });
+    let server = MockServer::start();
+    server.websocket_at(addr);
+    let mut sock = TrouterSocket::connect(&session(&format!("https://{OWN}/")), "SID", "ep-1")
+        .await
+        .unwrap();
+    assert_eq!(sock.recv_frame().await.unwrap().as_deref(), Some("1::"));
+    sock.send_text("2::").await.unwrap();
+    // (A socket that ends before the watcher's first look closes with 0 bytes.)
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    drop(sock);
+    let records = || {
+        crate::security::Guard::current()
+            .traffic()
+            .recent()
+            .into_iter()
+            .filter(|r| r.host == OWN)
+            .collect::<Vec<_>>()
+    };
+    let mut log = records();
+    for _ in 0..100 {
+        if log.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        log = records();
+    }
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!((log[0].bytes_out, log[0].bytes_in), (0, 0));
+    assert!(log[1].bytes_out > 0 && log[1].bytes_in > 0, "{log:?}");
+}
+
 /// A socket the negotiate answer names off Microsoft's services is never
 /// opened (cleartext neither: `the_socket_is_only_opened_encrypted_at_microsoft`).
 #[tokio::test]

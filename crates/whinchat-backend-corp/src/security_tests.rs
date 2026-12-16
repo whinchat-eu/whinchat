@@ -158,6 +158,102 @@ async fn a_handshake_reports_what_the_server_picked_and_is_cached() {
 }
 
 #[tokio::test]
+async fn a_probe_is_checked_like_a_connection_and_logged() {
+    let server = serve(tls12_only);
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    // A host the sheet does not list (the service's settings named it) is
+    // not connected to, and nothing is logged for it.
+    let e = g.handshake("other.example.invalid", 443).await.unwrap_err();
+    assert!(e.contains("not a host of the data sheet"), "{e}");
+    assert!(g.traffic().recent().is_empty());
+    // A switched-off feature's host neither.
+    let off = guard(sheet("gifs", true, &[HOST]), &server);
+    off.set_privacy(PrivacySettings {
+        disabled_features: ["gifs".to_string()].into(),
+        ..PrivacySettings::default()
+    });
+    assert!(off.handshake(HOST, server.port).await.is_err());
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
+    // A listed one is probed once and logged once, the cached answer not again.
+    g.handshake(HOST, server.port).await.unwrap();
+    g.handshake(HOST, server.port).await.unwrap();
+    let log = g.traffic().recent();
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        (log[0].host.as_str(), log[0].feature.as_str()),
+        (HOST, "messages")
+    );
+}
+
+#[tokio::test]
+async fn connections_that_open_together_share_one_probe() {
+    let server = serve(tls12_only);
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let asked = (0..8).map(|_| g.handshake(HOST, server.port));
+    let answers = futures::future::join_all(asked).await;
+    assert!(
+        answers
+            .iter()
+            .all(|a| a.as_ref().is_ok_and(|h| h.group == "secp384r1"))
+    );
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn behind_a_proxy_the_key_exchange_is_unknown_and_not_vouched_for() {
+    let server = serve(|b| {
+        if has_ml_kem() {
+            b.set_groups_list(crate::tls::HYBRID_GROUP).unwrap();
+        }
+    });
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    g.proxied_for_tests(true);
+    // Reported as unknown, without a handshake of our own.
+    let info = g
+        .security_info(&[(HOST.into(), server.port)])
+        .await
+        .unwrap();
+    let t = &info.transport;
+    assert!(t.secure && t.tls_version.is_none() && t.key_exchange.is_none() && !t.post_quantum);
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
+    // And a policy that wants a post-quantum exchange can't be met.
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    assert_eq!(
+        g.check_connect("https", HOST, server.port).await,
+        Err(Refusal::KeyExchangeUnknown(HOST.into()))
+    );
+    // Without the proxy the same policy is decided by the probe.
+    g.proxied_for_tests(false);
+    if has_ml_kem() {
+        assert_eq!(g.check_connect("https", HOST, server.port).await, Ok(()));
+    }
+}
+
+#[test]
+fn a_proxy_is_read_from_the_environment_variables_that_name_one() {
+    let env = |set: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            set.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_string())
+        }
+    };
+    assert!(!proxy_in_environment(env(&[])));
+    assert!(!proxy_in_environment(env(&[("HTTPS_PROXY", " ")])));
+    assert!(proxy_in_environment(env(&[(
+        "https_proxy",
+        "http://proxy.invalid:3128"
+    )])));
+    assert!(proxy_in_environment(env(&[(
+        "ALL_PROXY",
+        "socks5://proxy.invalid:1080"
+    )])));
+}
+
+#[tokio::test]
 async fn the_hybrid_group_is_reported_as_post_quantum() {
     if !has_ml_kem() {
         eprintln!(
@@ -275,6 +371,35 @@ async fn a_closed_connection_logs_its_bytes() {
     assert!(closing.bytes_in > 100, "received {}", closing.bytes_in);
 }
 
+/// Many open connections are looked at together, and each closes with its
+/// own counts.
+#[tokio::test]
+async fn several_connections_close_with_their_own_bytes() {
+    let server = serve(|_| ());
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let clients: Vec<_> = (0..6).map(|_| client(&g, &server)).collect();
+    for c in &clients {
+        assert_eq!(get(c, server.port).await.unwrap(), "ok");
+    }
+    drop(clients);
+    let mut log = g.traffic().recent();
+    for _ in 0..100 {
+        if log.len() >= 12 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        log = g.traffic().recent();
+    }
+    assert_eq!(log.len(), 12, "an opening and a closing record each");
+    let closing: Vec<_> = log.iter().filter(|r| r.bytes_in > 0).collect();
+    assert_eq!(closing.len(), 6);
+    assert!(
+        closing
+            .iter()
+            .all(|r| r.bytes_out > 100 && r.bytes_in > 100)
+    );
+}
+
 #[tokio::test]
 async fn a_host_that_the_sheet_rejects_is_never_connected() {
     let server = serve(|_| ());
@@ -284,6 +409,19 @@ async fn a_host_that_the_sheet_rejects_is_never_connected() {
     );
     let e = get(&client(&g, &server), server.port).await.unwrap_err();
     assert_eq!(refusal(&e), Some(Refusal::NotInSheet(HOST.into())));
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
+    assert!(g.traffic().recent().is_empty());
+}
+
+#[tokio::test]
+async fn a_parenthesis_in_the_host_does_not_hide_the_real_target() {
+    // The sheet lists the host before `)`; the connector would dial the one
+    // after it. The guard must not read the first one.
+    let server = serve(|_| ());
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let url = format!("http://{HOST}).evil.example:{}/x", server.port);
+    let e = client(&g, &server).get(url).send().await.unwrap_err();
+    assert_eq!(refusal(&e), Some(Refusal::Unreadable));
     assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
     assert!(g.traffic().recent().is_empty());
 }
@@ -356,7 +494,8 @@ async fn post_quantum_key_exchange_is_checked_before_any_request_data() {
     // was never opened.
     assert_eq!(classical.requests.load(Ordering::SeqCst), 0);
     assert_eq!(classical.handshakes.load(Ordering::SeqCst), 1);
-    assert!(g.traffic().recent().is_empty());
+    // (Only the probe is in the log.)
+    assert_eq!(g.traffic().recent().len(), 1);
     // Not required: the same host works.
     g.set_policy(SecurityPolicy::default());
     assert_eq!(
@@ -436,6 +575,55 @@ fn privacy_switches_decide_what_is_sent() {
     g.set_privacy(p);
     assert!(!g.sends_read_receipts() && !g.sends_typing());
     assert!(g.feature_allowed(feature::GIFS) && g.feature_allowed(feature::LINK_PREVIEWS));
+}
+
+#[test]
+fn a_new_instance_sends_nothing_optional_until_the_person_is_heard() {
+    let g = instance_guard(true);
+    assert!(!g.sends_read_receipts() && !g.sends_typing());
+    for f in [
+        feature::GIFS,
+        feature::LINK_PREVIEWS,
+        feature::EXTERNAL_IMAGES,
+    ] {
+        assert!(!g.feature_allowed(f), "{f}");
+    }
+    assert!(g.feature_allowed(feature::PRESENCE));
+    assert!(g.check_target("https", "media.giphy.com").is_err());
+    // The person's settings replace them whole.
+    g.set_privacy(PrivacySettings::default());
+    assert!(g.sends_read_receipts() && g.sends_typing() && g.feature_allowed(feature::GIFS));
+    // Test builds start open, for the tests that don't set anything.
+    assert!(instance_guard(false).sends_typing());
+}
+
+#[test]
+fn changed_rules_are_counted_and_only_some_reach_a_socket() {
+    let g = Guard::new(sheet("messages", false, &[HOST]), TrafficLog::new());
+    let (mut socket, start) = (g.socket_rules(), g.generation());
+    // The same rules again are no change.
+    g.set_policy(g.policy());
+    g.set_privacy(g.privacy());
+    assert_eq!(g.generation(), start);
+    assert!(!socket.has_changed().unwrap());
+    // Typing is no concern of a socket, but of the kept connections.
+    let mut p = g.privacy();
+    p.typing_indicator = false;
+    g.set_privacy(p.clone());
+    assert_eq!(g.generation(), start + 1);
+    assert!(!socket.has_changed().unwrap());
+    // Presence and the policy end the socket's session.
+    p.disabled_features.insert(feature::PRESENCE.into());
+    g.set_privacy(p);
+    assert_eq!(g.generation(), start + 2);
+    assert!(socket.has_changed().unwrap());
+    socket.borrow_and_update();
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    assert_eq!(g.generation(), start + 3);
+    assert!(socket.has_changed().unwrap());
 }
 
 #[test]

@@ -211,6 +211,25 @@ async fn links_are_unfurled_by_the_app_that_claims_them() {
     forget_entitlements();
 }
 
+#[tokio::test]
+async fn a_switched_off_link_preview_sends_the_link_to_no_app() {
+    let server = MockServer::start();
+    let instance = crate::instance::Instance::new(Some("unfurl-off")).unwrap();
+    let client = instance.run(|| server.sign_in());
+    crate::instance::scope(instance, async {
+        crate::security::Guard::current().set_privacy(whinchat_protocol::PrivacySettings {
+            disabled_features: ["link-previews".to_string()].into(),
+            ..Default::default()
+        });
+        let card = unfurl(&client, "https://www.installed.example/", "19:t@thread.v2")
+            .await
+            .unwrap();
+        assert_eq!(card, None);
+    })
+    .await;
+    assert!(server.requests().is_empty());
+}
+
 #[test]
 fn sign_in_results_are_described_without_their_text() {
     assert_eq!(auth_state_shape("123456"), "string of 6 chars");

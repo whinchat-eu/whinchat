@@ -10,7 +10,10 @@
 //! conversations ([`count_after`]), and an [`UnreadTracker`] keeps it from
 //! there on: a pushed message of someone else adds one, a read horizon
 //! pushed for the account's own other devices clears it, and `mark_read`
-//! clears it.
+//! clears it. When read receipts are off the server's read horizon is not
+//! moved, so `mark_read` keeps a read-until time of its own per
+//! conversation: the next list does not make the messages up to it unread
+//! again.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,7 +25,15 @@ use crate::instance::Scoped;
 
 /// The unread count per conversation, as far as known. A clone shares it.
 #[derive(Clone, Default)]
-pub struct UnreadTracker(Arc<Mutex<HashMap<String, u32>>>);
+pub struct UnreadTracker(Arc<Tracked>);
+
+#[derive(Default)]
+struct Tracked {
+    counts: Mutex<HashMap<String, u32>>,
+    /// Per conversation: the time (ms) up to which its messages were read
+    /// here without telling the server.
+    read_until: Mutex<HashMap<String, i64>>,
+}
 
 /// The tracker of each instance.
 static TRACKER: Scoped<UnreadTracker> = Scoped::new(UnreadTracker::new);
@@ -40,7 +51,33 @@ impl UnreadTracker {
     }
 
     fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, u32>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.counts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn markers(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.0
+            .read_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The messages of `conversation` up to `ms` were read here (and not
+    /// reported to the server).
+    pub fn read_until(&self, conversation: &str, ms: i64) {
+        let mut m = self.markers();
+        let t = m.entry(conversation.to_string()).or_insert(ms);
+        *t = (*t).max(ms);
+    }
+
+    /// The time up to which `conversation` was read here, if it was.
+    #[must_use]
+    pub fn read_until_of(&self, conversation: &str) -> Option<i64> {
+        self.markers().get(conversation).copied()
+    }
+
+    /// Forgets what was read here (the account signed out).
+    pub fn forget_read(&self) {
+        self.markers().clear();
     }
 
     /// Replaces what is known with the counts of a fresh conversation list.

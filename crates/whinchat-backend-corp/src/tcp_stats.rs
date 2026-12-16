@@ -31,7 +31,16 @@ pub struct TcpBytes {
 /// kernel knows no such connection (any more) or can't be asked.
 #[must_use]
 pub fn bytes(local: SocketAddr, remote: SocketAddr) -> Option<TcpBytes> {
-    imp::bytes(local, remote)
+    bytes_of(&[(local, remote)]).pop().flatten()
+}
+
+/// The counts of each `(local, remote)` connection of `wanted`, in its
+/// order, from one pass over the process's descriptors (so many connections
+/// cost no more than one). It blocks for as long as the pass takes: not for
+/// a task of the async runtime.
+#[must_use]
+pub fn bytes_of(wanted: &[(SocketAddr, SocketAddr)]) -> Vec<Option<TcpBytes>> {
+    imp::bytes_of(wanted)
 }
 
 #[cfg(target_os = "linux")]
@@ -50,9 +59,16 @@ mod imp {
     /// Room for `tcp_info` (about 250 bytes) with later kernels' additions.
     const INFO_LEN: usize = 512;
 
-    pub(super) fn bytes(local: SocketAddr, remote: SocketAddr) -> Option<TcpBytes> {
-        let dir = std::fs::read_dir("/proc/self/fd").ok()?;
+    pub(super) fn bytes_of(wanted: &[(SocketAddr, SocketAddr)]) -> Vec<Option<TcpBytes>> {
+        let mut found = vec![None; wanted.len()];
+        let Ok(dir) = std::fs::read_dir("/proc/self/fd") else {
+            return found;
+        };
+        let mut open = wanted.len();
         for entry in dir.flatten() {
+            if open == 0 {
+                break;
+            }
             let Ok(target) = std::fs::read_link(entry.path()) else {
                 continue;
             };
@@ -72,11 +88,17 @@ mod imp {
             // SAFETY: `dup` is a fresh descriptor nobody else owns; the
             // stream closes it when dropped, which leaves the original.
             let stream = unsafe { TcpStream::from(OwnedFd::from_raw_fd(dup)) };
-            if stream.local_addr().ok() == Some(local) && stream.peer_addr().ok() == Some(remote) {
-                return info(stream.as_raw_fd());
+            let (Ok(local), Ok(remote)) = (stream.local_addr(), stream.peer_addr()) else {
+                continue;
+            };
+            for (i, w) in wanted.iter().enumerate() {
+                if found[i].is_none() && *w == (local, remote) {
+                    found[i] = info(stream.as_raw_fd());
+                    open -= usize::from(found[i].is_some());
+                }
             }
         }
-        None
+        found
     }
 
     fn info(fd: i32) -> Option<TcpBytes> {
@@ -109,8 +131,8 @@ mod imp {
 mod imp {
     use super::{SocketAddr, TcpBytes};
 
-    pub(super) fn bytes(_: SocketAddr, _: SocketAddr) -> Option<TcpBytes> {
-        None
+    pub(super) fn bytes_of(wanted: &[(SocketAddr, SocketAddr)]) -> Vec<Option<TcpBytes>> {
+        vec![None; wanted.len()]
     }
 }
 
@@ -144,5 +166,47 @@ mod tests {
         drop(c);
         server.join().unwrap();
         assert_eq!(bytes(local, SocketAddr::from(([127, 0, 0, 1], 1))), None);
+    }
+
+    #[test]
+    fn many_connections_are_counted_in_one_pass() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            while held.len() < 3 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut one = [0u8; 1];
+                s.read_exact(&mut one).unwrap();
+                s.write_all(&[9u8; 10]).unwrap();
+                held.push(s);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        });
+        let mut conns = Vec::new();
+        for n in 1..=3usize {
+            let mut c = TcpStream::connect(addr).unwrap();
+            c.write_all(&[1]).unwrap();
+            let mut got = [0u8; 10];
+            c.read_exact(&mut got).unwrap();
+            // (the n-th also sends n - 1 bytes more)
+            c.write_all(&vec![2u8; n - 1]).unwrap();
+            conns.push(c);
+        }
+        let mut wanted: Vec<_> = conns
+            .iter()
+            .map(|c| (c.local_addr().unwrap(), c.peer_addr().unwrap()))
+            .collect();
+        wanted.insert(1, (wanted[0].0, SocketAddr::from(([127, 0, 0, 1], 1))));
+        let got = bytes_of(&wanted);
+        assert_eq!(got.len(), 4);
+        assert_eq!(got[1], None, "an unknown connection is none");
+        let sent = |i: usize| got[i].map(|b| (b.sent, b.received));
+        // (sent bytes are counted when acknowledged: allow the loopback a moment)
+        assert_eq!(sent(0).map(|s| s.1), Some(10));
+        assert_eq!(sent(2).map(|s| s.1), Some(10));
+        assert_eq!(sent(3).map(|s| s.1), Some(10));
+        drop(conns);
+        server.join().unwrap();
     }
 }
