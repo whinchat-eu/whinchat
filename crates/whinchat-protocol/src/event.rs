@@ -1,6 +1,7 @@
 //! What a backend reports on its own.
 
-use crate::model::{AccountId, Message, Presence};
+use crate::model::{AccountId, ConversationId, Message, Presence, Sender};
+use crate::privacy::TrafficRecord;
 
 /// State of the live connection to the service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,4 +25,18 @@ pub enum Event {
         account: AccountId,
         presence: Presence,
     },
+    /// The unread count of a conversation changed (read elsewhere, or new
+    /// messages); `count` is the new total.
+    Unread {
+        conversation: ConversationId,
+        count: u32,
+    },
+    /// Someone starts or stops typing in a conversation.
+    Typing {
+        conversation: ConversationId,
+        sender: Sender,
+        active: bool,
+    },
+    /// The backend opened an outgoing connection (for the local log).
+    Traffic(TrafficRecord),
 }

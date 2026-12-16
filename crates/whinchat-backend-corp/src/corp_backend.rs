@@ -13,9 +13,9 @@ use std::sync::{Mutex, PoisonError};
 
 use tokio::sync::{broadcast, watch};
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, ConnectionState, Conversation,
-    ConversationId, ConversationKind, Error, ErrorKind, Event, Message, MessageId, Presence,
-    Result, Sender, SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, Capabilities, ConnectionState,
+    Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Message,
+    MessageId, Presence, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt,
 };
 
 use crate::api::chat::{self, ChatInfo, MessageInfo};
@@ -138,6 +138,7 @@ fn conversation_from(c: ChatInfo) -> Conversation {
         last_activity_ms: (c.activity_ms > 0).then_some(c.activity_ms),
         preview: c.last_message_preview,
         muted: c.muted,
+        unread: 0,
     }
 }
 
@@ -296,6 +297,35 @@ impl Backend for CorpBackend {
         "corp"
     }
 
+    // Placeholder of the contract commit: the backend agent fills capabilities,
+    // data sheet, security and policy in.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn data_sheet(&self) -> DataSheet {
+        DataSheet {
+            backend: self.id().into(),
+            flows: Vec::new(),
+        }
+    }
+
+    fn security<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: Option<&'a ConversationId>,
+    ) -> BoxFuture<'a, Result<SecurityInfo>> {
+        Box::pin(async { Err(Error::new(ErrorKind::Unsupported, "not implemented yet")) })
+    }
+
+    fn set_security_policy<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _policy: &'a SecurityPolicy,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
         Box::pin(async move { Ok(self.active_account().await?.into_iter().collect()) })
     }
@@ -389,14 +419,18 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn sign_out(&self) -> BoxFuture<'_, Result<()>> {
+    fn sign_out<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.stop_listening();
             auth::sign_out().map_err(|e| map_error(&e))
         })
     }
 
-    fn conversations(&self, limit: usize) -> BoxFuture<'_, Result<Vec<Conversation>>> {
+    fn conversations<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         Box::pin(async move {
             let client = client().await?;
             let me = crate::api::me::whoami_data(&client)
@@ -422,6 +456,7 @@ impl Backend for CorpBackend {
                             last_activity_ms: None,
                             preview: None,
                             muted: false,
+                            unread: 0,
                         });
                     }
                 }
@@ -436,6 +471,7 @@ impl Backend for CorpBackend {
                     last_activity_ms: None,
                     preview: None,
                     muted: false,
+                    unread: 0,
                 });
             }
             Ok(list)
@@ -444,6 +480,7 @@ impl Backend for CorpBackend {
 
     fn messages<'a>(
         &'a self,
+        _account: &'a AccountId,
         conversation: &'a ConversationId,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
@@ -462,6 +499,7 @@ impl Backend for CorpBackend {
 
     fn send_message<'a>(
         &'a self,
+        _account: &'a AccountId,
         conversation: &'a ConversationId,
         text: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
@@ -476,7 +514,7 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn presence(&self) -> BoxFuture<'_, Result<Presence>> {
+    fn presence<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
         Box::pin(async move {
             let client = client().await?;
             let mri = client.self_mri().ok_or_else(not_signed_in)?;
@@ -489,7 +527,11 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn set_presence(&self, presence: Option<Presence>) -> BoxFuture<'_, Result<()>> {
+    fn set_presence<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        presence: Option<Presence>,
+    ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let name = presence.map(presence_name).transpose()?;
             let client = client().await?;
@@ -499,7 +541,10 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn events(&self) -> BoxFuture<'_, Result<BoxStream<'static, Event>>> {
+    fn events<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
         Box::pin(async move {
             let client = client().await?;
             let me = client.self_mri();
@@ -689,9 +734,10 @@ mod tests {
         // (the test configuration holds no credentials)
         let b = CorpBackend::new();
         let c = ConversationId("c".into());
+        let me = AccountId("me".into());
         assert_eq!(b.id(), "corp");
         assert_eq!(
-            b.send_message(&c, " ").await.unwrap_err().kind(),
+            b.send_message(&me, &c, " ").await.unwrap_err().kind(),
             ErrorKind::InvalidInput
         );
     }

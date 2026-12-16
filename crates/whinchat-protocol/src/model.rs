@@ -80,6 +80,8 @@ pub struct Conversation {
     /// A short text of the latest message, when known.
     pub preview: Option<String>,
     pub muted: bool,
+    /// Messages the person has not read yet.
+    pub unread: u32,
 }
 
 /// Who wrote a message.
@@ -143,4 +145,19 @@ pub struct SignInPrompt {
     /// The interface has to pass the address the browser ended on to
     /// `complete_sign_in`.
     pub needs_response: bool,
+}
+
+/// What a backend can do. An interface hides what a backend lacks; the
+/// default offers nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    pub calendar: bool,
+    pub calls: bool,
+    pub reactions: bool,
+    pub attachments: bool,
+    pub read_receipts: bool,
+    pub typing_indicator: bool,
+    pub presence: bool,
+    /// The service resolves link previews (a feature that can be switched off).
+    pub link_previews: bool,
 }

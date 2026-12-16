@@ -15,7 +15,7 @@ use futures::StreamExt;
 use serde_json::Value;
 use whinchat_backend_corp::CorpBackend;
 use whinchat_backend_corp::config::{Config, TokenStorage, keyring_disabled, token_storage};
-use whinchat_protocol::{AccountKind, Backend, ConversationId, Presence, SignInMethod};
+use whinchat_protocol::{AccountId, AccountKind, Backend, ConversationId, Presence, SignInMethod};
 
 #[derive(Parser)]
 #[command(
@@ -175,13 +175,28 @@ fn print(json: bool, value: &Value, text: &str) {
     }
 }
 
+/// The account this process works with.
+async fn me(backend: &dyn Backend) -> Result<AccountId> {
+    let list = backend.accounts().await?;
+    Ok(list
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            whinchat_protocol::Error::new(
+                whinchat_protocol::ErrorKind::NotSignedIn,
+                "not signed in",
+            )
+        })?
+        .id)
+}
+
 async fn dispatch(cli: Cli) -> Result<()> {
     let backend: Box<dyn Backend> = Box::new(CorpBackend::new());
     let json = cli.json;
     match cli.command {
         Command::Login { kind, browser } => login(&*backend, kind, browser, json).await,
         Command::Logout => {
-            backend.sign_out().await?;
+            backend.sign_out(&me(&*backend).await?).await?;
             println!("signed out");
             Ok(())
         }
@@ -197,7 +212,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Command::Chats { limit } => {
             ensure_keyring()?;
-            for c in backend.conversations(limit).await? {
+            for c in backend.conversations(&me(&*backend).await?, limit).await? {
                 print(
                     json,
                     &output::conversation_json(&c),
@@ -212,7 +227,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
         } => {
             ensure_keyring()?;
             let id = conversation_id(&conversation);
-            for m in backend.messages(&id, limit).await? {
+            for m in backend.messages(&me(&*backend).await?, &id, limit).await? {
                 print(json, &output::message_json(&m), &output::message_text(&m));
             }
             Ok(())
@@ -227,7 +242,11 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 text.join(" ")
             };
             backend
-                .send_message(&conversation_id(&conversation), body.trim_end())
+                .send_message(
+                    &me(&*backend).await?,
+                    &conversation_id(&conversation),
+                    body.trim_end(),
+                )
                 .await?;
             println!("sent");
             Ok(())
@@ -235,10 +254,12 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Command::Presence { set } => {
             ensure_keyring()?;
             if let Some(s) = set {
-                backend.set_presence(s.presence()).await?;
+                backend
+                    .set_presence(&me(&*backend).await?, s.presence())
+                    .await?;
                 println!("set");
             } else {
-                let p = backend.presence().await?;
+                let p = backend.presence(&me(&*backend).await?).await?;
                 let name = output::presence_name(p);
                 print(json, &serde_json::json!({ "presence": name }), name);
             }
@@ -246,7 +267,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Command::Watch => {
             ensure_keyring()?;
-            let mut events = backend.events().await?;
+            let mut events = backend.events(&me(&*backend).await?).await?;
             // One listener for the whole run: a Ctrl+C while an event is
             // printed would be lost with a new listener per turn.
             let ctrl_c = tokio::signal::ctrl_c();
@@ -302,7 +323,7 @@ async fn login(backend: &dyn Backend, kind: Kind, browser: bool, json: bool) -> 
         .await?;
     if let Err(e) = ensure_keyring() {
         // Do not leave a sign-in that is not in the keyring behind.
-        let _ = backend.sign_out().await;
+        let _ = backend.sign_out(&account.id).await;
         return Err(e);
     }
     print(

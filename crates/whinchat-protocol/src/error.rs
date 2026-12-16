@@ -26,6 +26,9 @@ pub enum ErrorKind {
     PermissionDenied,
     /// The request itself was wrong, for example an empty message.
     InvalidInput,
+    /// The account's security policy refuses this connection (no TLS, or
+    /// not post-quantum while that is required).
+    InsecureConnection,
     /// This backend does not offer the operation.
     Unsupported,
     /// Anything else the service reported.
