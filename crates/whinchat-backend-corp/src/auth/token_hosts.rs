@@ -289,16 +289,25 @@ const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// The settings every shared client has: the connect timeout, kept
 /// connections (with HTTP/2 where the server offers it, through ALPN) and
 /// the connection log ([`crate::net::ConnectionLog`]), and TLS 1.2 at
-/// least ([`crate::tls::MIN_VERSION`]; TLS 1.3 preferred, with the
-/// system OpenSSL's key-exchange groups, X25519MLKEM768 first).
+/// least (TLS 1.3 preferred, key exchange X25519MLKEM768 first; see
+/// [`whinchat_tls`]).
 pub(crate) fn shared_builder() -> reqwest::ClientBuilder {
+    shared_builder_with(crate::net::GuardLayer::for_current_instance())
+}
+
+/// [`shared_builder`] with another guard layer.
+pub(crate) fn shared_builder_with(guard: crate::net::GuardLayer) -> reqwest::ClientBuilder {
+    // (reqwest builds its TLS from the process default: ours, which reports
+    // the handshakes to the guard layer. Without it nothing is seen and a
+    // policy that needs the key exchange refuses.)
+    whinchat_tls::install_default();
     reqwest::Client::builder()
         .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connector_layer(crate::net::ConnectionLog)
         // (The outermost layer: it decides before anything is connected.)
-        .connector_layer(crate::net::GuardLayer::for_current_instance())
+        .connector_layer(guard)
 }
 
 /// A shared client of an instance that is built again when the guard's rules

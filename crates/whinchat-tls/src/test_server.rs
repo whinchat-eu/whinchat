@@ -126,3 +126,4 @@ pub fn server_config(authority: &Arc<Authority>, offer: Offer) -> Arc<ServerConf
         .with_cert_resolver(authority.clone());
     Arc::new(config)
 }
+pub use rustls;
