@@ -2,16 +2,23 @@
 //! locking: the hub wraps it in a mutex and calls these functions in short
 //! critical sections.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde_json::{Value, json};
 use whinchat_protocol::i18n::Localizer;
+use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Account, AccountKind, ConnectionState, Conversation, ConversationId, ConversationKind,
-    ErrorKind, Event, Message, Presence,
+    Account, AccountId, AccountKind, Capabilities, ConnectionState, Conversation, ConversationId,
+    ConversationKind, DataSheet, ErrorKind, Event, Message, Presence, PrivacySettings,
+    ProtectionLevel, SecurityInfo, SecurityPolicy, Verification,
 };
 
-use super::{Snapshot, i18n, ids};
+use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
+use super::settings::Settings;
+use super::store::{self, AccountMeta, Area, StoreData};
+use super::suggest;
+use super::traffic::{TrafficEntry, TrafficLog};
+use super::{BackendInfo, Snapshot, i18n};
 
 /// Prefix of the ids of messages that only exist here (not yet confirmed).
 const LOCAL_PREFIX: &str = "~local-";
@@ -55,15 +62,25 @@ pub fn error_key(kind: ErrorKind) -> &'static str {
         ErrorKind::NotFound => "error-not-found",
         ErrorKind::PermissionDenied => "error-permission-denied",
         ErrorKind::InvalidInput => "error-invalid-input",
+        ErrorKind::InsecureConnection => "error-insecure-connection",
         ErrorKind::Unsupported => "error-unsupported",
         _ => "error-generic",
     }
 }
 
+/// The text key when an account that exists already is added again.
+pub const ERROR_ACCOUNT_EXISTS: &str = "error-account-exists";
+
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The key of a conversation across accounts. `account` never holds `|`
+/// (backend id and profile are `[A-Za-z0-9_-]` joined by `:`).
+pub fn conv_key(account: &str, conversation: &str) -> String {
+    format!("{account}|{conversation}")
 }
 
 /// One line of at most 80 characters for the conversation list.
@@ -78,8 +95,18 @@ fn preview_of(text: &str) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+pub fn level_name(level: Option<ProtectionLevel>) -> &'static str {
+    match level {
+        Some(ProtectionLevel::Unprotected) => "unprotected",
+        Some(ProtectionLevel::Encrypted) => "encrypted",
+        Some(ProtectionLevel::EndToEnd) => "e2e",
+        Some(ProtectionLevel::QuantumSafe) => "quantum",
+        _ => "unknown",
+    }
+}
+
+/// A message of the shown history.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Msg {
     pub id: String,
     pub sender: String,
@@ -114,64 +141,128 @@ impl Msg {
     }
 }
 
-/// What the state knows about one backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccState {
+    Connecting,
+    Connected,
+    Reconnecting,
+    Offline,
+    Blocked,
+}
+
+impl AccState {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Connecting => "connecting",
+            Self::Connected => "connected",
+            Self::Reconnecting => "reconnecting",
+            Self::Offline => "offline",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+/// What the state knows about one account (one backend instance).
 pub struct Slot {
-    pub backend: String,
-    pub accounts: Vec<Account>,
-    pub conversations: Vec<Conversation>,
+    pub meta: AccountMeta,
+    pub account: Account,
+    pub caps: Capabilities,
+    pub sheet: DataSheet,
+    pub state: AccState,
     pub presence: Presence,
-    pub connection: Option<ConnectionState>,
+    /// The connection's protection, as the backend reported it.
+    pub security: Option<SecurityInfo>,
+    /// Protection of single conversations, by the backend's conversation id.
+    pub conv_security: HashMap<String, SecurityInfo>,
+    pub conversations: Vec<Conversation>,
+    /// The backend sends `Event::Unread`; then messages do not count by themselves.
+    pub sends_unread: bool,
+}
+
+impl Slot {
+    fn level(&self) -> &'static str {
+        if self.state == AccState::Blocked {
+            return level_name(Some(ProtectionLevel::Unprotected));
+        }
+        level_name(self.security.as_ref().map(SecurityInfo::level))
+    }
+
+    fn conv_level(&self, raw: &str) -> &'static str {
+        if self.state == AccState::Blocked {
+            return self.level();
+        }
+        self.conv_security
+            .get(raw)
+            .map_or_else(|| self.level(), |s| level_name(Some(s.level())))
+    }
 }
 
 struct Selected {
-    backend: usize,
+    account: String,
     id: ConversationId,
-    encoded: String,
+    key: String,
 }
 
 /// A message to hand to a backend.
 pub struct SendJob {
     pub local_id: String,
-    pub backend: usize,
+    pub account_key: String,
+    pub account: AccountId,
     pub conversation: ConversationId,
     pub text: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AccountJson<'a> {
-    id: String,
-    backend: &'a str,
-    name: &'a str,
-    kind: &'static str,
-    active: bool,
-    presence: &'static str,
+/// What a selection needs loaded.
+pub struct SelectJob {
+    pub account_key: String,
+    pub account: AccountId,
+    pub conversation: ConversationId,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ConversationJson<'a> {
-    id: String,
-    backend: &'a str,
-    title: String,
-    kind: &'static str,
-    preview: &'a str,
-    last_activity_ms: i64,
-    unread: u32,
-    muted: bool,
+/// What an event asks the hub to do besides the state change.
+#[derive(Default)]
+pub struct Applied {
+    /// The conversation list has to be loaded again (unknown conversation).
+    pub reload: bool,
+    /// A traffic entry to append to the file.
+    pub traffic: Option<TrafficEntry>,
+}
+
+pub struct Init<'a> {
+    pub backends: Vec<BackendInfo>,
+    pub store: StoreData,
+    pub settings: &'a Settings,
+    pub language: &'a str,
+    pub theme: &'a str,
+    pub traffic: TrafficLog,
 }
 
 pub struct State {
+    backends: Vec<BackendInfo>,
     pub slots: Vec<Slot>,
-    /// Unread counters by encoded conversation id; they outlive list reloads.
+    /// Stored accounts without a running instance (not signed in any more).
+    orphans: Vec<AccountMeta>,
+    /// The order of all accounts, by id.
+    order: Vec<String>,
+    areas: Vec<Area>,
+    current_area: String,
+    pub require_quantum_safe: bool,
+    pub load_external_on_click: bool,
+    pub notification_hide_content: bool,
+    /// Unread counters by conversation key; they outlive list reloads.
     unread: HashMap<String, u32>,
     selected: Option<Selected>,
     title: String,
     messages: Vec<Msg>,
+    unlocked: HashSet<(String, String)>,
     next_local: u64,
+    traffic: TrafficLog,
+    sheet_account: String,
+    last_added: String,
     sign_in_state: &'static str,
     sign_in_url: String,
     sign_in_code: String,
+    sign_in_backend: String,
     /// Fluent key of the shown error (`""` for none), translated when shown.
     error: &'static str,
     busy: u32,
@@ -182,39 +273,44 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(backend_ids: &[&str], language: &str, theme: &str) -> Self {
+    pub fn new(init: Init<'_>) -> Self {
+        let order = init.store.accounts.iter().map(|m| m.id.clone()).collect();
         Self {
-            slots: backend_ids
-                .iter()
-                .map(|id| Slot {
-                    backend: (*id).to_string(),
-                    accounts: Vec::new(),
-                    conversations: Vec::new(),
-                    presence: Presence::Unknown,
-                    connection: None,
-                })
-                .collect(),
+            backends: init.backends,
+            slots: Vec::new(),
+            orphans: init.store.accounts,
+            order,
+            areas: init.store.areas,
+            current_area: String::new(),
+            require_quantum_safe: init.settings.require_quantum_safe,
+            load_external_on_click: init.settings.load_external_on_click,
+            notification_hide_content: init.settings.notification_hide_content,
             unread: HashMap::new(),
             selected: None,
             title: String::new(),
             messages: Vec::new(),
+            unlocked: HashSet::new(),
             next_local: 0,
+            traffic: init.traffic,
+            sheet_account: String::new(),
+            last_added: String::new(),
             sign_in_state: "idle",
             sign_in_url: String::new(),
             sign_in_code: String::new(),
+            sign_in_backend: String::new(),
             error: "",
             busy: 0,
-            language: language.to_string(),
-            theme: theme.to_string(),
+            language: init.language.to_string(),
+            theme: init.theme.to_string(),
             revision: 0,
-            loc: i18n::localizer(language),
+            loc: i18n::localizer(init.language),
         }
     }
 
     // ---- texts and settings ----
 
     /// The notes chat has no title of its own; it gets the translated one.
-    fn display_title(&self, c: &whinchat_protocol::Conversation) -> String {
+    fn display_title(&self, c: &Conversation) -> String {
         if c.kind == ConversationKind::Notes {
             self.tr("conversation-notes", None)
         } else {
@@ -233,8 +329,8 @@ impl State {
             self.revision += 1;
             // The notes chat's title is a translated text.
             let title = self.selected.as_ref().and_then(|sel| {
-                let c = self.slots.get(sel.backend)?;
-                let c = c.conversations.iter().find(|c| c.id == sel.id)?;
+                let slot = self.slot(&sel.account)?;
+                let c = slot.conversations.iter().find(|c| c.id == sel.id)?;
                 Some(self.display_title(c))
             });
             if let Some(title) = title {
@@ -259,106 +355,479 @@ impl State {
         self.busy = self.busy.saturating_add_signed(delta);
     }
 
-    // ---- loading results ----
+    // ---- accounts ----
 
-    /// Another active account forgets the old one's conversations, unread
-    /// counters and selection (a send would go out as the new account).
-    pub fn set_accounts(&mut self, backend: usize, accounts: Vec<Account>) {
-        let active = |list: &[Account]| list.iter().find(|a| a.active).map(|a| a.id.clone());
-        if let Some(s) = self.slots.get(backend)
-            && !s.accounts.is_empty()
-            && active(&s.accounts) != active(&accounts)
-        {
-            // The live connection is the backend's, not the account's.
-            let connection = s.connection;
-            self.clear_backend(backend);
-            self.set_connection(backend, connection);
+    pub fn slot(&self, key: &str) -> Option<&Slot> {
+        self.slots.iter().find(|s| s.meta.id == key)
+    }
+
+    fn slot_mut(&mut self, key: &str) -> Option<&mut Slot> {
+        self.slots.iter_mut().find(|s| s.meta.id == key)
+    }
+
+    pub fn signed_in(&self) -> bool {
+        !self.slots.is_empty()
+    }
+
+    pub fn account_of(&self, key: &str) -> Option<AccountId> {
+        self.slot(key).map(|s| s.account.id.clone())
+    }
+
+    /// The stored data of an account that is not running (restart after a
+    /// failed sign-in check), taken out of the orphans.
+    pub fn take_stored(&mut self, backend: &str, profile: &str) -> Option<AccountMeta> {
+        let id = store::account_id(backend, profile);
+        let pos = self.orphans.iter().position(|m| m.id == id)?;
+        Some(self.orphans.remove(pos))
+    }
+
+    /// Keeps the stored data of an account that did not start.
+    pub fn park_meta(&mut self, meta: AccountMeta) {
+        if !self.order.contains(&meta.id) {
+            self.order.push(meta.id.clone());
         }
-        if let Some(s) = self.slots.get_mut(backend) {
-            s.accounts = accounts;
+        if !self.orphans.iter().any(|m| m.id == meta.id) {
+            self.orphans.push(meta);
         }
     }
 
-    /// Replaces the conversation list of a backend.
-    pub fn set_conversations(&mut self, backend: usize, conversations: Vec<Conversation>) {
-        if let Some(s) = self.slots.get_mut(backend) {
-            s.conversations = conversations;
+    /// Backend id and profile of every account, running or not.
+    pub fn all_profiles(&self) -> Vec<(String, String)> {
+        self.store_data()
+            .accounts
+            .into_iter()
+            .map(|m| (m.backend, m.profile))
+            .collect()
+    }
+
+    /// The ids of the stored accounts of a backend, in store order.
+    pub fn stored_profiles(&self, backend: &str) -> Vec<String> {
+        self.orphans
+            .iter()
+            .filter(|m| m.backend == backend)
+            .map(|m| m.profile.clone())
+            .collect()
+    }
+
+    pub fn profile_in_use(&self, profile: &str) -> bool {
+        self.slots.iter().any(|s| s.meta.profile == profile)
+            || self.orphans.iter().any(|m| m.profile == profile)
+    }
+
+    /// Fills in label, colour and abbreviation that the person has not set.
+    pub fn complete_meta(&self, meta: &mut AccountMeta, server: Option<&str>, name: &str) {
+        if meta.label.is_empty() {
+            meta.label = suggest::label_for(server, name);
+        }
+        if meta.color.is_empty() {
+            let used: Vec<String> = self.slots.iter().map(|s| s.meta.color.clone()).collect();
+            meta.color = suggest::colour_for(&meta.label, &used);
+        }
+        if meta.abbr.is_empty() {
+            meta.abbr = suggest::abbr_for(&meta.label);
         }
     }
 
-    pub fn set_presence(&mut self, backend: usize, presence: Presence) {
-        if let Some(s) = self.slots.get_mut(backend) {
-            s.presence = presence;
-        }
-    }
-
-    pub fn set_connection(&mut self, backend: usize, connection: Option<ConnectionState>) {
-        if let Some(s) = self.slots.get_mut(backend) {
-            s.connection = connection;
-        }
-    }
-
-    /// Forgets everything of a backend (sign-out, no account).
-    pub fn clear_backend(&mut self, backend: usize) {
-        let Some(s) = self.slots.get_mut(backend) else {
-            return;
-        };
-        s.accounts.clear();
-        s.conversations.clear();
-        s.presence = Presence::Unknown;
-        s.connection = None;
-        self.unread
-            .retain(|id, _| ids::decode(id).is_none_or(|(b, _)| b != backend));
+    /// An account that runs now. Another slot of the same backend with the
+    /// same account refuses it (`false`).
+    pub fn add_slot(
+        &mut self,
+        meta: AccountMeta,
+        account: Account,
+        caps: Capabilities,
+        sheet: DataSheet,
+    ) -> bool {
         if self
-            .selected
-            .as_ref()
-            .is_some_and(|sel| sel.backend == backend)
+            .slots
+            .iter()
+            .any(|s| s.meta.backend == meta.backend && s.account.id == account.id)
         {
+            return false;
+        }
+        if !self.order.contains(&meta.id) {
+            self.order.push(meta.id.clone());
+        }
+        let rank = |id: &str, order: &[String]| order.iter().position(|o| o == id);
+        let at = self
+            .slots
+            .iter()
+            .position(|s| rank(&s.meta.id, &self.order) > rank(&meta.id, &self.order))
+            .unwrap_or(self.slots.len());
+        self.slots.insert(
+            at,
+            Slot {
+                meta,
+                account,
+                caps,
+                sheet,
+                state: AccState::Connecting,
+                presence: Presence::Unknown,
+                security: None,
+                conv_security: HashMap::new(),
+                conversations: Vec::new(),
+                sends_unread: false,
+            },
+        );
+        true
+    }
+
+    /// Forgets an account for good (sign-out).
+    pub fn remove_slot(&mut self, key: &str) {
+        self.slots.retain(|s| s.meta.id != key);
+        self.orphans.retain(|m| m.id != key);
+        self.order.retain(|o| o != key);
+        self.forget(key);
+    }
+
+    fn forget(&mut self, key: &str) {
+        let prefix = format!("{key}|");
+        self.unread.retain(|k, _| !k.starts_with(&prefix));
+        self.unlocked.retain(|(k, _)| !k.starts_with(&prefix));
+        self.traffic.remove_account(key);
+        if self.selected.as_ref().is_some_and(|s| s.account == key) {
+            self.deselect();
+        }
+        if self.sheet_account == key {
+            self.sheet_account.clear();
+        }
+    }
+
+    pub fn set_accounts_state(&mut self, key: &str, state: AccState) {
+        if let Some(s) = self.slot_mut(key) {
+            s.state = state;
+            if state == AccState::Blocked {
+                s.conversations.clear();
+                s.security = None;
+                s.conv_security.clear();
+                s.presence = Presence::Unknown;
+            }
+        }
+        if state == AccState::Blocked && self.selected.as_ref().is_some_and(|s| s.account == key) {
             self.deselect();
         }
     }
 
-    pub fn signed_in(&self) -> bool {
-        self.slots.iter().any(|s| !s.accounts.is_empty())
+    /// A backend call of this account failed.
+    pub fn account_failed(&mut self, key: &str, kind: ErrorKind) {
+        if kind == ErrorKind::InsecureConnection {
+            self.set_accounts_state(key, AccState::Blocked);
+            return;
+        }
+        if self
+            .slot(key)
+            .is_some_and(|s| s.state == AccState::Connecting)
+        {
+            self.set_accounts_state(key, AccState::Offline);
+        }
+        // An instance that is not signed in has nothing to tell.
+        if kind != ErrorKind::NotSignedIn {
+            self.set_error(kind);
+        }
     }
 
-    pub fn has_accounts(&self, backend: usize) -> bool {
-        self.slots
-            .get(backend)
-            .is_some_and(|s| !s.accounts.is_empty())
+    pub fn set_conversations(&mut self, key: &str, conversations: Vec<Conversation>) {
+        let selected = self.selected.as_ref().map(|s| s.key.clone());
+        let mut counters = Vec::new();
+        for c in &conversations {
+            let ck = conv_key(key, &c.id.0);
+            let local = self.unread.get(&ck).copied().unwrap_or(0);
+            let count = if Some(&ck) == selected.as_ref() {
+                0
+            } else if c.unread > 0 {
+                c.unread
+            } else {
+                local
+            };
+            counters.push((ck, count));
+        }
+        let prefix = format!("{key}|");
+        self.unread.retain(|k, _| !k.starts_with(&prefix));
+        self.unread
+            .extend(counters.into_iter().filter(|(_, n)| *n > 0));
+        if let Some(s) = self.slot_mut(key) {
+            s.conversations = conversations;
+        }
+    }
+
+    pub fn set_presence(&mut self, key: &str, presence: Presence) {
+        if let Some(s) = self.slot_mut(key) {
+            s.presence = presence;
+        }
+    }
+
+    pub fn set_security(&mut self, key: &str, conversation: Option<&str>, info: SecurityInfo) {
+        if let Some(s) = self.slot_mut(key) {
+            match conversation {
+                None => s.security = Some(info),
+                Some(c) => {
+                    s.conv_security.insert(c.to_string(), info);
+                }
+            }
+        }
+    }
+
+    /// After a reconnect the protection may have changed: forget what is known.
+    pub fn clear_conversation_security(&mut self, key: &str) {
+        if let Some(s) = self.slot_mut(key) {
+            s.conv_security.clear();
+        }
+    }
+
+    pub fn selected_conversation(&self) -> Option<(String, ConversationId)> {
+        self.selected
+            .as_ref()
+            .map(|s| (s.account.clone(), s.id.clone()))
+    }
+
+    // ---- the person's choices per account ----
+
+    pub fn rename_account(&mut self, key: &str, label: &str) -> bool {
+        let Some(label) = store::clean_label(label) else {
+            return false;
+        };
+        self.slot_mut(key).map(|s| s.meta.label = label).is_some()
+    }
+
+    pub fn set_account_color(&mut self, key: &str, color: &str) -> bool {
+        let Some(color) = store::clean_color(color) else {
+            return false;
+        };
+        self.slot_mut(key).map(|s| s.meta.color = color).is_some()
+    }
+
+    pub fn set_account_abbr(&mut self, key: &str, abbr: &str) -> bool {
+        let Some(abbr) = store::clean_abbr(abbr) else {
+            return false;
+        };
+        self.slot_mut(key).map(|s| s.meta.abbr = abbr).is_some()
+    }
+
+    pub fn set_account_area(&mut self, key: &str, area: &str) -> bool {
+        let area = (!area.is_empty()).then(|| area.to_string());
+        if area
+            .as_ref()
+            .is_some_and(|a| !self.areas.iter().any(|x| x.id == *a))
+        {
+            return false;
+        }
+        self.slot_mut(key).map(|s| s.meta.area = area).is_some()
+    }
+
+    pub fn set_allow_unprotected(&mut self, key: &str, allowed: bool) -> bool {
+        self.slot_mut(key)
+            .map(|s| s.meta.allow_unprotected = allowed)
+            .is_some()
+    }
+
+    pub fn set_read_receipts(&mut self, key: &str, on: bool) -> bool {
+        self.slot_mut(key)
+            .map(|s| s.meta.read_receipts = on)
+            .is_some()
+    }
+
+    pub fn set_typing_indicator(&mut self, key: &str, on: bool) -> bool {
+        self.slot_mut(key)
+            .map(|s| s.meta.typing_indicator = on)
+            .is_some()
+    }
+
+    /// Switches an optional feature. `None` when the account or the feature
+    /// is unknown or the feature is not optional; else the settings to push.
+    pub fn set_feature_enabled(
+        &mut self,
+        key: &str,
+        feat: &str,
+        on: bool,
+    ) -> Option<PrivacySettings> {
+        let slot = self.slot_mut(key)?;
+        if !slot
+            .sheet
+            .flows
+            .iter()
+            .any(|f| f.feature == feat && f.optional)
+        {
+            return None;
+        }
+        match feat {
+            feature::READ_RECEIPTS => slot.meta.read_receipts = on,
+            feature::TYPING => slot.meta.typing_indicator = on,
+            _ if on => {
+                slot.meta.disabled_features.remove(feat);
+            }
+            _ => {
+                slot.meta.disabled_features.insert(feat.to_string());
+            }
+        }
+        Some(privacy_of(&slot.meta))
+    }
+
+    pub fn privacy(&self, key: &str) -> Option<PrivacySettings> {
+        self.slot(key).map(|s| privacy_of(&s.meta))
+    }
+
+    pub fn policy(&self, key: &str) -> Option<SecurityPolicy> {
+        self.slot(key).map(|s| SecurityPolicy {
+            allow_unprotected: s.meta.allow_unprotected,
+            require_quantum_safe: self.require_quantum_safe,
+        })
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.slots.iter().map(|s| s.meta.id.clone()).collect()
+    }
+
+    // ---- areas ----
+
+    pub fn create_area(&mut self, name: &str, id: String) -> Option<String> {
+        let name = store::clean_area_name(name)?;
+        if self.areas.len() >= store::MAX_AREAS || self.areas.iter().any(|a| a.id == id) {
+            return None;
+        }
+        self.areas.push(Area {
+            id: id.clone(),
+            name,
+        });
+        Some(id)
+    }
+
+    pub fn rename_area(&mut self, id: &str, name: &str) -> bool {
+        let Some(name) = store::clean_area_name(name) else {
+            return false;
+        };
+        self.areas
+            .iter_mut()
+            .find(|a| a.id == id)
+            .map(|a| a.name = name)
+            .is_some()
+    }
+
+    pub fn delete_area(&mut self, id: &str) -> bool {
+        let before = self.areas.len();
+        self.areas.retain(|a| a.id != id);
+        for m in self
+            .slots
+            .iter_mut()
+            .map(|s| &mut s.meta)
+            .chain(self.orphans.iter_mut())
+        {
+            if m.area.as_deref() == Some(id) {
+                m.area = None;
+            }
+        }
+        if self.current_area == id {
+            self.current_area.clear();
+        }
+        self.areas.len() != before
+    }
+
+    pub fn select_area(&mut self, id: &str) {
+        self.current_area = if self.areas.iter().any(|a| a.id == id) {
+            id.to_string()
+        } else {
+            String::new()
+        };
+    }
+
+    pub fn area_id_in_use(&self, id: &str) -> bool {
+        self.areas.iter().any(|a| a.id == id)
+    }
+
+    // ---- the store ----
+
+    pub fn store_data(&self) -> StoreData {
+        let find = |id: &str| {
+            self.slots
+                .iter()
+                .map(|s| &s.meta)
+                .chain(&self.orphans)
+                .find(|m| m.id == id)
+                .cloned()
+        };
+        StoreData {
+            areas: self.areas.clone(),
+            accounts: self.order.iter().filter_map(|id| find(id)).collect(),
+        }
+    }
+
+    /// Back to the empty first-run state (after the local data was deleted).
+    pub fn reset(&mut self, settings: &Settings) {
+        let revision = self.revision + 1;
+        let backends = std::mem::take(&mut self.backends);
+        *self = Self::new(Init {
+            backends,
+            store: StoreData::default(),
+            settings,
+            language: &settings.language,
+            theme: &settings.theme,
+            traffic: TrafficLog::default(),
+        });
+        self.revision = revision;
+    }
+
+    // ---- traffic ----
+
+    pub fn clear_traffic(&mut self) {
+        self.traffic.clear();
+    }
+
+    pub fn prune_traffic(&mut self, now: i64) -> bool {
+        self.traffic.prune(now)
+    }
+
+    pub fn traffic_file_text(&self) -> String {
+        self.traffic.to_file_text()
     }
 
     // ---- events ----
 
-    /// Applies an event of backend `backend`. Returns `true` when the
-    /// conversation list has to be loaded again (unknown conversation).
-    pub fn apply_event(&mut self, backend: usize, event: Event) -> bool {
+    /// Applies an event of the account `key`.
+    pub fn apply_event(&mut self, key: &str, event: Event) -> Applied {
+        let mut applied = Applied::default();
         match event {
-            Event::Connection(c) => self.set_connection(backend, Some(c)),
+            Event::Connection(ConnectionState::Connected) => {
+                self.set_accounts_state(key, AccState::Connected);
+            }
+            Event::Connection(_) => self.set_accounts_state(key, AccState::Reconnecting),
             Event::Presence { account, presence } => {
-                if let Some(s) = self.slots.get_mut(backend)
-                    && s.accounts.iter().any(|a| a.id == account)
+                if let Some(s) = self.slot_mut(key)
+                    && s.account.id == account
                 {
                     s.presence = presence;
                 }
             }
-            Event::Message(m) => return self.apply_message(backend, &m),
+            Event::Message(m) => applied.reload = self.apply_message(key, &m),
+            Event::Unread {
+                conversation,
+                count,
+            } => {
+                let ck = conv_key(key, &conversation.0);
+                if let Some(s) = self.slot_mut(key) {
+                    s.sends_unread = true;
+                }
+                let selected = self.selected.as_ref().is_some_and(|s| s.key == ck);
+                if count == 0 || selected {
+                    self.unread.remove(&ck);
+                } else {
+                    self.unread.insert(ck, count);
+                }
+            }
+            Event::Traffic(rec) => applied.traffic = Some(self.traffic.push(key, &rec)),
             _ => {}
         }
-        false
+        applied
     }
 
-    fn apply_message(&mut self, backend: usize, m: &Message) -> bool {
-        let encoded = ids::encode(backend, &m.conversation.0);
-        let selected = self.selected.as_ref().is_some_and(|s| s.encoded == encoded);
+    fn apply_message(&mut self, key: &str, m: &Message) -> bool {
+        let ck = conv_key(key, &m.conversation.0);
+        let selected = self.selected.as_ref().is_some_and(|s| s.key == ck);
+        let counts = self.slot(key).is_some_and(|s| !s.sends_unread);
         if selected {
             self.upsert(Msg::from_message(m));
-        } else if !m.from_me {
-            *self.unread.entry(encoded).or_insert(0) += 1;
+        } else if !m.from_me && counts {
+            *self.unread.entry(ck).or_insert(0) += 1;
         }
         let Some(conv) = self
-            .slots
-            .get_mut(backend)
+            .slot_mut(key)
             .and_then(|s| s.conversations.iter_mut().find(|c| c.id == m.conversation))
         else {
             // shortcut: an unknown conversation reloads the whole list; an
@@ -395,30 +864,32 @@ impl State {
 
     // ---- selection and history ----
 
-    /// Selects a conversation (encoded id), marks it read and clears the
-    /// shown history. Returns what to load; `""` deselects.
-    pub fn select(&mut self, encoded: &str) -> Option<(usize, ConversationId)> {
-        if encoded.is_empty() {
+    /// Selects a conversation, marks it read locally and clears the shown
+    /// history. Returns what to load; `None` for an unknown conversation. An
+    /// empty `conversation` deselects.
+    pub fn select(&mut self, account: &str, conversation: &str) -> Option<SelectJob> {
+        if conversation.is_empty() {
             self.deselect();
             return None;
         }
-        let (b, raw) = ids::decode(encoded)?;
-        let conv = self
-            .slots
-            .get(b)?
-            .conversations
-            .iter()
-            .find(|c| c.id.0 == raw)?;
+        let slot = self.slot(account)?;
+        let conv = slot.conversations.iter().find(|c| c.id.0 == conversation)?;
         let (id, title) = (conv.id.clone(), self.display_title(conv));
-        self.unread.remove(encoded);
+        let job = SelectJob {
+            account_key: account.to_string(),
+            account: slot.account.id.clone(),
+            conversation: id.clone(),
+        };
+        let key = conv_key(account, conversation);
+        self.unread.remove(&key);
         self.title = title;
         self.messages.clear();
         self.selected = Some(Selected {
-            backend: b,
-            id: id.clone(),
-            encoded: encoded.to_string(),
+            account: account.to_string(),
+            id,
+            key,
         });
-        Some((b, id))
+        Some(job)
     }
 
     fn deselect(&mut self) {
@@ -431,14 +902,14 @@ impl State {
     /// sent while loading stay, without duplicates.
     pub fn set_history(
         &mut self,
-        backend: usize,
+        account: &str,
         conversation: &ConversationId,
         loaded: &[Message],
     ) {
         if !self
             .selected
             .as_ref()
-            .is_some_and(|s| s.backend == backend && s.id == *conversation)
+            .is_some_and(|s| s.account == account && s.id == *conversation)
         {
             return;
         }
@@ -456,6 +927,20 @@ impl State {
         self.messages = merged;
     }
 
+    pub fn unlock_external(&mut self, account: &str, conversation: &str, message: &str) {
+        if self.slot(account).is_some() && !message.is_empty() {
+            self.unlocked
+                .insert((conv_key(account, conversation), message.to_string()));
+        }
+    }
+
+    pub fn external_allowed(&self, account: &str, conversation: &str, message: &str) -> bool {
+        !self.load_external_on_click
+            || self
+                .unlocked
+                .contains(&(conv_key(account, conversation), message.to_string()))
+    }
+
     // ---- sending ----
 
     /// Shows a pending message in the selected conversation. `None` for an
@@ -466,12 +951,9 @@ impl State {
             return None;
         }
         let sel = self.selected.as_ref()?;
-        let (backend, conversation, encoded) = (sel.backend, sel.id.clone(), sel.encoded.clone());
-        let sender = self
-            .slots
-            .get(backend)
-            .and_then(|s| s.accounts.iter().find(|a| a.active).or(s.accounts.first()))
-            .map_or_else(String::new, |a| a.display_name.clone());
+        let (account_key, conversation) = (sel.account.clone(), sel.id.clone());
+        let slot = self.slot(&account_key)?;
+        let (account, sender) = (slot.account.id.clone(), slot.account.display_name.clone());
         self.next_local += 1;
         let local_id = format!("{LOCAL_PREFIX}{}", self.next_local);
         let now = now_ms();
@@ -484,17 +966,17 @@ impl State {
             pending: true,
             failed: false,
         });
-        if let Some(conv) = self.slots.get_mut(backend).and_then(|s| {
-            s.conversations
-                .iter_mut()
-                .find(|c| ids::encode(backend, &c.id.0) == encoded)
-        }) {
+        if let Some(conv) = self
+            .slot_mut(&account_key)
+            .and_then(|s| s.conversations.iter_mut().find(|c| c.id == conversation))
+        {
             conv.preview = Some(preview_of(text));
             conv.last_activity_ms = Some(now);
         }
         Some(SendJob {
             local_id,
-            backend,
+            account_key,
+            account,
             conversation,
             text: text.to_string(),
         })
@@ -518,6 +1000,11 @@ impl State {
         self.sign_in_state = "idle";
         self.sign_in_url.clear();
         self.sign_in_code.clear();
+        self.sign_in_backend.clear();
+    }
+
+    pub fn sign_in_started(&mut self, backend: &str) {
+        self.sign_in_backend = backend.to_string();
     }
 
     pub fn sign_in_prompt(&mut self, browser: bool, url: &str, code: Option<&str>) {
@@ -527,16 +1014,26 @@ impl State {
         self.sign_in_code = code.unwrap_or_default().to_string();
     }
 
-    pub fn sign_in_done(&mut self) {
+    pub fn sign_in_done(&mut self, added: &str) {
+        let backend = std::mem::take(&mut self.sign_in_backend);
         self.sign_in_state = "done";
         self.sign_in_url.clear();
         self.sign_in_code.clear();
+        self.last_added = added.to_string();
+        self.sign_in_backend = backend;
     }
 
     pub fn sign_in_failed(&mut self, kind: ErrorKind) {
         self.sign_in_reset();
         self.sign_in_state = "failed";
         self.set_error(kind);
+    }
+
+    /// The sign-in worked but the account is already there.
+    pub fn sign_in_duplicate(&mut self) {
+        self.sign_in_reset();
+        self.sign_in_state = "failed";
+        self.error = ERROR_ACCOUNT_EXISTS;
     }
 
     /// Leaves a `failed` sign-in together with its error text.
@@ -547,86 +1044,271 @@ impl State {
         self.sign_in_reset();
     }
 
+    pub fn backend_info(&self, id: &str) -> Option<&BackendInfo> {
+        self.backends.iter().find(|b| b.id == id)
+    }
+
     // ---- output ----
 
-    pub fn snapshot(&self) -> Snapshot {
-        let accounts: Vec<AccountJson> = self
-            .slots
+    fn account_unread(&self, slot: &Slot) -> u32 {
+        slot.conversations
             .iter()
-            .enumerate()
-            .flat_map(|(b, s)| {
-                s.accounts.iter().map(move |a| AccountJson {
-                    id: ids::encode(b, &a.id.0),
-                    backend: &s.backend,
-                    name: &a.display_name,
-                    kind: match a.kind {
-                        AccountKind::Work => "work",
-                        _ => "personal",
-                    },
-                    active: a.active,
-                    presence: if a.active {
-                        presence_name(s.presence)
-                    } else {
-                        "unknown"
-                    },
-                })
+            .filter(|c| !c.muted)
+            .map(|c| {
+                self.unread
+                    .get(&conv_key(&slot.meta.id, &c.id.0))
+                    .copied()
+                    .unwrap_or(0)
             })
-            .collect();
-        let mut conversations: Vec<ConversationJson> = self
+            .sum()
+    }
+
+    fn selected_slot(&self) -> Option<&Slot> {
+        self.selected.as_ref().and_then(|s| self.slot(&s.account))
+    }
+
+    fn in_current_area(&self, slot: &Slot) -> bool {
+        self.current_area.is_empty()
+            || slot.meta.area.as_deref() == Some(self.current_area.as_str())
+    }
+
+    pub fn accounts_rows(&self) -> Vec<AccountRow> {
+        self.slots
+            .iter()
+            .map(|s| {
+                let c = s.caps;
+                AccountRow {
+                    account_id: s.meta.id.clone(),
+                    backend: s.meta.backend.clone(),
+                    name: s.account.display_name.clone(),
+                    label: s.meta.label.clone(),
+                    color: s.meta.color.clone(),
+                    abbr: s.meta.abbr.clone(),
+                    area_id: s.meta.area.clone().unwrap_or_default(),
+                    kind: account_kind_name(s.account.kind).into(),
+                    state: s.state.name().into(),
+                    error_text: if s.state == AccState::Blocked {
+                        self.tr(error_key(ErrorKind::InsecureConnection), None)
+                    } else {
+                        String::new()
+                    },
+                    presence: presence_name(s.presence).into(),
+                    level: s.level().into(),
+                    unread: self.account_unread(s),
+                    allow_unprotected: s.meta.allow_unprotected,
+                    read_receipts: s.meta.read_receipts,
+                    typing_indicator: s.meta.typing_indicator,
+                    caps: caps_array(c),
+                }
+            })
+            .collect()
+    }
+
+    pub fn areas_rows(&self) -> Vec<AreaRow> {
+        self.areas
+            .iter()
+            .map(|a| {
+                let members = self
+                    .slots
+                    .iter()
+                    .filter(|s| s.meta.area.as_deref() == Some(a.id.as_str()));
+                AreaRow {
+                    area_id: a.id.clone(),
+                    name: a.name.clone(),
+                    unread: members.clone().map(|s| self.account_unread(s)).sum(),
+                    account_count: u32::try_from(members.count()).unwrap_or(u32::MAX),
+                }
+            })
+            .collect()
+    }
+
+    pub fn conversation_rows(&self) -> Vec<ConvRow> {
+        let mut rows: Vec<ConvRow> = self
             .slots
             .iter()
-            .enumerate()
-            .flat_map(|(b, s)| {
+            .filter(|s| s.state != AccState::Blocked && self.in_current_area(s))
+            .flat_map(|s| {
                 s.conversations.iter().map(move |c| {
-                    let id = ids::encode(b, &c.id.0);
-                    ConversationJson {
-                        unread: self.unread.get(&id).copied().unwrap_or(0),
-                        id,
-                        backend: &s.backend,
+                    let key = conv_key(&s.meta.id, &c.id.0);
+                    ConvRow {
+                        unread: self.unread.get(&key).copied().unwrap_or(0),
+                        key,
+                        account_id: s.meta.id.clone(),
+                        conv_id: c.id.0.clone(),
                         title: self.display_title(c),
-                        kind: match c.kind {
-                            ConversationKind::Group => "group",
-                            ConversationKind::Channel => "channel",
-                            ConversationKind::Notes => "notes",
-                            _ => "direct",
-                        },
-                        preview: c.preview.as_deref().unwrap_or(""),
+                        kind: conversation_kind_name(c.kind).into(),
+                        preview: c.preview.clone().unwrap_or_default(),
                         last_activity_ms: c.last_activity_ms.unwrap_or(0),
                         muted: c.muted,
+                        account_color: s.meta.color.clone(),
+                        account_abbr: s.meta.abbr.clone(),
+                        account_name: s.meta.label.clone(),
+                        level: s.conv_level(&c.id.0).into(),
                     }
                 })
             })
             .collect();
-        // Stable: equal times keep the backend order. Unknown times go last.
-        conversations.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
-        let presence = self
-            .slots
+        // Stable: equal times keep the account order. Unknown times go last.
+        rows.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        rows
+    }
+
+    pub fn message_rows(&self) -> Vec<MsgRow> {
+        let Some(sel) = &self.selected else {
+            return Vec::new();
+        };
+        self.messages
             .iter()
-            .find(|s| !s.accounts.is_empty())
+            .map(|m| MsgRow {
+                id: m.id.clone(),
+                sender: m.sender.clone(),
+                text: m.text.clone(),
+                sent_at_ms: m.sent_at_ms,
+                from_me: m.from_me,
+                pending: m.pending,
+                failed: m.failed,
+                external_unlocked: self.unlocked.contains(&(sel.key.clone(), m.id.clone())),
+            })
+            .collect()
+    }
+
+    pub fn traffic_rows(&self) -> Vec<TrafficRow> {
+        self.traffic
+            .newest_first()
+            .map(|e| {
+                let slot = self.slot(&e.account);
+                TrafficRow {
+                    seq: i64::try_from(e.seq).unwrap_or(i64::MAX),
+                    time_ms: e.time_ms,
+                    host: e.host.clone(),
+                    feature: e.feature.clone(),
+                    category: e.category.to_string(),
+                    bytes_out: i64::try_from(e.bytes_out).unwrap_or(i64::MAX),
+                    bytes_in: i64::try_from(e.bytes_in).unwrap_or(i64::MAX),
+                    account_id: e.account.clone(),
+                    account_label: slot.map_or_else(String::new, |s| s.meta.label.clone()),
+                    account_color: slot.map_or_else(String::new, |s| s.meta.color.clone()),
+                }
+            })
+            .collect()
+    }
+
+    pub fn set_sheet_account(&mut self, key: &str) {
+        self.sheet_account = if self.slot(key).is_some() {
+            key.to_string()
+        } else {
+            String::new()
+        };
+    }
+
+    pub fn sheet_rows(&self) -> Vec<SheetRow> {
+        let Some(slot) = self.slot(&self.sheet_account) else {
+            return Vec::new();
+        };
+        let privacy = privacy_of(&slot.meta);
+        slot.sheet
+            .flows
+            .iter()
+            .map(|f| SheetRow {
+                feature: f.feature.clone(),
+                hosts: f.hosts.join(", "),
+                categories: f
+                    .categories
+                    .iter()
+                    .map(|c| super::traffic::category_name(*c))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                third_party: f.third_party,
+                optional: f.optional,
+                enabled: !f.optional
+                    || match f.feature.as_str() {
+                        feature::READ_RECEIPTS => privacy.read_receipts,
+                        feature::TYPING => privacy.typing_indicator,
+                        other => privacy.feature_enabled(other),
+                    },
+            })
+            .collect()
+    }
+
+    /// The JSON for the security details dialog.
+    pub fn security_details(&self, account: &str, conversation: &str) -> String {
+        let Some(slot) = self.slot(account) else {
+            return "{}".into();
+        };
+        let info = if conversation.is_empty() {
+            slot.security.as_ref()
+        } else {
+            slot.conv_security
+                .get(conversation)
+                .or(slot.security.as_ref())
+        };
+        let level = if conversation.is_empty() {
+            slot.level()
+        } else {
+            slot.conv_level(conversation)
+        };
+        let mut v = json!({
+            "accountId": account,
+            "convId": conversation,
+            "level": level,
+            "known": info.is_some() && slot.state != AccState::Blocked,
+            "transport": Value::Null,
+            "e2e": Value::Null,
+            "policy": {
+                "allowUnprotected": slot.meta.allow_unprotected,
+                "requireQuantumSafe": self.require_quantum_safe,
+            },
+        });
+        if let Some(i) = info.filter(|_| slot.state != AccState::Blocked) {
+            v["transport"] = json!({
+                "secure": i.transport.secure,
+                "tlsVersion": i.transport.tls_version,
+                "keyExchange": i.transport.key_exchange,
+                "postQuantum": i.transport.post_quantum,
+                "host": i.transport.host,
+            });
+            v["e2e"] = json!({
+                "enabled": i.end_to_end.enabled,
+                "method": i.end_to_end.method,
+                "postQuantum": i.end_to_end.post_quantum,
+                "verification": match i.end_to_end.verification {
+                    Verification::Unverified => "unverified",
+                    Verification::Verified => "verified",
+                    _ => "notApplicable",
+                },
+            });
+        }
+        v.to_string()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let selected = self.selected_slot();
+        let first = self.slots.first();
+        let caps = selected.map_or([false; 8], |s| caps_array(s.caps));
+        let presence = selected
+            .or(first)
             .map_or("unknown", |s| presence_name(s.presence));
-        let states: Vec<_> = self.slots.iter().filter_map(|s| s.connection).collect();
-        let connection = if states.contains(&ConnectionState::Connected) {
+        let connection = if self.slots.iter().any(|s| s.state == AccState::Connected) {
             "connected"
-        } else if states.contains(&ConnectionState::Reconnecting) {
+        } else if self.slots.iter().any(|s| s.state == AccState::Reconnecting) {
             "reconnecting"
         } else {
             "offline"
         };
+        let backends: Vec<Value> = self
+            .backends
+            .iter()
+            .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "kinds": b.kinds}))
+            .collect();
+        let conv_level = self
+            .selected
+            .as_ref()
+            .zip(selected)
+            .map_or("unknown", |(sel, s)| s.conv_level(&sel.id.0));
         Snapshot {
             signed_in: self.signed_in(),
-            accounts_json: to_json(&accounts),
-            conversations_json: to_json(&conversations),
-            messages_json: to_json(&self.messages),
-            current_conversation: self
-                .selected
-                .as_ref()
-                .map_or_else(String::new, |s| s.encoded.clone()),
-            current_title: self.title.clone(),
-            presence: presence.into(),
             connection: connection.into(),
-            sign_in_state: self.sign_in_state.into(),
-            sign_in_url: self.sign_in_url.clone(),
-            sign_in_code: self.sign_in_code.clone(),
+            busy: self.busy > 0,
             error_text: if self.error.is_empty() {
                 String::new()
             } else {
@@ -635,11 +1317,75 @@ impl State {
             language: self.language.clone(),
             theme: self.theme.clone(),
             revision: self.revision,
-            busy: self.busy > 0,
+            sign_in_state: self.sign_in_state.into(),
+            sign_in_url: self.sign_in_url.clone(),
+            sign_in_code: self.sign_in_code.clone(),
+            sign_in_backend: self.sign_in_backend.clone(),
+            last_added_account: self.last_added.clone(),
+            backends_json: Value::Array(backends).to_string(),
+            current_area: self.current_area.clone(),
+            all_unread: self.slots.iter().map(|s| self.account_unread(s)).sum(),
+            current_key: self
+                .selected
+                .as_ref()
+                .map_or_else(String::new, |s| s.key.clone()),
+            current_account_id: self
+                .selected
+                .as_ref()
+                .map_or_else(String::new, |s| s.account.clone()),
+            current_conv_id: self
+                .selected
+                .as_ref()
+                .map_or_else(String::new, |s| s.id.0.clone()),
+            current_title: self.title.clone(),
+            current_account_name: selected.map_or_else(String::new, |s| s.meta.label.clone()),
+            current_account_color: selected.map_or_else(String::new, |s| s.meta.color.clone()),
+            current_account_abbr: selected.map_or_else(String::new, |s| s.meta.abbr.clone()),
+            current_account_state: selected.map_or("", |s| s.state.name()).into(),
+            current_level: conv_level.into(),
+            current_caps: caps,
+            presence: presence.into(),
+            require_quantum_safe: self.require_quantum_safe,
+            load_external_on_click: self.load_external_on_click,
+            notification_hide_content: self.notification_hide_content,
+            data_sheet_account: self.sheet_account.clone(),
         }
     }
 }
 
-fn to_json<T: Serialize>(v: &T) -> String {
-    serde_json::to_string(v).unwrap_or_else(|_| "[]".into())
+fn privacy_of(meta: &AccountMeta) -> PrivacySettings {
+    PrivacySettings {
+        read_receipts: meta.read_receipts,
+        typing_indicator: meta.typing_indicator,
+        disabled_features: meta.disabled_features.clone(),
+    }
+}
+
+fn caps_array(c: Capabilities) -> [bool; 8] {
+    [
+        c.calendar,
+        c.calls,
+        c.reactions,
+        c.attachments,
+        c.read_receipts,
+        c.typing_indicator,
+        c.presence,
+        c.link_previews,
+    ]
+}
+
+fn account_kind_name(k: AccountKind) -> &'static str {
+    match k {
+        AccountKind::Work => "work",
+        _ => "personal",
+    }
+}
+
+fn conversation_kind_name(k: ConversationKind) -> &'static str {
+    match k {
+        ConversationKind::Group => "group",
+        ConversationKind::Channel => "channel",
+        ConversationKind::Notes => "notes",
+        _ => "direct",
+    }
 }

@@ -12,6 +12,8 @@ error-not-found = Die Unterhaltung wurde nicht gefunden.
 error-permission-denied = Das darfst du nicht.
 error-invalid-input = Diese Eingabe ist nicht gültig.
 error-unsupported = Das wird nicht unterstützt.
+error-insecure-connection = Diese Verbindung ist nicht geschützt und wurde deshalb blockiert. Du kannst sie in den Kontoeinstellungen erlauben.
+error-account-exists = Dieses Konto ist schon hinzugefügt.
 
 presence-available = Verfügbar
 presence-busy = Beschäftigt
@@ -20,3 +22,6 @@ presence-away = Abwesend
 presence-brb = Bin gleich zurück
 presence-offline = Offline
 presence-unknown = Unbekannt
+
+core-area-suggest-work = Arbeit
+core-area-suggest-private = Privat

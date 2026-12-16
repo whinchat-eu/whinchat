@@ -7,7 +7,7 @@ use super::settings::{valid_language, valid_theme};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
-    /// Two synthetic backends instead of the real one.
+    /// Three synthetic accounts instead of the real backends.
     pub demo: bool,
     /// Overrides the saved language for this run only.
     pub language: Option<String>,
@@ -25,7 +25,23 @@ pub struct Options {
     pub delay: Option<u32>,
     /// With `--screenshot`: start the in-app sign-in of this kind (`personal` or `work`).
     pub sign_in: Option<String>,
+    /// With `--screenshot`: select the n-th area first (0 is the first).
+    pub area: Option<usize>,
+    /// With `--screenshot`: the account the view is about (0 is the first).
+    pub account: Option<usize>,
+    /// With `--screenshot`: the dialog or view to open, see the contract.
+    pub view: Option<String>,
 }
+
+/// The views `--view` knows; QML opens them.
+pub const VIEWS: &[&str] = &[
+    "settings",
+    "accountSettings",
+    "security",
+    "dataSheet",
+    "trafficLog",
+    "addAccount",
+];
 
 impl Options {
     /// `args` without the program name.
@@ -77,6 +93,27 @@ impl Options {
                     }
                     o.sign_in = Some(v);
                 }
+                "--area" => {
+                    let v = value("a number")?;
+                    o.area = Some(
+                        v.parse()
+                            .map_err(|_| format!("--area: '{v}' is not a number"))?,
+                    );
+                }
+                "--account" => {
+                    let v = value("a number")?;
+                    o.account = Some(
+                        v.parse()
+                            .map_err(|_| format!("--account: '{v}' is not a number"))?,
+                    );
+                }
+                "--view" => {
+                    let v = value("a view name")?;
+                    if !VIEWS.contains(&v.as_str()) {
+                        return Err(format!("--view: unknown view '{v}' ({})", VIEWS.join(", ")));
+                    }
+                    o.view = Some(v);
+                }
                 "--delay" => {
                     let v = value("milliseconds")?;
                     o.delay = Some(
@@ -122,6 +159,15 @@ mod tests {
         assert_eq!(o.language.as_deref(), Some("de"));
         assert_eq!(o.theme.as_deref(), Some("dark"));
         assert_eq!(o.settings, Some("/x/y.json".into()));
+    }
+
+    #[test]
+    fn screenshot_selectors() {
+        let o = parse(&["--area", "1", "--account=2", "--view", "dataSheet"]).unwrap();
+        assert_eq!((o.area, o.account), (Some(1), Some(2)));
+        assert_eq!(o.view.as_deref(), Some("dataSheet"));
+        assert!(parse(&["--view", "nope"]).is_err());
+        assert!(parse(&["--area", "x"]).is_err());
     }
 
     #[test]

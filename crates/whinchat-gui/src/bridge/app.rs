@@ -2,7 +2,8 @@
 //!
 //! It owns no state of its own. Properties mirror the core's [`Snapshot`];
 //! invokables forward to [`Core::dispatch`]. The core calls `notify_change`
-//! from any thread; the refresh then runs on the Qt thread.
+//! from any thread; the refresh then runs on the Qt thread. The lists live in
+//! the models of `models.rs`.
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -22,25 +23,48 @@ pub mod qobject {
         #[qml_element]
         #[qml_singleton]
         #[qproperty(bool, signed_in, cxx_name = "signedIn")]
-        #[qproperty(QString, accounts_json, cxx_name = "accountsJson")]
-        #[qproperty(QString, conversations_json, cxx_name = "conversationsJson")]
-        #[qproperty(QString, messages_json, cxx_name = "messagesJson")]
-        #[qproperty(QString, current_conversation, cxx_name = "currentConversation")]
-        #[qproperty(QString, current_title, cxx_name = "currentTitle")]
-        #[qproperty(QString, presence)]
         #[qproperty(QString, connection)]
-        #[qproperty(QString, sign_in_state, cxx_name = "signInState")]
-        #[qproperty(QString, sign_in_url, cxx_name = "signInUrl")]
-        #[qproperty(QString, sign_in_code, cxx_name = "signInCode")]
+        #[qproperty(bool, busy)]
         #[qproperty(QString, error_text, cxx_name = "errorText")]
         #[qproperty(QString, language)]
         #[qproperty(QString, theme)]
         #[qproperty(i32, revision)]
-        #[qproperty(bool, busy)]
+        #[qproperty(QString, sign_in_state, cxx_name = "signInState")]
+        #[qproperty(QString, sign_in_url, cxx_name = "signInUrl")]
+        #[qproperty(QString, sign_in_code, cxx_name = "signInCode")]
+        #[qproperty(QString, sign_in_backend, cxx_name = "signInBackend")]
+        #[qproperty(QString, last_added_account, cxx_name = "lastAddedAccount")]
+        #[qproperty(QString, backends_json, cxx_name = "backendsJson")]
+        #[qproperty(QString, current_area, cxx_name = "currentArea")]
+        #[qproperty(i32, all_unread, cxx_name = "allUnread")]
+        #[qproperty(QString, current_key, cxx_name = "currentKey")]
+        #[qproperty(QString, current_account_id, cxx_name = "currentAccountId")]
+        #[qproperty(QString, current_conv_id, cxx_name = "currentConvId")]
+        #[qproperty(QString, current_title, cxx_name = "currentTitle")]
+        #[qproperty(QString, current_account_name, cxx_name = "currentAccountName")]
+        #[qproperty(QString, current_account_color, cxx_name = "currentAccountColor")]
+        #[qproperty(QString, current_account_abbr, cxx_name = "currentAccountAbbr")]
+        #[qproperty(QString, current_account_state, cxx_name = "currentAccountState")]
+        #[qproperty(QString, current_level, cxx_name = "currentLevel")]
+        #[qproperty(bool, current_cap_calendar, cxx_name = "currentCapCalendar")]
+        #[qproperty(bool, current_cap_calls, cxx_name = "currentCapCalls")]
+        #[qproperty(bool, current_cap_reactions, cxx_name = "currentCapReactions")]
+        #[qproperty(bool, current_cap_attachments, cxx_name = "currentCapAttachments")]
+        #[qproperty(bool, current_cap_read_receipts, cxx_name = "currentCapReadReceipts")]
+        #[qproperty(
+            bool,
+            current_cap_typing_indicator,
+            cxx_name = "currentCapTypingIndicator"
+        )]
+        #[qproperty(bool, current_cap_presence, cxx_name = "currentCapPresence")]
+        #[qproperty(bool, current_cap_link_previews, cxx_name = "currentCapLinkPreviews")]
+        #[qproperty(QString, presence)]
+        #[qproperty(bool, require_quantum_safe, cxx_name = "requireQuantumSafe")]
+        #[qproperty(bool, load_external_on_click, cxx_name = "loadExternalOnClick")]
+        #[qproperty(bool, notification_hide_content, cxx_name = "notificationHideContent")]
+        #[qproperty(QString, data_sheet_account, cxx_name = "dataSheetAccount")]
         #[qproperty(QString, screenshot_spec, cxx_name = "screenshotSpec")]
         type App = super::AppRust;
-
-        /// Connects the object to the core; call once when the UI is up.
         #[qinvokable]
         fn init(self: Pin<&mut App>);
         #[qinvokable]
@@ -50,7 +74,13 @@ pub mod qobject {
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
         #[qinvokable]
         #[cxx_name = "beginSignIn"]
-        fn begin_sign_in(self: &App, kind: &QString, browser: bool);
+        fn begin_sign_in(
+            self: &App,
+            backend: &QString,
+            kind: &QString,
+            browser: bool,
+            server: &QString,
+        );
         #[qinvokable]
         #[cxx_name = "completeSignIn"]
         fn complete_sign_in(self: &App, address: &QString);
@@ -61,14 +91,87 @@ pub mod qobject {
         #[cxx_name = "signOut"]
         fn sign_out(self: &App, account_id: &QString);
         #[qinvokable]
+        #[cxx_name = "renameAccount"]
+        fn rename_account(self: &App, account_id: &QString, label: &QString);
+        #[qinvokable]
+        #[cxx_name = "setAccountColor"]
+        fn set_account_color(self: &App, account_id: &QString, color: &QString);
+        #[qinvokable]
+        #[cxx_name = "setAccountAbbr"]
+        fn set_account_abbr(self: &App, account_id: &QString, abbr: &QString);
+        #[qinvokable]
+        #[cxx_name = "setAccountArea"]
+        fn set_account_area(self: &App, account_id: &QString, area_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "setAllowUnprotected"]
+        fn set_allow_unprotected(self: &App, account_id: &QString, allowed: bool);
+        #[qinvokable]
+        #[cxx_name = "setReadReceipts"]
+        fn set_read_receipts(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setTypingIndicator"]
+        fn set_typing_indicator(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setPresence"]
+        fn set_presence_to(self: &App, account_id: &QString, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "createArea"]
+        fn create_area(self: &App, name: &QString) -> QString;
+        #[qinvokable]
+        #[cxx_name = "renameArea"]
+        fn rename_area(self: &App, area_id: &QString, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "deleteArea"]
+        fn delete_area(self: &App, area_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "selectArea"]
+        fn select_area(self: &App, area_id: &QString);
+        #[qinvokable]
         #[cxx_name = "selectConversation"]
-        fn select_conversation(self: &App, id: &QString);
+        fn select_conversation(self: &App, account_id: &QString, conv_id: &QString);
         #[qinvokable]
         #[cxx_name = "sendMessage"]
         fn send_message(self: &App, text: &QString);
         #[qinvokable]
-        #[cxx_name = "setPresence"]
-        fn set_presence_to(self: &App, name: &QString);
+        #[cxx_name = "unlockExternal"]
+        fn unlock_external(
+            self: &App,
+            account_id: &QString,
+            conv_id: &QString,
+            message_id: &QString,
+        );
+        #[qinvokable]
+        #[cxx_name = "externalContentAllowed"]
+        fn external_content_allowed(
+            self: &App,
+            account_id: &QString,
+            conv_id: &QString,
+            message_id: &QString,
+        ) -> bool;
+        #[qinvokable]
+        #[cxx_name = "securityDetails"]
+        fn security_details(self: &App, account_id: &QString, conv_id: &QString) -> QString;
+        #[qinvokable]
+        #[cxx_name = "setRequireQuantumSafe"]
+        fn set_require_quantum_safe_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setLoadExternalOnClick"]
+        fn set_load_external_on_click_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setNotificationHideContent"]
+        fn set_notification_hide_content_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "loadDataSheet"]
+        fn load_data_sheet(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "setFeatureEnabled"]
+        fn set_feature_enabled(self: &App, account_id: &QString, feature: &QString, enabled: bool);
+        #[qinvokable]
+        #[cxx_name = "clearTrafficLog"]
+        fn clear_traffic_log(self: &App);
+        #[qinvokable]
+        #[cxx_name = "deleteAllLocalData"]
+        fn delete_all_local_data(self: &App);
         #[qinvokable]
         #[cxx_name = "setLanguage"]
         fn set_language_to(self: &App, code: &QString);
@@ -84,27 +187,20 @@ pub mod qobject {
 }
 
 use core::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::OnceLock;
 
-use cxx_qt::{CxxQtThread, Threading};
+use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use whinchat_protocol::AccountKind;
 
-use crate::core::{Command, Core};
+use crate::core::{Command, Snapshot};
 
-static CORE: OnceLock<Arc<Core>> = OnceLock::new();
 /// JSON of the `--screenshot` test hook (empty in normal runs).
 static SCREENSHOT: OnceLock<String> = OnceLock::new();
-static UI: Mutex<Option<CxxQtThread<qobject::App>>> = Mutex::new(None);
 
 /// Prepares the embedded web view used by the sign-in window.
 pub fn init_web_view() {
     qobject::init_webview();
-}
-
-/// Hands the core to the bridge; call before the QML engine loads.
-pub fn install_core(core: Arc<Core>) {
-    let _ = CORE.set(core);
 }
 
 /// Hands the test hook's settings to QML; call before the engine loads.
@@ -112,99 +208,156 @@ pub fn install_screenshot(spec_json: String) {
     let _ = SCREENSHOT.set(spec_json);
 }
 
-/// Called by the core, from any thread, when its state changed.
-pub fn notify_change() {
-    let ui = UI.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(thread) = ui.as_ref() {
-        let _ = thread.queue(|app| app.refresh());
-    }
-}
-
 #[derive(Default)]
 pub struct AppRust {
     signed_in: bool,
-    accounts_json: QString,
-    conversations_json: QString,
-    messages_json: QString,
-    current_conversation: QString,
-    current_title: QString,
-    presence: QString,
     connection: QString,
-    sign_in_state: QString,
-    sign_in_url: QString,
-    sign_in_code: QString,
+    busy: bool,
     error_text: QString,
     language: QString,
     theme: QString,
     revision: i32,
-    busy: bool,
+    sign_in_state: QString,
+    sign_in_url: QString,
+    sign_in_code: QString,
+    sign_in_backend: QString,
+    last_added_account: QString,
+    backends_json: QString,
+    current_area: QString,
+    all_unread: i32,
+    current_key: QString,
+    current_account_id: QString,
+    current_conv_id: QString,
+    current_title: QString,
+    current_account_name: QString,
+    current_account_color: QString,
+    current_account_abbr: QString,
+    current_account_state: QString,
+    current_level: QString,
+    current_cap_calendar: bool,
+    current_cap_calls: bool,
+    current_cap_reactions: bool,
+    current_cap_attachments: bool,
+    current_cap_read_receipts: bool,
+    current_cap_typing_indicator: bool,
+    current_cap_presence: bool,
+    current_cap_link_previews: bool,
+    presence: QString,
+    require_quantum_safe: bool,
+    load_external_on_click: bool,
+    notification_hide_content: bool,
+    data_sheet_account: QString,
     screenshot_spec: QString,
 }
 
-fn core() -> Option<&'static Arc<Core>> {
-    CORE.get()
-}
-
 fn send(command: Command) {
-    if let Some(c) = core() {
+    if let Some(c) = super::core() {
         c.dispatch(command);
     }
 }
 
+fn kind_of(kind: &QString) -> AccountKind {
+    if kind.to_string() == "work" {
+        AccountKind::Work
+    } else {
+        AccountKind::Personal
+    }
+}
+
+fn q(v: &str) -> QString {
+    QString::from(v)
+}
+
 impl qobject::App {
     pub fn init(mut self: Pin<&mut Self>) {
-        *UI.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(self.qt_thread());
+        super::register_refresher(self.qt_thread(), Self::refresh);
         let spec = SCREENSHOT.get().map_or("", String::as_str);
-        self.as_mut().set_screenshot_spec(QString::from(spec));
+        self.as_mut().set_screenshot_spec(q(spec));
         self.refresh();
     }
 
     /// Copies the core's snapshot into the properties.
     fn refresh(mut self: Pin<&mut Self>) {
-        let Some(core) = core() else { return };
-        let s = core.snapshot();
-        let q = |v: &str| QString::from(v);
+        let Some(core) = super::core() else { return };
+        let s: Snapshot = core.snapshot();
         self.as_mut().set_signed_in(s.signed_in);
-        self.as_mut().set_accounts_json(q(&s.accounts_json));
-        self.as_mut()
-            .set_conversations_json(q(&s.conversations_json));
-        self.as_mut().set_messages_json(q(&s.messages_json));
-        self.as_mut()
-            .set_current_conversation(q(&s.current_conversation));
-        self.as_mut().set_current_title(q(&s.current_title));
-        self.as_mut().set_presence(q(&s.presence));
         self.as_mut().set_connection(q(&s.connection));
-        self.as_mut().set_sign_in_state(q(&s.sign_in_state));
-        self.as_mut().set_sign_in_url(q(&s.sign_in_url));
-        self.as_mut().set_sign_in_code(q(&s.sign_in_code));
+        self.as_mut().set_busy(s.busy);
         self.as_mut().set_error_text(q(&s.error_text));
         self.as_mut().set_language(q(&s.language));
         self.as_mut().set_theme(q(&s.theme));
         self.as_mut().set_revision(s.revision);
-        self.as_mut().set_busy(s.busy);
+        self.as_mut().set_sign_in_state(q(&s.sign_in_state));
+        self.as_mut().set_sign_in_url(q(&s.sign_in_url));
+        self.as_mut().set_sign_in_code(q(&s.sign_in_code));
+        self.as_mut().set_sign_in_backend(q(&s.sign_in_backend));
+        self.as_mut()
+            .set_last_added_account(q(&s.last_added_account));
+        self.as_mut().set_backends_json(q(&s.backends_json));
+        self.as_mut().set_current_area(q(&s.current_area));
+        self.as_mut()
+            .set_all_unread(i32::try_from(s.all_unread).unwrap_or(i32::MAX));
+        self.as_mut().set_current_key(q(&s.current_key));
+        self.as_mut()
+            .set_current_account_id(q(&s.current_account_id));
+        self.as_mut().set_current_conv_id(q(&s.current_conv_id));
+        self.as_mut().set_current_title(q(&s.current_title));
+        self.as_mut()
+            .set_current_account_name(q(&s.current_account_name));
+        self.as_mut()
+            .set_current_account_color(q(&s.current_account_color));
+        self.as_mut()
+            .set_current_account_abbr(q(&s.current_account_abbr));
+        self.as_mut()
+            .set_current_account_state(q(&s.current_account_state));
+        self.as_mut().set_current_level(q(&s.current_level));
+        let c = s.current_caps;
+        self.as_mut().set_current_cap_calendar(c[0]);
+        self.as_mut().set_current_cap_calls(c[1]);
+        self.as_mut().set_current_cap_reactions(c[2]);
+        self.as_mut().set_current_cap_attachments(c[3]);
+        self.as_mut().set_current_cap_read_receipts(c[4]);
+        self.as_mut().set_current_cap_typing_indicator(c[5]);
+        self.as_mut().set_current_cap_presence(c[6]);
+        self.as_mut().set_current_cap_link_previews(c[7]);
+        self.as_mut().set_presence(q(&s.presence));
+        self.as_mut()
+            .set_require_quantum_safe(s.require_quantum_safe);
+        self.as_mut()
+            .set_load_external_on_click(s.load_external_on_click);
+        self.as_mut()
+            .set_notification_hide_content(s.notification_hide_content);
+        self.as_mut()
+            .set_data_sheet_account(q(&s.data_sheet_account));
     }
 
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
-        let text = core().map_or_else(|| key.to_string(), |c| c.tr(&key.to_string(), None));
-        QString::from(text.as_str())
+        let text = super::core().map_or_else(|| key.to_string(), |c| c.tr(&key.to_string(), None));
+        q(&text)
     }
 
     pub fn tr_args(&self, key: &QString, args_json: &QString, _revision: i32) -> QString {
         let args = args_json.to_string();
-        let text = core().map_or_else(
+        let text = super::core().map_or_else(
             || key.to_string(),
             |c| c.tr(&key.to_string(), Some(args.as_str())),
         );
-        QString::from(text.as_str())
+        q(&text)
     }
 
-    pub fn begin_sign_in(&self, kind: &QString, browser: bool) {
-        let kind = if kind.to_string() == "work" {
-            AccountKind::Work
-        } else {
-            AccountKind::Personal
-        };
-        send(Command::BeginSignIn { kind, browser });
+    pub fn begin_sign_in(
+        &self,
+        backend: &QString,
+        kind: &QString,
+        browser: bool,
+        server: &QString,
+    ) {
+        send(Command::BeginSignIn {
+            backend: backend.to_string(),
+            kind: kind_of(kind),
+            browser,
+            server: server.to_string(),
+        });
     }
 
     pub fn complete_sign_in(&self, address: &QString) {
@@ -220,17 +373,146 @@ impl qobject::App {
         send(Command::SignOut(account_id.to_string()));
     }
 
-    pub fn select_conversation(&self, id: &QString) {
-        send(Command::Select(id.to_string()));
+    pub fn rename_account(&self, account_id: &QString, label: &QString) {
+        send(Command::RenameAccount(
+            account_id.to_string(),
+            label.to_string(),
+        ));
+    }
+
+    pub fn set_account_color(&self, account_id: &QString, color: &QString) {
+        send(Command::SetAccountColor(
+            account_id.to_string(),
+            color.to_string(),
+        ));
+    }
+
+    pub fn set_account_abbr(&self, account_id: &QString, abbr: &QString) {
+        send(Command::SetAccountAbbr(
+            account_id.to_string(),
+            abbr.to_string(),
+        ));
+    }
+
+    pub fn set_account_area(&self, account_id: &QString, area_id: &QString) {
+        send(Command::SetAccountArea(
+            account_id.to_string(),
+            area_id.to_string(),
+        ));
+    }
+
+    pub fn set_allow_unprotected(&self, account_id: &QString, allowed: bool) {
+        send(Command::SetAllowUnprotected(
+            account_id.to_string(),
+            allowed,
+        ));
+    }
+
+    pub fn set_read_receipts(&self, account_id: &QString, on: bool) {
+        send(Command::SetReadReceipts(account_id.to_string(), on));
+    }
+
+    pub fn set_typing_indicator(&self, account_id: &QString, on: bool) {
+        send(Command::SetTypingIndicator(account_id.to_string(), on));
+    }
+
+    pub fn set_presence_to(&self, account_id: &QString, name: &QString) {
+        let n = name.to_string();
+        send(Command::SetPresence {
+            account: account_id.to_string(),
+            name: (n != "auto").then_some(n),
+        });
+    }
+
+    pub fn create_area(&self, name: &QString) -> QString {
+        let id = super::core().map_or_else(String::new, |c| c.create_area(&name.to_string()));
+        q(&id)
+    }
+
+    pub fn rename_area(&self, area_id: &QString, name: &QString) {
+        send(Command::RenameArea(area_id.to_string(), name.to_string()));
+    }
+
+    pub fn delete_area(&self, area_id: &QString) {
+        send(Command::DeleteArea(area_id.to_string()));
+    }
+
+    pub fn select_area(&self, area_id: &QString) {
+        send(Command::SelectArea(area_id.to_string()));
+    }
+
+    pub fn select_conversation(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::Select {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        });
     }
 
     pub fn send_message(&self, text: &QString) {
         send(Command::Send(text.to_string()));
     }
 
-    pub fn set_presence_to(&self, name: &QString) {
-        let n = name.to_string();
-        send(Command::SetPresence((n != "auto").then_some(n)));
+    pub fn unlock_external(&self, account_id: &QString, conv_id: &QString, message_id: &QString) {
+        send(Command::UnlockExternal {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+            message: message_id.to_string(),
+        });
+    }
+
+    pub fn external_content_allowed(
+        &self,
+        account_id: &QString,
+        conv_id: &QString,
+        message_id: &QString,
+    ) -> bool {
+        super::core().is_some_and(|c| {
+            c.external_allowed(
+                &account_id.to_string(),
+                &conv_id.to_string(),
+                &message_id.to_string(),
+            )
+        })
+    }
+
+    pub fn security_details(&self, account_id: &QString, conv_id: &QString) -> QString {
+        let json = super::core().map_or_else(
+            || "{}".to_string(),
+            |c| c.security_details(&account_id.to_string(), &conv_id.to_string()),
+        );
+        q(&json)
+    }
+
+    pub fn set_require_quantum_safe_to(&self, on: bool) {
+        send(Command::SetRequireQuantumSafe(on));
+    }
+
+    pub fn set_load_external_on_click_to(&self, on: bool) {
+        send(Command::SetLoadExternalOnClick(on));
+    }
+
+    pub fn set_notification_hide_content_to(&self, on: bool) {
+        send(Command::SetNotificationHideContent(on));
+    }
+
+    pub fn load_data_sheet(&self, account_id: &QString) {
+        send(Command::LoadDataSheet(account_id.to_string()));
+    }
+
+    pub fn set_feature_enabled(&self, account_id: &QString, feature: &QString, enabled: bool) {
+        send(Command::SetFeatureEnabled {
+            account: account_id.to_string(),
+            feature: feature.to_string(),
+            enabled,
+        });
+    }
+
+    pub fn clear_traffic_log(&self) {
+        send(Command::ClearTraffic);
+    }
+
+    pub fn delete_all_local_data(&self) {
+        send(Command::DeleteAllLocalData);
     }
 
     pub fn set_language_to(&self, code: &QString) {

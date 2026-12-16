@@ -1,62 +1,341 @@
 # GUI contract
 
 The Qt Quick front end (`crates/whinchat-gui`) is split in three layers. This
-file is the interface between the last two.
+file is the binding interface between the last two: the Rust bridge and the QML.
+QML can be written from this file alone.
 
-1. **Core** (`src/core/`, no Qt): talks to backends through the `Backend` trait
-   only, holds the application state, runs on a tokio runtime. Unit-tested.
-2. **Bridge** (`src/bridge/`, cxx-qt): one QObject `App` that exposes the state
-   to QML and forwards user actions to the core. Updates from async tasks
-   reach the UI thread through `CxxQtThread::queue`; the UI thread never
-   blocks.
-3. **QML** (`qml/`): views, theme, icons. Imports the module
-   `eu.whinchat.app` and uses the singleton instance `App` (registered as a
-   QML singleton, so QML writes `App.conversations`).
+1. **Core** (`src/core/`, no Qt): talks to backends through the `Backend` /
+   `BackendFactory` traits only, holds the application state, runs on a tokio
+   runtime. Unit-tested without Qt.
+2. **Bridge** (`src/bridge/`, cxx-qt): the QML singleton `App` (scalars and
+   actions) and six list models (QML singletons too). Updates from async tasks
+   reach the UI thread through `CxxQtThread::queue`; the UI thread never blocks.
+3. **QML** (`qml/`): views, theme, icons. `import eu.whinchat.app` gives the
+   singletons `App`, `AccountsModel`, `AreasModel`, `ConversationsModel`,
+   `MessagesModel`, `TrafficModel`, `DataSheetModel` (plus `Theme`, `Util`).
 
-Lists are passed as JSON text (`QString`); QML parses them with `JSON.parse`.
-Shortcut: replace by `QAbstractListModel` when list sizes need it.
+Everything below is exact: names are case sensitive.
 
-## Properties of `App` (read-only for QML unless marked rw)
+## Concepts
+
+- **Account** (one signed-in account = one backend instance). Identified by
+  `accountId`, an opaque string (`<backend>:<profile>`; never parse it). It
+  stays the same until the account is removed. The user owns `label`, `color`,
+  `abbr` and the area of an account; the backend owns `name` (its display name).
+- **Area**: a user-defined group of accounts (for example Work, Private).
+  `areaId` is opaque. An account is in at most one area or in none. The virtual
+  area **All** has the id `""` and is not part of `AreasModel`; it shows every
+  account, also unassigned ones.
+- **Conversation key**: `key` is the opaque, unique id of a conversation across
+  accounts (`accountId` + `convId` combined). Compare keys only for equality.
+  Actions take `accountId` and `convId` separately.
+- The **selected conversation** is `(currentAccountId, currentConvId)`. Sending
+  goes out as the account of the selected conversation.
+
+## Enums (string values)
+
+| Where | Values |
+|---|---|
+| level (`level`, `currentLevel`) | `unprotected`, `encrypted`, `e2e`, `quantum`, `unknown` (weakest to strongest, `unknown` = the backend reported nothing) |
+| account `state` | `connecting`, `connected`, `reconnecting`, `offline`, `blocked` (the security policy refused the connection) |
+| `connection` (all accounts together) | `connected` (at least one connected), `reconnecting`, `offline` |
+| conversation `kind` | `direct`, `group`, `channel`, `notes` |
+| account `kind` | `work`, `personal` |
+| `presence` names | `available`, `busy`, `dnd`, `away`, `brb`, `offline`, `unknown`; to set: the same without `unknown`, plus `auto` |
+| `signInState` | `idle`, `waiting` (device code shown), `browser` (address wanted), `done`, `failed` |
+| data category (`categories` of the data sheet, comma separated) | `account`, `messages`, `contacts`, `presence`, `files`, `calendar`, `metadata` |
+
+## `App` properties
+
+Read-only for QML. Changes go through the invokables below. `notify` signals
+are the usual `<name>Changed`.
 
 | Name | Type | Meaning |
 |---|---|---|
-| `signedIn` | bool | at least one account is signed in |
-| `accountsJson` | string | `[{"id","backend","name","kind":"work|personal","active":bool,"presence":"..."}]` |
-| `conversationsJson` | string | `[{"id","backend","title","kind":"direct|group|channel|notes","preview","lastActivityMs","unread":int,"muted":bool}]`, newest first |
-| `messagesJson` | string | messages of the selected conversation, oldest first: `[{"id","sender","text","sentAtMs","fromMe":bool,"pending":bool,"failed":bool}]` |
-| `currentConversation` | string | id of the selected conversation, `""` when none |
-| `currentTitle` | string | title of the selected conversation |
-| `presence` | string | own presence: `available busy dnd away brb offline unknown` |
-| `connection` | string | `connected`, `reconnecting`, `offline` |
-| `signInState` | string | `idle`, `waiting` (device code shown), `browser` (address wanted), `done`, `failed` |
-| `signInUrl` | string | page the user opens |
-| `signInCode` | string | device code to type there (empty for the browser flow) |
-| `errorText` | string | last error, already translated; `""` when none |
-| `language` | string | rw via `setLanguage`: `en`, `de` |
-| `theme` | string | rw via `setTheme`: `system`, `light`, `dark` |
-| `revision` | int | grows when texts change (language); pass it to `tr` so bindings refresh |
+| `signedIn` | bool | at least one account exists |
+| `connection` | string | see enums; the offline/reconnect banner |
 | `busy` | bool | a request is running |
+| `errorText` | string | last error, already translated, `""` when none (clear with `clearError`) |
+| `language` | string | `en`, `de` (change: `setLanguage`) |
+| `theme` | string | `system`, `light`, `dark` (change: `setTheme`) |
+| `revision` | int | grows when texts change; pass it to `tr` so bindings refresh |
+| `signInState` | string | see enums |
+| `signInUrl` | string | page the person opens |
+| `signInCode` | string | device code to type there (empty for the browser flow) |
+| `signInBackend` | string | backend id of the running sign-in, `""` when idle |
+| `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
+| `backendsJson` | string | `[{"id":"corp","needsServer":false,"kinds":["work","personal"]}]` backends that can be added; `needsServer` means `beginSignIn` needs a server address; `kinds` empty means no choice |
+| `currentArea` | string | selected area id, `""` = All |
+| `allUnread` | int | unread of all accounts |
+| `currentKey` | string | key of the selected conversation, `""` when none |
+| `currentAccountId` | string | `""` when none |
+| `currentConvId` | string | `""` when none |
+| `currentTitle` | string | title of the selected conversation (already translated for the notes chat) |
+| `currentAccountName` | string | label of the selected conversation's account |
+| `currentAccountColor` | string | `#rrggbb`, `""` when none |
+| `currentAccountAbbr` | string | 1 to 3 characters |
+| `currentAccountState` | string | account state of the selected conversation's account, `""` when none |
+| `currentLevel` | string | protection level of the selected conversation (conversation data when fetched, else account data), `unknown` when none |
+| `currentCapCalendar`, `currentCapCalls`, `currentCapReactions`, `currentCapAttachments`, `currentCapReadReceipts`, `currentCapTypingIndicator`, `currentCapPresence`, `currentCapLinkPreviews` | bool | capabilities of the selected conversation's account; hide what is false. All false when nothing is selected |
+| `presence` | string | own presence of the selected conversation's account (else of the first account) |
+| `requireQuantumSafe` | bool | global switch "only quantum-safe connections" (default false); change: `setRequireQuantumSafe` |
+| `loadExternalOnClick` | bool | external images, link previews and GIFs load only on click (default true); change: `setLoadExternalOnClick` |
+| `notificationHideContent` | bool | notifications without message text (default false); change: `setNotificationHideContent` |
+| `dataSheetAccount` | string | account whose data sheet `DataSheetModel` holds, `""` when none |
+| `screenshotSpec` | string | JSON of the `--screenshot` hook, `""` in normal runs (see below) |
 
-## Invokables
+## Models
+
+All are `QAbstractListModel` singletons with proper row insert/remove/dataChanged
+signals (a row is identified by its first role; order changes are done by
+removing and inserting). Use them as `model:` of a `ListView`/`Repeater` and
+read roles as `required property` names. Besides the standard API each model has
+`rowCount()` and `idAt(row) -> string` (the first role of that row, `""` when out
+of range). They fill lazily when QML first touches them.
+
+### `AccountsModel` (order: as added)
+
+| Role | Type | Meaning |
+|---|---|---|
+| `accountId` | string | |
+| `backend` | string | backend id (`corp`, ...) |
+| `name` | string | display name from the backend |
+| `label` | string | user's name for the account, never empty |
+| `color` | string | `#rrggbb` |
+| `abbr` | string | 1 to 3 characters |
+| `areaId` | string | `""` = no area |
+| `kind` | string | `work`, `personal` |
+| `state` | string | account state |
+| `errorText` | string | translated reason when `state` is `blocked`, else `""` |
+| `presence` | string | presence of this account |
+| `level` | string | protection level of the account's connection |
+| `unread` | int | unread of this account (muted conversations not counted) |
+| `allowUnprotected` | bool | the person allowed unprotected connections |
+| `readReceipts`, `typingIndicator` | bool | privacy settings of this account |
+| `capCalendar`, `capCalls`, `capReactions`, `capAttachments`, `capReadReceipts`, `capTypingIndicator`, `capPresence`, `capLinkPreviews` | bool | capabilities |
+
+### `AreasModel` (order: as created; without "All")
+
+`areaId`, `name`, `unread` (int, sum of its accounts), `accountCount` (int).
+
+### `ConversationsModel`
+
+The merged list of the selected area (`currentArea`; All = every account),
+newest first. Blocked accounts contribute nothing.
+
+| Role | Type | Meaning |
+|---|---|---|
+| `key` | string | conversation key |
+| `accountId`, `convId` | string | |
+| `title` | string | already translated for the notes chat |
+| `kind` | string | conversation kind |
+| `preview` | string | |
+| `lastActivityMs` | double | ms since epoch, 0 = unknown |
+| `unread` | int | |
+| `muted` | bool | |
+| `accountColor`, `accountAbbr`, `accountName` | string | colour, abbreviation and label of its account (show the badge only when more than one account exists) |
+| `level` | string | protection level (conversation data when fetched, else account data) |
+
+### `MessagesModel`
+
+Messages of the selected conversation, **oldest first**. Appended messages
+arrive as a row insert at the end, a confirmed local message as `dataChanged`,
+selecting another conversation removes all rows and inserts the new ones.
+
+`id`, `sender`, `text`, `sentAtMs` (double, 0 = unknown), `fromMe`, `pending`
+(sent, not yet confirmed), `failed`, `externalUnlocked` (bool: the person
+unlocked external content of this message; see "External content").
+
+### `TrafficModel`
+
+Outgoing connections of the last 24 hours, **newest first**; never content.
+`seq` (int, unique), `timeMs` (double), `host`, `feature`, `category` (data
+category), `bytesOut`, `bytesIn` (double), `accountId`, `accountLabel`,
+`accountColor`.
+
+### `DataSheetModel`
+
+The data sheet of the account `App.dataSheetAccount`; load with
+`App.loadDataSheet(accountId)`. Order as the backend reports it.
+`feature` (key), `hosts` (joined with `, `), `categories` (comma separated data
+categories), `thirdParty` (bool), `optional` (bool: the person can switch it
+off), `enabled` (bool: reflects the privacy settings; non-optional rows are
+always `true`).
+
+## `App` invokables
+
+Fire and forget unless a return type is given. Unknown ids are ignored.
+
+### Texts
 
 | Call | Effect |
 |---|---|
-| `tr(key, revision) -> string` | Fluent text of the GUI (`locales/<lang>/gui.ftl`); key as in the file |
-| `trArgs(key, argsJson, revision) -> string` | same with arguments, `{"n": 3}` |
-| `beginSignIn(kind, browser)` | `kind` is `personal` or `work`; starts device code (or the browser flow) |
-| `completeSignIn(address)` | browser flow: the address the user pasted; device code: `""` |
-| `cancelSignIn()` | back to `idle` |
-| `signOut(accountId)` | |
-| `selectConversation(id)` | loads the history, marks it read |
-| `sendMessage(text)` | to the selected conversation |
-| `setPresence(name)` | `available busy dnd away brb offline auto` |
-| `setLanguage(code)`, `setTheme(name)` | saved in the settings file |
+| `tr(key, revision) -> string` | Fluent text; the key itself when missing |
+| `trArgs(key, argsJson, revision) -> string` | with arguments, `{"n": 3}` |
+
+### Sign-in and accounts
+
+| Call | Effect |
+|---|---|
+| `beginSignIn(backendId, kind, browser, server)` | adds an account. `kind`: `personal`, `work` (or `""` for backends without a choice). `browser`: false = device code, true = browser address flow. `server`: server address for backends with `needsServer`, else `""`. Sets `signInState` |
+| `completeSignIn(address)` | browser flow: the address the person pasted; device code: `""` |
+| `cancelSignIn()` | back to `idle`; the half-created account is dropped |
+| `signOut(accountId)` | signs the account out at the backend and removes it |
+| `renameAccount(accountId, label)` | 1 to 64 characters, trimmed; empty = ignored |
+| `setAccountColor(accountId, color)` | `#rrggbb`, anything else ignored |
+| `setAccountAbbr(accountId, abbr)` | 1 to 3 characters, trimmed, upper-cased |
+| `setAccountArea(accountId, areaId)` | `""` = no area |
+| `setAllowUnprotected(accountId, allowed)` | QML shows the warning dialog first; then the connection is retried |
+| `setReadReceipts(accountId, on)`, `setTypingIndicator(accountId, on)` | privacy per account |
+| `setPresence(accountId, name)` | own presence; `accountId` `""` = all accounts |
+
+### Areas
+
+| Call | Effect |
+|---|---|
+| `createArea(name) -> string` | returns the new `areaId` (`""` for an empty name); 1 to 48 characters |
+| `renameArea(areaId, name)` | |
+| `deleteArea(areaId)` | its accounts become unassigned; if selected, `currentArea` becomes `""` |
+| `selectArea(areaId)` | `""` = All |
+
+### Conversations
+
+| Call | Effect |
+|---|---|
+| `selectConversation(accountId, convId)` | `convId` `""` deselects. Loads the history, calls `mark_read` at the backend, zeroes the unread locally, fetches the conversation's security info |
+| `sendMessage(text)` | to the selected conversation, from its account |
+| `unlockExternal(accountId, convId, messageId)` | the person clicked "load" for this message (memory only) |
+| `externalContentAllowed(accountId, convId, messageId) -> bool` | `true` when `loadExternalOnClick` is off or the message is unlocked |
+
+### Security and privacy
+
+| Call | Effect |
+|---|---|
+| `securityDetails(accountId, convId) -> string` | JSON for the details dialog, see below; `convId` `""` = the account's connection |
+| `setRequireQuantumSafe(on)`, `setLoadExternalOnClick(on)`, `setNotificationHideContent(on)` | global, saved in `gui.json` |
+| `loadDataSheet(accountId)` | fills `DataSheetModel`, sets `dataSheetAccount` |
+| `setFeatureEnabled(accountId, feature, enabled)` | only for `optional` rows; pushed to the backend; updates `DataSheetModel` |
+| `clearTrafficLog()` | |
+| `deleteAllLocalData()` | signs out every account, deletes every local file Whinchat wrote and returns to the empty first-run state (`signedIn` false). QML confirms first |
+
+### Misc
+
+| Call | Effect |
+|---|---|
+| `init()` | call once from `Main.qml` (`Component.onCompleted`) |
+| `setLanguage(code)`, `setTheme(name)` | saved in `gui.json` |
 | `clearError()` | |
+
+## `securityDetails` JSON
+
+```json
+{
+  "accountId": "corp:acct-1a2b", "convId": "",
+  "level": "encrypted",
+  "known": true,
+  "transport": {"secure": true, "tlsVersion": "TLS 1.3", "keyExchange": "X25519MLKEM768",
+                "postQuantum": true, "host": "chat.example.invalid"},
+  "e2e": {"enabled": false, "method": null, "postQuantum": false,
+          "verification": "notApplicable"},
+  "policy": {"allowUnprotected": false, "requireQuantumSafe": false}
+}
+```
+
+`known` is false when the backend reported nothing; then `level` is `unknown`
+and `transport`/`e2e` are `null`. `tlsVersion`, `keyExchange`, `method` may be
+`null`. `verification`: `notApplicable`, `unverified`, `verified`. Show only
+what is in there; never fill gaps.
+
+## External content
+
+Images from other hosts, link previews and GIFs: when `App.loadExternalOnClick`
+is true, QML shows a placeholder with a "load" button; the button calls
+`unlockExternal` and the `externalUnlocked` role flips. QML shows the content
+when `externalUnlocked || !App.loadExternalOnClick` (this equals
+`externalContentAllowed`). Link previews are shown only if
+`currentCapLinkPreviews`.
+
+## Blocked connections
+
+An unprotected connection is refused by default. The account gets `state`
+`blocked` and `errorText`; its `level` is `unprotected`. QML offers "allow
+unprotected" behind a warning dialog; on confirm it calls
+`setAllowUnprotected(accountId, true)`. There is no setting for certificate
+checks and none must be added.
+
+## Texts QML must supply (`locales/{en,de}/gui.ftl`)
+
+The core supplies `error-*` (including `error-insecure-connection`,
+`error-account-exists`), `presence-*` and `core-*` keys in `core.ftl`
+(`core-area-suggest-work`, `core-area-suggest-private` are default names for
+new areas). The core also looks up `conversation-notes` (title of the notes
+chat) through `tr`; that key lives in `gui.ftl` and must stay there. Keys QML
+must add:
+
+- `level-<unprotected|encrypted|e2e|quantum|unknown>` (short label) and
+  `level-<...>-hint` (tooltip/explanation, for `quantum`: end-to-end encrypted
+  and post-quantum on both layers).
+- `account-state-<connecting|connected|reconnecting|offline|blocked>`.
+- `feature-<key>` for every data-sheet feature. Keys known now:
+  `messages`, `contacts`, `presence`, `files`, `calendar`, `account`,
+  `link-previews`, `gifs`, `external-images`, `read-receipts`, `typing`.
+  A backend may add its own; when `tr` returns the key itself, show the raw
+  feature key.
+- `category-<account|messages|contacts|presence|files|calendar|metadata>`.
+- Labels for: areas (rail "All", add/rename/delete area, area name prompt),
+  account settings (label, colour, abbreviation, area, sign out, allow
+  unprotected + warning text, read receipts, typing indicator), security details
+  dialog (transport, TLS version, key exchange, post-quantum yes/no, host,
+  end-to-end on/off, method, verification), data sheet (feature, hosts,
+  categories, third party, optional, enabled), traffic log (time, host, feature,
+  category, bytes out/in, clear), privacy settings (only quantum-safe
+  connections, load external content only on click, notifications without
+  content, delete all local data + confirmation), external content placeholder
+  and "load" button, add-account dialog (backend, kind, server address).
+  Names are the QML agent's choice; `tools/check-gui-texts.sh` must skip `core-`.
+
+## `--screenshot` hook
+
+`App.screenshotSpec` holds a JSON object (empty string in normal runs):
+
+```json
+{"path": "out.png", "width": 1040, "height": 680, "delay": 1500,
+ "open": null, "area": null, "account": null, "view": "", "signIn": null}
+```
+
+| Key | Meaning |
+|---|---|
+| `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
+| `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
+| `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
+| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`; the hook opens it (`--view name`) |
+| `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
+
+The hook order is: resize, `selectArea`, `selectConversation`, open `view`, then
+save the picture of the window and quit. `ScreenshotHook.qml` implements it.
+
+## `--demo`
+
+Starts the app with synthetic backends: 3 accounts, 2 areas, all in memory (no
+file is read or written except the optional `--settings` file; no network).
+
+| Account | Area | Level | Notes |
+|---|---|---|---|
+| Demo Alpha (work, abbreviation `DA`) | Work | `quantum` (conversations: some `e2e`) | all capabilities, unread conversations |
+| Demo Beta (personal) | Private | `encrypted` | all capabilities |
+| Demo Gamma (personal) | Private | `unprotected` (allowed) | no calendar, no calls |
+
+Events of the demo backends include traffic records, so `TrafficModel` fills.
 
 ## Rules
 
 - Every visible text comes from `tr`/`trArgs` (Fluent). No literal UI text in QML.
 - Colours, spacing, radii and fonts come from the `Theme` singleton only.
+  Account colours are data (`#rrggbb` from the model); derive text colour for
+  badges from their luminance in `Util`.
 - Icons are Phosphor SVGs in `qml/assets/icons/`, tinted by the theme.
-- `--demo` starts the app with synthetic backends (no network, no account) for
-  screenshots and tests.
+- Hide what an account cannot do (`cap*`); never disable with an explanation
+  unless a design says so.
+- The UI never parses ids; it passes them back as received.
+- Lists are only read through the models; there are no JSON lists any more
+  (only `backendsJson`, `securityDetails`, `screenshotSpec`).

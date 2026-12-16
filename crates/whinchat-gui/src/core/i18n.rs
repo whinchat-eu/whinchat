@@ -69,6 +69,8 @@ mod tests {
             "not-found",
             "permission-denied",
             "invalid-input",
+            "insecure-connection",
+            "account-exists",
             "unsupported",
         ]
         .map(|k| format!("error-{k}"))
