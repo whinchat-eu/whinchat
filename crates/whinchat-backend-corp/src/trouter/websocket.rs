@@ -39,8 +39,26 @@ pub async fn connect_with_timeout<R>(request: R) -> Result<(WsStream, Response)>
 where
     R: IntoClientRequest + Unpin,
 {
+    let request = request.into_client_request()?;
+    // The account's guard decides like it does for the HTTP clients (TLS,
+    // data sheet, key exchange) and logs the connection.
+    let guard = crate::security::Guard::current();
+    let uri = request.uri();
+    let (scheme, host) = (
+        uri.scheme_str().unwrap_or_default().to_string(),
+        uri.host().unwrap_or_default().to_string(),
+    );
+    let port = uri
+        .port_u16()
+        .unwrap_or(if scheme == "wss" { 443 } else { 80 });
+    // (Tests also open sockets to a local server by its loopback address,
+    // which no sheet lists.)
+    let local_test = cfg!(any(test, feature = "test-support")) && host == "127.0.0.1";
+    if !local_test {
+        guard.check_connect(&scheme, &host, port).await?;
+    }
     #[cfg(any(test, feature = "test-support"))]
-    let request = crate::test_support::ws_route(request.into_client_request()?);
+    let request = crate::test_support::ws_route(request);
     let connect = tokio_tungstenite::connect_async_tls_with_config(
         request,
         None,
@@ -48,7 +66,13 @@ where
         Some(tokio_tungstenite::Connector::NativeTls(tls_connector()?)),
     );
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
-        Ok(r) => r.map_err(anyhow::Error::from),
+        Ok(r) => {
+            if r.is_ok() {
+                guard.note_socket_host(&host, port);
+                guard.record(&host, 0, 0);
+            }
+            r.map_err(anyhow::Error::from)
+        }
         Err(_) => anyhow::bail!(
             "WebSocket connection timed out after {} s",
             CONNECT_TIMEOUT.as_secs()

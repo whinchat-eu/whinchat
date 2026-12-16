@@ -97,7 +97,7 @@ pub fn forget_minted() {
 /// broker's embedded-app tokens and Loop's, and what the API kept of the
 /// account in memory (Teams free's picture cookie, the licence details,
 /// the chat syncs' state, your apps for link previews).
-fn forget_session_tokens() {
+pub(crate) fn forget_session_tokens() {
     super::broker::clear();
     forget_minted();
     forget_account_caches();
@@ -1319,7 +1319,19 @@ pub async fn save_license_details(started: u64, details: serde_json::Value) -> R
 
 /// Whether credentials are stored (they may still need a refresh).
 pub fn has_credentials() -> bool {
-    Config::load().is_ok_and(|c| c.get_refresh_token().is_some())
+    credentials() == Some(true)
+}
+
+/// Whether credentials are stored: `None` when that can't be told now (the
+/// config or the keyring can't be read: a locked keyring, a bus that
+/// hiccups), which is not the same as signed out. Reads the shared config,
+/// without a copy of it.
+pub fn credentials() -> Option<bool> {
+    credentials_in(Config::shared())
+}
+
+fn credentials_in<C: std::ops::Deref<Target = Config>>(config: Result<C>) -> Option<bool> {
+    config.ok().map(|c| c.get_refresh_token().is_some())
 }
 
 /// The sign-in session now. Work that keeps account data on disk (the
@@ -1461,6 +1473,20 @@ mod device_sign_in_failure_tests {
 #[cfg_attr(ost_coverage, coverage(off))]
 mod logout_tests {
     use super::*;
+
+    /// Only a readable config without a refresh token is signed out; one
+    /// that can't be read is not known to be.
+    #[test]
+    fn an_unreadable_config_is_not_a_sign_out() {
+        let mut c = Config::default();
+        assert_eq!(credentials_in(Ok(&c)), Some(false));
+        c.set_refresh_token("demo-refresh".into());
+        assert_eq!(credentials_in(Ok(&c)), Some(true));
+        assert_eq!(
+            credentials_in::<&Config>(Err(anyhow::anyhow!("locked"))),
+            None
+        );
+    }
 
     #[test]
     fn the_chat_codes_account_caches_can_be_forgotten() {

@@ -161,6 +161,16 @@ impl TeamsClient {
         Ok(Self { http, config })
     }
 
+    /// A client over the stored sign-in as it is: no token is renewed and
+    /// nothing is sent, so it serves what is read from the stored
+    /// configuration only (the regional hosts).
+    pub(crate) fn from_stored() -> Result<Self> {
+        Ok(Self {
+            http: token_hosts::http_client(),
+            config: Config::shared()?,
+        })
+    }
+
     /// A client over `config` as it is (no refresh), through this thread's
     /// test server ([`crate::test_support::MockServer`]).
     #[cfg(any(test, feature = "test-support"))]

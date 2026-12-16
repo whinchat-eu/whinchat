@@ -2468,6 +2468,11 @@ fn names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String
     &NAMES
 }
 
+/// Forget every name kept.
+pub(crate) fn forget_names() {
+    names().lock().unwrap().clear();
+}
+
 /// A person's display name if already known.
 pub fn cached_name(mri: &str) -> Option<String> {
     names().lock().unwrap().get(mri).cloned()

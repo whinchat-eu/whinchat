@@ -11,7 +11,10 @@ pub mod auth;
 pub mod clock;
 pub mod config;
 pub mod corp_backend;
+pub mod datasheet;
 pub mod event_hub;
+#[cfg(test)]
+mod guard_instance_tests;
 pub mod html_safe;
 pub mod i18n;
 pub mod identity;
@@ -24,13 +27,17 @@ pub mod policy;
 pub mod private_files;
 pub mod private_fs;
 pub mod redact;
+pub mod security;
 pub mod svg;
 pub mod task_guard;
+pub mod tcp_stats;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod text;
 pub mod tls;
+pub mod traffic;
 pub mod trouter;
+pub mod unread;
 
 /// A developer-only environment variable: the protocol research aids that
 /// write traffic to disk or redirect requests. Read only in builds with the

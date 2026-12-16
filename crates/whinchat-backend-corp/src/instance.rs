@@ -24,25 +24,38 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::task::{Context, Poll};
 
 /// The longest profile name accepted.
 pub const MAX_PROFILE_LEN: usize = 64;
 
-/// A profile's name: letters, digits, `-` and `_` only, at most
-/// [`MAX_PROFILE_LEN`] long (it names a folder, a keyring entry and files,
-/// so never a path).
+/// A profile's name: lower-case letters, digits, `-` and `_` only, at most
+/// [`MAX_PROFILE_LEN`] long, and not a name Windows reserves for devices
+/// (it names a folder, a keyring entry and files, so never a path). Upper
+/// case is refused: file systems that ignore case (macOS, Windows) would
+/// give `Foo` and `foo` one folder but two keyring entries.
 #[must_use]
 pub fn valid_profile_name(p: &str) -> bool {
     !p.is_empty()
         && p.len() <= MAX_PROFILE_LEN
         && p.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && !is_device_name(p)
+}
+
+/// `CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9` and `LPT1`..`LPT9`: names
+/// Windows reserves, whatever their case (names here are lower case).
+fn is_device_name(p: &str) -> bool {
+    matches!(p, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|d| {
+            p.strip_prefix(d)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+        })
 }
 
 /// Which profile an instance works on.
@@ -77,17 +90,31 @@ impl Instance {
         })
     }
 
-    /// A new instance of its own for `profile` (`None` or empty: the first
-    /// account's). `Err` for a name that is not a profile name.
+    /// The instance of `profile` (`None` or empty: the first account's):
+    /// the process-wide default instance when that is the profile it runs,
+    /// else the one already made for it while it lives, else a new one. A
+    /// profile has one instance, so its refresh lock, token caches and push
+    /// loop are not doubled (refresh tokens of personal accounts rotate on
+    /// use: two sets of them would spend each other's). `Err` for a name
+    /// that is not a profile name.
     pub fn new(profile: Option<&str>) -> anyhow::Result<Arc<Self>> {
-        let profile = match profile {
-            None | Some("") => None,
-            Some(p) => {
-                anyhow::ensure!(valid_profile_name(p), "Not a profile name");
-                Some(p.to_string())
-            }
-        };
-        Ok(Self::make(Profile::Named(profile)))
+        static MADE: Mutex<BTreeMap<String, Weak<Instance>>> = Mutex::new(BTreeMap::new());
+        let name = profile.unwrap_or_default();
+        if !name.is_empty() {
+            anyhow::ensure!(valid_profile_name(name), "Not a profile name");
+        }
+        let process = Self::process();
+        if process.profile().unwrap_or_default() == name {
+            return Ok(process);
+        }
+        let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        made.retain(|_, i| i.strong_count() > 0);
+        if let Some(i) = made.get(name).and_then(Weak::upgrade) {
+            return Ok(i);
+        }
+        let i = Self::make(Profile::Named((!name.is_empty()).then(|| name.to_string())));
+        made.insert(name.to_string(), Arc::downgrade(&i));
+        Ok(i)
     }
 
     /// The process-wide default instance: the profile of the environment.
@@ -212,14 +239,24 @@ impl<T: Send + Sync + 'static> std::ops::Deref for Scoped<T> {
 /// A future (or stream) that runs with an instance as the current one.
 pub struct Scope<F> {
     instance: Arc<Instance>,
-    inner: Pin<Box<F>>,
+    /// Only `None` while dropping.
+    inner: Option<Pin<Box<F>>>,
+}
+
+impl<F> Drop for Scope<F> {
+    /// The future's locals (guards that unregister, caches that clear)
+    /// drop as the instance's, also when it is cancelled before it ends.
+    fn drop(&mut self) {
+        let inner = self.inner.take();
+        self.instance.run(|| drop(inner));
+    }
 }
 
 /// Runs `future` with `instance` as the current instance.
 pub fn scope<F>(instance: Arc<Instance>, future: F) -> Scope<F> {
     Scope {
         instance,
-        inner: Box::pin(future),
+        inner: Some(Box::pin(future)),
     }
 }
 
@@ -228,7 +265,11 @@ impl<F: Future> Future for Scope<F> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
         let _entered = Entered::new(&self.instance);
-        self.inner.as_mut().poll(cx)
+        self.inner
+            .as_mut()
+            .expect("polled while dropping")
+            .as_mut()
+            .poll(cx)
     }
 }
 
@@ -237,7 +278,11 @@ impl<S: futures::Stream> futures::Stream for Scope<S> {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
         let _entered = Entered::new(&self.instance);
-        self.inner.as_mut().poll_next(cx)
+        self.inner
+            .as_mut()
+            .expect("polled while dropping")
+            .as_mut()
+            .poll_next(cx)
     }
 }
 
@@ -257,6 +302,31 @@ mod tests {
 
     static COUNT: Scoped<AtomicU32> = Scoped::new(|| AtomicU32::new(0));
     static NAMES: Scoped<Mutex<Vec<String>>> = Scoped::new(|| Mutex::new(Vec::new()));
+
+    /// Remembers which instance was current when it dropped.
+    struct NotesInstance(Arc<Mutex<Option<u64>>>);
+
+    impl Drop for NotesInstance {
+        fn drop(&mut self) {
+            *self.0.lock().unwrap() = Some(Instance::current().id());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_scope_drops_its_future_as_the_instance() {
+        let a = Instance::new(Some("drop-scope")).unwrap();
+        let noted = Arc::new(Mutex::new(None));
+        let held = NotesInstance(noted.clone());
+        let mut s = Box::pin(scope(a.clone(), async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        }));
+        // Started (the local is alive in the future), then cancelled.
+        let _ = futures::poll!(s.as_mut());
+        assert!(noted.lock().unwrap().is_none());
+        drop(s);
+        assert_eq!(*noted.lock().unwrap(), Some(a.id()));
+    }
 
     #[test]
     fn profile_names_are_checked() {

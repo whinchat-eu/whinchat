@@ -43,7 +43,11 @@ const TENANT_B: &str = "bbbbbbbb-2222-2222-2222-222222222222";
 
 /// A backend of its own profile, signed in with `config`; its account id.
 fn backend(profile: &str, config: Config) -> (CorpBackend, AccountId) {
-    let b = CorpBackend::with_profile(profile).unwrap();
+    // (A profile has one instance: each test names its own, so tests side
+    // by side keep to their own configuration.)
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let b = CorpBackend::with_profile(&format!("{profile}-{n}")).unwrap();
     let id = AccountId(config.self_mri().unwrap());
     b.instance().run(|| test_config::set(Some(config)));
     (b, id)
@@ -63,12 +67,13 @@ fn chat_push(text: &str) -> String {
 }
 
 /// The next message on the stream (a push loop with no service to reach
-/// reports its own connection state meanwhile, which is not of interest).
+/// reports its own connection state meanwhile, and the traffic log's
+/// records and the unread counts come too: none is of interest).
 async fn next(s: &mut whinchat_protocol::BoxStream<'static, Event>) -> Option<Event> {
     let wait = async {
         loop {
             match s.next().await? {
-                Event::Connection(_) => {}
+                Event::Connection(_) | Event::Traffic(_) | Event::Unread { .. } => {}
                 e => return Some(e),
             }
         }
@@ -81,7 +86,20 @@ async fn next(s: &mut whinchat_protocol::BoxStream<'static, Event>) -> Option<Ev
 
 #[test]
 fn profile_names_are_checked_where_a_backend_is_made() {
-    for bad in ["..", "a/b", "a\\b", "../x", ".", "a b", &"x".repeat(65)] {
+    for bad in [
+        "..",
+        "a/b",
+        "a\\b",
+        "../x",
+        ".",
+        "a b",
+        "Foo",
+        "CON",
+        "nul",
+        "com1",
+        "lpt9",
+        &"x".repeat(65),
+    ] {
         let e = CorpBackend::with_profile(bad).err().unwrap();
         assert_eq!(e.kind(), ErrorKind::InvalidInput, "{bad:?}");
         assert_eq!(
@@ -367,6 +385,37 @@ async fn the_push_loop_ends_when_a_new_sign_in_replaces_its_session() {
         .unwrap();
 }
 
+/// A push loop that ended by itself with its sign-in leaves the backend
+/// free to start the next one; a sign-in that finishes while an event
+/// stream is open does.
+#[tokio::test]
+async fn the_push_loop_starts_again_after_a_new_sign_in() {
+    let _server = MockServer::start();
+    let (a, ida, _b, _) = two();
+    let _stream = a.events(&ida).await.unwrap();
+    assert!(a.push_loop_running());
+    // The sign-in ends (not through this backend): the loop ends by itself.
+    a.instance().run(|| auth::sign_out().unwrap());
+    for _ in 0..100 {
+        if !a.push_loop_running() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!a.push_loop_running(), "the loop is still noted as running");
+    // A new sign-in: the open stream gets its loop again, once.
+    a.instance()
+        .run(|| test_config::set(Some(account_config("a", OID_A, TENANT_A))));
+    a.restart_after_sign_in();
+    assert!(a.push_loop_running());
+    a.restart_after_sign_in();
+    assert!(a.push_loop_running());
+    // Without an open stream nothing starts.
+    let c = CorpBackend::with_profile("corp-quiet").unwrap();
+    c.restart_after_sign_in();
+    assert!(!c.push_loop_running());
+}
+
 #[tokio::test]
 async fn the_push_loop_does_not_start_without_a_sign_in() {
     let _server = MockServer::start();
@@ -387,7 +436,9 @@ fn profiles_are_listed_from_the_folders_that_exist() {
     let base = std::env::temp_dir().join(format!("whinchat-profiles-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     assert!(crate::config::profiles_in(&base).is_empty());
-    for d in ["account3", "account2", "bad name", "x..y", ".hidden"] {
+    for d in [
+        "account3", "account2", "bad name", "x..y", ".hidden", "Upper", "con", "com3",
+    ] {
         std::fs::create_dir_all(base.join("profiles").join(d)).unwrap();
     }
     std::fs::write(base.join("profiles").join("a-file"), "").unwrap();
@@ -411,4 +462,55 @@ fn the_default_instance_is_not_a_backend_of_its_own() {
             .is_default()
     );
     assert_eq!(CorpBackend::new().instance().id(), d.id());
+}
+
+/// A profile has one instance while it lives: a second backend made for it
+/// shares its refresh lock, caches and push loop, not a copy of them.
+#[test]
+fn a_profile_has_one_instance_while_it_lives() {
+    let first = Instance::new(Some("one-instance")).unwrap();
+    let second = CorpBackend::with_profile("one-instance").unwrap();
+    assert_eq!(first.id(), second.instance().id());
+    let other = Instance::new(Some("another-instance")).unwrap();
+    assert_ne!(first.id(), other.id());
+    // The default profile is the process's instance, however it is asked for.
+    let process = Instance::process();
+    let named = process.profile().unwrap_or_default();
+    assert_eq!(Instance::new(Some(&named)).unwrap().id(), process.id());
+    // Once nothing holds it, the profile gets a new one.
+    let old = first.id();
+    drop((first, second));
+    assert_ne!(Instance::new(Some("one-instance")).unwrap().id(), old);
+}
+
+/// What an instance's backend kept of the account (tokens, names) goes with
+/// the backend, though the instance's values are never freed.
+#[tokio::test]
+async fn dropping_a_backend_forgets_what_it_kept() {
+    let server = MockServer::start();
+    server.mint_tokens();
+    let (a, _, b, _) = two();
+    let (ia, ib) = (a.instance().clone(), b.instance().clone());
+    for i in [&ia, &ib] {
+        instance::scope(i.clone(), async {
+            auth::oauth::brokered_token("app", "https://app.example.invalid", "s", None)
+                .await
+                .unwrap();
+            crate::api::messages::remember_name("8:orgid:x", "Demo Name");
+        })
+        .await;
+    }
+    assert_eq!(ia.run(auth::oauth::brokered_cached), 1);
+    drop(a);
+    assert_eq!(ia.run(auth::oauth::brokered_cached), 0);
+    assert_eq!(
+        ia.run(|| crate::api::messages::cached_name("8:orgid:x")),
+        None
+    );
+    // B's are still there.
+    assert_eq!(ib.run(auth::oauth::brokered_cached), 1);
+    assert!(
+        ib.run(|| crate::api::messages::cached_name("8:orgid:x"))
+            .is_some()
+    );
 }

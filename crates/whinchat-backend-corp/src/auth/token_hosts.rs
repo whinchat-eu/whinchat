@@ -13,8 +13,8 @@
 //! Everything else (card images, link previews and other third-party
 //! addresses) is fetched without credentials, or not at all.
 
+use crate::instance::Scoped;
 use anyhow::{Result, bail};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Which token a request carries.
@@ -297,24 +297,30 @@ pub(crate) fn shared_builder() -> reqwest::ClientBuilder {
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connector_layer(crate::net::ConnectionLog)
+        // (The outermost layer: it decides before anything is connected.)
+        .connector_layer(crate::net::GuardLayer::for_current_instance())
 }
 
-/// The token clients' settings: https only, and [`redirect_policy`].
+/// The token clients' settings: [`redirect_policy`], and https only: the
+/// guard layer of [`shared_builder`] refuses a connection without TLS
+/// (also after a redirect) unless the account's security policy allows
+/// unprotected connections, which a request with a token never does (see
+/// [`allowed`]).
 fn token_builder() -> reqwest::ClientBuilder {
-    shared_builder()
-        .https_only(true)
-        .redirect(redirect_policy())
+    shared_builder().redirect(redirect_policy())
 }
 
 /// The HTTP client every Teams, Graph and middle-tier request goes through,
-/// and any other request that carries a token. It only speaks https: a
-/// request (or a redirect) to an http:// address fails before anything is
-/// sent, so no token, mail address or directory id can leave in cleartext
-/// even if a caller builds a URL from a server-provided endpoint without
-/// checking its scheme. Local helpers that serve <http://127.0.0.1> (live
+/// and any other request that carries a token. It only speaks https unless
+/// the security policy says otherwise (it doesn't by default): a request (or
+/// a redirect) to an http:// address fails before anything is sent, so no
+/// token, mail address or directory id can leave in cleartext even if a
+/// caller builds a URL from a server-provided endpoint without checking its
+/// scheme. Local helpers that serve <http://127.0.0.1> (live
 /// streaming, the diagnostics viewer) build their own clients.
 ///
-/// One client for the whole process (a clone shares it): its connections
+/// One client for each instance (a clone shares it; an instance's guard
+/// and connections are its own): its connections
 /// and TLS sessions are kept and reused, so a request to a host asked
 /// before needs no new handshake. A server that goes quiet for
 /// [`READ_TIMEOUT`] fails the request; uploads use [`transfer_client`].
@@ -323,15 +329,13 @@ pub fn http_client() -> reqwest::Client {
     if let Some(c) = test_route::client(token_builder().read_timeout(READ_TIMEOUT)) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            token_builder()
-                .read_timeout(READ_TIMEOUT)
-                .build()
-                .expect("the https-only Teams HTTP client")
-        })
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> = Scoped::new(|| {
+        token_builder()
+            .read_timeout(READ_TIMEOUT)
+            .build()
+            .expect("the https-only Teams HTTP client")
+    });
+    CLIENT.clone()
 }
 
 /// [`http_client`] without its read timeout, for requests that send or
@@ -343,14 +347,12 @@ pub fn transfer_client() -> reqwest::Client {
     if let Some(c) = test_route::client(token_builder()) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            token_builder()
-                .build()
-                .expect("the https-only Teams transfer client")
-        })
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> = Scoped::new(|| {
+        token_builder()
+            .build()
+            .expect("the https-only Teams transfer client")
+    });
+    CLIENT.clone()
 }
 
 /// A shared client for requests that carry no token (public pictures and
@@ -361,10 +363,9 @@ pub fn plain_client() -> reqwest::Client {
     if let Some(c) = test_route::client(plain_builder()) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| plain_builder().build().expect("the plain HTTP client"))
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> =
+        Scoped::new(|| plain_builder().build().expect("the plain HTTP client"));
+    CLIENT.clone()
 }
 
 /// [`plain_client`]'s settings: up to ten redirects, never from https to
@@ -394,15 +395,13 @@ pub fn https_plain_client() -> reqwest::Client {
     if let Some(c) = test_route::client(plain_builder().https_only(true)) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            plain_builder()
-                .https_only(true)
-                .build()
-                .expect("the https-only plain HTTP client")
-        })
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> = Scoped::new(|| {
+        plain_builder()
+            .https_only(true)
+            .build()
+            .expect("the https-only plain HTTP client")
+    });
+    CLIENT.clone()
 }
 
 /// Whether a redirect to a `scheme` address may be followed: a chain that
@@ -504,7 +503,11 @@ mod tests {
             .send()
             .await
             .expect_err("an http:// request must fail");
-        assert!(err.is_builder(), "refused before sending, got {err}");
+        assert!(
+            std::error::Error::source(&err)
+                .is_some_and(|s| format!("{s:?}").contains("Unprotected")),
+            "refused by the guard before connecting, got {err:?}"
+        );
     }
 
     #[test]

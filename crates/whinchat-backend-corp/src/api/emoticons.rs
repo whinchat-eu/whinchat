@@ -939,7 +939,7 @@ async fn fetch_capped_at(
 
 /// A client for third-party pictures: no cookies or credentials, TLS 1.2
 /// or later, public addresses only (also after a redirect), and no
-/// redirect to plain http. One for the process, so its connections are
+/// redirect to plain http. One for each instance, so its connections are
 /// kept (TASK-0458).
 fn anonymous_client() -> Result<reqwest::Client> {
     // A test's server answers this thread's requests, as it does the
@@ -948,20 +948,18 @@ fn anonymous_client() -> Result<reqwest::Client> {
     if let Some(c) = crate::auth::token_hosts::test_route::client(anonymous_builder()) {
         return Ok(c);
     }
-    static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| anonymous_builder().build().ok())
-        .clone()
-        .context("No client for pictures")
+    static CLIENT: Scoped<Option<reqwest::Client>> =
+        Scoped::new(|| anonymous_builder().build().ok());
+    CLIENT.clone().context("No client for pictures")
 }
 
 /// [`anonymous_client`]'s settings: public addresses only (by name and as
 /// resolved), up to ten redirects that stay on public https addresses.
 fn anonymous_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .tls_version_min(reqwest::tls::Version::TLS_1_2)
+    // (The shared settings, with the guard that refuses hosts outside the
+    // data sheet: a third-party address is not fetched.)
+    crate::auth::token_hosts::shared_builder()
         .dns_resolver(std::sync::Arc::new(crate::net::PublicDns))
-        .connect_timeout(crate::auth::token_hosts::CONNECT_TIMEOUT)
         .read_timeout(crate::auth::token_hosts::READ_TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|a| {
             if a.previous().len() >= 10 {

@@ -3002,6 +3002,8 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac 0.13.0",
  "html5ever",
+ "http",
+ "hyper-util",
  "icu_list",
  "icu_locale_core",
  "jiff",

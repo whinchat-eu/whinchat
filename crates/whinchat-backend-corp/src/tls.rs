@@ -33,7 +33,7 @@ use openssl::ec::{EcGroup, EcKey};
 use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
 use openssl::pkey::{PKey, Private};
-use openssl::ssl::{SslAcceptor, SslConnector, SslMethod, SslRef, SslVerifyMode, SslVersion};
+use openssl::ssl::{SslAcceptor, SslConnector, SslMethod, SslRef, SslVersion};
 use openssl::x509::extension::SubjectAlternativeName;
 use openssl::x509::{X509, X509NameBuilder};
 
@@ -134,6 +134,14 @@ impl fmt::Display for Handshake {
 }
 
 impl Handshake {
+    /// The version as people read it: "TLS 1.3" for OpenSSL's "TLSv1.3".
+    pub fn version_label(&self) -> String {
+        match self.version.strip_prefix("TLSv") {
+            Some(v) => format!("TLS {v}"),
+            None => self.version.clone(),
+        }
+    }
+
     /// Whether the key exchange was post-quantum (a hybrid with ML-KEM, or
     /// ML-KEM alone).
     pub fn post_quantum(&self) -> bool {
@@ -170,9 +178,22 @@ pub fn negotiated(ssl: &SslRef) -> Handshake {
 /// The connector the app's TLS is made with: OpenSSL's defaults and system
 /// configuration, TLS 1.2 at least (what native-tls sets up for reqwest
 /// and tokio-tungstenite).
-fn connector() -> Result<SslConnector> {
+pub(crate) fn connector() -> Result<SslConnector> {
     let mut b = SslConnector::builder(SslMethod::tls())?;
     b.set_min_proto_version(Some(MIN_VERSION))?;
+    Ok(b.build())
+}
+
+/// [`connector`], also trusting `certs`: for tests with a local server
+/// whose throwaway certificate has no authority behind it. Unit-test
+/// builds only; every other build trusts nothing but the system's store.
+#[cfg(test)]
+pub(crate) fn connector_trusting(certs: &[X509]) -> Result<SslConnector> {
+    let mut b = SslConnector::builder(SslMethod::tls())?;
+    b.set_min_proto_version(Some(MIN_VERSION))?;
+    for c in certs {
+        b.cert_store_mut().add_cert(c.clone())?;
+    }
     Ok(b.build())
 }
 
@@ -205,7 +226,7 @@ fn peer_groups(ssl: &SslRef) -> Vec<String> {
 
 /// A throwaway self-signed P-384 certificate for `host` (the in-memory
 /// handshake of [`offered_groups`], and the tests' servers).
-fn throwaway_identity(host: &str) -> Result<(X509, PKey<Private>)> {
+pub(crate) fn throwaway_identity(host: &str) -> Result<(X509, PKey<Private>)> {
     let group = EcGroup::from_curve_name(Nid::SECP384R1)?;
     let key = PKey::from_ec_key(EcKey::generate(&group)?)?;
     let mut name = X509NameBuilder::new()?;
@@ -248,12 +269,12 @@ pub fn offered_groups() -> Result<Vec<String>> {
             .map(|s| peer_groups(s.ssl()))
             .map_err(|e| anyhow::anyhow!("local TLS server: {e}"))
     });
-    let mut client = connector()?.configure()?;
-    // The throwaway certificate isn't trusted; only the offer matters.
-    client.set_verify(SslVerifyMode::NONE);
-    let handshake = client
-        .verify_hostname(false)
-        .connect("localhost", client_end);
+    // Only the throwaway certificate is trusted, and only here: the
+    // certificate and the name are checked like on every other connection.
+    let mut b = SslConnector::builder(SslMethod::tls())?;
+    b.set_min_proto_version(Some(MIN_VERSION))?;
+    b.cert_store_mut().add_cert(cert)?;
+    let handshake = b.build().connect("localhost", client_end);
     let groups = server
         .join()
         .map_err(|_| anyhow::anyhow!("local TLS server panicked"))?;
@@ -287,13 +308,22 @@ pub fn probe(host: &str) -> Result<Handshake> {
     probe_at(host, 443, &connector()?)
 }
 
-fn probe_at(host: &str, port: u16, connector: &SslConnector) -> Result<Handshake> {
-    let addr = (host, port)
+pub(crate) fn probe_at(host: &str, port: u16, connector: &SslConnector) -> Result<Handshake> {
+    let mut last = None;
+    for addr in (host, port)
         .to_socket_addrs()
         .with_context(|| format!("{host}: no address"))?
-        .next()
-        .with_context(|| format!("{host}: no address"))?;
-    let tcp = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT)
+    {
+        match TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) {
+            Ok(tcp) => {
+                last = Some(Ok(tcp));
+                break;
+            }
+            Err(e) => last = Some(Err(e)),
+        }
+    }
+    let tcp = last
+        .with_context(|| format!("{host}: no address"))?
         .with_context(|| format!("{host}: connect"))?;
     tcp.set_read_timeout(Some(PROBE_TIMEOUT))?;
     tcp.set_write_timeout(Some(PROBE_TIMEOUT))?;
