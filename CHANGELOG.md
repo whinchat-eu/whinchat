@@ -15,6 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- EXPERIMENTAL plugin interface (`whinchat-plugins`, off by default, not wired into
+  the GUI yet). Plugins are WebAssembly core modules run by wasmtime (Cranelift, no
+  WASI, no component model) with no file and no network access; the only way out is a
+  host API of two functions (`log`, `http_get`), each behind a permission that the
+  manifest declares and the user grants per plugin (default denied, stored, bound to the
+  module's SHA-256). `http_get` is HTTPS GET to the manifest's host allowlist through a
+  provider the application supplies. Limits: fuel, wall-clock epoch, memory, stack, answer,
+  log and request sizes. Plugins load only from the user's plugin folder, with a manifest
+  (name, version, API version, permissions, hosts, SHA-256), never from the network. Sample
+  plugin `plugins/gif-search-mock` (mock provider, no real service, `scripts/build-plugins.sh`),
+  fuzz targets `plugin_manifest` and `plugin_host_api`. Costs about 11 MB of binary and
+  44 s of clean build time per binary that links it. See `docs/plugins.md` (threat model,
+  why it does not run in the sandbox process yet).
 - `whinchat-gui`: an encrypted message cache per account with offline reading and full-text
   search across all accounts. Append-only segment files with XChaCha20-Poly1305 (associated data
   binds account, segment and sequence), one random data key per account that lives only in the

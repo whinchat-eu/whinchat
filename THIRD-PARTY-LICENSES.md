@@ -137,6 +137,26 @@ the permissive alternative named here is the one used:
   tokenizer for link previews, in the decoder process only
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
 
+## Plugin runtime (Rust crates, EXPERIMENTAL feature)
+
+`whinchat-plugins` runs WebAssembly plugins with wasmtime, built with the
+features `runtime`, `cranelift` and `std` only (no WASI, no component model,
+no cache, no text-format parser outside the tests). All crates are under
+licences compatible with GPL-3.0-or-later (the full list is checked by
+`cargo deny check` against `deny.toml`); Apache-2.0 is compatible with
+GPL-3.0, and the LLVM exception only widens it:
+
+- `wasmtime` and its `wasmtime-*` crates, `cranelift-*`, `pulley-*`,
+  `regalloc2`, `target-lexicon` (Apache-2.0 WITH LLVM-exception): the runtime
+  and its code generator
+- `wasmparser`, `wasm-encoder`, `wasmprinter` (Apache-2.0 WITH LLVM-exception
+  OR Apache-2.0 OR MIT; the MIT alternative is the one used)
+- `gimli`, `object`, `addr2line`, `cpp_demangle`, `rustc-demangle`, `hashbrown`,
+  `allocator-api2`, `arbitrary`, `either`, `itertools`, `leb128fmt`, `memfd`
+  (MIT OR Apache-2.0), `mach2` (BSD-2-Clause OR MIT OR Apache-2.0), `libm`
+  (MIT)
+- for tests only: `wat` and `wast` (Apache-2.0 WITH LLVM-exception OR
+  Apache-2.0 OR MIT)
 ## matrix-rust-sdk and the Matrix test instance
 
 `whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and

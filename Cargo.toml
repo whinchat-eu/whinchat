@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/whinchat-protocol", "crates/whinchat-tls", "crates/whinchat-ipc", "crates/whinchat-sandbox", "crates/whinchat-decoder", "crates/whinchat-host", "crates/whinchat-backend-corp", "crates/whinchat-backend-selfhosted", "crates/whinchat-backend-matrix", "crates/whinchat-cli", "crates/whinchat-gui"]
+members = ["crates/whinchat-protocol", "crates/whinchat-tls", "crates/whinchat-ipc", "crates/whinchat-sandbox", "crates/whinchat-decoder", "crates/whinchat-host", "crates/whinchat-backend-corp", "crates/whinchat-backend-selfhosted", "crates/whinchat-backend-matrix", "crates/whinchat-cli", "crates/whinchat-gui", "crates/whinchat-plugins"]
 
 [workspace.package]
 version = "0.1.0"

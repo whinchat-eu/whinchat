@@ -414,3 +414,9 @@ once the interface starts the host and the decoder.
 - Hardening ideas that were left out: a separate user id for hosts, cgroup limits
   for memory and tasks (they need the service manager), a per-account Secret Service
   collection (needs the keyring side).
+
+## Plugins
+
+The experimental plugin interface (`docs/plugins.md`) does not run in a sandboxed process
+yet: it needs its own process and a call list for a JIT. Until then WebAssembly is its only
+isolation; see "Why not in the sandbox process" there.
