@@ -23,11 +23,13 @@ Item {
     function openView(name, accountId) {
         switch (name) {
         case "settings": window.openSettings("general"); break
+        case "accounts": window.openSettings("accounts"); break
         case "accountSettings": window.openSettings("accounts", accountId); break
         case "dataSheet": window.openSettings("privacy", accountId); break
         case "trafficLog": window.openSettings("connections"); break
         case "backup": window.openSettings("backup"); break
         case "privacy": window.openSettings("privacy"); break
+        case "notifications": window.openSettings("notifications"); break
         case "security":
             if (App.currentKey !== "")
                 window.openSecurity(App.currentAccountId, App.currentConvId, App.currentTitle)

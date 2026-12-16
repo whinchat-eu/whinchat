@@ -296,7 +296,8 @@ fn kebab(camel: &str) -> String {
 fn shown(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        Value::Null => String::new(),
+        // A group of settings (the notifications) is too long to show: "changed" says it.
+        Value::Null | Value::Object(_) | Value::Array(_) => String::new(),
         other => other.to_string(),
     }
 }
@@ -612,6 +613,10 @@ mod tests {
     fn sample() -> (Settings, StoreData) {
         let mut s = Settings::defaults(Some("en"));
         s.theme = "dark".into();
+        s.notifications.close_to_tray = true;
+        s.notifications.set_enabled("w", false);
+        s.notifications
+            .set_schedule("w", r#"[{"days":[1,2],"start":"22:00","end":"06:00"}]"#);
         let mut a = account("acct-1", "Work");
         a.area = Some("w".into());
         a.sync_out = true;
@@ -658,6 +663,15 @@ mod tests {
             "requireQuantumSafe",
             "loadExternalOnClick",
             "notificationHideContent",
+            "notifications",
+            "closeToTray",
+            "all",
+            "enabled",
+            "hideContent",
+            "schedule",
+            "days",
+            "start",
+            "end",
             "fontScale",
             "compact",
             "showAbbr",

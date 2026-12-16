@@ -79,6 +79,10 @@ pub mod qobject {
         #[qproperty(bool, motion_reduced, cxx_name = "motionReduced")]
         #[qproperty(QString, second)]
         #[qproperty(i32, focused_pane, cxx_name = "focusedPane")]
+        #[qproperty(QString, current_process_state, cxx_name = "currentProcessState")]
+        #[qproperty(QString, current_process_text, cxx_name = "currentProcessText")]
+        #[qproperty(bool, current_has_older, cxx_name = "currentHasOlder")]
+        #[qproperty(bool, current_loading_older, cxx_name = "currentLoadingOlder")]
         #[qproperty(QString, screenshot_spec, cxx_name = "screenshotSpec")]
         type App = super::AppRust;
         #[qinvokable]
@@ -245,6 +249,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "dismissUpdate"]
         fn dismiss_update(self: &App);
+        #[qinvokable]
+        #[cxx_name = "restartProcess"]
+        fn restart_process(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadOlder"]
+        fn load_older(self: &App, account_id: &QString, conv_id: &QString);
     }
 
     impl cxx_qt::Threading for App {}
@@ -328,6 +338,10 @@ pub struct AppRust {
     motion_reduced: bool,
     second: QString,
     focused_pane: i32,
+    current_process_state: QString,
+    current_process_text: QString,
+    current_has_older: bool,
+    current_loading_older: bool,
 }
 
 fn send(command: Command) {
@@ -425,6 +439,13 @@ impl qobject::App {
         self.as_mut().set_motion_reduced(s.motion_reduced);
         self.as_mut().set_second(q(&s.second));
         self.as_mut().set_focused_pane(s.focused_pane);
+        self.as_mut()
+            .set_current_process_state(q(&s.current_process_state));
+        self.as_mut()
+            .set_current_process_text(q(&s.current_process_text));
+        self.as_mut().set_current_has_older(s.current_has_older);
+        self.as_mut()
+            .set_current_loading_older(s.current_loading_older);
     }
 
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
@@ -559,6 +580,17 @@ impl qobject::App {
 
     pub fn dismiss_update(&self) {
         send(Command::DismissUpdate);
+    }
+
+    pub fn restart_process(&self, account_id: &QString) {
+        send(Command::RestartProcess(account_id.to_string()));
+    }
+
+    pub fn load_older(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::LoadOlder {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        });
     }
 
     pub fn set_presence_to(&self, account_id: &QString, name: &QString) {

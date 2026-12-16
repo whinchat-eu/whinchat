@@ -143,7 +143,12 @@ pub struct Req {
 }
 
 impl Req {
-    fn new(method: Method, path: &str, feature: &'static str, category: DataCategory) -> Self {
+    pub(crate) fn new(
+        method: Method,
+        path: &str,
+        feature: &'static str,
+        category: DataCategory,
+    ) -> Self {
         Self {
             method,
             path: path.to_string(),
@@ -248,6 +253,8 @@ pub fn status_error(status: u16) -> Error {
         404 => ErrorKind::NotFound,
         429 => ErrorKind::RateLimited,
         400 | 405 | 412 | 413 | 422 => ErrorKind::InvalidInput,
+        // 507: the account or the server has no room left; waiting does not help.
+        507 => ErrorKind::Service,
         500..=599 => ErrorKind::Network,
         _ => ErrorKind::Service,
     };
@@ -420,7 +427,7 @@ impl Inner {
     }
 
     /// Hands a traffic record to the event stream, or keeps it until one starts.
-    fn record(
+    pub(crate) fn record(
         &self,
         server: &Server,
         feature: &str,
@@ -563,6 +570,25 @@ impl Inner {
 
     /// Sends a request and returns the answer, whatever its status.
     pub async fn send(&self, r: Req) -> Result<Resp> {
+        let (req, server, bytes_out) = self.prepare(&r).await?;
+        let result = read(req).await;
+        self.record(
+            &server,
+            r.feature,
+            r.category,
+            bytes_out,
+            result.as_ref().map_or(0, |x| x.body.len() as u64),
+        );
+        result
+    }
+
+    /// Everything [`Self::send`] does before it sends: the address (on the
+    /// server's origin), the transport policy, the credentials and the
+    /// headers. The request builder is for a caller that streams a body or
+    /// reads the answer piece by piece; it then counts the traffic itself
+    /// ([`Self::record`]). Also the number of bytes the request line and
+    /// body of `r` account for.
+    pub(crate) async fn prepare(&self, r: &Req) -> Result<(reqwest::RequestBuilder, Server, u64)> {
         let server = self.server()?;
         let policy = self.policy();
         let creds = match &r.auth {
@@ -620,15 +646,7 @@ impl Inner {
                 .sum::<u64>();
             req = req.form(&r.form);
         }
-        let result = read(req).await;
-        self.record(
-            &server,
-            r.feature,
-            r.category,
-            bytes_out,
-            result.as_ref().map_or(0, |x| x.body.len() as u64),
-        );
-        result
+        Ok((req, server, bytes_out))
     }
 }
 
@@ -655,7 +673,7 @@ async fn read(req: reqwest::RequestBuilder) -> Result<Resp> {
 
 /// A transport failure without the address or any detail that could hold
 /// an identifier.
-fn net_error(e: reqwest::Error) -> Error {
+pub(crate) fn net_error(e: reqwest::Error) -> Error {
     if let Some(r) = refused(&e) {
         let kind = match r {
             Refused::NotQuantumSafe | Refused::Unseen => ErrorKind::InsecureConnection,

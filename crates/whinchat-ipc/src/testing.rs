@@ -4,7 +4,8 @@
 //! Magic texts of `send_message` (the "crash on command" of the supervisor
 //! tests): `crash` exits the process, `freeze` blocks the whole runtime so no
 //! ping is answered, `hang` never returns (and counts its cancellation),
-//! `fail` answers `NotFound`.
+//! `fail` answers `NotFound`, `peer:<conversation>:<text>` pushes a message of the
+//! peer as an event.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -191,7 +192,7 @@ impl Backend for FakeBackend {
                 url: "https://login.example.invalid/".into(),
                 user_code: Some("ABCD-1234".into()),
                 expires_in_secs: Some(900),
-                needs_response: false,
+                needs_response: method == SignInMethod::Browser,
             })
         })
     }
@@ -233,7 +234,11 @@ impl Backend for FakeBackend {
         self.note(format!("messages:{limit}"));
         Box::pin(async move {
             self.check(account)?;
-            Ok((0..self.list_size.min(limit)).map(Self::message).collect())
+            // The latest `limit` messages, oldest first (the list is `list_size` long).
+            let n = self.list_size.min(limit);
+            Ok((self.list_size - n..self.list_size)
+                .map(Self::message)
+                .collect())
         })
     }
 
@@ -246,6 +251,16 @@ impl Backend for FakeBackend {
         self.note(format!("send_message:{text}"));
         Box::pin(async move {
             self.check(account)?;
+            // `peer:<conversation>:<text>`: a message of the peer arrives as an event.
+            if let Some((conv, body)) = text.strip_prefix("peer:").and_then(|t| t.split_once(':')) {
+                let mut m = Self::message(0);
+                m.id = MessageId(format!("ev-{body}"));
+                m.conversation = ConversationId(conv.to_string());
+                m.text = body.to_string();
+                m.sent_at_ms = None;
+                self.push_event(&Event::Message(m));
+                return Ok(());
+            }
             match text {
                 "crash" => std::process::exit(101),
                 "freeze" => std::thread::sleep(std::time::Duration::from_secs(3600)),

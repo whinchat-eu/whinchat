@@ -17,6 +17,8 @@ Rectangle {
     required property string accountAbbr
     required property string accountName
     required property string level
+    // The account's helper process does not run: what the row shows may be out of date.
+    property bool stale: false
     property bool selected: false
     property bool focused: false
     property bool showAccount: true
@@ -28,6 +30,7 @@ Rectangle {
         : kind === "channel" ? "hash" : kind === "notes" ? "notebook" : ""
 
     height: Theme.rowHeight
+    opacity: stale ? 0.65 : 1
     radius: Theme.radiusM
     color: selected ? Theme.sidebarSelected : hover.hovered ? Theme.sidebarHover : "transparent"
     border.width: focused ? 2 : 0
@@ -38,6 +41,7 @@ Rectangle {
         + (level !== "unknown" ? ", " + App.tr("level-" + level, App.revision) : "")
         + (hasUnread ? ", " + App.trArgs("unread-count", JSON.stringify({ n: unread }), App.revision) : "")
         + (muted ? ", " + App.tr("conversation-muted", App.revision) : "")
+        + (stale ? ", " + App.tr("process-conv-stale", App.revision) : "")
     Accessible.selected: selected
     Accessible.onPressAction: root.activated()
 
@@ -116,6 +120,14 @@ Rectangle {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.s1
+                    Icon {
+                        visible: root.stale
+                        name: "arrow-clockwise"
+                        size: Theme.px(16)
+                        color: Theme.warn
+                        anchors.verticalCenter: parent.verticalCenter
+                        Accessible.ignored: true
+                    }
                     SecurityIcon {
                         visible: root.level !== "unknown"
                         level: root.level

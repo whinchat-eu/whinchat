@@ -10,6 +10,8 @@
 pub mod fsutil;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]
 pub mod settings;
+#[path = "../../crates/whinchat-gui/src/core/ui.rs"]
+pub mod ui;
 #[path = "../../crates/whinchat-gui/src/core/store.rs"]
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]

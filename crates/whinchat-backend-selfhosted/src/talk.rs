@@ -112,8 +112,11 @@ pub fn render(m: &ChatMessage) -> (String, Vec<String>) {
             let name = p.get("name").and_then(Value::as_str).unwrap_or_default();
             match p.get("type").and_then(Value::as_str) {
                 Some("file") => {
-                    attachments.push(name.to_string());
-                    text.push_str(name);
+                    // (A name from the server is data: safe for display and
+                    // for a file system alike.)
+                    let name = whinchat_protocol::sanitize_filename(name);
+                    text.push_str(&name);
+                    attachments.push(name);
                 }
                 _ if key.starts_with("mention") => {
                     text.push('@');
@@ -154,6 +157,7 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
         text,
         sent_at_ms: secs_to_ms(m.timestamp),
         attachments,
+        attachment_info: crate::attachments::infos(m),
         from_me: is_user && m.actor_id == me,
         ..Default::default()
     }

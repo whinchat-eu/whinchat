@@ -56,6 +56,7 @@
 //! those capabilities are false. Standard Talk rooms are not end-to-end
 //! encrypted: `SecurityInfo` says so.
 
+mod attachments;
 mod backend;
 mod calendar_caldav;
 mod client;
@@ -79,6 +80,16 @@ mod mock;
 mod tests;
 
 pub use backend::{ID, TalkBackend, TalkFactory};
+
+/// The port of the server that `profile` was signed in on, read from its
+/// profile file. The host's sandbox allows TCP to this port (Landlock filters
+/// ports, not hosts) when the interface did not pass the server as an option.
+#[must_use]
+pub fn stored_server_port(profile: &str) -> Option<u16> {
+    profile::check_name(profile).ok()?;
+    let dir = profile::default_dir()?;
+    profile::read_server(&dir, profile).map(|s| s.port())
+}
 
 /// The decoders of the server's answers and addresses, for the fuzzers in
 /// `fuzz/` only (`cfg(fuzzing)`, set by cargo-fuzz; never in a normal build).
