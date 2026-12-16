@@ -112,6 +112,11 @@ SettingsPage {
         }
     }
 
+    ProcessSection {
+        model: root.model
+        Layout.fillWidth: true
+    }
+
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
     Txt { text: App.tr("account-protection", App.revision); font.bold: true; Layout.fillWidth: true }
     RowLayout {

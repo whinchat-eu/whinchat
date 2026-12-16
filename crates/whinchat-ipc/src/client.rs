@@ -981,6 +981,23 @@ impl Backend for RemoteBackend {
         }))
     }
 
+    fn conversations_stream<'a>(
+        &'a self,
+        account: &'a AccountId,
+        limit: usize,
+    ) -> BoxStream<'a, Result<Vec<Conversation>>> {
+        self.conversations_chunked(account, limit)
+    }
+
+    fn messages_stream<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        limit: usize,
+    ) -> BoxStream<'a, Result<Vec<Message>>> {
+        self.messages_chunked(account, conversation, limit)
+    }
+
     fn messages<'a>(
         &'a self,
         account: &'a AccountId,

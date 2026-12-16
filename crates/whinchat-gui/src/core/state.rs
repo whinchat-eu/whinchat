@@ -13,6 +13,7 @@ use whinchat_protocol::{
     ProtectionLevel, SecurityInfo, SecurityPolicy, Verification,
 };
 
+use super::process::ProcView;
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::Settings;
 use super::store::{self, AccountMeta, Area, StoreData};
@@ -181,6 +182,8 @@ pub struct Slot {
     pub conversations: Vec<Conversation>,
     /// The backend sends `Event::Unread`; then messages do not count by themselves.
     pub sends_unread: bool,
+    /// The host process of the account; `None` when the backend runs in this process.
+    pub process: Option<ProcView>,
 }
 
 impl Slot {
@@ -237,11 +240,16 @@ pub struct Applied {
     pub reload: bool,
     /// A traffic entry to append to the file.
     pub traffic: Option<TrafficEntry>,
+    /// The connection came back after it was lost (a restart of the process, a
+    /// reconnect): what was missed meanwhile has to be fetched again.
+    pub resync: bool,
 }
 
 mod extras;
+mod process;
 
 use extras::Extras;
+use process::Procs;
 
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
@@ -292,6 +300,7 @@ pub struct State {
     revision: i32,
     loc: Localizer,
     extra: Extras,
+    procs: Procs,
 }
 
 impl State {
@@ -331,6 +340,7 @@ impl State {
             revision: 0,
             loc: i18n::localizer(init.language),
             extra: Extras::default(),
+            procs: Procs::default(),
         }
     }
 
@@ -514,6 +524,7 @@ impl State {
                 conv_security: HashMap::new(),
                 conversations: Vec::new(),
                 sends_unread: false,
+                process: None,
             },
         );
         true
@@ -878,6 +889,9 @@ impl State {
         }
         match event {
             Event::Connection(ConnectionState::Connected) => {
+                applied.resync = self
+                    .slot(key)
+                    .is_some_and(|s| s.state == AccState::Reconnecting);
                 self.set_accounts_state(key, AccState::Connected);
             }
             Event::Connection(_) => self.set_accounts_state(key, AccState::Reconnecting),
@@ -973,6 +987,7 @@ impl State {
         }
         self.focus = 0;
         self.unread.remove(&key);
+        self.reset_older(&key);
         self.title = title;
         self.messages.clear();
         self.selected = Some(Selected {
@@ -1007,6 +1022,7 @@ impl State {
         };
         self.focus = 1;
         self.unread.remove(&key);
+        self.reset_older(&key);
         self.second = Some(Pane {
             sel: Selected {
                 account: account.to_string(),
@@ -1255,7 +1271,14 @@ impl State {
             .iter()
             .map(|s| {
                 let c = s.caps;
+                let (process_state, process_text, process_tip, process_restarts, sandbox_summary) =
+                    self.process_columns(s);
                 AccountRow {
+                    process_state,
+                    process_text,
+                    process_tip,
+                    process_restarts,
+                    sandbox_summary,
                     account_id: s.meta.id.clone(),
                     backend: s.meta.backend.clone(),
                     name: s.account.display_name.clone(),
@@ -1324,6 +1347,7 @@ impl State {
                         account_abbr: s.meta.abbr.clone(),
                         account_name: s.meta.label.clone(),
                         level: s.conv_level(&c.id.0).into(),
+                        stale: Self::is_stale(s),
                     }
                 })
             })
@@ -1378,6 +1402,8 @@ impl State {
         };
         let slot = self.slot(&p.sel.account);
         let text = |f: fn(&Slot) -> String| slot.map_or_else(String::new, f);
+        let process = self.process_pair(slot);
+        let older = self.older_flags(&p.sel.key);
         json!({
             "key": p.sel.key, "accountId": p.sel.account, "convId": p.sel.id.0,
             "title": p.title,
@@ -1387,6 +1413,8 @@ impl State {
             "accountState": slot.map_or("", |s| s.state.name()),
             "level": slot.map_or("unknown", |s| s.conv_level(&p.sel.id.0)),
             "capLinkPreviews": slot.is_some_and(|s| s.caps.link_previews),
+            "processState": process.0, "processText": process.1,
+            "hasOlder": older.0, "loadingOlder": older.1,
         })
         .to_string()
     }
@@ -1522,6 +1550,11 @@ impl State {
             .iter()
             .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "kinds": b.kinds}))
             .collect();
+        let current_process = self.process_pair(selected);
+        let current_older = self
+            .selected
+            .as_ref()
+            .map_or((false, false), |sel| self.older_flags(&sel.key));
         let conv_level = self
             .selected
             .as_ref()
@@ -1591,6 +1624,10 @@ impl State {
             motion_reduced: self.ui.motion_reduced(),
             second: self.second_json(),
             focused_pane: i32::from(self.focus),
+            current_process_state: current_process.0,
+            current_process_text: current_process.1,
+            current_has_older: current_older.0,
+            current_loading_older: current_older.1,
         }
     }
 }
@@ -1612,19 +1649,34 @@ fn upsert(list: &mut Vec<Msg>, new: Msg) {
     }
 }
 
-/// The loaded history with what arrived or was sent while loading.
+/// The loaded history with what arrived or was sent while loading. The
+/// loaded window is the newest part of the history: what is held and older
+/// than its first message stays in front of it, what arrived or was sent
+/// meanwhile (and is not in the window) goes behind it.
 fn merge_history(current: Vec<Msg>, loaded: &[Message]) -> Vec<Msg> {
-    let mut merged: Vec<Msg> = loaded.iter().map(Msg::from_message).collect();
-    for m in current {
-        let known = merged.iter().any(|x| x.id == m.id);
-        let echoed = m.is_local()
-            && !m.pending
-            && !m.failed
-            && merged.iter().any(|x| x.from_me && x.text == m.text);
-        if !known && !echoed {
-            merged.push(m);
+    let window: HashSet<&str> = loaded.iter().map(|m| m.id.0.as_str()).collect();
+    let echoed_texts: HashSet<&str> = loaded
+        .iter()
+        .filter(|m| m.from_me)
+        .map(|m| m.text.as_str())
+        .collect();
+    // The held messages before the first one the window knows are older than the window.
+    let first_known = current.iter().position(|m| window.contains(m.id.as_str()));
+    let mut merged: Vec<Msg> = Vec::with_capacity(current.len().max(loaded.len()));
+    let mut newer = Vec::new();
+    for (i, m) in current.into_iter().enumerate() {
+        let echoed =
+            m.is_local() && !m.pending && !m.failed && echoed_texts.contains(m.text.as_str());
+        if window.contains(m.id.as_str()) || echoed {
+            continue;
+        }
+        match first_known {
+            Some(p) if i < p => merged.push(m),
+            _ => newer.push(m),
         }
     }
+    merged.extend(loaded.iter().map(Msg::from_message));
+    merged.extend(newer);
     merged
 }
 

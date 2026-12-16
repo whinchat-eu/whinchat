@@ -10,6 +10,11 @@ use super::ui::{FONT_SCALE_MAX, FONT_SCALE_MIN};
 pub struct Options {
     /// Three synthetic accounts instead of the real backends.
     pub demo: bool,
+    /// Debug builds: the backends run inside this process (the old mode), for debugging.
+    pub in_process: bool,
+    /// With `--demo`: the process state the accounts show (`starting`, `running`,
+    /// `restarting`, `failed`, `stopped`, or `mixed`).
+    pub process: Option<String>,
     /// Overrides the saved language for this run only.
     pub language: Option<String>,
     /// Overrides the saved theme for this run only.
@@ -43,6 +48,16 @@ pub struct Options {
     pub view: Option<String>,
 }
 
+/// The states `--process` knows (demo runs).
+pub const PROCESS_STATES: &[&str] = &[
+    "starting",
+    "running",
+    "restarting",
+    "failed",
+    "stopped",
+    "mixed",
+];
+
 /// The views `--view` knows; QML opens them.
 pub const VIEWS: &[&str] = &[
     "settings",
@@ -75,6 +90,17 @@ impl Options {
             };
             match name.as_str() {
                 "--demo" => o.demo = true,
+                "--in-process" if cfg!(debug_assertions) => o.in_process = true,
+                "--process" => {
+                    let v = value("a process state")?;
+                    if !PROCESS_STATES.contains(&v.as_str()) {
+                        return Err(format!(
+                            "--process: unknown state '{v}' ({})",
+                            PROCESS_STATES.join(", ")
+                        ));
+                    }
+                    o.process = Some(v);
+                }
                 "--lang" => {
                     let v = value("a language")?;
                     if !valid_language(&v) {

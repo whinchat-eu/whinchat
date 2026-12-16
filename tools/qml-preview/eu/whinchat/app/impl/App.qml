@@ -60,6 +60,10 @@ QtObject {
     property string second: ""
     property int focusedPane: 0
     property string secondKey: ""
+    // upward scroll (loadOlder): chunks of the mock history that can still be loaded
+    property int olderLeft: 0
+    property bool currentLoadingOlder: false
+    readonly property bool currentHasOlder: { stamp; return olderLeft > 0 && currentKey !== "" }
 
     // --- derived from the selected conversation's account
     property int stamp: 0   // bumped by refresh(): accounts are changed in place
@@ -68,6 +72,9 @@ QtObject {
     readonly property string currentAccountColor: cur ? cur.color : ""
     readonly property string currentAccountAbbr: cur ? cur.abbr : ""
     readonly property string currentAccountState: cur ? cur.state : ""
+    // the helper process of the selected account ("" when the backend runs inside the app)
+    readonly property string currentProcessState: cur ? cur.processState : ""
+    readonly property string currentProcessText: cur ? cur.processText : ""
     property string currentLevel: "unknown"
     readonly property bool currentCapCalendar: cur ? cur.capCalendar : false
     readonly property bool currentCapCalls: cur ? cur.capCalls : false
@@ -136,7 +143,8 @@ QtObject {
             kind: kind, state: "connected", errorText: "", presence: "available", level: level, unread: 0,
             allowUnprotected: false, readReceipts: true, typingIndicator: true, syncOut: false, syncIn: false,
             capCalendar: true, capCalls: true, capReactions: true, capAttachments: true, capReadReceipts: true,
-            capTypingIndicator: true, capPresence: true, capLinkPreviews: true
+            capTypingIndicator: true, capPresence: true, capLinkPreviews: true,
+            processState: "", processText: "", processTip: "", processRestarts: 0, sandboxSummary: ""
         }, extra || {})
     }
     function conv(acc, id, title, kind, preview, ago, unread, muted, level) {
@@ -256,7 +264,8 @@ QtObject {
         }).sort((x, y) => y.lastActivityMs - x.lastActivityMs).map(c => {
             const a = accountOf(c.accountId)
             return Object.assign({}, c, { accountColor: a.color, accountAbbr: a.abbr, accountName: a.label,
-                                          level: c.level || a.level })
+                                          level: c.level || a.level,
+                                          stale: a.processState !== "" && a.processState !== "running" })
         })
         Store.data.conversations = shown
         Store.data.traffic = traffic
@@ -268,7 +277,8 @@ QtObject {
         const sa = sec ? accountOf(sec.accountId) : null
         second = sec ? JSON.stringify({ key: sec.key, accountId: sec.accountId, convId: sec.convId, title: sec.title,
             accountName: sa.label, accountColor: sa.color, accountAbbr: sa.abbr, accountState: sa.state,
-            level: sec.level || sa.level, capLinkPreviews: sa.capLinkPreviews }) : ""
+            level: sec.level || sa.level, capLinkPreviews: sa.capLinkPreviews,
+            processState: sa.processState, processText: sa.processText, hasOlder: false, loadingOlder: false }) : ""
         const sel = convs.find(c => c.key === currentKey)
         currentLevel = sel ? (sel.level || accountOf(sel.accountId).level) : "unknown"
         stamp++
@@ -337,6 +347,37 @@ QtObject {
             if (accountId === "" || a.accountId === accountId)
                 a.presence = p
         refresh()
+    }
+
+    // --- the helper processes (the real core fills these from the supervisor)
+    function processTexts(state, attempt, seconds) {
+        const a = { attempt: attempt || 1, seconds: seconds || 4 }
+        return state === "starting" || state === "restarting" || state === "failed" || state === "stopped"
+            ? trArgs("process-text-" + state, JSON.stringify(a)) : ""
+    }
+    // Test and screenshot hook: puts the process of an account in a state.
+    function setProcess(accountId, state, restarts) {
+        const n = restarts === undefined ? (state === "restarting" || state === "failed" ? 3 : 0) : restarts
+        mutate(accountId, { processState: state, processText: processTexts(state), processRestarts: n,
+                            processTip: state === "" ? "" : trArgs("process-tip", JSON.stringify({ count: n })) })
+    }
+    function restartProcess(accountId) { setProcess(accountId, "starting"); setProcess(accountId, "running", 0) }
+    // Upward scroll: puts `older` older mock messages before the first one.
+    function loadOlder(accountId, convId) {
+        const key = accountId + "|" + convId
+        if (olderLeft <= 0 || (key !== currentKey && key !== secondKey))
+            return
+        const list = history[key] || []
+        const n = Math.min(olderLeft, 12)
+        const first = list.length > 0 ? list[0].sentAtMs : Date.now()
+        const more = []
+        for (let i = n; i >= 1; --i)
+            more.push({ id: "old" + olderLeft + "-" + i, sender: "Demo Zeta", text: "An older message, number " + (olderLeft - n + i),
+                        sentAtMs: first - i * 60000, fromMe: false, pending: false, failed: false, externalUnlocked: false })
+        history[key] = more.concat(list)
+        olderLeft -= n
+        stamp++
+        showMessages()
     }
 
     function setSyncOut(accountId, on) { mutate(accountId, { syncOut: on }) }
