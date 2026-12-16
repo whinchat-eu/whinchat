@@ -32,6 +32,14 @@ Variables: `CONTAINER=podman|docker` (default podman), `TALK_PORT` (default 8443
 - Rooms owned by alice: "Demo Group" (alice, bob; 3 messages), "Demo Public"
   (public, 1 message), one-to-one with bob. Talk also adds its own default rooms.
 
+## Tests
+
+`sh scripts/talk-integration.sh` runs the ignored tests of the backend crate and
+of the GUI core (`crates/whinchat-gui/src/core/tests/talk.rs`). The latter signs in
+through the core with the real Login Flow v2; `curl` plays the browser and agrees
+with a fresh app password (the page for the alternative login), never with the
+one from the env file, because the client revokes its app password at sign-out.
+
 ## Env file
 
 `target/talk-instance/talk.env`, mode 600, gitignored via `/target`:

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs the Talk integration tests against a throw-away local Nextcloud:
+# Runs the Talk integration tests (backend and GUI core) against a throw-away
+# local Nextcloud:
 #   sh scripts/talk-integration.sh [extra cargo test arguments after --]
 # Starts the instance, runs the ignored tests, and removes the instance again,
 # also when a test fails or the script is interrupted. Not part of CI.
@@ -29,3 +30,5 @@ cd "$REPO_DIR"
 # One test at a time: they share the seeded rooms and users.
 cargo test -p whinchat-backend-selfhosted --features test-support --test integration \
   -- --ignored --test-threads=1 "$@"
+# The GUI core with the Talk backend next to a fake one (needs curl, plays the browser).
+cargo test -p whinchat-gui --bin whinchat -- --ignored --test-threads=1 core::tests::talk "$@"
