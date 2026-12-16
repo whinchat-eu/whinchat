@@ -1431,9 +1431,14 @@ async fn start_restores_the_listed_profiles_and_loads_everything_in_order() {
     assert!(h.changes.load(Ordering::SeqCst) > 0);
     h.idle().await;
     // The accounts were written to the store, with suggested label, colour and abbreviation.
-    until_ok("store", || h.dir.join("gui-accounts.json").exists()).await;
+    // Each account's write may come after the file exists with the other one.
+    until_ok("store", || {
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2)
+    })
+    .await;
     let accounts = read_json(&h.dir.join("gui-accounts.json"))["accounts"].clone();
-    assert_eq!(accounts.as_array().unwrap().len(), 2);
     assert_eq!(accounts[0]["profile"], "p1");
     assert!(accounts[0]["color"].as_str().unwrap().starts_with('#'));
 }
