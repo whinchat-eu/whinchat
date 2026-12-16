@@ -18,6 +18,8 @@ pub mod i18n;
 pub mod identity;
 pub mod instance;
 #[cfg(test)]
+mod guard_instance_tests;
+#[cfg(test)]
 mod instance_tests;
 pub mod log_file;
 pub mod net;
