@@ -463,9 +463,12 @@ pub(crate) mod test_route {
     /// "Integration coverage"): `WHINCHAT_MOCK_SERVICES` (a loopback address)
     /// and `WHINCHAT_MOCK_SERVICES_CA` (the file with its authority's PEM), read
     /// once. Compiled into `test-support` builds only, which no release
-    /// has (CI checks the release package for these names); like a test's
-    /// own server, every host resolves to it and only its authority is
-    /// trusted.
+    /// has: nothing in the workspace enables the feature, and CI checks that
+    /// the binaries it builds do not contain the variable's name. Like a
+    /// test's own server, every host resolves to it and only its authority is
+    /// trusted. The feature also turns off the data sheet requirement of
+    /// [`crate::security::Guard`], so it must never be switched on for a build
+    /// that is shipped.
     #[cfg(feature = "test-support")]
     #[cfg_attr(ost_coverage, coverage(off))]
     fn process_route() -> Option<(SocketAddr, reqwest::Certificate)> {
