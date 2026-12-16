@@ -1,0 +1,408 @@
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::*;
+
+const ME: &str = "@alice:example.invalid";
+const BOB: &str = "@bob:example.invalid";
+const ROOM: &str = "!room:example.invalid";
+
+fn names() -> HashMap<String, String> {
+    HashMap::from([
+        (ME.to_string(), "Alice Demo".to_string()),
+        (BOB.to_string(), "Bob".to_string()),
+    ])
+}
+
+fn msg(id: &str, sender: &str, body: &str, ts: i64) -> Value {
+    json!({"type": "m.room.message", "event_id": id, "sender": sender,
+        "origin_server_ts": ts, "content": {"msgtype": "m.text", "body": body}})
+}
+
+fn edit(id: &str, sender: &str, target: &str, text: &str) -> Value {
+    json!({"type": "m.room.message", "event_id": id, "sender": sender, "origin_server_ts": 9,
+        "content": {"msgtype": "m.text", "body": format!("* {text}"),
+            "m.new_content": {"msgtype": "m.text", "body": text},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": target}}})
+}
+
+fn react(id: &str, sender: &str, target: &str, key: &str) -> Value {
+    json!({"type": "m.reaction", "event_id": id, "sender": sender, "origin_server_ts": 5,
+        "content": {"m.relates_to": {"rel_type": "m.annotation", "event_id": target, "key": key}}})
+}
+
+fn redact(id: &str, target: &str) -> Value {
+    json!({"type": "m.room.redaction", "event_id": id, "sender": ME, "redacts": target,
+        "content": {}})
+}
+
+macro_rules! ctx {
+    ($n:ident) => {
+        let $n = names();
+        let $n = Ctx {
+            own: ME,
+            room: ROOM,
+            names: &$n,
+        };
+    };
+}
+
+fn message(d: Decoded) -> Message {
+    match d {
+        Decoded::Message(m) => m,
+        other => panic!("not a message: {other:?}"),
+    }
+}
+
+#[test]
+fn a_text_message_has_sender_time_and_ownership() {
+    ctx!(c);
+    let m = message(decode(&msg("$1", BOB, "hello", 1234), &c));
+    assert_eq!(m.id.0, "$1");
+    assert_eq!(m.conversation.0, ROOM);
+    assert_eq!(m.sender.name, "Bob");
+    assert_eq!(m.sender.id.unwrap().0, BOB);
+    assert_eq!(
+        (m.text.as_str(), m.sent_at_ms, m.from_me),
+        ("hello", Some(1234), false)
+    );
+    assert!(message(decode(&msg("$2", ME, "x", 1), &c)).from_me);
+}
+
+#[test]
+fn an_unknown_sender_shows_the_local_part() {
+    ctx!(c);
+    let m = message(decode(&msg("$1", "@carol:other.invalid", "hi", 1), &c));
+    assert_eq!(m.sender.name, "carol");
+    assert_eq!(local_part("@carol:other.invalid"), "carol");
+    assert_eq!(local_part("carol"), "carol");
+}
+
+#[test]
+fn notices_and_emotes_are_texts_and_state_events_are_ignored() {
+    ctx!(c);
+    let notice = json!({"type": "m.room.message", "event_id": "$n", "sender": BOB,
+        "content": {"msgtype": "m.notice", "body": "robot says"}});
+    assert_eq!(message(decode(&notice, &c)).text, "robot says");
+    let state = json!({"type": "m.room.topic", "event_id": "$s", "sender": BOB,
+        "state_key": "", "content": {"topic": "t"}});
+    assert_eq!(decode(&state, &c), Decoded::Other);
+    assert_eq!(decode(&json!({}), &c), Decoded::Other);
+    let verify = json!({"type": "m.room.message", "event_id": "$v", "sender": BOB,
+        "content": {"msgtype": "m.key.verification.request", "body": "x", "to": ME}});
+    assert_eq!(decode(&verify, &c), Decoded::Other);
+}
+
+#[test]
+fn an_image_is_an_attachment_without_text() {
+    ctx!(c);
+    let ev = json!({"type": "m.room.message", "event_id": "$i", "sender": BOB,
+        "content": {"msgtype": "m.image", "body": "cat.png", "url": "mxc://example.invalid/abc",
+            "info": {"mimetype": "image/png", "size": 2048, "thumbnail_url": "mxc://example.invalid/t"}}});
+    let m = message(decode(&ev, &c));
+    assert_eq!(m.text, "");
+    assert_eq!(m.attachments, ["cat.png"]);
+    let a = &m.attachment_info[0];
+    assert_eq!(a.id.0, "$i");
+    assert_eq!(
+        (a.kind, a.size, a.thumbnail_available),
+        (AttachmentKind::Image, Some(2048), true)
+    );
+    assert_eq!(a.mime, "image/png");
+}
+
+#[test]
+fn a_file_with_a_caption_keeps_the_caption() {
+    ctx!(c);
+    let ev = json!({"type": "m.room.message", "event_id": "$f", "sender": BOB,
+        "content": {"msgtype": "m.file", "body": "see the report", "filename": "report.pdf",
+            "url": "mxc://example.invalid/r", "info": {"mimetype": "application/pdf", "size": 10}}});
+    let m = message(decode(&ev, &c));
+    assert_eq!(m.text, "see the report");
+    assert_eq!(m.attachments, ["report.pdf"]);
+    assert_eq!(m.attachment_info[0].kind, AttachmentKind::Document);
+    assert!(!m.attachment_info[0].thumbnail_available);
+}
+
+#[test]
+fn an_encrypted_event_the_sdk_could_not_open_has_a_placeholder() {
+    ctx!(c);
+    let ev = json!({"type": "m.room.encrypted", "event_id": "$e", "sender": BOB,
+        "origin_server_ts": 3, "content": {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"}});
+    assert_eq!(message(decode(&ev, &c)).text, UNDECRYPTABLE);
+}
+
+#[test]
+fn a_redacted_message_is_a_tombstone() {
+    ctx!(c);
+    let ev = json!({"type": "m.room.message", "event_id": "$r", "sender": BOB, "content": {},
+        "unsigned": {"redacted_because": {"type": "m.room.redaction"}}});
+    let m = message(decode(&ev, &c));
+    assert!(m.deleted && m.text.is_empty());
+}
+
+#[test]
+fn replies_drop_the_old_quote_fallback_and_keep_the_reference() {
+    ctx!(c);
+    let ev = json!({"type": "m.room.message", "event_id": "$a", "sender": BOB,
+        "content": {"msgtype": "m.text", "body": "> <@alice:example.invalid> first\n> line\n\nthe answer",
+            "m.relates_to": {"m.in_reply_to": {"event_id": "$q"}}}});
+    let m = message(decode(&ev, &c));
+    assert_eq!(m.text, "the answer");
+    assert_eq!(m.reply_to.unwrap().id.0, "$q");
+    assert_eq!(strip_reply_fallback("plain"), "plain");
+    assert_eq!(strip_reply_fallback("> only quote"), "");
+}
+
+#[test]
+fn mentions_are_found_by_id_name_or_at_local_part() {
+    let n = names();
+    let ms = find_mentions("hi @Bob and Alice Demo!", &[BOB, ME], &n);
+    assert_eq!(ms.len(), 2);
+    assert_eq!((ms[0].start, ms[0].len), (3, 4));
+    assert_eq!(ms[0].account_or_user_id.0, BOB);
+    assert_eq!((ms[1].start, ms[1].len), (12, 10));
+    // Characters, not bytes: the umlaut counts once.
+    let ms = find_mentions("Grüße @bob", &[BOB], &HashMap::new());
+    assert_eq!((ms[0].start, ms[0].len), (6, 4));
+    assert!(find_mentions("nobody here", &[BOB], &n).is_empty());
+}
+
+#[test]
+fn m_mentions_of_the_content_become_mentions() {
+    ctx!(c);
+    let ev = json!({"type": "m.room.message", "event_id": "$m", "sender": ME,
+        "content": {"msgtype": "m.text", "body": "ping @Bob", "m.mentions": {"user_ids": [BOB]}}});
+    let m = message(decode(&ev, &c));
+    assert_eq!(m.mentions.len(), 1);
+    assert_eq!((m.mentions[0].start, m.mentions[0].len), (5, 4));
+}
+
+#[test]
+fn an_edit_is_decoded_with_its_target() {
+    ctx!(c);
+    match decode(&edit("$e", BOB, "$1", "better"), &c) {
+        Decoded::Edit {
+            target,
+            text,
+            sender,
+            ..
+        } => {
+            assert_eq!(
+                (target.as_str(), text.as_str(), sender.as_str()),
+                ("$1", "better", BOB)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_edit_bundled_with_the_original_is_applied() {
+    ctx!(c);
+    let mut ev = msg("$1", BOB, "typo", 1);
+    ev["unsigned"] = json!({"m.relations": {"m.replace": edit("$e", BOB, "$1", "fixed")}});
+    let m = message(decode(&ev, &c));
+    assert_eq!((m.text.as_str(), m.edited), ("fixed", true));
+    // A bundled "edit" by someone else is not trusted.
+    ev["unsigned"] = json!({"m.relations": {"m.replace": edit("$e", ME, "$1", "evil")}});
+    let m = message(decode(&ev, &c));
+    assert_eq!((m.text.as_str(), m.edited), ("typo", false));
+}
+
+#[test]
+fn the_timeline_applies_edits_only_from_the_author() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    assert!(matches!(
+        t.apply(&msg("$1", BOB, "one", 1), &c)[..],
+        [Change::New(_)]
+    ));
+    assert!(t.apply(&edit("$e1", ME, "$1", "hijack"), &c).is_empty());
+    assert_eq!(t.get("$1").unwrap().text, "one");
+    let ch = t.apply(&edit("$e2", BOB, "$1", "two"), &c);
+    match &ch[..] {
+        [Change::Edited(m)] => assert_eq!((m.text.as_str(), m.edited), ("two", true)),
+        other => panic!("{other:?}"),
+    }
+    // The same edit again changes nothing.
+    assert!(t.apply(&edit("$e2", BOB, "$1", "two"), &c).is_empty());
+}
+
+#[test]
+fn an_edit_of_an_unseen_message_asks_for_its_target() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    assert_eq!(
+        t.apply(&edit("$e", BOB, "$old", "x"), &c),
+        vec![Change::NeedsTarget("$old".into())]
+    );
+    assert_eq!(
+        t.apply(&react("$r", BOB, "$old", "x"), &c),
+        vec![Change::NeedsTarget("$old".into())]
+    );
+}
+
+#[test]
+fn reactions_are_counted_per_emoji_and_remember_mine() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    t.apply(&react("$r1", BOB, "$1", "👍"), &c);
+    t.apply(&react("$r2", ME, "$1", "👍"), &c);
+    let ch = t.apply(&react("$r3", BOB, "$1", "🎉"), &c);
+    let Change::Reactions { reactions, .. } = &ch[0] else {
+        panic!()
+    };
+    assert_eq!(
+        reactions,
+        &vec![
+            Reaction {
+                emoji: "👍".into(),
+                count: 2,
+                mine: true
+            },
+            Reaction {
+                emoji: "🎉".into(),
+                count: 1,
+                mine: false
+            },
+        ]
+    );
+    // The same reaction event twice counts once.
+    assert!(t.apply(&react("$r3", BOB, "$1", "🎉"), &c).is_empty());
+    assert_eq!(t.own_reaction(ME, "$1", "👍").as_deref(), Some("$r2"));
+    assert_eq!(t.own_reaction(ME, "$1", "🎉"), None);
+}
+
+#[test]
+fn redacting_a_reaction_takes_it_back() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    t.apply(&react("$r1", ME, "$1", "👍"), &c);
+    let ch = t.apply(&redact("$d", "$r1"), &c);
+    match &ch[..] {
+        [
+            Change::Reactions {
+                reactions, message, ..
+            },
+        ] => {
+            assert!(reactions.is_empty());
+            assert_eq!(message.0, "$1");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(t.get("$1").unwrap().reactions.is_empty());
+}
+
+#[test]
+fn redacting_a_message_leaves_a_tombstone() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "secret", 1), &c);
+    t.apply(&react("$r1", ME, "$1", "👍"), &c);
+    let ch = t.apply(&redact("$d", "$1"), &c);
+    assert!(matches!(&ch[..], [Change::Deleted { message, .. }] if message.0 == "$1"));
+    let m = t.get("$1").unwrap();
+    assert!(m.deleted && m.text.is_empty() && m.reactions.is_empty());
+    // Deleting twice is quiet; an edit of a deleted message is ignored.
+    assert!(t.apply(&redact("$d2", "$1"), &c).is_empty());
+    assert!(t.apply(&edit("$e", BOB, "$1", "back"), &c).is_empty());
+    // An unknown target is reported as deleted, so the interface can drop it.
+    assert!(matches!(
+        &t.apply(&redact("$d3", "$zzz"), &c)[..],
+        [Change::Deleted { .. }]
+    ));
+}
+
+#[test]
+fn a_reply_gets_the_name_and_preview_of_the_quoted_message() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$q", BOB, "what time?\nsecond line", 1), &c);
+    let ev = json!({"type": "m.room.message", "event_id": "$a", "sender": ME,
+        "content": {"msgtype": "m.text", "body": "noon",
+            "m.relates_to": {"m.in_reply_to": {"event_id": "$q"}}}});
+    let Change::New(m) = t.apply(&ev, &c).remove(0) else {
+        panic!()
+    };
+    let r = m.reply_to.unwrap();
+    assert_eq!(r.sender_name.as_deref(), Some("Bob"));
+    assert_eq!(r.preview.as_deref(), Some("what time? second line"));
+}
+
+#[test]
+fn the_timeline_forgets_the_oldest_beyond_its_bound() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    for i in 0..=MAX_ENTRIES {
+        t.apply(&msg(&format!("${i}"), BOB, "x", 1), &c);
+    }
+    assert!(t.get("$0").is_none());
+    assert!(t.get(&format!("${MAX_ENTRIES}")).is_some());
+    assert_eq!(t.entries.len(), MAX_ENTRIES);
+}
+
+#[test]
+fn history_in_one_batch_is_aggregated_in_order() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    let batch = [
+        msg("$1", BOB, "one", 1),
+        msg("$2", ME, "two", 2),
+        react("$r", BOB, "$2", "❤"),
+        edit("$e", BOB, "$1", "one!"),
+        redact("$d", "$2"),
+    ];
+    for ev in &batch {
+        t.apply(ev, &c);
+    }
+    let ids = vec!["$1".to_string(), "$2".to_string(), "$unknown".to_string()];
+    let ms = t.messages(&ids);
+    assert_eq!(ms.len(), 2);
+    assert_eq!((ms[0].text.as_str(), ms[0].edited), ("one!", true));
+    assert!(ms[1].deleted);
+}
+
+#[test]
+fn an_outgoing_edit_is_a_replacement_with_the_star_fallback() {
+    let c = edit_content("$1", "fixed", &[BOB.to_string()]);
+    assert_eq!(c["body"], "* fixed");
+    assert_eq!(c["m.new_content"]["body"], "fixed");
+    assert_eq!(c["m.relates_to"]["rel_type"], "m.replace");
+    assert_eq!(c["m.relates_to"]["event_id"], "$1");
+    assert_eq!(c["m.new_content"]["m.mentions"]["user_ids"][0], BOB);
+    assert!(edit_content("$1", "x", &[]).get("m.mentions").is_none());
+}
+
+#[test]
+fn previews_are_one_short_line() {
+    assert_eq!(preview_of("a\nb\tc"), "a b c");
+    assert_eq!(preview_of(&"x".repeat(200)).chars().count(), PREVIEW_CHARS);
+}
+
+#[test]
+fn a_reaction_without_a_key_or_with_another_relation_is_ignored() {
+    ctx!(c);
+    let ev = json!({"type": "m.reaction", "event_id": "$r", "sender": BOB,
+        "content": {"m.relates_to": {"rel_type": "m.annotation", "event_id": "$1", "key": ""}}});
+    assert_eq!(decode(&ev, &c), Decoded::Other);
+    let ev = json!({"type": "m.reaction", "event_id": "$r", "sender": BOB,
+        "content": {"m.relates_to": {"rel_type": "m.thread", "event_id": "$1", "key": "x"}}});
+    assert_eq!(decode(&ev, &c), Decoded::Other);
+}
+
+#[test]
+fn a_redaction_in_the_content_form_of_room_version_11_is_read() {
+    ctx!(c);
+    let ev = json!({"type": "m.room.redaction", "event_id": "$d", "sender": ME,
+        "content": {"redacts": "$1"}});
+    assert_eq!(
+        decode(&ev, &c),
+        Decoded::Redaction {
+            target: "$1".into()
+        }
+    );
+}

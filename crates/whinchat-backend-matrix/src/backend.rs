@@ -1,0 +1,662 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! [`MatrixBackend`] and [`MatrixFactory`]: the protocol traits for Matrix.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use whinchat_protocol::privacy::feature;
+use whinchat_protocol::{
+    Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
+    BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
+    DataFlow, DataSheet, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
+    Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy,
+    SignInMethod, SignInPrompt, VerificationEmoji, VerificationId, option,
+};
+
+use crate::client::{Env, Inner, Timing, lock};
+use crate::ops::MAX_ATTACHMENT;
+use crate::profile;
+use crate::secret::{self, SecretStore};
+use crate::server::Server;
+use crate::sync;
+
+/// The backend id.
+pub const ID: &str = "matrix";
+
+/// A Matrix account on one homeserver. One instance holds one account;
+/// create one instance per account (see the crate docs).
+pub struct MatrixBackend {
+    pub(crate) inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for MatrixBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MatrixBackend").finish_non_exhaustive()
+    }
+}
+
+impl Drop for MatrixBackend {
+    fn drop(&mut self) {
+        self.inner.stop_stream();
+    }
+}
+
+fn system_env(profile: &str) -> Env {
+    Env {
+        secrets: Arc::from(secret::open(profile)),
+        state_dir: profile::default_dir(),
+        data_dir: profile::default_data_dir(),
+        extra_roots: Vec::new(),
+        direct: false,
+        timing: Timing::default(),
+    }
+}
+
+impl MatrixBackend {
+    /// The instance of `profile`, on the homeserver it was signed in on (kept
+    /// in the profile file). Without a stored server, signing in fails until
+    /// the instance is made with [`Self::with_server`].
+    pub fn new(profile: &str) -> Result<Self> {
+        Self::build(
+            profile,
+            system_env(profile),
+            None,
+            SecurityPolicy::default(),
+        )
+    }
+
+    /// The instance of `profile` for the homeserver `server` (what the
+    /// person typed: `matrix.example.org`, `https://matrix.example.org`).
+    /// The address is validated against `policy`: `http://` needs
+    /// `allow_unprotected`. A sign-in stored for another server is not used.
+    pub fn with_server(profile: &str, server: &str, policy: SecurityPolicy) -> Result<Self> {
+        Self::build(profile, system_env(profile), Some(server), policy)
+    }
+
+    pub(crate) fn build(
+        profile: &str,
+        env: Env,
+        server: Option<&str>,
+        policy: SecurityPolicy,
+    ) -> Result<Self> {
+        profile::check_name(profile)?;
+        let server = match server {
+            Some(s) => Some(Server::parse(s, policy)?),
+            None => env
+                .state_dir
+                .as_deref()
+                .and_then(|d| profile::read_server(d, profile)),
+        };
+        let inner = Inner::new(profile, env, server)?;
+        lock(&inner.state).policy = policy;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    /// Whether the sign-in goes to the system keyring. `false` means no
+    /// keyring works here: the sign-in and the SDK's store then live in
+    /// memory until the process ends.
+    pub fn uses_keyring(&self) -> bool {
+        self.inner.env.secrets.is_keyring() && !lock(&self.inner.state).memory_only
+    }
+
+    /// The folder `AttachmentSource::Path` files must lie in, when the
+    /// backend has a data directory.
+    pub fn staging_dir(&self) -> Option<PathBuf> {
+        self.inner.staging_dir()
+    }
+}
+
+fn no_browser<T: Send + 'static>() -> BoxFuture<'static, Result<T>> {
+    Box::pin(async {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "Matrix signs in with a user name and a password",
+        ))
+    })
+}
+
+impl Backend for MatrixBackend {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            reactions: true,
+            attachments: true,
+            read_receipts: true,
+            typing_indicator: true,
+            presence: true,
+            replies: true,
+            mentions: true,
+            people_search: true,
+            edit_messages: true,
+            delete_messages: true,
+            max_attachment_bytes: MAX_ATTACHMENT,
+            password_sign_in: true,
+            device_verification: true,
+            ..Capabilities::default()
+        }
+    }
+
+    fn data_sheet(&self) -> DataSheet {
+        let hosts: Vec<String> = lock(&self.inner.state)
+            .server
+            .iter()
+            .map(Server::host)
+            .collect();
+        let flow = |key: &str, categories: Vec<DataCategory>, optional: bool| DataFlow {
+            feature: key.to_string(),
+            hosts: hosts.clone(),
+            categories,
+            third_party: false,
+            optional,
+        };
+        // Only the homeserver the person configured: no third party, and the
+        // media of a room are on the same server. What the homeserver passes
+        // on to other homeservers (federation) is its own business.
+        DataSheet {
+            backend: ID.to_string(),
+            flows: vec![
+                flow("sign-in", vec![DataCategory::Account], false),
+                flow(
+                    "messages",
+                    vec![
+                        DataCategory::Messages,
+                        DataCategory::Contacts,
+                        DataCategory::Metadata,
+                    ],
+                    false,
+                ),
+                flow(feature::ATTACHMENTS, vec![DataCategory::Files], true),
+                flow(feature::REACTIONS, vec![DataCategory::Messages], true),
+                flow(feature::EDIT, vec![DataCategory::Messages], true),
+                flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
+                flow(feature::PRESENCE, vec![DataCategory::Presence], true),
+                flow("people-search", vec![DataCategory::Contacts], true),
+            ],
+        }
+    }
+
+    fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
+        Box::pin(async move {
+            Ok(match self.inner.session().await {
+                Ok(s) => vec![Account {
+                    id: AccountId(s.user),
+                    display_name: s.display_name,
+                    kind: s.kind,
+                    active: true,
+                }],
+                Err(e) if e.kind() == ErrorKind::NotSignedIn => Vec::new(),
+                Err(e) => return Err(e),
+            })
+        })
+    }
+
+    fn begin_sign_in(
+        &self,
+        _method: SignInMethod,
+        _kind: AccountKind,
+    ) -> BoxFuture<'_, Result<SignInPrompt>> {
+        no_browser()
+    }
+
+    fn complete_sign_in<'a>(
+        &'a self,
+        _prompt: &'a SignInPrompt,
+        _response: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Account>> {
+        no_browser()
+    }
+
+    fn sign_in_with_password<'a>(
+        &'a self,
+        user: &'a str,
+        password: &'a str,
+        kind: AccountKind,
+    ) -> BoxFuture<'a, Result<Account>> {
+        Box::pin(self.inner.sign_in_password(user, password, kind))
+    }
+
+    fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.sign_out().await
+        })
+    }
+
+    fn conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            self.inner.conversations(&c, &s, limit).await
+        })
+    }
+
+    fn messages<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            self.inner.messages(&c, &s, conversation, limit).await
+        })
+    }
+
+    fn send_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let message = OutgoingMessage {
+                text: text.to_string(),
+                ..OutgoingMessage::default()
+            };
+            self.send_message_with(account, conversation, &message)
+                .await
+        })
+    }
+
+    fn send_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.send_message(&c, conversation, message).await
+        })
+    }
+
+    fn mark_read<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.mark_read(&c, conversation).await
+        })
+    }
+
+    fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            self.inner.presence(&c, &s).await
+        })
+    }
+
+    fn set_presence<'a>(
+        &'a self,
+        account: &'a AccountId,
+        presence: Option<Presence>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.set_presence(&c, presence).await
+        })
+    }
+
+    fn events<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
+        Box::pin(async move {
+            let (client, session) = self.inner.ready(account).await?;
+            let stream = self.inner.start_stream();
+            let crate::client::NewStream {
+                generation,
+                tx,
+                rx,
+                stop,
+            } = stream;
+            sync::spawn_loop(
+                self.inner.clone(),
+                client,
+                session.user,
+                generation,
+                tx,
+                stop,
+            );
+            let stream =
+                futures::stream::unfold(
+                    rx,
+                    |mut rx| async move { rx.recv().await.map(|e| (e, rx)) },
+                );
+            Ok(Box::pin(stream) as BoxStream<'static, Event>)
+        })
+    }
+
+    fn security<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: Option<&'a ConversationId>,
+    ) -> BoxFuture<'a, Result<SecurityInfo>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.security(&c, conversation).await
+        })
+    }
+
+    fn set_privacy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        settings: &'a PrivacySettings,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (client, _) = self.inner.ready(account).await?;
+            lock(&self.inner.state).privacy = settings.clone();
+            // The next sync request says whether we show as online.
+            let state = if settings.feature_enabled(feature::PRESENCE) {
+                matrix_sdk::ruma::presence::PresenceState::Online
+            } else {
+                matrix_sdk::ruma::presence::PresenceState::Offline
+            };
+            client
+                .set_presence(state, None, false)
+                .await
+                .map_err(|e| crate::client::map_err(&e))
+        })
+    }
+
+    fn set_security_policy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        policy: &'a SecurityPolicy,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            lock(&self.inner.state).policy = *policy;
+            Ok(())
+        })
+    }
+
+    fn send_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        upload: &'a AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.send_attachment(&c, conversation, upload).await
+        })
+    }
+
+    fn fetch_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            let chunks = self
+                .inner
+                .fetch_attachment(&c, &s, conversation, attachment, max_bytes, false)
+                .await?;
+            Ok(Box::pin(futures::stream::iter(chunks.into_iter().map(Ok)))
+                as BoxStream<'static, Result<AttachmentChunk>>)
+        })
+    }
+
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            let chunks = self
+                .inner
+                .fetch_attachment(&c, &s, conversation, attachment, max_bytes, true)
+                .await?;
+            Ok(Box::pin(futures::stream::iter(chunks.into_iter().map(Ok)))
+                as BoxStream<'static, Result<AttachmentChunk>>)
+        })
+    }
+
+    fn edit_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        text: &'a str,
+        mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            self.inner
+                .edit_message(&c, &s, conversation, message, text, mentions)
+                .await
+        })
+    }
+
+    fn delete_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.delete_message(&c, conversation, message).await
+        })
+    }
+
+    fn react<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        emoji: &'a str,
+        action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready(account).await?;
+            self.inner
+                .react(&c, &s, conversation, message, emoji, action)
+                .await
+        })
+    }
+
+    fn search_people<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.search_people(&c, query, limit).await
+        })
+    }
+
+    fn start_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        with: &'a AccountId,
+    ) -> BoxFuture<'a, Result<VerificationId>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.start_verification(&c, with).await
+        })
+    }
+
+    fn accept_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.ready(account).await?;
+            self.inner.accept_verification(verification).await
+        })
+    }
+
+    fn verification_emojis<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<Vec<VerificationEmoji>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.verification_emojis(verification)
+        })
+    }
+
+    fn confirm_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+        matches: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.ready(account).await?;
+            self.inner.confirm_verification(verification, matches).await
+        })
+    }
+
+    fn cancel_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.ready(account).await?;
+            self.inner.cancel_verification(verification).await
+        })
+    }
+}
+
+/// Creates [`MatrixBackend`] instances.
+pub struct MatrixFactory {
+    pub(crate) state_dir: Option<PathBuf>,
+    pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) secrets: fn(&str) -> Arc<dyn SecretStore>,
+}
+
+impl Default for MatrixFactory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MatrixFactory {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            state_dir: profile::default_dir(),
+            data_dir: profile::default_data_dir(),
+            secrets: |p| Arc::from(secret::open(p)),
+        }
+    }
+
+    /// A new instance for the person's server address (see
+    /// [`MatrixBackend::with_server`]); [`BackendFactory::create`] cannot
+    /// take one.
+    pub fn create_for_server(
+        &self,
+        profile: &str,
+        server: &str,
+        policy: SecurityPolicy,
+    ) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(MatrixBackend::build(
+            profile,
+            self.env(profile),
+            Some(server),
+            policy,
+        )?))
+    }
+
+    /// The file that holds the server of `profile` (it need not exist);
+    /// `None` for a name that is not a profile's or without a config dir.
+    #[must_use]
+    pub fn profile_file(&self, profile: &str) -> Option<PathBuf> {
+        profile::valid_name(profile)
+            .then_some(self.state_dir.as_deref())
+            .flatten()
+            .map(|d| profile::path(d, profile))
+    }
+
+    fn env(&self, profile: &str) -> Env {
+        Env {
+            secrets: (self.secrets)(profile),
+            state_dir: self.state_dir.clone(),
+            data_dir: self.data_dir.clone(),
+            extra_roots: Vec::new(),
+            direct: false,
+            timing: Timing::default(),
+        }
+    }
+}
+
+impl BackendFactory for MatrixFactory {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(MatrixBackend::build(
+            profile,
+            self.env(profile),
+            None,
+            SecurityPolicy::default(),
+        )?))
+    }
+
+    /// Reads `server` (the address) and the policy from the options; without
+    /// a server it is [`create`](Self::create) with the policy.
+    fn create_with(
+        &self,
+        profile: &str,
+        options: &BTreeMap<String, String>,
+    ) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(MatrixBackend::build(
+            profile,
+            self.env(profile),
+            options.get(option::SERVER).map(String::as_str),
+            option::policy(options),
+        )?))
+    }
+
+    /// Deletes the profile file, the SDK's store and the keyring secret of
+    /// `profile`.
+    fn remove_profile(&self, profile: &str) -> Result<()> {
+        profile::check_name(profile)?;
+        if let Some(dir) = &self.state_dir {
+            profile::remove_file(dir, profile);
+        }
+        if let Some(dir) = &self.data_dir {
+            profile::remove_store(dir, profile);
+        }
+        (self.secrets)(profile).delete().map_err(|_| {
+            Error::new(
+                ErrorKind::Service,
+                "The stored sign-in could not be removed from the keyring",
+            )
+        })
+    }
+
+    fn profiles(&self) -> Vec<String> {
+        self.state_dir
+            .as_deref()
+            .map_or_else(Vec::new, profile::list)
+    }
+}

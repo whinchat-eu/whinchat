@@ -1,0 +1,905 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The operations of the trait on top of the SDK client: sign-in, rooms,
+//! history, sending, message actions, attachments, presence, people search
+//! and the security report. Events (what the service tells on its own) are
+//! in [`crate::sync`].
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use matrix_sdk::config::SyncSettings;
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+use matrix_sdk::room::{MessagesOptions, Receipts};
+use matrix_sdk::ruma::api::client::presence::get_presence;
+use matrix_sdk::ruma::api::client::uiaa::{
+    AuthData, MatrixUserIdentifier, Password, UserIdentifier,
+};
+use matrix_sdk::ruma::presence::PresenceState;
+use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, UInt};
+use matrix_sdk::{Client, EncryptionState, Room, RoomMemberships};
+use serde_json::{Value, json};
+use whinchat_protocol::{
+    Account, AccountId, AccountKind, AttachmentChunk, AttachmentSource, AttachmentUpload,
+    CHUNK_BYTES, Conversation, ConversationId, ConversationKind, DataCategory, EndToEndInfo, Error,
+    ErrorKind, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction, Result,
+    SecurityInfo, TransportInfo, Verification,
+};
+
+use crate::client::{Inner, Session, Transport, lock, map_err, map_http};
+use crate::decode::{Change, Ctx, Decoded, decode, edit_content, preview_of};
+use crate::secret::Secret;
+
+/// The largest file this backend sends or fetches: below the 50 MiB that
+/// Synapse accepts by default, so a refused upload is rare.
+pub const MAX_ATTACHMENT: u64 = 50 * 1024 * 1024;
+/// The longest text of one message (the event limit is 64 KiB with its frame).
+const MAX_TEXT_BYTES: usize = 32 * 1024;
+/// How long a first call waits for the running event stream's first sync.
+const SYNC_WAIT: Duration = Duration::from_secs(60);
+/// The most rooms looked at for the list of conversations.
+const MAX_ROOMS: usize = 500;
+
+fn invalid(text: &str) -> Error {
+    Error::new(ErrorKind::InvalidInput, text)
+}
+
+fn not_found(text: &str) -> Error {
+    Error::new(ErrorKind::NotFound, text)
+}
+
+/// The event as JSON, as the decoder wants it.
+pub fn json_of(ev: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Value> {
+    serde_json::from_str(ev.raw().json().get()).ok()
+}
+
+/// Display names of the room's known members by Matrix id.
+pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
+    let members = if sync {
+        room.members(RoomMemberships::JOIN).await
+    } else {
+        room.members_no_sync(RoomMemberships::JOIN).await
+    };
+    members
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|m| Some((m.user_id().to_string(), m.display_name()?.to_string())))
+        .collect()
+}
+
+/// The unread count of a room: the larger of the server's and the SDK's.
+pub fn unread_of(room: &Room) -> u32 {
+    let server = room.unread_notification_counts().notification_count;
+    u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX)
+}
+
+/// The newest `n` events of a room, newest first.
+fn back(n: u32) -> MessagesOptions {
+    let mut o = MessagesOptions::backward();
+    o.limit = UInt::from(n);
+    o
+}
+
+fn presence_of(state: &PresenceState) -> Presence {
+    match state {
+        PresenceState::Online => Presence::Available,
+        PresenceState::Unavailable => Presence::Away,
+        PresenceState::Offline => Presence::Offline,
+        _ => Presence::Unknown,
+    }
+}
+
+fn room_of(client: &Client, conversation: &ConversationId) -> Result<Room> {
+    let id: OwnedRoomId = conversation
+        .0
+        .parse()
+        .map_err(|_| invalid("Not a Matrix room id"))?;
+    client
+        .get_room(&id)
+        .ok_or_else(|| not_found("The conversation does not exist"))
+}
+
+fn event_id(id: &str) -> Result<OwnedEventId> {
+    id.parse().map_err(|_| invalid("Not a Matrix event id"))
+}
+
+impl Inner {
+    // ----- sign-in -----
+
+    /// Signs in with a user name and password; the password is used for this
+    /// call (and the one request that sets up the cross-signing keys) only.
+    pub async fn sign_in_password(
+        self: &Arc<Self>,
+        user: &str,
+        password: &str,
+        kind: AccountKind,
+    ) -> Result<Account> {
+        let user = user.trim();
+        if user.is_empty() || user.chars().any(char::is_control) || password.is_empty() {
+            return Err(invalid("The user name or the password is empty"));
+        }
+        if self.client.get().is_some() {
+            return Err(Error::new(
+                ErrorKind::Conflict,
+                "An account is signed in on this instance; sign out first",
+            ));
+        }
+        let server = self.server()?;
+        self.check_transport(&server, self.policy()).await?;
+        // A fresh sign-in starts from a fresh store; one left by an earlier
+        // attempt may be encrypted with a passphrase that is gone.
+        if let Some(data) = &self.env.data_dir {
+            crate::profile::remove_store(data, &self.profile);
+        }
+        let mut raw = [0u8; 32];
+        getrandom::fill(&mut raw)
+            .map_err(|_| Error::new(ErrorKind::Service, "No randomness for the store key"))?;
+        let passphrase = Secret::new(raw.iter().fold(String::new(), |mut s, b| {
+            s.push_str(&format!("{b:02x}"));
+            s
+        }));
+        let client = self.build_client(&server, Some(&passphrase)).await?;
+        self.record("sign-in", DataCategory::Account, 0, 0);
+        client
+            .matrix_auth()
+            .login_username(user, password)
+            .initial_device_display_name(crate::client::DEVICE_NAME)
+            .send()
+            .await
+            .map_err(|e| {
+                let e = map_err(&e);
+                if e.kind() == ErrorKind::PermissionDenied {
+                    Error::new(
+                        ErrorKind::PermissionDenied,
+                        "The user name or the password is wrong",
+                    )
+                } else {
+                    e
+                }
+            })?;
+        let session = client
+            .matrix_auth()
+            .session()
+            .ok_or_else(|| Error::new(ErrorKind::Service, "The server sent no session"))?;
+        let me = session.meta.user_id.to_string();
+        let display_name = client
+            .account()
+            .get_display_name()
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| crate::decode::local_part(&me));
+        self.store_sign_in(&server, &me, &display_name, kind, &session, &passphrase)
+            .await?;
+        // Keys for verification: set up the account's cross-signing
+        // identity when it has none yet (the password proves who we are).
+        bootstrap_cross_signing(&client, &me, password).await;
+        let _ = self.client.set(client);
+        Ok(Account {
+            id: AccountId(me),
+            display_name,
+            kind,
+            active: true,
+        })
+    }
+
+    /// Signs out at the server and forgets everything stored.
+    pub async fn sign_out(&self) -> Result<()> {
+        self.stop_stream();
+        if let Some(client) = self.client.get() {
+            // Best effort: the token is dropped locally either way.
+            let _ = client.logout().await;
+        }
+        self.forget().await;
+        Ok(())
+    }
+
+    // ----- first sync -----
+
+    /// Makes sure the SDK has synced at least once, so rooms and their
+    /// state exist. With an event stream running, waits for its first sync.
+    pub async fn ensure_synced(self: &Arc<Self>, client: &Client, own: &str) -> Result<()> {
+        if lock(&self.state).synced {
+            return Ok(());
+        }
+        if self.streaming() {
+            let start = std::time::Instant::now();
+            while !lock(&self.state).synced {
+                if start.elapsed() > SYNC_WAIT {
+                    return Err(Error::new(
+                        ErrorKind::Network,
+                        "The first sync did not finish",
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            return Ok(());
+        }
+        let _guard = self.first_sync.lock().await;
+        if lock(&self.state).synced {
+            return Ok(());
+        }
+        let resp = client
+            .sync_once(SyncSettings::new())
+            .await
+            .map_err(|e| map_err(&e))?;
+        self.absorb(client, own, &resp, true).await;
+        lock(&self.state).synced = true;
+        self.record("messages", DataCategory::Messages, 0, 0);
+        Ok(())
+    }
+
+    // ----- rooms and history -----
+
+    pub async fn conversations(
+        self: &Arc<Self>,
+        client: &Client,
+        s: &Session,
+        limit: usize,
+    ) -> Result<Vec<Conversation>> {
+        self.ensure_synced(client, &s.user).await?;
+        let rooms: Vec<Room> = client.joined_rooms().into_iter().take(MAX_ROOMS).collect();
+        let list = futures::stream::iter(rooms)
+            .map(|room| async move { self.conversation_of(&room, &s.user).await })
+            .buffer_unordered(8)
+            .collect::<Vec<_>>()
+            .await;
+        let mut list: Vec<Conversation> = list;
+        // Newest first; rooms without any message last.
+        list.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        list.truncate(limit);
+        self.record("messages", DataCategory::Contacts, 0, 0);
+        Ok(list)
+    }
+
+    async fn conversation_of(&self, room: &Room, own: &str) -> Conversation {
+        let id = room.room_id().to_string();
+        let title = room
+            .display_name()
+            .await
+            .map_or_else(|_| id.clone(), |n| n.to_string());
+        let kind = if room.is_direct().await.unwrap_or(false) {
+            ConversationKind::Direct
+        } else {
+            ConversationKind::Group
+        };
+        let cached = lock(&self.state).activity.get(&id).cloned();
+        let (last, preview) = match cached {
+            Some((t, p)) => (Some(t), Some(p)),
+            None => match self.latest_message(room, own).await {
+                Some((t, p)) => {
+                    lock(&self.state)
+                        .activity
+                        .insert(id.clone(), (t, p.clone()));
+                    (Some(t), Some(p))
+                }
+                None => (None, None),
+            },
+        };
+        Conversation {
+            id: ConversationId(id),
+            title,
+            kind,
+            last_activity_ms: last,
+            preview,
+            muted: false,
+            unread: unread_of(room),
+        }
+    }
+
+    /// The time and preview of a room's newest message, from the server.
+    async fn latest_message(&self, room: &Room, own: &str) -> Option<(i64, String)> {
+        let page = room.messages(back(10)).await.ok()?;
+        let names = names_of(room, false).await;
+        let ctx = Ctx {
+            own,
+            room: room.room_id().as_str(),
+            names: &names,
+        };
+        page.chunk
+            .iter()
+            .find_map(|ev| match decode(&json_of(ev)?, &ctx) {
+                Decoded::Message(m) if !m.deleted => {
+                    Some((m.sent_at_ms.unwrap_or_default(), preview_of(&m.text)))
+                }
+                _ => None,
+            })
+    }
+
+    pub async fn messages(
+        self: &Arc<Self>,
+        client: &Client,
+        s: &Session,
+        conversation: &ConversationId,
+        limit: usize,
+    ) -> Result<Vec<Message>> {
+        self.ensure_synced(client, &s.user).await?;
+        let room = room_of(client, conversation)?;
+        let names = names_of(&room, true).await;
+        let ctx = Ctx {
+            own: &s.user,
+            room: room.room_id().as_str(),
+            names: &names,
+        };
+        // Edits, reactions and redactions count as events too: fetch more
+        // than asked for and keep the newest `limit` messages.
+        let ask = u32::try_from(limit.saturating_mul(3).clamp(20, 500)).unwrap_or(500);
+        let page = room.messages(back(ask)).await.map_err(|e| map_err(&e))?;
+        let events: Vec<Value> = page.chunk.iter().rev().filter_map(json_of).collect();
+        let mut ids = Vec::new();
+        for ev in &events {
+            if let Decoded::Message(m) = decode(ev, &ctx) {
+                ids.push(m.id.0);
+            }
+            // An edit or a reaction of a message beyond the window is dropped.
+            lock(&self.timeline).apply(ev, &ctx);
+        }
+        let skip = ids.len().saturating_sub(limit);
+        let out = lock(&self.timeline).messages(&ids[skip..]);
+        self.record("messages", DataCategory::Messages, 0, 0);
+        Ok(out)
+    }
+
+    // ----- sending -----
+
+    async fn send_content(&self, room: &Room, content: Value) -> Result<()> {
+        room.send_raw("m.room.message", content)
+            .await
+            .map(|_| ())
+            .map_err(|e| map_err(&e))?;
+        self.record("messages", DataCategory::Messages, 0, 0);
+        Ok(())
+    }
+
+    pub async fn send_message(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        msg: &OutgoingMessage,
+    ) -> Result<()> {
+        if msg.text.trim().is_empty() {
+            return Err(invalid("The message is empty"));
+        }
+        if msg.text.len() > MAX_TEXT_BYTES {
+            return Err(invalid("The message is too long"));
+        }
+        let room = room_of(client, conversation)?;
+        let mut content = json!({ "msgtype": "m.text", "body": msg.text });
+        if let Some(q) = &msg.reply_to {
+            let q = event_id(&q.0)?;
+            content["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": q } });
+        }
+        let ids = mention_ids(msg)?;
+        if !ids.is_empty() {
+            content["m.mentions"] = json!({ "user_ids": ids });
+        }
+        self.send_content(&room, content).await
+    }
+
+    pub async fn edit_message(
+        &self,
+        client: &Client,
+        s: &Session,
+        conversation: &ConversationId,
+        message: &MessageId,
+        text: &str,
+        mentions: &[whinchat_protocol::Mention],
+    ) -> Result<()> {
+        if text.trim().is_empty() {
+            return Err(invalid("The message is empty"));
+        }
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(invalid("The message is too long"));
+        }
+        let room = room_of(client, conversation)?;
+        self.know_event(&room, s, &message.0).await?;
+        let own = lock(&self.timeline)
+            .get(&message.0)
+            .is_some_and(|m| m.from_me && !m.deleted);
+        if !own {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "Only your own messages can be edited",
+            ));
+        }
+        let probe = OutgoingMessage {
+            text: text.to_string(),
+            reply_to: None,
+            mentions: mentions.to_vec(),
+        };
+        let ids = mention_ids(&probe)?;
+        self.send_content(&room, edit_content(&message.0, text, &ids))
+            .await
+    }
+
+    pub async fn delete_message(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        message: &MessageId,
+    ) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        room.redact(&event_id(&message.0)?, None, None)
+            .await
+            .map_err(|e| map_http(&e))?;
+        self.record("messages", DataCategory::Messages, 0, 0);
+        Ok(())
+    }
+
+    pub async fn react(
+        &self,
+        client: &Client,
+        s: &Session,
+        conversation: &ConversationId,
+        message: &MessageId,
+        emoji: &str,
+        action: ReactionAction,
+    ) -> Result<()> {
+        if emoji.is_empty() || emoji.len() > 64 || emoji.chars().any(char::is_control) {
+            return Err(invalid("Not an emoji"));
+        }
+        let room = room_of(client, conversation)?;
+        let target = event_id(&message.0)?;
+        self.know_event(&room, s, &message.0).await?;
+        let mine = lock(&self.timeline).own_reaction(&s.user, &message.0, emoji);
+        match (action, mine) {
+            (ReactionAction::Add, Some(_)) | (ReactionAction::Remove, None) => Ok(()),
+            (ReactionAction::Add, None) => {
+                let content = json!({ "m.relates_to": {
+                    "rel_type": "m.annotation", "event_id": target, "key": emoji } });
+                room.send_raw("m.reaction", content)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| map_err(&e))
+            }
+            (ReactionAction::Remove, Some(id)) => room
+                .redact(&event_id(&id)?, None, None)
+                .await
+                .map(|_| ())
+                .map_err(|e| map_http(&e)),
+            _ => Err(invalid("Unknown reaction action")),
+        }
+    }
+
+    /// Loads an event into the timeline when it is not there (an old message
+    /// an action refers to), with the reactions on it.
+    async fn know_event(&self, room: &Room, s: &Session, id: &str) -> Result<()> {
+        if lock(&self.timeline).get(id).is_some() {
+            return Ok(());
+        }
+        let names = names_of(room, false).await;
+        let ctx = Ctx {
+            own: &s.user,
+            room: room.room_id().as_str(),
+            names: &names,
+        };
+        let ev = room
+            .event(&event_id(id)?, None)
+            .await
+            .map_err(|e| map_err(&e))?;
+        if let Some(v) = json_of(&ev) {
+            lock(&self.timeline).apply(&v, &ctx);
+        }
+        Ok(())
+    }
+
+    /// Applies an event; an edit, reaction or redaction of a message the
+    /// timeline has not seen fetches that message first.
+    pub async fn apply_event(&self, room: &Room, own: &str, ev: &Value) -> Vec<Change> {
+        let names = names_of(room, false).await;
+        let ctx = Ctx {
+            own,
+            room: room.room_id().as_str(),
+            names: &names,
+        };
+        let mut changes = lock(&self.timeline).apply(ev, &ctx);
+        if let Some(Change::NeedsTarget(t)) = changes.first().cloned() {
+            if let Ok(id) = t.parse::<OwnedEventId>()
+                && let Ok(target) = room.event(&id, None).await
+                && let Some(v) = json_of(&target)
+            {
+                let mut tl = lock(&self.timeline);
+                tl.apply(&v, &ctx);
+                changes = tl.apply(ev, &ctx);
+            } else {
+                changes.clear();
+            }
+            changes.retain(|c| !matches!(c, Change::NeedsTarget(_)));
+        }
+        changes
+    }
+
+    // ----- read state, presence, people -----
+
+    pub async fn mark_read(&self, client: &Client, conversation: &ConversationId) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        let page = room.messages(back(1)).await.map_err(|e| map_err(&e))?;
+        let Some(id) = page
+            .chunk
+            .first()
+            .and_then(|e| e.event_id().map(ToOwned::to_owned))
+        else {
+            return Ok(());
+        };
+        // Read receipts off: a private receipt still clears the unread count
+        // on the server, but tells nobody else.
+        let mut receipts = Receipts::new().fully_read_marker(id.clone());
+        receipts = if self.privacy().read_receipts {
+            receipts.public_read_receipt(id)
+        } else {
+            receipts.private_read_receipt(id)
+        };
+        room.send_multiple_receipts(receipts)
+            .await
+            .map_err(|e| map_err(&e))?;
+        self.record("read-receipts", DataCategory::Presence, 0, 0);
+        Ok(())
+    }
+
+    pub async fn presence(&self, client: &Client, s: &Session) -> Result<Presence> {
+        let me: OwnedUserId = s
+            .user
+            .parse()
+            .map_err(|_| invalid("Not a Matrix user id"))?;
+        let r = client
+            .send(get_presence::v3::Request::new(me))
+            .await
+            .map_err(|e| map_err(&e.into()))?;
+        self.record("presence", DataCategory::Presence, 0, 0);
+        Ok(presence_of(&r.presence))
+    }
+
+    pub async fn set_presence(&self, client: &Client, presence: Option<Presence>) -> Result<()> {
+        if !self.privacy().feature_enabled("presence") {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "Presence is switched off in the privacy settings",
+            ));
+        }
+        let state = match presence {
+            None | Some(Presence::Available) => PresenceState::Online,
+            Some(Presence::Offline) => PresenceState::Offline,
+            // Matrix knows three states; busy and the like show as away.
+            Some(_) => PresenceState::Unavailable,
+        };
+        client
+            .set_presence(state, None, true)
+            .await
+            .map_err(|e| map_err(&e))?;
+        self.record("presence", DataCategory::Presence, 0, 0);
+        Ok(())
+    }
+
+    pub async fn search_people(
+        &self,
+        client: &Client,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Person>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let r = client
+            .search_users(query, limit as u64)
+            .await
+            .map_err(|e| map_http(&e))?;
+        self.record(
+            "people-search",
+            DataCategory::Contacts,
+            query.len() as u64,
+            0,
+        );
+        Ok(r.results
+            .into_iter()
+            .take(limit)
+            .map(|u| Person {
+                detail: Some(u.user_id.to_string()),
+                display_name: u
+                    .display_name
+                    .unwrap_or_else(|| crate::decode::local_part(u.user_id.as_str())),
+                id: AccountId(u.user_id.to_string()),
+            })
+            .collect())
+    }
+
+    // ----- attachments -----
+
+    pub async fn send_attachment(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        upload: &AttachmentUpload,
+    ) -> Result<()> {
+        if upload.size > MAX_ATTACHMENT {
+            return Err(invalid("The file is larger than this backend sends"));
+        }
+        if upload.name.is_empty()
+            || upload.name.contains(['/', '\\'])
+            || upload.name.chars().any(char::is_control)
+        {
+            return Err(invalid("The file name is not valid"));
+        }
+        let room = room_of(client, conversation)?;
+        let data = match &upload.bytes_source {
+            AttachmentSource::Inline(b) => {
+                if b.len() as u64 > upload.size.max(whinchat_protocol::MAX_INLINE_BYTES as u64) {
+                    return Err(invalid("The inline data is larger than announced"));
+                }
+                b.clone()
+            }
+            AttachmentSource::Path(p) => self.read_staged(p).await?,
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "Unknown attachment source",
+                ));
+            }
+        };
+        if data.len() as u64 > MAX_ATTACHMENT {
+            return Err(invalid("The file is larger than this backend sends"));
+        }
+        let mime: mime::Mime = upload
+            .mime
+            .parse()
+            .unwrap_or(mime::APPLICATION_OCTET_STREAM);
+        let len = data.len() as u64;
+        room.send_attachment(
+            upload.name.clone(),
+            &mime,
+            data,
+            matrix_sdk::attachment::AttachmentConfig::new(),
+        )
+        .await
+        .map_err(|e| map_err(&e))?;
+        self.record("attachments", DataCategory::Files, len, 0);
+        Ok(())
+    }
+
+    /// The folder the interface may hand files over in.
+    pub fn staging_dir(&self) -> Option<std::path::PathBuf> {
+        self.env
+            .data_dir
+            .as_ref()
+            .map(|d| d.join("staging").join(&self.profile))
+    }
+
+    /// Reads a file below the staging folder: the path is resolved first and
+    /// must lie inside it (a link out of it is refused); the size is checked
+    /// before and while reading.
+    async fn read_staged(&self, path: &str) -> Result<Vec<u8>> {
+        let denied = || {
+            Error::new(
+                ErrorKind::PermissionDenied,
+                "The file is not in the folder this backend may read",
+            )
+        };
+        let root = self.staging_dir().ok_or_else(denied)?;
+        tokio::task::spawn_blocking({
+            let path = path.to_string();
+            move || {
+                use std::io::Read;
+                let root = root.canonicalize().map_err(|_| denied())?;
+                let file = std::path::Path::new(&path)
+                    .canonicalize()
+                    .map_err(|_| denied())?;
+                if !file.starts_with(&root) {
+                    return Err(denied());
+                }
+                let f = std::fs::File::open(&file).map_err(|_| denied())?;
+                if !f
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() <= MAX_ATTACHMENT)
+                {
+                    return Err(invalid("The file is larger than this backend sends"));
+                }
+                let mut buf = Vec::new();
+                f.take(MAX_ATTACHMENT + 1)
+                    .read_to_end(&mut buf)
+                    .map_err(|_| denied())?;
+                if buf.len() as u64 > MAX_ATTACHMENT {
+                    return Err(invalid("The file is larger than this backend sends"));
+                }
+                Ok(buf)
+            }
+        })
+        .await
+        .map_err(|_| Error::new(ErrorKind::Service, "The file could not be read"))?
+    }
+
+    /// The bytes of an attachment (or its thumbnail) as chunks. The declared
+    /// size is checked before anything is fetched and the real size after.
+    /// Shortcut: the SDK holds the whole file in memory while it downloads
+    /// and decrypts; the limit keeps that bounded for an honest homeserver.
+    pub async fn fetch_attachment(
+        &self,
+        client: &Client,
+        s: &Session,
+        conversation: &ConversationId,
+        attachment: &whinchat_protocol::AttachmentId,
+        max_bytes: u64,
+        thumbnail: bool,
+    ) -> Result<Vec<AttachmentChunk>> {
+        let limit = max_bytes.min(MAX_ATTACHMENT);
+        let room = room_of(client, conversation)?;
+        let _ = s;
+        let ev = room
+            .event(&event_id(&attachment.0)?, None)
+            .await
+            .map_err(|e| map_err(&e))?;
+        let v = json_of(&ev).ok_or_else(|| not_found("The message does not exist"))?;
+        let content = v.get("content").unwrap_or(&Value::Null);
+        let info = content.get("info").unwrap_or(&Value::Null);
+        let (file_key, url_key) = if thumbnail {
+            ("thumbnail_file", "thumbnail_url")
+        } else {
+            ("file", "url")
+        };
+        let holder = if thumbnail { info } else { content };
+        let source = if let Some(f) = holder.get(file_key) {
+            serde_json::from_value::<Box<matrix_sdk::ruma::events::room::EncryptedFile>>(f.clone())
+                .map(matrix_sdk::ruma::events::room::MediaSource::Encrypted)
+                .map_err(|_| not_found("The attachment has no readable source"))?
+        } else if let Some(u) = holder.get(url_key).and_then(Value::as_str) {
+            matrix_sdk::ruma::events::room::MediaSource::Plain(u.into())
+        } else {
+            return Err(not_found("The message has no attachment"));
+        };
+        if !thumbnail
+            && let Some(size) = info.get("size").and_then(Value::as_u64)
+            && size > limit
+        {
+            return Err(invalid("The file is larger than the allowed size"));
+        }
+        let bytes = client
+            .media()
+            .get_media_content(
+                &MediaRequestParameters {
+                    source,
+                    format: MediaFormat::File,
+                },
+                false,
+            )
+            .await
+            .map_err(|e| map_err(&e))?;
+        if bytes.len() as u64 > limit {
+            return Err(invalid("The file is larger than the allowed size"));
+        }
+        self.record("attachments", DataCategory::Files, 0, bytes.len() as u64);
+        Ok(bytes
+            .chunks(CHUNK_BYTES)
+            .scan(0u64, |offset, c| {
+                let chunk = AttachmentChunk {
+                    offset: *offset,
+                    data: c.to_vec(),
+                };
+                *offset += c.len() as u64;
+                Some(chunk)
+            })
+            .collect())
+    }
+
+    // ----- security -----
+
+    pub async fn security(
+        &self,
+        client: &Client,
+        conversation: Option<&ConversationId>,
+    ) -> Result<SecurityInfo> {
+        let server = self.server()?;
+        let hs = match self.transport(&server).await {
+            Transport::Known(h) => Some(h),
+            _ => None,
+        };
+        let end_to_end = match conversation {
+            None => EndToEndInfo {
+                enabled: false,
+                method: None,
+                post_quantum: false,
+                verification: Verification::NotApplicable,
+            },
+            Some(c) => {
+                let room = room_of(client, c)?;
+                if matches!(room.encryption_state(), EncryptionState::Encrypted) {
+                    EndToEndInfo {
+                        enabled: true,
+                        method: Some("Megolm/Olm".to_string()),
+                        post_quantum: false,
+                        verification: self.members_verification(client, &room).await,
+                    }
+                } else {
+                    EndToEndInfo {
+                        enabled: false,
+                        method: None,
+                        post_quantum: false,
+                        verification: Verification::NotApplicable,
+                    }
+                }
+            }
+        };
+        Ok(SecurityInfo {
+            transport: TransportInfo {
+                secure: server.is_https(),
+                tls_version: hs.as_ref().map(|h| h.version.clone()),
+                key_exchange: hs
+                    .as_ref()
+                    .map(|h| h.group.clone())
+                    .filter(|g| !g.is_empty()),
+                post_quantum: hs.as_ref().is_some_and(crate::tls::Handshake::post_quantum),
+                host: server.host(),
+            },
+            end_to_end,
+        })
+    }
+
+    /// Whether the person has verified the other members of the room:
+    /// `Verified` when all, `Unverified` when none, else `Partial`.
+    async fn members_verification(&self, client: &Client, room: &Room) -> Verification {
+        let me = client.user_id().map(ToOwned::to_owned);
+        let members = room
+            .members_no_sync(RoomMemberships::JOIN)
+            .await
+            .unwrap_or_default();
+        let (mut verified, mut total) = (0usize, 0usize);
+        for m in members
+            .iter()
+            .filter(|m| Some(m.user_id()) != me.as_deref())
+        {
+            total += 1;
+            if let Ok(Some(identity)) = client.encryption().get_user_identity(m.user_id()).await
+                && identity.is_verified()
+            {
+                verified += 1;
+            }
+        }
+        match (verified, total) {
+            (_, 0) | (0, _) => Verification::Unverified,
+            (v, t) if v == t => Verification::Verified,
+            _ => Verification::Partial,
+        }
+    }
+}
+
+/// The Matrix ids of the mentions of a message, checked against its text.
+fn mention_ids(msg: &OutgoingMessage) -> Result<Vec<String>> {
+    let chars = msg.text.chars().count();
+    let mut ids = Vec::new();
+    for m in &msg.mentions {
+        if m.len == 0 || m.start.saturating_add(m.len) > chars {
+            return Err(invalid("A mention lies outside the text"));
+        }
+        let id: OwnedUserId = m
+            .account_or_user_id
+            .0
+            .parse()
+            .map_err(|_| invalid("A mention is not a Matrix user id"))?;
+        if !ids.contains(&id.to_string()) {
+            ids.push(id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
+/// Sets up the cross-signing keys of an account that has none (the password
+/// answers the server's one-time authentication). Best effort: a server
+/// that refuses leaves the account as it was.
+async fn bootstrap_cross_signing(client: &Client, user_id: &str, password: &str) {
+    let enc = client.encryption();
+    let Err(e) = enc.bootstrap_cross_signing_if_needed(None).await else {
+        return;
+    };
+    if let Some(info) = e.as_uiaa_response() {
+        let local = crate::decode::local_part(user_id);
+        let mut p = Password::new(
+            UserIdentifier::Matrix(MatrixUserIdentifier::new(local)),
+            password.to_owned(),
+        );
+        p.session = info.session.clone();
+        let _ = enc
+            .bootstrap_cross_signing(Some(AuthData::Password(p)))
+            .await;
+    }
+}
