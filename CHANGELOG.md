@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Attachments in both backends (`send_attachment`, `Message::attachment_info`,
+  `fetch_attachment`, `fetch_thumbnail`). Teams: OneDrive chat files (simple
+  PUT or upload session, cancelled on drop). Talk: WebDAV `PUT` plus share
+  (`shareType` 10), previews through `core/preview`. Limit 100 MiB; size checked
+  before reading; download only on an explicit call. New in `whinchat-protocol`:
+  `sanitize_filename` (one shared, fuzzed file name sanitiser), content-type
+  checks and a `DownloadGuard` (announced size, truncation, type mismatch).
+  The data-sheet flow `files` is now `attachments` (optional). New fuzz target
+  `filename_sanitize`. See `docs/backend-contract.md`.
+- `whinchat-gui`: desktop notifications (freedesktop portal, with a fallback to the older
+  notification interface), a weekly do-not-disturb schedule and the notification settings per
+  area (new settings page "Notifications"), a manual pause (30 minutes, 1 hour, until tomorrow
+  morning) in the rail and the tray menu, rate limits (one per conversation per 3 s, ten a
+  minute, then one summary), a tray icon with the number of unread messages (Qt Labs Platform,
+  no new library; closing to the tray is a setting, off by default), the unread number in the
+  window title and as a launcher badge. Notifications are local and use no network. In `--demo`
+  they are listed on the settings page instead of shown. See `docs/gui-contract.md`.
 - Message actions in both backends (`docs/backend-contract.md`): replies, mentions (on send and on
   received messages), edit, delete, reactions and people search through the `Backend` trait, with
   `MessageEdited`, `MessageDeleted` and `ReactionsChanged` events and capability flags. Teams (corp)
@@ -23,8 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ever comes from a file), and an optional update check (off by default, one request to the
   GitHub releases API at most once a day, a notice only, never a download). See
   `docs/gui-contract.md`.
-- `whinchat-ipc` and `whinchat-host`: process isolation, first half (the
-  interface does not use it yet). Every backend account can run in its own
+- `whinchat-ipc` and `whinchat-host`: process isolation (the interface uses it, see the
+  entry below). Every backend account can run in its own
   `whinchat-host` process behind a versioned wire protocol (length-prefixed
   `postcard` frames, 4 MiB limit, total decoders with `decode_frame` and
   `decode_message` as fuzz entry points). `serve` answers requests of every
@@ -36,6 +53,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replayed). `ProcessBackendFactory` is a `BackendFactory` that starts,
   watches (heartbeat) and restarts the host processes with backoff and a
   `ProcessState` per account; the sandbox has a hook. See `docs/ipc.md`.
+- Sandbox and decoder process (`whinchat-sandbox`, `whinchat-decoder`, `docs/sandbox.md`).
+  Every `whinchat-host` puts a sandbox on itself before it opens a connection:
+  Landlock (files only below the account's own folders, TCP connect only to the
+  ports it needs, unix sockets only the session bus, no signals or abstract
+  sockets outside the process), a seccomp allow-list per backend (every other call
+  ends the process), `NO_NEW_PRIVS`, not dumpable, no core files, descriptor and
+  address-space limits, death with the supervisor, a reduced environment. The first
+  account (empty profile name) never gets the folder of the other profiles.
+  `--allow-rw <path>` and `ProcessBackendFactory::with_allowed_rw` add folders.
+  `whinchat-decoder` decodes images (PNG, JPEG, GIF, WebP, with size and pixel
+  limits), extracts link previews from HTML and checks attachment headers in a
+  process with no files and no network (12 system calls); `Decoder` in
+  `whinchat-ipc` calls it with timeouts and restarts it after a crash. Escape tests
+  with a probe binary (`whinchat-sandbox/tests/escape.rs`), a keyring round trip
+  inside the sandbox, fuzz targets `wire_frame`, `wire_message` and
+  `decoder_frame` (10 minutes each, no finding), and a tracer (`syscall-trace`) to derive the call lists.
+- The handshake carries the sandbox report: `Welcome::Accepted` has a new field
+  `sandbox`, `WIRE_VERSION` is 2 (an old host or interface is rejected cleanly).
+  `RemoteBackend::sandbox_report()` and `ProcessControl::sandbox_report()` give it
+  to the interface.
+- GUI: every account runs in its own `whinchat-host` process, started and watched by the
+  interface, which holds no sign-in, token or keyring access any more (sign-in flows pass
+  the login address and the one-time return address through the existing wire calls).
+  The host is found next to the executable, never through `PATH`; `scripts/dev.sh install`,
+  the Arch package and the Flatpak install it next to `whinchat`. `--in-process` (debug
+  builds only) keeps the old single-process mode, `--demo` stays in process. The process
+  state (starting, running, restarting, failed, stopped) shows in the account list and the
+  account settings in plain words, with the restart count in a tooltip, the sandbox line as
+  a placeholder until the host reports it, and a "Restart" button after a failure; the
+  conversations of a restarting account stay, marked; the composer waits with a hint and
+  keeps what was typed; a message sent meanwhile waits and is never dropped. After a
+  restart the conversations and open histories are fetched again (counters are the
+  backend's, nothing twice). Scrolling up loads older messages in chunks (`loadOlder`,
+  `currentHasOlder`, `currentLoadingOlder`); lists are read through the chunked methods
+  `Backend::conversations_stream` and `messages_stream` (default methods in
+  `whinchat-protocol`). New `--process` option for demo screenshots, `--view accounts`.
+  See `docs/ipc.md` and `docs/gui-contract.md`.
 - GUI: keyboard shortcuts (quick switcher Ctrl+K over all accounts, navigation,
   area switch, F6 focus zones, help dialog; `docs/shortcuts.md`), accessibility
   work (names and roles, focus ring contrast test, focus handling in dialogs,
@@ -120,6 +174,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Four security icons (`security-*.svg`), original drawings of the project.
 
 ### Changed
+
+- `whinchat-host` and `whinchat-decoder` refuse to start (exit status 3) when the kernel gives no
+  Landlock enforcement or seccomp cannot be installed. Only debug builds and builds
+  with the feature `developer` of `whinchat-sandbox` read `WHINCHAT_SANDBOX=off|log`.
 
 - Breaking: the `Backend` trait takes the account on every call, and a backend
   can serve several accounts. Code that implements or calls the trait must pass

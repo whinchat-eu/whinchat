@@ -8,6 +8,7 @@
 )]
 pub mod app;
 pub mod models;
+pub mod notifications;
 
 use core::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -12,7 +12,7 @@ QML can be written from this file alone; `docs/gui-contract-requests.md` lists w
    reach the UI thread through `CxxQtThread::queue`; the UI thread never blocks.
 3. **QML** (`qml/`): views, theme, icons. `import eu.whinchat.app` gives the
    singletons `App`, `AccountsModel`, `AreasModel`, `ConversationsModel`,
-   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel` (plus `Theme`, `Util`).
+   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel`, `Notifications` (plus `Theme`, `Util`).
 
 Everything below is exact: names are case sensitive.
 
@@ -104,8 +104,12 @@ are the usual `<name>Changed`.
 | `sendMode` | string | `enter` (Enter sends, Shift+Enter breaks the line; default) or `ctrl-enter` (Ctrl+Enter sends, Enter breaks the line); Ctrl+Enter sends in both; `setUi("sendMode", ...)` |
 | `reducedMotion` | string | `system` (default), `on`, `off`; `setUi("reducedMotion", ...)` |
 | `motionReduced` | bool | animations are off: `reducedMotion` is `on`, or `system` and the desktop asks for it (KDE `AnimationDurationFactor=0`, GTK `gtk-enable-animations=false`, read at start). QML binds `Theme.reducedMotion` to it |
-| `second` | string | JSON of the conversation in pane 1, `""` for none: `{"key","accountId","convId","title","accountName","accountColor","accountAbbr","accountState","level","capLinkPreviews"}` |
+| `second` | string | JSON of the conversation in pane 1, `""` for none: `{"key","accountId","convId","title","accountName","accountColor","accountAbbr","accountState","level","capLinkPreviews","processState","processText","hasOlder","loadingOlder"}` |
 | `focusedPane` | int | 0 or 1, the pane the person works in |
+| `currentProcessState` | string | the background process of the selected conversation's account, as `AccountsModel.processState`; `""` without a process |
+| `currentProcessText` | string | the plain-language message about that process, `""` while it runs |
+| `currentHasOlder` | bool | older messages of the selected conversation can be loaded (`loadOlder`) |
+| `currentLoadingOlder` | bool | older messages are being loaded |
 | `screenshotSpec` | string | JSON of the `--screenshot` hook, `""` in normal runs (see below) |
 
 ## Models
@@ -138,6 +142,11 @@ of range). They fill lazily when QML first touches them.
 | `readReceipts`, `typingIndicator` | bool | privacy settings of this account |
 | `capCalendar`, `capCalls`, `capReactions`, `capAttachments`, `capReadReceipts`, `capTypingIndicator`, `capPresence`, `capLinkPreviews` | bool | capabilities |
 | `syncOut`, `syncIn` | bool | status sync: share the status set on this account / follow the status set on others (both default false) |
+| `processState` | string | the account's background process (each account runs in its own `whinchat-host` process, `docs/ipc.md`): `starting`, `running`, `restarting`, `failed`, `stopped`; `""` when the backend runs inside the app (demo, `--in-process`) |
+| `processText` | string | translated, plain-language message about the process; `""` while it runs (for `restarting` it names the seconds until the next try and the attempt, for `failed` that the account sends and receives nothing until a restart) |
+| `processTip` | string | translated tooltip: restarts since the app started, and for `failed` the supervisor's reason |
+| `processRestarts` | int | restarts since the app started |
+| `sandboxSummary` | string | what the host reported about its sandbox (one line); `""` for nothing known. **Placeholder:** the host's `Hello` does not carry the sandbox state yet, so this is always empty until the sandbox stage is wired (`State::set_sandbox` is the hook; the account settings then show it under "Sandbox") |
 
 ### `AreasModel` (order: as created; without "All")
 
@@ -160,6 +169,7 @@ newest first. Blocked accounts contribute nothing.
 | `muted` | bool | |
 | `accountColor`, `accountAbbr`, `accountName` | string | colour, abbreviation and label of its account (show the badge only when more than one account exists) |
 | `level` | string | protection level (conversation data when fetched, else account data) |
+| `stale` | bool | the account's background process does not run, so the row may be out of date: it stays in the list, dimmed and with a restart icon |
 
 ### `MessagesModel`
 
@@ -170,6 +180,14 @@ selecting another conversation removes all rows and inserts the new ones.
 `id`, `sender`, `text`, `sentAtMs` (double, 0 = unknown), `fromMe`, `pending`
 (sent, not yet confirmed), `failed`, `externalUnlocked` (bool: the person
 unlocked external content of this message; see "External content").
+
+Older history: the model holds the newest page first (50 messages). While
+`currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
+top, QML calls `loadOlder(accountId, convId)`; the next older messages arrive as row
+inserts at index 0 (in chunks of up to 100, the first chunk shown before the rest
+arrived) and `currentLoadingOlder` is true meanwhile. The list keeps the row the
+person looks at in place (`MessageView.qml`). `hasOlder` turns false when the backend
+returned fewer messages than asked for. At most 10 000 messages are held per pane.
 
 ### `SecondMessagesModel`
 
@@ -218,6 +236,13 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setAllowUnprotected(accountId, allowed)` | QML shows the warning dialog first; then the connection is retried |
 | `setReadReceipts(accountId, on)`, `setTypingIndicator(accountId, on)` | privacy per account |
 | `setPresence(accountId, name)` | own presence; `accountId` `""` = all accounts |
+
+### Background processes and older messages
+
+| Call | Effect |
+|---|---|
+| `restartProcess(accountId)` | starts the account's background process again now (the button of the account settings after `failed`); ignored without a process |
+| `loadOlder(accountId, convId)` | loads the next older messages of a conversation that is shown in a pane; ignored while one step runs, when nothing older exists, or at 10 000 messages |
 
 ### Areas
 
@@ -333,6 +358,92 @@ applied the previous state is written to `settings-backup.json` in the data
 directory (private); it stays until the next import and serves `undoImport`
 once. If it cannot be written, nothing is applied.
 
+## Notifications, tray and unread number
+
+The core decides about notifications (`core/notify.rs`, plain logic with an injected clock,
+unit-tested without sleeping); the desktop shows them (`core/desktop.rs`). A message of someone
+else produces a notification unless one of these holds: it is the person's own message, the
+conversation is muted (the backend's flag), the account is blocked, the conversation is open in
+the pane the person works in and the window is shown and active (`windowActive`), notifications
+of the account's area are off, the account's own presence is `dnd`, a manual pause lasts, or a
+do-not-disturb rule of the area covers the moment. Nothing is shown for what is skipped, and a
+skipped message does not count toward the limits.
+
+- **What is shown.** Title: the conversation (the sender when the conversation is not in the
+  list yet). Body: the text, in groups and channels `Sender: text`, at most 200 characters, line
+  breaks flattened. With "hide content" (the global switch `notificationHideContent` or the one
+  of the area) the body is the generic text `notify-new-message`. The icon is the application
+  icon. A click (the default action) selects the conversation (`account|conversation` is the
+  action target) and asks the window to show itself (`showRequest`). The notification of a
+  conversation has one id, so a new one replaces the old; opening or reading the conversation
+  withdraws it.
+- **Limits.** One notification per conversation per 3 seconds (the newest message waits for its
+  turn and replaces the shown one), at most 10 a minute; what the limit held back becomes one
+  notification `N new messages` once the minute has room again. A 5 second timer in the core
+  releases waiting notifications and ends a pause.
+- **Areas.** A conversation belongs to the area of its account; an account without an area, and
+  an area without settings of its own, follow "All" (area id `""`). Changing anything for an area
+  gives it its own settings (a copy of "All" first); `resetArea` takes them back. Per area:
+  `enabled` (default on), `hideContent` (default off) and `schedule`, a list of rules
+  `{"days": [1..7], "start": "22:00", "end": "07:00"}` (Monday is 1, local time of the computer;
+  an end that is not after the start runs over midnight into the next day, so a rule on Friday
+  22:00 to 07:00 covers the night to Saturday; at most 16 rules; a rule needs a day and start
+  different from end). Deleting an area deletes its settings.
+- **Pause.** `pause("30m" | "1h" | "tomorrow" | "off")`; "tomorrow" ends at 08:00 local time the
+  next morning. It is not saved (a restart ends it). `pausedUntilMs` is the end, 0 when none.
+- **Saved.** In `gui.json` the key `notifications`: `{"version": 1, "closeToTray": false, "all":
+  {"enabled", "hideContent", "schedule": [...]}, "areas": [{"id", "enabled", "hideContent",
+  "schedule"}]}` (area ids are values, so every key has a fixed name). A missing or wrong value is
+  the default, a newer `version` reads as the defaults. The settings export carries the whole
+  object (it holds no secret and no content); an import shows it as one changed setting
+  `notifications` (text `settings-io-key-notifications`).
+- **Sink.** `NotificationSink` (`send`, `withdraw`, `unread`, `on_activate`) is the only way out.
+  The real one (Linux) uses the portal `org.freedesktop.portal.Notification` and falls back to
+  `org.freedesktop.Notifications` where the portal is absent or refuses; it also emits the
+  `com.canonical.Unity.LauncherEntry` signal with the unread count (badge of the launcher). Without
+  a session bus it does nothing and logs once. Tests use `RecordingSink`; `--demo` records
+  instead of showing and lists the notifications on the settings page (`recordedJson`).
+  Everything is local, no network request is made.
+- **Tray.** `Tray.qml` is a `Qt.labs.platform` `SystemTrayIcon` (a StatusNotifierItem through
+  Qt; Qt Labs Platform is part of Qt Declarative and needs only Qt Widgets, which Qt Base
+  ships; no extra library, no extra crate). Chosen over `ksni` (it would bring `zbus` 5, whose
+  unmaintained crates the project avoids, see `whinchat-backend-corp/Cargo.toml`, and the
+  Unlicense) and over a hand-written DBusMenu. It is loaded
+  through a `Loader` so that a missing module or tray leaves the rest alone; no tray host: the
+  program logs once (`reportTray`) and keeps working. The icon is the application icon; with
+  unread messages it is a generated 64 by 64 badge with the number (`99+` above 99, drawn in
+  `core/trayicon.rs`, written as a PNG in `$XDG_RUNTIME_DIR/whinchat`, `trayIcon` is its
+  `file://` address). Menu: Open, Pause notifications (30 minutes, 1 hour, until tomorrow,
+  resume), Quit. A click on the icon shows the window. "Closing the window keeps Whinchat in the
+  tray" (`closeToTray`, default off) hides the window instead of closing it, only while a tray
+  exists.
+- **Window title** is `(N) Whinchat` while `Notifications.unread` is above 0.
+
+`Notifications` singleton:
+
+| Name | Type | Meaning |
+|---|---|---|
+| `prefsJson` | string | the saved `notifications` object (above) |
+| `pausedUntilMs` | double | end of the manual pause (ms since the epoch), 0 for none |
+| `closeToTray` | bool | the tray choice |
+| `unread` | int | unread of all accounts (same as `App.allUnread`) |
+| `trayIcon` | string | `file://` address of the badge icon, `""` for the plain application icon |
+| `showRequest` | int | grows when the window is to be shown (click on a notification, tray Open); `Main.qml` shows, raises and activates the window |
+| `recordedJson` | string | `[{"title","body"}]` of what a recording sink got (`--demo`); `""` for the real sink |
+| `trayAvailable` | bool | set by `reportTray`; the settings page notes when there is no tray |
+
+| Call | Effect |
+|---|---|
+| `init()` | call once from `Main.qml` after `App.init()` |
+| `setEnabled(areaId, on)`, `setHideContent(areaId, on)` | `areaId` `""` is "All" |
+| `setSchedule(areaId, rulesJson)` | replaces the rules of the area; broken rules are dropped |
+| `resetArea(areaId)` | the area follows "All" again |
+| `setCloseToTray(on)` | saved |
+| `pause(how)` | see above; an unknown `how` is ignored |
+| `windowActive(on)` | `Main.qml` reports whether the window is shown and active |
+| `openConversation(accountId, convId)`, `showWindow()` | what a click on a notification or the tray does (select, then `showRequest`) |
+| `reportTray(available)` | the tray icon is there or not; logs once when not |
+
 ## Update check
 
 Off by default. When the person switches it on (`setCheckUpdates`), the core
@@ -435,10 +546,11 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`; the hook opens it (`--view name`) |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
+
+With `--demo` the option `--process starting|running|restarting|failed|stopped|mixed` makes the demo accounts show a background process in that state (`mixed`: the accounts take turns as running, restarting and failed), for screenshots of the states.
 
 Command line: `--lang en|de|fr`, `--theme <name>` (the values of `theme`), `--accent <#rrggbb>`
 override the saved language, theme and accent for one run; they are never saved. So do
@@ -480,9 +592,34 @@ Without `--demo`, `--settings <file>` keeps everything of the run beside that fi
 
 Events of the demo backends include traffic records, so `TrafficModel` fills.
 
+The demo has no background processes (the accounts run inside the app); `--process`
+only shows the states.
+
+## Background processes
+
+In a normal run every account runs in its own `whinchat-host` process (`docs/ipc.md`);
+the interface process holds no sign-in, token or keyring access. The core follows the
+supervisor's state per account and the interface shows it:
+
+- Account list and account settings: `AccountsModel.processState` and friends. A
+  process that is not running shows its plain-language `processText` in the row (with
+  an icon) instead of the usual line, and the settings page (`ProcessSection.qml`, at
+  the top of the page) names the state, the restarts, the sandbox and offers
+  "Restart" while `failed` or `stopped`.
+- Conversation list: the rows of such an account stay, dimmed and marked (`stale`).
+- Composer (`Composer.processState`): disabled with a hint until the process runs; the
+  typed text stays in the field and nothing is sent or cleared. A message that was sent
+  just before the process died, or while it restarts, is shown as pending and goes out
+  when the process runs (up to 30 s); when the process stays down it is marked as
+  failed, never dropped.
+- When the connection comes back after a loss (a restart of the process, a reconnect)
+  the core fetches the conversations and the open histories again: unread counters are
+  the backend's again and no message appears twice.
+- Texts: the `process-*` keys of `gui.ftl` (and `messages-loading-older`).
+
 ## Rules
 
-- Every visible text comes from `tr`/`trArgs` (Fluent). No literal UI text in QML.
+- Every visible text comes from `tr`/`trArgs` (Fluent). The texts of notifications, the tray and the window title are the `notify-*`, `tray-*` and `window-title-*` families of `gui.ftl`; the French ones are machine translated and marked. No literal UI text in QML.
 - Colours, spacing, radii and fonts come from the `Theme` singleton only; its colours
   come from the theme file (`docs/themes.md`), never from literals in components.
   Account colours are data (`#rrggbb` from the model); derive text colour for

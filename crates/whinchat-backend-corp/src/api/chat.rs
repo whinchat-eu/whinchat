@@ -620,7 +620,8 @@ pub fn recording_summary(content: &str, organizer: Option<&str>) -> Option<Strin
 /// "Unknown"; None when there's nothing to show (deleted, or no text).
 fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Option<MessageInfo> {
     let text = view.text.trim();
-    if view.deleted || text.is_empty() {
+    // (A message that is only a file has no text and is shown.)
+    if view.deleted || (text.is_empty() && view.files.is_empty()) {
         return None;
     }
     let sender = if !view.sender.trim().is_empty() {
@@ -653,6 +654,7 @@ fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Op
         },
         files: view.files.iter().map(|f| f.name.clone()).collect(),
         actions: crate::trait_actions::ActionState::default(),
+        file_records: view.files.clone(),
     })
 }
 
@@ -2804,6 +2806,9 @@ pub struct MessageInfo {
     /// What the trait's message actions add (reactions, edit mark, quote,
     /// mentions), see `crate::trait_actions`.
     pub actions: crate::trait_actions::ActionState,
+    /// The same files in detail (addresses, preview), for the trait's
+    /// attachment list.
+    pub file_records: Vec<super::files::FileAttachment>,
 }
 
 /// List recent chats and return structured data.

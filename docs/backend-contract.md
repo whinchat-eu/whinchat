@@ -38,6 +38,35 @@ Rules that hold for everything below:
 - `MAX_ATTACHMENT_BYTES` (100 MiB) is the ceiling for every backend; each
   backend states its own limit in `Capabilities::max_attachment_bytes` (0 when it
   has no attachments).
+- Everything a peer controls is untrusted. Names go through the one shared
+  `whinchat_protocol::sanitize_filename` (no separator, control or invisible
+  character, no leading dot, at most 255 bytes, never a Windows device name;
+  idempotent; fuzzed by `filename_sanitize`). A size that differs from the
+  announced one, a truncated body or more bytes than announced end the stream
+  with an error (`DownloadGuard`). The first bytes are compared with the
+  claimed media type (`content::check_content`); a mismatch (for example HTML
+  announced as `image/png`) ends the stream with `ErrorKind::InvalidInput`. The
+  contract has no `sniffed_mime` field on purpose: an interface never has to
+  decide, it only sees a failed stream. The backends never decode an image.
+- `AttachmentSource::Path` is read only from the backend's staging folder
+  (`CorpBackend::staging_dir()`, `TalkBackend::staging_dir()`): the path is
+  canonicalised, must stay inside, is opened without following a link, must be a
+  regular file and must have the declared size. The interface copies a file
+  there first. Nothing is read when the declared size is above the limit.
+- Downloads run only on an explicit call; previews only on `fetch_thumbnail`.
+  A redirect to another host is never followed. The privacy switch for
+  attachments (`feature::ATTACHMENTS`, optional) and the security guard apply
+  to every call; a host that is not in the data sheet for that feature is
+  refused (Teams: `Refusal::NotAttachmentHost`).
+
+| | Teams (corporate) | Talk (self-hosted) |
+|---|---|---|
+| `max_attachment_bytes` | 100 MiB | 100 MiB |
+| Upload | OneDrive "Microsoft Teams Chat Files": one PUT up to 4 MiB, else an upload session with 5 MiB pieces; cancelled on drop; shared by invite, posted as a file record | WebDAV `PUT` into the Talk folder (`spreed` capability, default `/Talk`), then share with `shareType` 10; single `PUT`, streamed, no chunked upload (a web server in front may cap it lower: 413 and 507 map to `InvalidInput` and `Service`) |
+| Download | Graph `/shares/u!.../driveItem/content` | WebDAV `GET` by path |
+| Preview | AMS preview or Graph thumbnail, up to 8 MiB | `/index.php/core/preview`, up to 8 MiB |
+| Hosts (data sheet) | `*.sharepoint.com` (per tenant), `1drv.com`, `svc.ms`, `asm.skype.com`, `asyncgw.teams.microsoft.com`, `teams.public.onecdn.static.microsoft`; third-party hosts are refused | the server's own host only |
+| Channels | `Unsupported` (only chats) | all rooms |
 
 ## Message actions
 

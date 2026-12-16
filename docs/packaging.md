@@ -34,7 +34,8 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | `--device=dri` | GPU rendering of Qt Quick |
 | `--share=network` | the backends |
 | `--talk-name=org.freedesktop.secrets` | Secret Service (tokens). The crate talks to it directly, so the name is needed. |
-| `--talk-name=org.freedesktop.Notifications` | tested: without it the name is invisible in the sandbox. Notifications through the portal (`org.freedesktop.portal.Notification`, reachable without any permission) are preferred; remove this line once the app only uses the portal. |
+| `--talk-name=org.freedesktop.Notifications` | tested: without it the name is invisible in the sandbox. The app notifies through the portal (`org.freedesktop.portal.Notification`, reachable without any permission) and falls back to this older interface when there is no portal; keep the line for that fallback. |
+| `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon (StatusNotifierItem, through Qt): Qt registers its icon with the watcher. Without the name the tray is not shown and the window closes normally (no crash). Not verified in a running Flatpak (no desktop session on the build machine); if the icon does not appear, the item's own bus name `org.kde.StatusNotifierItem-*` may need `--own-name` as well. |
 | `QTWEBENGINE_DISABLE_SANDBOX=1` | Chromium's own sandbox cannot nest in Flatpak; the Flatpak sandbox is the boundary. |
 
 The secret portal (`ashpd` is in the dependency tree) needs no permission, but the
@@ -93,6 +94,7 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
 - Real screenshots and URLs in the metainfo, the release source (git tag and commit)
   in the Flatpak manifest, Flathub submission.
 - `namcap` is not installed on the build machine; run it where available.
-- Notifications through the portal, the app's own Landlock/seccomp sandbox (the notes
-  above are what that code must respect).
+- The app's own Landlock/seccomp sandbox (the notes above are what that code must respect).
+- Notifications (portal, older interface), the tray icon and the launcher badge are written
+  but could not be tried in a desktop session; see `docs/gui-contract.md` ("Notifications").
 - No `.deb`/`.rpm`, no AppImage, no CI job for the packages.

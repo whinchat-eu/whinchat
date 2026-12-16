@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
-    Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo, Error,
-    ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
-    SignInPrompt, TransportInfo, Verification, option,
+    Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
+    BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
+    DataFlow, DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId,
+    OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo,
+    SecurityPolicy, SignInMethod, SignInPrompt, TransportInfo, Verification, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -97,6 +97,14 @@ impl TalkBackend {
         })
     }
 
+    /// The folder an `AttachmentSource::Path` of `send_attachment` must lie
+    /// in (made if missing, owner-only): the interface copies the file here
+    /// first. `Unsupported` for a backend without a state folder. See
+    /// [`crate::attachments`](mod@crate).
+    pub fn staging_dir(&self) -> Result<PathBuf> {
+        self.inner.staging_dir()
+    }
+
     /// Whether the app password goes to the system keyring. `false` means
     /// no keyring works here: the sign-in then lives in memory until the
     /// process ends.
@@ -121,6 +129,7 @@ impl Backend for TalkBackend {
         let offers = |what: &str| talk.as_ref().is_some_and(|c| c.has(what));
         Capabilities {
             attachments: true,
+            max_attachment_bytes: crate::attachments::MAX_BYTES,
             read_receipts: true,
             presence: true,
             replies: offers("chat-replies"),
@@ -152,13 +161,13 @@ impl Backend for TalkBackend {
                 flow("sign-in", vec![DataCategory::Account], false),
                 flow(
                     "messages",
-                    vec![
-                        DataCategory::Messages,
-                        DataCategory::Contacts,
-                        DataCategory::Files,
-                    ],
+                    vec![DataCategory::Messages, DataCategory::Contacts],
                     false,
                 ),
+                // The files go to the same server (WebDAV, the sharing API,
+                // the preview endpoint); the host is the messages' own, so
+                // the code of the calls asks the switch.
+                flow(feature::ATTACHMENTS, vec![DataCategory::Files], true),
                 flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
                 flow(feature::REACTIONS, vec![DataCategory::Messages], true),
@@ -305,6 +314,44 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             let s = self.inner.session_for(account).await?;
             self.inner.search_people(&s, query, limit).await
+        })
+    }
+
+    fn send_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        upload: &'a AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.inner.session_for(account).await?;
+            self.inner.send_attachment(&s, conversation, upload).await
+        })
+    }
+
+    fn fetch_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        Box::pin(async move {
+            let s = self.inner.session_for(account).await?;
+            self.inner.fetch_attachment(&s, attachment, max_bytes).await
+        })
+    }
+
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.fetch_thumbnail(attachment, max_bytes).await
         })
     }
 

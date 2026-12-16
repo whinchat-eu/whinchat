@@ -180,8 +180,11 @@ pub fn render_full(m: &ChatMessage) -> Rendered {
             let name = p.get("name").and_then(Value::as_str).unwrap_or_default();
             match p.get("type").and_then(Value::as_str) {
                 Some("file") => {
-                    attachments.push(name.to_string());
-                    out.push(name);
+                    // (A name from the server is data: safe for display and
+                    // for a file system alike.)
+                    let name = whinchat_protocol::sanitize_filename(name);
+                    attachments.push(name.clone());
+                    out.push(&name);
                 }
                 _ if key.starts_with("mention") => {
                     let start = out.length;
@@ -293,13 +296,13 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
         text: if deleted { String::new() } else { text },
         sent_at_ms: secs_to_ms(m.timestamp),
         attachments,
+        attachment_info: crate::attachments::infos(m),
         from_me: is_user && m.actor_id == me,
         reactions: if deleted { Vec::new() } else { reactions_of(m) },
         edited: m.last_edit > 0 && !deleted,
         deleted,
         reply_to: reply_of(m),
         mentions: if deleted { Vec::new() } else { mentions },
-        ..Default::default()
     }
 }
 

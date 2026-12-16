@@ -23,6 +23,7 @@ use whinchat_protocol::{
     Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
     SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
 };
+use whinchat_sandbox::SandboxReport;
 
 use crate::wire::{
     ATTACHMENT_WINDOW, Data, EVENT_WINDOW, Frame, Hello, MAX_LIST_ITEMS, Request, Response,
@@ -390,6 +391,8 @@ struct Shared {
     link: Arc<dyn Link>,
     state: watch::Sender<ConnState>,
     statics: Mutex<(Capabilities, DataSheet)>,
+    /// What the host said about its sandbox in the last handshake.
+    sandbox: Arc<Mutex<SandboxReport>>,
     /// What the interface set per account; replayed after a restart so the
     /// new process does not run with weaker settings.
     session: Mutex<HashMap<AccountId, Session>>,
@@ -613,9 +616,11 @@ async fn run_connection(
             backend,
             capabilities,
             data_sheet,
+            sandbox,
             ..
         } if wire_version == WIRE_VERSION && backend == shared.opts.backend => {
             *lock(&shared.statics) = (capabilities, data_sheet);
+            *lock(&shared.sandbox) = sandbox;
         }
         Welcome::Rejected { reason, .. } => return CloseReason::Rejected(reason),
         Welcome::Accepted { .. } => {
@@ -776,6 +781,7 @@ impl RemoteBackend {
                     flows: Vec::new(),
                 },
             )),
+            sandbox: Arc::new(Mutex::new(SandboxReport::default())),
             session: Mutex::new(HashMap::new()),
             permits: Arc::new(Semaphore::new(128)),
             stop,
@@ -851,6 +857,19 @@ impl RemoteBackend {
             .await?;
         *lock(&self.shared.statics) = (caps, sheet);
         Ok(())
+    }
+
+    /// What the host's sandbox enforced, as it said in the last handshake
+    /// (all off before the first one). The interface can show it.
+    #[must_use]
+    pub fn sandbox_report(&self) -> SandboxReport {
+        lock(&self.shared.sandbox).clone()
+    }
+
+    /// The cell `sandbox_report` reads (for the supervisor, which keeps it for
+    /// its `ProcessControl`).
+    pub(crate) fn sandbox_cell(&self) -> Arc<Mutex<SandboxReport>> {
+        self.shared.sandbox.clone()
     }
 
     /// The generation of the current connection, `None` while there is none.
@@ -979,6 +998,23 @@ impl Backend for RemoteBackend {
             Data::Conversations(v) => Some(v),
             _ => None,
         }))
+    }
+
+    fn conversations_stream<'a>(
+        &'a self,
+        account: &'a AccountId,
+        limit: usize,
+    ) -> BoxStream<'a, Result<Vec<Conversation>>> {
+        self.conversations_chunked(account, limit)
+    }
+
+    fn messages_stream<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        limit: usize,
+    ) -> BoxStream<'a, Result<Vec<Message>>> {
+        self.messages_chunked(account, conversation, limit)
     }
 
     fn messages<'a>(

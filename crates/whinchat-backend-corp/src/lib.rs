@@ -7,6 +7,7 @@
 //! the repository root); files keep their original notices.
 
 pub mod api;
+pub mod attachments;
 pub mod auth;
 pub mod clock;
 pub mod config;
