@@ -123,6 +123,13 @@ struct Shared {
     latest: Mutex<HashMap<(String, u16), Handshake>>,
     /// The host of the push socket last connected to.
     socket_host: Mutex<Option<(String, u16)>>,
+    /// Connections opened (TCP and TLS) by this account's clients that
+    /// count them ([`crate::net::ConnectionLog`]).
+    connections: AtomicU64,
+    /// Requests this account sent through [`crate::net::TimedSend`].
+    requests: AtomicU64,
+    /// This account's open connections that wait for their closing record.
+    watching: Mutex<crate::net::Watching>,
     /// Certificates (DER) a test trusts for its local server.
     #[cfg(test)]
     roots: Mutex<Vec<Vec<u8>>>,
@@ -192,6 +199,9 @@ impl Guard {
             traffic,
             latest: Mutex::new(HashMap::new()),
             socket_host: Mutex::new(None),
+            connections: AtomicU64::new(0),
+            requests: AtomicU64::new(0),
+            watching: Mutex::new(crate::net::Watching::default()),
             #[cfg(test)]
             roots: Mutex::new(Vec::new()),
         }))
@@ -203,6 +213,33 @@ impl Guard {
     #[must_use]
     pub fn current() -> Guard {
         GUARD.clone()
+    }
+
+    /// How many connections this account's counted clients have opened so
+    /// far.
+    #[must_use]
+    pub fn connections(&self) -> u64 {
+        self.0.connections.load(Ordering::Relaxed)
+    }
+
+    /// Counts a new connection; its number.
+    pub(crate) fn count_connection(&self) -> u64 {
+        self.0.connections.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Counts a request sent with timing logs on; its number.
+    pub(crate) fn count_request(&self) -> u64 {
+        self.0.requests.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Requests counted so far (tests).
+    #[cfg(test)]
+    pub(crate) fn requests(&self) -> u64 {
+        self.0.requests.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn watching(&self) -> &Mutex<crate::net::Watching> {
+        &self.0.watching
     }
 
     #[must_use]

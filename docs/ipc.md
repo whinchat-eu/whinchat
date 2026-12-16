@@ -379,6 +379,42 @@ cargo test -p whinchat-ipc --release --test bench -- --ignored --nocapture
 cargo test -p whinchat-host --release --test host -- --ignored --nocapture
 ```
 
+## State inside the corp host
+
+The host serves one account, but the corp backend can also run several
+accounts in one process (the interface process before this layer, tests). So
+the crate keeps no state that mixes accounts:
+
+- Everything that used to be a process-wide global belongs to a backend
+  instance (`crates/whinchat-backend-corp/src/instance.rs`): the UI language
+  (`CorpBackend::set_language`), the organization policy snapshot (read on
+  first use, again only on `CorpBackend::reload_policy`), the guard with its
+  policy, privacy settings, traffic log, connection and request counters and
+  connection watcher, the shared HTTP clients, the credential store handle
+  (keyring-core's process-wide default store is never set), the portal
+  secret, the token and name caches, the unread tracker, the link patterns.
+- Instance values are owned by the instance (`Arc`) and dropped with it.
+  Nothing is leaked (`Box::leak` and `set_var` are refused by a test).
+- A `static` outside `Scoped` is allowed only if it is immutable data from
+  constants, the instance machinery, test-only code or a developer aid. The
+  list with the reasons is `crates/whinchat-backend-corp/static_allowlist.txt`;
+  `static_state_tests.rs` fails for any other, and for a stale entry.
+- The account's folder is exactly its profile folder (`profiles/<name>`); a
+  host with `--profile name` never lists or opens another one. The first
+  account (empty profile) keeps its files in the base folder, which also holds
+  `profiles/`: a sandbox must grant its files, not that folder.
+- Environment variables that stay read at call time are device settings, the
+  same for every account (`XDG_*`, `HOME`, `FLATPAK_ID`, `WHINCHAT_NO_KEYRING`,
+  the `dev-hooks` and mock-service variables). The profile
+  (`WHINCHAT_PROFILE`) is read once, when the default instance is made.
+
+Measured (release build of `whinchat-host --backend corp`, signed out, idle,
+RSS of 10 starts, median): 5.1 MiB after, 5.3 to 5.9 MiB before (the spread
+between runs is as large as the difference: one account has no leak to lose).
+What the leak cost is per instance: creating 3000 instances that each use the
+guard and the unread tracker grew the process by 110 MiB before (about 37 KiB
+for each instance) and by 0.3 MiB after.
+
 ## Tests
 
 - `crates/whinchat-ipc/tests/wire.rs`: every `Frame`, `Request`, `Response`,
