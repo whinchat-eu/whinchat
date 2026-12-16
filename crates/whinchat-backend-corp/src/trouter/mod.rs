@@ -373,11 +373,13 @@ pub async fn connect_and_run(auto_answer: bool) -> Result<()> {
 
 /// Whether the sign-in a push loop started under is still there: the
 /// session (see [`crate::auth::session`]) is the same, so no sign-out or new
-/// sign-in came between, and credentials are stored (a refresh token the
-/// service refused signs the account out). Checked by every loop here; one
-/// that finds it false ends and does not retry.
+/// sign-in came between, and credentials are not known to be gone (a
+/// refresh token the service refused signs the account out; a config or
+/// keyring that can't be read just now says nothing, so the loop goes on).
+/// Checked by every loop here; one that finds it false ends and does not
+/// retry.
 fn signed_in(started: u64) -> bool {
-    crate::auth::session() == started && crate::auth::has_credentials()
+    crate::auth::session() == started && crate::auth::credentials() != Some(false)
 }
 
 /// Run Trouter until `shutdown()` resolves, reconnecting with backoff, or
