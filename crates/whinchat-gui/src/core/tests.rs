@@ -518,8 +518,12 @@ fn security_levels_come_only_from_what_the_backend_reported() {
     assert_eq!(c1(&s).level, "e2e");
     s.select(&a, "c1").unwrap();
     assert_eq!(s.snapshot().current_level, "e2e");
-    s.clear_conversation_security(&a);
-    assert_eq!(c1(&s).level, "encrypted");
+    s.clear_security(&a);
+    assert_eq!(
+        c1(&s).level,
+        "unknown",
+        "a reconnect forgets all that was known"
+    );
     s.set_security(&a, None, info(false, false, false));
     assert_eq!(row(&s).level, "unprotected");
 }
@@ -834,6 +838,14 @@ struct Fake {
     history: Mutex<HashMap<String, Vec<Message>>>,
     send_result: Mutex<Option<ErrorKind>>,
     send_gate: Gate<()>,
+    /// Held by the first call of the call it is named for, until opened.
+    messages_gate: Gate<()>,
+    events_gate: Gate<()>,
+    policy_gate: Gate<()>,
+    accounts_gate: Gate<()>,
+    messages_error: Mutex<Option<ErrorKind>>,
+    sign_out_error: Mutex<Option<ErrorKind>>,
+    privacy_error: Mutex<Option<ErrorKind>>,
     presence: Mutex<Presence>,
     calls: Mutex<Vec<String>>,
     events_tx: Mutex<Option<mpsc::UnboundedSender<Event>>>,
@@ -873,6 +885,13 @@ impl Fake {
             )])),
             send_result: Mutex::new(None),
             send_gate: Mutex::new(None),
+            messages_gate: Mutex::new(None),
+            events_gate: Mutex::new(None),
+            policy_gate: Mutex::new(None),
+            accounts_gate: Mutex::new(None),
+            messages_error: Mutex::new(None),
+            sign_out_error: Mutex::new(None),
+            privacy_error: Mutex::new(None),
             presence: Mutex::new(Presence::Busy),
             calls: Mutex::new(Vec::new()),
             events_tx: Mutex::new(None),
@@ -921,6 +940,20 @@ impl Fake {
         tx
     }
 
+    /// Makes the first call of `which` wait; the sender opens it.
+    fn hold(which: &Gate<()>) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        *which.lock().unwrap() = Some(rx);
+        tx
+    }
+
+    async fn wait_at(&self, which: &Gate<()>) {
+        let gate = which.lock().unwrap().take();
+        if let Some(g) = gate {
+            let _ = g.await;
+        }
+    }
+
     fn check_policy(&self) -> Result<()> {
         let refused =
             *self.unprotected.lock().unwrap() && !self.policy.lock().unwrap().allow_unprotected;
@@ -966,6 +999,7 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log("set_security_policy");
+            self.wait_at(&self.policy_gate).await;
             *self.policy.lock().unwrap() = *policy;
             self.policies.lock().unwrap().push(*policy);
             Ok(())
@@ -978,6 +1012,9 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log("set_privacy");
+            if let Some(k) = *self.privacy_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             self.privacy.lock().unwrap().push(s.clone());
             Ok(())
         })
@@ -985,6 +1022,7 @@ impl Backend for Fake {
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
         Box::pin(async move {
             self.log("accounts");
+            self.wait_at(&self.accounts_gate).await;
             self.accounts
                 .lock()
                 .unwrap()
@@ -1026,6 +1064,9 @@ impl Backend for Fake {
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("sign_out {account}"));
+            if let Some(k) = *self.sign_out_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             *self.accounts.lock().unwrap() = Err(ErrorKind::NotSignedIn);
             Ok(())
         })
@@ -1049,6 +1090,10 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
         Box::pin(async move {
             self.log(format!("messages {conversation} {limit}"));
+            self.wait_at(&self.messages_gate).await;
+            if let Some(k) = *self.messages_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             Ok(self
                 .history
                 .lock()
@@ -1106,6 +1151,7 @@ impl Backend for Fake {
     fn events<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
         Box::pin(async move {
             self.log("events");
+            self.wait_at(&self.events_gate).await;
             self.check_policy()?;
             let (tx, rx) = mpsc::unbounded_channel();
             *self.events_tx.lock().unwrap() = Some(tx);
@@ -2602,4 +2648,214 @@ fn a_message_goes_only_to_the_conversation_it_was_written_for() {
         s.begin_send(&b, "c1", "late").is_none(),
         "selection moved on"
     );
+}
+
+#[test]
+fn history_tells_whether_it_was_shown() {
+    let (mut s, a, _) = two_accounts();
+    let job = s.select(&a, "c1").unwrap();
+    s.select(&a, "c2").unwrap();
+    assert!(!s.set_history(&a, &job.conversation, &[msg("c1", "m", "x", false, 1)]));
+    assert!(s.set_history(&a, &ConversationId("c2".into()), &[]));
+}
+
+#[test]
+fn every_state_without_a_working_connection_forgets_the_protection() {
+    let (mut s, a, _) = two_accounts();
+    let level = |s: &State| s.accounts_rows().remove(0).level;
+    for state in [
+        AccState::Connecting,
+        AccState::Reconnecting,
+        AccState::Offline,
+    ] {
+        s.set_security(&a, None, info(true, true, true));
+        s.set_security(&a, Some("c1"), info(true, true, true));
+        s.set_accounts_state(&a, state);
+        assert_eq!(level(&s), "unknown", "{state:?}");
+        assert_eq!(s.conversation_rows().last().unwrap().level, "unknown");
+    }
+    s.set_security(&a, None, info(true, true, true));
+    s.set_accounts_state(&a, AccState::Connected);
+    assert_eq!(level(&s), "quantum", "a working connection keeps it");
+    s.begin_connect(&a);
+    assert_eq!(level(&s), "unknown");
+}
+
+#[tokio::test]
+async fn a_read_receipt_goes_out_only_for_a_history_that_was_shown() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("read-receipt", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    let marked = |c: &str| f.calls().contains(&format!("mark_read {c}"));
+    // The history cannot be loaded.
+    *f.messages_error.lock().unwrap() = Some(ErrorKind::Network);
+    h.select("corp:p1", "c1");
+    until_ok("asked", || {
+        f.calls().contains(&"messages c1 50".to_string())
+    })
+    .await;
+    h.idle().await;
+    assert!(!marked("c1"));
+    *f.messages_error.lock().unwrap() = None;
+    // Another conversation is selected while the history loads.
+    let open = Fake::hold(&f.messages_gate);
+    h.select("corp:p1", "c1");
+    until_ok("loading", || {
+        f.calls().iter().filter(|c| *c == "messages c1 50").count() == 2
+    })
+    .await;
+    h.select("corp:p1", "c2");
+    until_ok("c2 loaded", || marked("c2")).await;
+    open.send(()).unwrap();
+    h.idle().await;
+    assert!(!marked("c1"), "c1 was never shown");
+    // The selected one is read as before.
+    h.select("corp:p1", "c1");
+    until_ok("c1 read", || marked("c1")).await;
+}
+
+#[tokio::test]
+async fn policy_changes_reach_the_backend_in_order_and_the_last_one_wins() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("policy-order", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    let open = Fake::hold(&f.policy_gate);
+    h.send(Command::SetAllowUnprotected("corp:p1".into(), true));
+    until_ok("first start", || {
+        f.calls()
+            .iter()
+            .filter(|c| *c == "set_security_policy")
+            .count()
+            == 2
+    })
+    .await;
+    h.send(Command::SetAllowUnprotected("corp:p1".into(), false));
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    open.send(()).unwrap();
+    h.idle().await;
+    let allowed: Vec<bool> = f
+        .policies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p.allow_unprotected)
+        .collect();
+    assert_eq!(allowed, [false, true, false]);
+    assert!(!f.policy.lock().unwrap().allow_unprotected);
+}
+
+#[tokio::test]
+async fn a_privacy_error_is_shown_and_the_settings_are_read_when_they_are_sent() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("privacy-error", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    *f.privacy_error.lock().unwrap() = Some(ErrorKind::Network);
+    h.send(Command::SetReadReceipts("corp:p1".into(), false));
+    h.until("shown", |s| !s.error_text.is_empty()).await;
+    *f.privacy_error.lock().unwrap() = None;
+    h.send(Command::ClearError);
+    h.send(Command::SetReadReceipts("corp:p1".into(), true));
+    h.send(Command::SetReadReceipts("corp:p1".into(), false));
+    h.idle().await;
+    until_ok("last value", || {
+        f.privacy
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|p| !p.read_receipts)
+    })
+    .await;
+    assert_eq!(h.core.snapshot().error_text, "");
+}
+
+#[tokio::test]
+async fn a_start_that_is_under_way_when_the_account_is_removed_runs_no_event_reader() {
+    let factory = FakeFactory::new(&["p1"]);
+    let hold = Arc::new(Mutex::new(None));
+    let slot = hold.clone();
+    *factory.setup.lock().unwrap() = Some(Box::new(move |f| {
+        *slot.lock().unwrap() = Some(Fake::hold(&f.events_gate));
+    }));
+    let h = start("start-then-signout", &factory);
+    until_ok("instance", || !factory.made().is_empty()).await;
+    let f = factory.fake("p1");
+    until_ok("events asked", || f.calls().contains(&"events".to_string())).await;
+    h.send(Command::SignOut("corp:p1".into()));
+    until_ok("gone", || h.account_ids().is_empty()).await;
+    hold.lock().unwrap().take().unwrap().send(()).unwrap();
+    h.idle().await;
+    until_ok("stream dropped", || {
+        f.events_tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(mpsc::UnboundedSender::is_closed)
+    })
+    .await;
+    assert!(h.account_ids().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_load_or_a_policy_change_leaves_no_stale_protection() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("stale-level", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    until_ok("level", || h.core.accounts_rows()[0].level == "encrypted").await;
+    // The next start cannot read the protection (another error than a refusal).
+    f.security.lock().unwrap().clear();
+    h.send(Command::SetRequireQuantumSafe(true));
+    until_ok("unknown", || h.core.accounts_rows()[0].level == "unknown").await;
+    h.idle().await;
+    assert_eq!(h.core.accounts_rows()[0].level, "unknown");
+}
+
+#[test]
+fn a_blocked_account_stays_blocked_until_it_connects_again() {
+    let (mut s, a, _) = two_accounts();
+    let row = |s: &State| s.accounts_rows().remove(0);
+    s.select(&a, "c1").unwrap();
+    s.account_failed(&a, ErrorKind::InsecureConnection);
+    // Late events, a late list, a late selection and a late send change nothing.
+    s.apply_event(&a, Event::Connection(ConnectionState::Connected));
+    s.apply_event(&a, Event::Connection(ConnectionState::Reconnecting));
+    s.apply_event(&a, Event::Message(msg("c1", "m9", "x", false, 5)));
+    s.set_conversations(&a, vec![conv("c1", "Again", Some(1))]);
+    s.set_security(&a, None, info(true, true, true));
+    assert_eq!(
+        (row(&s).state.as_str(), row(&s).level.as_str()),
+        ("blocked", "unprotected")
+    );
+    assert_eq!(row(&s).unread, 0);
+    assert!(s.conversation_rows().iter().all(|c| c.account_id != a));
+    assert!(s.select(&a, "c1").is_none());
+    assert!(s.begin_send(&a, "c1", "hi").is_none());
+    s.set_accounts_state(&a, AccState::Offline);
+    assert_eq!(row(&s).state, "blocked", "only a new start lifts it");
+    s.begin_connect(&a);
+    assert_eq!(row(&s).state, "connecting");
+}
+
+#[test]
+fn an_account_that_is_gone_takes_no_events_and_no_conversations() {
+    let (mut s, a, _) = two_accounts();
+    s.remove_slot(&a);
+    let applied = s.apply_event(&a, Event::Traffic(record(1, "h.example.invalid")));
+    assert!(applied.traffic.is_none() && s.traffic_rows().is_empty());
+    s.apply_event(&a, Event::Message(msg("c1", "m1", "x", false, 5)));
+    s.apply_event(
+        &a,
+        Event::Unread {
+            conversation: ConversationId("c1".into()),
+            count: 3,
+        },
+    );
+    let mut c = conv("c1", "Old", None);
+    c.unread = 4;
+    s.set_conversations(&a, vec![c]);
+    assert_eq!(s.snapshot().all_unread, 0);
+    assert_eq!(s.store_data().accounts.len(), 1);
 }

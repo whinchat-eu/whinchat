@@ -70,6 +70,9 @@ struct Inner {
     /// What the settings file holds; command-line overrides are not part of it.
     saved: Mutex<Settings>,
     tasks: Mutex<Tasks>,
+    /// One at a time per account: starting it, and what it is told (policy,
+    /// privacy). Later changes never overtake earlier ones.
+    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Held while a file is written, so writes do not overlap.
     io: Mutex<()>,
     lang_env: Option<String>,
@@ -114,6 +117,13 @@ impl Inner {
 
     fn factory(&self, backend: &str) -> Option<Arc<dyn BackendFactory>> {
         self.factories.iter().find(|f| f.id() == backend).cloned()
+    }
+
+    fn gate(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        lock(&self.gates)
+            .entry(key.to_string())
+            .or_default()
+            .clone()
     }
 
     // ---- files ----
@@ -285,27 +295,29 @@ impl Inner {
     /// Also the restart after the person changed a policy.
     async fn connect(self: &Arc<Self>, key: &str) {
         let _busy = Busy::new(self);
+        // Policy and privacy are read when it is this start's turn, so the
+        // last change is the last one the backend hears.
+        let gate = self.gate(key);
+        let _turn = gate.lock().await;
         let Some(instance) = self.instance(key) else {
             return;
         };
-        let (Some(account), Some(policy), Some(privacy)) =
-            self.read(|s| (s.account_of(key), s.policy(key), s.privacy(key)))
+        let (Some(account), Some(policy)) = self.read(|s| (s.account_of(key), s.policy(key)))
         else {
             return;
         };
         self.stop_events(key);
-        self.update(|s| s.set_accounts_state(key, AccState::Connecting));
+        self.update(|s| s.begin_connect(key));
         if let Err(e) = instance.set_security_policy(&account, &policy).await {
             self.update(|s| s.account_failed(key, e.kind()));
         }
-        // A backend without privacy settings ignores them.
-        let _ = instance.set_privacy(&account, &privacy).await;
+        self.send_privacy(key).await;
         self.refresh_security(key).await;
-        if self.is_blocked(key) {
+        if self.read(|s| s.is_blocked(key)) {
             return;
         }
         self.reload_conversations(key).await;
-        if self.is_blocked(key) {
+        if self.read(|s| s.is_blocked(key)) {
             return;
         }
         match instance.events(&account).await {
@@ -317,8 +329,19 @@ impl Inner {
         }
     }
 
-    fn is_blocked(&self, key: &str) -> bool {
-        self.read(|s| s.slot(key).is_none_or(|s| s.state == AccState::Blocked))
+    /// Hands the account's privacy settings to its backend; a failure is shown.
+    async fn send_privacy(&self, key: &str) {
+        let (Some(instance), Some(account), Some(privacy)) = (
+            self.instance(key),
+            self.read(|s| s.account_of(key)),
+            self.read(|s| s.privacy(key)),
+        ) else {
+            return;
+        };
+        // A backend without privacy settings ignores them.
+        if let Err(e) = instance.set_privacy(&account, &privacy).await {
+            self.update(|s| s.set_error(e.kind()));
+        }
     }
 
     /// Asks the backend what protects the account's connection and the selected
@@ -388,7 +411,15 @@ impl Inner {
         key: &str,
         mut stream: whinchat_protocol::BoxStream<'static, Event>,
     ) {
-        self.stop_events(key);
+        // Checked under the lock `stop_events` takes: an account that was
+        // removed meanwhile gets no reader that nothing would stop.
+        let mut tasks = lock(&self.tasks);
+        if self.read(|s| s.slot(key).is_none()) {
+            return;
+        }
+        if let Some(old) = tasks.events.remove(key) {
+            old.abort();
+        }
         let inner = self.clone();
         let k = key.to_string();
         let handle = self.spawn(async move {
@@ -397,10 +428,13 @@ impl Inner {
                     // The service shows us as online only once the endpoint is
                     // registered, so read the presence again after
                     // (re)connecting; the protection may have changed too.
-                    inner.update(|s| s.clear_conversation_security(&k));
+                    inner.update(|s| s.clear_security(&k));
                     let again = inner.clone();
                     let k2 = k.clone();
                     inner.spawn(async move {
+                        if again.read(|s| s.is_blocked(&k2)) {
+                            return;
+                        }
                         again.refresh_security(&k2).await;
                         tokio::time::sleep(PRESENCE_SETTLE).await;
                         let (Some(i), Some(a)) =
@@ -421,13 +455,9 @@ impl Inner {
                     inner.append_traffic(entry);
                 }
             }
-            inner.update(|s| {
-                if s.slot(&k).is_some_and(|x| x.state != AccState::Blocked) {
-                    s.set_accounts_state(&k, AccState::Offline);
-                }
-            });
+            inner.update(|s| s.set_accounts_state(&k, AccState::Offline));
         });
-        lock(&self.tasks).events.insert(key.to_string(), handle);
+        tasks.events.insert(key.to_string(), handle);
     }
 
     // ---- commands ----
@@ -441,17 +471,25 @@ impl Inner {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
-            {
+            let shown = {
                 let _busy = Busy::new(&inner);
                 match instance
                     .messages(&job.account, &job.conversation, LIMIT)
                     .await
                 {
                     Ok(list) => {
-                        inner.update(|s| s.set_history(&job.account_key, &job.conversation, &list));
+                        inner.update(|s| s.set_history(&job.account_key, &job.conversation, &list))
                     }
-                    Err(e) => inner.update(|s| s.account_failed(&job.account_key, e.kind())),
+                    Err(e) => {
+                        inner.update(|s| s.account_failed(&job.account_key, e.kind()));
+                        false
+                    }
                 }
+            };
+            // Nothing was shown (the load failed, or another conversation was
+            // selected meanwhile): no read receipt for what nobody saw.
+            if !shown {
+                return;
             }
             // Whether a read receipt goes out is the backend's decision.
             let _ = instance.mark_read(&job.account, &job.conversation).await;
@@ -512,15 +550,11 @@ impl Inner {
 
     /// Pushes the account's privacy settings to its backend.
     fn push_privacy(self: &Arc<Self>, key: &str) {
-        let (Some(instance), Some(account), Some(privacy)) = (
-            self.instance(key),
-            self.read(|s| s.account_of(key)),
-            self.read(|s| s.privacy(key)),
-        ) else {
-            return;
-        };
+        let (inner, key) = (self.clone(), key.to_string());
         self.spawn(async move {
-            let _ = instance.set_privacy(&account, &privacy).await;
+            let gate = inner.gate(&key);
+            let _turn = gate.lock().await;
+            inner.send_privacy(&key).await;
         });
     }
 
@@ -720,12 +754,14 @@ impl Inner {
             let _busy = Busy::new(&inner);
             match instance.sign_out(&account).await {
                 Ok(()) => {
-                    inner.stop_events(&key);
+                    // The slot goes first: a start that is under way finds
+                    // no account and starts no event reader.
                     lock(&inner.instances).remove(&key);
                     inner.update(|s| {
                         s.remove_slot(&key);
                         s.sign_in_reset();
                     });
+                    inner.stop_events(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
                     inner.remove_profile(&meta.backend, &meta.profile).await;
@@ -992,6 +1028,7 @@ impl Core {
             paths,
             saved: Mutex::new(saved),
             tasks: Mutex::new(Tasks::default()),
+            gates: Mutex::new(HashMap::new()),
             io: Mutex::new(()),
             lang_env,
         });
