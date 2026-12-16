@@ -228,6 +228,18 @@ fn arch() -> Result<TargetArch, SandboxError> {
     })
 }
 
+pub(crate) fn seccomp_only(set: &crate::SyscallSet) -> Result<(), SandboxError> {
+    // SAFETY: a prctl call with constant arguments.
+    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(failed("prctl", std::io::Error::last_os_error()));
+    }
+    let p = Profile {
+        syscalls: set.clone(),
+        ..Profile::decoder()
+    };
+    seccomp(&p, Mode::Enforce, &mut SandboxReport::default())
+}
+
 fn seccomp(p: &Profile, mode: Mode, rep: &mut SandboxReport) -> Result<(), SandboxError> {
     let arch = arch()?;
     let (miss, state) = if mode == Mode::Log {

@@ -119,6 +119,26 @@ pub fn seccomp_available() -> bool {
     }
 }
 
+/// Installs only the system call filter of `set` (kill mode) on this process
+/// and its threads. For measurements (`docs/sandbox.md`), where the cost of
+/// the filter is compared with and without it; production code applies a
+/// whole [`Profile`].
+///
+/// # Errors
+/// [`SandboxError`] when the filter cannot be installed.
+#[doc(hidden)]
+pub fn apply_seccomp_only(set: &SyscallSet) -> Result<(), SandboxError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::seccomp_only(set)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = set;
+        Err(SandboxError::Unavailable("Linux only".into()))
+    }
+}
+
 /// Removes every environment variable that is not on `keep` (exact names) or
 /// starts with one of `prefixes`.
 ///

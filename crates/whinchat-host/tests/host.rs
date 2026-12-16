@@ -47,7 +47,9 @@ fn sandbox_possible() -> bool {
 fn isolated(id: &'static str, scratch: &Scratch) -> ProcessBackendFactory {
     let mut f = ProcessBackendFactory::new(id, HOST)
         .with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
-    if !sandbox_possible() {
+    // BENCH_NO_SANDBOX (with the feature `whinchat-sandbox/developer` in a
+    // release build) measures the start without the sandbox.
+    if !sandbox_possible() || std::env::var_os("BENCH_NO_SANDBOX").is_some() {
         f = f.with_env("WHINCHAT_SANDBOX", "off");
     }
     for (var, sub) in [
