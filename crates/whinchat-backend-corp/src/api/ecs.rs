@@ -351,12 +351,16 @@ pub async fn load(client: &TeamsClient, cache_dir: &Path) -> Result<()> {
 }
 
 /// The cached reply's file: each profile keeps its own, and a personal
-/// account's (`TflNorthstar`) is kept apart from a work account's.
+/// account's (`TflNorthstar`) is kept apart from a work account's. The
+/// kind comes after a `.`, which a profile name never has, so no two
+/// profiles and kinds share a file (`life` and `x-life` once did); files
+/// of the earlier names (`ecs.json`, `ecs-p.json`, `ecs-p-life.json`) are
+/// not read, and a stale one is only a cache the next run replaces.
 pub fn cache_name(profile: Option<&str>, personal: bool) -> String {
-    let kind = if personal { "-life" } else { "" };
+    let kind = if personal { "personal" } else { "work" };
     match profile {
-        Some(p) => format!("ecs-{p}{kind}.json"),
-        None => format!("ecs{kind}.json"),
+        Some(p) => format!("ecs-{p}.{kind}.json"),
+        None => format!("ecs.{kind}.json"),
     }
 }
 
@@ -514,8 +518,15 @@ mod tests {
             Some(serde_json::json!(true))
         );
         assert_eq!(setting_in(&v, "core", "missing"), None);
-        assert_eq!(cache_name(None, false), "ecs.json");
-        assert_eq!(cache_name(Some("p2"), true), "ecs-p2-life.json");
+        assert_eq!(cache_name(None, false), "ecs.work.json");
+        assert_eq!(cache_name(Some("p2"), true), "ecs-p2.personal.json");
+        // No two profiles and kinds share a file.
+        let names: std::collections::HashSet<String> =
+            [None, Some("life"), Some("x"), Some("x-life")]
+                .into_iter()
+                .flat_map(|p| [cache_name(p, false), cache_name(p, true)])
+                .collect();
+        assert_eq!(names.len(), 8);
     }
 
     #[test]

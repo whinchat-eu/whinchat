@@ -239,14 +239,24 @@ impl<T: Send + Sync + 'static> std::ops::Deref for Scoped<T> {
 /// A future (or stream) that runs with an instance as the current one.
 pub struct Scope<F> {
     instance: Arc<Instance>,
-    inner: Pin<Box<F>>,
+    /// Only `None` while dropping.
+    inner: Option<Pin<Box<F>>>,
+}
+
+impl<F> Drop for Scope<F> {
+    /// The future's locals (guards that unregister, caches that clear)
+    /// drop as the instance's, also when it is cancelled before it ends.
+    fn drop(&mut self) {
+        let inner = self.inner.take();
+        self.instance.run(|| drop(inner));
+    }
 }
 
 /// Runs `future` with `instance` as the current instance.
 pub fn scope<F>(instance: Arc<Instance>, future: F) -> Scope<F> {
     Scope {
         instance,
-        inner: Box::pin(future),
+        inner: Some(Box::pin(future)),
     }
 }
 
@@ -255,7 +265,11 @@ impl<F: Future> Future for Scope<F> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
         let _entered = Entered::new(&self.instance);
-        self.inner.as_mut().poll(cx)
+        self.inner
+            .as_mut()
+            .expect("polled while dropping")
+            .as_mut()
+            .poll(cx)
     }
 }
 
@@ -264,7 +278,11 @@ impl<S: futures::Stream> futures::Stream for Scope<S> {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
         let _entered = Entered::new(&self.instance);
-        self.inner.as_mut().poll_next(cx)
+        self.inner
+            .as_mut()
+            .expect("polled while dropping")
+            .as_mut()
+            .poll_next(cx)
     }
 }
 
@@ -284,6 +302,31 @@ mod tests {
 
     static COUNT: Scoped<AtomicU32> = Scoped::new(|| AtomicU32::new(0));
     static NAMES: Scoped<Mutex<Vec<String>>> = Scoped::new(|| Mutex::new(Vec::new()));
+
+    /// Remembers which instance was current when it dropped.
+    struct NotesInstance(Arc<Mutex<Option<u64>>>);
+
+    impl Drop for NotesInstance {
+        fn drop(&mut self) {
+            *self.0.lock().unwrap() = Some(Instance::current().id());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_scope_drops_its_future_as_the_instance() {
+        let a = Instance::new(Some("drop-scope")).unwrap();
+        let noted = Arc::new(Mutex::new(None));
+        let held = NotesInstance(noted.clone());
+        let mut s = Box::pin(scope(a.clone(), async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        }));
+        // Started (the local is alive in the future), then cancelled.
+        let _ = futures::poll!(s.as_mut());
+        assert!(noted.lock().unwrap().is_none());
+        drop(s);
+        assert_eq!(*noted.lock().unwrap(), Some(a.id()));
+    }
 
     #[test]
     fn profile_names_are_checked() {
