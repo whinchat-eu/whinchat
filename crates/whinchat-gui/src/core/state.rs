@@ -76,6 +76,19 @@ pub fn error_key(kind: ErrorKind) -> &'static str {
     }
 }
 
+/// The text key of an error of a stepwise sign-in (Telegram): the wrong input
+/// of a step, a backend that is not set up (`SignInBlocked`: API id and hash
+/// missing, or a step the backend does not offer) and a missing `TDLib`
+/// (`Unsupported`).
+pub fn stepwise_error_key(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::SignInBlocked => "error-stepwise-blocked",
+        ErrorKind::Unsupported => "error-stepwise-unsupported",
+        ErrorKind::InvalidInput => "error-stepwise-invalid-input",
+        other => error_key(other),
+    }
+}
+
 /// The text key when an account that exists already is added again.
 pub const ERROR_ACCOUNT_EXISTS: &str = "error-account-exists";
 
@@ -299,11 +312,13 @@ mod notices;
 mod offline;
 mod process;
 mod transfers;
+mod verify;
 
 use extras::Extras;
 use process::Procs;
 use transfers::Transfers;
 pub use transfers::file_key;
+pub use verify::VerifyView;
 
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
@@ -345,6 +360,10 @@ pub struct State {
     sign_in_url: String,
     sign_in_code: String,
     sign_in_backend: String,
+    /// The input a `step` sign-in asks for (`phone`, `code`, `password`).
+    sign_in_step: &'static str,
+    /// The device verification the dialog shows.
+    verify: VerifyView,
     /// Fluent key of the shown error (`""` for none), translated when shown.
     error: &'static str,
     busy: u32,
@@ -389,6 +408,8 @@ impl State {
             sign_in_url: String::new(),
             sign_in_code: String::new(),
             sign_in_backend: String::new(),
+            sign_in_step: "",
+            verify: VerifyView::default(),
             error: "",
             busy: 0,
             language: init.language.to_string(),
@@ -1314,6 +1335,7 @@ impl State {
         self.sign_in_url.clear();
         self.sign_in_code.clear();
         self.sign_in_backend.clear();
+        self.sign_in_step = "";
     }
 
     pub fn sign_in_started(&mut self, backend: &str) {
@@ -1327,8 +1349,32 @@ impl State {
         self.sign_in_code = code.unwrap_or_default().to_string();
     }
 
+    /// A stepwise sign-in asks for the input `step` names (`phone`, `code`,
+    /// `password`; `false` for a step the interface does not know). `error` is
+    /// the text of a wrong answer to the step before, if any.
+    pub fn sign_in_step(&mut self, step: &str, error: Option<ErrorKind>) -> bool {
+        let step = match step {
+            "phone" => "phone",
+            "code" => "code",
+            "password" => "password",
+            _ => return false,
+        };
+        self.sign_in_state = "step";
+        self.sign_in_step = step;
+        self.error = error.map_or("", stepwise_error_key);
+        true
+    }
+
+    /// A stepwise sign-in that ended: Telegram's own words for what the
+    /// person can do about it.
+    pub fn sign_in_failed_stepwise(&mut self, kind: ErrorKind) {
+        self.sign_in_failed(kind);
+        self.error = stepwise_error_key(kind);
+    }
+
     pub fn sign_in_done(&mut self, added: &str) {
         let backend = std::mem::take(&mut self.sign_in_backend);
+        self.sign_in_step = "";
         self.sign_in_state = "done";
         self.sign_in_url.clear();
         self.sign_in_code.clear();
@@ -1421,6 +1467,7 @@ impl State {
                     sync_out: s.meta.sync_out,
                     sync_in: s.meta.sync_in,
                     caps: caps_array(c),
+                    cap_verification: c.device_verification,
                 }
             })
             .collect()
@@ -1667,7 +1714,7 @@ impl State {
         let backends: Vec<Value> = self
             .backends
             .iter()
-            .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "needsPassword": b.needs_password, "kinds": b.kinds}))
+            .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "needsPassword": b.needs_password, "stepwise": b.stepwise, "experimental": b.experimental, "kinds": b.kinds}))
             .collect();
         let current_process = self.process_pair(selected);
         let current_older = self
@@ -1696,6 +1743,8 @@ impl State {
             sign_in_url: self.sign_in_url.clone(),
             sign_in_code: self.sign_in_code.clone(),
             sign_in_backend: self.sign_in_backend.clone(),
+            sign_in_step: self.sign_in_step.into(),
+            verify_json: self.verify_json(),
             last_added_account: self.last_added.clone(),
             backends_json: Value::Array(backends).to_string(),
             current_area: self.current_area.clone(),

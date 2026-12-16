@@ -195,6 +195,44 @@ sign-in-password-submit = Se connecter
 sign-in-other-service = Choisir un autre service
 sign-in-login-flow-intro = Ouvrez la page ci-dessous, connectez-vous et autorisez Whinchat. Cette fenêtre continue toute seule.
 sign-in-browser-instead = Ouvrir plutôt dans le navigateur
+backend-experimental = Expérimental
+sign-in-step-experimental = Expérimental : cela n'a pas encore été essayé avec le vrai service Telegram.
+sign-in-step-note = Whinchat envoie ce que vous saisissez ici uniquement à Telegram. Il ne l'enregistre pas et ne le consigne pas.
+sign-in-step-phone-title = Telegram : votre numéro de téléphone
+sign-in-step-phone-label = Numéro de téléphone
+sign-in-step-phone-placeholder = +49 123 4567890
+sign-in-step-phone-hint = Avec l'indicatif du pays. Telegram envoie un code à votre autre application Telegram ou par SMS.
+sign-in-step-code-title = Telegram : le code
+sign-in-step-code-label = Code de Telegram
+sign-in-step-code-hint = Le code que Telegram vient de vous envoyer.
+sign-in-step-password-title = Telegram : votre mot de passe
+sign-in-step-password-label = Mot de passe de la validation en deux étapes
+sign-in-step-password-hint = Ce compte a un mot de passe pour la validation en deux étapes. Saisissez-le ici.
+
+## Machine translated: Vérification de l'appareil
+account-verify = Vérifier l'appareil
+account-verify-hint = Comparez des émojis avec un autre appareil de ce compte pour confirmer que les deux vous appartiennent.
+account-verify-pending = Un autre appareil a demandé à vérifier ce compte.
+verify-title = Vérifier l'appareil
+verify-intro = Ouvrez ce compte sur votre autre appareil (par exemple Element) et demandez-y la vérification. Les deux écrans affichent alors les mêmes émojis.
+verify-limits = Seuls vos propres appareils peuvent être vérifiés ici. La vérification d'autres personnes n'est pas encore disponible.
+verify-state-starting = Interrogation de vos autres appareils…
+verify-state-waiting = En attente que l'autre appareil accepte. Confirmez la demande sur celui-ci.
+verify-state-requested = Un autre appareil a demandé la vérification. Acceptez la demande pour continuer.
+verify-state-ready = Accepté. Les émojis apparaissent dans un instant.
+verify-state-emojis = Comparez ces émojis avec ceux de l'autre appareil. Ils doivent être identiques et dans le même ordre.
+verify-state-confirmed = Vous avez confirmé. En attente de la confirmation de l'autre appareil.
+verify-state-done = Vérifié. L'autre appareil est maintenant approuvé.
+verify-state-cancelled = La vérification a été annulée.
+verify-state-failed = La vérification n'a pas pu être démarrée.
+verify-reason = Motif indiqué : { $reason }
+verify-start = Démarrer la vérification
+verify-accept = Accepter la demande
+verify-match = Ils correspondent
+verify-no-match = Ils ne correspondent pas
+verify-cancel = Annuler la vérification
+verify-close = Fermer
+verify-retry = Réessayer
 
 ## Machine translated: Connexions bloquées
 blocked-title = { $account } est bloqué

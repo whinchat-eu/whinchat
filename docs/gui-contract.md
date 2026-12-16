@@ -51,7 +51,7 @@ Everything below is exact: names are case sensitive.
 | conversation `kind` | `direct`, `group`, `channel`, `notes` |
 | account `kind` | `work`, `personal` |
 | `presence` names | `available`, `busy`, `dnd`, `away`, `brb`, `offline`, `unknown`; to set: the same without `unknown`, plus `auto` |
-| `signInState` | `idle`, `waiting` (device code shown), `browser` (address wanted), `done`, `failed` |
+| `signInState` | `idle`, `waiting` (device code shown), `browser` (address wanted), `step` (one input is wanted, `signInStep` says which), `done`, `failed` |
 | data category (`categories` of the data sheet, comma separated) | `account`, `messages`, `contacts`, `presence`, `files`, `calendar`, `metadata` |
 
 ## `App` properties
@@ -73,8 +73,10 @@ are the usual `<name>Changed`.
 | `signInUrl` | string | page the person opens |
 | `signInCode` | string | device code to type there (empty for the browser flow) |
 | `signInBackend` | string | backend id of the running sign-in, `""` when idle |
+| `signInStep` | string | while `signInState` is `step`: the input asked for, `phone`, `code` or `password` (a step the interface does not know ends the sign-in with `Unsupported`); `""` otherwise |
+| `verifyJson` | string | `{"state","account","emojis","reason","error"}` of the device verification, see "Device verification" |
 | `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
-| `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]}]` backends that can be added; `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice |
+| `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]},{"id":"telegram","needsServer":false,"needsPassword":false,"stepwise":true,"experimental":true,"kinds":[]}]` backends that can be added (`stepwise` and `experimental` are always present, `true` for Telegram only); `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice; `stepwise` means the account is added with `beginStepwiseSignIn` and `continueSignIn`; `experimental` means the service was not yet tried against the real thing: the account chooser shows the word "Experimental" on its card |
 | `currentArea` | string | selected area id, `""` = All |
 | `allUnread` | int | unread of all accounts |
 | `currentKey` | string | key of the selected conversation, `""` when none |
@@ -149,6 +151,7 @@ of range). They fill lazily when QML first touches them.
 | `processText` | string | translated, plain-language message about the process; `""` while it runs (for `restarting` it names the seconds until the next try and the attempt, for `failed` that the account sends and receives nothing until a restart) |
 | `processTip` | string | translated tooltip: restarts since the app started, and for `failed` the supervisor's reason |
 | `processRestarts` | int | restarts since the app started |
+| `capVerification` | bool | the backend can verify devices by comparing emoji (`Capabilities::device_verification`); the account settings then offer "Verify device" |
 | `sandboxSummary` | string | what the host reported about its sandbox (one line); `""` for nothing known. **Placeholder:** the host's `Hello` does not carry the sandbox state yet, so this is always empty until the sandbox stage is wired (`State::set_sandbox` is the hook; the account settings then show it under "Sandbox") |
 
 ### `AreasModel` (order: as created; without "All")
@@ -241,6 +244,9 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | Call | Effect |
 |---|---|
 | `beginPasswordSignIn(backendId, server, user, password)` | adds an account of a backend with `needsPassword` (Matrix). The password goes to the backend once, in this call (`Backend::sign_in_with_password`); the core does not keep it, print it or put it in any property, and the form empties its field at once. A wrong password or server ends in `signInState` `failed` with the error text, like `beginSignIn`; success gives `done` and `lastAddedAccount`. A backend without `needsPassword` fails with `Unsupported` |
+| `beginStepwiseSignIn(backendId)` | adds an account of a backend with `stepwise` (Telegram): `Backend::begin_sign_in`, then `signInState` is `step` and `signInStep` names the first input (`phone`). Failure ends in `failed`: `SignInBlocked` (not set up: no API id and hash, or a step the backend does not offer) shows a text that names `docs/telegram.md`, `Unsupported` (TDLib not found) a text that says so. A backend without `stepwise` fails with `Unsupported` |
+| `continueSignIn(input)` | the input of the current step (`Backend::continue_sign_in`). It travels as a `Password` (prints as nothing), goes to the backend once and is dropped; it is not kept in the state, a property, a log, the traffic log or a file, and the form empties its field at once. The answer is the next `signInStep`, or `done` with `lastAddedAccount`. A wrong input (`InvalidInput`), a flood wait (`RateLimited`) or no network keep the same step with an error text; any other error ends the sign-in in `failed`. An input while another is under way, or without a sign-in, is ignored. `cancelSignIn` ends it at any step |
+| `startVerification(accountId)`, `acceptVerification(accountId)`, `confirmVerification(accountId, matches)`, `cancelVerification(accountId)`, `closeVerification()` | device verification, see "Device verification" |
 | `beginSignIn(backendId, kind, browser, server)` | adds an account. `kind`: `personal`, `work` (or `""` for backends without a choice). `browser`: false = device code, true = browser address flow. `server`: server address for backends with `needsServer`, else `""`. Sets `signInState` |
 | `completeSignIn(address)` | browser flow: the address the person pasted; device code: `""` |
 | `cancelSignIn()` | back to `idle`; the half-created account is dropped |
@@ -691,6 +697,41 @@ is true, QML shows a placeholder with a "load" button; the button calls
 when `externalUnlocked || !App.loadExternalOnClick` (this equals
 `externalContentAllowed`). Link previews are shown only if
 `currentCapLinkPreviews`.
+
+## Device verification
+
+For backends with `capVerification` (Matrix): a dialog "Verify device" in the settings of the account
+(`VerifyDialog.qml`, opened from `AccountDetail.qml`) compares emoji with another device of the same
+account. The core keeps one verification at a time; `App.verifyJson` is
+
+```json
+{"state": "waiting", "account": "matrix:acct-1", "emojis": [], "reason": "", "error": ""}
+```
+
+`state`: `idle` (nothing runs), `starting` (the request is going out), `waiting` (asked, the other
+device has not accepted), `requested` (the other device asked: `acceptVerification`), `ready`
+(accepted, the emoji follow), `emojis` (`emojis` is `[{"symbol","description"}]`, seven entries:
+compare and answer with `confirmVerification(accountId, true|false)`), `confirmed` (this side
+confirmed, waiting for the other), `done`, `cancelled` (`reason` is the backend's short text, English,
+may be empty), `failed` (a call failed before the verification existed). `account` is the `accountId`
+the state belongs to; the dialog shows only its own account's. `error` is the translated text of the
+last call that failed while the verification went on (for example `confirmVerification` without
+network); `""` for none.
+
+- `startVerification(accountId)` calls `Backend::start_verification(own account, own account)`: it
+  asks the account's other devices. Refused (`failed`, `Unsupported`) without the capability. Only one
+  verification runs; a second start while one is active is ignored.
+- Progress comes from `Event::Verification` only. An incoming request (`Requested`) is taken when
+  nothing runs; the settings of that account then say "Another device asked to verify" next to the
+  button. Events of another flow or account are ignored while one runs.
+- `cancelVerification` and `closeVerification` (the dialog closed) end a running verification at the
+  backend; `closeVerification` also resets the state to `idle`. A finished one is not cancelled.
+- Signing the account out drops its verification.
+
+Gaps (the trait and the wire protocol are enough for the dialog, these are interface limits): there is
+no entry point to verify another person (`start_verification` with another account id; it needs a
+member list in the interface), and an incoming request is visible only in the settings of the
+account, not as a notification. Neither needs a change of the trait or of `WIRE_VERSION`.
 
 ## Blocked connections
 

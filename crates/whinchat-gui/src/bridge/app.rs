@@ -34,6 +34,8 @@ pub mod qobject {
         #[qproperty(QString, sign_in_url, cxx_name = "signInUrl")]
         #[qproperty(QString, sign_in_code, cxx_name = "signInCode")]
         #[qproperty(QString, sign_in_backend, cxx_name = "signInBackend")]
+        #[qproperty(QString, sign_in_step, cxx_name = "signInStep")]
+        #[qproperty(QString, verify_json, cxx_name = "verifyJson")]
         #[qproperty(QString, last_added_account, cxx_name = "lastAddedAccount")]
         #[qproperty(QString, backends_json, cxx_name = "backendsJson")]
         #[qproperty(QString, current_area, cxx_name = "currentArea")]
@@ -116,6 +118,27 @@ pub mod qobject {
             user: &QString,
             password: &QString,
         );
+        #[qinvokable]
+        #[cxx_name = "beginStepwiseSignIn"]
+        fn begin_stepwise_sign_in(self: &App, backend: &QString);
+        #[qinvokable]
+        #[cxx_name = "continueSignIn"]
+        fn continue_sign_in(self: &App, input: &QString);
+        #[qinvokable]
+        #[cxx_name = "startVerification"]
+        fn start_verification(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "acceptVerification"]
+        fn accept_verification(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "confirmVerification"]
+        fn confirm_verification(self: &App, account_id: &QString, matches: bool);
+        #[qinvokable]
+        #[cxx_name = "cancelVerification"]
+        fn cancel_verification(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeVerification"]
+        fn close_verification(self: &App);
         #[qinvokable]
         #[cxx_name = "completeSignIn"]
         fn complete_sign_in(self: &App, address: &QString);
@@ -331,6 +354,8 @@ pub struct AppRust {
     sign_in_url: QString,
     sign_in_code: QString,
     sign_in_backend: QString,
+    sign_in_step: QString,
+    verify_json: QString,
     last_added_account: QString,
     backends_json: QString,
     current_area: QString,
@@ -424,6 +449,8 @@ impl qobject::App {
         self.as_mut().set_sign_in_url(q(&s.sign_in_url));
         self.as_mut().set_sign_in_code(q(&s.sign_in_code));
         self.as_mut().set_sign_in_backend(q(&s.sign_in_backend));
+        self.as_mut().set_sign_in_step(q(&s.sign_in_step));
+        self.as_mut().set_verify_json(q(&s.verify_json));
         self.as_mut()
             .set_last_added_account(q(&s.last_added_account));
         self.as_mut().set_backends_json(q(&s.backends_json));
@@ -536,6 +563,43 @@ impl qobject::App {
             user: user.to_string(),
             password: crate::core::Password(password.to_string()),
         });
+    }
+
+    pub fn begin_stepwise_sign_in(&self, backend: &QString) {
+        send(Command::BeginStepwiseSignIn {
+            backend: backend.to_string(),
+        });
+    }
+
+    /// The input of a stepwise sign-in (phone number, code, password): it
+    /// travels as a `Password`, which prints as nothing.
+    pub fn continue_sign_in(&self, input: &QString) {
+        send(Command::ContinueSignIn(crate::core::Password(
+            input.to_string(),
+        )));
+    }
+
+    pub fn start_verification(&self, account_id: &QString) {
+        send(Command::StartVerification(account_id.to_string()));
+    }
+
+    pub fn accept_verification(&self, account_id: &QString) {
+        send(Command::AcceptVerification(account_id.to_string()));
+    }
+
+    pub fn confirm_verification(&self, account_id: &QString, matches: bool) {
+        send(Command::ConfirmVerification(
+            account_id.to_string(),
+            matches,
+        ));
+    }
+
+    pub fn cancel_verification(&self, account_id: &QString) {
+        send(Command::CancelVerification(account_id.to_string()));
+    }
+
+    pub fn close_verification(&self) {
+        send(Command::CloseVerification);
     }
 
     pub fn complete_sign_in(&self, address: &QString) {

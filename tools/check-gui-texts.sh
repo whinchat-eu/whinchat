@@ -18,7 +18,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family process-state- starting running restarting failed stopped
   family category- account messages contacts presence files calendar metadata
   family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates
-  family backend- corp corp-hint talk talk-hint telegram telegram-hint
+  family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint
+  family verify-state- starting waiting requested ready emojis confirmed done cancelled failed
   family security-verification- not-applicable unverified verified unknown
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
   family settings-page- general accounts areas notifications security privacy cache backup connections

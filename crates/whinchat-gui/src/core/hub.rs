@@ -16,8 +16,8 @@ use futures::StreamExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use whinchat_protocol::{
-    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, Presence, SignInMethod,
-    SignInPrompt, option,
+    Account, AccountId, Backend, BackendFactory, ConnectionState, ErrorKind, Event, Presence,
+    SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
 mod calendar;
@@ -104,6 +104,8 @@ struct Tasks {
     fresh: Option<Arc<Fresh>>,
     /// The browser sign-in that waits for the address.
     prompt: Option<(Arc<Fresh>, SignInPrompt)>,
+    /// The stepwise sign-in that waits for the input of its current step.
+    step: Option<(Arc<Fresh>, SignInPrompt)>,
     /// The watcher of each account's process state.
     watchers: HashMap<String, JoinHandle<()>>,
     /// The running transfers, by id; a cancel aborts the task.
@@ -665,6 +667,9 @@ impl Inner {
                 }
                 let resync = matches!(event, Event::Connection(ConnectionState::Connected))
                     && inner.was_down(&k);
+                if let Event::Verification(info) = &event {
+                    inner.update(|s| s.verify_event(&k, info));
+                }
                 inner.cache_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
                 if let Event::Unread {
@@ -1475,6 +1480,107 @@ impl Inner {
         lock(&self.tasks).sign_in = Some(handle);
     }
 
+    // ---- device verification ----
+
+    /// Asks the account's other devices to verify (emoji comparison).
+    fn start_verification(self: &Arc<Self>, key: &str) {
+        let (Some(instance), Some(account)) =
+            (self.instance(key), self.read(|s| s.account_of(key)))
+        else {
+            return;
+        };
+        if !self.update(|s| s.verify_begin(key)) {
+            return;
+        }
+        if !self.read(|s| s.slot(key).is_some_and(|x| x.caps.device_verification)) {
+            self.update(|s| s.verify_failed(ErrorKind::Unsupported));
+            return;
+        }
+        let inner = self.clone();
+        self.spawn(async move {
+            let _busy = Busy::new(&inner);
+            // The own account: another device of the same person.
+            match instance.start_verification(&account, &account).await {
+                Ok(id) => inner.update(|s| s.verify_started(id)),
+                Err(e) => inner.update(|s| s.verify_failed(e.kind())),
+            }
+        });
+    }
+
+    /// The instance, the account and the verification a call is about; `None`
+    /// when the dialog shows another account's.
+    fn verify_target(
+        &self,
+        key: &str,
+    ) -> Option<(
+        Arc<dyn Backend>,
+        AccountId,
+        whinchat_protocol::VerificationId,
+    )> {
+        let id = self.read(|s| s.verify_id(key))?;
+        Some((self.instance(key)?, self.read(|s| s.account_of(key))?, id))
+    }
+
+    fn accept_verification(self: &Arc<Self>, key: &str) {
+        let Some((instance, account, id)) = self.verify_target(key) else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            let _busy = Busy::new(&inner);
+            inner.update(State::verify_clear_error);
+            if let Err(e) = instance.accept_verification(&account, &id).await {
+                inner.update(|s| s.verify_failed(e.kind()));
+            }
+        });
+    }
+
+    fn confirm_verification(self: &Arc<Self>, key: &str, matches: bool) {
+        let Some((instance, account, id)) = self.verify_target(key) else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            let _busy = Busy::new(&inner);
+            inner.update(State::verify_clear_error);
+            if let Err(e) = instance.confirm_verification(&account, &id, matches).await {
+                inner.update(|s| s.verify_failed(e.kind()));
+            }
+        });
+    }
+
+    fn cancel_verification(self: &Arc<Self>, key: &str) {
+        let Some((instance, account, id)) = self.verify_target(key) else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            let _busy = Busy::new(&inner);
+            let done = instance.cancel_verification(&account, &id).await;
+            // The service's own `Cancelled` event may never come (the flow is gone).
+            inner.update(|s| {
+                s.verify_cancelled_here();
+                if let Err(e) = &done {
+                    s.verify_failed(e.kind());
+                }
+            });
+        });
+    }
+
+    /// The dialog is closed: a verification that still runs is ended first.
+    fn close_verification(self: &Arc<Self>) {
+        let running = self.read(State::verify_running);
+        self.update(State::verify_close);
+        if let Some((key, id)) = running
+            && let (Some(instance), Some(account)) =
+                (self.instance(&key), self.read(|s| s.account_of(&key)))
+        {
+            self.spawn(async move {
+                let _ = instance.cancel_verification(&account, &id).await;
+            });
+        }
+    }
+
     /// Browser flow: the person pasted the address the browser ended on.
     fn complete_sign_in(self: &Arc<Self>, address: Option<String>) {
         let Some(address) = address else { return };
@@ -1507,6 +1613,7 @@ impl Inner {
         {
             let mut tasks = lock(&self.tasks);
             tasks.prompt = None;
+            tasks.step = None;
             tasks.fresh = None;
         }
         match done {
@@ -1538,6 +1645,100 @@ impl Inner {
         lock(&self.tasks).fresh = None;
         self.update(|s| s.sign_in_failed(kind));
         self.discard(fresh).await;
+    }
+
+    /// The same for a stepwise sign-in, which has words of its own.
+    async fn stepwise_failed(self: &Arc<Self>, fresh: &Fresh, kind: ErrorKind) {
+        {
+            let mut tasks = lock(&self.tasks);
+            tasks.fresh = None;
+            tasks.step = None;
+        }
+        self.update(|s| s.sign_in_failed_stepwise(kind));
+        self.discard(fresh).await;
+    }
+
+    /// A backend that asks for one input after the other (Telegram): starts
+    /// the sign-in; the first step arrives as `sign_in_state == "step"`.
+    fn begin_stepwise_sign_in(self: &Arc<Self>, backend: &str) {
+        let stepwise = self.read(|s| s.backend_info(backend).is_some_and(|b| b.stepwise));
+        if !stepwise {
+            self.cancel_sign_in();
+            self.update(|s| s.sign_in_failed(ErrorKind::Unsupported));
+            return;
+        }
+        let Some(fresh) = self.fresh_instance(backend, "") else {
+            return;
+        };
+        let inner = self.clone();
+        let handle = self.spawn(async move {
+            let begun = {
+                let _busy = Busy::new(&inner);
+                // Neither the method nor the kind means anything to such a backend.
+                fresh
+                    .instance
+                    .begin_sign_in(
+                        SignInMethod::DeviceCode,
+                        whinchat_protocol::AccountKind::Personal,
+                    )
+                    .await
+            };
+            match begun {
+                Ok(prompt) => inner.show_step(&fresh, prompt, None).await,
+                Err(e) => inner.stepwise_failed(&fresh, e.kind()).await,
+            }
+        });
+        lock(&self.tasks).sign_in = Some(handle);
+    }
+
+    /// Shows the step `prompt` asks for and keeps the prompt for the input.
+    async fn show_step(
+        self: &Arc<Self>,
+        fresh: &Arc<Fresh>,
+        prompt: SignInPrompt,
+        error: Option<ErrorKind>,
+    ) {
+        let known =
+            self.update(|s| s.sign_in_step(prompt.user_code.as_deref().unwrap_or(""), error));
+        if known {
+            lock(&self.tasks).step = Some((fresh.clone(), prompt));
+        } else {
+            self.stepwise_failed(fresh, ErrorKind::Unsupported).await;
+        }
+    }
+
+    /// The person's input for the current step. It goes to the backend once
+    /// and is dropped (and overwritten) with this call; it is never kept,
+    /// printed or logged. A second input while one is under way is ignored.
+    fn continue_sign_in(self: &Arc<Self>, input: super::Password) {
+        let Some((fresh, prompt)) = lock(&self.tasks).step.take() else {
+            return;
+        };
+        let inner = self.clone();
+        let handle = self.spawn(async move {
+            let outcome = {
+                let _busy = Busy::new(&inner);
+                fresh.instance.continue_sign_in(&prompt, &input.0).await
+            };
+            drop(input);
+            match outcome {
+                Ok(SignInOutcome::Next(next)) => inner.show_step(&fresh, next, None).await,
+                Ok(SignInOutcome::Done(account)) => inner.finish_sign_in(&fresh, Ok(account)).await,
+                // A wrong input, a flood wait, no network: the same step stays valid.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::InvalidInput | ErrorKind::RateLimited | ErrorKind::Network
+                    ) =>
+                {
+                    inner.show_step(&fresh, prompt, Some(e.kind())).await;
+                }
+                Err(e) => inner.stepwise_failed(&fresh, e.kind()).await,
+            }
+        });
+        if let Some(old) = lock(&self.tasks).sign_in.replace(handle) {
+            old.abort();
+        }
     }
 
     /// Drops an instance that did not become an account: signs out what it
@@ -1578,6 +1779,7 @@ impl Inner {
     fn stop_sign_in(&self) -> Option<Arc<Fresh>> {
         let mut tasks = lock(&self.tasks);
         tasks.prompt = None;
+        tasks.step = None;
         if let Some(h) = tasks.sign_in.take() {
             h.abort();
         }
@@ -1611,6 +1813,7 @@ impl Inner {
                     lock(&inner.sync).forget(&key);
                     inner.update(|s| {
                         s.remove_slot(&key);
+                        s.verify_forget_account(&key);
                         s.sign_in_reset();
                     });
                     inner.stop_events(&key);
@@ -1759,6 +1962,13 @@ impl Inner {
                 password,
             } => self.begin_password_sign_in(&backend, &server, user, password),
             Command::CompleteSignIn(address) => self.complete_sign_in(address),
+            Command::BeginStepwiseSignIn { backend } => self.begin_stepwise_sign_in(&backend),
+            Command::ContinueSignIn(input) => self.continue_sign_in(input),
+            Command::StartVerification(key) => self.start_verification(&key),
+            Command::AcceptVerification(key) => self.accept_verification(&key),
+            Command::ConfirmVerification(key, matches) => self.confirm_verification(&key, matches),
+            Command::CancelVerification(key) => self.cancel_verification(&key),
+            Command::CloseVerification => self.close_verification(),
             Command::CancelSignIn => self.cancel_sign_in(),
             Command::SignOut(key) => self.sign_out(&key),
             Command::RenameAccount(key, label) => {

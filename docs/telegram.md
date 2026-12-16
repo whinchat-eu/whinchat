@@ -77,15 +77,17 @@ one on the Telegram profile. Sign-out calls `logOut` (the session ends on Telegr
 the network is there) and always removes the local database, the keyring entry
 and the profile file.
 
-**Interface.** The stepwise sign-in is in the trait and in the wire protocol,
-but the Qt front end has no form for it yet: its sign-in dialogs cover browser,
-device code and (with the Matrix branch) user name and password, all of them
-in the files that other work changes at the same time. Until a form exists
-Telegram is not offered in the account chooser. What the front end has to do
-is small: start `begin_sign_in`, show one input field whose label follows
-`user_code`, call `continue_sign_in` with the text, show the next prompt or the
-account. Locale keys `backend-telegram` and `backend-telegram-hint` exist in
-en, de and fr already.
+**Interface.** The Qt front end offers Telegram in the account chooser, marked "Experimental" (en,
+de, fr; fr is machine translated). Choosing it starts `begin_sign_in`; the sign-in page then asks for
+one input after the other, with a label that follows `SignInPrompt::user_code` (`phone`, `code`,
+`password`): the phone number and the code are shown while typed, the two-step password is masked.
+Each input goes to the backend once (`continue_sign_in`, wire request `ContinueSignIn`) and is dropped
+at once; the front end keeps it in no property, log, traffic log or file. A wrong input or a flood
+wait keeps the same step with a message. A backend that is "not configured" (no API id or hash) or
+needs a step it does not offer ends the sign-in with a text that names this page; a missing
+`libtdjson` ends it with a text that says TDLib was not found. The account's data sheet and security
+information are shown like those of any other account. See `docs/gui-contract.md`
+(`beginStepwiseSignIn`, `continueSignIn`, `signInStep`). Tests use a scripted fake backend only.
 
 ## What works
 

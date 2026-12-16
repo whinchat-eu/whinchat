@@ -84,7 +84,22 @@ pub enum Command {
         password: Password,
     },
     CompleteSignIn(Option<String>),
+    /// Starts the sign-in of a backend that asks for one input after the
+    /// other (`stepwise` backends: Telegram).
+    BeginStepwiseSignIn {
+        backend: String,
+    },
+    /// The input of the current step (a phone number, a code, a password).
+    ContinueSignIn(Password),
     CancelSignIn,
+    /// Device verification of an account (emoji comparison): asks the
+    /// account's other devices, answers a request, says whether the emoji
+    /// match, ends it, or closes the finished dialog.
+    StartVerification(String),
+    AcceptVerification(String),
+    ConfirmVerification(String, bool),
+    CancelVerification(String),
+    CloseVerification,
     SignOut(String),
     RenameAccount(String, String),
     SetAccountColor(String, String),
@@ -389,6 +404,11 @@ pub struct BackendInfo {
     pub needs_password: bool,
     /// The account kinds to choose from; empty for no choice.
     pub kinds: Vec<&'static str>,
+    /// `beginStepwiseSignIn` is how an account is added: one input after the
+    /// other (phone number, code, password).
+    pub stepwise: bool,
+    /// Offered with a warning: not yet tried against the real service.
+    pub experimental: bool,
 }
 
 impl BackendInfo {
@@ -397,6 +417,7 @@ impl BackendInfo {
         let (needs_server, needs_password, kinds) = match id {
             "talk" => (true, false, vec![]),
             "matrix" => (true, true, vec![]),
+            "telegram" => (false, false, vec![]),
             _ => (false, false, vec!["work", "personal"]),
         };
         Self {
@@ -404,6 +425,8 @@ impl BackendInfo {
             needs_server,
             needs_password,
             kinds,
+            stepwise: id == "telegram",
+            experimental: id == "telegram",
         }
     }
 }
@@ -424,6 +447,8 @@ pub struct Snapshot {
     pub sign_in_url: String,
     pub sign_in_code: String,
     pub sign_in_backend: String,
+    /// The input a `step` sign-in asks for: `phone`, `code` or `password`.
+    pub sign_in_step: String,
     pub last_added_account: String,
     pub backends_json: String,
     pub current_area: String,
@@ -450,6 +475,9 @@ pub struct Snapshot {
     pub backup_json: String,
     /// `[{"id", "backend", "label", ...}]`: imported accounts that wait for a sign-in.
     pub placeholders_json: String,
+    /// `{"state", "account", "emojis", "reason", "error"}` of the device
+    /// verification, see `docs/gui-contract.md`.
+    pub verify_json: String,
     pub check_updates: bool,
     /// The newer version, `""` for none (or dismissed).
     pub update_version: String,
