@@ -20,12 +20,14 @@ use whinchat_protocol::{
     SignInPrompt, option,
 };
 
+use super::backup::{self, Backup, Parsed};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
 use super::state::{AccState, Init, State, now_ms, presence_from_name};
 use super::statussync::{self, Guard, Origin};
 use super::store::{self, AccountMeta, StoreData};
 use super::traffic::{self, TrafficEntry, TrafficLog};
+use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
 
@@ -34,6 +36,9 @@ const LIMIT: usize = 50;
 
 /// How long the service needs to show a new endpoint as online.
 const PRESENCE_SETTLE: Duration = Duration::from_secs(2);
+
+/// How often it is looked at whether the update check is due.
+const UPDATE_POLL: Duration = Duration::from_secs(3600);
 
 /// How often the traffic log is cut to 24 hours.
 const PRUNE_EVERY: Duration = Duration::from_secs(600);
@@ -86,6 +91,21 @@ struct Inner {
     sync: Mutex<Guard>,
     /// The origin of the monotonic clock of `sync`.
     started: std::time::Instant,
+    /// The file the person chose for an import, read and checked, until
+    /// applied or cancelled.
+    pending_import: Mutex<Option<(String, Parsed)>>,
+    /// The state before the last import, for one undo.
+    undo: Mutex<Option<Backup>>,
+    /// The placeholder the running sign-in fills.
+    adopt: Mutex<Option<String>>,
+    /// Asks for the releases; `None` never asks.
+    update_provider: Option<Arc<dyn ReleaseProvider>>,
+    /// What `update-state.json` holds.
+    update_stored: Mutex<Stored>,
+    /// A request is under way.
+    checking: std::sync::atomic::AtomicBool,
+    /// The version of this program.
+    app_version: Version,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -97,6 +117,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .cloned()
         .collect();
     doomed.extend(paths.extra.iter().cloned());
+    doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -508,8 +529,9 @@ impl Inner {
                 }
                 // The service's echo of a presence the core set is not news.
                 if matches!(event, Event::Presence { .. })
-                    && lock(&inner.sync).is_echo(&k, inner.mono_ms())
+                    && let Some(origin) = lock(&inner.sync).recent_origin(&k, inner.mono_ms())
                 {
+                    tracing::debug!("ignored the echo of a presence set by {origin:?}");
                     continue;
                 }
                 let applied = inner.update(|s| s.apply_event(&k, event));
@@ -659,6 +681,298 @@ impl Inner {
         });
     }
 
+    // ---- settings export and import ----
+
+    /// Tells the interface where the export or import stands.
+    fn backup_view(
+        &self,
+        state: &str,
+        error: Option<backup::Error>,
+        file: &str,
+        plan: Option<&backup::Plan>,
+    ) {
+        let can_undo = lock(&self.undo).is_some();
+        let json = backup::view_json(state, error, file, plan, can_undo);
+        self.update(|s| s.set_backup_json(json));
+    }
+
+    /// The last part of a path, for display.
+    fn file_name(path: &str) -> String {
+        std::path::Path::new(path)
+            .file_name()
+            .map_or_else(String::new, |n| {
+                n.to_string_lossy()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(80)
+                    .collect()
+            })
+    }
+
+    fn fresh_placeholder_profile(&self) -> String {
+        loop {
+            let p = format!("ph-{}", store::random_hex(12));
+            if !self.read(|s| s.profile_in_use(&p)) {
+                return p;
+            }
+        }
+    }
+
+    fn import_plan(&self, parsed: &Parsed) -> backup::Plan {
+        let settings = lock(&self.saved).clone();
+        let store = self.read(State::store_data);
+        backup::plan((&settings, &store), parsed, &mut || {
+            self.fresh_placeholder_profile()
+        })
+    }
+
+    fn export_settings(self: &Arc<Self>, path: String) {
+        let inner = self.clone();
+        self.spawn(async move {
+            let name = Self::file_name(&path);
+            let target = PathBuf::from(&path);
+            if !target.is_absolute() {
+                return inner.backup_view("failed", Some(backup::Error::Write), &name, None);
+            }
+            let settings = lock(&inner.saved).clone();
+            let text = backup::export(&settings, &inner.read(State::store_data));
+            let done = inner
+                .rt
+                .spawn_blocking(move || {
+                    super::fsutil::write_private_atomic(&target, text.as_bytes())
+                })
+                .await;
+            match done {
+                Ok(Ok(())) => inner.backup_view("exported", None, &name, None),
+                _ => inner.backup_view("failed", Some(backup::Error::Write), &name, None),
+            }
+        });
+    }
+
+    fn preview_import(self: &Arc<Self>, path: String) {
+        let inner = self.clone();
+        self.spawn(async move {
+            let name = Self::file_name(&path);
+            *lock(&inner.pending_import) = None;
+            let lang = inner.lang_env.clone();
+            let read = inner
+                .rt
+                .spawn_blocking(move || {
+                    backup::read_file(std::path::Path::new(&path))
+                        .and_then(|t| backup::parse(&t, lang.as_deref()))
+                })
+                .await
+                .unwrap_or(Err(backup::Error::Unreadable));
+            match read {
+                Ok(parsed) => {
+                    let plan = inner.import_plan(&parsed);
+                    *lock(&inner.pending_import) = Some((name.clone(), parsed));
+                    inner.backup_view("preview", None, &name, Some(&plan));
+                }
+                Err(e) => inner.backup_view("failed", Some(e), &name, None),
+            }
+        });
+    }
+
+    fn apply_import(self: &Arc<Self>) {
+        let Some((name, parsed)) = lock(&self.pending_import).take() else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            // Worked out again: what the person saw may be a little old.
+            let plan = inner.import_plan(&parsed);
+            let backup = Backup {
+                settings: lock(&inner.saved).clone(),
+                store: inner.read(State::store_data),
+            };
+            match inner
+                .commit(plan.settings.clone(), plan.store.clone(), Some(backup))
+                .await
+            {
+                Ok(()) => inner.backup_view("applied", None, &name, Some(&plan)),
+                Err(e) => inner.backup_view("failed", Some(e), &name, None),
+            }
+        });
+    }
+
+    fn undo_import(self: &Arc<Self>) {
+        let inner = self.clone();
+        self.spawn(async move {
+            let Some(backup) = lock(&inner.undo).clone() else {
+                return inner.backup_view("failed", Some(backup::Error::NoBackup), "", None);
+            };
+            let target = backup.undo_from(&inner.read(State::store_data));
+            match inner.commit(backup.settings.clone(), target, None).await {
+                Ok(()) => {
+                    *lock(&inner.undo) = None;
+                    if let Some(path) = inner.paths.backup.clone() {
+                        let _ = inner
+                            .rt
+                            .spawn_blocking(move || std::fs::remove_file(path))
+                            .await;
+                    }
+                    inner.backup_view("undone", None, "", None);
+                }
+                Err(e) => inner.backup_view("failed", Some(e), "", None),
+            }
+        });
+    }
+
+    /// Makes `settings` and `store` the state, in one step. With a backup:
+    /// that is written first, and nothing changes when it cannot be.
+    async fn commit(
+        self: &Arc<Self>,
+        settings: Settings,
+        store: super::store::StoreData,
+        backup: Option<Backup>,
+    ) -> Result<(), backup::Error> {
+        let epoch = self.epoch();
+        if let Some(b) = backup {
+            if let Some(path) = self.paths.backup.clone() {
+                let text = b.to_text();
+                let written = self
+                    .rt
+                    .spawn_blocking(move || {
+                        super::fsutil::write_private_atomic(&path, text.as_bytes())
+                    })
+                    .await;
+                if !matches!(written, Ok(Ok(()))) {
+                    return Err(backup::Error::Write);
+                }
+            }
+            *lock(&self.undo) = Some(b);
+        }
+        if self.epoch() != epoch {
+            return Err(backup::Error::Write);
+        }
+        let before = self.read(State::store_data);
+        let before_quantum = self.read(|s| s.require_quantum_safe);
+        self.update(|s| s.apply_import(&settings, &store));
+        let quantum = settings.require_quantum_safe;
+        self.save_settings(|f| *f = settings);
+        self.persist_store();
+        // What the backends hear: a changed policy restarts the account, a
+        // changed privacy choice is pushed.
+        let running = self.read(State::keys);
+        let mut restart = Vec::new();
+        for key in running {
+            let (Some(old), Some(new)) = (
+                before.accounts.iter().find(|m| m.id == key),
+                store.accounts.iter().find(|m| m.id == key),
+            ) else {
+                continue;
+            };
+            if old.allow_unprotected != new.allow_unprotected || before_quantum != quantum {
+                restart.push(key);
+            } else if old.read_receipts != new.read_receipts
+                || old.typing_indicator != new.typing_indicator
+                || old.disabled_features != new.disabled_features
+            {
+                self.push_privacy(&key);
+            }
+        }
+        self.policy_changed(restart);
+        Ok(())
+    }
+
+    // ---- the update check ----
+
+    fn save_update_state(self: &Arc<Self>) {
+        let Some(path) = self.paths.update_state.clone() else {
+            return;
+        };
+        let (inner, epoch) = (self.clone(), self.epoch());
+        self.rt.spawn_blocking(move || {
+            let _io = lock(&inner.io);
+            if inner.epoch() != epoch {
+                return;
+            }
+            let stored = lock(&inner.update_stored).clone();
+            if stored.save(&path).is_err() {
+                tracing::warn!("the update state could not be written");
+            }
+        });
+    }
+
+    fn sync_update_view(&self) {
+        let (available, dismissed) = {
+            let st = lock(&self.update_stored);
+            (st.available.clone(), st.dismissed.clone())
+        };
+        self.update(|s| s.set_update_available(available, &dismissed));
+    }
+
+    fn set_check_updates(self: &Arc<Self>, on: bool) {
+        {
+            let mut st = lock(&self.update_stored);
+            st.enabled = on;
+            if !on {
+                st.available = None;
+            }
+        }
+        self.update(|s| s.set_update_enabled(on));
+        self.sync_update_view();
+        self.save_update_state();
+        if on {
+            let inner = self.clone();
+            self.spawn(async move { inner.check_updates().await });
+        }
+    }
+
+    /// Asks for the releases when the check is on and a day has passed since
+    /// the last request. The attempt is counted and stored before the request
+    /// is made; a failure is quiet and waits for the next day.
+    async fn check_updates(self: &Arc<Self>) {
+        let Some(provider) = self.update_provider.clone() else {
+            return;
+        };
+        if self.checking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let now = now_ms();
+        let due = {
+            let mut st = lock(&self.update_stored);
+            let due = st.due(now);
+            if due {
+                st.last_check_ms = now;
+            }
+            due
+        };
+        if due {
+            self.save_update_state();
+            let epoch = self.epoch();
+            let answer = provider.releases(update::UPDATE_REPO).await;
+            let bytes_in = answer.as_ref().map_or(0, String::len);
+            let entry = self.update(|s| {
+                s.push_app_traffic(&whinchat_protocol::TrafficRecord {
+                    time_ms: now,
+                    host: update::API_HOST.into(),
+                    feature: update::FEATURE.into(),
+                    category: whinchat_protocol::DataCategory::Metadata,
+                    bytes_out: 0,
+                    bytes_in: bytes_in as u64,
+                })
+            });
+            self.append_traffic(entry);
+            // Switched off, or the data wiped, while the request was under way.
+            if self.epoch() == epoch && lock(&self.update_stored).enabled {
+                match answer {
+                    Ok(body) => {
+                        let found =
+                            update::newest_above(&self.app_version, &body, update::UPDATE_REPO);
+                        lock(&self.update_stored).available = found;
+                    }
+                    Err(FetchError::NotFound) => lock(&self.update_stored).available = None,
+                    Err(FetchError::Failed) => {}
+                }
+                self.sync_update_view();
+                self.save_update_state();
+            }
+        }
+        self.checking.store(false, Ordering::SeqCst);
+    }
+
     /// Pushes the account's privacy settings to its backend.
     fn push_privacy(self: &Arc<Self>, key: &str) {
         let (inner, key) = (self.clone(), key.to_string());
@@ -786,8 +1100,18 @@ impl Inner {
         }
         match done {
             Ok(_) => {
-                let meta = AccountMeta::new(&fresh.backend, &fresh.profile);
+                let mut meta = AccountMeta::new(&fresh.backend, &fresh.profile);
+                meta.server = fresh.server.as_deref().and_then(store::clean_server);
+                // An imported account that waits for this sign-in lends its
+                // label, colour and choices.
+                let adopted = lock(&self.adopt)
+                    .take()
+                    .filter(|id| self.read(|s| s.adopt_placeholder(id, &mut meta)));
                 if let Some(key) = self.register(fresh, meta, false).await {
+                    if let Some(id) = adopted {
+                        self.update(|s| s.remove_placeholder(&id));
+                        self.persist_store();
+                    }
                     self.update(|s| s.sign_in_done(&key));
                     self.connect(&key).await;
                 } else {
@@ -1079,6 +1403,15 @@ impl Inner {
                 account,
                 feature,
                 enabled,
+            } if account == super::state::APP_SHEET => {
+                if feature == update::FEATURE {
+                    self.set_check_updates(enabled);
+                }
+            }
+            Command::SetFeatureEnabled {
+                account,
+                feature,
+                enabled,
             } => {
                 let pushed = self.update(|s| s.set_feature_enabled(&account, &feature, enabled));
                 if pushed.is_some() {
@@ -1124,6 +1457,30 @@ impl Inner {
                 }
             }
             Command::ClearError => self.update(State::clear_error),
+            Command::ExportSettings(path) => self.export_settings(path),
+            Command::PreviewImport(path) => self.preview_import(path),
+            Command::ApplyImport => self.apply_import(),
+            Command::CancelImport => {
+                *lock(&self.pending_import) = None;
+                self.backup_view("idle", None, "", None);
+            }
+            Command::UndoImport => self.undo_import(),
+            Command::SignInAs(id) => {
+                let exists = self.read(|s| s.placeholders_json().contains(&format!("\"{id}\"")));
+                *lock(&self.adopt) = exists.then_some(id);
+            }
+            Command::RemovePlaceholder(id) => {
+                let c = self.update(|s| s.remove_placeholder(&id));
+                stored(self, c);
+            }
+            Command::SetCheckUpdates(on) => self.set_check_updates(on),
+            Command::DismissUpdate => {
+                lock(&self.update_stored).dismissed = self
+                    .read(|s| s.update_notice().map(|a| a.version.clone()))
+                    .unwrap_or_default();
+                self.sync_update_view();
+                self.save_update_state();
+            }
         }
     }
 }
@@ -1185,6 +1542,21 @@ impl Core {
             accent: &accent,
             traffic: log,
         });
+        let stored_update = paths
+            .update_state
+            .as_deref()
+            .map_or_else(Stored::default, Stored::load);
+        let backup = paths
+            .backup
+            .as_deref()
+            .and_then(|p| super::fsutil::read_bounded(p, backup::MAX_BYTES * 2))
+            .and_then(|t| Backup::from_text(&t, lang_env.as_deref()));
+        let app_version = config
+            .app_version
+            .as_deref()
+            .and_then(Version::parse)
+            .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
+            .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -1200,7 +1572,19 @@ impl Core {
             lang_env,
             sync: Mutex::new(Guard::default()),
             started: std::time::Instant::now(),
+            pending_import: Mutex::new(None),
+            undo: Mutex::new(backup),
+            adopt: Mutex::new(None),
+            update_provider: config.release_provider,
+            update_stored: Mutex::new(stored_update.clone()),
+            checking: std::sync::atomic::AtomicBool::new(false),
+            app_version,
         });
+        inner.update(|s| {
+            s.set_update_enabled(stored_update.enabled);
+            s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
+        });
+        inner.backup_view("idle", None, "", None);
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
             let backend = factory.id().to_string();
@@ -1217,6 +1601,7 @@ impl Core {
         }
         inner.rewrite_traffic();
         Self::prune_periodically(&inner);
+        Self::check_updates_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -1229,6 +1614,20 @@ impl Core {
                 if inner.update(|s| s.prune_traffic(now_ms())) {
                     inner.rewrite_traffic();
                 }
+            }
+        });
+    }
+
+    /// Asks for a new version at the start and then every hour whether a
+    /// day has passed since the last request (the rule is in `check_updates`).
+    fn check_updates_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                let Some(inner) = weak.upgrade() else { return };
+                inner.check_updates().await;
+                drop(inner);
+                tokio::time::sleep(UPDATE_POLL).await;
             }
         });
     }

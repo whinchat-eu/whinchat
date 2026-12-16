@@ -120,6 +120,10 @@ fn main() {
             theme_override: options.theme,
             accent_override: options.accent,
             initial_store,
+            // The demo never asks; a real run asks only after the person switched it on.
+            release_provider: (!options.demo)
+                .then(|| Arc::new(core::update::Github) as Arc<dyn core::update::ReleaseProvider>),
+            app_version: None,
         },
         Arc::new(bridge::notify_change),
     );

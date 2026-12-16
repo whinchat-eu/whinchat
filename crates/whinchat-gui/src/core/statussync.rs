@@ -78,15 +78,9 @@ impl Guard {
         self.last_set.insert(key.to_string(), (now_ms, origin));
     }
 
-    /// Whether a presence event of `key` now is an echo of what the core set.
-    pub fn is_echo(&self, key: &str, now_ms: u64) -> bool {
-        self.last_set
-            .get(key)
-            .is_some_and(|(t, _)| now_ms.saturating_sub(*t) < ECHO_WINDOW_MS)
-    }
-
-    /// The origin of the last presence the core set for `key`, if it is still
-    /// inside the echo window.
+    /// The origin of the last presence the core set for `key` when that was
+    /// less than [`ECHO_WINDOW_MS`] ago: a presence event of the account now
+    /// is the service's echo of it.
     pub fn recent_origin(&self, key: &str, now_ms: u64) -> Option<Origin> {
         self.last_set
             .get(key)
@@ -163,15 +157,16 @@ mod tests {
     #[test]
     fn echoes_are_ignored_for_ten_seconds_only() {
         let mut g = Guard::default();
-        assert!(!g.is_echo("a", 0));
+        let echo = |g: &Guard, k: &str, t: u64| g.recent_origin(k, t).is_some();
+        assert!(!echo(&g, "a", 0));
         g.note_set("a", Origin::Sync, 1_000);
-        assert!(g.is_echo("a", 1_000) && g.is_echo("a", 10_999));
-        assert!(!g.is_echo("a", 11_000));
+        assert!(echo(&g, "a", 1_000) && echo(&g, "a", 10_999));
+        assert!(!echo(&g, "a", 11_000));
         assert_eq!(g.recent_origin("a", 2_000), Some(Origin::Sync));
         assert_eq!(g.recent_origin("a", 20_000), None);
-        assert!(!g.is_echo("b", 2_000));
+        assert!(!echo(&g, "b", 2_000));
         g.forget("a");
-        assert!(!g.is_echo("a", 2_000));
+        assert!(!echo(&g, "a", 2_000));
     }
 
     #[test]

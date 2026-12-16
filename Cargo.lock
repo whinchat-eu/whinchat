@@ -3079,6 +3079,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "futures",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

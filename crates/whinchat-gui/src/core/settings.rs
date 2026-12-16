@@ -103,12 +103,15 @@ impl Settings {
     /// Reads the file; a missing, broken or incomplete file gives defaults,
     /// and so does each value that is wrong on its own.
     pub fn load(path: &Path, lang: Option<&str>) -> Self {
-        let mut s = Self::defaults(lang);
-        let Some(v) = super::fsutil::read_bounded(path, MAX_FILE)
+        super::fsutil::read_bounded(path, MAX_FILE)
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        else {
-            return s;
-        };
+            .map_or_else(|| Self::defaults(lang), |v| Self::from_value(&v, lang))
+    }
+
+    /// The settings of a JSON object (the file, or the `gui` part of an
+    /// exported file); every value that is missing or wrong gives its default.
+    pub fn from_value(v: &serde_json::Value, lang: Option<&str>) -> Self {
+        let mut s = Self::defaults(lang);
         let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
         let flag = |k: &str, d: bool| v.get(k).and_then(serde_json::Value::as_bool).unwrap_or(d);
         if let Some(l) = text("language").filter(|l| valid_language(l)) {
@@ -126,8 +129,8 @@ impl Settings {
         s
     }
 
-    /// Writes the file atomically (private, temporary file then rename).
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+    /// What the file holds, as a JSON object.
+    pub fn to_value(&self) -> serde_json::Value {
         let file = File {
             language: Some(self.language.clone()),
             theme: Some(self.theme.clone()),
@@ -136,7 +139,12 @@ impl Settings {
             load_external_on_click: Some(self.load_external_on_click),
             notification_hide_content: Some(self.notification_hide_content),
         };
-        let mut text = serde_json::to_string_pretty(&file)?;
+        serde_json::to_value(file).unwrap_or_default()
+    }
+
+    /// Writes the file atomically (private, temporary file then rename).
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let mut text = serde_json::to_string_pretty(&self.to_value())?;
         text.push('\n');
         super::fsutil::write_private_atomic(path, text.as_bytes())
     }

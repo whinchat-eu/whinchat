@@ -23,6 +23,9 @@ use super::{BackendInfo, Snapshot, i18n};
 /// Prefix of the ids of messages that only exist here (not yet confirmed).
 const LOCAL_PREFIX: &str = "~local-";
 
+/// The key of the application's own data sheet (the update check).
+pub const APP_SHEET: &str = "app";
+
 /// Presence names of the contract.
 pub fn presence_name(p: Presence) -> &'static str {
     match p {
@@ -230,6 +233,8 @@ pub struct Applied {
 
 mod extras;
 
+use extras::Extras;
+
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
     pub store: StoreData,
@@ -274,6 +279,7 @@ pub struct State {
     accent: String,
     revision: i32,
     loc: Localizer,
+    extra: Extras,
 }
 
 impl State {
@@ -309,6 +315,7 @@ impl State {
             accent: init.accent.to_string(),
             revision: 0,
             loc: i18n::localizer(init.language),
+            extra: Extras::default(),
         }
     }
 
@@ -1263,7 +1270,7 @@ impl State {
     }
 
     pub fn set_sheet_account(&mut self, key: &str) {
-        self.sheet_account = if self.slot(key).is_some() {
+        self.sheet_account = if self.slot(key).is_some() || key == APP_SHEET {
             key.to_string()
         } else {
             String::new()
@@ -1271,6 +1278,9 @@ impl State {
     }
 
     pub fn sheet_rows(&self) -> Vec<SheetRow> {
+        if self.sheet_account == APP_SHEET {
+            return self.app_sheet_rows();
+        }
         let Some(slot) = self.slot(&self.sheet_account) else {
             return Vec::new();
         };
@@ -1419,6 +1429,15 @@ impl State {
             load_external_on_click: self.load_external_on_click,
             notification_hide_content: self.notification_hide_content,
             data_sheet_account: self.sheet_account.clone(),
+            backup_json: self.extra.backup_json.clone(),
+            placeholders_json: self.placeholders_json(),
+            check_updates: self.extra.check_updates,
+            update_version: self
+                .update_notice()
+                .map_or_else(String::new, |a| a.version.clone()),
+            update_url: self
+                .update_notice()
+                .map_or_else(String::new, |a| a.url.clone()),
         }
     }
 }

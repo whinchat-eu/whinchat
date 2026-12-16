@@ -5,6 +5,7 @@
 //! callback fires. Nothing in here depends on Qt; everything is
 //! unit-testable.
 
+mod backup;
 pub mod demo;
 mod fsutil;
 mod hub;
@@ -21,6 +22,7 @@ mod suggest;
 mod tests;
 mod themes;
 mod traffic;
+pub mod update;
 mod wipe;
 
 use std::path::PathBuf;
@@ -96,6 +98,25 @@ pub enum Command {
     /// `#rrggbb`, or empty for the theme's own accent.
     SetAccent(String),
     ClearError,
+    /// Settings export: writes the file at this absolute path.
+    ExportSettings(String),
+    /// Settings import, step 1: reads the file and shows what would change.
+    PreviewImport(String),
+    /// Settings import, step 2: applies what the preview showed.
+    ApplyImport,
+    /// Drops the preview; nothing changes.
+    CancelImport,
+    /// Takes the last import back.
+    UndoImport,
+    /// The next sign-in of this backend fills the placeholder (an imported
+    /// account) instead of making a new entry.
+    SignInAs(String),
+    /// Removes a placeholder of an imported account.
+    RemovePlaceholder(String),
+    /// The opt-in of the update check (default off).
+    SetCheckUpdates(bool),
+    /// Hides the notice of the shown version.
+    DismissUpdate,
 }
 
 /// A backend the person can add an account of.
@@ -160,6 +181,16 @@ pub struct Snapshot {
     pub load_external_on_click: bool,
     pub notification_hide_content: bool,
     pub data_sheet_account: String,
+    /// `{"state", "error", "items", ...}` of the settings export and import,
+    /// see `docs/gui-contract.md`.
+    pub backup_json: String,
+    /// `[{"id", "backend", "label", ...}]`: imported accounts that wait for a sign-in.
+    pub placeholders_json: String,
+    pub check_updates: bool,
+    /// The newer version, `""` for none (or dismissed).
+    pub update_version: String,
+    /// The release page of `update_version`.
+    pub update_url: String,
 }
 
 /// Where Whinchat keeps local files. `None` means: not stored at all.
@@ -183,6 +214,10 @@ pub struct LocalPaths {
     /// `profile`), deleted by `delete_all`; `None` when it has none. Backends
     /// sign out and remove their own sign-in; this removes what is left.
     pub profile_dir: Option<ProfileDir>,
+    /// `settings-backup.json`: the state before the last import, for one undo.
+    pub backup: Option<PathBuf>,
+    /// `update-state.json`: the update check's opt-in, last request and notice.
+    pub update_state: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -231,6 +266,8 @@ impl LocalPaths {
             settings: Some(settings),
             roots,
             profile_dir: None,
+            backup: Some(dir.join("settings-backup.json")),
+            update_state: Some(dir.join("update-state.json")),
         }
     }
 
@@ -248,6 +285,10 @@ impl LocalPaths {
             dir("XDG_CACHE_HOME", ".cache"),
             dir("XDG_STATE_HOME", ".local/state"),
         );
+        // The backup of the last import is data, not configuration.
+        if let Some(d) = &data {
+            self.backup = Some(d.join("settings-backup.json"));
+        }
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));
@@ -271,4 +312,9 @@ pub struct CoreConfig {
     pub accent_override: Option<String>,
     /// Stored accounts and areas instead of reading the store (demo).
     pub initial_store: Option<StoreData>,
+    /// Asks for the latest releases when the person switched the update
+    /// check on; `None` never asks (demo, tests).
+    pub release_provider: Option<Arc<dyn update::ReleaseProvider>>,
+    /// The version the update check compares with; `None` is this program's own.
+    pub app_version: Option<String>,
 }

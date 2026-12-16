@@ -64,6 +64,11 @@ pub mod qobject {
         #[qproperty(bool, load_external_on_click, cxx_name = "loadExternalOnClick")]
         #[qproperty(bool, notification_hide_content, cxx_name = "notificationHideContent")]
         #[qproperty(QString, data_sheet_account, cxx_name = "dataSheetAccount")]
+        #[qproperty(QString, backup_json, cxx_name = "backupJson")]
+        #[qproperty(QString, placeholders_json, cxx_name = "placeholdersJson")]
+        #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
+        #[qproperty(QString, update_version, cxx_name = "updateVersion")]
+        #[qproperty(QString, update_url, cxx_name = "updateUrl")]
         #[qproperty(QString, screenshot_spec, cxx_name = "screenshotSpec")]
         type App = super::AppRust;
         #[qinvokable]
@@ -188,6 +193,39 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "clearError"]
         fn clear_error(self: &App);
+        #[qinvokable]
+        #[cxx_name = "setSyncOut"]
+        fn set_sync_out(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setSyncIn"]
+        fn set_sync_in(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "exportSettings"]
+        fn export_settings(self: &App, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "previewImport"]
+        fn preview_import(self: &App, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "applyImport"]
+        fn apply_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "cancelImport"]
+        fn cancel_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "undoImport"]
+        fn undo_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "signInAs"]
+        fn sign_in_as(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "removePlaceholder"]
+        fn remove_placeholder(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "setCheckUpdates"]
+        fn set_check_updates_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "dismissUpdate"]
+        fn dismiss_update(self: &App);
     }
 
     impl cxx_qt::Threading for App {}
@@ -255,6 +293,11 @@ pub struct AppRust {
     load_external_on_click: bool,
     notification_hide_content: bool,
     data_sheet_account: QString,
+    backup_json: QString,
+    placeholders_json: QString,
+    check_updates: bool,
+    update_version: QString,
+    update_url: QString,
     screenshot_spec: QString,
 }
 
@@ -338,6 +381,11 @@ impl qobject::App {
             .set_notification_hide_content(s.notification_hide_content);
         self.as_mut()
             .set_data_sheet_account(q(&s.data_sheet_account));
+        self.as_mut().set_backup_json(q(&s.backup_json));
+        self.as_mut().set_placeholders_json(q(&s.placeholders_json));
+        self.as_mut().set_check_updates(s.check_updates);
+        self.as_mut().set_update_version(q(&s.update_version));
+        self.as_mut().set_update_url(q(&s.update_url));
     }
 
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
@@ -428,6 +476,50 @@ impl qobject::App {
 
     pub fn set_typing_indicator(&self, account_id: &QString, on: bool) {
         send(Command::SetTypingIndicator(account_id.to_string(), on));
+    }
+
+    pub fn set_sync_out(&self, account_id: &QString, on: bool) {
+        send(Command::SetSyncOut(account_id.to_string(), on));
+    }
+
+    pub fn set_sync_in(&self, account_id: &QString, on: bool) {
+        send(Command::SetSyncIn(account_id.to_string(), on));
+    }
+
+    pub fn export_settings(&self, path: &QString) {
+        send(Command::ExportSettings(path.to_string()));
+    }
+
+    pub fn preview_import(&self, path: &QString) {
+        send(Command::PreviewImport(path.to_string()));
+    }
+
+    pub fn apply_import(&self) {
+        send(Command::ApplyImport);
+    }
+
+    pub fn cancel_import(&self) {
+        send(Command::CancelImport);
+    }
+
+    pub fn undo_import(&self) {
+        send(Command::UndoImport);
+    }
+
+    pub fn sign_in_as(&self, account_id: &QString) {
+        send(Command::SignInAs(account_id.to_string()));
+    }
+
+    pub fn remove_placeholder(&self, account_id: &QString) {
+        send(Command::RemovePlaceholder(account_id.to_string()));
+    }
+
+    pub fn set_check_updates_to(&self, on: bool) {
+        send(Command::SetCheckUpdates(on));
+    }
+
+    pub fn dismiss_update(&self) {
+        send(Command::DismissUpdate);
     }
 
     pub fn set_presence_to(&self, account_id: &QString, name: &QString) {
