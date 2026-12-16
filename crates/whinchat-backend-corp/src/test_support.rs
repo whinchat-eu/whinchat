@@ -320,6 +320,7 @@ impl MockServer {
         accept_loop(listener, stopped.clone(), move |stream| {
             serve(&acceptor, stream, &served);
         });
+        crate::api::client::chat_gate::forget_test_server(addr);
         crate::auth::token_hosts::test_route::set(Some((
             addr,
             reqwest::Certificate::from_pem(&ca_pem).unwrap(),
