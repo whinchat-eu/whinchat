@@ -820,11 +820,17 @@ impl Inner {
         let Some(mut rx) = control.process_state(profile) else {
             return;
         };
-        let (inner, k) = (self.clone(), key.to_string());
+        let (inner, k, profile) = (self.clone(), key.to_string(), profile.to_string());
         let handle = self.spawn(async move {
             loop {
                 let phase = Phase::of(&rx.borrow_and_update());
+                let running = matches!(phase, Phase::Running);
                 inner.update(|s| s.set_process(&k, Some(phase)));
+                // The host reports its sandbox in the handshake, so a running
+                // process has one to show.
+                if running && let Some(report) = control.sandbox_report(&profile) {
+                    inner.update(|s| s.set_sandbox(&k, &report.summary()));
+                }
                 if rx.changed().await.is_err() {
                     break;
                 }
