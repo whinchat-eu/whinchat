@@ -163,10 +163,12 @@ impl Instance {
             .expect("the flow page has a state token");
         let request = attribute(&page, "data-requesttoken=\"").expect("the page has a CSRF token");
         let field = |k: &str, v: &str| format!("data-urlencode = \"{k}={}\"\n", quoted(v));
+        // `.as_str()`: a dependency (decancer) adds `Add` impls for `String`, which
+        // makes `String + &String` ambiguous.
         let config = field("stateToken", &state)
-            + &field("user", user)
-            + &field("password", &pw)
-            + &field("requesttoken", &request);
+            + field("user", user).as_str()
+            + field("password", &pw).as_str()
+            + field("requesttoken", &request).as_str();
         let code = curl(
             &[
                 "-K",

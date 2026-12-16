@@ -660,3 +660,127 @@ impl BackendFactory for MatrixFactory {
             .map_or_else(Vec::new, profile::list)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secret::MemoryStore;
+
+    fn factory(state: Option<PathBuf>) -> MatrixFactory {
+        MatrixFactory {
+            state_dir: state,
+            data_dir: None,
+            secrets: |_| Arc::new(MemoryStore::default()),
+        }
+    }
+
+    fn scratch() -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("whinchat-matrix-factory-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn the_capabilities_name_what_works() {
+        let b = factory(None)
+            .create_for_server(
+                "p",
+                "https://matrix.example.invalid",
+                SecurityPolicy::default(),
+            )
+            .unwrap();
+        let c = b.capabilities();
+        assert!(c.edit_messages && c.delete_messages && c.reactions && c.attachments);
+        assert!(c.password_sign_in && c.device_verification && c.mentions && c.replies);
+        assert!(!c.calendar && !c.calls);
+        assert_eq!(c.max_attachment_bytes, MAX_ATTACHMENT);
+        assert_eq!(b.id(), "matrix");
+    }
+
+    #[test]
+    fn the_data_sheet_lists_the_homeserver_only() {
+        let b = factory(None)
+            .create_for_server(
+                "p",
+                "https://matrix.example.invalid:8448",
+                SecurityPolicy::default(),
+            )
+            .unwrap();
+        let sheet = b.data_sheet();
+        assert!(sheet.lists("matrix.example.invalid"));
+        assert!(
+            sheet
+                .flows
+                .iter()
+                .all(|f| !f.third_party && f.hosts == ["matrix.example.invalid"])
+        );
+        // Every feature the privacy page can switch off has a flow.
+        for key in [
+            feature::ATTACHMENTS,
+            feature::REACTIONS,
+            feature::PRESENCE,
+            feature::READ_RECEIPTS,
+        ] {
+            assert!(
+                sheet.flows.iter().any(|f| f.feature == key && f.optional),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_data_sheet_of_an_account_without_a_server_lists_no_host() {
+        let b = factory(None).create("p").unwrap();
+        assert!(b.data_sheet().flows.iter().all(|f| f.hosts.is_empty()));
+    }
+
+    #[test]
+    fn an_address_that_is_not_a_server_is_refused() {
+        let f = factory(None);
+        for bad in ["", "ftp://x.invalid", "https://u:p@x.invalid"] {
+            assert!(
+                f.create_for_server("p", bad, SecurityPolicy::default())
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            f.create_for_server("../x", "https://x.invalid", SecurityPolicy::default())
+                .is_err()
+        );
+        let http = f.create_for_server("p", "http://x.invalid", SecurityPolicy::default());
+        assert_eq!(
+            http.err().map(|e| e.kind()),
+            Some(ErrorKind::InsecureConnection)
+        );
+    }
+
+    #[test]
+    fn a_profile_file_is_found_and_removed() {
+        let dir = scratch();
+        let f = factory(Some(dir.clone()));
+        assert!(f.profiles().is_empty());
+        assert!(f.profile_file("../x").is_none() && f.profile_file("").is_none());
+        assert!(f.profile_file("p").unwrap().ends_with("p.json"));
+        // The file appears with a successful sign-in, not before.
+        f.create_for_server("p", "https://x.invalid", SecurityPolicy::default())
+            .unwrap();
+        assert!(f.profiles().is_empty());
+        let server = Server::parse("https://x.invalid", SecurityPolicy::default()).unwrap();
+        profile::write(&dir, "p", &server).unwrap();
+        assert_eq!(f.profiles(), ["p"]);
+        assert!(f.create("p").is_ok(), "the stored server is read back");
+        f.remove_profile("p").unwrap();
+        f.remove_profile("p").unwrap();
+        assert!(f.profiles().is_empty());
+        assert!(f.remove_profile("../x").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_new_backend_has_no_account() {
+        let b = factory(None).create("p").unwrap();
+        assert!(b.accounts().await.unwrap().is_empty());
+    }
+}

@@ -922,3 +922,52 @@ async fn bootstrap_cross_signing(client: &Client, user_id: &str, password: &str)
             .await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use whinchat_protocol::{AccountId, Mention};
+
+    fn msg(text: &str, mentions: Vec<(usize, usize, &str)>) -> OutgoingMessage {
+        OutgoingMessage {
+            text: text.into(),
+            reply_to: None,
+            mentions: mentions
+                .into_iter()
+                .map(|(start, len, id)| Mention {
+                    start,
+                    len,
+                    account_or_user_id: AccountId(id.into()),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn mentions_become_unique_user_ids() {
+        let m = msg(
+            "@bob @bob",
+            vec![
+                (0, 4, "@bob:example.invalid"),
+                (5, 4, "@bob:example.invalid"),
+            ],
+        );
+        assert_eq!(mention_ids(&m).unwrap(), ["@bob:example.invalid"]);
+        assert!(mention_ids(&msg("hi", vec![])).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_mention_must_lie_inside_the_text_and_name_a_user() {
+        // Counted in characters, not bytes.
+        assert!(mention_ids(&msg("äö @x", vec![(3, 2, "@x:example.invalid")])).is_ok());
+        for m in [
+            msg("hi", vec![(0, 0, "@x:example.invalid")]),
+            msg("hi", vec![(1, 2, "@x:example.invalid")]),
+            msg("hi", vec![(usize::MAX, 2, "@x:example.invalid")]),
+            msg("hi", vec![(0, 2, "bob")]),
+            msg("hi", vec![(0, 2, "@x")]),
+        ] {
+            assert_eq!(mention_ids(&m).unwrap_err().kind(), ErrorKind::InvalidInput);
+        }
+    }
+}

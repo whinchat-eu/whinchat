@@ -132,3 +132,96 @@ fn write_private(dir: &Path, profile: &str, text: &str) -> std::io::Result<()> {
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn scratch(tag: &str) -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "whinchat-matrix-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    fn server() -> Server {
+        Server::parse("https://matrix.example.invalid", Default::default()).unwrap()
+    }
+
+    #[test]
+    fn names_are_file_safe() {
+        for ok in ["a", "acct-1", "A_b"] {
+            assert!(valid_name(ok), "{ok}");
+        }
+        for bad in ["", "../x", "a/b", "a.b", "a b", ".."] {
+            assert!(!valid_name(bad), "{bad}");
+            assert_eq!(check_name(bad).unwrap_err().kind(), ErrorKind::InvalidInput);
+        }
+    }
+
+    #[test]
+    fn the_file_is_private_and_written_whole() {
+        let dir = scratch("file");
+        write(&dir, "p", &server()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path(&dir, "p")), 0o600);
+            assert_eq!(mode(&dir), 0o700);
+        }
+        assert!(!dir.join("p.json.tmp").exists());
+        assert_eq!(
+            read_server(&dir, "p").unwrap().as_str(),
+            "https://matrix.example.invalid"
+        );
+        // The file holds the address and nothing else.
+        let text = fs::read_to_string(path(&dir, "p")).unwrap();
+        assert_eq!(text, r#"{"server":"https://matrix.example.invalid"}"#);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn profiles_are_listed_sorted_and_removed() {
+        let dir = scratch("list");
+        assert!(list(&dir).is_empty());
+        for p in ["b", "a"] {
+            write(&dir, p, &server()).unwrap();
+        }
+        fs::write(dir.join("not a profile.json"), "{}").unwrap();
+        fs::write(dir.join("c.txt"), "x").unwrap();
+        assert_eq!(list(&dir), ["a", "b"]);
+        remove_file(&dir, "a");
+        remove_file(&dir, "a");
+        assert_eq!(list(&dir), ["b"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_file_is_no_profile_server() {
+        let dir = scratch("broken");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(path(&dir, "p"), "not json").unwrap();
+        assert!(read_server(&dir, "p").is_none());
+        fs::write(path(&dir, "q"), r#"{"server":"ftp://x.invalid"}"#).unwrap();
+        assert!(read_server(&dir, "q").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_profiles_own_store_is_removed() {
+        let data = scratch("store");
+        let own = store_dir(&data, "p");
+        fs::create_dir_all(&own).unwrap();
+        fs::create_dir_all(data.join("other")).unwrap();
+        remove_store(&data, "../x");
+        remove_store(&data, "p");
+        assert!(!own.exists() && data.join("other").exists());
+        let _ = fs::remove_dir_all(&data);
+    }
+}
