@@ -289,6 +289,19 @@ async fn a_host_that_the_sheet_rejects_is_never_connected() {
 }
 
 #[tokio::test]
+async fn a_parenthesis_in_the_host_does_not_hide_the_real_target() {
+    // The sheet lists the host before `)`; the connector would dial the one
+    // after it. The guard must not read the first one.
+    let server = serve(|_| ());
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let url = format!("http://{HOST}).evil.example:{}/x", server.port);
+    let e = client(&g, &server).get(url).send().await.unwrap_err();
+    assert_eq!(refusal(&e), Some(Refusal::Unreadable));
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
+    assert!(g.traffic().recent().is_empty());
+}
+
+#[tokio::test]
 async fn a_switched_off_feature_does_not_contact_its_hosts() {
     let server = serve(|_| ());
     let g = guard(sheet(feature::GIFS, true, &[HOST]), &server);

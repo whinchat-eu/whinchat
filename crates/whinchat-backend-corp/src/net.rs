@@ -223,25 +223,42 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// The scheme, host and port a connector request names. reqwest's request
 /// type for connector layers can't be named or read, only printed
-/// (`Unnameable(https://host:443/)`); the first address in the text is
-/// taken, and a text without one is not connected to.
+/// (`Unnameable(https://host:443/)`). The text is split strictly (prefix,
+/// then everything up to the last parenthesis), parsed as a URI, and a host
+/// with anything but letters, digits, `.` and `-` (or an IPv6 literal) is
+/// not connected to: `)` is a valid URI host character, and a lenient cut
+/// there would check one host while the connector dials another.
 fn target_of(printed: &str) -> Option<(String, String, u16)> {
-    let (before, after) = printed.split_once("://")?;
-    let scheme: String = before
-        .chars()
-        .rev()
-        .take_while(char::is_ascii_alphanumeric)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let authority: String = after
-        .chars()
-        .take_while(|c| !matches!(c, '/' | '?' | '#' | ')' | '"' | ' '))
-        .collect();
-    let u = url::Url::parse(&format!("{scheme}://{authority}")).ok()?;
-    let host = u.host_str()?.to_ascii_lowercase();
-    Some((scheme, host, u.port_or_known_default()?))
+    let inner = printed.strip_prefix("Unnameable(")?.strip_suffix(')')?;
+    let uri: http::Uri = inner.parse().ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let host = uri.host()?.to_ascii_lowercase();
+    let literal = host.starts_with('[') && host.ends_with(']');
+    let plain = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+    if !(plain
+        || literal
+            && host[1..host.len() - 1]
+                .parse::<std::net::Ipv6Addr>()
+                .is_ok())
+    {
+        return None;
+    }
+    let port = match (uri.port_u16(), scheme.as_str()) {
+        (Some(p), _) => p,
+        (None, "http" | "ws") => 80,
+        (None, "https" | "wss") => 443,
+        _ => return None,
+    };
+    // `url` and `http` name an IPv6 host with its brackets; hosts are checked
+    // and dialled without them.
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    Some((scheme, host, port))
 }
 
 impl<S, R> tower_service::Service<R> for GuardService<S>
@@ -694,13 +711,39 @@ mod tests {
             Some(("http".into(), "h.example".into(), 80))
         );
         assert_eq!(
-            t("https://h.example"),
+            t("Unnameable(https://h.example)"),
             Some(("https".into(), "h.example".into(), 443))
         );
+        assert_eq!(
+            t("Unnameable(https://[::1]:8443/x)"),
+            Some(("https".into(), "::1".into(), 8443))
+        );
+        // The printed form is required, not just any address.
+        assert_eq!(t("https://h.example"), None);
         // Anything that isn't an address is not connected to.
         assert_eq!(t("Unnameable(nothing)"), None);
         assert_eq!(t("Unnameable(https:///)"), None);
         assert_eq!(t(""), None);
+    }
+
+    #[test]
+    fn a_parenthesis_in_the_host_is_not_a_cut_point() {
+        let t = |s: &str| target_of(s);
+        // The connector would dial `teams.microsoft.com)evil.example` on 4443.
+        assert_eq!(
+            t("Unnameable(http://teams.microsoft.com)evil.example:4443/x)"),
+            None
+        );
+        assert_eq!(t("Unnameable(https://a.example)b.example/)"), None);
+        for bad in ["a_b.example", "a b.example", "a\"b.example", "a;b.example"] {
+            assert_eq!(t(&format!("Unnameable(https://{bad}/)")), None, "{bad}");
+        }
+        assert_eq!(t("Unnameable(https://[zz::1]/)"), None);
+        // Userinfo is not part of the host that is dialled.
+        assert_eq!(
+            t("Unnameable(https://user@h.example/)"),
+            Some(("https".into(), "h.example".into(), 443))
+        );
     }
 
     #[test]
