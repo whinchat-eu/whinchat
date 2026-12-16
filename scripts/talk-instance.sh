@@ -196,6 +196,9 @@ provision() {
         --password-from-env --display-name="Demo $u" "$u" >/dev/null
     fi
     occ user:setting "$u" settings email "$u@example.invalid" >/dev/null
+    # The default calendar is made on a first web login, which no seeded user has done;
+    # the calendar tests need it (an existing one is left alone).
+    occ dav:create-calendar "$u" personal >/dev/null 2>&1 || true
     eval "ap=\${APP_$U:-}"
     if [ -z "$ap" ]; then
       ap=$(OC_PASS=$pw "$CONTAINER" exec -u 33 -e OC_PASS "$NAME" php occ user:auth-tokens:add \
