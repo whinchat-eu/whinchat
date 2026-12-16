@@ -100,8 +100,11 @@ async fn each_registered_backend_runs_in_its_own_process() {
             *f.process_state("ipc-test").unwrap().borrow(),
             ProcessState::Running
         );
-        // No profile exists, and listing starts no account process.
-        assert!(f.profiles().is_empty(), "{id}: {:?}", f.profiles());
+        // Listing starts no account process. The host made the folders of its
+        // own profile before it sandboxed itself (Landlock needs them to
+        // exist), so corp lists that profile; no other profile exists.
+        let listed = f.profiles();
+        assert!(listed.iter().all(|p| p == "ipc-test"), "{id}: {listed:?}");
     }
 }
 

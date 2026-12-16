@@ -82,7 +82,10 @@ folders, in `Profile::for_host`.
 ### The account's own folders
 
 Folders are `<XDG_CONFIG_HOME|DATA|CACHE|STATE|RUNTIME>/whinchat`, created with
-mode 0700 before the rule is made (a Landlock rule needs an existing path).
+mode 0700 before the rule is made (a Landlock rule needs an existing path). A
+side effect: the folder of a named profile exists as soon as its host has started,
+so a backend that lists profiles by their folders (corp) lists an account that was
+created but never signed in.
 
 - A named profile (`--profile p`) gets `<folder>/profiles/p` in each of them.
   Talk additionally gets `<folder>/talk`, where all Talk profiles keep their

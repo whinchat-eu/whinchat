@@ -169,18 +169,24 @@ mod linux {
                 return 3;
             }
         }
-        let store = match dbus_secret_service_keyring_store::Store::new() {
-            Ok(s) => s,
-            Err(e) => {
-                println!("NO-STORE {e}");
-                return 4;
+        // The daemon needs a moment to own its name on the bus.
+        let end = Instant::now() + Duration::from_secs(15);
+        let store = loop {
+            match dbus_secret_service_keyring_store::Store::new() {
+                Ok(s) => break s,
+                Err(_) if Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(e) => {
+                    println!("NO-STORE {e}");
+                    return 4;
+                }
             }
         };
         keyring_core::set_default_store(store);
         let name = format!("talk:sbx-throwaway-{}", std::process::id());
         let secret = format!("throwaway-secret-{}", std::process::id());
         let entry = keyring_core::Entry::new("whinchat-sandbox-test", &name).unwrap();
-        // The daemon needs a moment to own its name.
         let end = Instant::now() + Duration::from_secs(15);
         loop {
             match entry.set_password(&secret) {
