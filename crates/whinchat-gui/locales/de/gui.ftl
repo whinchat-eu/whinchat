@@ -89,3 +89,4 @@ theme-light = Hell
 theme-dark = Dunkel
 
 conversation-notes = Notizen
+sign-in-browser-hint = Die Seite entfernt die Anmeldeantwort oft sofort aus der Adresse. Hat die Adresse keinen Teil "#code=", öffne die Entwicklerwerkzeuge des Browsers (F12), wähle den Reiter Netzwerk, aktiviere "Log beibehalten" und melde dich erneut an. Kopiere dann den Wert "Location" der letzten Weiterleitung oder nur den Teil nach "#" und füge ihn hier ein. Einfacher geht es mit dem Geräte-Code.

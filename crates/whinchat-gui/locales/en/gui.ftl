@@ -89,3 +89,4 @@ theme-light = Light
 theme-dark = Dark
 
 conversation-notes = Notes
+sign-in-browser-hint = The page may remove the sign-in answer from the address right away. If the address has no "#code=" part, open the browser's developer tools (F12), choose the Network tab, tick "Preserve log" and sign in again. Then copy the "Location" value of the last redirect, or just the part after "#", and paste it here. The device code is the easier way.

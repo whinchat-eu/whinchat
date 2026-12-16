@@ -278,7 +278,10 @@ async fn login(backend: &dyn Backend, kind: Kind, browser: bool, json: bool) -> 
     let response = if prompt.needs_response {
         println!("Open this page in a browser and sign in:\n{}\n", prompt.url);
         println!("When the page shows no more sign-in, copy the address of the");
-        println!("browser's address bar and paste it here, then press Enter:");
+        println!("browser's address bar and paste it here, then press Enter.");
+        println!("If the address has no \"#code=\" part (the page removes it), take the");
+        println!("\"Location\" value of the last redirect from the browser's developer");
+        println!("tools (Network tab, \"Preserve log\"), or use the device code instead:");
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
         Some(line.trim().to_string())

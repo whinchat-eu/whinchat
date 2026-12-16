@@ -144,17 +144,34 @@ impl BrowserSignIn {
     /// The code in a return-address URL, or Azure AD's error (for example
     /// `login_required` after a silent attempt).
     pub fn code_from(&self, url: &str) -> Result<String> {
-        let parsed = url::Url::parse(url).context("Unexpected sign-in return address")?;
-        // MSAL asks for the answer in the fragment; accept the query too.
-        let params: Vec<(String, String)> = parsed
-            .fragment()
-            .map(|f| {
-                url::form_urlencoded::parse(f.as_bytes())
+        let url = url.trim();
+        // Not an address: the answer alone (`code=...&state=...`, as the
+        // browser's developer tools show the redirect's fragment).
+        let params: Vec<(String, String)> = match url::Url::parse(url) {
+            Ok(parsed) => {
+                // MSAL asks for the answer in the fragment; accept the query too.
+                let found: Vec<(String, String)> = parsed
+                    .fragment()
+                    .map(|f| {
+                        url::form_urlencoded::parse(f.as_bytes())
+                            .into_owned()
+                            .collect()
+                    })
+                    .filter(|p: &Vec<(String, String)>| !p.is_empty())
+                    .unwrap_or_else(|| parsed.query_pairs().into_owned().collect());
+                if found.is_empty() && Self::is_redirect(url) {
+                    // The page has already removed the answer from the address.
+                    bail!("The address has no sign-in answer: the page removed it");
+                }
+                found
+            }
+            Err(_) => {
+                let raw = url.rsplit_once('#').map_or(url, |(_, f)| f);
+                url::form_urlencoded::parse(raw.as_bytes())
                     .into_owned()
                     .collect()
-            })
-            .filter(|p: &Vec<(String, String)>| !p.is_empty())
-            .unwrap_or_else(|| parsed.query_pairs().into_owned().collect());
+            }
+        };
         let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         // The state first: an answer that isn't this sign-in's (a code or
         // an error) is someone else's, and its text isn't shown.
@@ -410,6 +427,13 @@ mod tests {
             assert!(!e.contains("0900") && !e.contains("access_denied"), "{e}");
             assert!(e.contains("doesn't match"), "{e}");
         }
+        // The answer alone is enough; an address the page already cleaned is named as such.
+        assert_eq!(
+            s.code_from(&format!("code=abc&state={}", s.state)).unwrap(),
+            "abc"
+        );
+        let e = s.code_from(REDIRECT_URI).unwrap_err().to_string();
+        assert!(e.contains("removed it"), "{e}");
         assert!(!BrowserSignIn::is_redirect(
             "https://login.microsoftonline.com/common/login"
         ));

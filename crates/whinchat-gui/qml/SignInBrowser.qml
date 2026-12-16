@@ -28,6 +28,12 @@ ColumnLayout {
         Layout.topMargin: -Theme.s3
         onAccepted: if (text.trim() !== "") App.completeSignIn(text.trim())
     }
+    Txt {
+        text: App.tr("sign-in-browser-hint", App.revision)
+        color: Theme.muted
+        font.pixelSize: Theme.fontSmall
+        Layout.fillWidth: true
+    }
     AppButton {
         kind: "primary"
         text: App.tr("sign-in-continue", App.revision)
