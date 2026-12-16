@@ -1340,8 +1340,12 @@ impl Harness {
     }
 }
 
+/// The file's JSON, `Null` while it is missing (a test polls for the first write).
 fn read_json(path: &std::path::Path) -> serde_json::Value {
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
 #[tokio::test]
@@ -2117,9 +2121,7 @@ async fn sign_out_removes_only_that_account() {
     until_ok("store", || {
         read_json(&h.dir.join("gui-accounts.json"))["accounts"]
             .as_array()
-            .unwrap()
-            .len()
-            == 1
+            .is_some_and(|a| a.len() == 1)
     })
     .await;
     h.send(Command::SignOut("corp:p2".into()));
@@ -2164,8 +2166,7 @@ async fn areas_are_created_stored_and_survive_a_restart() {
     until_ok("store", || {
         read_json(&again.dir.join("gui-accounts.json"))["areas"]
             .as_array()
-            .unwrap()
-            .is_empty()
+            .is_some_and(Vec::is_empty)
     })
     .await;
 }

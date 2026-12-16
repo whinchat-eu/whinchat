@@ -13,6 +13,8 @@ use super::fsutil;
 pub const WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 pub const MAX_ENTRIES: usize = 2000;
 const MAX_FILE: u64 = 2 * 1024 * 1024;
+/// How far ahead of now an entry may lie (clock differences) before it goes.
+const FUTURE_SLACK_MS: i64 = 10 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrafficEntry {
@@ -86,10 +88,11 @@ pub struct TrafficLog {
 }
 
 impl TrafficLog {
-    /// Reads the file; old, broken and surplus lines are dropped.
+    /// Reads the file; old, broken and surplus lines are dropped. Of a file
+    /// over the bound the last lines are read, the newest ones.
     pub fn load(path: &Path, now_ms: i64) -> Self {
         let mut log = Self::default();
-        let text = fsutil::read_bounded(path, MAX_FILE).unwrap_or_default();
+        let text = fsutil::read_tail(path, MAX_FILE).unwrap_or_default();
         for line in text.lines() {
             if let Some(e) = TrafficEntry::from_line(line, log.next_seq) {
                 log.next_seq += 1;
@@ -121,11 +124,14 @@ impl TrafficLog {
         e
     }
 
-    /// Drops what is older than 24 hours; `true` when something went.
+    /// Drops what is older than 24 hours or lies in the future (it would stay
+    /// for ever); `true` when something went.
     pub fn prune(&mut self, now_ms: i64) -> bool {
         let before = self.entries.len();
-        self.entries
-            .retain(|e| e.time_ms > now_ms.saturating_sub(WINDOW_MS));
+        self.entries.retain(|e| {
+            e.time_ms > now_ms.saturating_sub(WINDOW_MS)
+                && e.time_ms <= now_ms.saturating_add(FUTURE_SLACK_MS)
+        });
         while self.entries.len() > MAX_ENTRIES {
             self.entries.pop_front();
         }
@@ -186,6 +192,41 @@ mod tests {
         let hosts: Vec<_> = log.newest_first().map(|e| e.host.as_str()).collect();
         assert_eq!(hosts, ["new.example.invalid", "mid.example.invalid"]);
         assert!(!log.prune(now));
+    }
+
+    #[test]
+    fn entries_from_the_future_go_but_a_little_clock_difference_stays() {
+        let now = 10 * WINDOW_MS;
+        let mut log = TrafficLog::default();
+        log.push("a", &rec(i64::MAX, "max.example.invalid"));
+        log.push("a", &rec(now + FUTURE_SLACK_MS + 1, "far.example.invalid"));
+        log.push("a", &rec(now + 1_000, "near.example.invalid"));
+        assert!(log.prune(now));
+        let hosts: Vec<_> = log.newest_first().map(|e| e.host.as_str()).collect();
+        assert_eq!(hosts, ["near.example.invalid"]);
+    }
+
+    #[test]
+    fn a_file_over_the_bound_keeps_its_newest_lines() {
+        let dir = temp_dir("traffic-big");
+        let path = dir.join("traffic.jsonl");
+        let now = 5 * WINDOW_MS;
+        let mut log = TrafficLog::default();
+        let mut text = String::new();
+        // Old lines to fill the file up to the bound, then three recent ones.
+        let old = log.push("a", &rec(now - WINDOW_MS - 1, "old.example.invalid"));
+        while text.len() as u64 <= MAX_FILE {
+            text.push_str(&old.to_line());
+        }
+        for i in 0..3 {
+            text.push_str(
+                &log.push("a", &rec(now - i, "new.example.invalid"))
+                    .to_line(),
+            );
+        }
+        std::fs::write(&path, text).unwrap();
+        let loaded = TrafficLog::load(&path, now);
+        assert_eq!(loaded.newest_first().count(), 3);
     }
 
     #[test]
