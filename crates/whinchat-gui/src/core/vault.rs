@@ -11,20 +11,18 @@
 //! altered, does not open and is replaced by the next save (`status` says
 //! `unreadable` until then); it is never read as plain text.
 //!
-//! Open point: the message cache (`core/cache`, another branch) has the same
-//! building blocks (key generation, keyring entry, sealed files). After the two
-//! branches meet, this file should use `cache::crypto` and `cache::keystore`
-//! instead of its own copies (see `docs/gui-contract.md`, "Drafts").
+//! The cipher, the key type and the keyring access are those of the message cache
+//! (`cache::DataKey`, `cache::KeyStore`); the drafts have their own keyring entry
+//! (`cache:drafts-v1`) and their own file.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::cache::{DataKey, KeyRecord, KeyStore};
 use super::fsutil;
 use super::mention::Picked;
 
@@ -59,147 +57,8 @@ struct File {
     drafts: HashMap<String, Draft>,
 }
 
-/// The keyring cannot be used: no keyring, it is locked, or it refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyringDown;
-
-/// Where the key lives. Tests use a fake and never the real keyring.
-pub trait KeyStore: Send + Sync {
-    fn load(&self) -> Result<Option<Zeroizing<[u8; 32]>>, KeyringDown>;
-    fn store(&self, key: &[u8; 32]) -> Result<(), KeyringDown>;
-    /// Deleting what is not there is fine.
-    fn delete(&self) -> Result<(), KeyringDown>;
-}
-
-fn to_hex(key: &[u8; 32]) -> Zeroizing<String> {
-    use std::fmt::Write;
-    let mut s = Zeroizing::new(String::with_capacity(64));
-    for b in key {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
-}
-
-fn from_hex(s: &str) -> Option<Zeroizing<[u8; 32]>> {
-    if s.len() != 64 || !s.is_ascii() {
-        return None;
-    }
-    let mut out = Zeroizing::new([0u8; 32]);
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(out)
-}
-
-/// The real keyring, through `keyring-core`.
-pub struct SystemKeyStore;
-
-impl SystemKeyStore {
-    fn entry() -> Result<keyring_core::Entry, KeyringDown> {
-        if !init_store() {
-            return Err(KeyringDown);
-        }
-        keyring_core::Entry::new("whinchat", "drafts").map_err(|_| KeyringDown)
-    }
-}
-
-/// Sets the platform's default credential store when nobody did yet (the
-/// backends do the same).
-fn init_store() -> bool {
-    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STORE.get_or_init(|| {
-        if keyring_core::get_default_store().is_some() {
-            return true;
-        }
-        #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new();
-        #[cfg(target_os = "windows")]
-        let store = windows_native_keyring_store::Store::new();
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let store = dbus_secret_service_keyring_store::Store::new();
-        #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
-        if let Ok(store) = store {
-            keyring_core::set_default_store(store);
-            true
-        } else {
-            false
-        }
-        #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
-        false
-    })
-}
-
-impl KeyStore for SystemKeyStore {
-    fn load(&self) -> Result<Option<Zeroizing<[u8; 32]>>, KeyringDown> {
-        match Self::entry()?.get_password() {
-            Ok(text) => Ok(from_hex(&Zeroizing::new(text))),
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(_) => Err(KeyringDown),
-        }
-    }
-
-    fn store(&self, key: &[u8; 32]) -> Result<(), KeyringDown> {
-        Self::entry()?
-            .set_password(&to_hex(key))
-            .map_err(|_| KeyringDown)
-    }
-
-    fn delete(&self) -> Result<(), KeyringDown> {
-        match Self::entry()?.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(_) => Err(KeyringDown),
-        }
-    }
-}
-
-/// An in-memory key store for tests, with a switch that makes it unavailable.
-#[cfg(test)]
-#[derive(Default)]
-pub struct MemoryKeyStore {
-    key: Mutex<Option<[u8; 32]>>,
-    pub down: std::sync::atomic::AtomicBool,
-}
-
-#[cfg(test)]
-impl MemoryKeyStore {
-    fn check(&self) -> Result<(), KeyringDown> {
-        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
-            Err(KeyringDown)
-        } else {
-            Ok(())
-        }
-    }
-
-    pub fn has_key(&self) -> bool {
-        self.key
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
-    }
-}
-
-#[cfg(test)]
-impl KeyStore for MemoryKeyStore {
-    fn load(&self) -> Result<Option<Zeroizing<[u8; 32]>>, KeyringDown> {
-        self.check()?;
-        Ok((*self.key.lock().unwrap_or_else(PoisonError::into_inner)).map(Zeroizing::new))
-    }
-
-    fn store(&self, key: &[u8; 32]) -> Result<(), KeyringDown> {
-        self.check()?;
-        *self.key.lock().unwrap_or_else(PoisonError::into_inner) = Some(*key);
-        Ok(())
-    }
-
-    fn delete(&self) -> Result<(), KeyringDown> {
-        self.check()?;
-        *self.key.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        Ok(())
-    }
-}
+/// The name of the drafts' entry in the key store.
+const KEY_NAME: &str = "drafts-v1";
 
 /// How the drafts are kept, as the interface shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,25 +82,9 @@ impl Status {
     }
 }
 
-fn random_bytes<const N: usize>() -> Option<[u8; N]> {
-    let mut b = [0u8; N];
-    getrandom::fill(&mut b).ok()?;
-    Some(b)
-}
-
 /// Seals `plain` as the file content: magic, nonce, ciphertext with tag.
-fn seal(key: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
-    let nonce: [u8; NONCE_BYTES] = random_bytes()?;
-    let cipher = XChaCha20Poly1305::new(key.into());
-    let sealed = cipher
-        .encrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: plain,
-                aad: MAGIC,
-            },
-        )
-        .ok()?;
+fn seal(key: &DataKey, plain: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, sealed) = key.seal(MAGIC, plain)?;
     let mut out = Vec::with_capacity(MAGIC.len() + NONCE_BYTES + sealed.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&nonce);
@@ -250,31 +93,20 @@ fn seal(key: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The opposite of [`seal`]; `None` for anything that does not open.
-fn open(key: &[u8; 32], bytes: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+fn open(key: &DataKey, bytes: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let rest = bytes.strip_prefix(MAGIC.as_slice())?;
     if rest.len() < NONCE_BYTES + 16 {
         return None;
     }
     let (nonce, sealed) = rest.split_at(NONCE_BYTES);
-    let nonce: [u8; NONCE_BYTES] = nonce.try_into().ok()?;
-    let cipher = XChaCha20Poly1305::new(key.into());
-    cipher
-        .decrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: sealed,
-                aad: MAGIC,
-            },
-        )
-        .ok()
-        .map(Zeroizing::new)
+    key.open(MAGIC, &nonce.try_into().ok()?, sealed)
 }
 
 struct Inner {
     drafts: HashMap<String, Draft>,
     /// Changed since the last write.
     dirty: bool,
-    key: Option<Zeroizing<[u8; 32]>>,
+    key: Option<DataKey>,
     status: Status,
 }
 
@@ -300,8 +132,9 @@ impl Drafts {
             status: Status::Memory,
         };
         if let Some(p) = &path {
-            match keys.load() {
-                Ok(key) => {
+            match keys.load(KEY_NAME) {
+                Ok(record) => {
+                    let key = record.map(|r| r.key);
                     inner.status = Status::Stored;
                     if let Some(bytes) = fsutil::read_bytes_bounded(p, MAX_FILE_BYTES) {
                         let opened = key
@@ -318,7 +151,7 @@ impl Drafts {
                     }
                     inner.key = key;
                 }
-                Err(KeyringDown) => inner.status = Status::Memory,
+                Err(_) => inner.status = Status::Memory,
             }
         }
         Self {
@@ -401,20 +234,24 @@ impl Drafts {
             return;
         }
         if inner.key.is_none() {
-            match self.keys.load() {
-                Ok(Some(k)) => inner.key = Some(k),
+            match self.keys.load(KEY_NAME) {
+                Ok(Some(r)) => inner.key = Some(r.key),
                 Ok(None) => {
-                    let Some(fresh) = random_bytes::<32>() else {
+                    let Some(fresh) = DataKey::generate() else {
                         inner.status = Status::Memory;
                         return;
                     };
-                    if self.keys.store(&fresh).is_err() {
+                    let record = KeyRecord {
+                        key: fresh.clone(),
+                        counter: 0,
+                    };
+                    if self.keys.store(KEY_NAME, &record).is_err() {
                         inner.status = Status::Memory;
                         return;
                     }
-                    inner.key = Some(Zeroizing::new(fresh));
+                    inner.key = Some(fresh);
                 }
-                Err(KeyringDown) => {
+                Err(_) => {
                     inner.status = Status::Memory;
                     return;
                 }
@@ -451,7 +288,7 @@ impl Drafts {
         inner.key = None;
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
-            let _ = self.keys.delete();
+            let _ = self.keys.delete(KEY_NAME);
         }
     }
 
@@ -464,6 +301,7 @@ impl Drafts {
 mod tests {
     use std::sync::atomic::Ordering;
 
+    use super::super::cache::MemoryKeyStore;
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
@@ -550,7 +388,15 @@ mod tests {
         // A key that is not the one the file was sealed with.
         std::fs::write(&path, &good).unwrap();
         let other = Arc::new(MemoryKeyStore::default());
-        other.store(&[7u8; 32]).unwrap();
+        other
+            .store(
+                KEY_NAME,
+                &KeyRecord {
+                    key: DataKey::generate().unwrap(),
+                    counter: 0,
+                },
+            )
+            .unwrap();
         assert_eq!(
             Drafts::open(Some(path.clone()), other).status(),
             Status::Unreadable
@@ -606,19 +452,10 @@ mod tests {
         let a = Drafts::open(Some(path.clone()), keys.clone());
         a.set("a|c", draft("x"));
         a.flush();
-        assert!(keys.has_key() && path.exists());
+        assert!(keys.counter(KEY_NAME).is_some() && path.exists());
         a.destroy();
-        assert!(!keys.has_key() && !path.exists());
+        assert!(keys.counter(KEY_NAME).is_none() && !path.exists());
         assert!(a.get("a|c").is_none());
         let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn the_key_text_round_trips_and_rejects_garbage() {
-        let k = [0xabu8; 32];
-        assert_eq!(*from_hex(&to_hex(&k)).unwrap(), k);
-        for bad in ["", "zz", &"g".repeat(64), &"a".repeat(63), &"é".repeat(32)] {
-            assert!(from_hex(bad).is_none(), "{bad}");
-        }
     }
 }
