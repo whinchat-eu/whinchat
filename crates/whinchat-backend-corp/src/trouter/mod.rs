@@ -1647,8 +1647,8 @@ async fn report_activity(
 }
 
 /// The frame decoders as the socket feeds them, for the fuzzers in `fuzz/`
-/// only (the `fuzzing` feature; never in a normal build).
-#[cfg(feature = "fuzzing")]
+/// only (`cfg(fuzzing)`, set by cargo-fuzz; never in a normal build).
+#[cfg(fuzzing)]
 #[cfg_attr(ost_coverage, coverage(off))]
 #[doc(hidden)]
 pub mod fuzzing {
@@ -1675,6 +1675,14 @@ pub mod fuzzing {
     /// A base64 + gzip body.
     pub fn gunzip(body: &str) {
         let _ = super::gunzip_base64(body);
+    }
+
+    /// The negotiate reply (session JSON) and the socket addresses built from it.
+    pub fn session(body: &[u8]) {
+        if let Ok(s) = serde_json::from_slice::<super::session::SessionResponse>(body) {
+            let _ = s.session_url("epid");
+            let _ = s.ws_url("sid", "epid");
+        }
     }
 }
 

@@ -28,6 +28,7 @@ mod settingsio;
 mod sync;
 mod talk;
 mod updates;
+mod ux;
 
 // ---- helpers ----
 

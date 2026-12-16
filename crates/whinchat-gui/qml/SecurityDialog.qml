@@ -66,14 +66,14 @@ AppDialog {
     }
 
     title: tr("security-title")
-    preferredWidth: 540
+    preferredWidth: Theme.px(540)
 
     RowLayout {
         spacing: Theme.s3
         Layout.fillWidth: true
         SecurityIcon {
             level: root.level
-            size: 40
+            size: Theme.px(40)
             interactive: false
         }
         ColumnLayout {
@@ -136,7 +136,7 @@ AppDialog {
                     Txt {
                         text: detail.modelData.label
                         color: Theme.muted
-                        Layout.preferredWidth: 190
+                        Layout.preferredWidth: Theme.px(190)
                         Layout.alignment: Qt.AlignTop
                     }
                     Txt {

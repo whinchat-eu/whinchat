@@ -17,7 +17,7 @@ Item {
         return d.getTime()
     }
 
-    height: 36
+    height: Theme.px(Theme.compact ? 28 : 36)
     Accessible.role: Accessible.StaticText
     Accessible.name: label
 

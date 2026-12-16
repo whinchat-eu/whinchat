@@ -120,9 +120,14 @@ where
 /// The connector layer that holds every new connection to the
 /// [`Guard`](crate::security::Guard) of the instance it was made for: a
 /// connection without TLS (unless the policy allows it), to a host that is
-/// not in the data sheet, to a host of a feature that is switched off, or
-/// without the post-quantum key exchange the policy asks for is refused with
-/// a [`Refusal`](crate::security::Refusal) before it is opened. Any other is
+/// not in the data sheet or to a host of a feature that is switched off is
+/// refused with a [`Refusal`](crate::security::Refusal) before it is opened.
+/// A connection that is open but whose TLS handshake did not negotiate the
+/// post-quantum key exchange the policy asks for is refused right after the
+/// handshake, before hyper writes any request to it: the layer runs the
+/// inner connector inside [`whinchat_tls::observed`] and hands what the
+/// handshake negotiated to [`Guard::connected`](crate::security::Guard::connected),
+/// which also keeps it as the host's latest. Any other is
 /// logged as [`TrafficRecord`](whinchat_protocol::TrafficRecord)s: one when
 /// it opens (0 bytes) and one when it closes, with the bytes it carried
 /// (see [`crate::tcp_stats`] for where the counts come from). This is the
@@ -134,7 +139,25 @@ where
 /// layer was made for, not from the task that happens to run it: hyper
 /// finishes some connections on tasks of its own, which carry no instance.
 #[derive(Clone)]
-pub struct GuardLayer(Source);
+pub struct GuardLayer {
+    source: Source,
+    /// Close the connection once its handshake is checked and seen (see
+    /// [`Self::handshake_only`]).
+    handshake_only: bool,
+}
+
+/// What a [`GuardLayer::handshake_only`] connection fails with: nothing was
+/// sent over it.
+#[derive(Debug)]
+pub struct HandshakeOnly;
+
+impl std::fmt::Display for HandshakeOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the connection was closed after its TLS handshake")
+    }
+}
+
+impl std::error::Error for HandshakeOnly {}
 
 /// Where a layer finds its guard.
 #[derive(Clone)]
@@ -158,16 +181,35 @@ impl GuardLayer {
     /// A layer that asks `guard` (tests).
     #[must_use]
     pub fn fixed(guard: crate::security::Guard) -> Self {
-        Self(Source::Guard(guard))
+        Self {
+            source: Source::Guard(guard),
+            handshake_only: false,
+        }
+    }
+
+    /// A layer that asks `guard` like [`Self::fixed`] and then closes every
+    /// connection it opened, after the TLS handshake and before the
+    /// request: the client's request fails with [`HandshakeOnly`] and the
+    /// guard holds what the handshake negotiated
+    /// ([`Guard::latest_handshake`](crate::security::Guard::latest_handshake)).
+    #[must_use]
+    pub fn handshake_only(guard: crate::security::Guard) -> Self {
+        Self {
+            handshake_only: true,
+            ..Self::fixed(guard)
+        }
     }
 
     /// A layer that asks the guard of the current instance (see
     /// [`crate::instance`]), whichever task connects.
     #[must_use]
     pub fn for_current_instance() -> Self {
-        Self(Source::Instance(std::sync::Arc::downgrade(
-            &crate::instance::Instance::current(),
-        )))
+        Self {
+            source: Source::Instance(std::sync::Arc::downgrade(
+                &crate::instance::Instance::current(),
+            )),
+            handshake_only: false,
+        }
     }
 }
 
@@ -177,7 +219,8 @@ impl<S> tower_layer::Layer<S> for GuardLayer {
     fn layer(&self, inner: S) -> Self::Service {
         GuardService {
             inner,
-            source: self.0.clone(),
+            source: self.source.clone(),
+            handshake_only: self.handshake_only,
         }
     }
 }
@@ -186,6 +229,7 @@ impl<S> tower_layer::Layer<S> for GuardLayer {
 pub struct GuardService<S> {
     inner: S,
     source: Source,
+    handshake_only: bool,
 }
 
 /// How often the open connections' counters are read for their closing
@@ -285,6 +329,26 @@ fn watch_loop() {
     }
 }
 
+/// The address readers of the connection guard, for the fuzzers in `fuzz/` only.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn target(printed: &str) {
+        let _ = super::target_of(printed);
+    }
+
+    pub fn url(raw: &str) {
+        if let Ok(u) = url::Url::parse(raw) {
+            let _ = super::public_https_url(&u);
+            let _ = super::describe(&reqwest::Method::GET, &u);
+        }
+    }
+
+    pub fn ip(ip: std::net::IpAddr) {
+        let _ = super::public_ip(ip);
+    }
+}
+
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// The scheme, host and port a connector request names. reqwest's request
@@ -345,6 +409,7 @@ where
     fn call(&mut self, req: R) -> Self::Future {
         let target = target_of(&format!("{req:?}"));
         let source = self.source.clone();
+        let handshake_only = self.handshake_only;
         // (The service that was polled ready is the one that is called.)
         let spare = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, spare);
@@ -352,8 +417,16 @@ where
             let (Some((scheme, host, port)), Some(guard)) = (target, source.guard()) else {
                 return Err(crate::security::Refusal::Unreadable.into());
             };
-            guard.check_connect(&scheme, &host, port).await?;
-            let conn = inner.call(req).await?;
+            guard.check_connect(&scheme, &host)?;
+            // (The handshake runs inside this future, so it is seen here
+            // even when hyper finishes the connection on a task of its own.)
+            let (conn, seen) = whinchat_tls::observed(inner.call(req)).await;
+            let conn = conn?;
+            guard.connected(&scheme, &host, port, seen)?;
+            if handshake_only {
+                guard.record(&host, 0, 0);
+                return Err(HandshakeOnly.into());
+            }
             let mut extras = http::Extensions::new();
             use hyper_util::client::legacy::connect::Connection as _;
             conn.connected().get_extras(&mut extras);

@@ -479,9 +479,9 @@ mod tests {
 
     #[test]
     fn a_language_without_texts_and_a_message_it_lacks_read_in_english() {
-        let fr = localizer_for("fr-FR");
-        assert_eq!(fr.language(), "en");
-        assert_eq!(tr_in(&fr, "Busy"), "Busy");
+        let it = localizer_for("it-IT");
+        assert_eq!(it.language(), "en");
+        assert_eq!(tr_in(&it, "Busy"), "Busy");
         // Missing in one language only: its English text.
         let l = Localizer::with_sources("de", &[("en", "only-english = English\n")]);
         assert_eq!(l.tr("only-english"), "English");

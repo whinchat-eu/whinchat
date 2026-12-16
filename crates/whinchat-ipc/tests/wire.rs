@@ -1,0 +1,668 @@
+//! The wire format: every variant round-trips, and no input breaks a decoder.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use whinchat_ipc::wire::{
+    CHUNK_ITEMS, Data, Frame, Hello, MAX_FRAME_BYTES, Request, Response, WIRE_VERSION, Welcome,
+    WireError, WireEvent, decode_frame, decode_message, encode_frame,
+};
+use whinchat_protocol::*;
+
+fn acc() -> AccountId {
+    AccountId("a@example.invalid".into())
+}
+fn conv() -> ConversationId {
+    ConversationId("c1".into())
+}
+fn msg_id() -> MessageId {
+    MessageId("m1".into())
+}
+fn att() -> AttachmentId {
+    AttachmentId("f1".into())
+}
+fn account() -> Account {
+    Account {
+        id: acc(),
+        display_name: "Demo".into(),
+        kind: AccountKind::Work,
+        active: true,
+    }
+}
+fn prompt() -> SignInPrompt {
+    SignInPrompt {
+        id: 3,
+        method: SignInMethod::Browser,
+        url: "https://login.example.invalid/".into(),
+        user_code: Some("X".into()),
+        expires_in_secs: Some(60),
+        needs_response: true,
+    }
+}
+fn message() -> Message {
+    Message {
+        id: msg_id(),
+        conversation: conv(),
+        text: "hello".into(),
+        reply_to: Some(ReplyRef {
+            id: MessageId("q".into()),
+            sender_name: None,
+            preview: Some("p".into()),
+        }),
+        reactions: vec![Reaction {
+            emoji: "x".into(),
+            count: 2,
+            mine: true,
+        }],
+        mentions: vec![Mention {
+            start: 1,
+            len: 2,
+            account_or_user_id: acc(),
+        }],
+        attachment_info: vec![Attachment {
+            id: att(),
+            name: "n".into(),
+            mime: "text/plain".into(),
+            size: Some(5),
+            kind: AttachmentKind::Document,
+            thumbnail_available: true,
+        }],
+        ..Message::default()
+    }
+}
+fn conversation() -> Conversation {
+    Conversation {
+        id: conv(),
+        title: "t".into(),
+        kind: ConversationKind::Direct,
+        last_activity_ms: Some(1),
+        preview: None,
+        muted: true,
+        unread: 2,
+    }
+}
+fn cal_event() -> CalendarEvent {
+    CalendarEvent {
+        id: CalendarEventId("e".into()),
+        title: Some("t".into()),
+        busy_status: BusyStatus::Busy,
+        etag: Some("1".into()),
+        ..CalendarEvent::default()
+    }
+}
+fn security() -> SecurityInfo {
+    SecurityInfo {
+        transport: TransportInfo {
+            secure: true,
+            tls_version: Some("1.3".into()),
+            key_exchange: None,
+            post_quantum: false,
+            host: "h.example.invalid".into(),
+        },
+        end_to_end: EndToEndInfo {
+            enabled: false,
+            method: None,
+            post_quantum: false,
+            verification: Verification::Unverified,
+        },
+    }
+}
+fn upload() -> AttachmentUpload {
+    AttachmentUpload {
+        name: "f".into(),
+        mime: String::new(),
+        size: 3,
+        bytes_source: AttachmentSource::Inline(vec![1, 2, 3]),
+    }
+}
+fn sheet() -> DataSheet {
+    DataSheet {
+        backend: "b".into(),
+        flows: vec![DataFlow {
+            feature: "messages".into(),
+            hosts: vec!["h.example.invalid".into()],
+            categories: vec![DataCategory::Messages],
+            third_party: false,
+            optional: false,
+        }],
+    }
+}
+fn error() -> Error {
+    Error::new(ErrorKind::Conflict, "stale")
+}
+
+fn requests() -> Vec<Request> {
+    let (a, c, m) = (acc(), conv(), msg_id());
+    vec![
+        Request::Id,
+        Request::Capabilities,
+        Request::DataSheet,
+        Request::Accounts,
+        Request::BeginSignIn {
+            method: SignInMethod::DeviceCode,
+            kind: AccountKind::Personal,
+        },
+        Request::CompleteSignIn {
+            prompt: prompt(),
+            response: Some("r".into()),
+        },
+        Request::SignOut { account: a.clone() },
+        Request::Conversations {
+            account: a.clone(),
+            limit: 50,
+        },
+        Request::Messages {
+            account: a.clone(),
+            conversation: c.clone(),
+            limit: 20,
+        },
+        Request::SendMessage {
+            account: a.clone(),
+            conversation: c.clone(),
+            text: "t".into(),
+        },
+        Request::MarkRead {
+            account: a.clone(),
+            conversation: c.clone(),
+        },
+        Request::Presence { account: a.clone() },
+        Request::SetPresence {
+            account: a.clone(),
+            presence: Some(Presence::Away),
+        },
+        Request::Events { account: a.clone() },
+        Request::Security {
+            account: a.clone(),
+            conversation: Some(c.clone()),
+        },
+        Request::SetPrivacy {
+            account: a.clone(),
+            settings: PrivacySettings::default(),
+        },
+        Request::SetSecurityPolicy {
+            account: a.clone(),
+            policy: SecurityPolicy {
+                allow_unprotected: false,
+                require_quantum_safe: true,
+            },
+        },
+        Request::SendAttachment {
+            account: a.clone(),
+            conversation: c.clone(),
+            upload: upload(),
+        },
+        Request::FetchAttachment {
+            account: a.clone(),
+            conversation: c.clone(),
+            attachment: att(),
+            max_bytes: 9,
+        },
+        Request::FetchThumbnail {
+            account: a.clone(),
+            conversation: c.clone(),
+            attachment: att(),
+            max_bytes: 9,
+        },
+        Request::SendMessageWith {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: OutgoingMessage {
+                text: "t".into(),
+                reply_to: Some(m.clone()),
+                mentions: Vec::new(),
+            },
+        },
+        Request::EditMessage {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+            text: "e".into(),
+            mentions: vec![Mention::default()],
+        },
+        Request::DeleteMessage {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Request::React {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m,
+            emoji: "+".into(),
+            action: ReactionAction::Remove,
+        },
+        Request::SearchPeople {
+            account: a.clone(),
+            query: "q".into(),
+            limit: 5,
+        },
+        Request::ListCalendars { account: a.clone() },
+        Request::ListEvents {
+            account: a.clone(),
+            range: TimeRange {
+                start_ms: -5,
+                end_ms: 5,
+            },
+        },
+        Request::CreateEvent {
+            account: a.clone(),
+            event: cal_event(),
+        },
+        Request::UpdateEvent {
+            account: a.clone(),
+            event: cal_event(),
+        },
+        Request::DeleteEvent {
+            account: a,
+            calendar: CalendarId("k".into()),
+            event: CalendarEventId("e".into()),
+            etag: None,
+        },
+        Request::FactoryId,
+        Request::FactoryCreate {
+            profile: "p".into(),
+            options: BTreeMap::from([("server".into(), "s".into())]),
+        },
+        Request::FactoryRemoveProfile {
+            profile: "p".into(),
+        },
+        Request::FactoryProfiles,
+    ]
+}
+
+/// Exhaustive on purpose: a new variant does not compile until it is named
+/// here, and `EXPECTED_*` then has to grow with `requests()` and friends.
+fn request_name(r: &Request) -> &'static str {
+    use Request::*;
+    match r {
+        Id => "Id",
+        Capabilities => "Capabilities",
+        DataSheet => "DataSheet",
+        Accounts => "Accounts",
+        BeginSignIn { .. } => "BeginSignIn",
+        CompleteSignIn { .. } => "CompleteSignIn",
+        SignOut { .. } => "SignOut",
+        Conversations { .. } => "Conversations",
+        Messages { .. } => "Messages",
+        SendMessage { .. } => "SendMessage",
+        MarkRead { .. } => "MarkRead",
+        Presence { .. } => "Presence",
+        SetPresence { .. } => "SetPresence",
+        Events { .. } => "Events",
+        Security { .. } => "Security",
+        SetPrivacy { .. } => "SetPrivacy",
+        SetSecurityPolicy { .. } => "SetSecurityPolicy",
+        SendAttachment { .. } => "SendAttachment",
+        FetchAttachment { .. } => "FetchAttachment",
+        FetchThumbnail { .. } => "FetchThumbnail",
+        SendMessageWith { .. } => "SendMessageWith",
+        EditMessage { .. } => "EditMessage",
+        DeleteMessage { .. } => "DeleteMessage",
+        React { .. } => "React",
+        SearchPeople { .. } => "SearchPeople",
+        ListCalendars { .. } => "ListCalendars",
+        ListEvents { .. } => "ListEvents",
+        CreateEvent { .. } => "CreateEvent",
+        UpdateEvent { .. } => "UpdateEvent",
+        DeleteEvent { .. } => "DeleteEvent",
+        FactoryId => "FactoryId",
+        FactoryCreate { .. } => "FactoryCreate",
+        FactoryRemoveProfile { .. } => "FactoryRemoveProfile",
+        FactoryProfiles => "FactoryProfiles",
+    }
+}
+
+fn responses() -> Vec<Response> {
+    vec![
+        Response::Err(error()),
+        Response::Unit,
+        Response::Text("t".into()),
+        Response::Strings(vec!["a".into(), "b".into()]),
+        Response::Capabilities(Capabilities {
+            attachments: true,
+            max_attachment_bytes: 7,
+            ..Capabilities::default()
+        }),
+        Response::DataSheet(sheet()),
+        Response::Accounts(vec![account()]),
+        Response::SignInPrompt(prompt()),
+        Response::Account(account()),
+        Response::Presence(Presence::DoNotDisturb),
+        Response::Security(security()),
+        Response::Calendars(vec![Calendar {
+            id: CalendarId("k".into()),
+            name: "n".into(),
+            writable: true,
+            primary: false,
+        }]),
+        Response::CalendarEvent(cal_event()),
+        Response::Done { total: 12 },
+        Response::StreamOpen,
+    ]
+}
+
+fn response_name(r: &Response) -> &'static str {
+    use Response::*;
+    match r {
+        Err(_) => "Err",
+        Unit => "Unit",
+        Text(_) => "Text",
+        Strings(_) => "Strings",
+        Capabilities(_) => "Capabilities",
+        DataSheet(_) => "DataSheet",
+        Accounts(_) => "Accounts",
+        SignInPrompt(_) => "SignInPrompt",
+        Account(_) => "Account",
+        Presence(_) => "Presence",
+        Security(_) => "Security",
+        Calendars(_) => "Calendars",
+        CalendarEvent(_) => "CalendarEvent",
+        Done { .. } => "Done",
+        StreamOpen => "StreamOpen",
+    }
+}
+
+fn events() -> Vec<Event> {
+    let (c, m) = (conv(), msg_id());
+    vec![
+        Event::Connection(ConnectionState::Reconnecting),
+        Event::Message(message()),
+        Event::MessageEdited(message()),
+        Event::MessageDeleted {
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Event::ReactionsChanged {
+            conversation: c.clone(),
+            message: m,
+            reactions: vec![Reaction::default()],
+        },
+        Event::CalendarChanged {
+            calendar: Some(CalendarId("k".into())),
+        },
+        Event::Presence {
+            account: acc(),
+            presence: Presence::Busy,
+        },
+        Event::Unread {
+            conversation: c.clone(),
+            count: 4,
+        },
+        Event::Typing {
+            conversation: c,
+            sender: Sender {
+                id: None,
+                name: "n".into(),
+            },
+            active: true,
+        },
+        Event::Traffic(TrafficRecord {
+            time_ms: 1,
+            host: "h".into(),
+            feature: "f".into(),
+            category: DataCategory::Metadata,
+            bytes_out: 2,
+            bytes_in: 3,
+        }),
+    ]
+}
+
+fn datas() -> Vec<Data> {
+    vec![
+        Data::Conversations(vec![conversation()]),
+        Data::Messages(vec![message()]),
+        Data::CalendarEvents(vec![cal_event()]),
+        Data::People(vec![Person {
+            id: acc(),
+            display_name: "p".into(),
+            detail: Some("d".into()),
+        }]),
+        Data::Attachment(AttachmentChunk {
+            offset: 64,
+            data: vec![9; 10],
+        }),
+        Data::Event(WireEvent::Event(Event::Unread {
+            conversation: conv(),
+            count: 1,
+        })),
+        Data::Event(WireEvent::Resync { dropped: 5 }),
+    ]
+}
+
+fn data_name(d: &Data) -> &'static str {
+    match d {
+        Data::Conversations(_) => "Conversations",
+        Data::Messages(_) => "Messages",
+        Data::CalendarEvents(_) => "CalendarEvents",
+        Data::People(_) => "People",
+        Data::Attachment(_) => "Attachment",
+        Data::Event(_) => "Event",
+    }
+}
+
+fn frames() -> Vec<Frame> {
+    let mut v = vec![
+        Frame::Hello(Hello {
+            wire_version: WIRE_VERSION,
+            backend: "b".into(),
+            profile: "p".into(),
+            account: Some(acc()),
+        }),
+        Frame::Welcome(Welcome::Accepted {
+            wire_version: WIRE_VERSION,
+            backend: "b".into(),
+            profile: "p".into(),
+            capabilities: Capabilities::default(),
+            data_sheet: sheet(),
+        }),
+        Frame::Welcome(Welcome::Rejected {
+            wire_version: 9,
+            reason: "no".into(),
+        }),
+        Frame::StreamEnd {
+            id: 3,
+            error: Some(error()),
+        },
+        Frame::StreamEnd { id: 3, error: None },
+        Frame::Cancel { id: u64::MAX },
+        Frame::Credit { id: 1, items: 8 },
+        Frame::Ping { nonce: 1 },
+        Frame::Pong { nonce: 2 },
+        Frame::Shutdown,
+    ];
+    v.extend(
+        requests()
+            .into_iter()
+            .enumerate()
+            .map(|(i, request)| Frame::Request {
+                id: i as u64,
+                request,
+            }),
+    );
+    v.extend(
+        responses()
+            .into_iter()
+            .enumerate()
+            .map(|(i, response)| Frame::Response {
+                id: i as u64,
+                response,
+            }),
+    );
+    v.extend(
+        datas()
+            .into_iter()
+            .enumerate()
+            .map(|(i, data)| Frame::Data { id: i as u64, data }),
+    );
+    v.extend(events().into_iter().map(|e| Frame::Data {
+        id: 1,
+        data: Data::Event(WireEvent::Event(e)),
+    }));
+    v
+}
+
+fn frame_name(f: &Frame) -> &'static str {
+    match f {
+        Frame::Hello(_) => "Hello",
+        Frame::Welcome(_) => "Welcome",
+        Frame::Request { .. } => "Request",
+        Frame::Response { .. } => "Response",
+        Frame::Data { .. } => "Data",
+        Frame::StreamEnd { .. } => "StreamEnd",
+        Frame::Cancel { .. } => "Cancel",
+        Frame::Credit { .. } => "Credit",
+        Frame::Ping { .. } => "Ping",
+        Frame::Pong { .. } => "Pong",
+        Frame::Shutdown => "Shutdown",
+    }
+}
+
+fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
+    items.iter().map(name).collect::<BTreeSet<_>>().len()
+}
+
+#[test]
+fn every_variant_is_in_the_lists() {
+    assert_eq!(
+        distinct(&requests(), request_name),
+        34,
+        "one Request per Backend and BackendFactory method"
+    );
+    assert_eq!(distinct(&responses(), response_name), 15);
+    assert_eq!(distinct(&datas(), data_name), 6);
+    assert_eq!(distinct(&frames(), frame_name), 11);
+    // Event is `non_exhaustive`: ten variants today.
+    assert_eq!(events().len(), 10);
+}
+
+#[test]
+fn every_frame_round_trips() {
+    for f in frames() {
+        let bytes = encode_frame(&f).expect("encodes");
+        let (back, used) = decode_frame(&bytes).expect("decodes");
+        assert_eq!(used, bytes.len());
+        assert_eq!(back, f);
+        assert_eq!(decode_message(&bytes[4..]).unwrap(), f);
+    }
+}
+
+#[test]
+fn requests_name_their_account() {
+    for r in requests() {
+        let name = request_name(&r);
+        let expect_account = !matches!(
+            name,
+            "Id" | "Capabilities"
+                | "DataSheet"
+                | "Accounts"
+                | "BeginSignIn"
+                | "CompleteSignIn"
+                | "FactoryId"
+                | "FactoryCreate"
+                | "FactoryRemoveProfile"
+                | "FactoryProfiles"
+        );
+        assert_eq!(r.account().is_some(), expect_account, "{name}");
+    }
+}
+
+#[test]
+fn truncated_and_damaged_frames_never_panic() {
+    for f in frames() {
+        let bytes = encode_frame(&f).unwrap();
+        for cut in 0..bytes.len() {
+            // A prefix is never a whole frame.
+            assert!(
+                decode_frame(&bytes[..cut]).is_err(),
+                "prefix {cut} of {}",
+                frame_name(&f)
+            );
+        }
+        for i in 0..bytes.len() {
+            for flip in [0x01u8, 0x80, 0xff] {
+                let mut b = bytes.clone();
+                b[i] ^= flip;
+                let _ = decode_frame(&b);
+                if i >= 4 {
+                    let _ = decode_message(&b[4..]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn random_input_never_panics() {
+    // xorshift: the same inputs on every run.
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for _ in 0..20_000 {
+        let len = (next() % 300) as usize;
+        let mut buf: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        let _ = decode_message(&buf);
+        // With a plausible length prefix, so the payload decoder is reached.
+        if buf.len() >= 4 {
+            let payload = u32::try_from(buf.len() - 4).unwrap();
+            buf[..4].copy_from_slice(&payload.to_be_bytes());
+            let _ = decode_frame(&buf);
+        }
+    }
+}
+
+#[test]
+fn the_frame_limit_holds() {
+    // A length above the limit is refused from the header alone.
+    let mut head = ((MAX_FRAME_BYTES + 1) as u32).to_be_bytes().to_vec();
+    head.extend_from_slice(&[0; 8]);
+    assert!(matches!(decode_frame(&head), Err(WireError::TooLarge(_))));
+    assert!(matches!(
+        decode_frame(&0u32.to_be_bytes()),
+        Err(WireError::Malformed(_))
+    ));
+    assert!(matches!(decode_frame(&[0, 0]), Err(WireError::Incomplete)));
+    assert!(matches!(
+        decode_message(&vec![0; MAX_FRAME_BYTES + 1]),
+        Err(WireError::TooLarge(_))
+    ));
+    // A frame that does not fit cannot be encoded.
+    let big = Frame::Response {
+        id: 1,
+        response: Response::Text("x".repeat(MAX_FRAME_BYTES)),
+    };
+    assert!(matches!(encode_frame(&big), Err(WireError::TooLarge(_))));
+    // Trailing bytes and oversized chunks are malformed.
+    let mut ok = encode_frame(&Frame::Shutdown).unwrap();
+    ok.push(0);
+    let len = ((ok.len() - 4) as u32).to_be_bytes();
+    ok[..4].copy_from_slice(&len);
+    assert!(matches!(decode_frame(&ok), Err(WireError::Malformed(_))));
+    let many = Frame::Data {
+        id: 1,
+        data: Data::People(vec![Person::default(); 1001]),
+    };
+    let bytes = encode_frame(&many).unwrap();
+    assert!(matches!(decode_frame(&bytes), Err(WireError::Malformed(_))));
+    let fine = Frame::Data {
+        id: 1,
+        data: Data::People(vec![Person::default(); CHUNK_ITEMS]),
+    };
+    assert!(decode_frame(&encode_frame(&fine).unwrap()).is_ok());
+}
+
+#[test]
+fn a_huge_claimed_length_costs_nothing() {
+    // An empty list ends in its length byte (0); claim 2^62 items instead.
+    let mut payload = encode_frame(&Frame::Data {
+        id: 0,
+        data: Data::People(Vec::new()),
+    })
+    .unwrap()[4..]
+        .to_vec();
+    assert_eq!(payload.pop(), Some(0));
+    payload.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40]);
+    assert!(decode_message(&payload).is_err());
+}

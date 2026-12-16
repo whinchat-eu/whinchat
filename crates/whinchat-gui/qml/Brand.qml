@@ -4,7 +4,7 @@ import eu.whinchat.app
 
 // The bird. On dark surfaces the night-blue app icon is used (see assets/branding).
 Image {
-    property int size: 96
+    property int size: Theme.px(96)
     property bool night: Theme.dark
     property bool small: false
 

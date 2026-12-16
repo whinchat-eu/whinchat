@@ -55,9 +55,9 @@ ColumnLayout {
     RowLayout {
         spacing: Theme.s2
         BusyIndicator {
-            implicitWidth: 24
-            implicitHeight: 24
-            running: true
+            implicitWidth: Theme.px(24)
+            implicitHeight: Theme.px(24)
+            running: !Theme.reducedMotion
             palette.dark: Theme.accent
         }
         Txt {

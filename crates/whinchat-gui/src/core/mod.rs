@@ -22,6 +22,7 @@ mod suggest;
 mod tests;
 mod themes;
 mod traffic;
+pub mod ui;
 pub mod update;
 mod wipe;
 
@@ -97,6 +98,15 @@ pub enum Command {
     SetTheme(String),
     /// `#rrggbb`, or empty for the theme's own accent.
     SetAccent(String),
+    /// One display or input choice by name and value, see [`ui::Ui::set`].
+    SetUi(String, String),
+    /// A conversation in the second pane of the split view; an empty `conversation` closes it.
+    SelectSecond {
+        account: String,
+        conversation: String,
+    },
+    /// The pane the person works in: 0 first, 1 second. Only its conversation counts as read.
+    FocusPane(u8),
     ClearError,
     /// Settings export: writes the file at this absolute path.
     ExportSettings(String),
@@ -191,6 +201,18 @@ pub struct Snapshot {
     pub update_version: String,
     /// The release page of `update_version`.
     pub update_url: String,
+    pub font_scale: i32,
+    pub compact: bool,
+    pub show_abbr: bool,
+    pub split: bool,
+    pub split_ratio: i32,
+    pub send_mode: String,
+    pub reduced_motion: String,
+    /// Animations are off, by choice or by the desktop.
+    pub motion_reduced: bool,
+    /// JSON of the second pane's conversation, `""` for none.
+    pub second: String,
+    pub focused_pane: i32,
 }
 
 /// Where Whinchat keeps local files. `None` means: not stored at all.
@@ -310,6 +332,12 @@ pub struct CoreConfig {
     pub theme_override: Option<String>,
     /// Accent (`#rrggbb`, or empty for the theme's own) for this run only; never saved.
     pub accent_override: Option<String>,
+    /// Font scale in percent for this run only; never saved.
+    pub font_scale_override: Option<u16>,
+    /// Compact view on or off for this run only; never saved.
+    pub compact_override: Option<bool>,
+    /// Split view on or off for this run only; never saved.
+    pub split_override: Option<bool>,
     /// Stored accounts and areas instead of reading the store (demo).
     pub initial_store: Option<StoreData>,
     /// Asks for the latest releases when the person switched the update

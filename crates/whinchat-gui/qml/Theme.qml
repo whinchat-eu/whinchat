@@ -136,32 +136,53 @@ QtObject {
     readonly property var avatarColors: spec.avatarColors
     readonly property color avatarText: c.avatarText
 
+    // Size: one scale factor (the font size setting, 0.8 to 2.0) for all text and spacing. Every
+    // size below derives from it; components use `Theme.px(n)` for sizes of their own.
+    // Main.qml binds `scale` to App.fontScale and `compact` to App.compact.
+    property real scale: 1.0
+    property bool compact: false
+    // The smallest size of a control that can be hit with a finger or a pointer.
+    readonly property int touchMin: 32
+    function px(n) { return Math.round(n * scale) }
+
     // Spacing, radii, sizes
-    readonly property int s1: 4
-    readonly property int s2: 8
-    readonly property int s3: 12
-    readonly property int s4: 16
-    readonly property int s5: 24
-    readonly property int s6: 32
-    readonly property int radiusS: 6
-    readonly property int radiusM: 10
-    readonly property int radiusL: 16
+    readonly property int s1: px(4)
+    readonly property int s2: px(8)
+    readonly property int s3: px(12)
+    readonly property int s4: px(16)
+    readonly property int s5: px(24)
+    readonly property int s6: px(32)
+    readonly property int radiusS: px(6)
+    readonly property int radiusM: px(10)
+    readonly property int radiusL: px(16)
     readonly property int radiusPill: 999
-    readonly property int control: 40
-    readonly property int iconSize: 20
-    readonly property int avatarSize: 44
-    readonly property int sidebarWidth: 340
-    readonly property int railWidth: 84
-    readonly property int railCompactWidth: 60
-    readonly property int settingsWidth: 860
-    readonly property int narrowBelow: 760
-    readonly property int bubbleMax: 520
-    readonly property int dialogWidth: 440
+    readonly property int control: Math.max(touchMin, px(40))
+    readonly property int iconSize: px(20)
+    readonly property int avatarSize: px(44)
+    readonly property int sidebarWidth: px(340)
+    readonly property int railWidth: px(84)
+    readonly property int railCompactWidth: px(60)
+    readonly property int settingsWidth: px(860)
+    readonly property int narrowBelow: px(760)
+    // Below this width the split view gives way to the single view.
+    readonly property int splitBelow: px(980)
+    readonly property int bubbleMax: px(520)
+    readonly property int dialogWidth: px(440)
+
+    // The compact view: denser rows and messages, smaller avatars.
+    readonly property int rowHeight: px(compact ? 52 : 68)
+    readonly property int listAvatar: px(compact ? 32 : 44)
+    readonly property int messageGap: px(compact ? 1 : 3)
+    readonly property int bubblePad: px(compact ? 4 : 8)
 
     // Type sizes (px)
-    readonly property int fontSmall: 12
-    readonly property int fontBody: 15
-    readonly property int fontLarge: 18
-    readonly property int fontTitle: 24
-    readonly property int fontCode: 40
+    readonly property int fontSmall: px(12)
+    readonly property int fontBody: px(15)
+    readonly property int fontLarge: px(18)
+    readonly property int fontTitle: px(24)
+    readonly property int fontCode: px(40)
+
+    // Animations stay off when this is true (App.motionReduced); durations come from here.
+    property bool reducedMotion: false
+    function ms(n) { return reducedMotion ? 0 : n }
 }

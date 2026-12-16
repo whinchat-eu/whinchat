@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>eu.whinchat.Whinchat</id>
+  <name>Whinchat</name>
+  <summary>Multi-protocol desktop messenger</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="eu.whinchat">
+    <name>The Whinchat Authors</name>
+  </developer>
+  <description>
+    <p>
+      Whinchat is a desktop messenger that brings several chat services into one
+      window: work accounts and self-hosted servers side by side, each with its own
+      clearly shown security level and a data sheet that lists every host it contacts.
+    </p>
+    <p>
+      This is an early alpha version. Features and the user interface will change.
+    </p>
+  </description>
+  <launchable type="desktop-id">eu.whinchat.Whinchat.desktop</launchable>
+  <provides>
+    <binary>whinchat</binary>
+  </provides>
+  <url type="homepage">https://whinchat.eu/</url>
+  <url type="bugtracker">https://github.com/whinchat/whinchat/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image type="source" width="1280" height="800">https://whinchat.eu/screenshots/main-window.png</image>
+      <caption>Conversations of several accounts in one window</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source" width="1280" height="800">https://whinchat.eu/screenshots/security.png</image>
+      <caption>Security level and data sheet of an account</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
+  <categories>
+    <category>Network</category>
+    <category>Chat</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.1.0-alpha.1" date="2026-12-16" type="development">
+      <description>
+        <p>First alpha release (draft).</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -15,6 +15,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ever comes from a file), and an optional update check (off by default, one request to the
   GitHub releases API at most once a day, a notice only, never a download). See
   `docs/gui-contract.md`.
+- `whinchat-ipc` and `whinchat-host`: process isolation, first half (the
+  interface does not use it yet). Every backend account can run in its own
+  `whinchat-host` process behind a versioned wire protocol (length-prefixed
+  `postcard` frames, 4 MiB limit, total decoders with `decode_frame` and
+  `decode_message` as fuzz entry points). `serve` answers requests of every
+  `Backend` and `BackendFactory` method with a local backend, with cancellation,
+  chunked lists, credit-controlled event and attachment streams, and a check
+  that every call names the one account of the process. `RemoteBackend`
+  implements `Backend` over the wire and survives restarts of the process
+  (events resume after `Reconnecting`, privacy and security settings are
+  replayed). `ProcessBackendFactory` is a `BackendFactory` that starts,
+  watches (heartbeat) and restarts the host processes with backoff and a
+  `ProcessState` per account; the sandbox has a hook. See `docs/ipc.md`.
+- GUI: keyboard shortcuts (quick switcher Ctrl+K over all accounts, navigation,
+  area switch, F6 focus zones, help dialog; `docs/shortcuts.md`), accessibility
+  work (names and roles, focus ring contrast test, focus handling in dialogs,
+  reduced motion that follows the desktop or a setting, 32 px touch targets),
+  text size from 80 to 200 percent driven by one factor in `Theme`, a compact
+  view, and a split view with two conversations side by side (second pane with
+  its own messages model; only the pane in focus marks its conversation read).
+  New `--font-scale`, `--compact` and `--split` options for screenshots.
 - `whinchat-protocol`: the optional parts of the `Backend` contract, all default
   methods that fail with `Unsupported` and new `Capabilities` flags (default
   off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,
@@ -24,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`list_calendars`, `list_events`, `create_event`, `update_event`,
   `delete_event`), new events and feature keys, and `ErrorKind::Conflict`. See
   `docs/backend-contract.md`.
+- Packaging, first pass: Flatpak (`packaging/flatpak`, KDE 6.11 runtime, offline
+  cargo sources, AppStream metadata) and an improved Arch `PKGBUILD` built from a
+  release tarball, with scripts for the build and the release checksum. See
+  `docs/packaging.md`.
 - Cargo workspace with three crates: `whinchat-protocol`,
   `whinchat-backend-corp` and `whinchat-cli`.
 - `whinchat-protocol`: the `Backend` trait and its types for accounts,
@@ -127,13 +152,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tab rename checks, link texts in tab descriptions, Trouter frame checks,
   the keyring switch of the command line, Ctrl+C in `watch`.
 
+### Changed
+
+- TLS moved from the system's OpenSSL (native-tls) to rustls with aws-lc-rs, in
+  both backends; the new crate `whinchat-tls` holds the shared setup. The
+  post-quantum hybrid X25519MLKEM768 is offered first (key share in the first
+  flight), TLS 1.2 is the lowest version, certificates are checked against the
+  system's trust store (rustls-native-certs), so corporate CAs apply.
+  `libssl-dev` is no longer needed to build; see `docs/tls.md`.
+- `SecurityInfo` (version, key exchange, post-quantum) now comes from the real
+  connections: the connector layer reads what each handshake negotiated and
+  hands it to the account's guard (per host and port, latest). The separate
+  probe handshake, its cache and the "key exchange unknown behind a proxy" case
+  are gone; the origin's handshake is seen through a CONNECT tunnel.
+- `require_quantum_safe` is checked on the real connection after its handshake
+  and before any request data is sent (HTTP and WebSocket); a handshake that
+  was not seen is refused. With an `http://` server it now refuses in the Talk
+  backend too (no TLS, no such key exchange).
+
 ### Security
 
 - Connections without TLS are blocked by default. An account whose connection
   would be unprotected is refused (`ErrorKind::InsecureConnection`) until the
   person allows it for that account behind a warning.
 - TLS 1.2 is the lowest version accepted. There is no setting that turns
-  certificate checks off, and the TLS probe never skips them.
+  certificate checks off.
 - Secret scan with gitleaks (pre-commit hook and CI), `cargo audit` and
   `cargo deny` in CI.
 - Fixes from a security review: terminal escapes in command line output,

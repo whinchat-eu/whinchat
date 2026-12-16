@@ -82,7 +82,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
+                "usage: whinchat [--demo] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
             );
             std::process::exit(2);
         }
@@ -119,6 +119,9 @@ fn main() {
             language_override: options.language,
             theme_override: options.theme,
             accent_override: options.accent,
+            font_scale_override: options.font_scale,
+            compact_override: options.compact.then_some(true),
+            split_override: options.split.map(|_| true),
             initial_store,
             // The demo never asks; a real run asks only after the person switched it on.
             release_provider: (!options.demo)
@@ -135,7 +138,7 @@ fn main() {
                 "path": path, "open": options.open, "width": width, "height": height,
                 "delay": options.delay.unwrap_or(1500),
                 "signIn": options.sign_in,
-                "area": options.area, "account": options.account,
+                "area": options.area, "account": options.account, "split": options.split,
                 "view": options.view.unwrap_or_default(),
             })
             .to_string(),

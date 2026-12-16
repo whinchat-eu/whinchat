@@ -78,4 +78,7 @@ SettingsPage {
             onClicked: App.setAccent("")
         }
     }
+    SettingsDisplay {
+        Layout.fillWidth: true
+    }
 }

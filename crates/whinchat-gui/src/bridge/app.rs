@@ -69,6 +69,16 @@ pub mod qobject {
         #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
         #[qproperty(QString, update_version, cxx_name = "updateVersion")]
         #[qproperty(QString, update_url, cxx_name = "updateUrl")]
+        #[qproperty(i32, font_scale, cxx_name = "fontScale")]
+        #[qproperty(bool, compact)]
+        #[qproperty(bool, show_abbr, cxx_name = "showAbbr")]
+        #[qproperty(bool, split)]
+        #[qproperty(i32, split_ratio, cxx_name = "splitRatio")]
+        #[qproperty(QString, send_mode, cxx_name = "sendMode")]
+        #[qproperty(QString, reduced_motion, cxx_name = "reducedMotion")]
+        #[qproperty(bool, motion_reduced, cxx_name = "motionReduced")]
+        #[qproperty(QString, second)]
+        #[qproperty(i32, focused_pane, cxx_name = "focusedPane")]
         #[qproperty(QString, screenshot_spec, cxx_name = "screenshotSpec")]
         type App = super::AppRust;
         #[qinvokable]
@@ -191,6 +201,15 @@ pub mod qobject {
         #[cxx_name = "setAccent"]
         fn set_accent_to(self: &App, color: &QString);
         #[qinvokable]
+        #[cxx_name = "setUi"]
+        fn set_ui(self: &App, key: &QString, value: &QString);
+        #[qinvokable]
+        #[cxx_name = "selectSecond"]
+        fn select_second(self: &App, account_id: &QString, conv_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "focusPane"]
+        fn focus_pane(self: &App, pane: i32);
+        #[qinvokable]
         #[cxx_name = "clearError"]
         fn clear_error(self: &App);
         #[qinvokable]
@@ -299,6 +318,16 @@ pub struct AppRust {
     update_version: QString,
     update_url: QString,
     screenshot_spec: QString,
+    font_scale: i32,
+    compact: bool,
+    show_abbr: bool,
+    split: bool,
+    split_ratio: i32,
+    send_mode: QString,
+    reduced_motion: QString,
+    motion_reduced: bool,
+    second: QString,
+    focused_pane: i32,
 }
 
 fn send(command: Command) {
@@ -386,6 +415,16 @@ impl qobject::App {
         self.as_mut().set_check_updates(s.check_updates);
         self.as_mut().set_update_version(q(&s.update_version));
         self.as_mut().set_update_url(q(&s.update_url));
+        self.as_mut().set_font_scale(s.font_scale);
+        self.as_mut().set_compact(s.compact);
+        self.as_mut().set_show_abbr(s.show_abbr);
+        self.as_mut().set_split(s.split);
+        self.as_mut().set_split_ratio(s.split_ratio);
+        self.as_mut().set_send_mode(q(&s.send_mode));
+        self.as_mut().set_reduced_motion(q(&s.reduced_motion));
+        self.as_mut().set_motion_reduced(s.motion_reduced);
+        self.as_mut().set_second(q(&s.second));
+        self.as_mut().set_focused_pane(s.focused_pane);
     }
 
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
@@ -635,6 +674,21 @@ impl qobject::App {
 
     pub fn set_accent_to(&self, color: &QString) {
         send(Command::SetAccent(color.to_string()));
+    }
+
+    pub fn set_ui(&self, key: &QString, value: &QString) {
+        send(Command::SetUi(key.to_string(), value.to_string()));
+    }
+
+    pub fn select_second(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::SelectSecond {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        });
+    }
+
+    pub fn focus_pane(&self, pane: i32) {
+        send(Command::FocusPane(u8::from(pane == 1)));
     }
 
     pub fn clear_error(&self) {

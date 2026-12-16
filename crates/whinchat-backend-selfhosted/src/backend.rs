@@ -277,11 +277,8 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             let server = self.inner.server()?;
-            // Probes (at most every few minutes), unless a proxy is configured.
-            let hs = match self.inner.transport(&server).await {
-                crate::client::Transport::Known(h) => Some(h),
-                _ => None,
-            };
+            // The latest real connection's handshake (or one made now).
+            let hs = self.inner.handshake(&server).await;
             let secure = server.is_https();
             Ok(SecurityInfo {
                 transport: TransportInfo {
@@ -291,7 +288,9 @@ impl Backend for TalkBackend {
                         .as_ref()
                         .map(|h| h.group.clone())
                         .filter(|g| !g.is_empty()),
-                    post_quantum: hs.as_ref().is_some_and(crate::tls::Handshake::post_quantum),
+                    post_quantum: hs
+                        .as_ref()
+                        .is_some_and(whinchat_tls::Handshake::post_quantum),
                     host: server.host(),
                 },
                 // Talk's standard rooms are readable by the server.

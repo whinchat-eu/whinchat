@@ -83,6 +83,16 @@ fn ocs_refusal(body: &[u8]) -> bool {
     })
 }
 
+/// The login flow's answers, for the fuzzers in `fuzz/` only.
+#[cfg(fuzzing)]
+pub(crate) fn fuzz_bodies(body: &[u8]) {
+    let _ = ocs_refusal(body);
+    let _ = serde_json::from_slice::<Init>(body);
+    let _ = serde_json::from_slice::<Done>(body);
+    let _ = ocs_data::<UserData>(body);
+    let _ = serde_json::from_slice::<PollInfo>(body);
+}
+
 fn same_origin_url(inner: &Inner, raw: &str) -> Result<()> {
     let bad = || {
         Error::new(

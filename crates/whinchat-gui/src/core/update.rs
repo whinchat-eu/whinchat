@@ -324,17 +324,38 @@ impl Stored {
     }
 }
 
-/// The real provider: one HTTPS request to the GitHub API.
+/// The address of the releases request. `None` for a repository name that is
+/// not `owner/name`, or when the host is not in the application's data sheet:
+/// like any other connection, this one only goes to a host the sheet lists.
+pub fn releases_url(repo: &str) -> Option<String> {
+    let ok = repo.split('/').count() == 2
+        && repo.split('/').all(|p| {
+            !p.is_empty()
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        });
+    let url = format!("https://{API_HOST}/repos/{repo}/releases?per_page=10");
+    let host = url.strip_prefix("https://")?.split('/').next()?;
+    (ok && data_sheet().lists(host)).then_some(url)
+}
+
+/// The real provider: one HTTPS request to the GitHub API. It sends no
+/// account data and no token (the interface process holds none); TLS is the
+/// backends' (rustls through `whinchat-tls`, 1.2 at least, system trust store,
+/// no switch to turn the check off).
 pub struct Github;
 
 impl ReleaseProvider for Github {
     fn releases(&self, repo: &str) -> BoxFuture<'_, Result<String, FetchError>> {
-        let url = format!("https://{API_HOST}/repos/{repo}/releases?per_page=10");
+        let url = releases_url(repo);
         Box::pin(async move {
+            let url = url.ok_or(FetchError::Failed)?;
+            // reqwest builds its TLS from the process default.
+            whinchat_tls::install_default();
             let client = reqwest::Client::builder()
                 .user_agent(USER_AGENT)
                 .https_only(true)
-                .min_tls_version(reqwest::tls::Version::TLS_1_2)
+                .tls_version_min(reqwest::tls::Version::TLS_1_2)
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(std::time::Duration::from_secs(15))
                 .build()
@@ -528,6 +549,16 @@ mod tests {
         );
         assert_eq!(f.hosts, ["api.github.com"]);
         assert!(s.lists("api.github.com") && !s.lists("github.com") && !s.lists("example.invalid"));
+    }
+
+    #[test]
+    fn the_request_goes_only_to_the_host_of_the_data_sheet() {
+        let url = releases_url(UPDATE_REPO).unwrap();
+        assert!(url.starts_with("https://api.github.com/repos/"));
+        assert!(url.ends_with("/releases?per_page=10"));
+        for bad in ["", "x", "a/b/c", "a/../b", "a/b c", "a/b?x=1", "/b", "a/"] {
+            assert!(releases_url(bad).is_none(), "{bad:?}");
+        }
     }
 
     #[test]

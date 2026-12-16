@@ -3,11 +3,19 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Message input: Enter sends, Shift+Enter inserts a line break. The chip inside the field
-// names the account the message goes out as.
+// Message input: Enter sends and Shift+Enter inserts a line break, or with the setting
+// `sendMode` `ctrl-enter` Ctrl+Enter sends and Enter breaks the line. The chip inside the
+// field names the account the message goes out as. One composer per pane of the split view.
 Rectangle {
     id: root
     property bool active: true
+    property string accountId: App.currentAccountId
+    property string convId: App.currentConvId
+    property string accountName: App.currentAccountName
+    property string accountColor: App.currentAccountColor
+    property string accountAbbr: App.currentAccountAbbr
+    readonly property bool ctrlToSend: App.sendMode === "ctrl-enter"
+    readonly property alias input: input
 
     function focusInput() {
         input.forceActiveFocus()
@@ -16,7 +24,7 @@ Rectangle {
         const t = input.text.trim()
         if (t === "" || !active)
             return
-        App.sendMessage(App.currentAccountId, App.currentConvId, t)
+        App.sendMessage(accountId, convId, t)
         input.clear()
     }
 
@@ -38,7 +46,7 @@ Rectangle {
             id: frame
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignBottom
-            implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, 140) + Theme.s2 + 2
+            implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, Theme.px(140)) + Theme.s2 + 2
             radius: Theme.radiusM
             color: Theme.card
             border.width: input.activeFocus ? 2 : 1
@@ -52,15 +60,15 @@ Rectangle {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: writingAs.text
                 AccountDot {
-                    accountColor: App.currentAccountColor
-                    abbr: App.currentAccountAbbr
-                    label: App.currentAccountName
-                    size: 14
+                    accountColor: root.accountColor
+                    abbr: root.accountAbbr
+                    label: root.accountName
+                    size: Theme.px(14)
                     tip: false
                 }
                 Txt {
                     id: writingAs
-                    text: App.trArgs("composer-writing-as", JSON.stringify({ account: App.currentAccountName }), App.revision)
+                    text: App.trArgs("composer-writing-as", JSON.stringify({ account: root.accountName }), App.revision)
                     color: Theme.muted
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.NoWrap
@@ -88,10 +96,15 @@ Rectangle {
                     leftPadding: Theme.s3
                     rightPadding: Theme.s3
                     Accessible.name: App.tr("composer-placeholder", App.revision) + ", " + writingAs.text
+                    Accessible.description: App.tr(root.ctrlToSend ? "shortcut-send-ctrl-hint" : "composer-send-hint", App.revision)
+                    Accessible.role: Accessible.EditableText
                     background: null
                     Keys.onPressed: event => {
                         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                        if (enter && !(event.modifiers & Qt.ShiftModifier) && !input.inputMethodComposing) {
+                        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+                        const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+                        // Ctrl+Enter sends in both modes; plain Enter only in the default one.
+                        if (enter && !input.inputMethodComposing && (ctrl || (!root.ctrlToSend && !shift))) {
                             event.accepted = true
                             root.send()
                         }
@@ -104,7 +117,7 @@ Rectangle {
             Layout.alignment: Qt.AlignBottom
             enabled: root.active && input.text.trim() !== ""
             glyph: "paper-plane-right"
-            tip: App.tr("composer-send-hint", App.revision)
+            tip: App.tr(root.ctrlToSend ? "shortcut-send-ctrl-hint" : "composer-send-hint", App.revision)
             Accessible.name: App.tr("composer-send", App.revision)
             iconColor: Theme.accentText
             onClicked: {
