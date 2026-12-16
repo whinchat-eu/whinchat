@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 use whinchat_backend_corp::CorpFactory;
+use whinchat_backend_matrix::MatrixFactory;
 use whinchat_backend_selfhosted::TalkFactory;
 use whinchat_protocol::BackendFactory;
 
@@ -17,18 +18,24 @@ use crate::core::{CoreConfig, LocalPaths};
 
 /// The real backends. A further backend is one more line here.
 fn registry() -> Vec<Arc<dyn BackendFactory>> {
-    vec![Arc::new(CorpFactory), Arc::new(TalkFactory::new())]
+    vec![
+        Arc::new(CorpFactory),
+        Arc::new(TalkFactory::new()),
+        Arc::new(MatrixFactory::new()),
+    ]
 }
 
 /// Where each backend keeps what is stored for a profile, for
 /// `deleteAllLocalData`: the config folder of a corporate profile, the
-/// profile file of a Talk profile. The first account's profile (`""`) is the
+/// profile file of a Talk or Matrix profile. The first account's profile (`""`) is the
 /// backend's own config folder: signing out empties it, nothing removes it.
 fn profile_dir() -> core::ProfileDir {
     let talk = TalkFactory::new();
+    let matrix = MatrixFactory::new();
     Arc::new(move |backend, profile| match backend {
         "corp" if !profile.is_empty() => whinchat_backend_corp::config::profile_dir(profile).ok(),
         "talk" => talk.profile_file(profile),
+        "matrix" => matrix.profile_file(profile),
         _ => None,
     })
 }
@@ -186,8 +193,8 @@ mod tests {
     }
 
     #[test]
-    fn both_backends_are_registered() {
+    fn all_backends_are_registered() {
         let ids: Vec<_> = registry().iter().map(|f| f.id()).collect();
-        assert_eq!(ids, ["corp", "talk"]);
+        assert_eq!(ids, ["corp", "talk", "matrix"]);
     }
 }

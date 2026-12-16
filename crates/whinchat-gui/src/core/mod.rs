@@ -102,7 +102,7 @@ impl BackendInfo {
     /// What the interface knows about a backend by its id.
     pub fn of(id: &str) -> Self {
         let (needs_server, kinds) = match id {
-            "talk" => (true, vec![]),
+            "talk" | "matrix" => (true, vec![]),
             _ => (false, vec!["work", "personal"]),
         };
         Self {

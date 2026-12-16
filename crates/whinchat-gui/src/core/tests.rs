@@ -2155,6 +2155,7 @@ async fn a_sign_in_that_needs_a_server_asks_for_one() {
     h.until("waiting", |s| s.sign_in_state == "waiting").await;
     assert!(factory.options.lock().unwrap()[0].1.is_empty());
     assert!(BackendInfo::of("talk").needs_server && BackendInfo::of("talk").kinds.is_empty());
+    assert!(BackendInfo::of("matrix").needs_server && BackendInfo::of("matrix").kinds.is_empty());
 }
 
 #[tokio::test]
