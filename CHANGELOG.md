@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Packaging
+
+- Flatpak and Arch package checked end to end: `scripts/package-check.sh` builds both from
+  `HEAD` and checks crate sources, metainfo, permissions, start, and the Landlock/seccomp
+  sandbox of `whinchat-host` and `whinchat-decoder` inside the Flatpak. Crate sources
+  regenerated from the current `Cargo.lock`. The PKGBUILD depends on `sqlite` (linked) and no
+  longer on `openssl` (not linked) and suggests `qt6-wayland`; `.SRCINFO` regenerated.
+  `scripts/set-repository-url.sh` replaces the placeholder repository URL in one go.
+  `docs/packaging.md` has the measured sizes and times, the permission reasons and the open
+  findings (release build of `whinchat-gui`, `sigaltstack` in the decoder filter under the
+  Flatpak, tray menu).
+
 ### Changed
 
 - The corp, Talk and update-check HTTP clients say `no_gzip()` explicitly (and enable
