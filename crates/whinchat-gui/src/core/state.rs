@@ -234,6 +234,7 @@ pub struct Init<'a> {
     pub settings: &'a Settings,
     pub language: &'a str,
     pub theme: &'a str,
+    pub accent: &'a str,
     pub traffic: TrafficLog,
 }
 
@@ -268,6 +269,7 @@ pub struct State {
     busy: u32,
     language: String,
     theme: String,
+    accent: String,
     revision: i32,
     loc: Localizer,
 }
@@ -302,6 +304,7 @@ impl State {
             busy: 0,
             language: init.language.to_string(),
             theme: init.theme.to_string(),
+            accent: init.accent.to_string(),
             revision: 0,
             loc: i18n::localizer(init.language),
         }
@@ -341,6 +344,10 @@ impl State {
 
     pub fn set_theme(&mut self, name: &str) {
         self.theme = name.to_string();
+    }
+
+    pub fn set_accent(&mut self, color: &str) {
+        self.accent = color.to_string();
     }
 
     pub fn set_error(&mut self, kind: ErrorKind) {
@@ -797,6 +804,7 @@ impl State {
             settings,
             language: &settings.language,
             theme: &settings.theme,
+            accent: &settings.accent,
             traffic: TrafficLog::default(),
         });
         self.revision = revision;
@@ -1372,6 +1380,7 @@ impl State {
             },
             language: self.language.clone(),
             theme: self.theme.clone(),
+            accent: self.accent.clone(),
             revision: self.revision,
             sign_in_state: self.sign_in_state.into(),
             sign_in_url: self.sign_in_url.clone(),

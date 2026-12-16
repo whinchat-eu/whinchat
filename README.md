@@ -103,8 +103,9 @@ scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 ## Graphical client
 
 After `scripts/dev.sh install` Whinchat is in the application menu, or run
-`whinchat`. Options: `--demo`, `--lang en|de`, `--theme system|light|dark`,
-`--settings <file>`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
+`whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,
+`dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark`),
+`--accent <#rrggbb>`, `--settings <file>`. Themes: `docs/themes.md`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
 
 The QML unit tests run headless with `tools/run-gui-tests.sh` (needs Qt 6's
 `qmltestrunner`; extra options such as `-input <file>` go to the runner).

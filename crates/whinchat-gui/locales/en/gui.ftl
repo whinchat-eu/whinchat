@@ -81,9 +81,20 @@ settings-language = Language
 settings-theme = Appearance
 language-name-en = English
 language-name-de = Deutsch
+language-name-fr = Français
 theme-system = System
 theme-light = Light
 theme-dark = Dark
+theme-high-contrast-light = High contrast light
+theme-high-contrast-dark = High contrast dark
+theme-solarized-light = Solarized light
+theme-solarized-dark = Solarized dark
+settings-accent = Accent colour
+settings-accent-hint = Used for buttons, links and the selection. Whinchat adjusts it when the text on it would be hard to read.
+accent-reset = Use the colour of the theme
+accent-contrast-ok = The colour is readable. Text on buttons: { $fill }:1. Links: { $link }:1.
+accent-contrast-fill = Buttons use { $color } instead, so their text stays readable ({ $ratio }:1, at least { $min }:1 is needed).
+accent-contrast-link = Links use { $color } instead, so they stay readable on the background ({ $ratio }:1, at least { $min }:1 is needed).
 
 conversation-notes = Notes
 sign-in-browser-hint = The page may remove the sign-in answer from the address right away. If the address has no "#code=" part, open the browser's developer tools (F12), choose the Network tab, tick "Preserve log" and sign in again. Then copy the "Location" value of the last redirect, or just the part after "#", and paste it here. The device code is the easier way.

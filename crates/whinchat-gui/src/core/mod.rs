@@ -11,12 +11,14 @@ mod hub;
 mod i18n;
 pub mod options;
 pub mod rows;
+pub use themes::builtin as builtin_theme;
 mod settings;
 mod state;
 mod store;
 mod suggest;
 #[cfg(test)]
 mod tests;
+mod themes;
 mod traffic;
 mod wipe;
 
@@ -85,6 +87,8 @@ pub enum Command {
     SetNotificationHideContent(bool),
     SetLanguage(String),
     SetTheme(String),
+    /// `#rrggbb`, or empty for the theme's own accent.
+    SetAccent(String),
     ClearError,
 }
 
@@ -123,6 +127,7 @@ pub struct Snapshot {
     pub error_text: String,
     pub language: String,
     pub theme: String,
+    pub accent: String,
     pub revision: i32,
     pub sign_in_state: String,
     pub sign_in_url: String,
@@ -252,10 +257,12 @@ pub struct CoreConfig {
     /// The backends the person can add accounts of; one line per backend.
     pub factories: Vec<Arc<dyn BackendFactory>>,
     pub paths: LocalPaths,
-    /// Language (`en`, `de`) for this run only; never saved.
+    /// Language (`en`, `de`, `fr`) for this run only; never saved.
     pub language_override: Option<String>,
-    /// Theme (`system`, `light`, `dark`) for this run only; never saved.
+    /// Theme (see `settings::THEMES`) for this run only; never saved.
     pub theme_override: Option<String>,
+    /// Accent (`#rrggbb`, or empty for the theme's own) for this run only; never saved.
+    pub accent_override: Option<String>,
     /// Stored accounts and areas instead of reading the store (demo).
     pub initial_store: Option<StoreData>,
 }

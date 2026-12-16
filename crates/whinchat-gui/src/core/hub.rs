@@ -1051,6 +1051,12 @@ impl Inner {
                     self.save_settings(|f| f.theme = name);
                 }
             }
+            Command::SetAccent(color) => {
+                if let Some(color) = settings::normalize_accent(&color) {
+                    self.update(|s| s.set_accent(&color));
+                    self.save_settings(|f| f.accent = color);
+                }
+            }
             Command::ClearError => self.update(State::clear_error),
         }
     }
@@ -1085,6 +1091,10 @@ impl Core {
             .theme_override
             .filter(|t| settings::valid_theme(t))
             .unwrap_or_else(|| saved.theme.clone());
+        let accent = config
+            .accent_override
+            .and_then(|a| settings::normalize_accent(&a))
+            .unwrap_or_else(|| saved.accent.clone());
         let stored = config.initial_store.unwrap_or_else(|| {
             paths
                 .store
@@ -1106,6 +1116,7 @@ impl Core {
             settings: &saved,
             language: &language,
             theme: &theme,
+            accent: &accent,
             traffic: log,
         });
         let inner = Arc::new(Inner {

@@ -18,6 +18,7 @@ QtObject {
     property string errorText: ""
     property string language: "en"
     property string theme: "system"
+    property string accent: ""
     property int revision: 0
     property string signInState: "idle"
     property string signInUrl: ""
@@ -78,7 +79,12 @@ QtObject {
               "presence-away": "Abwesend", "presence-brb": "Bin gleich zurück", "presence-offline": "Offline",
               "presence-unknown": "Unbekannt",
               "error-insecure-connection": "Die Verbindung ist nicht geschützt und wurde deshalb nicht aufgebaut.",
-              "core-area-suggest-work": "Arbeit", "core-area-suggest-private": "Privat" }
+              "core-area-suggest-work": "Arbeit", "core-area-suggest-private": "Privat" },
+        fr: { "presence-available": "Disponible", "presence-busy": "Occupé", "presence-dnd": "Ne pas déranger",
+              "presence-away": "Absent", "presence-brb": "De retour dans un instant", "presence-offline": "Hors ligne",
+              "presence-unknown": "Inconnu",
+              "error-insecure-connection": "Cette connexion n'est pas protégée, elle a donc été bloquée.",
+              "core-area-suggest-work": "Travail", "core-area-suggest-private": "Privé" }
     })
 
     function load(lang) {
@@ -88,6 +94,13 @@ QtObject {
         if (x.responseText === "")
             console.warn("mock App: cannot read gui.ftl; set QML_XHR_ALLOW_FILE_READ=1")
         texts = Object.assign(Ftl.parse(x.responseText), core[lang])
+    }
+    // The built-in theme file as the core hands it over (needs QML_XHR_ALLOW_FILE_READ=1).
+    function themeJson(id) {
+        const x = new XMLHttpRequest()
+        x.open("GET", Qt.resolvedUrl("../../../../../../crates/whinchat-gui/qml/themes/" + id + ".json"), false)
+        x.send()
+        return x.responseText
     }
     function tr(key, rev) { return Ftl.format(texts, key, {}) }
     function trArgs(key, argsJson, rev) { return Ftl.format(texts, key, JSON.parse(argsJson)) }
@@ -428,5 +441,6 @@ QtObject {
     // --- misc
     function setLanguage(code) { language = code; load(code); revision++ }
     function setTheme(name) { theme = name }
+    function setAccent(color) { accent = color }
     function clearError() { errorText = "" }
 }

@@ -47,7 +47,7 @@ Column {
             height: content.implicitHeight + 2 * Theme.s2 + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
-            border.width: root.mine || Theme.dark ? 0 : 1
+            border.width: root.mine || (Theme.dark && !Theme.highContrast) ? 0 : 1
             border.color: Theme.line
 
             Column {

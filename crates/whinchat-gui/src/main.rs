@@ -82,7 +82,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
+                "usage: whinchat [--demo] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
             );
             std::process::exit(2);
         }
@@ -118,6 +118,7 @@ fn main() {
             paths: local_paths(&options),
             language_override: options.language,
             theme_override: options.theme,
+            accent_override: options.accent,
             initial_store,
         },
         Arc::new(bridge::notify_change),

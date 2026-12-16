@@ -143,6 +143,7 @@ fn state() -> State {
         settings: &Settings::defaults(Some("en")),
         language: "en",
         theme: "system",
+        accent: "",
         traffic: TrafficLog::default(),
     })
 }
@@ -333,6 +334,7 @@ fn the_store_keeps_order_areas_and_choices_also_of_stopped_accounts() {
         settings: &Settings::defaults(None),
         language: "en",
         theme: "system",
+        accent: "",
         traffic: TrafficLog::default(),
     });
     assert_eq!(s2.stored_profiles("corp"), ["p1", "p2"]);
@@ -752,6 +754,9 @@ fn language_theme_and_texts() {
     assert_eq!(s.snapshot().revision, 1);
     s.set_theme("dark");
     assert_eq!(s.snapshot().theme, "dark");
+    assert_eq!(s.snapshot().accent, "");
+    s.set_accent("#3a6593");
+    assert_eq!(s.snapshot().accent, "#3a6593");
     assert_eq!(s.tr("no-such-key", None), "no-such-key");
     for p in ["available", "busy", "dnd", "away", "brb", "offline"] {
         assert_eq!(presence_name(presence_from_name(p).unwrap()), p);
@@ -2360,21 +2365,33 @@ async fn language_and_theme_are_saved_atomically_and_overrides_are_not_saved() {
     let factory = FakeFactory::new(&[]);
     let h = start_with("lang", &factory, |c, _| {
         c.language_override = Some("de".into());
-        c.theme_override = Some("light".into());
+        c.theme_override = Some("solarized-light".into());
+        c.accent_override = Some("#C2570C".into());
     });
     let s = h.core.snapshot();
-    assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "light"));
+    assert_eq!(
+        (s.language.as_str(), s.theme.as_str(), s.accent.as_str()),
+        ("de", "solarized-light", "#c2570c")
+    );
     assert_eq!(h.core.tr("presence-dnd", None), "Nicht stören");
     h.send(Command::SetLanguage("en".into()));
     h.send(Command::SetLanguage("xx".into()));
     h.send(Command::SetTheme("dark".into()));
+    h.send(Command::SetTheme("neon".into()));
+    h.send(Command::SetAccent("not a colour".into()));
+    h.send(Command::SetAccent("ABC".into()));
     let s = h
-        .until("changed", |s| s.language == "en" && s.theme == "dark")
+        .until("changed", |s| {
+            s.language == "en" && s.theme == "dark" && s.accent == "#aabbcc"
+        })
         .await;
     assert_eq!(s.revision, 1);
     let path = h.dir.join("gui.json");
-    until_ok("saved", || Settings::load(&path, None).theme == "dark").await;
+    until_ok("saved", || Settings::load(&path, None).accent == "#aabbcc").await;
     assert_eq!(Settings::load(&path, None).language, "en");
+    assert_eq!(Settings::load(&path, None).theme, "dark");
+    h.send(Command::SetAccent(String::new()));
+    until_ok("reset", || Settings::load(&path, None).accent.is_empty()).await;
     until_ok("no temporary file", || !h.dir.join("gui.json.tmp").exists()).await;
 }
 
@@ -2384,13 +2401,16 @@ async fn the_settings_file_is_read_at_the_start() {
     let h = start_with("settings-read", &factory, |c, dir| {
         std::fs::write(
             dir.join("gui.json"),
-            r#"{"language":"de","theme":"dark","loadExternalOnClick":false,"notificationHideContent":true}"#,
+            r##"{"language":"fr","theme":"high-contrast-dark","accent":"#3A6593","loadExternalOnClick":false,"notificationHideContent":true}"##,
         )
         .unwrap();
         c.language_override = None;
     });
     let s = h.core.snapshot();
-    assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
+    assert_eq!(
+        (s.language.as_str(), s.theme.as_str(), s.accent.as_str()),
+        ("fr", "high-contrast-dark", "#3a6593")
+    );
     assert!(!s.load_external_on_click && s.notification_hide_content && !s.require_quantum_safe);
     h.send(Command::UnlockExternal {
         account: "corp:x".into(),

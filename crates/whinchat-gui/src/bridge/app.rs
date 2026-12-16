@@ -28,6 +28,7 @@ pub mod qobject {
         #[qproperty(QString, error_text, cxx_name = "errorText")]
         #[qproperty(QString, language)]
         #[qproperty(QString, theme)]
+        #[qproperty(QString, accent)]
         #[qproperty(i32, revision)]
         #[qproperty(QString, sign_in_state, cxx_name = "signInState")]
         #[qproperty(QString, sign_in_url, cxx_name = "signInUrl")]
@@ -69,6 +70,9 @@ pub mod qobject {
         fn init(self: Pin<&mut App>);
         #[qinvokable]
         fn tr(self: &App, key: &QString, revision: i32) -> QString;
+        #[qinvokable]
+        #[cxx_name = "themeJson"]
+        fn theme_json(self: &App, id: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "trArgs"]
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
@@ -179,6 +183,9 @@ pub mod qobject {
         #[cxx_name = "setTheme"]
         fn set_theme_to(self: &App, name: &QString);
         #[qinvokable]
+        #[cxx_name = "setAccent"]
+        fn set_accent_to(self: &App, color: &QString);
+        #[qinvokable]
         #[cxx_name = "clearError"]
         fn clear_error(self: &App);
     }
@@ -216,6 +223,7 @@ pub struct AppRust {
     error_text: QString,
     language: QString,
     theme: QString,
+    accent: QString,
     revision: i32,
     sign_in_state: QString,
     sign_in_url: QString,
@@ -286,6 +294,7 @@ impl qobject::App {
         self.as_mut().set_error_text(q(&s.error_text));
         self.as_mut().set_language(q(&s.language));
         self.as_mut().set_theme(q(&s.theme));
+        self.as_mut().set_accent(q(&s.accent));
         self.as_mut().set_revision(s.revision);
         self.as_mut().set_sign_in_state(q(&s.sign_in_state));
         self.as_mut().set_sign_in_url(q(&s.sign_in_url));
@@ -334,6 +343,11 @@ impl qobject::App {
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
         let text = super::core().map_or_else(|| key.to_string(), |c| c.tr(&key.to_string(), None));
         q(&text)
+    }
+
+    /// The JSON text of a built-in theme; empty for an unknown name.
+    pub fn theme_json(&self, id: &QString) -> QString {
+        q(crate::core::builtin_theme(&id.to_string()).unwrap_or(""))
     }
 
     pub fn tr_args(&self, key: &QString, args_json: &QString, _revision: i32) -> QString {
@@ -525,6 +539,10 @@ impl qobject::App {
 
     pub fn set_theme_to(&self, name: &QString) {
         send(Command::SetTheme(name.to_string()));
+    }
+
+    pub fn set_accent_to(&self, color: &QString) {
+        send(Command::SetAccent(color.to_string()));
     }
 
     pub fn clear_error(&self) {
