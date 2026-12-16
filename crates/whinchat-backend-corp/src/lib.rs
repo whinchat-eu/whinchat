@@ -13,12 +13,12 @@ pub mod config;
 pub mod corp_backend;
 pub mod datasheet;
 pub mod event_hub;
+#[cfg(test)]
+mod guard_instance_tests;
 pub mod html_safe;
 pub mod i18n;
 pub mod identity;
 pub mod instance;
-#[cfg(test)]
-mod guard_instance_tests;
 #[cfg(test)]
 mod instance_tests;
 pub mod log_file;

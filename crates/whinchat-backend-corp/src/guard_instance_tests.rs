@@ -58,13 +58,19 @@ async fn two_instances_with_different_rules_behave_differently() {
     // another instance is current, or by a task that has none (as hyper's
     // own tasks), it is A's still, and B's is B's.
     let again = b.run(|| ca.get(GIF_URL).send()).await.unwrap_err();
-    assert!(refused_as(&again, "FeatureOff"), "A's client in B: {again:?}");
+    assert!(
+        refused_as(&again, "FeatureOff"),
+        "A's client in B: {again:?}"
+    );
     let (ca2, cb2) = (ca.clone(), cb.clone());
     let outside = tokio::spawn(async move { ca2.get(GIF_URL).send().await })
         .await
         .unwrap()
         .unwrap_err();
-    assert!(refused_as(&outside, "FeatureOff"), "A's client outside: {outside:?}");
+    assert!(
+        refused_as(&outside, "FeatureOff"),
+        "A's client outside: {outside:?}"
+    );
     let outside = tokio::spawn(async move { cb2.get(GIF_URL).send().await })
         .await
         .unwrap();

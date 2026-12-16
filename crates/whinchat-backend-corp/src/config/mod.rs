@@ -4,7 +4,6 @@
 //! Configuration and credential storage
 
 use anyhow::{Context, Result};
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -437,6 +436,19 @@ pub(crate) mod test_config {
         Instance::current().is_default() && (cfg!(test) || get().is_some())
     }
 
+    /// A `test-support` build that is not the engine's own tests (those
+    /// get a folder of their own, `base_dir`) reads or writes a profile
+    /// only for the mock services' runs, which keep their own (the
+    /// environment names them): anything else fails closed, so no run
+    /// reaches the user's profile unless a test signed in.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn refuse_the_profile() -> anyhow::Result<()> {
+        if cfg!(test) || std::env::var_os("WHINCHAT_MOCK_SERVICES").is_some() {
+            return Ok(());
+        }
+        anyhow::bail!("No test sign-in is installed; the stored profile is not read in test builds")
+    }
+
     pub(crate) fn set(config: Option<Config>) {
         let config = config.map(Arc::new);
         let instance = Instance::current();
@@ -631,9 +643,7 @@ impl Config {
 
     /// Get config directory path
     pub fn config_dir() -> Result<PathBuf> {
-        let proj_dirs = ProjectDirs::from("", "", "whinchat")
-            .context("Could not determine config directory")?;
-        let base = proj_dirs.config_dir().to_path_buf();
+        let base = base_dir()?;
         Ok(match profile() {
             Some(p) => base.join("profiles").join(p),
             None => base,
@@ -664,6 +674,8 @@ impl Config {
         if let Some(c) = test_config::get() {
             return Ok(c);
         }
+        #[cfg(feature = "test-support")]
+        test_config::refuse_the_profile()?;
         let path = Self::config_path()?;
         let keyring = LazyKeyring::new();
         CACHE.load(
@@ -806,6 +818,8 @@ impl Config {
         if test_config::replace(self) {
             return Ok(());
         }
+        #[cfg(feature = "test-support")]
+        test_config::refuse_the_profile()?;
         let dir = Self::config_dir()?;
         create_private_dir(&dir)?;
         let keyring = LazyKeyring::new();
@@ -1151,10 +1165,30 @@ pub fn other_personal_account<'a>(list: &'a [Account], me: &str) -> Option<&'a A
     })
 }
 
+/// The folder the device's profiles live in (the first account's config is
+/// directly in it, the others' under `profiles/`). In the engine's own
+/// tests it is a folder of their own under the temporary directory, never
+/// the user's: no test can read or write a real profile.
+#[cfg(not(test))]
+fn base_dir() -> Result<PathBuf> {
+    Ok(directories::ProjectDirs::from("", "", "whinchat")
+        .context("Could not determine config directory")?
+        .config_dir()
+        .to_path_buf())
+}
+
+#[cfg(test)]
+fn base_dir() -> Result<PathBuf> {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let dir = DIR.get_or_init(|| {
+        std::env::temp_dir().join(format!("whinchat-test-config-{}", std::process::id()))
+    });
+    fs::create_dir_all(dir)?;
+    Ok(dir.clone())
+}
+
 fn accounts_path() -> Result<PathBuf> {
-    let proj_dirs =
-        ProjectDirs::from("", "", "whinchat").context("Could not determine config directory")?;
-    Ok(proj_dirs.config_dir().join("accounts.json"))
+    Ok(base_dir()?.join("accounts.json"))
 }
 
 /// Every account signed in on this device, the first one first.
@@ -1228,10 +1262,7 @@ pub fn profile_dir(profile: &str) -> Result<PathBuf> {
         profile.is_empty() || valid_profile_name(profile),
         "Not a profile name"
     );
-    let base = ProjectDirs::from("", "", "whinchat")
-        .context("Could not determine config directory")?
-        .config_dir()
-        .to_path_buf();
+    let base = base_dir()?;
     Ok(if profile.is_empty() {
         base
     } else {
@@ -1318,9 +1349,7 @@ pub fn write_hub_summary(json: &str) -> Result<()> {
 pub const MAX_PINNED_ORGS: usize = 2;
 
 fn hub_pins_path() -> Result<PathBuf> {
-    let proj_dirs =
-        ProjectDirs::from("", "", "whinchat").context("Could not determine config directory")?;
-    Ok(proj_dirs.config_dir().join("hub-pins.json"))
+    Ok(base_dir()?.join("hub-pins.json"))
 }
 
 /// The orgs pinned to the app bar from "Activity in other accounts and
@@ -1360,8 +1389,9 @@ pub fn set_hub_pin(upn: &str, on: bool) -> Result<()> {
 
 /// The profile folders that already exist.
 pub fn profile_folders() -> Vec<String> {
-    ProjectDirs::from("", "", "whinchat")
-        .and_then(|d| fs::read_dir(d.config_dir().join("profiles")).ok())
+    base_dir()
+        .ok()
+        .and_then(|d| fs::read_dir(d.join("profiles")).ok())
         .into_iter()
         .flatten()
         .flatten()
@@ -2213,6 +2243,30 @@ mod storage_tests {
             .save_to(&fresh, Some(&other), false, &account)
             .unwrap();
         assert!(other.value.borrow().is_none());
+    }
+
+    /// A test that never signed in (no test configuration) reads and writes
+    /// a folder of the test run's own: the user's profile is out of reach.
+    #[test]
+    fn a_test_without_a_sign_in_cannot_reach_the_users_profile() {
+        let real = directories::ProjectDirs::from("", "", "whinchat")
+            .map(|d| d.config_dir().to_path_buf());
+        for dir in [
+            Config::config_dir().unwrap(),
+            profile_dir("").unwrap(),
+            profile_dir("other").unwrap(),
+            accounts_path().unwrap(),
+            hub_pins_path().unwrap(),
+        ] {
+            assert!(
+                dir.starts_with(std::env::temp_dir()),
+                "outside the test folder: {dir:?}"
+            );
+            assert!(real.as_ref().is_none_or(|r| !dir.starts_with(r)), "{dir:?}");
+        }
+        assert!(test_config::get().is_none(), "no sign-in is installed");
+        let c = Config::shared().unwrap();
+        assert!(c.get_refresh_token().is_none() && c.identity().is_none());
     }
 
     #[test]
