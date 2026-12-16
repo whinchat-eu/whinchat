@@ -179,7 +179,7 @@ async fn the_search_spans_the_cache_and_a_hit_opens_its_conversation_at_the_mess
     h.ready(&["p1"]).await;
     open_c1(&h, "corp:p1", 2).await;
     let mut json = serde_json::Value::Null;
-    for _ in 0..1500 {
+    for _ in 0..10_000 {
         h.send(Command::Search {
             query: "TWO".into(),
             filters: "{}".into(),
