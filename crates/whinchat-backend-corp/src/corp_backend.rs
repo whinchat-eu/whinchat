@@ -695,6 +695,8 @@ impl Backend for CorpBackend {
             people_search: true,
             edit_messages: guard.feature_allowed(feature::EDIT),
             delete_messages: guard.feature_allowed(feature::EDIT),
+            password_sign_in: false,
+            device_verification: false,
         }
     }
 

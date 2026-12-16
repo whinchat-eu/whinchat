@@ -14,8 +14,8 @@ pub mod i18n;
 pub mod model;
 pub mod privacy;
 pub mod security;
-pub mod verification;
 pub mod transfer;
+pub mod verification;
 
 pub use attachment::{
     Attachment, AttachmentChunk, AttachmentKind, AttachmentSource, AttachmentUpload, CHUNK_BYTES,
@@ -35,8 +35,8 @@ pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRec
 pub use security::{
     EndToEndInfo, ProtectionLevel, SecurityInfo, SecurityPolicy, TransportInfo, Verification,
 };
-pub use verification::{VerificationEmoji, VerificationId, VerificationInfo, VerificationState};
 pub use transfer::{DownloadGuard, Expect};
+pub use verification::{VerificationEmoji, VerificationId, VerificationInfo, VerificationState};
 
 #[cfg(test)]
 mod wire_tests {
