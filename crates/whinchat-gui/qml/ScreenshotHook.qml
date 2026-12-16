@@ -29,6 +29,7 @@ Item {
         case "trafficLog": window.openSettings("connections"); break
         case "backup": window.openSettings("backup"); break
         case "privacy": window.openSettings("privacy"); break
+        case "notifications": window.openSettings("notifications"); break
         case "security":
             if (App.currentKey !== "")
                 window.openSecurity(App.currentAccountId, App.currentConvId, App.currentTitle)

@@ -48,6 +48,12 @@ apple-native-keyring-store = "1"
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"
 
+# Desktop notifications and the launcher badge over the session bus (core/desktop.rs). The same
+# ashpd (and zbus 6) the corporate backend uses for the secret portal; only its notification
+# interface is added, no new crate.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "notification"] }
+
 [dev-dependencies]
 # The Talk backend's hooks for the integration test against the local instance.
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", features = ["test-support"] }

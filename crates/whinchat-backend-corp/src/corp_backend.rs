@@ -20,9 +20,9 @@ use tokio::sync::{broadcast, watch};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, ConnectionState, Conversation,
-    ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Message, MessageId,
-    Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod,
-    SignInPrompt, sanitize_filename,
+    ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Mention, Message,
+    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
+    SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt, sanitize_filename,
 };
 
 use whinchat_protocol::privacy::feature;
@@ -148,7 +148,7 @@ impl CorpBackend {
     }
 
     /// `future`, run with this backend's instance as the current one.
-    fn scoped<'a, T: Send + 'a>(
+    pub(crate) fn scoped<'a, T: Send + 'a>(
         &self,
         future: impl Future<Output = T> + Send + 'a,
     ) -> BoxFuture<'a, T> {
@@ -158,7 +158,7 @@ impl CorpBackend {
     /// Fails with `NotFound` unless `account` is the one this instance
     /// holds (its stored sign-in's identity, also after the tokens ended).
     /// Runs in the instance's scope.
-    fn holds(account: &AccountId) -> Result<()> {
+    pub(crate) fn holds(account: &AccountId) -> Result<()> {
         let config = Config::shared().map_err(|e| map_error(&e))?;
         let held = config.self_mri().into_iter().chain(config.object_id());
         if held.into_iter().any(|h| h.eq_ignore_ascii_case(&account.0)) {
@@ -254,29 +254,29 @@ pub(crate) fn map_error(e: &anyhow::Error) -> Error {
     Error::new(kind, text)
 }
 
-fn not_signed_in() -> Error {
+pub(crate) fn not_signed_in() -> Error {
     Error::new(ErrorKind::NotSignedIn, "No account is signed in")
 }
 
 /// A client with fresh tokens, or `NotSignedIn`.
-async fn client() -> Result<TeamsClient> {
+pub(crate) async fn client() -> Result<TeamsClient> {
     if !auth::has_credentials() {
         return Err(not_signed_in());
     }
     TeamsClient::new().await.map_err(|e| map_error(&e))
 }
 
-fn iso_to_ms(s: &str) -> Option<i64> {
+pub(crate) fn iso_to_ms(s: &str) -> Option<i64> {
     s.parse::<jiff::Timestamp>()
         .ok()
         .map(jiff::Timestamp::as_millisecond)
 }
 
-fn is_me(mri: &str, me: Option<&str>) -> bool {
+pub(crate) fn is_me(mri: &str, me: Option<&str>) -> bool {
     !mri.is_empty() && me.is_some_and(|m| m.eq_ignore_ascii_case(mri))
 }
 
-fn sender_of(name: &str, mri: &str) -> Sender {
+pub(crate) fn sender_of(name: &str, mri: &str) -> Sender {
     Sender {
         id: (!mri.is_empty()).then(|| AccountId(mri.to_string())),
         name: name.to_string(),
@@ -355,6 +355,10 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         sent_at_ms: iso_to_ms(&m.timestamp),
         attachments: m.files.iter().map(|n| sanitize_filename(n)).collect(),
         attachment_info: crate::attachments::infos(&m.file_records),
+        reactions: m.actions.reactions,
+        edited: m.actions.edited,
+        reply_to: m.actions.reply_to,
+        mentions: m.actions.mentions,
         ..Default::default()
     }
 }
@@ -409,7 +413,7 @@ fn presence_name(p: Presence) -> Result<&'static str> {
 }
 
 /// Events from one pushed event of the hub (an event can hold several).
-fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Event> {
+pub(crate) fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Event> {
     match e.kind {
         EventKind::Connected => vec![Event::Connection(ConnectionState::Connected)],
         EventKind::Disconnected => vec![Event::Connection(ConnectionState::Reconnecting)],
@@ -417,6 +421,7 @@ fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Ev
             .into_iter()
             .map(|p| {
                 let conversation = ConversationId(p.conversation_id);
+                let mentions = crate::teams_mentions::locate(&p.text, &p.mention_marks);
                 Event::Message(Message {
                     id: MessageId(p.message_id),
                     conversation,
@@ -425,6 +430,8 @@ fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Ev
                     text: p.text,
                     sent_at_ms: iso_to_ms(&p.time),
                     attachments: Vec::new(),
+                    reply_to: p.quote.as_ref().map(crate::trait_actions::reply_of),
+                    mentions,
                     ..Default::default()
                 })
             })
@@ -438,6 +445,8 @@ fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Ev
                         active: !t.stopped,
                     }),
             )
+            // Edits, deletions and reactions (`crate::trait_actions`).
+            .chain(crate::trait_actions::change_events(&e.json, me))
             .collect(),
         EventKind::Presence => presence::parse_push(&e.json, personal)
             .into_iter()
@@ -620,16 +629,26 @@ impl Backend for CorpBackend {
         // typing (received, and sent where the interface asks), presence
         // and link previews (Microsoft's preview service). The crate has
         // calendar, call and reaction code that the trait doesn't offer.
+        // Message actions (see `crate::trait_actions`): quotes and mentions
+        // on send, people search, and edit, delete and reactions unless the
+        // person switched them off (then they fail closed and the interface
+        // hides them).
+        let guard = self.guard();
         Capabilities {
             calendar: false,
             calls: false,
-            reactions: false,
+            reactions: guard.feature_allowed(feature::REACTIONS),
             attachments: true,
             max_attachment_bytes: crate::attachments::MAX_SEND_BYTES,
             read_receipts: true,
             typing_indicator: true,
             presence: true,
             link_previews: true,
+            replies: true,
+            mentions: true,
+            people_search: true,
+            edit_messages: guard.feature_allowed(feature::EDIT),
+            delete_messages: guard.feature_allowed(feature::EDIT),
             ..Capabilities::default()
         }
     }
@@ -1008,6 +1027,55 @@ impl Backend for CorpBackend {
         })
     }
 
+    fn send_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_send_with(account, conversation, message)
+    }
+
+    fn edit_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        text: &'a str,
+        mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_edit(account, conversation, message, text, mentions)
+    }
+
+    fn delete_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_delete(account, conversation, message)
+    }
+
+    fn react<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        emoji: &'a str,
+        action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_react(account, conversation, message, emoji, action)
+    }
+
+    fn search_people<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        self.act_search_people(account, query, limit)
+    }
+
     fn events<'a>(
         &'a self,
         account: &'a AccountId,
@@ -1285,7 +1353,9 @@ mod tests {
         let c = backend().capabilities();
         assert!(c.attachments && c.read_receipts && c.typing_indicator);
         assert!(c.presence && c.link_previews);
-        assert!(!c.calendar && !c.calls && !c.reactions);
+        assert!(!c.calendar && !c.calls);
+        assert!(c.reactions && c.replies && c.mentions && c.people_search);
+        assert!(c.edit_messages && c.delete_messages);
         assert_eq!(
             c.max_attachment_bytes,
             whinchat_protocol::MAX_ATTACHMENT_BYTES

@@ -2,12 +2,28 @@
 //!
 //! The Qt front end cannot be built without Qt, so the three readers of its
 //! files (store, traffic log, settings) are compiled here from their own
-//! source files; they depend on `fsutil` and nothing else of the front end.
+//! source files; they depend on `fsutil` and `ui` (a settings field) and nothing
+//! else of the front end.
 
 #![allow(dead_code, unexpected_cfgs, clippy::all, clippy::pedantic)]
 
 #[path = "../../crates/whinchat-gui/src/core/fsutil.rs"]
 pub mod fsutil;
+/// The two helpers of the core's `state` module that `notify` uses (the module
+/// itself needs the whole core).
+pub mod state {
+    pub fn now_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    pub fn conv_key(account: &str, conversation: &str) -> String {
+        format!("{account}|{conversation}")
+    }
+}
+#[path = "../../crates/whinchat-gui/src/core/notify.rs"]
+pub mod notify;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]
 pub mod settings;
 #[path = "../../crates/whinchat-gui/src/core/ui.rs"]

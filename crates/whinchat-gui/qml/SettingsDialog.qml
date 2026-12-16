@@ -7,7 +7,7 @@ import eu.whinchat.app
 // A list of pages on the left (a row of buttons above on narrow windows).
 Popup {
     id: root
-    readonly property var pages: ["general", "accounts", "areas", "security", "privacy", "cache", "backup", "connections"]
+    readonly property var pages: ["general", "accounts", "areas", "notifications", "security", "privacy", "cache", "backup", "connections"]
     property string page: "general"
     readonly property bool compact: width < 640
     signal addAccountRequested
@@ -114,6 +114,7 @@ Popup {
                 SettingsAreas {
                     id: areasPage
                 }
+                SettingsNotifications {}
                 SettingsSecurity {
                     id: securityPage
                 }

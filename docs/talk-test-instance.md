@@ -12,6 +12,8 @@ scripts/talk-instance.sh down        # remove container, volume, state dir
 ```
 
 Variables: `CONTAINER=podman|docker` (default podman), `TALK_PORT` (default 8443),
+`TALK_PREFIX` (default `whinchat-talk-test`; name and label of container, volume and marker, so a
+second instance with its own port and state directory runs next to the first without touching it),
 `TALK_STATE_DIR` (default `target/talk-instance`), `TALK_BRUTEFORCE=on|off`,
 `NEXTCLOUD_IMAGE`, `TALK_USERS` (default `alice bob`).
 

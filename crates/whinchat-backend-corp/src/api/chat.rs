@@ -653,6 +653,7 @@ fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Op
             Vec::new()
         },
         files: view.files.iter().map(|f| f.name.clone()).collect(),
+        actions: crate::trait_actions::ActionState::default(),
         file_records: view.files.clone(),
     })
 }
@@ -2802,6 +2803,9 @@ pub struct MessageInfo {
     pub html: String,
     pub flow: Vec<super::messages::FlowPart>,
     pub files: Vec<String>,
+    /// What the trait's message actions add (reactions, edit mark, quote,
+    /// mentions), see `crate::trait_actions`.
+    pub actions: crate::trait_actions::ActionState,
     /// The same files in detail (addresses, preview), for the trait's
     /// attachment list.
     pub file_records: Vec<super::files::FileAttachment>,
@@ -3536,7 +3540,9 @@ pub async fn read_messages_data(
             view.html.clear();
             view.flow.clear();
         }
-        if let Some(info) = tui_message(view, own_name.as_deref()) {
+        let actions = crate::trait_actions::state_of(m, &view);
+        if let Some(mut info) = tui_message(view, own_name.as_deref()) {
+            info.actions = actions;
             result.push(info);
         }
     }

@@ -25,6 +25,7 @@ use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
 
 mod cache;
+mod notify;
 mod process;
 mod settingsio;
 mod sync;

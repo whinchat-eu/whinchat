@@ -12,6 +12,7 @@
 #
 # Variables (all optional):
 #   CONTAINER=podman|docker   container engine (default: podman)
+#   TALK_PREFIX=whinchat-talk-test  name and label of container, volume, marker (use another to run a second instance)
 #   TALK_PORT=8443            HTTPS port on 127.0.0.1
 #   TALK_STATE_DIR=...        state directory (default: <repo>/target/talk-instance)
 #   TALK_BRUTEFORCE=on|off    Nextcloud brute-force protection (default: on)
@@ -22,7 +23,7 @@
 # listener is Apache on 127.0.0.1:$TALK_PORT inside the host's loopback.
 set -eu
 
-PREFIX=whinchat-talk-test
+PREFIX=${TALK_PREFIX:-whinchat-talk-test}
 CONTAINER=${CONTAINER:-podman}
 TALK_PORT=${TALK_PORT:-8443}
 NEXTCLOUD_IMAGE=${NEXTCLOUD_IMAGE:-docker.io/library/nextcloud:34.0.7-apache}

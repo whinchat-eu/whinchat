@@ -8,9 +8,12 @@
 mod backup;
 pub mod cache;
 pub mod demo;
+#[cfg(target_os = "linux")]
+pub mod desktop;
 mod fsutil;
 mod hub;
 mod i18n;
+pub mod notify;
 pub mod options;
 pub mod process;
 pub mod rows;
@@ -24,6 +27,7 @@ mod suggest;
 mod tests;
 mod themes;
 mod traffic;
+mod trayicon;
 pub mod ui;
 pub mod update;
 mod wipe;
@@ -151,6 +155,8 @@ pub enum Command {
     },
     /// The interface scrolled to the message of `jump_message`.
     ClearJump,
+    /// Notification settings, the pause, and what the notifications need from the window.
+    Notify(NotifyCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -158,6 +164,51 @@ pub enum Command {
         account: String,
         conversation: String,
     },
+}
+
+/// A user action of the notifications (see `core::notify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotifyCommand {
+    /// Notifications of an area on or off; `area` `""` is "All".
+    SetEnabled { area: String, on: bool },
+    /// The notifications of an area say that a message came, not what it says.
+    SetHideContent { area: String, on: bool },
+    /// The do-not-disturb rules of an area, a JSON array
+    /// `[{"days":[1..7],"start":"22:00","end":"07:00"}]`.
+    SetSchedule { area: String, rules_json: String },
+    /// Closing the window leaves the program in the tray.
+    SetCloseToTray(bool),
+    /// An area was deleted: its settings go too.
+    ForgetArea(String),
+    /// `30m`, `1h`, `tomorrow` or `off`.
+    Pause(String),
+    /// The window is shown and in use (or not).
+    WindowActive(bool),
+    /// The person clicked a notification (or the tray): show the window and open the conversation.
+    Open {
+        account: String,
+        conversation: String,
+    },
+    /// Show the window, without selecting anything (tray: Open).
+    Show,
+}
+
+/// What the `Notifications` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotifyView {
+    /// The saved settings, as in `gui.json`.
+    pub prefs_json: String,
+    /// The end of a manual pause in ms since the epoch, 0 for none.
+    pub paused_until_ms: i64,
+    pub close_to_tray: bool,
+    /// Unread messages of all accounts.
+    pub unread: u32,
+    /// `file://` address of the tray icon with the unread number, `""` for the plain app icon.
+    pub tray_icon: String,
+    /// Grows whenever the window is to be shown.
+    pub show_request: i32,
+    /// What a recording sink got (demo): `[{"title","body"}]`; `""` for a real sink.
+    pub recorded_json: String,
 }
 
 /// A backend the person can add an account of.
@@ -398,6 +449,12 @@ pub struct CoreConfig {
     /// Where the message cache keeps its keys; `None` has no cache (demo, tests). The
     /// real one is the OS keyring, tests hand in a fake.
     pub key_store: Option<Arc<dyn cache::KeyStore>>,
+    /// Where notifications go; `None` shows none (tests).
+    pub notify_sink: Option<Arc<dyn notify::NotificationSink>>,
+    /// The time and the zone of the local time; `None` is the system's time in UTC.
+    pub clock: Option<Arc<dyn notify::Clock>>,
+    /// Where the tray icon with the unread number is written; `None` makes none (tests, demo).
+    pub tray_dir: Option<PathBuf>,
     /// The supervisors of the backends that run in their own processes, by backend
     /// id. Empty for in-process and demo runs.
     pub controls: Vec<(String, process::Control)>,

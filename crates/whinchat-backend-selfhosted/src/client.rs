@@ -104,6 +104,11 @@ pub struct State {
     pub handshake_failed: Option<Instant>,
     /// The keyring refused the sign-in: it lives in memory only.
     pub memory_only: bool,
+    /// What the server's capabilities say Talk can do (see
+    /// [`crate::actions`]); `None` until asked.
+    pub talk: Option<(Instant, crate::actions::TalkCaps)>,
+    /// When asking for the capabilities last failed.
+    pub talk_failed: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -218,6 +223,7 @@ pub fn status_error(status: u16) -> Error {
         401 => ErrorKind::SessionExpired,
         403 => ErrorKind::PermissionDenied,
         404 => ErrorKind::NotFound,
+        409 => ErrorKind::Conflict,
         429 => ErrorKind::RateLimited,
         400 | 405 | 412 | 413 | 422 => ErrorKind::InvalidInput,
         // 507: the account or the server has no room left; waiting does not help.
@@ -275,6 +281,8 @@ impl Inner {
             handshake: None,
             handshake_failed: None,
             memory_only: false,
+            talk: None,
+            talk_failed: None,
         }));
         // (reqwest builds its TLS from the process default: ours, which
         // reports each handshake to the layer. Without it nothing is seen

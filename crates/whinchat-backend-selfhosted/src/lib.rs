@@ -51,11 +51,24 @@
 //! server `require_quantum_safe` refuses everything: no TLS, no such key
 //! exchange.
 //!
-//! Not offered: typing indicator, reactions, link previews, calls (Talk
+//! # Message actions
+//!
+//! Quotes (`replyTo`), mentions, edit, delete, reactions and people search
+//! for mention completion (see the `actions` module). What the server's Talk
+//! can do is read from its capabilities (`/ocs/v2.php/cloud/capabilities`,
+//! asked once and kept for an hour, when the room list or an action first
+//! needs it): until then, and for a Talk without the feature, the matching
+//! `Capabilities` flags are false and the action fails with `Unsupported`.
+//! Edit, delete and reactions can also be switched off by the person
+//! (`edit`, `reactions` in `PrivacySettings`): then they are hidden and fail
+//! with `PermissionDenied` before any request.
+//!
+//! Not offered: typing indicator, link previews, calls (Talk
 //! carries typing over signaling, which this backend does not speak), so
 //! those capabilities are false. Standard Talk rooms are not end-to-end
 //! encrypted: `SecurityInfo` says so.
 
+mod actions;
 mod attachments;
 mod backend;
 mod client;
@@ -71,6 +84,8 @@ mod talk;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+#[cfg(test)]
+mod actions_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]

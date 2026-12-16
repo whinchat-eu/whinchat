@@ -35,6 +35,10 @@
 //!   messages use; the messages name them. The switches are asked where the
 //!   markers are sent ([`crate::security::Guard::sends_typing`],
 //!   [`crate::security::Guard::sends_read_receipts`]).
+//! - Reactions, editing and deleting go to the same chat service hosts
+//!   (`reactions`, `edit`); the trait's actions ask the switch before any
+//!   request ([`crate::trait_actions`]). Quotes, mentions and the people
+//!   search for mentions use the hosts of the messages and the contacts.
 //! - GIFs and stickers have a host of their own, which the guard stops; the
 //!   download asks as well ([`crate::api::emoticons::fun_media_file`]).
 //! - External images have no flow: pictures of other hosts are not loaded
@@ -183,6 +187,24 @@ pub fn corp_sheet() -> DataSheet {
                 feature::READ_RECEIPTS,
                 chat_service_hosts(),
                 &[Presence],
+                false,
+                true,
+            ),
+            // Reactions, edits and deletions go to the chat service like
+            // messages do; the entries name them so the person can switch them
+            // off, and the code that sends them asks the switch itself (see
+            // the notes above).
+            flow(
+                feature::REACTIONS,
+                chat_service_hosts(),
+                &[Messages],
+                false,
+                true,
+            ),
+            flow(
+                feature::EDIT,
+                chat_service_hosts(),
+                &[Messages],
                 false,
                 true,
             ),
@@ -358,6 +380,8 @@ mod tests {
             feature::READ_RECEIPTS,
             feature::TYPING,
             feature::PRESENCE,
+            feature::REACTIONS,
+            feature::EDIT,
         ];
         for f in corp_sheet().flows {
             assert_eq!(

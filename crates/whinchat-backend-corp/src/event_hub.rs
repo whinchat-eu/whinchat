@@ -433,6 +433,11 @@ pub struct PushedMessage {
     /// When it arrived (`originalarrivaltime`, else `composetime`; ISO
     /// 8601), or "".
     pub time: String,
+    /// The message it quotes (the card at the top of a reply); `text` is
+    /// without it.
+    pub quote: Option<crate::api::messages::Quote>,
+    /// The mentions in its text, as the HTML shows them, with their ids.
+    pub mention_marks: Vec<crate::teams_mentions::Mark>,
 }
 
 /// The MRIs a message mentions, from `properties.mentions` (a JSON array,
@@ -467,7 +472,11 @@ fn message_events_in(events: &[Value]) -> Vec<PushedMessage> {
             if !(kind == "Text" || kind.starts_with("RichText")) {
                 return None;
             }
-            if r.get("skypeeditedid").is_some() || r.get("deletetime").is_some() {
+            if r.get("skypeeditedid").is_some()
+                || r.get("deletetime").is_some()
+                || crate::trait_actions::marked(r.pointer("/properties/edittime"))
+                || crate::trait_actions::marked(r.pointer("/properties/deletetime"))
+            {
                 return None;
             }
             let link = r
@@ -493,9 +502,14 @@ fn message_events_in(events: &[Value]) -> Vec<PushedMessage> {
                 .nth(1)
                 .map(|m| m.split('/').next().unwrap_or_default().to_string())
                 .filter(|m| !m.is_empty() && *m != message_id);
-            let text = crate::api::strip_html(r.get("content")?.as_str()?)
-                .trim()
-                .to_string();
+            let content = r.get("content")?.as_str()?;
+            let (quote, unquoted) = crate::api::messages::split_quote(content);
+            let text = crate::api::strip_html(&unquoted).trim().to_string();
+            let mention_marks = crate::teams_mentions::marks(
+                content,
+                r.pointer("/properties/mentions")
+                    .unwrap_or(&serde_json::Value::Null),
+            );
             let sender_mri = r
                 .get("from")
                 .and_then(|f| f.as_str())
@@ -527,6 +541,8 @@ fn message_events_in(events: &[Value]) -> Vec<PushedMessage> {
                 message_id,
                 root_id,
                 time,
+                quote,
+                mention_marks,
             })
         })
         .collect()
