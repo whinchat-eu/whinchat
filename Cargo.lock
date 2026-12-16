@@ -3792,6 +3792,7 @@ dependencies = [
  "tokio",
  "whinchat-backend-corp",
  "whinchat-backend-selfhosted",
+ "whinchat-backend-telegram",
  "whinchat-ipc",
  "whinchat-protocol",
  "whinchat-sandbox",

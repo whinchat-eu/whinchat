@@ -253,12 +253,13 @@ fn own_folders(
         let own = dir.join("profiles").join(&setup.profile);
         private_dir(&own)?;
         rw_dirs.push(own);
-        // Talk keeps one small file per profile in a shared folder, and its
-        // sign-in files are the only thing in it.
-        if setup.backend == "talk" {
-            let talk = dir.join("talk");
-            private_dir(&talk)?;
-            rw_dirs.push(talk);
+        // Talk and Telegram keep one small file per profile in a shared folder
+        // of their own (`talk`, `telegram`), and those files are the only
+        // thing in it (Telegram's database lies in the profile's own folder).
+        if matches!(setup.backend.as_str(), "talk" | "telegram") {
+            let shared = dir.join(&setup.backend);
+            private_dir(&shared)?;
+            rw_dirs.push(shared);
         }
         return Ok(());
     }
@@ -446,6 +447,27 @@ mod tests {
         };
         let p = Profile::for_host(&named, &env).unwrap();
         assert_eq!(p.rw_dirs, [base.join("profiles/mine")]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn telegram_gets_its_profile_folder_and_its_shared_folder_only() {
+        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-tg-{}", std::process::id()));
+        let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
+        let base = tmp.join("whinchat");
+        let setup = |backend: &str| HostSetup {
+            backend: backend.into(),
+            profile: "acct-1".into(),
+            ..HostSetup::default()
+        };
+        let p = Profile::for_host(&setup("telegram"), &env).unwrap();
+        assert_eq!(
+            p.rw_dirs,
+            [base.join("profiles/acct-1"), base.join("telegram")]
+        );
+        // Another backend does not get it.
+        let p = Profile::for_host(&setup("corp"), &env).unwrap();
+        assert_eq!(p.rw_dirs, [base.join("profiles/acct-1")]);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
