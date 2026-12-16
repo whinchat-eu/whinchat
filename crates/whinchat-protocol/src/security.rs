@@ -95,6 +95,7 @@ pub struct SecurityPolicy {
 mod tests {
     use super::*;
 
+    #[allow(clippy::fn_params_excessive_bools)] // four flags of a test table
     fn info(secure: bool, t_pq: bool, e2e: bool, e_pq: bool) -> SecurityInfo {
         SecurityInfo {
             transport: TransportInfo {
