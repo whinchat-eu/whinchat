@@ -35,6 +35,16 @@ async fn links_are_unfurled_by_the_app_that_claims_them() {
         200,
         json!({"access_token": "test-minted", "expires_in": 3600}),
     );
+    // A failed read of your apps isn't kept: the next look asks again.
+    forget_entitlements();
+    server.json("POST", ENTITLEMENTS_URL, 503, json!({}));
+    assert!(entitlements(&client).await.is_empty());
+    assert!(
+        ENTITLEMENTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none()
+    );
     server.on("POST", ENTITLEMENTS_URL, |req| {
         assert_eq!(req.json(), json!([]));
         assert_eq!(req.query("appbarview").as_deref(), Some("userpinned"));
@@ -70,9 +80,9 @@ async fn links_are_unfurled_by_the_app_that_claims_them() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(index().unwrap().len(), 3);
     let ents = server.requests_to(ENTITLEMENTS_URL);
-    assert_eq!(ents.len(), 1);
+    assert_eq!(ents.len(), 2, "the failed read, then the kept one");
     assert!(
-        ents[0]
+        ents[1]
             .header("authorization")
             .is_some_and(|a| a.starts_with("Bearer "))
     );

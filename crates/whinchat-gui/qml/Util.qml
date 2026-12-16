@@ -25,6 +25,19 @@ QtObject {
         }
     }
 
+    // Copies `items` into a ListModel row by row. Unlike a new array as model,
+    // this keeps the delegates and the view's scroll position.
+    function sync(model, items) {
+        for (let i = 0; i < items.length; i++) {
+            if (i < model.count)
+                model.set(i, items[i])
+            else
+                model.append(items[i])
+        }
+        if (model.count > items.length)
+            model.remove(items.length, model.count - items.length)
+    }
+
     function initials(name) {
         const parts = (name || "").trim().split(/\s+/).filter(p => p.length > 0)
         if (parts.length === 0)
@@ -46,7 +59,10 @@ QtObject {
     }
 
     // Clock time today, weekday within the last week, else a short date.
+    // 0 means "unknown" in the snapshot and gives "".
     function shortTime(ms) {
+        if (!(ms > 0))
+            return ""
         const loc = Qt.locale(language)
         const d = new Date(ms)
         const now = Date.now()
@@ -58,6 +74,8 @@ QtObject {
     }
 
     function clockTime(ms) {
+        if (!(ms > 0))
+            return ""
         return new Date(ms).toLocaleTimeString(Qt.locale(language), Locale.ShortFormat)
     }
 

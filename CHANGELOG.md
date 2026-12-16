@@ -55,7 +55,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The chat sync is skipped for personal accounts, which have no such service.
 - Cleanup: comments no longer refer to the former project, its CLI or UI toolkit; confirmations log through `tracing`; the `test-support` feature builds; the policy example path in the licence notes is complete.
 
+### Fixed
+
+- Pushed messages keep their send time; presence pushes for the own account
+  reach the GUI; the event stream ends at sign-out.
+- An HTTP 401 asks for a new sign-in instead of showing a service error.
+- After an account switch no chats, caches or sends of the earlier account
+  remain; a retry that was in flight is sent again after a restart.
+- The GUI keeps its scroll position on updates, follows new messages to the
+  real end, shows no 1970 dates for unknown times and names yesterday
+  correctly across a clock change.
+- A second sign-in answer no longer breaks the running sign-in; a language
+  switch also translates the shown error and the notes title.
+- The edit box keeps spaces between formatted words; more preview and error
+  texts are translated.
+- Smaller fixes: paging of tagged contacts, failed app lookups are not kept,
+  tab rename checks, link texts in tab descriptions, Trouter frame checks,
+  the keyring switch of the command line, Ctrl+C in `watch`.
+
 ### Security
 
 - Secret scan with gitleaks (pre-commit hook and CI), `cargo audit` and
   `cargo deny` in CI.
+- Fixes from a security review: terminal escapes in command line output,
+  size limits for downloads, token caches and table layouts, checked broker
+  requests and link-app patterns, token hosts for the chat service
+  aggregator, a pinned gitleaks checksum in CI.

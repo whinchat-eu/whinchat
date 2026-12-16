@@ -124,3 +124,24 @@ fn a_lone_angle_bracket_is_text_and_nothing_repeats() {
     let (html, _) = teams_html_with_media("<p>a</p>b <c", &[]);
     assert_eq!(html.matches("b ").count(), 1, "{html}");
 }
+
+#[test]
+fn the_edit_box_keeps_spaces_between_formatted_words() {
+    // Two words formatted apart, two mentions: the space between them
+    // stays; only white space between block tags goes.
+    let (html, _) = edit_form("<p><b>bold</b> <i>italic</i></p>\r\n<p>next</p>", &[], &[]);
+    assert_eq!(html, "<p><b>bold</b> <i>italic</i></p><p>next</p>");
+    let both = r#"<p><span class="mention">Ann</span> <span class="mention">Bob</span></p>"#;
+    let (html, _) = edit_form(
+        both,
+        &[],
+        &[
+            ("8:orgid:a".into(), "everyone".into()),
+            ("8:orgid:b".into(), "share-contact".into()),
+        ],
+    );
+    assert_eq!(
+        html,
+        r#"<p><a href="mention-everyone:8:orgid:a">Ann</a> <a href="mention-contact:8:orgid:b">Bob</a></p>"#
+    );
+}

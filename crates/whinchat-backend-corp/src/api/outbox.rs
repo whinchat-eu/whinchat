@@ -371,7 +371,7 @@ pub fn failure_text(pipeline: Option<&str>) -> String {
             tr_id("Message limit reached", "messaging:kbk4x8bad")
         }
         Some("SPAM_MESSAGE_DETECTED") => {
-            "This message might not meet Teams standards. Edit it, and try again.".into()
+            crate::i18n::tr("This message might not meet Teams standards. Edit it, and try again.")
         }
         Some("QUARANTINE_URLS_BLOCKED") => tr_id(
             "You can't send links in this message until the invite is accepted.",
@@ -905,6 +905,13 @@ impl Outbox {
         entries.retain(|o| {
             !(o.state == SendState::Delivered && now - o.arrival_ms > DELIVERED_KEEP_MS)
         });
+        // A Retry in flight (sent outside the queue) would stay Sending,
+        // where neither a replay nor Retry takes it: it goes in the queue.
+        for o in &mut entries {
+            if matches!(o.state, SendState::Sending | SendState::Retrying) {
+                o.queued = true;
+            }
+        }
         Arc::new(Self {
             entries: Mutex::new(entries),
             path,
@@ -1809,6 +1816,27 @@ mod tests {
         assert!(ob.for_conversation("19:b").is_empty());
         let reopened = Outbox::open(Some(path.clone()));
         assert!(reopened.entries.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A Retry still posting when the app stopped is replayed at the next
+    /// start rather than left Sending for good.
+    #[test]
+    fn a_retry_in_flight_is_replayed_after_a_restart() {
+        let dir = scratch("retry-in-flight");
+        let path = dir.join("outbox.json");
+        let ob = Outbox::open(Some(path.clone()));
+        let mut o = queued("19:a", "1");
+        o.state = SendState::Sending;
+        o.queued = false;
+        o.failures = 1;
+        ob.entries.lock().unwrap().push(o);
+        ob.save_and_notify();
+        let reopened = Outbox::open(Some(path.clone()));
+        assert_eq!(
+            reopened.queue_head("19:a").map(|o| o.client_message_id),
+            Some("1".to_string())
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

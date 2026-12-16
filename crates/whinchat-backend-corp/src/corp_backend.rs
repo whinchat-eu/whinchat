@@ -200,7 +200,7 @@ fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Ev
                     from_me: is_me(&p.sender_mri, me),
                     sender: sender_of(&p.sender_name, &p.sender_mri),
                     text: p.text,
-                    sent_at_ms: None,
+                    sent_at_ms: iso_to_ms(&p.time),
                     attachments: Vec::new(),
                 })
             })
@@ -208,7 +208,12 @@ fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Ev
         EventKind::Presence => presence::parse_push(&e.json, personal)
             .into_iter()
             .map(|p: UserPresence| Event::Presence {
-                account: AccountId(p.mri),
+                // (The account's own id as `accounts` gives it, whatever the
+                // case the push spells it in.)
+                account: AccountId(match me {
+                    Some(m) if is_me(&p.mri, me) => m.to_string(),
+                    _ => p.mri,
+                }),
                 presence: presence_from(&p.availability),
             })
             .collect(),
@@ -227,7 +232,8 @@ impl CorpBackend {
             .await
             .map_err(|e| map_error(&e))?;
         Ok(Some(Account {
-            id: AccountId(info.id),
+            // The MRI, as message senders and presence events name people.
+            id: AccountId(client.self_mri().unwrap_or(info.id)),
             display_name: info.display_name,
             kind: if client.is_personal() {
                 AccountKind::Personal
@@ -499,26 +505,39 @@ impl Backend for CorpBackend {
             let me = client.self_mri();
             let personal = client.is_personal();
             let rx = event_hub::subscribe();
+            let stop = self.stop_sender().subscribe();
             self.start_listening();
-            let stream = futures::stream::unfold(
-                (rx, VecDeque::<Event>::new(), me),
-                move |(mut rx, mut queue, me)| async move {
-                    loop {
-                        if let Some(e) = queue.pop_front() {
-                            return Some((e, (rx, queue, me)));
-                        }
-                        match rx.recv().await {
-                            Ok(raw) => queue.extend(events_from(&raw, me.as_deref(), personal)),
-                            Err(broadcast::error::RecvError::Lagged(_)) => {}
-                            Err(broadcast::error::RecvError::Closed) => return None,
-                        }
-                    }
-                },
-            );
-            let stream: BoxStream<'static, Event> = Box::pin(stream);
-            Ok(stream)
+            Ok(event_stream(rx, stop, me, personal))
         })
     }
+}
+
+/// The backend's events from the hub's. The hub outlives the backend, so
+/// the stream ends on the stop signal (sign-out or drop) instead.
+fn event_stream(
+    rx: broadcast::Receiver<event_hub::Event>,
+    stop: watch::Receiver<bool>,
+    me: Option<String>,
+    personal: bool,
+) -> BoxStream<'static, Event> {
+    Box::pin(futures::stream::unfold(
+        (rx, VecDeque::<Event>::new(), me, stop),
+        move |(mut rx, mut queue, me, mut stop)| async move {
+            loop {
+                if let Some(e) = queue.pop_front() {
+                    return Some((e, (rx, queue, me, stop)));
+                }
+                tokio::select! {
+                    r = rx.recv() => match r {
+                        Ok(raw) => queue.extend(events_from(&raw, me.as_deref(), personal)),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                    _ = stop.wait_for(|s| *s) => return None,
+                }
+            }
+        },
+    ))
 }
 
 /// A sign-in error: the reason the service gave, when it is one we know.
@@ -536,6 +555,24 @@ fn map_sign_in_error(e: &anyhow::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_expired_session_asks_for_a_sign_in_through_the_context() {
+        let http = |status| HttpError {
+            status,
+            url: "https://example.com/x".into(),
+            body: "hello".into(),
+            retry_after: None,
+        };
+        let e = anyhow::Error::new(http(401)).context("Token rejected");
+        let mapped = map_error(&e);
+        assert_eq!(mapped.kind(), ErrorKind::SessionExpired);
+        assert!(!mapped.to_string().contains("example.com"));
+        assert_eq!(
+            map_error(&anyhow::Error::new(http(429))).kind(),
+            ErrorKind::RateLimited
+        );
+    }
 
     #[test]
     fn availability_names_map_both_ways() {
@@ -598,6 +635,53 @@ mod tests {
         assert!(!b.listening.load(Ordering::SeqCst));
         // The next listener gets a channel that isn't stopped.
         assert!(!*b.stop_sender().subscribe().borrow());
+    }
+
+    #[test]
+    fn pushed_messages_keep_their_time_and_own_presence_its_account() {
+        let chat = event_hub::Event {
+            kind: EventKind::Chat,
+            json: r#"{"resourceType":"NewMessage","resource":{"id":"1","messagetype":"Text","content":"hello","from":"https://x/v1/users/ME/contacts/8:orgid:me","originalarrivaltime":"2026-12-04T20:00:00.000Z","conversationLink":"https://x/v1/users/ME/conversations/19:a@thread.v2"}}"#.into(),
+        };
+        let [Event::Message(m)] = &events_from(&chat, Some("8:orgid:me"), false)[..] else {
+            panic!("one message expected");
+        };
+        assert_eq!(m.sent_at_ms, Some(1_796_414_400_000));
+        assert!(m.from_me);
+        let presence = event_hub::Event {
+            kind: EventKind::Presence,
+            json: r#"{"presence":[{"mri":"8:orgid:ME","presence":{"availability":"Busy"}}]}"#
+                .into(),
+        };
+        assert_eq!(
+            events_from(&presence, Some("8:orgid:me"), false),
+            vec![Event::Presence {
+                account: AccountId("8:orgid:me".into()),
+                presence: Presence::Busy
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn signing_out_ends_the_event_stream() {
+        use futures::StreamExt;
+        let b = CorpBackend::new();
+        let mut s = event_stream(
+            event_hub::subscribe(),
+            b.stop_sender().subscribe(),
+            None,
+            false,
+        );
+        b.stop_listening();
+        assert!(s.next().await.is_none());
+        let mut s = event_stream(
+            event_hub::subscribe(),
+            b.stop_sender().subscribe(),
+            None,
+            false,
+        );
+        drop(b);
+        assert!(s.next().await.is_none());
     }
 
     #[tokio::test]

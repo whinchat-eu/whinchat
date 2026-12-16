@@ -618,6 +618,22 @@ pub fn description_html(md: &str) -> String {
             .replace('>', "&gt;")
             .replace('"', "&quot;")
     }
+    /// Where the link text that `s` opens ends (its matching `]`; brackets
+    /// inside nest, escaped ones don't count), as markdown-it reads it.
+    fn label_end(s: &str) -> Option<usize> {
+        let (mut depth, mut escaped) = (0usize, false);
+        for (i, c) in s.char_indices().skip(1) {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '[' => depth += 1,
+                ']' if depth == 0 => return Some(i),
+                ']' => depth -= 1,
+                _ => {}
+            }
+        }
+        None
+    }
     fn inline(s: &str) -> String {
         let mut out = String::new();
         let mut rest = s;
@@ -630,7 +646,8 @@ pub fn description_html(md: &str) -> String {
                 continue;
             }
             if rest.starts_with('[')
-                && let Some(close) = rest.find("](")
+                && let Some(close) = label_end(rest)
+                && rest[close..].starts_with("](")
                 && let Some(end) = rest[close + 2..].find(')')
                 && rest[close + 2..].starts_with("https://")
             {
@@ -1193,7 +1210,7 @@ pub fn rename_error(name: &str, others: &[String]) -> Option<String> {
     if trimmed.is_empty() {
         Some(tr_id("Name is required", "extensibility:k7hld280c"))
     } else if name.chars().count() > 128 {
-        Some("Tab name cannot exceed 128 characters.".into())
+        Some(crate::i18n::tr("Tab name cannot exceed 128 characters."))
     } else if others
         .iter()
         .any(|o| o.trim().to_lowercase() == trimmed.to_lowercase())
@@ -1207,14 +1224,16 @@ pub fn rename_error(name: &str, others: &[String]) -> Option<String> {
     }
 }
 
-/// Rename a tab, as Teams saves it (`UpdatePinnedTabs` with the new name).
+/// Rename a tab, as Teams saves it (`UpdatePinnedTabs` with the new name,
+/// stored URI-encoded as Teams stores tab names).
 pub async fn rename(client: &TeamsClient, channel_id: &str, tab: &str, name: &str) -> Result<()> {
     check_tab(tab)?;
     let tabs = pinned(client, channel_id).await?;
+    // The names as shown: the stored ones are URI-encoded ("Team%20Notebook").
     let others: Vec<String> = tabs
         .iter()
         .filter(|t| str_at(t, "/id") != tab)
-        .map(|t| str_at(t, "/name"))
+        .map(|t| super::tab_add::display_name(&str_at(t, "/name")))
         .collect();
     if let Some(e) = rename_error(name, &others) {
         bail!(e);
@@ -1223,7 +1242,7 @@ pub async fn rename(client: &TeamsClient, channel_id: &str, tab: &str, name: &st
         .into_iter()
         .find(|t| str_at(t, "/id") == tab)
         .context("No such tab")?;
-    t["name"] = serde_json::json!(name.trim());
+    t["name"] = serde_json::json!(super::tab_add::stored_name(name, &[]));
     patch_pinned(client, channel_id, &[t]).await
 }
 

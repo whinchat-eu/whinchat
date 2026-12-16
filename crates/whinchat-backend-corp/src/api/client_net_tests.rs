@@ -175,7 +175,10 @@ async fn error_answers_name_the_status_and_keep_the_wait_the_service_asked_for()
 
     let e = client.graph_get("/denied").await.unwrap_err();
     assert!(format!("{e}").contains("401 Unauthorized"), "{e}");
-    assert!(e.downcast_ref::<HttpError>().is_none());
+    // Still an HttpError underneath, so the backend maps it to an expired
+    // sign-in.
+    assert_eq!(e.downcast_ref::<HttpError>().map(|h| h.status), Some(401));
+    assert!(throttle_wait(&e, Duration::from_secs(2)).is_none());
 }
 
 #[tokio::test]

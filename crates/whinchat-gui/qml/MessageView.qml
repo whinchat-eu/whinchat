@@ -17,7 +17,7 @@ Rectangle {
         return list.map((m, i) => {
             const prev = i > 0 ? list[i - 1] : null
             return Object.assign({}, m, {
-                showDay: !prev || !Util.sameDay(prev.sentAtMs, m.sentAtMs),
+                showDay: m.sentAtMs > 0 && (!prev || !Util.sameDay(prev.sentAtMs, m.sentAtMs)),
                 showSender: !m.fromMe && (!prev || prev.fromMe || prev.sender !== m.sender
                     || !Util.sameDay(prev.sentAtMs, m.sentAtMs))
             })
@@ -30,6 +30,12 @@ Rectangle {
 
     color: Theme.canvas
     onHasConversationChanged: if (hasConversation && !narrow) focusInput()
+    onItemsChanged: Util.sync(rows, items)
+    Component.onCompleted: Util.sync(rows, items)
+
+    ListModel {
+        id: rows
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -95,7 +101,7 @@ Rectangle {
                 anchors.fill: parent
                 visible: root.hasConversation && root.items.length > 0
                 clip: true
-                model: root.items
+                model: rows
                 spacing: 3
                 topMargin: Theme.s3
                 bottomMargin: Theme.s3
@@ -106,13 +112,19 @@ Rectangle {
 
                 // Stick to the newest message unless the user scrolled up.
                 onContentYChanged: follow = atYEnd
-                onContentHeightChanged: if (follow) Qt.callLater(positionViewAtEnd)
-                onCountChanged: if (follow) Qt.callLater(positionViewAtEnd)
+                onContentHeightChanged: if (follow) Qt.callLater(toEnd)
+                onHeightChanged: if (follow) Qt.callLater(toEnd)
+                onCountChanged: if (follow) Qt.callLater(toEnd)
+                // positionViewAtEnd stops short of bottomMargin, where atYEnd (and so follow) is still false.
+                function toEnd() {
+                    positionViewAtEnd()
+                    contentY = Math.max(originY - topMargin, originY + contentHeight + bottomMargin - height)
+                }
                 Connections {
                     target: App
                     function onCurrentConversationChanged() {
                         list.follow = true
-                        Qt.callLater(list.positionViewAtEnd)
+                        Qt.callLater(list.toEnd)
                     }
                 }
                 delegate: MessageBubble {

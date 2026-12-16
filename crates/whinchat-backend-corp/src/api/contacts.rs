@@ -1390,7 +1390,7 @@ pub async fn tagged(client: &TeamsClient) -> Result<Vec<(String, String, String)
     for _ in 0..20 {
         let mut url = format!("{base}/beta/contactsv3/?pageSize=1000");
         if !skip.is_empty() {
-            url.push_str(&format!("&skipToken={skip}"));
+            url.push_str(&format!("&skipToken={}", enc(&skip)));
         }
         let v: serde_json::Value = client
             .http()

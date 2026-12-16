@@ -7,8 +7,15 @@ Item {
     property double ms
 
     readonly property string label: Util.sameDay(ms, Date.now()) ? App.tr("time-today", App.revision)
-        : Util.sameDay(ms, Date.now() - 86400000) ? App.tr("time-yesterday", App.revision)
+        : Util.sameDay(ms, yesterday()) ? App.tr("time-yesterday", App.revision)
         : Util.longDate(ms)
+
+    // The calendar day before today; "now - 24 h" misses it after a 23-hour DST day.
+    function yesterday() {
+        const d = new Date()
+        d.setDate(d.getDate() - 1)
+        return d.getTime()
+    }
 
     height: 36
     Accessible.role: Accessible.StaticText

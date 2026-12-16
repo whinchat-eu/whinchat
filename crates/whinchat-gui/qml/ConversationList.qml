@@ -14,6 +14,13 @@ Item {
         return f === "" ? all : all.filter(c => c.title.toLowerCase().includes(f))
     }
 
+    onShownChanged: Util.sync(rows, shown)
+    Component.onCompleted: Util.sync(rows, shown)
+
+    ListModel {
+        id: rows
+    }
+
     function focusList() {
         view.forceActiveFocus()
     }
@@ -26,12 +33,13 @@ Item {
         id: view
         anchors.fill: parent
         clip: true
-        model: root.shown
+        model: rows
         spacing: 2
         keyNavigationEnabled: true
         activeFocusOnTab: true
         boundsBehavior: Flickable.StopAtBounds
-        currentIndex: root.currentIndexOf(App.currentConversation)
+        // rows.count: evaluate again once the rows are synced.
+        currentIndex: rows.count > 0 ? root.currentIndexOf(App.currentConversation) : -1
         Accessible.role: Accessible.List
         Accessible.name: App.tr("conversations-title", App.revision)
         ScrollBar.vertical: AppScrollBar { night: true }

@@ -741,7 +741,7 @@ where
                         // On the first message_loss after connect, re-register
                         // the chat (CDL) entry with the 1.9 template, as the
                         // Teams clients do.
-                        if !personal && !cdl_reregistered && frame.text.contains("trouter.message_loss") {
+                        if !personal && !cdl_reregistered && is_message_loss(&frame.text) {
                             cdl_reregistered = true;
                             if let Some(ref reg_url) = session.registrar_url {
                                 let (h, tok, reg, surl, ep) = (
@@ -1167,6 +1167,20 @@ fn decode_body(body: String, gzip_header: bool) -> (Option<String>, Option<serde
         }
         None => (None, None),
     }
+}
+
+/// Whether a frame is Trouter's `trouter.message_loss` event: a `5:` event
+/// frame whose top-level `name` says so. Not a search of the text, which
+/// holds message content a peer wrote.
+fn is_message_loss(text: &str) -> bool {
+    const NAME: &str = "trouter.message_loss";
+    let Some(after_5) = text.strip_prefix("5:").filter(|t| t.contains(NAME)) else {
+        return false;
+    };
+    after_5
+        .find("::")
+        .and_then(|pos| parse_json(&after_5[pos + 2..]))
+        .is_some_and(|v| v.get("name").and_then(serde_json::Value::as_str) == Some(NAME))
 }
 
 /// The app a `5:` event frame is addressed to: its top-level `to` field.
@@ -1993,6 +2007,31 @@ mod data_frame_tests {
         assert!(!super::is_ack_of("6:::12", 1));
         assert!(!super::is_ack_of("5:1+::{}", 1));
         assert!(super::is_ack_of("6:::10+[]", 10));
+    }
+
+    /// Only Trouter's own `trouter.message_loss` event re-registers the
+    /// chat entry, not a pushed message whose text names it.
+    #[test]
+    fn message_loss_is_the_event_not_a_message_naming_it() {
+        assert!(super::is_message_loss(
+            r#"5:9::{"name":"trouter.message_loss"}"#
+        ));
+        assert!(super::is_message_loss(
+            r#"5:::{"name":"trouter.message_loss","args":[]}"#
+        ));
+        let chat = serde_json::json!({"resourceType": "NewMessage",
+            "resource": {"content": "hello trouter.message_loss"}})
+        .to_string();
+        let push = format!(
+            "3:::{}",
+            serde_json::json!({"id": 5, "url": "/v4/f/abc/messaging", "body": chat})
+        );
+        assert!(!super::is_message_loss(&push));
+        assert!(!super::is_message_loss(&format!("5:3::{chat}")));
+        assert!(!super::is_message_loss(
+            r#"5:9::{"name":"x","args":["trouter.message_loss"]}"#
+        ));
+        assert!(!super::is_message_loss("5:9::trouter.message_loss"));
     }
 
     /// A session's endpoints are withdrawn when it ends, but never a newer

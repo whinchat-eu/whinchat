@@ -2562,7 +2562,8 @@ pub async fn name_events(client: &TeamsClient, chat_id: &str, out: &mut [Message
     }
     for f in out.iter_mut().filter_map(|m| m.forward.as_mut()) {
         if f.sender_name.is_empty() {
-            f.sender_name = cached_name(&f.sender_mri).unwrap_or_else(|| "Unknown user".into());
+            f.sender_name = cached_name(&f.sender_mri)
+                .unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"));
         }
     }
     let meeting = chat_id.starts_with("19:meeting_");
@@ -3199,11 +3200,8 @@ struct ChannelMeeting {
 /// `<conversationUrl>`.
 fn channel_meeting(m: &serde_json::Value, content: &str) -> ChannelMeeting {
     let props = m.get("properties");
-    let meeting: serde_json::Value = props
-        .and_then(|p| p.get("meeting"))
-        .and_then(|v| v.as_str())
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default();
+    // (As the message's header reads it: a JSON string or an object.)
+    let meeting = meeting_prop(m);
     let tag = |t: &str| {
         content
             .split(&format!("<{t}>"))
@@ -3224,7 +3222,7 @@ fn channel_meeting(m: &serde_json::Value, content: &str) -> ChannelMeeting {
     };
     ChannelMeeting {
         join_url: s(&meeting, "meetingJoinUrl"),
-        title: s(&meeting, "meetingtitle"),
+        title: meeting_title_of(&meeting),
         started_at,
         conversation_url: tag("conversationUrl"),
         linked_root: props.map_or_default(|p| s(p, "linkedRootMessageId")),
@@ -3568,12 +3566,12 @@ fn view_of(m: &serde_json::Value, me: &str, own_name: &str) -> Option<MessageVie
     }
     let text = if text.is_empty() && !videos.is_empty() {
         // Teams' default text for a clip (videoMessage.video_preview_default_text).
-        "Video Clip".to_string()
+        crate::i18n::tr("Video Clip")
     } else if text.is_empty() && (!images.is_empty() || !media.is_empty()) {
-        "Image".to_string()
+        crate::i18n::tr("Image")
     } else if text.is_empty() && !cards.is_empty() {
         // Teams' preview of a message that is only cards.
-        "Sent a card".to_string()
+        crate::i18n::tr_id("Sent a card", "messaging:k8dmn31tp")
     } else {
         text
     };
@@ -4974,7 +4972,7 @@ fn mentions_as_tokens(html: &str, mentions: &[(String, String)]) -> String {
     out
 }
 
-/// HTML without the line breaks and spaces between its tags (the UI toolkit's editor
+/// HTML without the line breaks (and spaces with them) between its tags (the UI toolkit's editor
 /// would keep them as a space, sent back as `<p> </p>`).
 fn between_tags_trimmed(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
@@ -4983,7 +4981,9 @@ fn between_tags_trimmed(html: &str) -> String {
         out.push_str(&rest[..=i]);
         rest = &rest[i + 1..];
         let ws = rest.len() - rest.trim_start().len();
-        if rest[ws..].starts_with('<') {
+        // (Only a run with a line break: a space between two formatted
+        // words or two mentions is the text's own.)
+        if rest[ws..].starts_with('<') && rest[..ws].contains(['\n', '\r']) {
             rest = &rest[ws..];
         }
     }
@@ -10714,6 +10714,14 @@ mod channel_meeting_tests {
         assert_eq!(c.linked_root, "");
         let linked = serde_json::json!({"properties": {"linkedRootMessageId": "1794373384701"}});
         assert_eq!(channel_meeting(&linked, "").linked_root, "1794373384701");
+        // The meeting as an object, its title as `meetingTitle`: read as
+        // the message's header reads it (the start kept the header's title).
+        let object = serde_json::json!({"properties": {"meeting": {"meetingTitle": "Test meeting", "meetingJoinUrl": "https://teams.example.com/l/x"}}});
+        let c = channel_meeting(&object, "");
+        assert_eq!(
+            (c.title.as_str(), c.join_url.as_str()),
+            ("Test meeting", "https://teams.example.com/l/x")
+        );
     }
 
     /// A scheduled channel meeting's post (as the chat service sent

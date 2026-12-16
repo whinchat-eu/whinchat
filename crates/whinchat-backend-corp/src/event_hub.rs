@@ -429,6 +429,9 @@ pub struct PushedMessage {
     pub message_id: String,
     /// A channel reply: the post it replies to (its thread).
     pub root_id: Option<String>,
+    /// When it arrived (`originalarrivaltime`, else `composetime`; ISO
+    /// 8601), or "".
+    pub time: String,
 }
 
 /// The MRIs a message mentions, from `properties.mentions` (a JSON array,
@@ -508,6 +511,11 @@ fn message_events_in(events: &[Value]) -> Vec<PushedMessage> {
                 .pointer("/properties/importance")
                 .and_then(|i| i.as_str())
                 .is_some_and(|i| i.eq_ignore_ascii_case("urgent"));
+            let time = ["originalarrivaltime", "composetime"]
+                .iter()
+                .find_map(|k| r.get(*k)?.as_str().filter(|t| !t.is_empty()))
+                .unwrap_or_default()
+                .to_string();
             Some(PushedMessage {
                 conversation_id,
                 sender_name,
@@ -517,6 +525,7 @@ fn message_events_in(events: &[Value]) -> Vec<PushedMessage> {
                 urgent,
                 message_id,
                 root_id,
+                time,
             })
         })
         .collect()
@@ -665,6 +674,12 @@ mod tests {
         assert_eq!(got[0].sender_mri, "8:orgid:abc");
         assert_eq!(got[0].conversation_id, "19:a_b@unq.gbl.spaces");
         assert_eq!(got[0].root_id, None);
+        assert_eq!(got[0].time, "");
+        let timed = m.replace(
+            r#""content""#,
+            r#""originalarrivaltime":"2026-12-04T20:00:00.000Z","content""#,
+        );
+        assert_eq!(message_events(&timed)[0].time, "2026-12-04T20:00:00.000Z");
         let typing = m.replace("RichText/Html", "Control/Typing");
         assert!(message_events(&typing).is_empty());
     }

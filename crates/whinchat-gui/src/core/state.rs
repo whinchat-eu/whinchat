@@ -172,7 +172,8 @@ pub struct State {
     sign_in_state: &'static str,
     sign_in_url: String,
     sign_in_code: String,
-    error: String,
+    /// Fluent key of the shown error (`""` for none), translated when shown.
+    error: &'static str,
     busy: u32,
     language: String,
     theme: String,
@@ -201,7 +202,7 @@ impl State {
             sign_in_state: "idle",
             sign_in_url: String::new(),
             sign_in_code: String::new(),
-            error: String::new(),
+            error: "",
             busy: 0,
             language: language.to_string(),
             theme: theme.to_string(),
@@ -230,6 +231,15 @@ impl State {
             self.language = code.to_string();
             self.loc = i18n::localizer(code);
             self.revision += 1;
+            // The notes chat's title is a translated text.
+            let title = self.selected.as_ref().and_then(|sel| {
+                let c = self.slots.get(sel.backend)?;
+                let c = c.conversations.iter().find(|c| c.id == sel.id)?;
+                Some(self.display_title(c))
+            });
+            if let Some(title) = title {
+                self.title = title;
+            }
         }
     }
 
@@ -238,11 +248,11 @@ impl State {
     }
 
     pub fn set_error(&mut self, kind: ErrorKind) {
-        self.error = self.tr(error_key(kind), None);
+        self.error = error_key(kind);
     }
 
     pub fn clear_error(&mut self) {
-        self.error.clear();
+        self.error = "";
     }
 
     pub fn add_busy(&mut self, delta: i32) {
@@ -251,7 +261,19 @@ impl State {
 
     // ---- loading results ----
 
+    /// Another active account forgets the old one's conversations, unread
+    /// counters and selection (a send would go out as the new account).
     pub fn set_accounts(&mut self, backend: usize, accounts: Vec<Account>) {
+        let active = |list: &[Account]| list.iter().find(|a| a.active).map(|a| a.id.clone());
+        if let Some(s) = self.slots.get(backend)
+            && !s.accounts.is_empty()
+            && active(&s.accounts) != active(&accounts)
+        {
+            // The live connection is the backend's, not the account's.
+            let connection = s.connection;
+            self.clear_backend(backend);
+            self.set_connection(backend, connection);
+        }
         if let Some(s) = self.slots.get_mut(backend) {
             s.accounts = accounts;
         }
@@ -499,7 +521,7 @@ impl State {
     }
 
     pub fn sign_in_prompt(&mut self, browser: bool, url: &str, code: Option<&str>) {
-        self.error.clear();
+        self.error = "";
         self.sign_in_state = if browser { "browser" } else { "waiting" };
         self.sign_in_url = url.to_string();
         self.sign_in_code = code.unwrap_or_default().to_string();
@@ -520,7 +542,7 @@ impl State {
     /// Leaves a `failed` sign-in together with its error text.
     pub fn sign_in_cancel(&mut self) {
         if self.sign_in_state == "failed" {
-            self.error.clear();
+            self.error = "";
         }
         self.sign_in_reset();
     }
@@ -605,7 +627,11 @@ impl State {
             sign_in_state: self.sign_in_state.into(),
             sign_in_url: self.sign_in_url.clone(),
             sign_in_code: self.sign_in_code.clone(),
-            error_text: self.error.clone(),
+            error_text: if self.error.is_empty() {
+                String::new()
+            } else {
+                self.tr(self.error, None)
+            },
             language: self.language.clone(),
             theme: self.theme.clone(),
             revision: self.revision,

@@ -255,7 +255,9 @@ impl Inner {
     /// Browser flow: the person pasted the address the browser ended on.
     fn complete_sign_in(self: &Arc<Self>, address: Option<String>) {
         let Some(address) = address else { return };
-        let Some((idx, prompt)) = lock(&self.tasks).prompt.clone() else {
+        // Taken, not copied: a second address (double submit, a repeated
+        // redirect) must not abort the running exchange and redo it.
+        let Some((idx, prompt)) = lock(&self.tasks).prompt.take() else {
             return;
         };
         let inner = self.clone();

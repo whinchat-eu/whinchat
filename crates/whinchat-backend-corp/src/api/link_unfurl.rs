@@ -632,9 +632,15 @@ async fn entitlements(client: &TeamsClient) -> std::collections::HashMap<String,
         return e;
     }
     let gen_ = ENTITLEMENTS_GEN.load(std::sync::atomic::Ordering::SeqCst);
-    let e = super::app_details::entitlements(client)
-        .await
-        .unwrap_or_default();
+    let e = match super::app_details::entitlements(client).await {
+        Ok(e) => e,
+        Err(e) => {
+            // Not kept: a failed read would count every app as not installed
+            // for the rest of the session.
+            tracing::debug!("your apps unavailable: {e:#}");
+            return std::collections::HashMap::new();
+        }
+    };
     let mut kept = ENTITLEMENTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

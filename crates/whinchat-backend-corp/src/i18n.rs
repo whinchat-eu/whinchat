@@ -40,8 +40,18 @@ pub(crate) const MESSAGES: &[(&str, &str)] = &[
     ("Be right back", "presence-brb"),
     ("Busy", "presence-busy"),
     ("Do not disturb", "presence-dnd"),
+    ("Image", "media-image"),
     ("Offline", "presence-offline"),
     ("Page", "tab-default-name"),
+    (
+        "Tab name cannot exceed 128 characters.",
+        "tab-name-too-long",
+    ),
+    (
+        "This message might not meet Teams standards. Edit it, and try again.",
+        "send-spam-detected",
+    ),
+    ("Video Clip", "media-video"),
     ("calling:k1yau8i0o_mf", "duration-history-short"),
     ("calling:kc0xcnca0_mf", "duration-history-long"),
     ("channels:k2aqdncie", "layout-posts"),
@@ -371,6 +381,17 @@ mod tests {
             .filter_map(|l| l.split_once(" =").map(|(id, _)| id))
             .filter(|id| id.chars().next().is_some_and(|c| c.is_ascii_lowercase()))
             .collect()
+    }
+
+    #[test]
+    fn no_message_is_defined_twice() {
+        // Fluent keeps the last of two messages with one id without a word.
+        for (lang, src) in SOURCES {
+            let mut ids = defined(src);
+            ids.sort_unstable();
+            let twice: Vec<_> = ids.windows(2).filter(|w| w[0] == w[1]).collect();
+            assert!(twice.is_empty(), "{lang}: {twice:?}");
+        }
     }
 
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

@@ -443,6 +443,35 @@ async fn renames_are_checked_and_saved_trimmed() {
     assert_eq!(patched(&server, channel).len(), 1);
 }
 
+/// Stored names are URI-encoded: a name in use is found as it is shown, and
+/// the new name is stored encoded.
+#[tokio::test]
+async fn renames_compare_and_store_names_as_teams_keeps_them() {
+    let server = MockServer::start();
+    let client = server.sign_in();
+    server.mint_tokens();
+    let channel = "19:tabs-rename-encoded@thread.tacv2";
+    let (a, b) = (new_tab_id(), new_tab_id());
+    server.json(
+        "GET",
+        &pinned_url(channel),
+        200,
+        json!({"value": [
+            pinned_tab(&a, WEB_APP, "A", 110000),
+            pinned_tab(&b, WEB_APP, "Team%20Notebook", 120000),
+        ]}),
+    );
+    server.on("PATCH", &patch_url(channel), |_| Reply::status(200));
+    let e = rename(&client, channel, &a, " team notebook ")
+        .await
+        .unwrap_err();
+    assert!(format!("{e}").contains("already exists"), "{e}");
+    rename(&client, channel, &a, " Test Plan ").await.unwrap();
+    let sent = patched(&server, channel);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0][0]["name"], "Test%20Plan");
+}
+
 #[tokio::test]
 async fn removing_the_last_page_also_hides_the_stand_in() {
     let server = MockServer::start();

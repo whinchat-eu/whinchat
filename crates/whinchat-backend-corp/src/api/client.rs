@@ -1129,7 +1129,17 @@ pub mod chat_gate {
 async fn check_response(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        bail!("401 Unauthorized for {url}. The sign-in may be invalid: sign in again.");
+        // An HttpError under the familiar text, so callers can tell an
+        // expired sign-in (401) from other failures.
+        return Err(anyhow::Error::new(HttpError {
+            status: 401,
+            url: url.to_string(),
+            body: String::new(),
+            retry_after: None,
+        })
+        .context(format!(
+            "401 Unauthorized for {url}. The sign-in may be invalid: sign in again."
+        )));
     }
     if !status.is_success() {
         let retry_after = retry_after(resp.headers());

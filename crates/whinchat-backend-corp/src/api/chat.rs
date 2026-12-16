@@ -2844,14 +2844,19 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
     // on the first page too: they're kept for ten minutes, each kept chat
     // brought up to date from the first page as it's read.)
     // (Kept in place and brought up to date there; only the chats the
-    // first page doesn't hold are copied into the list.)
-    static OLDER: std::sync::Mutex<Option<(std::time::Instant, Vec<serde_json::Value>, usize)>> =
-        std::sync::Mutex::new(None);
+    // first page doesn't hold are copied into the list. Kept for the
+    // account that read them: after a sign-in as someone else they're
+    // that account's no more.)
+    type Older = (std::time::Instant, String, Vec<serde_json::Value>, usize);
+    static OLDER: std::sync::Mutex<Option<Older>> = std::sync::Mutex::new(None);
+    let me = client.self_mri().unwrap_or_default();
     let fresh = OLDER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
-        .is_some_and(|(at, _, _)| at.elapsed() < std::time::Duration::from_secs(600));
+        .is_some_and(|(at, who, _, _)| {
+            *who == me && at.elapsed() < std::time::Duration::from_secs(600)
+        });
     // A slice that failed isn't kept: this list shows what was read, and
     // the next load reads them all again.
     let mut failed = false;
@@ -2894,7 +2899,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
         *OLDER
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((std::time::Instant::now(), older, pages));
+            Some((std::time::Instant::now(), me.clone(), older, pages));
     }
     let (extra, pages) = {
         let mut kept = OLDER
@@ -2905,7 +2910,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
             .and_then(|c| c.as_array())
             .map_or_default(Vec::as_slice);
         match kept.as_mut() {
-            Some((_, older, pages)) => {
+            Some((_, who, older, pages)) if *who == me => {
                 refresh_older(older, first);
                 let mut seen: std::collections::HashSet<&str> = first
                     .iter()
@@ -2922,7 +2927,7 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
                     .collect();
                 (extra, *pages)
             }
-            None => (Vec::new(), 0),
+            _ => (Vec::new(), 0),
         }
     };
     if failed {
@@ -2944,7 +2949,6 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
         .map_or_default(Vec::as_slice);
 
     let own_oid = client.object_id();
-    let me = client.self_mri().unwrap_or_default();
     let personal = client.is_personal();
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

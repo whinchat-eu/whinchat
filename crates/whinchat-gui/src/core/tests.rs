@@ -556,6 +556,46 @@ fn clearing_a_backend_forgets_its_selection_and_unread() {
 }
 
 #[test]
+fn a_language_switch_translates_the_shown_error_and_notes_title() {
+    let mut s = State::new(&["fake-a"], "en", "system");
+    s.set_accounts(0, vec![account("a1", "Demo Alpha")]);
+    let mut notes = conv("n1", "", Some(1));
+    notes.kind = ConversationKind::Notes;
+    s.set_conversations(0, vec![notes]);
+    s.select("0:n1");
+    s.set_error(ErrorKind::Network);
+    assert_eq!(s.snapshot().current_title, "Notes");
+    s.set_language("de");
+    let snap = s.snapshot();
+    assert_eq!(snap.current_title, "Notizen");
+    assert_eq!(
+        snap.error_text,
+        "Der Dienst ist nicht erreichbar. Prüfe deine Verbindung."
+    );
+}
+
+#[test]
+fn another_active_account_forgets_the_old_chats_but_a_reload_does_not() {
+    let mut s = loaded_state();
+    s.set_connection(1, Some(ConnectionState::Connected));
+    s.apply_event(1, Event::Message(msg("c1", "u", "x", false, 1)));
+    s.select("1:c9");
+    // The same account again (a reload) keeps everything.
+    s.set_accounts(1, vec![account("b1", "Demo Beta")]);
+    assert_eq!(s.snapshot().current_conversation, "1:c9");
+    s.set_accounts(1, vec![account("b2", "Demo Gamma")]);
+    let snap = s.snapshot();
+    assert_eq!(snap.current_conversation, "");
+    assert_eq!(conv_ids(&snap), ["0:c1", "0:c2"]);
+    assert_eq!(snap.connection, "connected");
+    assert!(s.begin_send("hello").is_none());
+    s.set_conversations(1, vec![conv("c1", "Newest", Some(9_000))]);
+    assert_eq!(json(&s.snapshot().conversations_json)[0]["unread"], 0);
+    // Accounts of the other backend stay untouched.
+    assert_eq!(json(&snap.accounts_json).len(), 2);
+}
+
+#[test]
 fn connection_and_presence_events() {
     let mut s = loaded_state();
     assert_eq!(s.snapshot().connection, "offline");
@@ -1079,6 +1119,42 @@ async fn browser_sign_in_asks_for_the_address() {
         .until("done", |s| s.sign_in_state == "done" && s.signed_in)
         .await;
     assert_eq!(s.sign_in_url, "");
+}
+
+#[tokio::test]
+async fn a_second_address_does_not_restart_the_running_completion() {
+    let fake = Fake::signed_out("fake");
+    {
+        let mut p = fake.prompt.lock().unwrap();
+        p.method = SignInMethod::Browser;
+        p.user_code = None;
+        p.needs_response = true;
+    }
+    let h = start("browsertwice", &[&fake]);
+    until_ok("started", || !fake.calls().is_empty()).await;
+    let result = fake.gate_complete();
+    h.send(Command::BeginSignIn {
+        kind: AccountKind::Personal,
+        browser: true,
+    });
+    h.until("browser", |s| s.sign_in_state == "browser").await;
+    let address = || Command::CompleteSignIn(Some("https://back.example/?code=demo".into()));
+    h.send(address());
+    until_ok("completing", || {
+        fake.calls().iter().any(|c| c.starts_with("complete"))
+    })
+    .await;
+    h.send(address());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    result.send(Ok(demo_account())).unwrap();
+    h.until("done", |s| s.sign_in_state == "done" && s.signed_in)
+        .await;
+    let completes = fake
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("complete"))
+        .count();
+    assert_eq!(completes, 1);
 }
 
 #[tokio::test]

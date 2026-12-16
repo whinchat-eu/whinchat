@@ -179,6 +179,26 @@ async fn the_session_id_is_read_from_the_socketio_answer() {
     assert_eq!(sent[0].query("timeout").as_deref(), Some("40"));
 }
 
+/// An answer without a session id is an error, not an empty id the
+/// socket would then connect with.
+#[tokio::test]
+async fn an_answer_without_a_session_id_is_an_error() {
+    let server = MockServer::start();
+    server.sequence(
+        "GET",
+        &format!("{SOCKET}/socket.io/1/"),
+        vec![Reply::text(200, ""), Reply::text(200, ":180:180:websocket")],
+    );
+    let s = session(None);
+    for _ in 0..2 {
+        let err = get_session_id(&s, "t", "e").await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("Empty session response"),
+            "{err:#}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_failed_or_redirected_session_request_is_an_error() {
     let server = MockServer::start();
