@@ -52,3 +52,49 @@ fn a_handshake_says_whether_it_was_post_quantum() {
     );
     assert_eq!(h("").to_string(), "TLSv1.3 - TLS_AES_256_GCM_SHA384");
 }
+
+#[test]
+fn a_handshake_has_a_readable_version() {
+    let h = |v: &str| Handshake {
+        version: v.into(),
+        group: String::new(),
+        cipher: String::new(),
+    };
+    assert_eq!(h("TLSv1.3").version_label(), "TLS 1.3");
+    assert_eq!(h("TLSv1.2").version_label(), "TLS 1.2");
+    assert_eq!(h("DTLSv1.2").version_label(), "DTLSv1.2");
+}
+
+/// No code of the crate turns certificate or host name checks off: the
+/// switches of reqwest, native-tls and OpenSSL that do it appear nowhere
+/// in the sources (the needles are spelled in pieces so this file doesn't
+/// match itself).
+#[test]
+fn no_code_turns_certificate_checks_off() {
+    let needles = [
+        ["danger", "_accept"].concat(),
+        ["accept", "_invalid"].concat(),
+        ["SslVerifyMode", "::NONE"].concat(),
+        ["set", "_verify("].concat(),
+        ["verify_hostname", "(false"].concat(),
+        ["No", "Verify"].concat(),
+        ["dangerous", "()"].concat(),
+    ];
+    let mut stack = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut files = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files += 1;
+                let text = std::fs::read_to_string(&path).unwrap();
+                for n in &needles {
+                    assert!(!text.contains(n.as_str()), "{} in {}", n, path.display());
+                }
+            }
+        }
+    }
+    assert!(files > 50);
+}
