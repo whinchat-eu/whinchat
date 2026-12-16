@@ -158,6 +158,74 @@ async fn a_handshake_reports_what_the_server_picked_and_is_cached() {
 }
 
 #[tokio::test]
+async fn connections_that_open_together_share_one_probe() {
+    let server = serve(tls12_only);
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let asked = (0..8).map(|_| g.handshake(HOST, server.port));
+    let answers = futures::future::join_all(asked).await;
+    assert!(
+        answers
+            .iter()
+            .all(|a| a.as_ref().is_ok_and(|h| h.group == "secp384r1"))
+    );
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn behind_a_proxy_the_key_exchange_is_unknown_and_not_vouched_for() {
+    let server = serve(|b| {
+        if has_ml_kem() {
+            b.set_groups_list(crate::tls::HYBRID_GROUP).unwrap();
+        }
+    });
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    g.proxied_for_tests(true);
+    // Reported as unknown, without a handshake of our own.
+    let info = g
+        .security_info(&[(HOST.into(), server.port)])
+        .await
+        .unwrap();
+    let t = &info.transport;
+    assert!(t.secure && t.tls_version.is_none() && t.key_exchange.is_none() && !t.post_quantum);
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
+    // And a policy that wants a post-quantum exchange can't be met.
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    assert_eq!(
+        g.check_connect("https", HOST, server.port).await,
+        Err(Refusal::KeyExchangeUnknown(HOST.into()))
+    );
+    // Without the proxy the same policy is decided by the probe.
+    g.proxied_for_tests(false);
+    if has_ml_kem() {
+        assert_eq!(g.check_connect("https", HOST, server.port).await, Ok(()));
+    }
+}
+
+#[test]
+fn a_proxy_is_read_from_the_environment_variables_that_name_one() {
+    let env = |set: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            set.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_string())
+        }
+    };
+    assert!(!proxy_in_environment(env(&[])));
+    assert!(!proxy_in_environment(env(&[("HTTPS_PROXY", " ")])));
+    assert!(proxy_in_environment(env(&[(
+        "https_proxy",
+        "http://proxy.invalid:3128"
+    )])));
+    assert!(proxy_in_environment(env(&[(
+        "ALL_PROXY",
+        "socks5://proxy.invalid:1080"
+    )])));
+}
+
+#[tokio::test]
 async fn the_hybrid_group_is_reported_as_post_quantum() {
     if !has_ml_kem() {
         eprintln!(
