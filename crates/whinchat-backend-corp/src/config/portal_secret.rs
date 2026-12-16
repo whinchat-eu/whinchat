@@ -13,6 +13,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+
+use crate::instance::Scoped;
 use std::time::{Duration, Instant};
 
 use aes::cipher::{KeyIvInit, StreamCipher};
@@ -77,34 +79,57 @@ impl Retry {
     }
 }
 
-/// The app's secret from the portal. Only a secret is kept for the run: a
-/// failed call (a timeout, a dismissed keyring unlock) is tried again
-/// later, after a wait that grows with each failure.
-fn app_secret() -> Option<&'static [u8]> {
-    static SECRET: OnceLock<Vec<u8>> = OnceLock::new();
-    static RETRY: Mutex<Retry> = Mutex::new(Retry {
+/// What one backend instance knows of the portal's secret: the secret once
+/// it has it, and when it may ask again after failures.
+struct Portal {
+    secret: OnceLock<Vec<u8>>,
+    retry: Mutex<Retry>,
+}
+
+/// One for each backend instance: a secret is never shared through the
+/// process (the sealing key is made from it for this instance's profile).
+static PORTAL: Scoped<Portal> = Scoped::new(|| Portal {
+    secret: OnceLock::new(),
+    retry: Mutex::new(Retry {
         failures: 0,
         not_before: None,
-    });
-    if let Some(s) = SECRET.get() {
-        return Some(s.as_slice());
+    }),
+});
+
+/// The app's secret from the portal. Only a secret is kept for the
+/// instance: a failed call (a timeout, a dismissed keyring unlock) is tried
+/// again later, after a wait that grows with each failure.
+fn app_secret() -> Option<Vec<u8>> {
+    let portal = &*PORTAL;
+    if let Some(s) = portal.secret.get() {
+        return Some(s.clone());
     }
     // One caller asks at a time; the others wait for its answer.
-    let mut retry = RETRY
+    let mut retry = portal
+        .retry
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(s) = SECRET.get() {
-        return Some(s.as_slice());
+    if let Some(s) = portal.secret.get() {
+        return Some(s.clone());
     }
     if !retry.due(Instant::now()) {
         return None;
     }
     if let Some(s) = retrieve() {
-        Some(SECRET.get_or_init(|| s).as_slice())
+        Some(portal.secret.get_or_init(|| s).clone())
     } else {
         retry.failed(Instant::now());
         None
     }
+}
+
+/// Sets (or only asks, with `None`) the instance's secret (tests).
+#[cfg(test)]
+pub(super) fn held(set: Option<&[u8]>) -> bool {
+    if let Some(s) = set {
+        let _ = PORTAL.secret.set(s.to_vec());
+    }
+    PORTAL.secret.get().is_some()
 }
 
 /// Ask the portal on a thread of its own (callers may be on a Tokio
@@ -168,7 +193,7 @@ impl PortalStore {
     /// The store for the profile whose config folder is `dir`, when the
     /// portal gives a secret.
     pub(super) fn open(dir: &Path, account: &str) -> Option<Self> {
-        Some(Self::with_secret(dir, account, app_secret()?))
+        Some(Self::with_secret(dir, account, &app_secret()?))
     }
 
     fn with_secret(dir: &Path, account: &str, secret: &[u8]) -> Self {

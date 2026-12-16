@@ -305,7 +305,7 @@ pub(crate) fn shared_builder_with(guard: crate::net::GuardLayer) -> reqwest::Cli
         .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-        .connector_layer(crate::net::ConnectionLog)
+        .connector_layer(crate::net::ConnectionLog::of(&guard))
         // (The outermost layer: it decides before anything is connected.)
         .connector_layer(guard)
 }
