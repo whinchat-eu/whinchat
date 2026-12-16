@@ -437,16 +437,24 @@ pub(crate) mod test_config {
     }
 
     /// A `test-support` build that is not the engine's own tests (those
-    /// get a folder of their own, `base_dir`) reads or writes a profile
+    /// get a folder of their own, `base_dir`) uses the profile's folder
     /// only for the mock services' runs, which keep their own (the
     /// environment names them): anything else fails closed, so no run
-    /// reaches the user's profile unless a test signed in.
-    #[cfg(feature = "test-support")]
+    /// reaches the user's profile or writes beside it.
+    #[cfg(all(feature = "test-support", not(test)))]
     pub(crate) fn refuse_the_profile() -> anyhow::Result<()> {
-        if cfg!(test) || std::env::var_os("WHINCHAT_MOCK_SERVICES").is_some() {
-            return Ok(());
-        }
-        anyhow::bail!("No test sign-in is installed; the stored profile is not read in test builds")
+        let mock = std::env::var_os("WHINCHAT_MOCK_SERVICES").is_some();
+        anyhow::ensure!(
+            profile_folder_allowed(false, mock),
+            "No test sign-in is installed; the stored profile is not used in test builds"
+        );
+        Ok(())
+    }
+
+    /// Whether a `test-support` build may use the profile's folder.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn profile_folder_allowed(own_tests: bool, mock_services: bool) -> bool {
+        own_tests || mock_services
     }
 
     pub(crate) fn set(config: Option<Config>) {
@@ -674,8 +682,6 @@ impl Config {
         if let Some(c) = test_config::get() {
             return Ok(c);
         }
-        #[cfg(feature = "test-support")]
-        test_config::refuse_the_profile()?;
         let path = Self::config_path()?;
         let keyring = LazyKeyring::new();
         CACHE.load(
@@ -818,8 +824,6 @@ impl Config {
         if test_config::replace(self) {
             return Ok(());
         }
-        #[cfg(feature = "test-support")]
-        test_config::refuse_the_profile()?;
         let dir = Self::config_dir()?;
         create_private_dir(&dir)?;
         let keyring = LazyKeyring::new();
@@ -1168,9 +1172,13 @@ pub fn other_personal_account<'a>(list: &'a [Account], me: &str) -> Option<&'a A
 /// The folder the device's profiles live in (the first account's config is
 /// directly in it, the others' under `profiles/`). In the engine's own
 /// tests it is a folder of their own under the temporary directory, never
-/// the user's: no test can read or write a real profile.
+/// the user's; in a `test-support` build it is refused unless the mock
+/// services' run names it ([`test_config::refuse_the_profile`]): no test
+/// can read or write a real profile, or any file under its folder.
 #[cfg(not(test))]
 fn base_dir() -> Result<PathBuf> {
+    #[cfg(feature = "test-support")]
+    test_config::refuse_the_profile()?;
     Ok(directories::ProjectDirs::from("", "", "whinchat")
         .context("Could not determine config directory")?
         .config_dir()
@@ -2267,6 +2275,13 @@ mod storage_tests {
         assert!(test_config::get().is_none(), "no sign-in is installed");
         let c = Config::shared().unwrap();
         assert!(c.get_refresh_token().is_none() && c.identity().is_none());
+    }
+
+    #[test]
+    fn a_test_support_build_uses_the_profile_folder_only_for_mock_services() {
+        assert!(!test_config::profile_folder_allowed(false, false));
+        assert!(test_config::profile_folder_allowed(false, true));
+        assert!(test_config::profile_folder_allowed(true, false));
     }
 
     #[test]

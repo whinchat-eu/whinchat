@@ -482,3 +482,35 @@ fn a_profile_has_one_instance_while_it_lives() {
     drop((first, second));
     assert_ne!(Instance::new(Some("one-instance")).unwrap().id(), old);
 }
+
+/// What an instance's backend kept of the account (tokens, names) goes with
+/// the backend, though the instance's values are never freed.
+#[tokio::test]
+async fn dropping_a_backend_forgets_what_it_kept() {
+    let server = MockServer::start();
+    server.mint_tokens();
+    let (a, _, b, _) = two();
+    let (ia, ib) = (a.instance().clone(), b.instance().clone());
+    for i in [&ia, &ib] {
+        instance::scope(i.clone(), async {
+            auth::oauth::brokered_token("app", "https://app.example.invalid", "s", None)
+                .await
+                .unwrap();
+            crate::api::messages::remember_name("8:orgid:x", "Demo Name");
+        })
+        .await;
+    }
+    assert_eq!(ia.run(auth::oauth::brokered_cached), 1);
+    drop(a);
+    assert_eq!(ia.run(auth::oauth::brokered_cached), 0);
+    assert_eq!(
+        ia.run(|| crate::api::messages::cached_name("8:orgid:x")),
+        None
+    );
+    // B's are still there.
+    assert_eq!(ib.run(auth::oauth::brokered_cached), 1);
+    assert!(
+        ib.run(|| crate::api::messages::cached_name("8:orgid:x"))
+            .is_some()
+    );
+}

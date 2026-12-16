@@ -97,7 +97,7 @@ pub fn forget_minted() {
 /// broker's embedded-app tokens and Loop's, and what the API kept of the
 /// account in memory (Teams free's picture cookie, the licence details,
 /// the chat syncs' state, your apps for link previews).
-fn forget_session_tokens() {
+pub(crate) fn forget_session_tokens() {
     super::broker::clear();
     forget_minted();
     forget_account_caches();
