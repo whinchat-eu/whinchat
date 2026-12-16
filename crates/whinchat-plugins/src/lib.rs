@@ -25,13 +25,10 @@ pub use runtime::{CallContext, Error, Limits, Plugin, Runtime};
 /// The version of the plugin ABI (exports of the module, imports of the host API).
 pub const API_VERSION: u32 = 1;
 
-/// Entry points for the fuzz targets (`fuzz/fuzz_targets/plugin_*.rs`); not part of any build
-/// but a fuzz build.
+/// Entry point for the fuzz targets (`fuzz/fuzz_targets/plugin_*.rs`); exists only in a fuzz build.
 #[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod fuzzing {
-    pub use crate::gif::parse_response;
-    pub use crate::host::check_url;
-    pub use crate::manifest::parse as parse_manifest;
+    /// Parses the permission file; the result is only "did it read".
     pub use crate::permissions::fuzz_parse as parse_permissions;
 }

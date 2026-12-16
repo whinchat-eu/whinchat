@@ -22,6 +22,9 @@ whinchat-protocol = { path = "../crates/whinchat-protocol" }
 whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+whinchat-plugins = { path = "../crates/whinchat-plugins" }
+# The probe module of plugin_host_api is written in the text format.
+wat = "1"
 
 [profile.release]
 debug = 1
@@ -155,6 +158,20 @@ bench = false
 [[bin]]
 name = "caldav_multistatus"
 path = "fuzz_targets/caldav_multistatus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_manifest"
+path = "fuzz_targets/plugin_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_host_api"
+path = "fuzz_targets/plugin_host_api.rs"
 test = false
 doc = false
 bench = false

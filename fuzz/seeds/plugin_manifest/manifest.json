@@ -1,0 +1,1 @@
+{"name":"gif-search-mock","version":"0.1.0","api_version":1,"module":"gif_search_mock.wasm","sha256":"974373fd6e98b00bb06fe5029df6d3bbb7a81ad6a2b17de15b53a83f87b9c865","description":"sample","permissions":["net.http_get","log"],"hosts":["gifs.example.invalid"]}
