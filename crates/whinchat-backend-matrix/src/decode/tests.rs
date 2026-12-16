@@ -406,3 +406,29 @@ fn a_redaction_in_the_content_form_of_room_version_11_is_read() {
         }
     );
 }
+
+#[test]
+fn an_event_whose_target_is_unknown_is_asked_for_again_but_changes_no_message() {
+    // Found by the fuzzer (matrix_events, crash-691b9f90): an edit of an event that is not
+    // in the timeline (here the edit itself) answers NeedsTarget each time it is applied,
+    // and a redaction of an unknown id answers Deleted each time; neither stores anything.
+    ctx!(c);
+    let mut tl = Timeline::new();
+    tl.apply(&msg("$1", BOB, "one", 1), &c);
+    for ev in [
+        edit("$2", BOB, "$2", "two"),
+        react("$3", ME, "$nope", "+"),
+        redact("$4", "$nope"),
+    ] {
+        let first = tl.apply(&ev, &c);
+        let second = tl.apply(&ev, &c);
+        assert!(!first.is_empty() && !second.is_empty(), "{ev}");
+        for change in first.iter().chain(&second) {
+            assert!(
+                matches!(change, Change::NeedsTarget(_) | Change::Deleted { .. }),
+                "{change:?}"
+            );
+        }
+    }
+    assert_eq!(tl.get("$1").unwrap().text, "one");
+}

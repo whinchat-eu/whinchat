@@ -411,7 +411,9 @@ impl Timeline {
     }
 
     /// Applies an event and tells what changed. Applying an event twice
-    /// changes nothing the second time.
+    /// changes no stored message the second time: no `New`, `Edited` or
+    /// `Reactions` follows (an event whose target is unknown is reported as
+    /// `NeedsTarget`, or a `Deleted` of an unknown id, again).
     pub fn apply(&mut self, ev: &Value, ctx: &Ctx<'_>) -> Vec<Change> {
         match decode(ev, ctx) {
             Decoded::Message(mut m) => {
