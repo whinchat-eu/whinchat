@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use whinchat_ipc::wire::{
-    CHUNK_ITEMS, Data, Frame, Hello, MAX_FRAME_BYTES, Request, Response, WIRE_VERSION, Welcome,
-    WireError, WireEvent, decode_frame, decode_message, encode_frame,
+    CHUNK_ITEMS, Data, Frame, Hello, MAX_FRAME_BYTES, Redacted, Request, Response, WIRE_VERSION,
+    Welcome, WireError, WireEvent, decode_frame, decode_message, encode_frame,
 };
 use whinchat_protocol::*;
 
@@ -145,6 +145,11 @@ fn requests() -> Vec<Request> {
             prompt: prompt(),
             response: Some("r".into()),
         },
+        Request::SignInWithPassword {
+            user: "@demo:example.invalid".into(),
+            password: Redacted("demo-password".into()),
+            kind: AccountKind::Personal,
+        },
         Request::ContinueSignIn {
             prompt: prompt(),
             input: whinchat_ipc::wire::Redacted("secret".into()),
@@ -239,6 +244,27 @@ fn requests() -> Vec<Request> {
             query: "q".into(),
             limit: 5,
         },
+        Request::StartVerification {
+            account: a.clone(),
+            with: AccountId("@other:example.invalid".into()),
+        },
+        Request::AcceptVerification {
+            account: a.clone(),
+            verification: VerificationId("v1".into()),
+        },
+        Request::VerificationEmojis {
+            account: a.clone(),
+            verification: VerificationId("v1".into()),
+        },
+        Request::ConfirmVerification {
+            account: a.clone(),
+            verification: VerificationId("v1".into()),
+            matches: true,
+        },
+        Request::CancelVerification {
+            account: a.clone(),
+            verification: VerificationId("v1".into()),
+        },
         Request::ListCalendars { account: a.clone() },
         Request::ListEvents {
             account: a.clone(),
@@ -284,6 +310,7 @@ fn request_name(r: &Request) -> &'static str {
         Accounts => "Accounts",
         BeginSignIn { .. } => "BeginSignIn",
         CompleteSignIn { .. } => "CompleteSignIn",
+        SignInWithPassword { .. } => "SignInWithPassword",
         ContinueSignIn { .. } => "ContinueSignIn",
         SignOut { .. } => "SignOut",
         Conversations { .. } => "Conversations",
@@ -304,6 +331,11 @@ fn request_name(r: &Request) -> &'static str {
         DeleteMessage { .. } => "DeleteMessage",
         React { .. } => "React",
         SearchPeople { .. } => "SearchPeople",
+        StartVerification { .. } => "StartVerification",
+        AcceptVerification { .. } => "AcceptVerification",
+        VerificationEmojis { .. } => "VerificationEmojis",
+        ConfirmVerification { .. } => "ConfirmVerification",
+        CancelVerification { .. } => "CancelVerification",
         ListCalendars { .. } => "ListCalendars",
         ListEvents { .. } => "ListEvents",
         CreateEvent { .. } => "CreateEvent",
@@ -333,6 +365,10 @@ fn responses() -> Vec<Response> {
         Response::Account(account()),
         Response::Presence(Presence::DoNotDisturb),
         Response::Security(security()),
+        Response::VerificationEmojis(vec![VerificationEmoji {
+            symbol: "D".into(),
+            description: "Dog".into(),
+        }]),
         Response::Calendars(vec![Calendar {
             id: CalendarId("k".into()),
             name: "n".into(),
@@ -359,6 +395,7 @@ fn response_name(r: &Response) -> &'static str {
         Account(_) => "Account",
         Presence(_) => "Presence",
         Security(_) => "Security",
+        VerificationEmojis(_) => "VerificationEmojis",
         Calendars(_) => "Calendars",
         CalendarEvent(_) => "CalendarEvent",
         Done { .. } => "Done",
@@ -400,6 +437,21 @@ fn events() -> Vec<Event> {
             },
             active: true,
         },
+        Event::Verification(VerificationInfo {
+            id: VerificationId("v1".into()),
+            with: acc(),
+            state: VerificationState::EmojisReady(vec![VerificationEmoji {
+                symbol: "D".into(),
+                description: "Dog".into(),
+            }]),
+        }),
+        Event::Verification(VerificationInfo {
+            id: VerificationId("v2".into()),
+            with: acc(),
+            state: VerificationState::Cancelled {
+                reason: "no".into(),
+            },
+        }),
         Event::Traffic(TrafficRecord {
             time_ms: 1,
             host: "h".into(),
@@ -535,14 +587,15 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        35,
+        41,
         "one Request per Backend and BackendFactory method"
     );
-    assert_eq!(distinct(&responses(), response_name), 15);
+    assert_eq!(distinct(&responses(), response_name), 16);
     assert_eq!(distinct(&datas(), data_name), 6);
     assert_eq!(distinct(&frames(), frame_name), 11);
-    // Event is `non_exhaustive`: ten variants today.
-    assert_eq!(events().len(), 10);
+    // Event is `non_exhaustive`: ten variants today (the verification one twice,
+    // with two of its states).
+    assert_eq!(events().len(), 12);
 }
 
 #[test]
@@ -567,6 +620,7 @@ fn requests_name_their_account() {
                 | "Accounts"
                 | "BeginSignIn"
                 | "CompleteSignIn"
+                | "SignInWithPassword"
                 | "ContinueSignIn"
                 | "FactoryId"
                 | "FactoryCreate"
@@ -677,4 +731,16 @@ fn a_huge_claimed_length_costs_nothing() {
     assert_eq!(payload.pop(), Some(0));
     payload.extend_from_slice(&[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40]);
     assert!(decode_message(&payload).is_err());
+}
+
+#[test]
+fn a_password_is_not_printed() {
+    let r = Request::SignInWithPassword {
+        user: "@demo:example.invalid".into(),
+        password: Redacted("demo-password".into()),
+        kind: AccountKind::Personal,
+    };
+    assert!(!format!("{r:?}").contains("demo-password"));
+    let f = Frame::Request { id: 1, request: r };
+    assert!(!format!("{f:?}").contains("demo-password"));
 }

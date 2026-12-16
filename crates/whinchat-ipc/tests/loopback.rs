@@ -155,6 +155,24 @@ async fn every_trait_method_works_over_the_wire() {
         .await
         .unwrap();
     assert_eq!(r.search_people(&a, "de", 10).await.unwrap().len(), 3);
+    let signed = r
+        .sign_in_with_password(
+            "@demo:example.invalid",
+            "demo-password",
+            AccountKind::Personal,
+        )
+        .await
+        .unwrap();
+    assert_eq!(signed.id.0, FAKE_ACCOUNT);
+    let other = AccountId("@other:example.invalid".into());
+    let v = r.start_verification(&a, &other).await.unwrap();
+    r.accept_verification(&a, &v).await.unwrap();
+    assert_eq!(
+        r.verification_emojis(&a, &v).await.unwrap()[0].description,
+        "Dog"
+    );
+    r.confirm_verification(&a, &v, true).await.unwrap();
+    r.cancel_verification(&a, &v).await.unwrap();
     let cals = r.list_calendars(&a).await.unwrap();
     assert!(cals[0].primary);
     let range = TimeRange {
@@ -210,6 +228,12 @@ async fn every_trait_method_works_over_the_wire() {
         "delete_message",
         "react:+1:Add",
         "search_people:de",
+        "sign_in_with_password:@demo:example.invalid",
+        "start_verification:@other:example.invalid",
+        "accept_verification:v1",
+        "verification_emojis",
+        "confirm_verification:true",
+        "cancel_verification",
         "list_calendars",
         "list_events",
         "create_event",
@@ -239,6 +263,18 @@ async fn optional_methods_stay_unsupported_through_the_wire() {
     );
     assert_eq!(
         kind(r.list_calendars(&a).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(
+            r.sign_in_with_password("u", "p", AccountKind::Personal)
+                .await
+                .unwrap_err()
+        ),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.start_verification(&a, &a).await.unwrap_err()),
         ErrorKind::Unsupported
     );
     assert_eq!(

@@ -18,6 +18,7 @@ use crate::model::{
 };
 use crate::privacy::{DataSheet, PrivacySettings};
 use crate::security::{SecurityInfo, SecurityPolicy};
+use crate::verification::{VerificationEmoji, VerificationId};
 
 /// A boxed future, so that `dyn Backend` works.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -343,6 +344,74 @@ pub trait Backend: Send + Sync {
         unsupported("search_people")
     }
 
+    // --- Optional: password sign-in (`Capabilities::password_sign_in`) ---
+
+    /// Signs in with a user name and a password (the backend's own kind of
+    /// name, for example `@alice:example.org` or `alice`). The password is
+    /// used once and never stored; what the service hands back (a token) is
+    /// kept like after any other sign-in. A wrong password fails with
+    /// `ErrorKind::PermissionDenied`.
+    fn sign_in_with_password<'a>(
+        &'a self,
+        _user: &'a str,
+        _password: &'a str,
+        _kind: AccountKind,
+    ) -> BoxFuture<'a, Result<Account>> {
+        unsupported("sign_in_with_password")
+    }
+
+    // --- Optional: verification of keys (`Capabilities::device_verification`) ---
+
+    /// Asks `with` (another person, or the own account for another device of
+    /// it) to verify each other by comparing emoji. Progress arrives as
+    /// `Event::Verification`.
+    fn start_verification<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _with: &'a AccountId,
+    ) -> BoxFuture<'a, Result<VerificationId>> {
+        unsupported("start_verification")
+    }
+
+    /// Accepts a verification the other side started (`Requested`).
+    fn accept_verification<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("accept_verification")
+    }
+
+    /// The emoji to compare, once the state is `EmojisReady`; until then
+    /// `ErrorKind::Conflict`.
+    fn verification_emojis<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<Vec<VerificationEmoji>>> {
+        unsupported("verification_emojis")
+    }
+
+    /// The person says whether the emoji on both screens are the same.
+    /// `matches == false` ends the verification as failed.
+    fn confirm_verification<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _verification: &'a VerificationId,
+        _matches: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("confirm_verification")
+    }
+
+    /// Ends a verification without success.
+    fn cancel_verification<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("cancel_verification")
+    }
+
     // --- Optional: calendar (`Capabilities::calendar_read`, `calendar_write`) ---
 
     /// The calendars of the account.
@@ -648,6 +717,25 @@ mod tests {
                 .unwrap_err()
         ));
         assert!(unsupported(b.search_people(&a, "q", 5).await.unwrap_err()));
+        assert!(unsupported(
+            b.sign_in_with_password("u", "p", AccountKind::Personal)
+                .await
+                .unwrap_err()
+        ));
+        let v = VerificationId("v".into());
+        assert!(unsupported(b.start_verification(&a, &a).await.unwrap_err()));
+        assert!(unsupported(
+            b.accept_verification(&a, &v).await.unwrap_err()
+        ));
+        assert!(unsupported(
+            b.verification_emojis(&a, &v).await.unwrap_err()
+        ));
+        assert!(unsupported(
+            b.confirm_verification(&a, &v, true).await.unwrap_err()
+        ));
+        assert!(unsupported(
+            b.cancel_verification(&a, &v).await.unwrap_err()
+        ));
         let prompt = SignInPrompt {
             id: 1,
             method: SignInMethod::Browser,

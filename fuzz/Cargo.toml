@@ -18,10 +18,14 @@ serde = { version = "1", features = ["derive"] }
 jiff = "=1.0.3"
 serde_json = "1"
 url = "2"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
+zeroize = "1"
 whinchat-protocol = { path = "../crates/whinchat-protocol" }
 whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
 whinchat-backend-telegram = { path = "../crates/whinchat-backend-telegram" }
 
 [profile.release]
@@ -112,6 +116,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "cache_segment"
+path = "fuzz_targets/cache_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "teams_mentions"
 path = "fuzz_targets/teams_mentions.rs"
 test = false
@@ -156,6 +167,13 @@ bench = false
 [[bin]]
 name = "caldav_multistatus"
 path = "fuzz_targets/caldav_multistatus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "matrix_events"
+path = "fuzz_targets/matrix_events.rs"
 test = false
 doc = false
 bench = false

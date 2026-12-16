@@ -17,6 +17,10 @@ Column {
     property string accountId: App.currentAccountId
     property string convId: App.currentConvId
     property bool linkPreviews: App.currentCapLinkPreviews
+    // The jump of a search hit marks the message for a moment.
+    property bool highlighted: false
+    // Shown from the local cache only (the account is offline); the role is absent in older mocks.
+    readonly property bool cached: model.cached === true
     readonly property bool showDay: sentAtMs > 0 && (!prev || !Util.sameDay(prev.sentAtMs, sentAtMs))
     readonly property bool showSender: !fromMe && (!prev || prev.fromMe || prev.sender !== sender || !Util.sameDay(prev.sentAtMs, sentAtMs))
     readonly property var externals: Util.externalUrls(text).filter(e => e.kind !== "link" || root.linkPreviews)
@@ -25,7 +29,7 @@ Column {
     readonly property color fg: mine ? Theme.bubbleOwnText : Theme.bubbleOtherText
     readonly property color fgMuted: mine ? Theme.bubbleOwnMuted : Theme.bubbleOtherMuted
     readonly property string statusText: failed ? App.tr("message-failed", App.revision)
-        : pending ? App.tr("message-pending", App.revision) : ""
+        : pending ? App.tr("message-pending", App.revision) : cached ? App.tr("cache-message-cached", App.revision) : ""
 
     spacing: 2
     Accessible.role: Accessible.StaticText
@@ -51,8 +55,8 @@ Column {
             height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
-            border.width: root.mine || (Theme.dark && !Theme.highContrast) ? 0 : 1
-            border.color: Theme.line
+            border.width: root.highlighted ? 3 : root.mine || (Theme.dark && !Theme.highContrast) ? 0 : 1
+            border.color: root.highlighted ? Theme.focus : Theme.line
 
             Column {
                 id: content

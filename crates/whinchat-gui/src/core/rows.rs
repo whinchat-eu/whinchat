@@ -319,6 +319,8 @@ pub struct MsgRow {
     pub pending: bool,
     pub failed: bool,
     pub external_unlocked: bool,
+    /// Shown from the cache while the account is not connected.
+    pub cached: bool,
 }
 
 impl Row for MsgRow {
@@ -331,6 +333,7 @@ impl Row for MsgRow {
         "pending",
         "failed",
         "externalUnlocked",
+        "cached",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -342,6 +345,7 @@ impl Row for MsgRow {
             5 => Cell::Bool(self.pending),
             6 => Cell::Bool(self.failed),
             7 => Cell::Bool(self.external_unlocked),
+            8 => Cell::Bool(self.cached),
             _ => Cell::Str(String::new()),
         }
     }
@@ -546,7 +550,7 @@ mod tests {
         for (roles, cells) in [
             (AccountRow::ROLES.len(), 31),
             (ConvRow::ROLES.len(), 14),
-            (MsgRow::ROLES.len(), 8),
+            (MsgRow::ROLES.len(), 9),
             (TrafficRow::ROLES.len(), 10),
             (SheetRow::ROLES.len(), 6),
             (AreaRow::ROLES.len(), 4),

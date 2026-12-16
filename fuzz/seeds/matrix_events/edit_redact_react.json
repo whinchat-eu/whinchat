@@ -1,0 +1,4 @@
+[{"type":"m.room.message","event_id":"$m1:example.invalid","sender":"@b:example.invalid","content":{"msgtype":"m.text","body":"one"}},
+{"type":"m.room.message","event_id":"$m2:example.invalid","sender":"@b:example.invalid","content":{"msgtype":"m.text","body":"* two","m.new_content":{"msgtype":"m.text","body":"two"},"m.relates_to":{"rel_type":"m.replace","event_id":"$m1:example.invalid"}}},
+{"type":"m.reaction","event_id":"$r1:example.invalid","sender":"@a:example.invalid","content":{"m.relates_to":{"rel_type":"m.annotation","event_id":"$m1:example.invalid","key":"👍"}}},
+{"type":"m.room.redaction","event_id":"$x1:example.invalid","sender":"@b:example.invalid","redacts":"$m1:example.invalid","content":{}}]

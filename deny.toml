@@ -7,7 +7,9 @@ version = 2
 unmaintained = "all"
 # Yanked releases in Cargo.lock fail the check.
 yanked = "deny"
-ignore = []
+# RUSTSEC-2026-0543: chrono is flagged unmaintained (no vulnerability); it comes
+# only through oauth2 in matrix-sdk. Drop this entry when matrix-sdk moves away.
+ignore = ["RUSTSEC-2026-0543"]
 
 [licenses]
 version = 2

@@ -1,0 +1,57 @@
+[package]
+name = "whinchat-backend-matrix"
+description = "Whinchat backend for Matrix (matrix-rust-sdk)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+whinchat-tls = { path = "../whinchat-tls" }
+directories = "6"
+futures = "0.3"
+keyring-core = "1"
+# No default features: native TLS is never pulled in; rustls (aws-lc-rs) is the
+# only TLS stack, the sqlite store (with the crypto store) is the only store.
+matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] }
+getrandom = "0.4"
+mime = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tower-layer = "0.3"
+tower-service = "0.3"
+url = "2"
+
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = "1"
+
+[features]
+# Hooks for the integration tests against a local test instance (a trusted
+# test root certificate, no keyring); never in a release.
+test-support = ["whinchat-tls/test-server"]
+
+[dev-dependencies]
+# The integration tests talk to the test homeserver directly for what the trait
+# does not offer (typing notices, the seed users' device lists).
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+serde_json = "1"
+# A local TLS server with its own certificate authority for the handshake tests.
+whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+
+[[test]]
+name = "integration"
+required-features = ["test-support"]
+
+[lints]
+workspace = true

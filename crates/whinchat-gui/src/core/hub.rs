@@ -35,6 +35,8 @@ use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{BackendInfo, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot};
 
+mod cachewire;
+
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
 
@@ -138,6 +140,8 @@ struct Inner {
     checking: std::sync::atomic::AtomicBool,
     /// The version of this program.
     app_version: Version,
+    /// The encrypted message cache; `None` without a key store (demo, tests).
+    cache: Option<Arc<cachewire::Wire>>,
     /// Notifications, the pause, the tray's unread number.
     notify: notifications::Notify,
     /// The supervisors of the backends that run in their own processes, by backend id.
@@ -156,6 +160,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .collect();
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
+    doomed.extend(paths.cache_dir.iter().cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -566,9 +571,18 @@ impl Inner {
                         self.update(|s| s.set_conversations(key, all.clone()));
                     }
                 }
-                Err(e) => return self.update(|s| s.account_failed(key, e.kind())),
+                Err(e) => {
+                    self.update(|s| s.account_failed(key, e.kind()));
+                    // Not reachable: the list of the last time, from the cache.
+                    if e.kind() != ErrorKind::InsecureConnection {
+                        let cached = self.cached_conversations(key).await;
+                        self.update(|s| s.set_cached_conversations(key, cached));
+                    }
+                    return;
+                }
             }
         }
+        self.cache_conversations(key, &all);
         if !progressive || all.is_empty() {
             self.update(|s| s.set_conversations(key, all));
         }
@@ -628,6 +642,9 @@ impl Inner {
                     tracing::debug!("ignored the echo of a presence set by {origin:?}");
                     continue;
                 }
+                let resync = matches!(event, Event::Connection(ConnectionState::Connected))
+                    && inner.was_down(&k);
+                inner.cache_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
                 if let Event::Unread {
                     conversation,
@@ -643,7 +660,8 @@ impl Inner {
                 if applied.reload {
                     inner.reload_conversations(&k).await;
                 }
-                if applied.resync {
+                // The account was down (the cache showed its history): fetch again.
+                if applied.resync || resync {
                     inner.resync(&k).await;
                 }
                 if let Some(entry) = applied.traffic {
@@ -672,6 +690,14 @@ impl Inner {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
+            // An account that is not connected shows what the cache has at once.
+            if inner.cache.is_some() && !inner.read(|s| s.is_connected(&job.account_key)) {
+                let cached = inner
+                    .cached_messages(&job.account_key, &job.conversation)
+                    .await;
+                inner
+                    .update(|s| s.set_history_cached(&job.account_key, &job.conversation, &cached));
+            }
             let shown = {
                 let _busy = Busy::new(&inner);
                 let mut chunks = instance.messages_stream(&job.account, &job.conversation, LIMIT);
@@ -687,11 +713,14 @@ impl Inner {
                     }
                 }
                 match failed {
-                    None => inner.update(|s| {
-                        let shown = s.set_history(&job.account_key, &job.conversation, &list);
-                        s.older_loaded(&job.account_key, &job.conversation, LIMIT, list.len());
-                        shown
-                    }),
+                    None => {
+                        inner.cache_messages(&job.account_key, &list);
+                        inner.update(|s| {
+                            let shown = s.set_history(&job.account_key, &job.conversation, &list);
+                            s.older_loaded(&job.account_key, &job.conversation, LIMIT, list.len());
+                            shown
+                        })
+                    }
                     Some(kind) => {
                         inner.update(|s| s.account_failed(&job.account_key, kind));
                         false
@@ -883,6 +912,7 @@ impl Inner {
             while let Some(chunk) = chunks.next().await {
                 match chunk {
                     Ok(c) => {
+                        inner.cache_messages(&job.account_key, &c);
                         inner.update(|s| s.prepend_older(&job, &c));
                         window.extend(c);
                     }
@@ -1290,23 +1320,20 @@ impl Inner {
 
     // ---- sign-in ----
 
-    fn begin_sign_in(
-        self: &Arc<Self>,
-        backend: &str,
-        kind: whinchat_protocol::AccountKind,
-        browser: bool,
-        server: &str,
-    ) {
+    /// The instance of a new account's sign-in: validated against what the
+    /// backend needs, created under a fresh profile with the global policy.
+    /// `None` after the failure has been shown.
+    fn fresh_instance(self: &Arc<Self>, backend: &str, server: &str) -> Option<Arc<Fresh>> {
         self.cancel_sign_in();
         let info = self.read(|s| s.backend_info(backend).cloned());
         let (Some(factory), Some(info)) = (self.factory(backend), info) else {
             self.update(|s| s.sign_in_failed(ErrorKind::Unsupported));
-            return;
+            return None;
         };
         let server = server.trim();
         if info.needs_server && server.is_empty() {
             self.update(|s| s.sign_in_failed(ErrorKind::InvalidInput));
-            return;
+            return None;
         }
         let profile = loop {
             let p = format!("acct-{}", store::random_hex(12));
@@ -1323,7 +1350,10 @@ impl Inner {
         option::set_policy(&mut options, &self.read(|s| s.policy_for(false)));
         let instance = match factory.create_with(&profile, &options) {
             Ok(i) => i,
-            Err(e) => return self.update(|s| s.sign_in_failed(e.kind())),
+            Err(e) => {
+                self.update(|s| s.sign_in_failed(e.kind()));
+                return None;
+            }
         };
         let fresh = Arc::new(Fresh {
             backend: backend.to_string(),
@@ -1333,6 +1363,19 @@ impl Inner {
         });
         lock(&self.tasks).fresh = Some(fresh.clone());
         self.update(|s| s.sign_in_started(backend));
+        Some(fresh)
+    }
+
+    fn begin_sign_in(
+        self: &Arc<Self>,
+        backend: &str,
+        kind: whinchat_protocol::AccountKind,
+        browser: bool,
+        server: &str,
+    ) {
+        let Some(fresh) = self.fresh_instance(backend, server) else {
+            return;
+        };
         let inner = self.clone();
         let handle = self.spawn(async move {
             let method = if browser {
@@ -1355,6 +1398,50 @@ impl Inner {
             }
             inner.update(|s| s.sign_in_prompt(false, &prompt.url, prompt.user_code.as_deref()));
             let done = fresh.instance.complete_sign_in(&prompt, None).await;
+            inner.finish_sign_in(&fresh, done).await;
+        });
+        lock(&self.tasks).sign_in = Some(handle);
+    }
+
+    /// A backend that signs in with a user name and a password (Matrix): the
+    /// password goes to the backend once, in this call, and is dropped with it;
+    /// it is neither kept in the state nor printed.
+    fn begin_password_sign_in(
+        self: &Arc<Self>,
+        backend: &str,
+        server: &str,
+        user: String,
+        password: super::Password,
+    ) {
+        let needs = self.read(|s| s.backend_info(backend).is_some_and(|b| b.needs_password));
+        let user = user.trim().to_string();
+        if !needs || user.is_empty() || password.0.is_empty() {
+            self.cancel_sign_in();
+            let kind = if needs {
+                ErrorKind::InvalidInput
+            } else {
+                ErrorKind::Unsupported
+            };
+            self.update(|s| s.sign_in_failed(kind));
+            return;
+        }
+        let Some(fresh) = self.fresh_instance(backend, server) else {
+            return;
+        };
+        let inner = self.clone();
+        let handle = self.spawn(async move {
+            let done = {
+                let _busy = Busy::new(&inner);
+                fresh
+                    .instance
+                    .sign_in_with_password(
+                        &user,
+                        &password.0,
+                        whinchat_protocol::AccountKind::Personal,
+                    )
+                    .await
+            };
+            drop(password);
             inner.finish_sign_in(&fresh, done).await;
         });
         lock(&self.tasks).sign_in = Some(handle);
@@ -1499,6 +1586,7 @@ impl Inner {
                         s.sign_in_reset();
                     });
                     inner.stop_events(&key);
+                    inner.cache_remove_account(&key);
                     inner.stop_watch(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
@@ -1579,6 +1667,12 @@ impl Inner {
                     let _io = lock(&io.io);
                     // Writes and starts that began earlier now drop their work.
                     io.epoch.fetch_add(1, Ordering::SeqCst);
+                    // Every message cache and every key of it, also of removed accounts.
+                    let known: Vec<String> = profiles
+                        .iter()
+                        .map(|(b, p)| store::account_id(b, p))
+                        .collect();
+                    io.cache_wipe_everything(&known);
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -1625,6 +1719,12 @@ impl Inner {
                 browser,
                 server,
             } => self.begin_sign_in(&backend, kind, browser, &server),
+            Command::BeginPasswordSignIn {
+                backend,
+                server,
+                user,
+                password,
+            } => self.begin_password_sign_in(&backend, &server, user, password),
             Command::CompleteSignIn(address) => self.complete_sign_in(address),
             Command::CancelSignIn => self.cancel_sign_in(),
             Command::SignOut(key) => self.sign_out(&key),
@@ -1785,6 +1885,14 @@ impl Inner {
                 let c = self.update(|s| s.remove_placeholder(&id));
                 stored(self, c);
             }
+            c @ (Command::SetCacheRetention(..)
+            | Command::ClearCache(_)
+            | Command::ClearAllCaches
+            | Command::RefreshCache
+            | Command::Search { .. }
+            | Command::ClearSearch
+            | Command::OpenMessage { .. }
+            | Command::ClearJump) => self.cache_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
             Command::LoadOlder {
                 account,
@@ -1887,6 +1995,12 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let cache = match (&paths.cache_dir, config.key_store) {
+            (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
+                super::cache::Config::new(dir.clone(), keys),
+            ))),
+            _ => None,
+        };
         let notify =
             notifications::Notify::new(config.notify_sink, config.clock, config.tray_dir, &saved);
         let inner = Arc::new(Inner {
@@ -1911,6 +2025,7 @@ impl Core {
             update_stored: Mutex::new(stored_update.clone()),
             checking: std::sync::atomic::AtomicBool::new(false),
             app_version,
+            cache,
             notify,
             controls: config.controls.into_iter().collect(),
             demo_process: config.demo_process,
@@ -1932,6 +2047,7 @@ impl Core {
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
         });
         inner.backup_view("idle", None, "", None);
+        inner.start_cache();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
             let backend = factory.id().to_string();
@@ -1990,6 +2106,14 @@ impl Core {
                 tokio::time::sleep(UPDATE_POLL).await;
             }
         });
+    }
+
+    /// Writes what is pending (the message cache); call when the program ends.
+    pub fn shutdown(&self) {
+        if let Some(w) = &self.inner.cache {
+            w.flush();
+            w.cache.checkpoint();
+        }
     }
 
     /// A user action. Never blocks; the work runs on the tokio runtime.

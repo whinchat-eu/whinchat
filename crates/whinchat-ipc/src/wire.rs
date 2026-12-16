@@ -18,7 +18,7 @@ use whinchat_protocol::{
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
     ConversationId, DataSheet, Error, Event, MAX_INLINE_BYTES, Mention, Message, MessageId,
     OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
+    SecurityPolicy, SignInMethod, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -145,6 +145,12 @@ pub enum Request {
         prompt: SignInPrompt,
         response: Option<String>,
     },
+    /// Password sign-in (`Backend::sign_in_with_password`).
+    SignInWithPassword {
+        user: String,
+        password: Redacted,
+        kind: AccountKind,
+    },
     /// One input of a stepwise sign-in (`Backend::continue_sign_in`); the
     /// answer is `Response::SignInPrompt` (next step) or `Response::Account`.
     ContinueSignIn {
@@ -240,6 +246,27 @@ pub enum Request {
         query: String,
         limit: u64,
     },
+    StartVerification {
+        account: AccountId,
+        with: AccountId,
+    },
+    AcceptVerification {
+        account: AccountId,
+        verification: VerificationId,
+    },
+    VerificationEmojis {
+        account: AccountId,
+        verification: VerificationId,
+    },
+    ConfirmVerification {
+        account: AccountId,
+        verification: VerificationId,
+        matches: bool,
+    },
+    CancelVerification {
+        account: AccountId,
+        verification: VerificationId,
+    },
     ListCalendars {
         account: AccountId,
     },
@@ -301,6 +328,11 @@ impl Request {
             | DeleteMessage { account, .. }
             | React { account, .. }
             | SearchPeople { account, .. }
+            | StartVerification { account, .. }
+            | AcceptVerification { account, .. }
+            | VerificationEmojis { account, .. }
+            | ConfirmVerification { account, .. }
+            | CancelVerification { account, .. }
             | ListCalendars { account }
             | ListEvents { account, .. }
             | CreateEvent { account, .. }
@@ -312,6 +344,7 @@ impl Request {
             | Accounts
             | BeginSignIn { .. }
             | CompleteSignIn { .. }
+            | SignInWithPassword { .. }
             | ContinueSignIn { .. }
             | FactoryId
             | FactoryCreate { .. }
@@ -336,6 +369,7 @@ pub enum Response {
     Account(Account),
     Presence(Presence),
     Security(SecurityInfo),
+    VerificationEmojis(Vec<VerificationEmoji>),
     Calendars(Vec<Calendar>),
     CalendarEvent(CalendarEvent),
     /// A chunked list is complete; `total` items came in the data frames.

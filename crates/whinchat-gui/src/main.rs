@@ -10,6 +10,8 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 #[cfg(debug_assertions)]
 use whinchat_backend_corp::CorpFactory;
 #[cfg(debug_assertions)]
+use whinchat_backend_matrix::MatrixFactory;
+#[cfg(debug_assertions)]
 use whinchat_backend_selfhosted::TalkFactory;
 use whinchat_ipc::ProcessBackendFactory;
 use whinchat_protocol::BackendFactory;
@@ -22,7 +24,7 @@ use crate::core::{CoreConfig, LocalPaths};
 
 /// The real backends, by id: the one table. A further backend is one more
 /// line here (and one in `registry` of `whinchat-host`).
-const BACKENDS: &[&str] = &["corp", "talk"];
+const BACKENDS: &[&str] = &["corp", "talk", "matrix"];
 
 /// The factories of the backends and, by backend id, their supervisors.
 type Registry = (Vec<Arc<dyn BackendFactory>>, Vec<(String, Control)>);
@@ -63,7 +65,11 @@ fn host_executable(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
 /// create a backend here.
 #[cfg(debug_assertions)]
 fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
-    vec![Arc::new(CorpFactory), Arc::new(TalkFactory::new())]
+    vec![
+        Arc::new(CorpFactory),
+        Arc::new(TalkFactory::new()),
+        Arc::new(MatrixFactory::new()),
+    ]
 }
 
 #[cfg(not(debug_assertions))]
@@ -73,14 +79,16 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
 
 /// Where each backend keeps what is stored for a profile, for
 /// `deleteAllLocalData`: the config folder of a corporate profile, the
-/// profile file of a Talk profile. The first account's profile (`""`) is the
+/// profile file of a Talk or Matrix profile. The first account's profile (`""`) is the
 /// backend's own config folder: signing out empties it, nothing removes it.
 #[cfg(debug_assertions)]
 fn profile_dir() -> core::ProfileDir {
     let talk = TalkFactory::new();
+    let matrix = MatrixFactory::new();
     Arc::new(move |backend, profile| match backend {
         "corp" if !profile.is_empty() => whinchat_backend_corp::config::profile_dir(profile).ok(),
         "talk" => talk.profile_file(profile),
+        "matrix" => matrix.profile_file(profile),
         _ => None,
     })
 }
@@ -213,6 +221,10 @@ fn main() {
         let (factories, controls) = process_registry(&host);
         (factories, controls, None)
     };
+    // The message cache keeps its keys in the OS keyring only; without one (or with
+    // `WHINCHAT_NO_KEYRING`) there is no cache.
+    let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
+        .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
     let core = core::Core::start(
         rt.handle(),
         CoreConfig {
@@ -229,6 +241,7 @@ fn main() {
             release_provider: (!options.demo)
                 .then(|| Arc::new(core::update::Github) as Arc<dyn core::update::ReleaseProvider>),
             app_version: None,
+            key_store,
             notify_sink: Some(notification_sink(options.demo, rt.handle())),
             clock: Some(Arc::new(SystemClock {
                 offset: local_offset,
@@ -239,7 +252,7 @@ fn main() {
         },
         Arc::new(bridge::notify_change),
     );
-    bridge::install_core(core);
+    bridge::install_core(core.clone());
     if let Some(path) = &options.screenshot {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
@@ -261,7 +274,9 @@ fn main() {
         engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
     }
     if let Some(app) = app.as_mut() {
-        std::process::exit(app.exec());
+        let code = app.exec();
+        core.shutdown();
+        std::process::exit(code);
     }
 }
 
@@ -304,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn both_backends_are_registered_as_processes_with_a_supervisor_each() {
+    fn all_backends_are_registered_as_processes_with_a_supervisor_each() {
         let (factories, controls) = process_registry(std::path::Path::new("/nonexistent/host"));
         let ids: Vec<_> = factories.iter().map(|f| f.id()).collect();
         assert_eq!(ids, BACKENDS);

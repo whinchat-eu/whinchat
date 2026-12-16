@@ -106,6 +106,18 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## Message cache (Rust crates)
+
+The encrypted message cache uses these crates, all permissive licences (checked by
+`cargo deny check`):
+
+- `chacha20poly1305` (Apache-2.0 OR MIT) with `aead`, `chacha20`, `poly1305`, `cipher`
+  and `universal-hash` (Apache-2.0 OR MIT): XChaCha20-Poly1305 from RustCrypto
+- `zeroize` (Apache-2.0 OR MIT): clears the key from memory
+- `getrandom` (MIT OR Apache-2.0): random keys and nonces from the system
+- `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
+  backends use): the data key is kept in the system keyring
+
 ## Sandbox and decoder libraries (Rust crates)
 
 `whinchat-sandbox` and `whinchat-decoder` use these crates (the full list with
@@ -124,6 +136,19 @@ the permissive alternative named here is the one used:
 - `html5ever` (MIT OR Apache-2.0) with `markup5ever` and its helpers: the HTML
   tokenizer for link previews, in the decoder process only
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
+
+## matrix-rust-sdk and the Matrix test instance
+
+`whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and
+vodozemac), licensed Apache-2.0, as an ordinary crates.io dependency, with
+rustls (no OpenSSL). Its other dependencies are checked by `cargo deny check`
+(`deny.toml`); the Mozilla CA list in `webpki-root-certs` is under
+CDLA-Permissive-2.0, a permissive data licence. Source:
+https://github.com/matrix-org/matrix-rust-sdk
+
+The integration tests run Synapse (AGPL-3.0, image `matrixdotorg/synapse`) in a
+container on the developer's machine. It is a test fixture: it is not linked,
+copied or shipped.
 
 ## Phosphor Icons
 

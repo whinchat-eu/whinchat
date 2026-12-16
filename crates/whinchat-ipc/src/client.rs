@@ -22,6 +22,7 @@ use whinchat_protocol::{
     ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event, Mention,
     Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
     SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, TimeRange,
+    VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -974,6 +975,23 @@ impl Backend for RemoteBackend {
         }))
     }
 
+    fn sign_in_with_password<'a>(
+        &'a self,
+        user: &'a str,
+        password: &'a str,
+        kind: AccountKind,
+    ) -> BoxFuture<'a, Result<Account>> {
+        let request = Request::SignInWithPassword {
+            user: user.to_string(),
+            password: Redacted(password.to_string()),
+            kind,
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::Account(a) => Some(a),
+            _ => None,
+        }))
+    }
+
     fn continue_sign_in<'a>(
         &'a self,
         prompt: &'a SignInPrompt,
@@ -1266,6 +1284,71 @@ impl Backend for RemoteBackend {
             message: message.clone(),
             emoji: emoji.to_string(),
             action,
+        }))
+    }
+
+    fn start_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        with: &'a AccountId,
+    ) -> BoxFuture<'a, Result<VerificationId>> {
+        let request = Request::StartVerification {
+            account: account.clone(),
+            with: with.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::Text(id) => Some(VerificationId(id)),
+            _ => None,
+        }))
+    }
+
+    fn accept_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::AcceptVerification {
+            account: account.clone(),
+            verification: verification.clone(),
+        }))
+    }
+
+    fn verification_emojis<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<Vec<VerificationEmoji>>> {
+        let request = Request::VerificationEmojis {
+            account: account.clone(),
+            verification: verification.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::VerificationEmojis(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn confirm_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+        matches: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::ConfirmVerification {
+            account: account.clone(),
+            verification: verification.clone(),
+            matches,
+        }))
+    }
+
+    fn cancel_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        verification: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::CancelVerification {
+            account: account.clone(),
+            verification: verification.clone(),
         }))
     }
 

@@ -10,8 +10,8 @@
 A multi-protocol desktop messenger for Linux, written in Rust.
 
 Whinchat brings conversations from several services together in one
-place. Microsoft Teams and Nextcloud Talk (on a server you run yourself) are
-supported. The protocol layer is kept separate from the interface so that
+place. Microsoft Teams, Nextcloud Talk (on a server you run yourself) and Matrix (on
+any homeserver) are supported. The protocol layer is kept separate from the interface so that
 further services can be added without touching the UI.
 
 Whinchat is an independent project. It is not affiliated with,
@@ -33,6 +33,16 @@ What exists today:
 - `whinchat-backend-selfhosted`: the Nextcloud Talk backend (backend id `talk`):
   sign-in with Login Flow v2, rooms, messages, presence. It asks for the
   server address before sign-in.
+- `whinchat-backend-matrix`: the Matrix backend (backend id `matrix`) on
+  matrix-rust-sdk with rustls: password sign-in, rooms, messages with edit,
+  delete, reactions, replies and mentions, attachments, typing, read receipts,
+  presence, end-to-end encrypted rooms with emoji verification of devices and
+  people. It asks for the homeserver address; the sign-in is kept in the system
+  keyring and the SDK's encrypted store. Limits: no single sign-on (SSO/OIDC),
+  no key backup or recovery key, verification of a person needs an existing
+  direct chat. The interface asks for server, user name and password (no
+  browser step), and the verification has no dialog in the interface yet (the
+  trait methods and events are there).
 - `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
   TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
   library; sign-in is stepwise (phone number, code, password). Tested against a
@@ -77,6 +87,11 @@ What exists today:
 - **Data sheet.** For each account, which feature talks to which hosts, which
   kinds of data it sends, whether a host belongs to a third party and whether
   you can switch the feature off.
+- **Message cache and search.** Messages you have seen are kept encrypted on this
+  computer (the key is in the system keyring; without a keyring the cache stays off) so
+  you can read them offline and search all accounts. The cache is local only and never
+  sent anywhere; retention per account, and it is deleted by sign-out and "delete all
+  local data". See [docs/cache.md](docs/cache.md).
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.
@@ -88,7 +103,11 @@ What exists today:
 
 Known limits: no attachments, reactions or calls yet. Nextcloud Talk has no
 typing indicator, reactions, link previews or calls, and its rooms are not
-end-to-end encrypted. The command line client works with one Teams account
+end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
+homeserver you enter (media live there too; other homeservers in a federated
+room are the homeserver's business, not a Whinchat connection). The transport
+report for a Matrix account comes from the real connection of the SDK's HTTP
+client (see `docs/tls.md`). The command line client works with one Teams account
 (`--profile` keeps separate sign-ins).
 
 ## Build and test
@@ -135,6 +154,13 @@ The QML unit tests run headless with `tools/run-gui-tests.sh` (needs Qt 6's
 container on `127.0.0.1` for integration tests, with synthetic users and a
 self-signed certificate; `down` removes it. Details and the facts verified
 against it are in `docs/talk-test-instance.md`.
+
+## Test instance for Matrix
+
+`scripts/matrix-instance.sh up` starts a throw-away Synapse in a container on
+`127.0.0.1` with synthetic users and its own certificate;
+`scripts/matrix-integration.sh` runs the ignored integration tests against it
+and removes it again. See `docs/matrix-test-instance.md`.
 
 ## Command line
 

@@ -284,6 +284,11 @@ pub struct Capabilities {
     /// out, in bytes; 0 when the backend has no attachments. Never above
     /// [`MAX_ATTACHMENT_BYTES`](crate::attachment::MAX_ATTACHMENT_BYTES).
     pub max_attachment_bytes: u64,
+    /// `sign_in_with_password` works (the sign-in asks for a user name and a
+    /// password instead of a browser or a device code).
+    pub password_sign_in: bool,
+    /// The verification methods work (emoji comparison of keys).
+    pub device_verification: bool,
     /// The sign-in asks for one input after the other (a phone number, a
     /// code, a password): the interface drives it with `continue_sign_in`
     /// instead of `complete_sign_in`.

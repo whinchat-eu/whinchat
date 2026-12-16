@@ -129,6 +129,36 @@ count mention ranges in Unicode scalar values.
 - `Capabilities::calendar` is the older, coarse flag for the interface; the
   two new flags say what the trait offers.
 
+## Password sign-in (`password_sign_in`)
+
+`sign_in_with_password(user, password, kind)` for services that sign in with a
+name and a password (Matrix). The password is used for this one call and is
+never stored or logged; only what the service hands back (a token) is kept, in
+the keyring. A wrong password fails with `PermissionDenied`. The interface
+shows a server, name and password form (`beginPasswordSignIn`, see
+`docs/gui-contract.md`) for a backend that is listed with `needsPassword`; browser and device-code
+sign-in stay as they are.
+
+## Verification of keys (`device_verification`)
+
+Emoji comparison (SAS) between two people or two devices of one account. All
+methods name the account and fail with `Unsupported` by default.
+
+- `start_verification(account, with)` returns a `VerificationId`;
+  `with` is another person, or the own account for another device.
+- `accept_verification(account, id)` answers a request from the other side.
+- `verification_emojis(account, id)` returns the seven emoji
+  (`VerificationEmoji { symbol, description }`) once the state is
+  `EmojisReady`; before that `Conflict`.
+- `confirm_verification(account, id, matches)`: the person compares the emoji
+  on both screens. `false` ends the verification as failed.
+- `cancel_verification(account, id)`.
+- Event `Event::Verification(VerificationInfo { id, with, state })` with
+  `VerificationState`: `Requested`, `Ready`, `EmojisReady(emojis)`,
+  `Confirmed`, `Done`, `Cancelled { reason }`.
+- A finished verification shows in `SecurityInfo::end_to_end.verification`
+  (`Verified`; `Partial` when only some keys of a group are verified).
+
 ## Stepwise sign-in (`Capabilities::stepwise_sign_in`)
 
 For a service that asks for one input after the other (Telegram: phone number,
