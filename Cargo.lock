@@ -3033,6 +3033,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "whinchat-backend-selfhosted"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "dbus-secret-service-keyring-store",
+ "directories",
+ "foreign-types",
+ "futures",
+ "keyring-core",
+ "openssl",
+ "openssl-sys",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "whinchat-protocol",
+ "windows-native-keyring-store",
+]
+
+[[package]]
 name = "whinchat-cli"
 version = "0.1.0"
 dependencies = [
