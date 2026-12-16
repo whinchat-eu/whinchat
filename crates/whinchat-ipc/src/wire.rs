@@ -26,7 +26,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 3;
+pub const WIRE_VERSION: u32 = 4;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -150,6 +150,12 @@ pub enum Request {
         user: String,
         password: Redacted,
         kind: AccountKind,
+    },
+    /// One input of a stepwise sign-in (`Backend::continue_sign_in`); the
+    /// answer is `Response::SignInPrompt` (next step) or `Response::Account`.
+    ContinueSignIn {
+        prompt: SignInPrompt,
+        input: Redacted,
     },
     SignOut {
         account: AccountId,
@@ -339,6 +345,7 @@ impl Request {
             | BeginSignIn { .. }
             | CompleteSignIn { .. }
             | SignInWithPassword { .. }
+            | ContinueSignIn { .. }
             | FactoryId
             | FactoryCreate { .. }
             | FactoryRemoveProfile { .. }

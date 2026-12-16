@@ -42,8 +42,8 @@ whinchat-host --backend <id> --profile <name> --remove-profile
 ```
 
 - `--backend` is looked up in the registry function `registry` in
-  `crates/whinchat-host/src/main.rs`: one line per backend (`corp`, `talk`, `matrix`;
-  Telegram gets a line when it exists).
+  `crates/whinchat-host/src/main.rs`: one line per backend (`corp`, `talk`, `matrix`,
+  `telegram`).
 - `--profile` names the instance's storage (stored sign-in, keyring entry, data
   directory). The host creates the instance of exactly this profile and reads
   no other. The name is limited to 64 characters of `A-Za-z0-9_-`.
@@ -104,7 +104,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   (`MAX_FRAME_BYTES`) ends the connection.
 - The codec is `postcard` (MIT or Apache-2.0): compact and deterministic. It is
   not self-describing, so every change of a wire type, including a type of
-  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 3; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
+  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 4; version 4 added the stepwise sign-in `ContinueSignIn`, answered with `SignInPrompt` or `Account`; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
   refuses a peer with another version instead of misreading it.
 - Decoders are total: hostile input gives a `WireError`, never a panic, and
   memory is bounded by the frame limit (a claimed list length is not trusted:

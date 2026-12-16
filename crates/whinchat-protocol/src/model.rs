@@ -242,6 +242,16 @@ pub struct SignInPrompt {
     pub needs_response: bool,
 }
 
+/// How a step of a sign-in with several inputs ended
+/// (`Backend::continue_sign_in`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum SignInOutcome {
+    /// The input was taken; the person has to give the next one.
+    Next(SignInPrompt),
+    /// The sign-in is complete.
+    Done(Account),
+}
+
 /// What a backend can do. An interface hides what a backend lacks; the
 /// default offers nothing.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -279,4 +289,8 @@ pub struct Capabilities {
     pub password_sign_in: bool,
     /// The verification methods work (emoji comparison of keys).
     pub device_verification: bool,
+    /// The sign-in asks for one input after the other (a phone number, a
+    /// code, a password): the interface drives it with `continue_sign_in`
+    /// instead of `complete_sign_in`.
+    pub stepwise_sign_in: bool,
 }

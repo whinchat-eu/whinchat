@@ -108,8 +108,11 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
 | `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
 | `caldav_multistatus` | The WebDAV `multistatus` reader of the CalDAV client (`dav_xml`), including documents with a DOCTYPE that must be refused. |
+| `plugin_manifest` | The plugin manifest (validation, consistency of permissions and hosts), the permission file and the answer a GIF plugin returns. |
+| `plugin_host_api` | The plugin host API: the URL check, and `http_get` called from a probe module with attacker chosen pointers, lengths, call counts and provider answers. |
 | `matrix_events` | What the Matrix backend parses itself: events as a homeserver sends them (messages, edits, redactions, reactions, media, mentions, undecryptable events, sync-like objects), applied twice to one timeline (the second time changes nothing), the text helpers (reply fallback, mentions, previews, the content of an edit), the homeserver address, the profile file and the stored sign-in. |
 | `markdown_render` | The Markdown reader of messages (`core/markdown.rs`) and the mention resolver (`core/mention.rs`): any text, with mention ranges that may be wrong, must give rich text with only the allowed tags, only `http(s)` links without user info or blanks, balanced tags, escaped text, and ranges that stay inside the text. |
+| `telegram_updates` | The Telegram decoders: the JSON objects TDLib sends (updates, messages, chats, reactions, errors, authorization states, formatted text with mention ranges, which must stay inside the text) and the cleaners for typed phone numbers and codes, with the UTF-16 offset mapping round trip. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 
 ### Not yet covered

@@ -80,6 +80,15 @@ async fn every_trait_method_works_over_the_wire() {
         r.complete_sign_in(&prompt, Some("addr")).await.unwrap(),
         FakeBackend::account()
     );
+    // A stepwise sign-in: a prompt comes back until the last input.
+    match r.continue_sign_in(&prompt, "first").await.unwrap() {
+        SignInOutcome::Next(p) => assert_eq!(p.user_code.as_deref(), Some("code")),
+        SignInOutcome::Done(_) => panic!("one more input expected"),
+    }
+    assert_eq!(
+        r.continue_sign_in(&prompt, "last").await.unwrap(),
+        SignInOutcome::Done(FakeBackend::account())
+    );
     assert_eq!(r.conversations(&a, 10).await.unwrap().len(), 10);
     let msgs = r.messages(&a, &c, 300).await.unwrap();
     assert_eq!(msgs.len(), 250);
@@ -199,6 +208,8 @@ async fn every_trait_method_works_over_the_wire() {
         "accounts",
         "begin_sign_in",
         "complete_sign_in:addr",
+        "continue_sign_in:first",
+        "continue_sign_in:last",
         "conversations:10",
         "messages:300",
         "send_message:hi",

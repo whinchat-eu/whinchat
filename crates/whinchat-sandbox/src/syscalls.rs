@@ -182,7 +182,9 @@ const ARCH_ONLY: &[i64] = &[];
 const HOST_LEGACY: &[i64] = &[];
 
 /// What a backend needs beyond the common host list. Matrix (traced against a
-/// local Synapse) takes the common list; Telegram has no code yet.
+/// local Synapse) takes the common list; Telegram too, but it has not been
+/// traced with a real `TDLib` (the library is loaded at run time): see
+/// `docs/telegram.md`.
 fn host_extras(backend: &str) -> &'static [i64] {
     match backend {
         // Seen only with the Teams backend: its cache handling.

@@ -24,6 +24,7 @@ fn registry(id: &str) -> Option<Box<dyn BackendFactory>> {
         "corp" => Some(Box::new(whinchat_backend_corp::CorpFactory)),
         "talk" => Some(Box::new(whinchat_backend_selfhosted::TalkFactory::new())),
         "matrix" => Some(Box::new(whinchat_backend_matrix::MatrixFactory::new())),
+        "telegram" => Some(Box::new(whinchat_backend_telegram::TelegramFactory::new())),
         _ => None,
     }
 }
@@ -343,6 +344,7 @@ mod tests {
         assert_eq!(registry("corp").unwrap().id(), "corp");
         assert_eq!(registry("talk").unwrap().id(), "talk");
         assert_eq!(registry("matrix").unwrap().id(), "matrix");
+        assert_eq!(registry("telegram").unwrap().id(), "telegram");
         assert!(registry("nope").is_none());
     }
 }

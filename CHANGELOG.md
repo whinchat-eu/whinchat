@@ -30,6 +30,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offer it. The message list has a keyboard cursor (Ctrl+Up/Down). New singleton `Messaging`,
   new roles of `MessagesModel`, new fuzz target `markdown_render`, QML tests and a richer demo
   backend. See `docs/gui-contract.md` ("Messages: ...") and `docs/shortcuts.md`.
+- EXPERIMENTAL plugin interface (`whinchat-plugins`, off by default, not wired into
+  the GUI yet). Plugins are WebAssembly core modules run by wasmtime (Cranelift, no
+  WASI, no component model) with no file and no network access; the only way out is a
+  host API of two functions (`log`, `http_get`), each behind a permission that the
+  manifest declares and the user grants per plugin (default denied, stored, bound to the
+  module's SHA-256). `http_get` is HTTPS GET to the manifest's host allowlist through a
+  provider the application supplies. Limits: fuel, wall-clock epoch, memory, stack, answer,
+  log and request sizes. Plugins load only from the user's plugin folder, with a manifest
+  (name, version, API version, permissions, hosts, SHA-256), never from the network. Sample
+  plugin `plugins/gif-search-mock` (mock provider, no real service, `scripts/build-plugins.sh`),
+  fuzz targets `plugin_manifest` and `plugin_host_api`. Costs about 11 MB of binary and
+  44 s of clean build time per binary that links it. See `docs/plugins.md` (threat model,
+  why it does not run in the sandbox process yet).
 - `whinchat-gui`: an encrypted message cache per account with offline reading and full-text
   search across all accounts. Append-only segment files with XChaCha20-Poly1305 (associated data
   binds account, segment and sequence), one random data key per account that lives only in the
@@ -41,6 +54,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conversation at the message; offline the cached history is shown and the composer is off. New
   settings page "Message cache". Wiped by sign-out, account removal and "Delete all local data".
   Fuzz target `cache_segment`. See `docs/cache.md` and `docs/gui-contract.md`.
+- Telegram. `whinchat-backend-telegram` (backend id `telegram`) uses TDLib's JSON
+  interface, loaded with `dlopen` at run time (no build dependency; a missing
+  library is a clear `Unsupported`; TDLib is BSL-1.0, see
+  `THIRD-PARTY-LICENSES.md`). Sign-in is stepwise: phone number, code, optional
+  two-step password (new in the trait: `Capabilities::stepwise_sign_in`,
+  `Backend::continue_sign_in`, `SignInOutcome`; new wire request `ContinueSignIn`
+  with a redacted input, `WIRE_VERSION` 4). Conversations, history, sending with
+  quotes and mentions (UTF-16 ranges), edit, delete, reactions, read marks,
+  events and reconnects. API id and hash only from the environment or the
+  keyring (`WHINCHAT_TELEGRAM_API_ID`, `WHINCHAT_TELEGRAM_API_HASH`), never in the
+  repository; without them the backend is "not configured". The TDLib database
+  is encrypted with a key in the keyring. Attachments, people search and the
+  rest are `Unsupported`. Tested against a scripted fake client only; the
+  `dlopen` layer and the sandbox's system call list have not been run against a
+  real TDLib. Fuzz target `telegram_updates`. The Qt front end has no form for
+  the stepwise sign-in yet. See `docs/telegram.md`.
 - Calendar. `whinchat-backend-selfhosted` reads and writes the calendars of a
   Nextcloud server through CalDAV (discovery, time-range queries, own iCalendar
   reader with bounded recurrence expansion, time zones, all-day and cancelled

@@ -152,6 +152,26 @@ the permissive alternative named here is the one used:
   tokenizer for link previews, in the decoder process only
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
 
+## Plugin runtime (Rust crates, EXPERIMENTAL feature)
+
+`whinchat-plugins` runs WebAssembly plugins with wasmtime, built with the
+features `runtime`, `cranelift` and `std` only (no WASI, no component model,
+no cache, no text-format parser outside the tests). All crates are under
+licences compatible with GPL-3.0-or-later (the full list is checked by
+`cargo deny check` against `deny.toml`); Apache-2.0 is compatible with
+GPL-3.0, and the LLVM exception only widens it:
+
+- `wasmtime` and its `wasmtime-*` crates, `cranelift-*`, `pulley-*`,
+  `regalloc2`, `target-lexicon` (Apache-2.0 WITH LLVM-exception): the runtime
+  and its code generator
+- `wasmparser`, `wasm-encoder`, `wasmprinter` (Apache-2.0 WITH LLVM-exception
+  OR Apache-2.0 OR MIT; the MIT alternative is the one used)
+- `gimli`, `object`, `addr2line`, `cpp_demangle`, `rustc-demangle`, `hashbrown`,
+  `allocator-api2`, `arbitrary`, `either`, `itertools`, `leb128fmt`, `memfd`
+  (MIT OR Apache-2.0), `mach2` (BSD-2-Clause OR MIT OR Apache-2.0), `libm`
+  (MIT)
+- for tests only: `wat` and `wast` (Apache-2.0 WITH LLVM-exception OR
+  Apache-2.0 OR MIT)
 ## matrix-rust-sdk and the Matrix test instance
 
 `whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and
@@ -315,3 +335,20 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## TDLib (not bundled)
+
+`whinchat-backend-telegram` talks to Telegram through TDLib's JSON interface
+(`libtdjson`). TDLib is **not** part of this repository, is not linked at build
+time and is not shipped in Whinchat's binaries or packages: the backend loads
+the library with `dlopen` at run time if the system has it (on Arch Linux the
+`tdlib` package). The text below is what applies to a person who installs it.
+
+Source:    https://github.com/tdlib/td
+Copyright: (c) Aliaksei Levin, Arseny Smirnov (Telegram FZ-LLC)
+Licence:   Boost Software License 1.0 (BSL-1.0), permissive and compatible with
+           GPL-3.0-or-later; `deny.toml` already allows `BSL-1.0` for crates.
+
+The Whinchat code that talks to it is covered by this repository's licence
+(GPL-3.0-or-later). The Telegram API terms of use apply to every application
+that uses an API id and hash; Whinchat ships none (see `docs/telegram.md`).

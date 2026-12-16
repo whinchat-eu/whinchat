@@ -1,0 +1,1197 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The engine of one account: a TDLib client, its request/answer matching,
+//! the caches that TDLib's updates fill, and the events that come out.
+//!
+//! One reader thread takes JSON objects from the [`TdClient`] and hands them
+//! to one task, which answers pending requests (by `@extra`) and applies the
+//! updates in order. Nothing here blocks the async runtime and no lock is
+//! held across an await.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot, watch};
+use whinchat_protocol::{
+    Account, AccountId, AccountKind, ConnectionState, Conversation, ConversationId, EndToEndInfo,
+    Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Presence,
+    PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
+    SignInOutcome, SignInPrompt, TransportInfo, Verification, privacy::feature,
+};
+
+use crate::decode::{self, AuthState, kind, num};
+use crate::secret::{CredentialSource, SecretStore};
+use crate::td::{TdClient, TdFactory};
+
+/// The oldest TDLib whose JSON interface this code was written for
+/// (1.8.21 introduced `reply_to` as an object and flat `setTdlibParameters`
+/// was in place since 1.8.6).
+const MIN_VERSION: (u32, u32, u32) = (1, 8, 21);
+
+/// The longest text Telegram takes in one message, in characters.
+const MAX_TEXT_CHARS: usize = 4096;
+
+/// The most chats read in one call.
+const MAX_CHATS: usize = 200;
+
+/// The most messages read in one call.
+const MAX_MESSAGES: usize = 200;
+
+/// Waiting times; tests shorten them.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    /// One request to TDLib.
+    pub request: Duration,
+    /// A step of the sign-in (TDLib talks to Telegram in it).
+    pub step: Duration,
+    /// How long a sent message is awaited before it counts as queued.
+    pub confirm: Duration,
+    /// How long the reader thread blocks in one `receive`.
+    pub poll: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            request: Duration::from_secs(30),
+            step: Duration::from_secs(60),
+            confirm: Duration::from_secs(20),
+            poll: Duration::from_millis(250),
+        }
+    }
+}
+
+/// What an account needs from its surroundings.
+#[derive(Clone)]
+pub struct Env {
+    pub td: TdFactory,
+    pub credentials: Arc<dyn CredentialSource>,
+    pub key_store: Arc<dyn SecretStore>,
+    /// `<data dir>/whinchat`: the account's database lives below it.
+    pub root: Option<PathBuf>,
+    pub timing: Timing,
+}
+
+/// A running TDLib client.
+struct Run {
+    td: Arc<dyn TdClient>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Run {
+    fn pending(&self) -> MutexGuard<'_, HashMap<u64, oneshot::Sender<Value>>> {
+        lock(&self.pending)
+    }
+
+    async fn call(&self, seq: &AtomicU64, mut request: Value, wait: Duration) -> Result<Value> {
+        let extra = seq.fetch_add(1, Ordering::Relaxed);
+        request["@extra"] = json!(extra);
+        let (tx, rx) = oneshot::channel();
+        {
+            // Checked under the lock that `stop` clears the map under, so a
+            // request is never left waiting on a client that was closed.
+            let mut pending = self.pending();
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(closed());
+            }
+            pending.insert(extra, tx);
+        }
+        self.td.send(&request.to_string());
+        match tokio::time::timeout(wait, rx).await {
+            Ok(Ok(v)) if kind(&v) == "error" => Err(decode::td_error(&v)),
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(_)) => Err(closed()),
+            Err(_) => {
+                self.pending().remove(&extra);
+                Err(Error::new(
+                    ErrorKind::Network,
+                    "Telegram did not answer in time",
+                ))
+            }
+        }
+    }
+
+    /// Stops the reader and fails every request that waits for an answer.
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.pending().clear();
+    }
+
+    fn close(&self) {
+        self.stop();
+        self.td.send(r#"{"@type":"close"}"#);
+    }
+}
+
+fn closed() -> Error {
+    Error::new(ErrorKind::Network, "The Telegram client was closed")
+}
+
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Me {
+    id: i64,
+    name: String,
+}
+
+#[derive(Default)]
+struct State {
+    run: Option<Arc<Run>>,
+    /// The `setTdlibParameters` request, ready to send (holds the API hash).
+    params: Option<Value>,
+    /// The database key, for TDLib before 1.8.6 (a step of its own).
+    db_key: Option<String>,
+    policy: SecurityPolicy,
+    privacy: PrivacySettings,
+    me: Option<Me>,
+    users: HashMap<i64, String>,
+    chats: HashMap<i64, Value>,
+    subs: Vec<mpsc::UnboundedSender<Event>>,
+    connection: Option<ConnectionState>,
+    /// Messages being sent, by their temporary id.
+    sends: HashMap<i64, oneshot::Sender<Result<()>>>,
+    /// Outcomes of sends that finished before anyone waited (bounded).
+    done: VecDeque<(i64, Result<()>)>,
+    /// The sign-in that is under way and the number of its prompts.
+    sign_in: u64,
+    /// The database key is only in memory: nothing is kept for the next start.
+    memory_only: bool,
+    /// A start-up failure the sign-in must report.
+    failure: Option<Error>,
+}
+
+/// One account.
+pub struct Core {
+    profile: String,
+    env: Env,
+    state: Mutex<State>,
+    auth: watch::Sender<AuthState>,
+    seq: AtomicU64,
+    /// Serialises starting the client.
+    start_gate: tokio::sync::Mutex<()>,
+}
+
+fn word(kind: ErrorKind, text: &str) -> Error {
+    Error::new(kind, text)
+}
+
+impl Core {
+    pub fn new(profile: &str, env: Env) -> Result<Arc<Self>> {
+        if !crate::profile::valid_name(profile) {
+            return Err(word(
+                ErrorKind::InvalidInput,
+                "Telegram needs a profile name of letters, digits, - and _",
+            ));
+        }
+        Ok(Arc::new(Self {
+            profile: profile.to_string(),
+            env,
+            state: Mutex::new(State::default()),
+            auth: watch::channel(AuthState::Unknown).0,
+            seq: AtomicU64::new(1),
+            start_gate: tokio::sync::Mutex::new(()),
+        }))
+    }
+
+    fn st(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    pub fn set_policy(&self, policy: SecurityPolicy) {
+        let mut st = self.st();
+        st.policy = policy;
+        // Fail closed: a connection that is up when the rule changes is closed.
+        if policy.require_quantum_safe
+            && let Some(run) = st.run.take()
+        {
+            run.close();
+        }
+    }
+
+    pub fn set_privacy(&self, settings: &PrivacySettings) {
+        self.st().privacy = settings.clone();
+    }
+
+    pub fn privacy(&self) -> PrivacySettings {
+        self.st().privacy.clone()
+    }
+
+    /// Telegram's MTProto is not post-quantum: a person who requires that
+    /// gets no connection at all.
+    fn check_policy(&self) -> Result<()> {
+        if self.st().policy.require_quantum_safe {
+            return Err(word(
+                ErrorKind::InsecureConnection,
+                "Telegram does not use post-quantum key exchange, which your security settings require",
+            ));
+        }
+        Ok(())
+    }
+
+    // ---- the client ----
+
+    fn db_dir(&self) -> Option<PathBuf> {
+        self.env
+            .root
+            .as_deref()
+            .map(|r| profile_data(r, &self.profile))
+    }
+
+    /// Whether a sign-in was stored for this profile.
+    pub fn has_stored_sign_in(&self) -> bool {
+        self.env
+            .root
+            .as_deref()
+            .is_some_and(|r| crate::profile::marker(r, &self.profile).is_file())
+    }
+
+    /// Starts the TDLib client if it does not run. Reads the credentials and
+    /// prepares the encrypted database first; nothing touches TDLib when
+    /// either fails.
+    async fn start(self: &Arc<Self>) -> Result<Arc<Run>> {
+        self.check_policy()?;
+        let _gate = self.start_gate.lock().await;
+        if let Some(run) = self.st().run.clone() {
+            return Ok(run);
+        }
+        let credentials = self.env.credentials.credentials()?;
+        let dir = self.db_dir().ok_or_else(|| {
+            word(
+                ErrorKind::Unsupported,
+                "There is no data directory for Telegram",
+            )
+        })?;
+        let (key, memory_only) = self.database_key(&dir)?;
+        crate::profile::private_dir(&dir)?;
+        let files = dir.join("files");
+        let params = json!({
+            "@type": "setTdlibParameters",
+            "use_test_dc": false,
+            "database_directory": dir,
+            "files_directory": files,
+            "database_encryption_key": key,
+            "use_file_database": true,
+            "use_chat_info_database": true,
+            "use_message_database": true,
+            "use_secret_chats": true,
+            "api_id": credentials.api_id,
+            "api_hash": credentials.api_hash.expose(),
+            "system_language_code": "en",
+            "device_model": "Desktop",
+            "system_version": "",
+            "application_version": env!("CARGO_PKG_VERSION"),
+        });
+        let td = (self.env.td)()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let run = Arc::new(Run {
+            td: td.clone(),
+            pending: Mutex::new(HashMap::new()),
+            stop: stop.clone(),
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let poll = self.env.timing.poll;
+        let reader_stop = stop;
+        std::thread::Builder::new()
+            .name("telegram-td".into())
+            .spawn(move || {
+                while !reader_stop.load(Ordering::Relaxed) {
+                    if let Some(text) = td.receive(poll)
+                        && tx.send(text).is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| word(ErrorKind::Service, "Cannot start the Telegram reader"))?;
+        {
+            let mut st = self.st();
+            st.params = Some(params);
+            st.db_key = Some(key);
+            st.memory_only = memory_only;
+            st.failure = None;
+            st.run = Some(run.clone());
+        }
+        self.auth.send_replace(AuthState::Unknown);
+        let weak: Weak<Self> = Arc::downgrade(self);
+        let task_run = run.clone();
+        tokio::spawn(async move {
+            while let Some(text) = rx.recv().await {
+                let Some(core) = weak.upgrade() else { break };
+                core.dispatch(&task_run, &text);
+            }
+        });
+        Ok(run)
+    }
+
+    /// The database key of this profile and whether it is memory only. With a
+    /// key in the keyring the database is reused; without one nothing can be
+    /// opened, so what is on disk is removed and a new key is made.
+    fn database_key(&self, dir: &Path) -> Result<(String, bool)> {
+        let store = &self.env.key_store;
+        match store.get() {
+            Ok(Some(key)) if store.is_keyring() && dir.is_dir() => return Ok((key, false)),
+            Ok(_) => {}
+            Err(_) => {
+                return Err(word(
+                    ErrorKind::Service,
+                    "The keyring could not be read; the Telegram database stays closed",
+                ));
+            }
+        }
+        // A database whose key is gone cannot be opened.
+        let _ = std::fs::remove_dir_all(dir);
+        let key = crate::secret::new_database_key()?;
+        let keep = store.is_keyring() && store.set(&key).is_ok();
+        Ok((key, !keep))
+    }
+
+    /// Stops the client (the backend was dropped or the policy changed).
+    pub fn shutdown(&self) {
+        if let Some(run) = self.st().run.take() {
+            run.close();
+        }
+    }
+
+    async fn call(&self, request: Value) -> Result<Value> {
+        let run = self
+            .st()
+            .run
+            .clone()
+            .ok_or_else(|| word(ErrorKind::NotSignedIn, "Telegram is not running"))?;
+        run.call(&self.seq, request, self.env.timing.request).await
+    }
+
+    // ---- what comes in ----
+
+    fn dispatch(self: &Arc<Self>, run: &Arc<Run>, text: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        if let Some(extra) = v["@extra"].as_u64() {
+            if let Some(tx) = run.pending().remove(&extra) {
+                let _ = tx.send(v);
+            }
+            return;
+        }
+        self.update(run, &v);
+    }
+
+    fn emit(st: &mut State, event: &Event) {
+        st.subs.retain(|s| s.send(event.clone()).is_ok());
+    }
+
+    fn name_of(st: &State, user: Option<i64>, chat: Option<i64>) -> String {
+        user.and_then(|u| st.users.get(&u).cloned())
+            .or_else(|| {
+                chat.and_then(|c| {
+                    st.chats
+                        .get(&c)
+                        .and_then(|c| c["title"].as_str().map(str::to_string))
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    fn convert(st: &State, m: &Value) -> Option<Message> {
+        decode::message(m, st.me.as_ref().map(|m| m.id), &|u, c| {
+            Self::name_of(st, u, c)
+        })
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per update TDLib sends
+    fn update(self: &Arc<Self>, run: &Arc<Run>, v: &Value) {
+        // What a client says after it was replaced or closed by us is stale.
+        if !self.st().run.as_ref().is_some_and(|r| Arc::ptr_eq(r, run)) {
+            return;
+        }
+        match kind(v) {
+            "updateAuthorizationState" => {
+                let state = decode::auth_state(&v["authorization_state"]);
+                match state {
+                    AuthState::WaitParameters | AuthState::WaitEncryptionKey => {
+                        let core = self.clone();
+                        let run = run.clone();
+                        let first = state == AuthState::WaitParameters;
+                        tokio::spawn(async move { core.init(&run, first).await });
+                    }
+                    AuthState::Closed => {
+                        self.st().run = None;
+                        run.stop();
+                    }
+                    _ => {}
+                }
+                self.auth.send_replace(state);
+            }
+            "updateConnectionState" => {
+                if let Some(c) = decode::connection_state(&v["state"]) {
+                    let mut st = self.st();
+                    if st.connection != Some(c) {
+                        st.connection = Some(c);
+                        Self::emit(&mut st, &Event::Connection(c));
+                    }
+                }
+            }
+            "updateUser" => {
+                let u = &v["user"];
+                if let Some(id) = num(&u["id"]) {
+                    self.st().users.insert(id, decode::user_name(u));
+                }
+            }
+            "updateUserStatus" => {
+                let Some(id) = num(&v["user_id"]) else { return };
+                let mut st = self.st();
+                if st.privacy.feature_enabled(feature::PRESENCE) {
+                    let event = Event::Presence {
+                        account: AccountId(id.to_string()),
+                        presence: decode::presence(&v["status"]),
+                    };
+                    Self::emit(&mut st, &event);
+                }
+            }
+            "updateNewChat" => {
+                if let Some(id) = num(&v["chat"]["id"]) {
+                    self.st().chats.insert(id, v["chat"].clone());
+                }
+            }
+            "updateChatTitle" => self.patch_chat(v, "title", "title"),
+            "updateChatNotificationSettings" => {
+                self.patch_chat(v, "notification_settings", "notification_settings");
+            }
+            "updateChatLastMessage" => self.patch_chat(v, "last_message", "last_message"),
+            "updateChatReadInbox" => {
+                let (Some(chat), Some(count)) = (num(&v["chat_id"]), num(&v["unread_count"]))
+                else {
+                    return;
+                };
+                let mut st = self.st();
+                if let Some(c) = st.chats.get_mut(&chat) {
+                    c["unread_count"] = json!(count);
+                    c["last_read_inbox_message_id"] = v["last_read_inbox_message_id"].clone();
+                }
+                let event = Event::Unread {
+                    conversation: ConversationId(chat.to_string()),
+                    count: u32::try_from(count.max(0)).unwrap_or(u32::MAX),
+                };
+                Self::emit(&mut st, &event);
+            }
+            "updateNewMessage" => {
+                // A message that is still being sent shows up when it is sent.
+                if !v["message"]["sending_state"].is_null() {
+                    return;
+                }
+                let mut st = self.st();
+                if let Some(m) = Self::convert(&st, &v["message"]) {
+                    Self::emit(&mut st, &Event::Message(m));
+                }
+            }
+            "updateMessageSendSucceeded" => {
+                let Some(old) = num(&v["old_message_id"]) else {
+                    return;
+                };
+                let mut st = self.st();
+                Self::finish_send(&mut st, old, Ok(()));
+                if let Some(m) = Self::convert(&st, &v["message"]) {
+                    Self::emit(&mut st, &Event::Message(m));
+                }
+            }
+            "updateMessageSendFailed" => {
+                let Some(old) = num(&v["old_message_id"]) else {
+                    return;
+                };
+                let err = decode::td_error(&v["error"]);
+                Self::finish_send(&mut self.st(), old, Err(err));
+            }
+            "updateMessageEdited" => {
+                let (Some(chat), Some(msg)) = (num(&v["chat_id"]), num(&v["message_id"])) else {
+                    return;
+                };
+                // The update carries no content: fetch the message.
+                let core = self.clone();
+                tokio::spawn(async move { core.announce_edit(chat, msg).await });
+            }
+            "updateDeleteMessages" => {
+                if !v["is_permanent"].as_bool().unwrap_or(false)
+                    || v["from_cache"].as_bool().unwrap_or(false)
+                {
+                    return;
+                }
+                let Some(chat) = num(&v["chat_id"]) else {
+                    return;
+                };
+                let mut st = self.st();
+                for id in v["message_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(num)
+                {
+                    let event = Event::MessageDeleted {
+                        conversation: ConversationId(chat.to_string()),
+                        message: MessageId(id.to_string()),
+                    };
+                    Self::emit(&mut st, &event);
+                }
+            }
+            "updateMessageInteractionInfo" => {
+                let (Some(chat), Some(msg)) = (num(&v["chat_id"]), num(&v["message_id"])) else {
+                    return;
+                };
+                let mut st = self.st();
+                if st.privacy.feature_enabled(feature::REACTIONS) {
+                    let event = Event::ReactionsChanged {
+                        conversation: ConversationId(chat.to_string()),
+                        message: MessageId(msg.to_string()),
+                        reactions: decode::reactions(&v["interaction_info"]),
+                    };
+                    Self::emit(&mut st, &event);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn patch_chat(&self, v: &Value, from: &str, to: &str) {
+        if let Some(chat) = num(&v["chat_id"])
+            && let Some(c) = self.st().chats.get_mut(&chat)
+        {
+            c[to] = v[from].clone();
+        }
+    }
+
+    fn finish_send(st: &mut State, old: i64, result: Result<()>) {
+        if let Some(tx) = st.sends.remove(&old) {
+            let _ = tx.send(result);
+        } else {
+            st.done.push_back((old, result));
+            while st.done.len() > 256 {
+                st.done.pop_front();
+            }
+        }
+    }
+
+    async fn announce_edit(self: Arc<Self>, chat: i64, msg: i64) {
+        let Ok(m) = self
+            .call(json!({"@type": "getMessage", "chat_id": chat, "message_id": msg}))
+            .await
+        else {
+            return;
+        };
+        let mut st = self.st();
+        if let Some(mut m) = Self::convert(&st, &m) {
+            m.edited = true;
+            Self::emit(&mut st, &Event::MessageEdited(m));
+        }
+    }
+
+    /// Answers the two set-up steps of TDLib's authorization.
+    async fn init(self: Arc<Self>, run: &Arc<Run>, first: bool) {
+        let request = {
+            let mut st = self.st();
+            if first {
+                // Sent once; the API hash does not stay in memory longer.
+                st.params.take()
+            } else {
+                st.db_key
+                    .as_ref()
+                    .map(|k| json!({"@type": "checkDatabaseEncryptionKey", "encryption_key": k}))
+            }
+        };
+        let Some(request) = request else { return };
+        if first && let Err(e) = self.check_version(run).await {
+            return self.fail(e);
+        }
+        if let Err(e) = run.call(&self.seq, request, self.env.timing.request).await {
+            self.fail(e);
+        }
+    }
+
+    async fn check_version(&self, run: &Arc<Run>) -> Result<()> {
+        let v = run
+            .call(
+                &self.seq,
+                json!({"@type": "getOption", "name": "version"}),
+                self.env.timing.request,
+            )
+            .await?;
+        if let Some(found) = v["value"].as_str().and_then(parse_version)
+            && found < MIN_VERSION
+        {
+            return Err(word(
+                ErrorKind::Unsupported,
+                "The installed TDLib is too old (1.8.21 or newer is needed)",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A failure while the client starts: the waiting sign-in reports it.
+    fn fail(&self, e: Error) {
+        {
+            let mut st = self.st();
+            st.failure = Some(e);
+            if let Some(run) = st.run.take() {
+                run.close();
+            }
+        }
+        self.auth.send_replace(AuthState::Closed);
+    }
+
+    // ---- authorization ----
+
+    async fn wait_for(
+        &self,
+        wait: Duration,
+        pred: impl Fn(&AuthState) -> bool,
+    ) -> Result<AuthState> {
+        let mut rx = self.auth.subscribe();
+        let r = tokio::time::timeout(wait, rx.wait_for(|s| pred(s))).await;
+        let state = match r {
+            Ok(Ok(s)) => s.clone(),
+            Ok(Err(_)) => AuthState::Closed,
+            Err(_) => {
+                return Err(word(ErrorKind::Network, "Telegram did not answer in time"));
+            }
+        };
+        if state == AuthState::Closed {
+            return Err(self
+                .st()
+                .failure
+                .take()
+                .unwrap_or_else(|| word(ErrorKind::Service, "The Telegram client was closed")));
+        }
+        Ok(state)
+    }
+
+    fn prompt(&self, step: &str) -> SignInPrompt {
+        SignInPrompt {
+            id: self.st().sign_in,
+            method: SignInMethod::DeviceCode,
+            url: String::new(),
+            user_code: Some(step.to_string()),
+            expires_in_secs: None,
+            needs_response: true,
+        }
+    }
+
+    /// The prompt for what TDLib waits for.
+    fn prompt_for(&self, state: &AuthState) -> Result<SignInPrompt> {
+        match state {
+            AuthState::WaitPhone => Ok(self.prompt("phone")),
+            AuthState::WaitCode => Ok(self.prompt("code")),
+            AuthState::WaitPassword => Ok(self.prompt("password")),
+            AuthState::Unsupported(why) => Err(word(ErrorKind::SignInBlocked, why)),
+            AuthState::Ready => Err(word(ErrorKind::InvalidInput, "Already signed in")),
+            _ => Err(word(ErrorKind::Service, "Telegram is not ready to sign in")),
+        }
+    }
+
+    pub async fn begin_sign_in(self: &Arc<Self>) -> Result<SignInPrompt> {
+        self.start().await?;
+        self.st().sign_in += 1;
+        let state = self
+            .wait_for(self.env.timing.step, AuthState::is_settled)
+            .await?;
+        self.prompt_for(&state)
+    }
+
+    pub async fn continue_sign_in(
+        self: &Arc<Self>,
+        prompt: &SignInPrompt,
+        input: &str,
+    ) -> Result<SignInOutcome> {
+        self.check_policy()?;
+        let before = self.auth.borrow().clone();
+        let step = prompt.user_code.as_deref().unwrap_or("");
+        if prompt.id != self.st().sign_in {
+            return Err(word(
+                ErrorKind::InvalidInput,
+                "This sign-in is no longer current",
+            ));
+        }
+        let request = match (&before, step) {
+            (AuthState::WaitPhone, "phone") => {
+                let phone = decode::clean_phone(input).ok_or_else(|| {
+                    word(
+                        ErrorKind::InvalidInput,
+                        "That is not a phone number (with country code, for example +49...)",
+                    )
+                })?;
+                json!({"@type": "setAuthenticationPhoneNumber", "phone_number": phone,
+                    "settings": {"@type": "phoneNumberAuthenticationSettings",
+                        "allow_flash_call": false, "allow_missed_call": false,
+                        "is_current_phone_number": false, "allow_sms_retriever_api": false}})
+            }
+            (AuthState::WaitCode, "code") => {
+                let code = decode::clean_code(input)
+                    .ok_or_else(|| word(ErrorKind::InvalidInput, "The code is digits only"))?;
+                json!({"@type": "checkAuthenticationCode", "code": code})
+            }
+            (AuthState::WaitPassword, "password") => {
+                if input.is_empty() {
+                    return Err(word(ErrorKind::InvalidInput, "The password is empty"));
+                }
+                json!({"@type": "checkAuthenticationPassword", "password": input})
+            }
+            _ => {
+                return Err(word(
+                    ErrorKind::InvalidInput,
+                    "The sign-in is not at this step",
+                ));
+            }
+        };
+        self.call(request).await?;
+        let next = self
+            .wait_for(self.env.timing.step, |s| s.is_settled() && *s != before)
+            .await?;
+        match next {
+            AuthState::Ready => Ok(SignInOutcome::Done(self.finish_sign_in().await?)),
+            AuthState::WaitPhone => Err(word(
+                ErrorKind::SignInExpired,
+                "Telegram started the sign-in over; enter the phone number again",
+            )),
+            other => Ok(SignInOutcome::Next(self.prompt_for(&other)?)),
+        }
+    }
+
+    /// The signed-in account; remembers that this profile is signed in.
+    async fn finish_sign_in(&self) -> Result<Account> {
+        let me = self.load_me().await?;
+        if !self.st().memory_only
+            && let Some(root) = &self.env.root
+        {
+            crate::profile::write_marker(root, &self.profile)?;
+        }
+        Ok(me)
+    }
+
+    async fn load_me(&self) -> Result<Account> {
+        let known = self.st().me.as_ref().map(|m| (m.id, m.name.clone()));
+        let (id, name) = if let Some(k) = known {
+            k
+        } else {
+            let u = self.call(json!({"@type": "getMe"})).await?;
+            let id = num(&u["id"])
+                .ok_or_else(|| word(ErrorKind::Service, "Telegram sent no account"))?;
+            let name = decode::user_name(&u);
+            let mut st = self.st();
+            st.users.insert(id, name.clone());
+            st.me = Some(Me {
+                id,
+                name: name.clone(),
+            });
+            (id, name)
+        };
+        Ok(Account {
+            id: AccountId(id.to_string()),
+            display_name: name,
+            kind: AccountKind::Personal,
+            active: true,
+        })
+    }
+
+    /// The signed-in accounts: the stored one, once TDLib opened its database.
+    pub async fn accounts(self: &Arc<Self>) -> Result<Vec<Account>> {
+        if !self.has_stored_sign_in() && self.auth.borrow().clone() != AuthState::Ready {
+            return Ok(Vec::new());
+        }
+        self.start().await?;
+        match self
+            .wait_for(self.env.timing.step, AuthState::is_settled)
+            .await?
+        {
+            AuthState::Ready => Ok(vec![self.load_me().await?]),
+            // The database asks for the phone number: the session is gone.
+            AuthState::WaitPhone | AuthState::WaitCode | AuthState::WaitPassword => Err(word(
+                ErrorKind::SessionExpired,
+                "The Telegram sign-in ended; sign in again",
+            )),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// The client is signed in as `account`.
+    pub async fn ready(self: &Arc<Self>, account: &AccountId) -> Result<()> {
+        self.check_policy()?;
+        let me = self.accounts().await?;
+        match me.first() {
+            None => Err(word(ErrorKind::NotSignedIn, "Not signed in to Telegram")),
+            Some(a) if a.id != *account => {
+                Err(word(ErrorKind::NotFound, "That account is not signed in"))
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    pub async fn sign_out(self: &Arc<Self>, account: &AccountId) -> Result<()> {
+        self.ready(account).await?;
+        // The server session ends with `logOut`; offline it may fail, and the
+        // local data goes in any case.
+        let _ = self.call(json!({"@type": "logOut"})).await;
+        let _ = self
+            .wait_for(Duration::from_secs(5), |s| *s == AuthState::Closed)
+            .await;
+        self.shutdown();
+        self.forget();
+        Ok(())
+    }
+
+    /// Removes what is stored for this profile.
+    pub fn forget(&self) {
+        if let Some(root) = &self.env.root {
+            crate::profile::remove_profile(root, &self.profile);
+        }
+        let _ = self.env.key_store.delete();
+        let mut st = self.st();
+        st.me = None;
+        st.chats.clear();
+        st.users.clear();
+    }
+
+    // ---- reading ----
+
+    pub async fn conversations(
+        self: &Arc<Self>,
+        account: &AccountId,
+        limit: usize,
+    ) -> Result<Vec<Conversation>> {
+        self.ready(account).await?;
+        let limit = limit.clamp(1, MAX_CHATS);
+        let list = self
+            .call(json!({"@type": "getChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
+            .await?;
+        let mut out = Vec::new();
+        for id in list["chat_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(num)
+        {
+            let cached = self.st().chats.get(&id).cloned();
+            let chat = if let Some(c) = cached {
+                c
+            } else {
+                let c = self
+                    .call(json!({"@type": "getChat", "chat_id": id}))
+                    .await?;
+                self.st().chats.insert(id, c.clone());
+                c
+            };
+            let me = self.st().me.as_ref().map(|m| m.id);
+            out.extend(decode::conversation(&chat, me));
+        }
+        Ok(out)
+    }
+
+    pub async fn messages(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        limit: usize,
+    ) -> Result<Vec<Message>> {
+        self.ready(account).await?;
+        let chat = chat_id(conversation)?;
+        let limit = limit.clamp(1, MAX_MESSAGES);
+        let mut raw: Vec<Value> = Vec::new();
+        let mut from = 0_i64;
+        // TDLib may answer with fewer messages than asked while it loads the
+        // rest, so ask again from the oldest one until the window is full.
+        for _ in 0..10 {
+            let want = limit - raw.len();
+            let batch = self
+                .call(
+                    json!({"@type": "getChatHistory", "chat_id": chat, "from_message_id": from,
+                    "offset": 0, "limit": want, "only_local": false}),
+                )
+                .await?;
+            let list = batch["messages"].as_array().cloned().unwrap_or_default();
+            let Some(oldest) = list.last().and_then(|m| num(&m["id"])) else {
+                break;
+            };
+            from = oldest;
+            raw.extend(list.into_iter().take(want));
+            if raw.len() >= limit {
+                break;
+            }
+        }
+        let st = self.st();
+        let mut out: Vec<Message> = raw.iter().filter_map(|m| Self::convert(&st, m)).collect();
+        out.reverse();
+        Ok(out)
+    }
+
+    pub async fn mark_read(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+    ) -> Result<()> {
+        self.ready(account).await?;
+        if !self.privacy().read_receipts {
+            return Ok(());
+        }
+        let chat = chat_id(conversation)?;
+        let last = self
+            .st()
+            .chats
+            .get(&chat)
+            .and_then(|c| num(&c["last_message"]["id"]));
+        let Some(last) = last else { return Ok(()) };
+        self.call(
+            json!({"@type": "viewMessages", "chat_id": chat, "message_ids": [last],
+            "source": {"@type": "messageSourceChatHistory"}, "force_read": true}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn events(
+        self: &Arc<Self>,
+        account: &AccountId,
+    ) -> Result<mpsc::UnboundedReceiver<Event>> {
+        self.ready(account).await?;
+        // shortcut: unbounded queue per subscriber; the host's IPC server
+        // drains it and resyncs a stalled client, so it stays small. Bound it if
+        // another consumer than the IPC server ever subscribes.
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut st = self.st();
+        if let Some(c) = st.connection {
+            let _ = tx.send(Event::Connection(c));
+        }
+        st.subs.push(tx);
+        Ok(rx)
+    }
+
+    // ---- writing ----
+
+    fn check_text(text: &str) -> Result<()> {
+        if text.trim().is_empty() {
+            return Err(word(ErrorKind::InvalidInput, "The message is empty"));
+        }
+        if text.chars().count() > MAX_TEXT_CHARS {
+            return Err(word(
+                ErrorKind::InvalidInput,
+                "The message is too long for Telegram",
+            ));
+        }
+        Ok(())
+    }
+
+    fn content(text: &str, mentions: &[Mention]) -> Result<Value> {
+        Self::check_text(text)?;
+        let formatted = decode::to_formatted(text, mentions)
+            .ok_or_else(|| word(ErrorKind::InvalidInput, "A mention does not fit the text"))?;
+        Ok(json!({"@type": "inputMessageText", "text": formatted}))
+    }
+
+    pub async fn send(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        message: &OutgoingMessage,
+    ) -> Result<()> {
+        self.ready(account).await?;
+        let chat = chat_id(conversation)?;
+        let content = Self::content(&message.text, &message.mentions)?;
+        let mut request = json!({"@type": "sendMessage", "chat_id": chat,
+            "input_message_content": content});
+        if let Some(reply) = &message.reply_to {
+            request["reply_to"] = json!({"@type": "inputMessageReplyToMessage",
+                "message_id": message_id(reply)?});
+        }
+        let sent = self.call(request).await?;
+        let (Some(temp), true) = (
+            num(&sent["id"]),
+            kind(&sent["sending_state"]) == "messageSendingStatePending",
+        ) else {
+            return Ok(());
+        };
+        let rx = {
+            let mut st = self.st();
+            if let Some(i) = st.done.iter().position(|(id, _)| *id == temp) {
+                return st.done.remove(i).map_or(Ok(()), |(_, r)| r);
+            }
+            let (tx, rx) = oneshot::channel();
+            st.sends.insert(temp, tx);
+            rx
+        };
+        if let Ok(Ok(result)) = tokio::time::timeout(self.env.timing.confirm, rx).await {
+            return result;
+        }
+        // Not confirmed yet (offline): TDLib keeps the message and sends it as
+        // soon as it can; it then arrives as an event.
+        self.st().sends.remove(&temp);
+        Ok(())
+    }
+
+    fn allow(&self, key: &str) -> Result<()> {
+        if self.st().privacy.feature_enabled(key) {
+            Ok(())
+        } else {
+            Err(word(
+                ErrorKind::PermissionDenied,
+                "This feature is switched off in the privacy settings",
+            ))
+        }
+    }
+
+    pub async fn edit(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        message: &MessageId,
+        text: &str,
+        mentions: &[Mention],
+    ) -> Result<()> {
+        self.allow(feature::EDIT)?;
+        self.ready(account).await?;
+        let content = Self::content(text, mentions)?;
+        self.call(
+            json!({"@type": "editMessageText", "chat_id": chat_id(conversation)?,
+            "message_id": message_id(message)?, "input_message_content": content}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn delete(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        message: &MessageId,
+    ) -> Result<()> {
+        self.allow(feature::EDIT)?;
+        self.ready(account).await?;
+        self.call(
+            json!({"@type": "deleteMessages", "chat_id": chat_id(conversation)?,
+            "message_ids": [message_id(message)?], "revoke": true}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn react(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        message: &MessageId,
+        emoji: &str,
+        action: ReactionAction,
+    ) -> Result<()> {
+        self.allow(feature::REACTIONS)?;
+        if emoji.is_empty() || emoji.chars().count() > 16 || emoji.chars().any(char::is_control) {
+            return Err(word(ErrorKind::InvalidInput, "That is not an emoji"));
+        }
+        self.ready(account).await?;
+        let reaction = json!({"@type": "reactionTypeEmoji", "emoji": emoji});
+        let mut request = match action {
+            ReactionAction::Add => json!({"@type": "addMessageReaction", "reaction_type": reaction,
+                "is_big": false, "update_recent_reactions": true}),
+            ReactionAction::Remove => {
+                json!({"@type": "removeMessageReaction", "reaction_type": reaction})
+            }
+            _ => return Err(word(ErrorKind::Unsupported, "Unknown reaction action")),
+        };
+        request["chat_id"] = json!(chat_id(conversation)?);
+        request["message_id"] = json!(message_id(message)?);
+        self.call(request).await?;
+        Ok(())
+    }
+
+    // ---- security ----
+
+    pub fn security(
+        &self,
+        account: &AccountId,
+        conversation: Option<&ConversationId>,
+    ) -> Result<SecurityInfo> {
+        let st = self.st();
+        match &st.me {
+            None => return Err(word(ErrorKind::NotSignedIn, "Not signed in to Telegram")),
+            Some(m) if m.id.to_string() != account.0 => {
+                return Err(word(ErrorKind::NotFound, "That account is not signed in"));
+            }
+            Some(_) => {}
+        }
+        let secret = conversation
+            .and_then(|c| chat_id(c).ok())
+            .and_then(|c| st.chats.get(&c))
+            .is_some_and(decode::is_secret);
+        Ok(SecurityInfo {
+            transport: TransportInfo {
+                // MTProto 2.0 is Telegram's own encrypted transport (not TLS):
+                // it is authenticated with the data center's built-in public keys.
+                secure: true,
+                tls_version: Some("MTProto 2.0".into()),
+                key_exchange: Some("Diffie-Hellman 2048 bit".into()),
+                post_quantum: false,
+                host: "Telegram data centers".into(),
+            },
+            end_to_end: if secret {
+                EndToEndInfo {
+                    enabled: true,
+                    method: Some("MTProto 2.0 secret chat".into()),
+                    post_quantum: false,
+                    verification: Verification::Unverified,
+                }
+            } else {
+                // A cloud chat is encrypted to Telegram, which can read it.
+                EndToEndInfo {
+                    enabled: false,
+                    method: None,
+                    post_quantum: false,
+                    verification: Verification::NotApplicable,
+                }
+            },
+        })
+    }
+
+    pub fn presence() -> Presence {
+        Presence::Unknown
+    }
+}
+
+fn chat_id(c: &ConversationId) -> Result<i64> {
+    c.0.parse()
+        .map_err(|_| word(ErrorKind::InvalidInput, "Not a Telegram conversation"))
+}
+
+fn message_id(m: &MessageId) -> Result<i64> {
+    m.0.parse::<i64>()
+        .ok()
+        .filter(|i| *i > 0)
+        .ok_or_else(|| word(ErrorKind::InvalidInput, "Not a Telegram message"))
+}
+
+/// `1.8.21` and `1.8.21-abcdef` as numbers.
+pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
+    let mut it = s.split(['.', '-']);
+    let mut next = || it.next()?.parse().ok();
+    Some((next()?, next()?, next()?))
+}
+
+/// `<root>/profiles/<profile>/telegram-db`: below the folder the host's sandbox
+/// already gives to the profile.
+pub fn profile_data(root: &Path, profile: &str) -> PathBuf {
+    root.join("profiles").join(profile).join("telegram-db")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_parse() {
+        assert_eq!(parse_version("1.8.21"), Some((1, 8, 21)));
+        assert_eq!(parse_version("1.8.50-abc"), Some((1, 8, 50)));
+        assert_eq!(parse_version("1.8"), None);
+        assert_eq!(parse_version("x.y.z"), None);
+        assert!((1, 8, 5) < MIN_VERSION && (1, 8, 21) >= MIN_VERSION && (1, 9, 0) > MIN_VERSION);
+    }
+}

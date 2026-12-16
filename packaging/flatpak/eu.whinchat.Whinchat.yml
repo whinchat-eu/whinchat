@@ -55,10 +55,12 @@ modules:
     build-commands:
       - mkdir -p qt-libs && ln -sf /usr/lib/*/libQt6* /usr/lib/*/libGLX.so /usr/lib/*/libOpenGL.so qt-libs/ && ln -sf /app/lib/*/libQt6* qt-libs/
       # Offline: the vendored crates come from cargo-sources.json (cargo/config).
-      - cargo --offline build --release --locked -p whinchat-gui -p whinchat-host -j "${FLATPAK_BUILDER_N_JOBS}"
+      - cargo --offline build --release --locked -p whinchat-gui -p whinchat-host -p whinchat-decoder -j "${FLATPAK_BUILDER_N_JOBS}"
       - install -Dm755 /run/build/whinchat/target/release/whinchat /app/bin/whinchat
       # The backends run in their own processes; whinchat looks for this next to itself.
       - install -Dm755 /run/build/whinchat/target/release/whinchat-host /app/bin/whinchat-host
+      # Attachment previews are decoded in a process with no network and no files.
+      - install -Dm755 /run/build/whinchat/target/release/whinchat-decoder /app/bin/whinchat-decoder
       - install -Dm644 assets/linux/eu.whinchat.Whinchat.desktop /app/share/applications/eu.whinchat.Whinchat.desktop
       - install -Dm644 packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml /app/share/metainfo/eu.whinchat.Whinchat.metainfo.xml
       - |
