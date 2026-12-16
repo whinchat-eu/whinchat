@@ -15,6 +15,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family level- unprotected encrypted e2e quantum unknown
   family level- unprotected-hint encrypted-hint e2e-hint quantum-hint unknown-hint
   family account-state- connecting connected reconnecting offline blocked
+  family process-state- starting running restarting failed stopped
   family category- account messages contacts presence files calendar metadata
   family feature- messages contacts presence files calendar account link-previews gifs external-images read-receipts typing updates
   family backend- corp corp-hint talk talk-hint

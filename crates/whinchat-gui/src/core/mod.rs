@@ -14,6 +14,7 @@ mod hub;
 mod i18n;
 pub mod notify;
 pub mod options;
+pub mod process;
 pub mod rows;
 pub use themes::builtin as builtin_theme;
 mod settings;
@@ -133,6 +134,13 @@ pub enum Command {
     DismissUpdate,
     /// Notification settings, the pause, and what the notifications need from the window.
     Notify(NotifyCommand),
+    /// Starts the host process of an account again (after it failed).
+    RestartProcess(String),
+    /// The upward scroll reached the top of the conversation: loads older messages.
+    LoadOlder {
+        account: String,
+        conversation: String,
+    },
 }
 
 /// A user action of the notifications (see `core::notify`).
@@ -264,6 +272,15 @@ pub struct Snapshot {
     /// JSON of the second pane's conversation, `""` for none.
     pub second: String,
     pub focused_pane: i32,
+    /// The process of the selected conversation's account, see `AccountsModel.processState`;
+    /// `""` without a process.
+    pub current_process_state: String,
+    /// The message about that process, `""` while it runs.
+    pub current_process_text: String,
+    /// More history can be loaded by scrolling up.
+    pub current_has_older: bool,
+    /// Older history is being loaded.
+    pub current_loading_older: bool,
 }
 
 /// Where Whinchat keeps local files. `None` means: not stored at all.
@@ -402,4 +419,9 @@ pub struct CoreConfig {
     pub clock: Option<Arc<dyn notify::Clock>>,
     /// Where the tray icon with the unread number is written; `None` makes none (tests, demo).
     pub tray_dir: Option<PathBuf>,
+    /// The supervisors of the backends that run in their own processes, by backend
+    /// id. Empty for in-process and demo runs.
+    pub controls: Vec<(String, process::Control)>,
+    /// Demo only: the process state every demo account shows, see `--process`.
+    pub demo_process: Option<String>,
 }

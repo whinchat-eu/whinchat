@@ -20,6 +20,8 @@ pub const MAX_AREAS: usize = 32;
 pub const PER_CONVERSATION_MS: i64 = 3_000;
 /// At most this many notifications in the window below; the rest becomes one summary.
 pub const GLOBAL_MAX: usize = 10;
+/// How many message ids the notifier remembers to recognise a replay.
+const SEEN_MAX: usize = 512;
 pub const GLOBAL_WINDOW_MS: i64 = 60_000;
 /// A notification shows at most this many characters of a message.
 pub const MAX_BODY_CHARS: usize = 200;
@@ -308,6 +310,10 @@ impl NotifyPrefs {
 pub struct Incoming {
     pub account: String,
     pub conversation: String,
+    /// The id of the message; `""` when unknown (then nothing is remembered).
+    pub id: String,
+    /// An edit or a deletion of a message that was there before: no news.
+    pub revised: bool,
     /// The name of the conversation (or of the person in a direct chat).
     pub title: String,
     pub sender: String,
@@ -417,9 +423,16 @@ pub struct RecordingSink {
     withdrawn: Mutex<Vec<String>>,
     badge: Mutex<Option<u32>>,
     activate: Mutex<Option<Activate>>,
+    /// Every `send`, also the ones that replaced an older notice.
+    calls: std::sync::atomic::AtomicUsize,
 }
 
 impl RecordingSink {
+    #[cfg(test)]
+    pub fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn sent(&self) -> Vec<Notification> {
         self.log
             .lock()
@@ -456,6 +469,7 @@ impl RecordingSink {
 
 impl NotificationSink for RecordingSink {
     fn send(&self, n: &Notification) {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         // Same id: the new one replaces the old, as on the desktop.
         log.retain(|o| o.id != n.id);
@@ -547,6 +561,10 @@ pub struct Notifier {
     overflow: u32,
     /// Conversations that have a notification on screen.
     shown: BTreeSet<String>,
+    /// The messages seen lately (account, conversation, id), oldest first. A restarted
+    /// backend process may send events again; those must not notify twice.
+    seen: VecDeque<String>,
+    seen_set: BTreeSet<String>,
 }
 
 impl Notifier {
@@ -561,6 +579,8 @@ impl Notifier {
             sent: VecDeque::new(),
             overflow: 0,
             shown: BTreeSet::new(),
+            seen: VecDeque::new(),
+            seen_set: BTreeSet::new(),
         }
     }
 
@@ -617,7 +637,7 @@ impl Notifier {
     /// A message came in. Returns what goes out now.
     pub fn handle(&mut self, i: &Incoming, now_ms: i64, offset_secs: i32) -> Vec<Out> {
         let mut out = self.poll(now_ms);
-        if self.decide(i, now_ms, offset_secs).is_err() {
+        if i.revised || self.seen_before(i) || self.decide(i, now_ms, offset_secs).is_err() {
             return out;
         }
         let area = i.area.as_deref().unwrap_or("");
@@ -650,6 +670,24 @@ impl Notifier {
         }
         self.emit(notice, now_ms, &mut out);
         out
+    }
+
+    /// Remembers the message; true if it was seen before (a replay after a resync).
+    fn seen_before(&mut self, i: &Incoming) -> bool {
+        if i.id.is_empty() {
+            return false;
+        }
+        let key = format!("{}\u{1f}{}\u{1f}{}", i.account, i.conversation, i.id);
+        if !self.seen_set.insert(key.clone()) {
+            return true;
+        }
+        self.seen.push_back(key);
+        if self.seen.len() > SEEN_MAX
+            && let Some(old) = self.seen.pop_front()
+        {
+            self.seen_set.remove(&old);
+        }
+        false
     }
 
     fn emit(&mut self, notice: Notice, now_ms: i64, out: &mut Vec<Out>) {
@@ -1005,6 +1043,42 @@ mod tests {
             notices(&n.handle(&m, now, 0))[0].body,
             Body::Text(_)
         ));
+    }
+
+    #[test]
+    fn a_replayed_message_or_an_edit_never_notifies_again() {
+        let mut n = notifier();
+        let now = at(1, 12, 0);
+        let first = Incoming {
+            id: "m1".into(),
+            ..msg("c1")
+        };
+        assert_eq!(n.handle(&first, now, 0).len(), 1);
+        // The backend process restarted and sent the same event again, later.
+        assert!(n.handle(&first, now + 60_000, 0).is_empty());
+        // Another conversation with the same id is another message.
+        let other = Incoming {
+            id: "m1".into(),
+            ..msg("c2")
+        };
+        assert_eq!(n.handle(&other, now + 60_000, 0).len(), 1);
+        // An edit is no news; neither is a deletion.
+        let edit = Incoming {
+            id: "m2".into(),
+            revised: true,
+            ..msg("c3")
+        };
+        assert!(n.handle(&edit, now + 120_000, 0).is_empty());
+        // The memory is bounded: the oldest ids are forgotten.
+        for i in 0..=SEEN_MAX {
+            let m = Incoming {
+                id: format!("x{i}"),
+                ..msg("c9")
+            };
+            n.handle(&m, now + 200_000, 0);
+        }
+        assert_eq!(n.seen.len(), SEEN_MAX);
+        assert_eq!(n.seen.len(), n.seen_set.len());
     }
 
     #[test]

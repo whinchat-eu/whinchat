@@ -94,7 +94,9 @@ Item {
         delegate: ConversationItem {
             id: item
             required property int index
+            required property var model
             width: ListView.view.width
+            stale: model.stale === true
             showAccount: root.multiAccount
             selected: key === App.currentKey || key === root.secondKey
             focused: view.activeFocus && ListView.isCurrentItem

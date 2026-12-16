@@ -20,6 +20,8 @@ impl State {
         Some(Incoming {
             account: key.to_string(),
             conversation: m.conversation.0.clone(),
+            id: m.id.0.clone(),
+            revised: m.edited || m.deleted,
             // A conversation that is not in the list yet is announced by who wrote.
             title: conv.map_or_else(|| sender.clone(), |c| self.display_title(c)),
             sender,

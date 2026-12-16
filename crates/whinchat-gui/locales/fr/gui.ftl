@@ -495,3 +495,25 @@ tray-tooltip = Whinchat
 tray-tooltip-unread = Whinchat, { $n } non lus
 window-title-unread = ({ $n }) Whinchat
 settings-io-key-notifications = Notifications
+
+## Machine translated: programme d'arrière-plan d'un compte
+process-title = Programme d'arrière-plan
+process-state-starting = Démarrage
+process-state-running = En marche
+process-state-restarting = Redémarrage
+process-state-failed = Arrêté définitivement
+process-state-stopped = Arrêté
+process-text-starting = Le programme d'arrière-plan de ce compte démarre.
+process-text-restarting = Le programme d'arrière-plan de ce compte s'est arrêté. Whinchat le redémarre dans { $seconds } s (tentative { $attempt }).
+process-text-failed = Le programme d'arrière-plan de ce compte s'arrête sans cesse et a été désactivé. Rien n'est envoyé ni reçu pour ce compte tant que vous ne le redémarrez pas.
+process-text-stopped = Le programme d'arrière-plan de ce compte est arrêté.
+process-restarts = Redémarré { $count } fois depuis le lancement de Whinchat.
+process-tip = Redémarrages depuis le lancement de Whinchat : { $count }
+process-tip-failed = Redémarrages depuis le lancement de Whinchat : { $count }. Dernière cause : { $reason }
+process-sandbox = Bac à sable : { $summary }
+process-sandbox-unknown = Bac à sable : pas encore signalé.
+process-restart = Redémarrer
+process-restart-named = Redémarrer le programme d'arrière-plan de { $name }
+process-composer-hint = Ce que vous saisissez reste ici et pourra être envoyé dès que le programme d'arrière-plan de ce compte fonctionne de nouveau.
+process-conv-stale = peut être périmé, le programme d'arrière-plan du compte ne fonctionne pas
+messages-loading-older = Chargement des messages plus anciens…

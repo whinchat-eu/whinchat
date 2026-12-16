@@ -95,6 +95,30 @@ async fn a_message_of_someone_else_shows_the_conversation_and_the_text() {
 }
 
 #[tokio::test]
+async fn a_restarted_backend_process_replaying_events_does_not_notify_again() {
+    let r = rig("notify-replay").await;
+    r.fake.emit(incoming("c2", "n1", "first"));
+    until_ok("notified", || r.sink.sent().len() == 1).await;
+    // The process behind the account fails and comes back; its stream sends the
+    // message again, and an edit of it.
+    r.fake
+        .emit(Event::Connection(ConnectionState::Reconnecting));
+    r.fake.emit(Event::Connection(ConnectionState::Connected));
+    r.clock.advance(10_000);
+    r.fake.emit(incoming("c2", "n1", "first"));
+    let mut edited = msg("c2", "n1", "first (edited)", false, 100);
+    edited.edited = true;
+    r.fake.emit(Event::Message(edited));
+    took(&r, "c2", "first (edited)").await;
+    r.h.idle().await;
+    assert_eq!(r.sink.calls(), 1, "{:?}", r.sink.sent());
+    // A really new message still comes through.
+    r.fake.emit(incoming("c2", "n2", "second"));
+    // Same conversation: the new notice replaces the old one, so look at the text.
+    until_ok("second", || r.sink.sent()[0].body == "second").await;
+}
+
+#[tokio::test]
 async fn own_and_viewed_conversations_stay_quiet() {
     let r = rig("notify-quiet").await;
     // Own message.

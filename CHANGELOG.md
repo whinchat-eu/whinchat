@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ever comes from a file), and an optional update check (off by default, one request to the
   GitHub releases API at most once a day, a notice only, never a download). See
   `docs/gui-contract.md`.
-- `whinchat-ipc` and `whinchat-host`: process isolation, first half (the
-  interface does not use it yet). Every backend account can run in its own
+- `whinchat-ipc` and `whinchat-host`: process isolation (the interface uses it, see the
+  entry below). Every backend account can run in its own
   `whinchat-host` process behind a versioned wire protocol (length-prefixed
   `postcard` frames, 4 MiB limit, total decoders with `decode_frame` and
   `decode_message` as fuzz entry points). `serve` answers requests of every
@@ -56,6 +56,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sandbox`, `WIRE_VERSION` is 2 (an old host or interface is rejected cleanly).
   `RemoteBackend::sandbox_report()` and `ProcessControl::sandbox_report()` give it
   to the interface.
+- GUI: every account runs in its own `whinchat-host` process, started and watched by the
+  interface, which holds no sign-in, token or keyring access any more (sign-in flows pass
+  the login address and the one-time return address through the existing wire calls).
+  The host is found next to the executable, never through `PATH`; `scripts/dev.sh install`,
+  the Arch package and the Flatpak install it next to `whinchat`. `--in-process` (debug
+  builds only) keeps the old single-process mode, `--demo` stays in process. The process
+  state (starting, running, restarting, failed, stopped) shows in the account list and the
+  account settings in plain words, with the restart count in a tooltip, the sandbox line as
+  a placeholder until the host reports it, and a "Restart" button after a failure; the
+  conversations of a restarting account stay, marked; the composer waits with a hint and
+  keeps what was typed; a message sent meanwhile waits and is never dropped. After a
+  restart the conversations and open histories are fetched again (counters are the
+  backend's, nothing twice). Scrolling up loads older messages in chunks (`loadOlder`,
+  `currentHasOlder`, `currentLoadingOlder`); lists are read through the chunked methods
+  `Backend::conversations_stream` and `messages_stream` (default methods in
+  `whinchat-protocol`). New `--process` option for demo screenshots, `--view accounts`.
+  See `docs/ipc.md` and `docs/gui-contract.md`.
 - GUI: keyboard shortcuts (quick switcher Ctrl+K over all accounts, navigation,
   area switch, F6 focus zones, help dialog; `docs/shortcuts.md`), accessibility
   work (names and roles, focus ring contrast test, focus handling in dialogs,
