@@ -1,0 +1,4 @@
+module eu.whinchat.app
+singleton App 1.0 impl/App.qml
+singleton Theme 1.0 ../../../../../crates/whinchat-gui/qml/Theme.qml
+singleton Util 1.0 ../../../../../crates/whinchat-gui/qml/Util.qml
