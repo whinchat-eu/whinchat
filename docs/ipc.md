@@ -5,9 +5,10 @@ interface process holds no tokens and no sign-in state; the host process holds
 them and talks to the service. Between the two there is one socket pair per
 account and the wire protocol of the crate `whinchat-ipc`.
 
-This page describes the first half: the layer itself. The interface does not
-use it yet (a later stage wires it in), and the sandbox of the host (Landlock,
-seccomp) is a later stage as well; the hook for it exists.
+This page describes the layer itself. The interface does not use it yet (a later
+stage wires it in). The host puts a sandbox on itself (Landlock, seccomp); that is
+described in `docs/sandbox.md`, with the decoder process for images and link
+previews.
 
 ## Parts
 
@@ -77,9 +78,15 @@ own process group leader and is killed when the supervisor drops it
 ### Sandbox hook
 
 `Sandbox::apply(&self, &mut tokio::process::Command)` runs just before the
-spawn. The default (`NoSandbox`) does nothing. A later stage implements Landlock
-and seccomp here, either with `unsafe { cmd.pre_exec(..) }` (runs in the child
-after the descriptor handling) or by changing the command.
+spawn. The default is `HostSandbox`: in the child, between `fork` and `exec`, it
+sets `PR_SET_PDEATHSIG(SIGKILL)` (and checks that the supervisor is still there)
+and `RLIMIT_CORE=0`. `NoSandbox` does nothing (tests). The sandbox proper
+(Landlock, seccomp, limits) is applied by `whinchat-host` to itself at the start of
+`main`, because that works the same in a Flatpak and needs no helper; the report
+travels in `Welcome`. `ProcessBackendFactory::with_allowed_rw(path)` passes
+`--allow-rw <path>` to hosts (an extra read-write file or folder; see
+`docs/sandbox.md`). The environment allow-list of the host also passes
+`WHINCHAT_SANDBOX` (read only in developer builds).
 
 ## Wire format
 
@@ -94,7 +101,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   (`MAX_FRAME_BYTES`) ends the connection.
 - The codec is `postcard` (MIT or Apache-2.0): compact and deterministic. It is
   not self-describing, so every change of a wire type, including a type of
-  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 1). The handshake
+  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 2). The handshake
   refuses a peer with another version instead of misreading it.
 - Decoders are total: hostile input gives a `WireError`, never a panic, and
   memory is bounded by the frame limit (a claimed list length is not trusted:
@@ -112,7 +119,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
 | Frame | From | Meaning |
 |---|---|---|
 | `Hello { wire_version, backend, profile, account }` | client | first frame |
-| `Welcome::Accepted { .., capabilities, data_sheet }` / `Rejected { reason }` | server | answer; the snapshot serves the synchronous trait methods |
+| `Welcome::Accepted { .., capabilities, data_sheet, sandbox }` / `Rejected { reason }` | server | answer; the snapshot serves the synchronous trait methods |
 | `Request { id, request }` | client | one call; `Request` has one variant per method of `Backend` and `BackendFactory` |
 | `Response { id, response }` | server | the final answer of a call (`Response::Err` carries the backend's `Error` with its kind) |
 | `Data { id, data }` | server | a chunk of a list, a chunk of an attachment or an event |
@@ -273,10 +280,9 @@ or crashing host cannot do more than its own account can:
   stream, and the interface does not crash or grow without bound.
 - One process, one account, one profile: the wire refuses calls for another
   account, and the host creates only its own profile. This is a rule of the
-  protocol, not yet a barrier: until the sandbox exists, a compromised host can
-  still read the files of the user it runs as. The sandbox stage (Landlock to
-  the profile's folders, seccomp) is what makes the rule hold against a
-  hostile host.
+  protocol; the sandbox (`docs/sandbox.md`: Landlock to the profile's folders,
+  seccomp) is what makes it hold against a hostile host. The interface can read
+  what the host applied (`SandboxReport` in `Welcome`).
 - The socket is an inherited descriptor, not a path, so no other process can
   connect to it. The environment, standard streams and log of the host are
   restricted as above.
@@ -284,8 +290,9 @@ or crashing host cannot do more than its own account can:
   allows for its account, but gets no tokens either; the host rejects other
   accounts, other profiles, malformed and oversized frames.
 - Not covered: denial of service by a host that answers slowly (calls wait for
-  it, the heartbeat catches a host that does not answer at all), core dumps and
-  memory inspection of the host by the same user (sandbox stage).
+  it, the heartbeat catches a host that does not answer at all), what the sandbox
+  does not cover (any host on the allowed ports, the shared Secret Service; see
+  `docs/sandbox.md`).
 
 ## Measured values
 
