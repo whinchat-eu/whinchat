@@ -18,6 +18,7 @@ use super::settings::Settings;
 use super::store::{self, AccountMeta, Area, StoreData};
 use super::suggest;
 use super::traffic::{TrafficEntry, TrafficLog};
+use super::ui::Ui;
 use super::{BackendInfo, Snapshot, i18n};
 
 /// Prefix of the ids of messages that only exist here (not yet confirmed).
@@ -203,6 +204,13 @@ struct Selected {
     key: String,
 }
 
+/// The conversation of the second pane of the split view, with its own history.
+struct Pane {
+    sel: Selected,
+    title: String,
+    messages: Vec<Msg>,
+}
+
 /// A message to hand to a backend.
 pub struct SendJob {
     pub local_id: String,
@@ -255,6 +263,10 @@ pub struct State {
     selected: Option<Selected>,
     title: String,
     messages: Vec<Msg>,
+    /// The split view's second conversation, and which pane the person works in (0 or 1).
+    second: Option<Pane>,
+    focus: u8,
+    ui: Ui,
     unlocked: HashSet<(String, String)>,
     next_local: u64,
     traffic: TrafficLog,
@@ -291,6 +303,9 @@ impl State {
             selected: None,
             title: String::new(),
             messages: Vec::new(),
+            second: None,
+            focus: 0,
+            ui: init.settings.ui.clone(),
             unlocked: HashSet::new(),
             next_local: 0,
             traffic: init.traffic,
@@ -339,6 +354,14 @@ impl State {
             if let Some(title) = title {
                 self.title = title;
             }
+            let second = self.second.as_ref().and_then(|p| {
+                let slot = self.slot(&p.sel.account)?;
+                let c = slot.conversations.iter().find(|c| c.id == p.sel.id)?;
+                Some(self.display_title(c))
+            });
+            if let (Some(title), Some(p)) = (second, self.second.as_mut()) {
+                p.title = title;
+            }
         }
     }
 
@@ -348,6 +371,11 @@ impl State {
 
     pub fn set_accent(&mut self, color: &str) {
         self.accent = color.to_string();
+    }
+
+    /// Sets a display or input choice; `false` when the name or value is not valid.
+    pub fn set_ui(&mut self, key: &str, value: &str) -> bool {
+        self.ui.set(key, value)
     }
 
     pub fn set_error(&mut self, kind: ErrorKind) {
@@ -497,6 +525,7 @@ impl State {
         if self.selected.as_ref().is_some_and(|s| s.account == key) {
             self.deselect();
         }
+        self.close_second_of(key);
         if self.sheet_account == key {
             self.sheet_account.clear();
         }
@@ -537,6 +566,7 @@ impl State {
             if self.selected.as_ref().is_some_and(|s| s.account == key) {
                 self.deselect();
             }
+            self.close_second_of(key);
         }
     }
 
@@ -563,12 +593,11 @@ impl State {
         if self.is_blocked(key) {
             return;
         }
-        let selected = self.selected.as_ref().map(|s| s.key.clone());
         let mut counters = Vec::new();
         for c in &conversations {
             let ck = conv_key(key, &c.id.0);
             let local = self.unread.get(&ck).copied().unwrap_or(0);
-            let count = if Some(&ck) == selected.as_ref() {
+            let count = if self.reading(&ck) {
                 0
             } else if c.unread > 0 {
                 c.unread
@@ -858,8 +887,7 @@ impl State {
                 if let Some(s) = self.slot_mut(key) {
                     s.sends_unread = true;
                 }
-                let selected = self.selected.as_ref().is_some_and(|s| s.key == ck);
-                if count == 0 || selected {
+                if count == 0 || self.reading(&ck) {
                     self.unread.remove(&ck);
                 } else {
                     self.unread.insert(ck, count);
@@ -873,11 +901,15 @@ impl State {
 
     fn apply_message(&mut self, key: &str, m: &Message) -> bool {
         let ck = conv_key(key, &m.conversation.0);
-        let selected = self.selected.as_ref().is_some_and(|s| s.key == ck);
         let counts = self.slot(key).is_some_and(|s| !s.sends_unread);
-        if selected {
-            self.upsert(Msg::from_message(m));
-        } else if !m.from_me && counts {
+        if self.selected.as_ref().is_some_and(|s| s.key == ck) {
+            upsert(&mut self.messages, Msg::from_message(m));
+        }
+        if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
+            upsert(&mut p.messages, Msg::from_message(m));
+        }
+        // What is shown in the pane that is not worked in still counts as unread.
+        if !self.reading(&ck) && !m.from_me && counts {
             *self.unread.entry(ck).or_insert(0) += 1;
         }
         let Some(conv) = self
@@ -894,25 +926,13 @@ impl State {
         false
     }
 
-    /// Adds a message to the shown history: replaces the one with the same
-    /// id, or our own unconfirmed one it echoes, else appends.
-    fn upsert(&mut self, new: Msg) {
-        let pos = self
-            .messages
-            .iter()
-            .position(|m| m.id == new.id)
-            .or_else(|| {
-                new.from_me
-                    .then(|| {
-                        self.messages
-                            .iter()
-                            .position(|m| m.is_local() && !m.failed && m.text == new.text)
-                    })
-                    .flatten()
-            });
-        match pos {
-            Some(i) => self.messages[i] = new,
-            None => self.messages.push(new),
+    /// Whether the person works in this conversation: it is open in the focused pane. Only
+    /// then it counts as read.
+    fn reading(&self, key: &str) -> bool {
+        if self.focus == 1 {
+            self.second.as_ref().is_some_and(|p| p.sel.key == key)
+        } else {
+            self.selected.as_ref().is_some_and(|s| s.key == key)
         }
     }
 
@@ -937,6 +957,11 @@ impl State {
             conversation: id.clone(),
         };
         let key = conv_key(account, conversation);
+        // The conversation moves over from the second pane.
+        if self.second.as_ref().is_some_and(|p| p.sel.key == key) {
+            self.second = None;
+        }
+        self.focus = 0;
         self.unread.remove(&key);
         self.title = title;
         self.messages.clear();
@@ -946,6 +971,82 @@ impl State {
             key,
         });
         Some(job)
+    }
+
+    /// Opens a conversation in the second pane and works in that pane. Returns what to
+    /// load; `None` for an unknown or blocked one, or the one the first pane shows. An
+    /// empty `conversation` closes the second pane.
+    pub fn select_second(&mut self, account: &str, conversation: &str) -> Option<SelectJob> {
+        if conversation.is_empty() {
+            self.close_second();
+            return None;
+        }
+        let slot = self
+            .slot(account)
+            .filter(|s| s.state != AccState::Blocked)?;
+        let conv = slot.conversations.iter().find(|c| c.id.0 == conversation)?;
+        let key = conv_key(account, conversation);
+        if self.selected.as_ref().is_some_and(|s| s.key == key) {
+            return None;
+        }
+        let (id, title) = (conv.id.clone(), self.display_title(conv));
+        let job = SelectJob {
+            account_key: account.to_string(),
+            account: slot.account.id.clone(),
+            conversation: id.clone(),
+        };
+        self.focus = 1;
+        self.unread.remove(&key);
+        self.second = Some(Pane {
+            sel: Selected {
+                account: account.to_string(),
+                id,
+                key,
+            },
+            title,
+            messages: Vec::new(),
+        });
+        Some(job)
+    }
+
+    /// Closes the second pane; the person works in the first one again.
+    pub fn close_second(&mut self) {
+        self.second = None;
+        self.focus = 0;
+    }
+
+    fn close_second_of(&mut self, account: &str) {
+        if self
+            .second
+            .as_ref()
+            .is_some_and(|p| p.sel.account == account)
+        {
+            self.close_second();
+        }
+    }
+
+    /// The person works in pane `n` (0 or 1; 1 only with a second pane). What that pane shows
+    /// counts as read now: the job tells the hub to say so to the backend when it had unread
+    /// messages.
+    pub fn set_focus(&mut self, n: u8) -> Option<SelectJob> {
+        self.focus = u8::from(n == 1 && self.second.is_some());
+        let sel = if self.focus == 1 {
+            &self.second.as_ref()?.sel
+        } else {
+            self.selected.as_ref()?
+        };
+        self.unread.remove(&sel.key)?;
+        let slot = self.slot(&sel.account)?;
+        Some(SelectJob {
+            account_key: sel.account.clone(),
+            account: slot.account.id.clone(),
+            conversation: sel.id.clone(),
+        })
+    }
+
+    /// Whether the person works in this conversation now (see [`State::reading`]).
+    pub fn is_reading(&self, account: &str, conversation: &ConversationId) -> bool {
+        self.reading(&conv_key(account, &conversation.0))
     }
 
     fn deselect(&mut self) {
@@ -963,26 +1064,16 @@ impl State {
         conversation: &ConversationId,
         loaded: &[Message],
     ) -> bool {
-        if !self
-            .selected
-            .as_ref()
-            .is_some_and(|s| s.account == account && s.id == *conversation)
-        {
-            return false;
+        let is = |s: &Selected| s.account == account && s.id == *conversation;
+        if self.selected.as_ref().is_some_and(is) {
+            self.messages = merge_history(std::mem::take(&mut self.messages), loaded);
+            true
+        } else if let Some(p) = self.second.as_mut().filter(|p| is(&p.sel)) {
+            p.messages = merge_history(std::mem::take(&mut p.messages), loaded);
+            true
+        } else {
+            false
         }
-        let mut merged: Vec<Msg> = loaded.iter().map(Msg::from_message).collect();
-        for m in std::mem::take(&mut self.messages) {
-            let known = merged.iter().any(|x| x.id == m.id);
-            let echoed = m.is_local()
-                && !m.pending
-                && !m.failed
-                && merged.iter().any(|x| x.from_me && x.text == m.text);
-            if !known && !echoed {
-                merged.push(m);
-            }
-        }
-        self.messages = merged;
-        true
     }
 
     pub fn unlock_external(&mut self, account: &str, conversation: &str, message: &str) {
@@ -1009,10 +1100,13 @@ impl State {
         if text.is_empty() {
             return None;
         }
-        let sel = self
-            .selected
-            .as_ref()
-            .filter(|s| s.account == account && s.id.0 == conversation)?;
+        let is = |s: &Selected| s.account == account && s.id.0 == conversation;
+        let in_second = self.second.as_ref().is_some_and(|p| is(&p.sel));
+        let sel = if in_second {
+            self.second.as_ref().map(|p| &p.sel)
+        } else {
+            self.selected.as_ref().filter(|s| is(s))
+        }?;
         let (account_key, conversation) = (sel.account.clone(), sel.id.clone());
         let slot = self
             .slot(&account_key)
@@ -1021,7 +1115,7 @@ impl State {
         self.next_local += 1;
         let local_id = format!("{LOCAL_PREFIX}{}", self.next_local);
         let now = now_ms();
-        self.messages.push(Msg {
+        let msg = Msg {
             id: local_id.clone(),
             sender,
             text: text.to_string(),
@@ -1029,7 +1123,11 @@ impl State {
             from_me: true,
             pending: true,
             failed: false,
-        });
+        };
+        match self.second.as_mut().filter(|_| in_second) {
+            Some(p) => p.messages.push(msg),
+            None => self.messages.push(msg),
+        }
         if let Some(conv) = self
             .slot_mut(&account_key)
             .and_then(|s| s.conversations.iter_mut().find(|c| c.id == conversation))
@@ -1052,7 +1150,13 @@ impl State {
             self.set_error(kind);
         }
         // The echo event may have replaced the local message already.
-        if let Some(m) = self.messages.iter_mut().find(|m| m.id == local_id) {
+        let second = self.second.iter_mut().flat_map(|p| p.messages.iter_mut());
+        if let Some(m) = self
+            .messages
+            .iter_mut()
+            .chain(second)
+            .find(|m| m.id == local_id)
+        {
             m.pending = false;
             m.failed = result.is_err();
         }
@@ -1236,6 +1340,45 @@ impl State {
             .collect()
     }
 
+    pub fn second_message_rows(&self) -> Vec<MsgRow> {
+        let Some(p) = &self.second else {
+            return Vec::new();
+        };
+        p.messages
+            .iter()
+            .map(|m| MsgRow {
+                id: m.id.clone(),
+                sender: m.sender.clone(),
+                text: m.text.clone(),
+                sent_at_ms: m.sent_at_ms,
+                from_me: m.from_me,
+                pending: m.pending,
+                failed: m.failed,
+                external_unlocked: self.unlocked.contains(&(p.sel.key.clone(), m.id.clone())),
+            })
+            .collect()
+    }
+
+    /// What the header of the second pane shows, as JSON for QML; `""` without a second pane.
+    fn second_json(&self) -> String {
+        let Some(p) = &self.second else {
+            return String::new();
+        };
+        let slot = self.slot(&p.sel.account);
+        let text = |f: fn(&Slot) -> String| slot.map_or_else(String::new, f);
+        json!({
+            "key": p.sel.key, "accountId": p.sel.account, "convId": p.sel.id.0,
+            "title": p.title,
+            "accountName": text(|s| s.meta.label.clone()),
+            "accountColor": text(|s| s.meta.color.clone()),
+            "accountAbbr": text(|s| s.meta.abbr.clone()),
+            "accountState": slot.map_or("", |s| s.state.name()),
+            "level": slot.map_or("unknown", |s| s.conv_level(&p.sel.id.0)),
+            "capLinkPreviews": slot.is_some_and(|s| s.caps.link_previews),
+        })
+        .to_string()
+    }
+
     pub fn traffic_rows(&self) -> Vec<TrafficRow> {
         self.traffic
             .newest_first()
@@ -1414,8 +1557,51 @@ impl State {
             load_external_on_click: self.load_external_on_click,
             notification_hide_content: self.notification_hide_content,
             data_sheet_account: self.sheet_account.clone(),
+            font_scale: i32::from(self.ui.font_scale),
+            compact: self.ui.compact,
+            show_abbr: self.ui.show_abbr,
+            split: self.ui.split,
+            split_ratio: i32::from(self.ui.split_ratio),
+            send_mode: self.ui.send_mode.clone(),
+            reduced_motion: self.ui.reduced_motion.clone(),
+            motion_reduced: self.ui.motion_reduced(),
+            second: self.second_json(),
+            focused_pane: i32::from(self.focus),
         }
     }
+}
+
+/// Adds a message to a shown history: replaces the one with the same id, or our own
+/// unconfirmed one it echoes, else appends.
+fn upsert(list: &mut Vec<Msg>, new: Msg) {
+    let pos = list.iter().position(|m| m.id == new.id).or_else(|| {
+        new.from_me
+            .then(|| {
+                list.iter()
+                    .position(|m| m.is_local() && !m.failed && m.text == new.text)
+            })
+            .flatten()
+    });
+    match pos {
+        Some(i) => list[i] = new,
+        None => list.push(new),
+    }
+}
+
+/// The loaded history with what arrived or was sent while loading.
+fn merge_history(current: Vec<Msg>, loaded: &[Message]) -> Vec<Msg> {
+    let mut merged: Vec<Msg> = loaded.iter().map(Msg::from_message).collect();
+    for m in current {
+        let known = merged.iter().any(|x| x.id == m.id);
+        let echoed = m.is_local()
+            && !m.pending
+            && !m.failed
+            && merged.iter().any(|x| x.from_me && x.text == m.text);
+        if !known && !echoed {
+            merged.push(m);
+        }
+    }
+    merged
 }
 
 fn privacy_of(meta: &AccountMeta) -> PrivacySettings {

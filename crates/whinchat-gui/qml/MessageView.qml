@@ -4,28 +4,55 @@ import QtQuick.Layouts
 import QtQml.Models
 import eu.whinchat.app
 
-// Header, history and composer of the selected conversation.
+// Header, history and composer of a conversation: the selected one (pane 0), or in the
+// split view the one of the second pane (pane 1, with its own model and header data).
 Rectangle {
     id: root
     property bool narrow: false
+    property int pane: 0
+    // The split view is on: the panes show which one is worked in, and the second can be closed.
+    property bool split: false
     signal backRequested
+    signal closeRequested
     signal securityRequested(string accountId, string convId, string subject)
 
-    readonly property bool hasConversation: App.currentKey !== ""
+    readonly property bool second: pane === 1
+    readonly property var info: second ? Util.parseObject(App.second) : null
+    readonly property string convKey: second ? (info ? info.key : "") : App.currentKey
+    readonly property string accountId: second ? (info ? info.accountId : "") : App.currentAccountId
+    readonly property string convId: second ? (info ? info.convId : "") : App.currentConvId
+    readonly property string title: second ? (info ? info.title : "") : App.currentTitle
+    readonly property string accountName: second ? (info ? info.accountName : "") : App.currentAccountName
+    readonly property string accountColor: second ? (info ? info.accountColor : "") : App.currentAccountColor
+    readonly property string accountAbbr: second ? (info ? info.accountAbbr : "") : App.currentAccountAbbr
+    readonly property string accountState: second ? (info ? info.accountState : "") : App.currentAccountState
+    readonly property string level: second ? (info ? info.level : "unknown") : App.currentLevel
+    readonly property bool linkPreviews: second ? (info ? info.capLinkPreviews : false) : App.currentCapLinkPreviews
+    readonly property bool hasConversation: convKey !== ""
+    readonly property bool worked: split && App.focusedPane === pane
+    readonly property var msgModel: second ? SecondMessagesModel : MessagesModel
     // Counted from the model's own signals: ListView.count does not announce a change that
     // evens out within one event (all rows removed, the new ones inserted).
     property int rows: 0
+    readonly property alias messageList: list
+    readonly property alias composerItem: composer
 
-    Component.onCompleted: rows = MessagesModel.rowCount()
+    Component.onCompleted: rows = msgModel.rowCount()
     Connections {
-        target: MessagesModel
-        function onRowsInserted() { root.rows = MessagesModel.rowCount() }
-        function onRowsRemoved() { root.rows = MessagesModel.rowCount() }
-        function onModelReset() { root.rows = MessagesModel.rowCount() }
+        target: root.msgModel
+        function onRowsInserted() { root.rows = root.msgModel.rowCount() }
+        function onRowsRemoved() { root.rows = root.msgModel.rowCount() }
+        function onModelReset() { root.rows = root.msgModel.rowCount() }
     }
 
     function focusInput() {
         composer.focusInput()
+    }
+    function focusMessages() {
+        if (list.visible)
+            list.forceActiveFocus()
+        else
+            composer.focusInput()
     }
     // The row above `i`, for the day separator and the sender name.
     function previous(i) {
@@ -33,12 +60,12 @@ Rectangle {
     }
 
     color: Theme.canvas
-    onHasConversationChanged: if (hasConversation && !narrow) focusInput()
+    onHasConversationChanged: if (hasConversation && !narrow && (!split || worked)) focusInput()
 
     // Reads rows of MessagesModel by index; the view itself uses the model directly.
     DelegateModel {
         id: lookup
-        model: MessagesModel
+        model: root.msgModel
         delegate: Item {}
     }
 
@@ -48,15 +75,22 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 68
+            implicitHeight: Theme.px(Theme.compact ? 56 : 68)
             color: Theme.panel
+            // The pane that is worked in carries a bar in the accent colour (and the text of its name).
+            Rectangle {
+                visible: root.worked
+                width: parent.width
+                height: Theme.px(3)
+                color: Theme.accent
+            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: Theme.s3
                 anchors.rightMargin: Theme.s4
                 spacing: Theme.s2
                 IconButton {
-                    visible: root.narrow
+                    visible: root.narrow && !root.second
                     glyph: "caret-left"
                     tip: App.tr("messages-back", App.revision)
                     onClicked: root.backRequested()
@@ -67,7 +101,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.leftMargin: root.narrow ? 0 : Theme.s2
                     Txt {
-                        text: App.currentTitle
+                        text: root.title
                         font.bold: true
                         font.pixelSize: Theme.fontLarge
                         elide: Text.ElideRight
@@ -79,14 +113,14 @@ Rectangle {
                         spacing: Theme.s2
                         Layout.fillWidth: true
                         AccountDot {
-                            accountColor: App.currentAccountColor
-                            abbr: App.currentAccountAbbr
-                            label: App.currentAccountName
-                            size: 12
+                            accountColor: root.accountColor
+                            abbr: root.accountAbbr
+                            label: root.accountName
+                            size: Theme.px(12)
                         }
                         Txt {
-                            text: App.currentAccountName + (App.currentAccountState !== "connected"
-                                ? " · " + App.tr("account-state-" + App.currentAccountState, App.revision) : "")
+                            text: root.accountName + (root.accountState !== "connected"
+                                ? " · " + App.tr("account-state-" + root.accountState, App.revision) : "")
                             color: Theme.muted
                             font.pixelSize: Theme.fontSmall
                             elide: Text.ElideRight
@@ -97,19 +131,25 @@ Rectangle {
                 }
                 SecurityIcon {
                     visible: root.hasConversation
-                    level: App.currentLevel
+                    level: root.level
                     showLabel: !root.narrow
-                    onClicked: root.securityRequested(App.currentAccountId, App.currentConvId, App.currentTitle)
+                    onClicked: root.securityRequested(root.accountId, root.convId, root.title)
+                }
+                IconButton {
+                    visible: root.second
+                    glyph: "x"
+                    tip: App.tr("view-split-close", App.revision)
+                    onClicked: root.closeRequested()
                 }
                 Item {
                     visible: !root.hasConversation
                     Layout.fillWidth: true
                 }
                 BusyIndicator {
-                    running: App.busy
-                    visible: App.busy
-                    implicitWidth: 24
-                    implicitHeight: 24
+                    running: App.busy && !root.second && !Theme.reducedMotion
+                    visible: App.busy && !root.second
+                    implicitWidth: Theme.px(24)
+                    implicitHeight: Theme.px(24)
                     palette.dark: Theme.accent
                     Accessible.name: App.tr("busy-label", App.revision)
                 }
@@ -135,14 +175,33 @@ Rectangle {
                 anchors.fill: parent
                 visible: root.hasConversation && root.rows > 0
                 clip: true
-                model: MessagesModel
-                spacing: 3
+                activeFocusOnTab: true
+                model: root.msgModel
+                spacing: Theme.messageGap
                 topMargin: Theme.s3
                 bottomMargin: Theme.s3
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: AppScrollBar {}
                 Accessible.role: Accessible.List
-                Accessible.name: App.currentTitle
+                Accessible.name: root.title
+                // The keys scroll when the list has the focus (F6, Tab).
+                Keys.onUpPressed: contentY = Math.max(originY - topMargin, contentY - Theme.px(60))
+                Keys.onDownPressed: contentY = Math.min(originY + contentHeight + bottomMargin - height, contentY + Theme.px(60))
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_PageUp) { contentY = Math.max(originY - topMargin, contentY - height * 0.9); event.accepted = true }
+                    else if (event.key === Qt.Key_PageDown) { contentY = Math.min(originY + contentHeight + bottomMargin - height, contentY + height * 0.9); event.accepted = true }
+                    else if (event.key === Qt.Key_Home) { contentY = originY - topMargin; event.accepted = true }
+                    else if (event.key === Qt.Key_End) { follow = true; toEnd(); event.accepted = true }
+                }
+                // A visible ring while the list is the focus.
+                Rectangle {
+                    anchors.fill: parent
+                    visible: list.activeFocus
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Theme.focus
+                    radius: Theme.radiusS
+                }
 
                 // Stick to the newest message unless the user scrolled up.
                 onContentYChanged: follow = atYEnd
@@ -155,8 +214,8 @@ Rectangle {
                     contentY = Math.max(originY - topMargin, originY + contentHeight + bottomMargin - height)
                 }
                 Connections {
-                    target: App
-                    function onCurrentKeyChanged() {
+                    target: root
+                    function onConvKeyChanged() {
                         list.follow = true
                         Qt.callLater(list.toEnd)
                     }
@@ -165,6 +224,9 @@ Rectangle {
                     required property int index
                     width: ListView.view.width
                     prev: root.previous(index)
+                    accountId: root.accountId
+                    convId: root.convId
+                    linkPreviews: root.linkPreviews
                 }
             }
             EmptyState {
@@ -182,6 +244,11 @@ Rectangle {
             Layout.fillWidth: true
             visible: root.hasConversation
             active: root.hasConversation
+            accountId: root.accountId
+            convId: root.convId
+            accountName: root.accountName
+            accountColor: root.accountColor
+            accountAbbr: root.accountAbbr
         }
     }
 }

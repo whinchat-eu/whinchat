@@ -21,7 +21,7 @@ Button {
     readonly property string stateText: App.tr("account-state-" + accState, App.revision)
     readonly property string kindText: App.tr(kind === "work" ? "account-kind-work" : "account-kind-personal", App.revision)
 
-    implicitHeight: 64
+    implicitHeight: Theme.px(64)
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Keys.onReturnPressed: if (enabled) clicked()
@@ -41,7 +41,7 @@ Button {
             accountColor: root.model.color
             abbr: root.model.abbr
             label: root.label
-            size: 36
+            size: Theme.px(36)
             showAbbr: true
             Layout.leftMargin: Theme.s2
         }

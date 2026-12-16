@@ -50,14 +50,14 @@ Button {
             accountColor: App.currentAccountColor
             abbr: App.currentAccountAbbr
             label: App.currentAccountName
-            size: 12
+            size: Theme.px(12)
             night: root.night
             tip: false
             anchors.verticalCenter: parent.verticalCenter
         }
         PresenceDot {
             presence: App.presence
-            size: 16
+            size: Theme.px(16)
             ringColor: "transparent"
             night: root.night
             anchors.verticalCenter: parent.verticalCenter
@@ -70,7 +70,7 @@ Button {
         }
         Icon {
             name: "caret-down"
-            size: 14
+            size: Theme.px(14)
             color: root.night ? Theme.sidebarMuted : Theme.muted
             anchors.verticalCenter: parent.verticalCenter
         }
@@ -78,7 +78,7 @@ Button {
 
     Menu {
         id: menu
-        width: 220
+        width: Theme.px(220)
         background: Rectangle {
             radius: Theme.radiusM
             color: Theme.card
@@ -98,14 +98,14 @@ Button {
                     PresenceDot {
                         visible: item.modelData !== "auto"
                         presence: item.modelData
-                        size: 20
+                        size: Theme.px(20)
                         ringColor: "transparent"
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Icon {
                         visible: item.modelData === "auto"
                         name: "arrow-clockwise"
-                        size: 20
+                        size: Theme.px(20)
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Txt {

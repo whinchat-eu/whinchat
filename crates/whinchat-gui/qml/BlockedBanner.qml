@@ -46,7 +46,7 @@ Column {
                         accountColor: card.model.color
                         abbr: card.model.abbr
                         label: card.model.label
-                        size: 12
+                        size: Theme.px(12)
                     }
                     Txt {
                         text: App.trArgs("blocked-title", JSON.stringify({ account: card.model.label }), App.revision)

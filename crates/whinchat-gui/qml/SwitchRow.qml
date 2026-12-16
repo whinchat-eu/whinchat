@@ -42,7 +42,7 @@ Switch {
             height: 16
             radius: 8
             color: root.checked ? Theme.accentText : Theme.text
-            Behavior on x { NumberAnimation { duration: 100 } }
+            Behavior on x { NumberAnimation { duration: Theme.ms(100) } }
         }
     }
     contentItem: Column {

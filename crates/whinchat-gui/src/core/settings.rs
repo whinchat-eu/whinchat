@@ -32,6 +32,8 @@ pub struct Settings {
     pub load_external_on_click: bool,
     /// Notifications show no message text.
     pub notification_hide_content: bool,
+    /// Font size, compact and split view, how Enter sends, reduced motion.
+    pub ui: super::ui::Ui,
 }
 
 /// What the file holds, as a writer sees it.
@@ -44,6 +46,8 @@ struct File {
     require_quantum_safe: Option<bool>,
     load_external_on_click: Option<bool>,
     notification_hide_content: Option<bool>,
+    #[serde(flatten)]
+    ui: super::ui::Ui,
 }
 
 pub fn valid_language(code: &str) -> bool {
@@ -97,6 +101,7 @@ impl Settings {
             require_quantum_safe: false,
             load_external_on_click: true,
             notification_hide_content: false,
+            ui: super::ui::Ui::default(),
         }
     }
 
@@ -123,6 +128,7 @@ impl Settings {
         s.require_quantum_safe = flag("requireQuantumSafe", s.require_quantum_safe);
         s.load_external_on_click = flag("loadExternalOnClick", s.load_external_on_click);
         s.notification_hide_content = flag("notificationHideContent", s.notification_hide_content);
+        s.ui = super::ui::Ui::from_json(&v);
         s
     }
 
@@ -135,6 +141,7 @@ impl Settings {
             require_quantum_safe: Some(self.require_quantum_safe),
             load_external_on_click: Some(self.load_external_on_click),
             notification_hide_content: Some(self.notification_hide_content),
+            ui: self.ui.clone(),
         };
         let mut text = serde_json::to_string_pretty(&file)?;
         text.push('\n');
@@ -177,6 +184,16 @@ mod tests {
             require_quantum_safe: true,
             load_external_on_click: false,
             notification_hide_content: true,
+            ui: super::super::ui::Ui {
+                font_scale: 140,
+                compact: true,
+                split: true,
+                split_ratio: 40,
+                send_mode: "ctrl-enter".into(),
+                reduced_motion: "on".into(),
+                show_abbr: true,
+                system_reduced_motion: false,
+            },
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path, Some("en")), s);

@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replayed). `ProcessBackendFactory` is a `BackendFactory` that starts,
   watches (heartbeat) and restarts the host processes with backoff and a
   `ProcessState` per account; the sandbox has a hook. See `docs/ipc.md`.
+- GUI: keyboard shortcuts (quick switcher Ctrl+K over all accounts, navigation,
+  area switch, F6 focus zones, help dialog; `docs/shortcuts.md`), accessibility
+  work (names and roles, focus ring contrast test, focus handling in dialogs,
+  reduced motion that follows the desktop or a setting, 32 px touch targets),
+  text size from 80 to 200 percent driven by one factor in `Theme`, a compact
+  view, and a split view with two conversations side by side (second pane with
+  its own messages model; only the pane in focus marks its conversation read).
+  New `--font-scale`, `--compact` and `--split` options for screenshots.
 - `whinchat-protocol`: the optional parts of the `Backend` contract, all default
   methods that fail with `Unsupported` and new `Capabilities` flags (default
   off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,

@@ -39,6 +39,20 @@ QtObject {
     property bool notificationHideContent: false
     property string dataSheetAccount: ""
     property string screenshotSpec: ""
+    // display and input choices (setUi); motionReduced is what follows from reducedMotion and the desktop
+    property int fontScale: 100
+    property bool compact: false
+    property bool showAbbr: false
+    property bool split: false
+    property int splitRatio: 50
+    property string sendMode: "enter"
+    property string reducedMotion: "system"
+    property bool systemReducedMotion: false
+    readonly property bool motionReduced: reducedMotion === "on" || (reducedMotion === "system" && systemReducedMotion)
+    // the second pane of the split view: JSON as in the contract, "" for none
+    property string second: ""
+    property int focusedPane: 0
+    property string secondKey: ""
 
     // --- derived from the selected conversation's account
     property int stamp: 0   // bumped by refresh(): accounts are changed in place
@@ -191,6 +205,9 @@ QtObject {
         currentConvId = ""
         currentTitle = ""
         currentLevel = "unknown"
+        secondKey = ""
+        second = ""
+        focusedPane = 0
         unlocked = {}
         lastAddedAccount = ""
         refresh()
@@ -240,13 +257,23 @@ QtObject {
         Store.publish("areas")
         Store.publish("conversations")
         Store.publish("traffic")
+        const sec = convs.find(c => c.key === secondKey)
+        const sa = sec ? accountOf(sec.accountId) : null
+        second = sec ? JSON.stringify({ key: sec.key, accountId: sec.accountId, convId: sec.convId, title: sec.title,
+            accountName: sa.label, accountColor: sa.color, accountAbbr: sa.abbr, accountState: sa.state,
+            level: sec.level || sa.level, capLinkPreviews: sa.capLinkPreviews }) : ""
         const sel = convs.find(c => c.key === currentKey)
         currentLevel = sel ? (sel.level || accountOf(sel.accountId).level) : "unknown"
         stamp++
     }
+    function rowsOf(key) {
+        return (history[key] || []).map(m => Object.assign({}, m, { externalUnlocked: !!unlocked[key + "|" + m.id] }))
+    }
     function showMessages() {
-        Store.data.messages = (history[currentKey] || []).map(m => Object.assign({}, m, { externalUnlocked: !!unlocked[currentKey + "|" + m.id] }))
+        Store.data.messages = rowsOf(currentKey)
+        Store.data.messages2 = rowsOf(secondKey)
         Store.publish("messages")
+        Store.publish("messages2")
     }
 
     function init() {
@@ -343,24 +370,70 @@ QtObject {
         currentTitle = c ? c.title : ""
         if (c)
             c.unread = 0
+        if (c && c.key === secondKey)
+            secondKey = ""
+        focusedPane = 0
         refresh()
         showMessages()
     }
-    function sendMessage(accountId, convId, text) {
-        // Like the real App: a draft only goes to the conversation it was written for.
-        if (accountId !== currentAccountId || convId !== currentConvId)
+    // The conversation shown in a pane, or null: a draft only goes to a conversation that is shown.
+    function shownConv(accountId, convId) {
+        const key = accountId + "|" + convId
+        return key === currentKey || key === secondKey ? convs.find(c => c.key === key) : null
+    }
+    function selectSecond(accountId, convId) {
+        const c = convs.find(x => x.accountId === accountId && x.convId === convId)
+        if (!c || c.key === currentKey) {
+            if (convId === "") {
+                secondKey = ""
+                second = ""
+                focusedPane = 0
+                showMessages()
+            }
             return
-        const list = (history[currentKey] || []).slice()
-        list.push({ id: "n" + list.length, sender: currentAccountName, text: text, sentAtMs: Date.now(), fromMe: true,
+        }
+        secondKey = c.key
+        c.unread = 0
+        focusedPane = 1
+        refresh()
+        showMessages()
+    }
+    function focusPane(n) {
+        focusedPane = n === 1 && secondKey !== "" ? 1 : 0
+        const c = convs.find(x => x.key === (focusedPane === 1 ? secondKey : currentKey))
+        if (c && c.unread > 0) {
+            c.unread = 0
+            refresh()
+        }
+    }
+    function setUi(key, value) {
+        const num = (v, lo, hi) => Math.max(lo, Math.min(hi, parseInt(v)))
+        switch (key) {
+        case "fontScale": fontScale = num(value, 80, 200); break
+        case "splitRatio": splitRatio = num(value, 25, 75); break
+        case "compact": compact = value === "true"; break
+        case "showAbbr": showAbbr = value === "true"; break
+        case "split": split = value === "true"; break
+        case "sendMode": if (value === "enter" || value === "ctrl-enter") sendMode = value; break
+        case "reducedMotion": if (["system", "on", "off"].indexOf(value) >= 0) reducedMotion = value; break
+        }
+    }
+    function sendMessage(accountId, convId, text) {
+        if (!shownConv(accountId, convId))
+            return
+        const key = accountId + "|" + convId
+        const list = (history[key] || []).slice()
+        list.push({ id: "n" + list.length, sender: accountOf(accountId).label, text: text, sentAtMs: Date.now(), fromMe: true,
                     pending: true, failed: false, externalUnlocked: false })
-        history[currentKey] = list
+        history[key] = list
         showMessages()
         settle.restart()
     }
     property Timer settle: Timer {
         interval: 900
         onTriggered: {
-            root.history[root.currentKey] = (root.history[root.currentKey] || []).map(m => Object.assign({}, m, { pending: false }))
+            for (const k of [root.currentKey, root.secondKey])
+                root.history[k] = (root.history[k] || []).map(m => Object.assign({}, m, { pending: false }))
             root.showMessages()
         }
     }

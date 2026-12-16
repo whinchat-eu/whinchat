@@ -33,6 +33,8 @@ Item {
                 window.openSecurity(accountId, "", "")
             break
         case "addAccount": window.openAddAccount(); break
+        case "quickSwitcher": window.openQuickSwitcher(); break
+        case "shortcutHelp": window.openShortcutHelp(); break
         }
     }
 
@@ -61,6 +63,11 @@ Item {
                 const row = convs.items.get(hook.spec.open).model
                 App.selectConversation(row.accountId, row.convId)
                 hook.window.chatOpen = true
+            }
+            // The split view: the n-th conversation in the second pane.
+            if (hook.spec.split !== null && hook.spec.split !== undefined && hook.spec.split < convs.items.count) {
+                const row2 = convs.items.get(hook.spec.split).model
+                App.selectSecond(row2.accountId, row2.convId)
             }
             view.start()
         }
