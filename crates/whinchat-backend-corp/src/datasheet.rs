@@ -16,6 +16,32 @@
 //! The flows overlap where one host serves several features (the Teams
 //! front door carries messages, directory lookups and read markers); a
 //! connection is then named after the most specific entry, see [`flow_of`].
+//!
+//! # What a host cannot tell apart
+//!
+//! The sheet knows hosts, not paths, and on equal specificity the flow
+//! listed first wins. So some features share a host with a flow that is not
+//! optional, and the guard's host check does not stop them when they are
+//! switched off; the code that sends the data asks the switch itself:
+//!
+//! - Link previews: `*.asyncgw.teams.microsoft.com` also serves the files
+//!   (`/v1/objects`), which come first, so the preview proxy is named
+//!   `files`. [`crate::api::url_preview::fetch`] checks the switch.
+//! - Presence on a personal account: `teams.live.com` carries its messages,
+//!   contacts and presence (`/ups`); the first flow, the messages, names it.
+//!   [`crate::api::presence`] checks the switch before each request. A work
+//!   account's presence has its own host, which the guard stops.
+//! - Typing indicators and read receipts go to the chat service hosts the
+//!   messages use; the messages name them. The switches are asked where the
+//!   markers are sent ([`crate::security::Guard::sends_typing`],
+//!   [`crate::security::Guard::sends_read_receipts`]).
+//! - GIFs and stickers have a host of their own, which the guard stops; the
+//!   download asks as well ([`crate::api::emoticons::fun_media_file`]).
+//! - External images have no flow: pictures of other hosts are not loaded
+//!   at all, whatever the switch says (fail closed).
+//! - `sharepoint.com` is listed under the files, as the organization's own;
+//!   any tenant can register a name under it, so it is not a promise that
+//!   the host is the person's own organization.
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{DataCategory, DataFlow, DataSheet};
@@ -337,6 +363,23 @@ mod tests {
             .map(|f| f.feature)
             .collect();
         assert_eq!(third, [feature::GIFS]);
+    }
+
+    /// Hosts that two flows list alike are named after the first of them;
+    /// the module's notes depend on it, so a reorder must be deliberate.
+    #[test]
+    fn hosts_shared_by_flows_are_named_after_the_first() {
+        let sheet = corp_sheet();
+        let of = |h: &str| flow_of(&sheet, h).map(|f| f.feature.as_str());
+        assert_eq!(of("teams.live.com"), Some(flow::MESSAGES));
+        assert_eq!(of("us-prod.asyncgw.teams.microsoft.com"), Some(flow::FILES));
+        assert_eq!(of("tenant.sharepoint.com"), Some(flow::FILES));
+        assert!(
+            sheet
+                .flows
+                .iter()
+                .all(|f| f.feature != feature::EXTERNAL_IMAGES)
+        );
     }
 
     #[test]
