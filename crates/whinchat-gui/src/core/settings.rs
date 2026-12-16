@@ -191,6 +191,7 @@ mod tests {
                 split_ratio: 40,
                 send_mode: "ctrl-enter".into(),
                 reduced_motion: "on".into(),
+                show_abbr: true,
                 system_reduced_motion: false,
             },
         };

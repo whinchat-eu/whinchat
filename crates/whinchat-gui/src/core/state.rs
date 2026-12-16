@@ -1559,6 +1559,7 @@ impl State {
             data_sheet_account: self.sheet_account.clone(),
             font_scale: i32::from(self.ui.font_scale),
             compact: self.ui.compact,
+            show_abbr: self.ui.show_abbr,
             split: self.ui.split,
             split_ratio: i32::from(self.ui.split_ratio),
             send_mode: self.ui.send_mode.clone(),

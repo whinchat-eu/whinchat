@@ -5,7 +5,7 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property string presence
-    property int size: 14
+    property int size: Theme.px(14)
     property color ringColor: Theme.canvas
     property bool night: false
 

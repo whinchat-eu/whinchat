@@ -166,6 +166,7 @@ pub struct Snapshot {
     pub data_sheet_account: String,
     pub font_scale: i32,
     pub compact: bool,
+    pub show_abbr: bool,
     pub split: bool,
     pub split_ratio: i32,
     pub send_mode: String,

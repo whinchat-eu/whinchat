@@ -26,6 +26,8 @@ pub struct Ui {
     pub send_mode: String,
     /// `system` follows the desktop, `on` and `off` decide.
     pub reduced_motion: String,
+    /// The account's abbreviation next to its colour dot (colour is never the only cue).
+    pub show_abbr: bool,
     /// What the desktop asks for; read at start, never saved.
     #[serde(skip)]
     pub system_reduced_motion: bool,
@@ -40,6 +42,7 @@ impl Default for Ui {
             split_ratio: 50,
             send_mode: "enter".into(),
             reduced_motion: "system".into(),
+            show_abbr: false,
             system_reduced_motion: false,
         }
     }
@@ -60,6 +63,7 @@ impl Ui {
             ui.font_scale = clamp_scale(n);
         }
         ui.compact = v.get("compact").and_then(Value::as_bool).unwrap_or(false);
+        ui.show_abbr = v.get("showAbbr").and_then(Value::as_bool).unwrap_or(false);
         ui.split = v.get("split").and_then(Value::as_bool).unwrap_or(false);
         if let Some(n) = num("splitRatio") {
             ui.split_ratio =
@@ -91,6 +95,7 @@ impl Ui {
                 .is_ok(),
             "compact" => flag().map(|b| self.compact = b).is_some(),
             "split" => flag().map(|b| self.split = b).is_some(),
+            "showAbbr" => flag().map(|b| self.show_abbr = b).is_some(),
             "sendMode" if SEND_MODES.contains(&value) => {
                 self.send_mode = value.into();
                 true

@@ -40,7 +40,7 @@ Rectangle {
                 onClicked: web.item && web.item.canGoBack ? web.item.goBack() : App.cancelSignIn()
             }
             Brand {
-                size: 32
+                size: Theme.px(32)
             }
             Txt {
                 text: App.tr("sign-in-window-title", App.revision)
@@ -141,9 +141,9 @@ Rectangle {
                 RowLayout {
                     spacing: Theme.s2
                     BusyIndicator {
-                        implicitWidth: 24
-                        implicitHeight: 24
-                        running: parent.visible
+                        implicitWidth: Theme.px(24)
+                        implicitHeight: Theme.px(24)
+                        running: parent.visible && !Theme.reducedMotion
                         palette.dark: Theme.accent
                     }
                     Txt {

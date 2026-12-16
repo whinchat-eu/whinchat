@@ -106,7 +106,7 @@ Item {
                             accountColor: card.model.color
                             abbr: card.model.abbr
                             label: card.model.label
-                            size: 24
+                            size: Theme.px(24)
                             showAbbr: true
                         }
                         Txt {

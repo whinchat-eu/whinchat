@@ -74,7 +74,7 @@ SettingsPage {
             value: root.model.abbr
             maximumLength: 3
             Accessible.name: App.tr("account-abbr", App.revision)
-            Layout.preferredWidth: 120
+            Layout.preferredWidth: Theme.px(120)
             onCommitted: text => App.setAccountAbbr(root.accountId, text)
         }
         Txt {

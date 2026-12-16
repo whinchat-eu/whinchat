@@ -66,6 +66,7 @@ pub mod qobject {
         #[qproperty(QString, data_sheet_account, cxx_name = "dataSheetAccount")]
         #[qproperty(i32, font_scale, cxx_name = "fontScale")]
         #[qproperty(bool, compact)]
+        #[qproperty(bool, show_abbr, cxx_name = "showAbbr")]
         #[qproperty(bool, split)]
         #[qproperty(i32, split_ratio, cxx_name = "splitRatio")]
         #[qproperty(QString, send_mode, cxx_name = "sendMode")]
@@ -276,6 +277,7 @@ pub struct AppRust {
     screenshot_spec: QString,
     font_scale: i32,
     compact: bool,
+    show_abbr: bool,
     split: bool,
     split_ratio: i32,
     send_mode: QString,
@@ -367,6 +369,7 @@ impl qobject::App {
             .set_data_sheet_account(q(&s.data_sheet_account));
         self.as_mut().set_font_scale(s.font_scale);
         self.as_mut().set_compact(s.compact);
+        self.as_mut().set_show_abbr(s.show_abbr);
         self.as_mut().set_split(s.split);
         self.as_mut().set_split_ratio(s.split_ratio);
         self.as_mut().set_send_mode(q(&s.send_mode));

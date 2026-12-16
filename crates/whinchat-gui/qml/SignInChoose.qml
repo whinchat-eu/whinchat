@@ -45,7 +45,7 @@ ColumnLayout {
         property string hint
 
         Layout.fillWidth: true
-        implicitHeight: 76
+        implicitHeight: Theme.px(76)
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         Keys.onReturnPressed: clicked()
@@ -62,7 +62,7 @@ ColumnLayout {
             Avatar {
                 glyph: card.glyph
                 name: card.title
-                size: 44
+                size: Theme.px(44)
                 Layout.leftMargin: Theme.s2
             }
             ColumnLayout {
@@ -123,8 +123,8 @@ ColumnLayout {
         indicator: Rectangle {
             x: 0
             y: (parent.height - height) / 2
-            width: 22
-            height: 22
+            width: Theme.px(22)
+            height: Theme.px(22)
             radius: 5
             color: Theme.card
             border.width: deviceBox.visualFocus ? 3 : 2
@@ -133,7 +133,7 @@ ColumnLayout {
                 visible: deviceBox.checked
                 anchors.centerIn: parent
                 name: "check"
-                size: 16
+                size: Theme.px(16)
             }
         }
         contentItem: Txt {
