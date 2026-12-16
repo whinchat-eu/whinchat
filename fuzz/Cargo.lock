@@ -4893,7 +4893,7 @@ name = "whinchat-backend-telegram"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
- "base64",
+ "base64 0.23.1",
  "dbus-secret-service-keyring-store",
  "directories",
  "futures",
