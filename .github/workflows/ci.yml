@@ -33,7 +33,7 @@ jobs:
       # lets a mock service be reached on loopback: no shipped binary may have it.
       - name: Check that the test-only mock services are not compiled in
         run: |
-          for bin in target/debug/whinchat target/debug/whinchat-cli; do
+          for bin in target/debug/whinchat target/debug/whinchat-cli target/debug/whinchat-host; do
             test -f "$bin"
             if grep -aq WHINCHAT_MOCK_SERVICES "$bin"; then
               echo "$bin contains the test-support mock services"

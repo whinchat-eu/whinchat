@@ -63,6 +63,7 @@ async fn ipc_numbers() {
     // A list of 5000 messages in chunks.
     let (mut first, mut total_ms, mut bytes) = (Vec::new(), Vec::new(), 0usize);
     for _ in 0..20 {
+        bytes = 0;
         let t = Instant::now();
         let mut s = r.messages_chunked(&acct, &conv, 5000);
         let mut n = 0;
@@ -73,7 +74,7 @@ async fn ipc_numbers() {
                 t_first = t.elapsed();
             }
             n += chunk.len();
-            bytes = chunk.iter().map(|m| m.text.len()).sum::<usize>() * 50;
+            bytes += chunk.iter().map(|m| m.text.len()).sum::<usize>();
         }
         assert_eq!(n, 5000);
         first.push(t_first);
