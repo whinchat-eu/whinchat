@@ -29,6 +29,8 @@ _rustenv() {
     export CARGO_TARGET_DIR=target
     # No build paths in the binaries (makepkg warns about $srcdir otherwise).
     export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=src"
+    # The same for the C++ part (cxx-qt generated code embeds __FILE__ paths).
+    export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$srcdir=src" CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$srcdir=src"
 }
 
 prepare() {
