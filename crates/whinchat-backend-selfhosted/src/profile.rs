@@ -44,7 +44,7 @@ pub fn default_dir() -> Option<PathBuf> {
     ProjectDirs::from("", "", "whinchat").map(|d| d.config_dir().join("talk"))
 }
 
-fn path(dir: &Path, profile: &str) -> PathBuf {
+pub fn path(dir: &Path, profile: &str) -> PathBuf {
     dir.join(format!("{profile}.json"))
 }
 
@@ -97,9 +97,14 @@ impl Inner {
 
     pub fn remove_profile(&self) {
         if let Some(dir) = &self.env.state_dir {
-            let _ = fs::remove_file(path(dir, &self.profile));
+            remove_file(dir, &self.profile);
         }
     }
+}
+
+/// Deletes a profile's file; none is not an error.
+pub fn remove_file(dir: &Path, profile: &str) {
+    let _ = fs::remove_file(path(dir, profile));
 }
 
 fn write_private(dir: &Path, profile: &str, text: &str) -> std::io::Result<()> {

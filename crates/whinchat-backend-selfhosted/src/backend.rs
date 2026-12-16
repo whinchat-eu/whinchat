@@ -3,15 +3,16 @@
 
 //! [`TalkBackend`] and [`TalkFactory`]: the protocol traits for Nextcloud Talk.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
-    Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo, ErrorKind,
-    Event, Message, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy, SignInMethod,
-    SignInPrompt, TransportInfo, Verification,
+    Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo, Error,
+    ErrorKind, Event, Message, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy,
+    SignInMethod, SignInPrompt, TransportInfo, Verification, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -367,6 +368,16 @@ impl TalkFactory {
         )?))
     }
 
+    /// The file that holds the server of `profile` (it need not exist);
+    /// `None` for a name that is not a profile's or without a config dir.
+    #[must_use]
+    pub fn profile_file(&self, profile: &str) -> Option<PathBuf> {
+        profile::valid_name(profile)
+            .then_some(self.state_dir.as_deref())
+            .flatten()
+            .map(|d| profile::path(d, profile))
+    }
+
     fn env(&self, profile: &str) -> Env {
         Env {
             secrets: (self.secrets)(profile),
@@ -390,6 +401,35 @@ impl BackendFactory for TalkFactory {
             None,
             SecurityPolicy::default(),
         )?))
+    }
+
+    /// Reads `server` (the address) and the policy from the options; without
+    /// a server it is [`create`](Self::create) with the policy.
+    fn create_with(
+        &self,
+        profile: &str,
+        options: &BTreeMap<String, String>,
+    ) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(TalkBackend::build(
+            profile,
+            self.env(profile),
+            options.get(option::SERVER).map(String::as_str),
+            option::policy(options),
+        )?))
+    }
+
+    /// Deletes the profile file and the keyring secret of `profile`.
+    fn remove_profile(&self, profile: &str) -> Result<()> {
+        profile::check_name(profile)?;
+        if let Some(dir) = &self.state_dir {
+            profile::remove_file(dir, profile);
+        }
+        (self.secrets)(profile).delete().map_err(|_| {
+            Error::new(
+                ErrorKind::Service,
+                "The stored sign-in could not be removed from the keyring",
+            )
+        })
     }
 
     fn profiles(&self) -> Vec<String> {

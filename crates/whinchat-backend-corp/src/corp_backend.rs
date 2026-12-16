@@ -127,6 +127,13 @@ impl BackendFactory for CorpFactory {
         Ok(Arc::new(CorpBackend::with_profile(profile)?))
     }
 
+    fn remove_profile(&self, profile: &str) -> Result<()> {
+        if !instance::valid_profile_name(profile) {
+            return Err(Error::new(ErrorKind::InvalidInput, "Not a profile name"));
+        }
+        crate::config::remove_profile(profile).map_err(|e| map_error(&e))
+    }
+
     fn profiles(&self) -> Vec<String> {
         crate::config::existing_profiles()
     }
