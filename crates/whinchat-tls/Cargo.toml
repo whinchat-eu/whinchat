@@ -1,0 +1,30 @@
+[package]
+name = "whinchat-tls"
+description = "TLS setup shared by the Whinchat backends: rustls with post-quantum key exchange, system roots and the real handshake result"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# aws-lc-rs is the provider that offers X25519MLKEM768; `prefer-post-quantum` puts it first
+# (without it X25519 leads and a server that picks by key share never sees the hybrid).
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+# System roots (rustls-native-certs on Linux), webpki verification.
+rustls-platform-verifier = "0.7"
+tokio = { version = "1", features = ["rt", "sync"] }
+# Only for `test_server` (the local servers of the backends' tests).
+rcgen = { version = "0.14", optional = true }
+
+[features]
+# A local rustls server with its own certificate authority; tests only, never in a release.
+test-server = ["dep:rcgen"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+whinchat-tls = { path = ".", features = ["test-server"] }
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
