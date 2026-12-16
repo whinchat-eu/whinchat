@@ -43,6 +43,10 @@ QtObject {
     property string backupJson: JSON.stringify({ state: "idle", error: "", file: "", counts: { added: 0, changed: 0, removed: 0 },
                                                  policyRefused: 0, items: [], canUndo: false })
     property string placeholdersJson: "[]"
+    // Message cache and search (docs/gui-contract.md): JSON, the message to scroll to
+    property string searchJson: ""
+    property string cacheJson: JSON.stringify({ available: true, building: false, indexed: 0, retentions: ["off", "7d", "30d", "1y", "forever"], accounts: [] })
+    property string jumpMessage: ""
     property bool checkUpdates: false
     property string updateVersion: ""
     property string updateUrl: ""
@@ -615,6 +619,66 @@ QtObject {
         convs = []
         selectConversation("", "")
         refresh()
+    }
+
+    // --- message cache and search (a plain substring search over the mock history)
+    function search(query, filtersJson) {
+        const q = String(query).trim().toLowerCase()
+        if (q.length < 3) {
+            searchJson = ""
+            return
+        }
+        const f = (filtersJson ? JSON.parse(filtersJson) : {})
+        const hits = []
+        for (const key in history) {
+            const c = convs.find(x => x.key === key)
+            if (!c || (f.accounts && f.accounts.length > 0 && f.accounts.indexOf(c.accountId) < 0))
+                continue
+            if (f.conversation && (f.conversation.accountId !== c.accountId || f.conversation.convId !== c.convId))
+                continue
+            for (const m of history[key]) {
+                if (m.text.toLowerCase().indexOf(q) < 0)
+                    continue
+                const a = accountOf(c.accountId)
+                hits.push({ accountId: c.accountId, accountName: a.label, accountColor: a.color, accountAbbr: a.abbr,
+                            convId: c.convId, convTitle: c.title, messageId: String(m.id), sender: m.sender,
+                            sentAtMs: m.sentAtMs, fromMe: m.fromMe === true, snippet: m.text })
+            }
+        }
+        searchJson = JSON.stringify({ query: q, building: false, total: hits.length, hits: hits.slice(0, 50) })
+    }
+    function clearSearch() { searchJson = "" }
+    function openMessage(accountId, convId, messageId) {
+        selectConversation(accountId, convId)
+        jumpMessage = messageId
+    }
+    function clearJump() { jumpMessage = "" }
+    function refreshCache() {}
+    function setCacheRetention(accountId, retention) {
+        const c = JSON.parse(cacheJson)
+        const e = c.accounts.find(x => x.accountId === accountId)
+        if (e)
+            e.retention = retention
+        else
+            c.accounts.push({ accountId: accountId, retention: retention, state: retention === "off" ? "off" : "ok", bytes: 0, messages: 0 })
+        cacheJson = JSON.stringify(c)
+    }
+    function clearCache(accountId) {
+        const c = JSON.parse(cacheJson)
+        const e = c.accounts.find(x => x.accountId === accountId)
+        if (e) {
+            e.bytes = 0
+            e.messages = 0
+        }
+        cacheJson = JSON.stringify(c)
+    }
+    function clearAllCaches() {
+        const c = JSON.parse(cacheJson)
+        for (const e of c.accounts) {
+            e.bytes = 0
+            e.messages = 0
+        }
+        cacheJson = JSON.stringify(c)
     }
 
     // --- helpers for tests and screenshots (not part of the contract)

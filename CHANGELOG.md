@@ -22,6 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fuzz targets `plugin_manifest` and `plugin_host_api`. Costs about 11 MB of binary and
   44 s of clean build time per binary that links it. See `docs/plugins.md` (threat model,
   why it does not run in the sandbox process yet).
+- `whinchat-gui`: an encrypted message cache per account with offline reading and full-text
+  search across all accounts. Append-only segment files with XChaCha20-Poly1305 (associated data
+  binds account, segment and sequence), one random data key per account that lives only in the
+  system keyring (no keyring: the cache is off, never plaintext), a rollback counter, and
+  tamper, swap, replay and truncation detection. An in-memory index (diacritics folding,
+  prefix, phrase, AND, ranking, snippets, filters, bound of 200,000 messages) is built in the
+  background. Retention off, 7 days, 30 days (default), 1 year or forever, pruned at start and
+  daily. The sidebar search field searches all accounts from three characters, a hit opens the
+  conversation at the message; offline the cached history is shown and the composer is off. New
+  settings page "Message cache". Wiped by sign-out, account removal and "Delete all local data".
+  Fuzz target `cache_segment`. See `docs/cache.md` and `docs/gui-contract.md`.
 - Calendar. `whinchat-backend-selfhosted` reads and writes the calendars of a
   Nextcloud server through CalDAV (discovery, time-range queries, own iCalendar
   reader with bounded recurrence expansion, time zones, all-day and cancelled
