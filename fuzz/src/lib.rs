@@ -16,8 +16,6 @@ pub mod ui;
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
-#[path = "../../crates/whinchat-gui/src/core/ui.rs"]
-pub mod ui;
 
 /// The message cache's segment reader, compiled from its own source files; they depend on
 /// `crate::core::fsutil` (re-exported here) and the protocol crate.
