@@ -20,10 +20,11 @@ pub mod qobject {
         #[qproperty(f64, paused_until_ms, cxx_name = "pausedUntilMs")]
         #[qproperty(bool, close_to_tray, cxx_name = "closeToTray")]
         #[qproperty(i32, unread)]
-        #[qproperty(QString, tray_icon, cxx_name = "trayIcon")]
         #[qproperty(i32, show_request, cxx_name = "showRequest")]
+        #[qproperty(i32, quit_request, cxx_name = "quitRequest")]
         #[qproperty(QString, recorded_json, cxx_name = "recordedJson")]
         #[qproperty(bool, tray_available, cxx_name = "trayAvailable")]
+        #[qproperty(bool, keep_in_tray, cxx_name = "keepInTray")]
         type Notifications = super::NotificationsRust;
 
         #[qinvokable]
@@ -54,10 +55,6 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "showWindow"]
         fn show_window(self: &Notifications);
-        /// The tray icon is there (or not); logs once when it is not.
-        #[qinvokable]
-        #[cxx_name = "reportTray"]
-        fn report_tray(self: Pin<&mut Notifications>, available: bool);
     }
 
     impl cxx_qt::Threading for Notifications {}
@@ -76,10 +73,11 @@ pub struct NotificationsRust {
     paused_until_ms: f64,
     close_to_tray: bool,
     unread: i32,
-    tray_icon: QString,
+    quit_request: i32,
     show_request: i32,
     recorded_json: QString,
     tray_available: bool,
+    keep_in_tray: bool,
 }
 
 fn send(c: NotifyCommand) {
@@ -107,7 +105,9 @@ impl qobject::Notifications {
         self.as_mut().set_close_to_tray(v.close_to_tray);
         self.as_mut()
             .set_unread(i32::try_from(v.unread).unwrap_or(i32::MAX));
-        self.as_mut().set_tray_icon(q(&v.tray_icon));
+        self.as_mut().set_tray_available(v.tray_available);
+        self.as_mut().set_keep_in_tray(v.keep_in_tray);
+        self.as_mut().set_quit_request(v.quit_request);
         self.as_mut().set_show_request(v.show_request);
         self.as_mut().set_recorded_json(q(&v.recorded_json));
     }
@@ -158,15 +158,5 @@ impl qobject::Notifications {
 
     pub fn show_window(&self) {
         send(NotifyCommand::Show);
-    }
-
-    pub fn report_tray(mut self: Pin<&mut Self>, available: bool) {
-        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        self.as_mut().set_tray_available(available);
-        if !available && !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            tracing::info!(
-                "no tray on this desktop (no StatusNotifier host): the window closes normally"
-            );
-        }
     }
 }

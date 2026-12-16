@@ -217,6 +217,7 @@ impl Inner {
             (f(&mut state), state.unread_total())
         };
         self.notify_unread(unread);
+        self.notify_tray();
         (self.on_change)();
         r
     }
@@ -2249,7 +2250,7 @@ impl Core {
             _ => None,
         };
         let notify =
-            notifications::Notify::new(config.notify_sink, config.clock, config.tray_dir, &saved);
+            notifications::Notify::new(config.notify_sink, config.clock, config.tray, &saved);
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -2294,6 +2295,12 @@ impl Core {
                     });
                 }
             }));
+        let events = Arc::downgrade(&inner);
+        inner.notify.tray().on_event(Arc::new(move |event| {
+            if let Some(inner) = events.upgrade() {
+                inner.tray_event(event);
+            }
+        }));
         inner.update(|s| {
             s.set_update_enabled(stored_update.enabled);
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);

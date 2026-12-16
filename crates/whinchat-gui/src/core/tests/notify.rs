@@ -3,6 +3,7 @@
 use super::*;
 use crate::core::NotifyCommand;
 use crate::core::notify::{Clock, NotificationSink, NotifyPrefs, RecordingSink};
+use crate::core::tray::{RecordingTray, TrayEvent, TrayHost};
 use std::sync::atomic::AtomicI64;
 
 /// A clock the test sets: Monday 2024-01-01 12:00 UTC to start with.
@@ -36,6 +37,7 @@ struct Rig {
     h: Harness,
     fake: Arc<Fake>,
     sink: Arc<RecordingSink>,
+    tray: Arc<RecordingTray>,
     clock: Arc<TestClock>,
 }
 
@@ -43,9 +45,11 @@ async fn rig(name: &str) -> Rig {
     let factory = FakeFactory::new(&["p1"]);
     let sink = Arc::new(RecordingSink::default());
     let clock = TestClock::new();
-    let (s, c) = (sink.clone(), clock.clone());
+    let tray = Arc::new(RecordingTray::default());
+    let (s, c, t) = (sink.clone(), clock.clone(), tray.clone());
     let h = start_with(name, &factory, move |config, _| {
         config.notify_sink = Some(s as Arc<dyn NotificationSink>);
+        config.tray = Some(t as Arc<dyn TrayHost>);
         config.clock = Some(c as Arc<dyn Clock>);
     });
     h.ready(&["p1"]).await;
@@ -54,6 +58,7 @@ async fn rig(name: &str) -> Rig {
         h,
         fake,
         sink,
+        tray,
         clock,
     }
 }
@@ -368,25 +373,71 @@ async fn the_unread_total_goes_to_the_sink_and_the_view() {
 }
 
 #[tokio::test]
-async fn the_tray_icon_follows_the_unread_number() {
-    let factory = FakeFactory::new(&["p1"]);
-    let dir = temp_dir("notify-tray");
-    let tray = dir.join("tray");
-    let t = tray.clone();
-    let h = start_in(dir.join("run"), &factory, move |c, _| c.tray_dir = Some(t));
-    h.ready(&["p1"]).await;
-    factory.fake("p1").emit(incoming("c2", "t1", "x"));
-    until_ok("icon", || {
-        h.core.notify_view().tray_icon.ends_with("/tray-1.png")
+async fn the_tray_follows_the_unread_number_and_the_pause() {
+    let r = rig("notify-tray").await;
+    let last = || r.tray.states().last().cloned().unwrap_or_default();
+    r.fake.emit(incoming("c2", "t1", "x"));
+    until_ok("unread", || last().unread == 1).await;
+    let s = last();
+    assert!(!s.paused);
+    assert_eq!(s.labels.open, "Open Whinchat");
+    assert_eq!(s.labels.quit, "Quit");
+    assert_eq!(s.labels.tooltip, "Whinchat, 1 unread");
+    r.h.select("corp:p1", "c2");
+    until_ok("read", || last().unread == 0).await;
+    assert_eq!(last().labels.tooltip, "Whinchat");
+    // The pause shows in the menu, and ends there too.
+    cmd(&r, NotifyCommand::Pause("1h".into()));
+    until_ok("paused", || last().paused).await;
+    r.tray.emit(TrayEvent::Pause("off"));
+    until_ok("resumed", || !last().paused).await;
+    // The same state is not told twice.
+    let n = r.tray.states().len();
+    r.h.core.notify_tick();
+    assert_eq!(r.tray.states().len(), n);
+}
+
+#[tokio::test]
+async fn the_tray_menu_opens_the_window_pauses_and_quits() {
+    let r = rig("notify-tray-menu").await;
+    let v = r.h.core.notify_view();
+    r.tray.emit(TrayEvent::Open);
+    until_ok("show", || {
+        r.h.core.notify_view().show_request == v.show_request + 1
     })
     .await;
-    let url = h.core.notify_view().tray_icon;
-    assert!(
-        url.starts_with("file:///") && tray.join("tray-1.png").exists(),
-        "{url}"
-    );
-    h.select("corp:p1", "c2");
-    until_ok("plain", || h.core.notify_view().tray_icon.is_empty()).await;
+    r.tray.emit(TrayEvent::Pause("30m"));
+    until_ok("paused", || r.h.core.notify_view().paused_until_ms > 0).await;
+    r.tray.emit(TrayEvent::Quit);
+    until_ok("quit", || {
+        r.h.core.notify_view().quit_request == v.quit_request + 1
+    })
+    .await;
+}
+
+/// A hidden window with no tray to get it back would be unreachable: closing leaves the
+/// program running only while a host really shows the icon.
+#[tokio::test]
+async fn closing_keeps_the_program_only_while_a_tray_host_shows_the_icon() {
+    let r = rig("notify-tray-keep").await;
+    let keep = || r.h.core.notify_view().keep_in_tray;
+    // Not chosen, and no tray: closing quits.
+    assert!(!keep() && !r.h.core.notify_view().tray_available);
+    cmd(&r, NotifyCommand::SetCloseToTray(true));
+    until_ok("chosen", || r.h.core.notify_view().close_to_tray).await;
+    assert!(!keep(), "chosen, but nothing shows the icon");
+    // A host shows it.
+    r.tray.emit(TrayEvent::Available(true));
+    until_ok("kept", keep).await;
+    // The host goes (the panel restarts): closing quits again.
+    r.tray.emit(TrayEvent::Available(false));
+    until_ok("quits", || !keep()).await;
+    // A host and no choice: also quits.
+    r.tray.emit(TrayEvent::Available(true));
+    until_ok("kept again", keep).await;
+    cmd(&r, NotifyCommand::SetCloseToTray(false));
+    until_ok("not chosen", || !keep()).await;
+    assert!(r.h.core.notify_view().tray_available);
 }
 
 #[tokio::test]

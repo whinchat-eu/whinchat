@@ -42,7 +42,7 @@ ApplicationWindow {
     onInUseChanged: Notifications.windowActive(inUse)
     // Closing leaves the program in the tray when that is chosen and there is a tray.
     onClosing: close => {
-        if (Notifications.closeToTray && Notifications.trayAvailable) {
+        if (Notifications.keepInTray) {
             close.accepted = false
             win.hide()
         }
@@ -62,6 +62,15 @@ ApplicationWindow {
         target: Notifications
         function onShowRequestChanged() {
             win.showFromTray()
+        }
+        function onQuitRequestChanged() {
+            Qt.quit()
+        }
+        // The tray icon went (or the choice was switched off) while the window is hidden in
+        // the tray: the window must come back, or the program could not be reached any more.
+        function onKeepInTrayChanged() {
+            if (!Notifications.keepInTray && !win.visible)
+                win.showFromTray()
         }
     }
 
@@ -417,11 +426,5 @@ ApplicationWindow {
     }
     ScreenshotHook {
         window: win
-    }
-
-    // Last child: the screenshot hook grabs the first one, which must be the window's content.
-    Loader {
-        source: "Tray.qml"
-        onStatusChanged: if (status === Loader.Error) Notifications.reportTray(false)
     }
 }

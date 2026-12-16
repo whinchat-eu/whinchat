@@ -2,7 +2,7 @@ pragma Singleton
 import QtQuick
 
 // Mock of the `Notifications` singleton from docs/gui-contract.md: the settings of the
-// notifications per area, the pause, the unread number for the tray and window title.
+// notifications per area, the pause, the unread number for the window title, the tray state.
 QtObject {
     id: root
 
@@ -14,11 +14,14 @@ QtObject {
     property double pausedUntilMs: 0
     readonly property bool closeToTray: prefs.closeToTray
     property int unread: 0
-    property string trayIcon: ""
     property int showRequest: 0
+    property int quitRequest: 0
     // `""` for a real sink; in the demo the list of what would have been shown
     property string recordedJson: ""
+    // a tray host shows the icon
     property bool trayAvailable: false
+    // closing the window leaves the program in the tray: chosen and a tray is there
+    readonly property bool keepInTray: closeToTray && trayAvailable
     property var lastWindowActive: null
 
     function init() {}
@@ -45,5 +48,4 @@ QtObject {
     function windowActive(on) { lastWindowActive = on }
     function openConversation(account, conv) { showRequest += 1 }
     function showWindow() { showRequest += 1 }
-    function reportTray(available) { trayAvailable = available }
 }

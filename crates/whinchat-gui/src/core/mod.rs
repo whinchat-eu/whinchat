@@ -24,6 +24,8 @@ pub mod process;
 pub mod rows;
 pub use themes::builtin as builtin_theme;
 mod settings;
+#[cfg(target_os = "linux")]
+pub mod sni;
 mod state;
 pub use state::file_key;
 mod statussync;
@@ -33,6 +35,7 @@ mod suggest;
 mod tests;
 mod themes;
 mod traffic;
+pub mod tray;
 mod trayicon;
 pub mod ui;
 pub mod update;
@@ -385,10 +388,15 @@ pub struct NotifyView {
     pub close_to_tray: bool,
     /// Unread messages of all accounts.
     pub unread: u32,
-    /// `file://` address of the tray icon with the unread number, `""` for the plain app icon.
-    pub tray_icon: String,
+    /// A tray host shows the icon: closing the window may leave the program running.
+    pub tray_available: bool,
+    /// Closing the window leaves the program running: the person chose it and a tray host
+    /// shows the icon. Without the second, closing quits.
+    pub keep_in_tray: bool,
     /// Grows whenever the window is to be shown.
     pub show_request: i32,
+    /// Grows whenever the program is to quit (the tray menu).
+    pub quit_request: i32,
     /// What a recording sink got (demo): `[{"title","body"}]`; `""` for a real sink.
     pub recorded_json: String,
 }
@@ -657,8 +665,8 @@ pub struct CoreConfig {
     pub notify_sink: Option<Arc<dyn notify::NotificationSink>>,
     /// The time and the zone of the local time; `None` is the system's time in UTC.
     pub clock: Option<Arc<dyn notify::Clock>>,
-    /// Where the tray icon with the unread number is written; `None` makes none (tests, demo).
-    pub tray_dir: Option<PathBuf>,
+    /// The tray icon; `None` shows none (tests, demo).
+    pub tray: Option<Arc<dyn tray::TrayHost>>,
     /// The supervisors of the backends that run in their own processes, by backend
     /// id. Empty for in-process and demo runs.
     pub controls: Vec<(String, process::Control)>,

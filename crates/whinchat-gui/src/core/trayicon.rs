@@ -1,8 +1,8 @@
 //! The tray icon with the number of unread messages, drawn at run time.
 //!
-//! A round badge in the brand blue with the number in white, 64 by 64 pixels, written as
-//! a PNG (stored deflate blocks, no compression library). A bitmap font of 5 by 7 pixels
-//! keeps this free of font and image libraries. More than 99 shows `99+`.
+//! A round badge in the brand blue with the number in white, 64 by 64 pixels, handed to the
+//! tray as raw pixels (`IconPixmap`, so no file and no image library). A bitmap font of 5 by
+//! 7 pixels keeps this free of font libraries. More than 99 shows `99+`.
 
 const SIZE: usize = 64;
 const BLUE: [u8; 4] = [0x3a, 0x65, 0x93, 0xff];
@@ -89,92 +89,14 @@ pub fn pixels(count: u32) -> Vec<u8> {
     px
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for b in data {
-        crc ^= u32::from(*b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
+/// The badge as the tray protocol wants it: `ARGB32`, one byte each, alpha first, and its
+/// width and height.
+pub fn argb(count: u32) -> (i32, i32, Vec<u8>) {
+    let mut px = pixels(count);
+    for p in px.as_chunks_mut::<4>().0 {
+        p.rotate_right(1);
     }
-    !crc
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for x in data {
-        a = (a + u32::from(*x)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    (b << 16) | a
-}
-
-fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
-    let start = out.len();
-    out.extend_from_slice(kind);
-    out.extend_from_slice(data);
-    let crc = crc32(&out[start..]);
-    out.extend_from_slice(&crc.to_be_bytes());
-}
-
-/// The PNG file of the badge for `count`.
-pub fn png(count: u32) -> Vec<u8> {
-    let px = pixels(count);
-    // Every row starts with filter 0 (none).
-    let mut raw = Vec::with_capacity(SIZE * (SIZE * 4 + 1));
-    for row in px.chunks(SIZE * 4) {
-        raw.push(0);
-        raw.extend_from_slice(row);
-    }
-    // zlib: header, stored blocks of at most 65535 bytes, Adler-32.
-    let mut z = vec![0x78, 0x01];
-    let blocks: Vec<&[u8]> = raw.chunks(0xffff).collect();
-    for (i, b) in blocks.iter().enumerate() {
-        z.push(u8::from(i + 1 == blocks.len()));
-        let len = u16::try_from(b.len()).unwrap_or(0);
-        z.extend_from_slice(&len.to_le_bytes());
-        z.extend_from_slice(&(!len).to_le_bytes());
-        z.extend_from_slice(b);
-    }
-    z.extend_from_slice(&adler32(&raw).to_be_bytes());
-    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let size = u32::try_from(SIZE).unwrap_or(64).to_be_bytes();
-    let mut head = Vec::new();
-    head.extend_from_slice(&size);
-    head.extend_from_slice(&size);
-    head.extend_from_slice(&[8, 6, 0, 0, 0]); // 8 bit, RGBA, no interlace
-    chunk(&mut out, b"IHDR", &head);
-    chunk(&mut out, b"IDAT", &z);
-    chunk(&mut out, b"IEND", &[]);
-    out
-}
-
-/// Writes the icon for `count` into `dir` (private directory) and removes the older ones.
-/// Returns the path of the file.
-pub fn write(dir: &std::path::Path, count: u32) -> std::io::Result<std::path::PathBuf> {
-    let name = format!("tray-{}.png", count.min(100));
-    let path = dir.join(&name);
-    if !path.exists() {
-        super::fsutil::write_private_atomic(&path, &png(count))?;
-    }
-    for e in std::fs::read_dir(dir)?.flatten() {
-        let other = e.file_name();
-        let other = other.to_string_lossy();
-        if other.starts_with("tray-")
-            && std::path::Path::new(other.as_ref())
-                .extension()
-                .is_some_and(|x| x == "png")
-            && other != name
-        {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
-    Ok(path)
+    (SIZE as i32, SIZE as i32, px)
 }
 
 #[cfg(test)]
@@ -217,63 +139,13 @@ mod tests {
     }
 
     #[test]
-    fn the_file_is_a_png_with_valid_checks() {
-        let data = png(12);
-        assert_eq!(&data[..8], b"\x89PNG\r\n\x1a\n");
-        let mut at = 8;
-        let mut kinds = Vec::new();
-        let mut idat = Vec::new();
-        while at < data.len() {
-            let len = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
-            let body = &data[at + 4..at + 8 + len];
-            let crc = u32::from_be_bytes(data[at + 8 + len..at + 12 + len].try_into().unwrap());
-            assert_eq!(crc32(body), crc, "chunk checksum");
-            kinds.push(String::from_utf8_lossy(&body[..4]).into_owned());
-            if &body[..4] == b"IDAT" {
-                idat.extend_from_slice(&body[4..]);
-            }
-            at += 12 + len;
-        }
-        assert_eq!(kinds, ["IHDR", "IDAT", "IEND"]);
-        // The stored blocks give back the rows, and Adler-32 matches.
-        let mut raw = Vec::new();
-        let mut i = 2;
-        loop {
-            let last = idat[i] == 1;
-            let len = usize::from(u16::from_le_bytes([idat[i + 1], idat[i + 2]]));
-            raw.extend_from_slice(&idat[i + 5..i + 5 + len]);
-            i += 5 + len;
-            if last {
-                break;
-            }
-        }
-        assert_eq!(
-            u32::from_be_bytes(idat[i..i + 4].try_into().unwrap()),
-            adler32(&raw)
-        );
-        assert_eq!(raw.len(), SIZE * (SIZE * 4 + 1));
-        assert_eq!(raw[0], 0, "filter none");
-    }
-
-    #[test]
-    fn known_checksums() {
-        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
-        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
-    }
-
-    #[test]
-    fn writing_keeps_only_the_current_icon() {
-        let dir = super::super::settings::temp_dir("tray-icon");
-        let a = write(&dir, 3).unwrap();
-        assert!(a.exists());
-        let b = write(&dir, 4).unwrap();
-        assert!(b.exists() && !a.exists());
-        std::fs::write(dir.join("keep.txt"), "x").unwrap();
-        write(&dir, 4).unwrap();
-        assert!(dir.join("keep.txt").exists());
-        assert_eq!(
-            write(&dir, 500).unwrap().file_name().unwrap(),
-            "tray-100.png"
-        );
+    fn the_tray_protocol_gets_alpha_first() {
+        let (w, h, px) = argb(7);
+        assert_eq!((w, h, px.len()), (64, 64, 64 * 64 * 4));
+        let rgba = pixels(7);
+        let o = (32 * SIZE + 10) * 4;
+        assert_eq!(px[o], rgba[o + 3], "alpha");
+        assert_eq!(px[o + 1..o + 4], rgba[o..o + 3], "red, green, blue");
+        assert_eq!(px[3], 0, "a transparent corner stays transparent");
     }
 }

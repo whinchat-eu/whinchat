@@ -2,7 +2,6 @@
 //! that decides to the sink (with translated texts), keeps the pause and the settings, and
 //! tells the tray and the launcher how many messages are unread.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +12,7 @@ use crate::core::notify::{
 };
 use crate::core::settings::Settings;
 use crate::core::state::State;
-use crate::core::trayicon;
+use crate::core::tray::{NoTray, TrayEvent, TrayHost, TrayLabels, TrayState};
 
 pub(super) struct Notify {
     notifier: Mutex<Notifier>,
@@ -21,24 +20,23 @@ pub(super) struct Notify {
     clock: Arc<dyn Clock>,
     /// Grows whenever the window is to be shown.
     show_request: AtomicI32,
-    tray_dir: Option<PathBuf>,
-    /// What the background job of the tray icon shares with the rest.
-    icon: Arc<Icon>,
+    /// Grows whenever the program is to quit (the tray menu).
+    quit_request: AtomicI32,
+    tray: Arc<dyn TrayHost>,
+    /// A tray host shows the icon: only then closing the window may leave the program running.
+    tray_up: AtomicBool,
+    /// What the tray was last told.
+    tray_state: Mutex<TrayState>,
     was_paused: AtomicBool,
-}
-
-#[derive(Default)]
-struct Icon {
-    url: Mutex<String>,
     /// The unread total last told to the sink; `MAX` before the first.
-    unread: AtomicU32,
+    last_unread: AtomicU32,
 }
 
 impl Notify {
     pub(super) fn new(
         sink: Option<Arc<dyn NotificationSink>>,
         clock: Option<Arc<dyn Clock>>,
-        tray_dir: Option<PathBuf>,
+        tray: Option<Arc<dyn TrayHost>>,
         settings: &Settings,
     ) -> Self {
         Self {
@@ -49,31 +47,22 @@ impl Notify {
             sink: sink.unwrap_or_else(|| Arc::new(NullSink)),
             clock: clock.unwrap_or_else(|| Arc::new(SystemClock { offset: || 0 })),
             show_request: AtomicI32::new(0),
-            tray_dir,
-            icon: Arc::new(Icon {
-                url: Mutex::new(String::new()),
-                unread: AtomicU32::new(u32::MAX),
-            }),
+            quit_request: AtomicI32::new(0),
+            tray: tray.unwrap_or_else(|| Arc::new(NoTray)),
+            tray_up: AtomicBool::new(false),
+            tray_state: Mutex::new(TrayState::default()),
             was_paused: AtomicBool::new(false),
+            last_unread: AtomicU32::new(u32::MAX),
         }
     }
 
     pub(super) fn sink(&self) -> &Arc<dyn NotificationSink> {
         &self.sink
     }
-}
 
-/// `file://` address of a path, with everything but the plain characters escaped.
-fn file_url(path: &Path) -> String {
-    let mut url = String::from("file://");
-    for b in path.to_string_lossy().bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
-            url.push(char::from(b));
-        } else {
-            url.push_str(&format!("%{b:02X}"));
-        }
+    pub(super) fn tray(&self) -> &Arc<dyn TrayHost> {
+        &self.tray
     }
-    url
 }
 
 impl Inner {
@@ -129,33 +118,62 @@ impl Inner {
         }
     }
 
-    /// The unread total changed: badge of the launcher and the tray icon.
+    /// The unread total changed: badge of the launcher.
     pub(super) fn notify_unread(&self, total: u32) {
-        if self.notify.icon.unread.swap(total, Ordering::SeqCst) == total {
-            return;
+        if self.notify.last_unread.swap(total, Ordering::SeqCst) != total {
+            self.notify.sink.unread(total);
         }
-        self.notify.sink.unread(total);
-        let Some(dir) = self.notify.tray_dir.clone() else {
-            return;
-        };
-        let (icon, on_change) = (self.notify.icon.clone(), self.on_change.clone());
-        self.rt.spawn_blocking(move || {
-            let url = if total == 0 {
-                Some(String::new())
-            } else {
-                trayicon::write(&dir, total)
-                    .map(|p| file_url(&p))
-                    .map_err(|_| tracing::debug!("the tray icon could not be written"))
-                    .ok()
-            };
-            // A later change has its own job.
-            if let Some(url) = url
-                && icon.unread.load(Ordering::SeqCst) == total
-            {
-                *lock(&icon.url) = url;
-                on_change();
+    }
+
+    /// The tray shows the unread number, the pause and the texts in the program's language.
+    /// Tells it only when one of them changed.
+    pub(super) fn notify_tray(&self) {
+        let now = self.notify.clock.now_ms();
+        let paused = lock(&self.notify.notifier).paused_until(now).is_some();
+        let state = self.read(|s| {
+            let unread = s.unread_total();
+            let tr = |key: &str| s.tr(key, None);
+            TrayState {
+                unread,
+                paused,
+                labels: TrayLabels {
+                    title: tr("tray-tooltip"),
+                    tooltip: if unread == 0 {
+                        tr("tray-tooltip")
+                    } else {
+                        s.tr("tray-tooltip-unread", Some(&format!("{{\"n\": {unread}}}")))
+                    },
+                    open: tr("tray-open"),
+                    pause: tr("tray-pause"),
+                    pause_30m: tr("notify-pause-30m"),
+                    pause_1h: tr("notify-pause-1h"),
+                    pause_tomorrow: tr("notify-pause-tomorrow"),
+                    resume: tr("notify-pause-off"),
+                    quit: tr("tray-quit"),
+                },
             }
         });
+        let mut last = lock(&self.notify.tray_state);
+        if *last != state {
+            self.notify.tray.update(&state);
+            *last = state;
+        }
+    }
+
+    /// What the person did with the tray icon, or whether a host shows it.
+    pub(super) fn tray_event(self: &Arc<Self>, event: TrayEvent) {
+        match event {
+            TrayEvent::Open => self.show_window(),
+            TrayEvent::Pause(how) => self.notify_command(NotifyCommand::Pause(how.to_string())),
+            TrayEvent::Quit => {
+                self.notify.quit_request.fetch_add(1, Ordering::SeqCst);
+                (self.on_change)();
+            }
+            TrayEvent::Available(up) => {
+                self.notify.tray_up.store(up, Ordering::SeqCst);
+                (self.on_change)();
+            }
+        }
     }
 
     /// The settings were replaced as a whole (import, undo, wipe).
@@ -174,6 +192,7 @@ impl Inner {
         };
         self.deliver(outs);
         if self.notify.was_paused.swap(paused, Ordering::SeqCst) != paused {
+            self.notify_tray();
             (self.on_change)();
         }
     }
@@ -217,6 +236,7 @@ impl Inner {
                     n.paused_until(now).is_some()
                 };
                 self.notify.was_paused.store(paused, Ordering::SeqCst);
+                self.notify_tray();
                 (self.on_change)();
             }
             NotifyCommand::WindowActive(on) => {
@@ -252,13 +272,16 @@ impl Inner {
             let n = lock(&self.notify.notifier);
             (n.prefs.clone(), n.paused_until(now))
         };
+        let tray_available = self.notify.tray_up.load(Ordering::SeqCst);
         NotifyView {
             prefs_json: prefs.to_value().to_string(),
             paused_until_ms: paused.unwrap_or(0),
             close_to_tray: prefs.close_to_tray,
             unread: self.read(State::unread_total),
-            tray_icon: lock(&self.notify.icon.url).clone(),
+            tray_available,
+            keep_in_tray: prefs.close_to_tray && tray_available,
             show_request: self.notify.show_request.load(Ordering::SeqCst),
+            quit_request: self.notify.quit_request.load(Ordering::SeqCst),
             recorded_json: self.notify.sink.recorded().map_or_else(String::new, |r| {
                 serde_json::Value::Array(
                     r.iter()

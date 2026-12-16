@@ -153,11 +153,18 @@ fn notification_sink(demo: bool, rt: &tokio::runtime::Handle) -> Arc<dyn Notific
     }
 }
 
-/// The private directory of the tray icon with the unread number: the runtime directory.
-fn tray_dir(demo: bool) -> Option<PathBuf> {
-    let base = std::env::var("XDG_RUNTIME_DIR").ok()?;
-    (!demo && std::path::Path::new(&base).is_absolute())
-        .then(|| PathBuf::from(base).join("whinchat"))
+/// The tray icon: the desktop's (also in a demo; it shows the demo's unread number).
+fn tray_icon(rt: &tokio::runtime::Handle) -> Option<Arc<dyn core::tray::TrayHost>> {
+    #[cfg(target_os = "linux")]
+    return Some(Arc::new(core::sni::SniTray::start(
+        rt,
+        core::sni::Bus::Session,
+    )));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = rt;
+        None
+    }
 }
 
 fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
@@ -288,7 +295,7 @@ fn main() {
             clock: Some(Arc::new(SystemClock {
                 offset: local_offset,
             }) as Arc<dyn Clock>),
-            tray_dir: tray_dir(options.demo),
+            tray: tray_icon(rt.handle()),
             controls,
             demo_process: options.demo.then(|| options.process.clone()).flatten(),
             staging: (!options.demo).then(staging_resolver),
