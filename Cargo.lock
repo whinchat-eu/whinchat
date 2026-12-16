@@ -3732,6 +3732,7 @@ dependencies = [
 name = "whinchat-gui"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "cxx",
  "cxx-qt",
  "cxx-qt-build",
