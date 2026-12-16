@@ -6,6 +6,7 @@
 //! password and the login name are in the keyring.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
@@ -80,6 +81,8 @@ pub fn list(dir: &Path) -> Vec<String> {
 }
 
 impl Inner {
+    /// Writes the profile file: private (0600 in a 0700 folder) and
+    /// atomically (a temporary file, then a rename).
     pub fn write_profile(&self) {
         let (Some(dir), Ok(server)) = (&self.env.state_dir, self.server()) else {
             return;
@@ -89,9 +92,7 @@ impl Inner {
         }) else {
             return;
         };
-        if fs::create_dir_all(dir).is_ok() {
-            let _ = fs::write(path(dir, &self.profile), json);
-        }
+        let _ = write_private(dir, &self.profile, &json);
     }
 
     pub fn remove_profile(&self) {
@@ -99,4 +100,25 @@ impl Inner {
             let _ = fs::remove_file(path(dir, &self.profile));
         }
     }
+}
+
+fn write_private(dir: &Path, profile: &str, text: &str) -> std::io::Result<()> {
+    let mut dirs = fs::DirBuilder::new();
+    dirs.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut dirs, 0o700);
+    dirs.create(dir)?;
+    let tmp = dir.join(format!("{profile}.json.tmp"));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let result = opts
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
+        .and_then(|()| fs::rename(&tmp, path(dir, profile)));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }

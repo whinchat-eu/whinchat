@@ -135,6 +135,12 @@ pub fn render(m: &ChatMessage) -> (String, Vec<String>) {
     (text, attachments)
 }
 
+/// Seconds from the server as milliseconds; a value that is not a plausible
+/// time (zero, negative, too large) is dropped.
+fn secs_to_ms(secs: i64) -> Option<i64> {
+    secs.checked_mul(1000).filter(|ms| *ms > 0)
+}
+
 pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
     let (text, attachments) = render(m);
     let is_user = m.actor_type == "users";
@@ -146,7 +152,7 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
             name: m.actor_display_name.clone(),
         },
         text,
-        sent_at_ms: (m.timestamp > 0).then(|| m.timestamp * 1000),
+        sent_at_ms: secs_to_ms(m.timestamp),
         attachments,
         from_me: is_user && m.actor_id == me,
     }
@@ -190,7 +196,7 @@ pub fn conversation_from(r: &Room) -> Conversation {
         id: ConversationId(r.token.clone()),
         title,
         kind,
-        last_activity_ms: (r.last_activity > 0).then(|| r.last_activity * 1000),
+        last_activity_ms: secs_to_ms(r.last_activity),
         preview,
         muted: r.notification_level == 3,
         unread: r.unread,
@@ -265,6 +271,19 @@ mod tests {
             json!({"id": 1, "message": "{a}{b}", "messageParameters": {"a": 5, "b": {"name": "B"}}}),
         );
         assert_eq!(render(&m).0, "{a}B");
+    }
+
+    #[test]
+    fn implausible_times_are_dropped() {
+        assert_eq!(secs_to_ms(1_700_000_000), Some(1_700_000_000_000));
+        for bad in [0, -5, i64::MAX, i64::MIN, i64::MAX / 1000 + 1] {
+            assert_eq!(secs_to_ms(bad), None, "{bad}");
+        }
+        let m = msg(json!({"id": 1, "timestamp": i64::MAX, "message": "x"}));
+        assert_eq!(message_from(&m, "t", "me").sent_at_ms, None);
+        let r: Room =
+            serde_json::from_value(json!({"token": "t", "lastActivity": i64::MAX})).unwrap();
+        assert_eq!(conversation_from(&r).last_activity_ms, None);
     }
 
     #[test]

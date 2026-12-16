@@ -15,7 +15,7 @@ use whinchat_protocol::{
 };
 
 use crate::backend::{TalkBackend, TalkFactory};
-use crate::client::{Env, Timing};
+use crate::client::{Env, Timing, lock};
 use crate::mock::{Mock, Resp, ocs, resp};
 use crate::secret::{MemoryStore, Secret, SecretStore, Stored};
 use crate::server::Server;
@@ -35,6 +35,8 @@ fn fast() -> Timing {
         backoff_max: Duration::from_millis(40),
         long_poll_secs: 30,
         min_cycle: Duration::from_millis(20),
+        probe_ttl: Duration::from_secs(300),
+        probe_retry: Duration::from_secs(300),
     }
 }
 
@@ -82,6 +84,13 @@ fn stored(server: &str, user: &str) -> String {
 
 /// A backend with a stored sign-in of `alice` on `mock`.
 fn signed_in(mock: &Mock) -> (TalkBackend, AccountId, Arc<MemoryStore>) {
+    signed_in_with(mock, |_| {})
+}
+
+fn signed_in_with(
+    mock: &Mock,
+    tweak: impl FnOnce(&mut Timing),
+) -> (TalkBackend, AccountId, Arc<MemoryStore>) {
     let secrets = Arc::new(MemoryStore::default());
     secrets.set(&stored(&mock.url(), "alice")).unwrap();
     let roots = if mock.https {
@@ -89,7 +98,9 @@ fn signed_in(mock: &Mock) -> (TalkBackend, AccountId, Arc<MemoryStore>) {
     } else {
         Vec::new()
     };
-    let b = TalkBackend::build("p1", env(&secrets, None, roots), Some(&mock.url()), LAX).unwrap();
+    let mut e = env(&secrets, None, roots);
+    tweak(&mut e.timing);
+    let b = TalkBackend::build("p1", e, Some(&mock.url()), LAX).unwrap();
     (b, AccountId("alice".into()), secrets)
 }
 
@@ -255,7 +266,9 @@ async fn login_flow_expires() {
 #[tokio::test]
 async fn login_flow_declined() {
     let mock = Mock::http();
-    flow(&mock, vec![resp(404, "{}"), resp(403, "{}")]);
+    let refusal =
+        r#"{"ocs":{"meta":{"status":"failure","statuscode":403,"message":"no"},"data":[]}}"#;
+    flow(&mock, vec![resp(404, "{}"), resp(403, refusal)]);
     let dir = TmpDir::new();
     let (b, secrets) = fresh(&mock, &dir, |_| {});
     let p = b
@@ -668,9 +681,14 @@ async fn events_deliver_messages_unread_counts_and_traffic() {
     let polls = mock.requests_to(&format!("{CHAT}/r1"));
     assert!(polls[0].has_query("lookIntoFuture=1") && polls[0].has_query("timeout=30"));
     assert!(polls[0].has_query("lastKnownMessageId=20"));
-    wait_for(&mut s, |e| matches!(e, Event::Traffic(_))).await;
-    let polls = mock.requests_to(&format!("{CHAT}/r1"));
-    assert!(polls.iter().any(|p| p.has_query("lastKnownMessageId=22")));
+    for _ in 0..50 {
+        let polls = mock.requests_to(&format!("{CHAT}/r1"));
+        if polls.iter().any(|p| p.has_query("lastKnownMessageId=22")) {
+            return;
+        }
+        settle(50).await;
+    }
+    panic!("no poll started after the bookkeeping message");
 }
 
 #[tokio::test]
@@ -777,11 +795,14 @@ async fn security_reports_what_was_negotiated() {
     let mock = Mock::https();
     mock.on("GET", ROOMS, vec![ocs("[]")]);
     let (b, me, _) = signed_in(&mock);
-    // Before any connection: known to be https, nothing negotiated yet.
+    // The first question probes the handshake (once, then it is kept).
     let info = b.security(&me, None).await.unwrap();
-    assert!(info.transport.secure && info.transport.tls_version.is_none());
+    assert!(info.transport.secure && info.transport.tls_version.is_some());
     assert_eq!(info.transport.host, "127.0.0.1");
     b.conversations(&me, 5).await.unwrap();
+    b.security(&me, None).await.unwrap();
+    // One probe connection and one for the request; the answer was kept.
+    assert_eq!(mock.accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
     let info = b
         .security(&me, Some(&ConversationId("r1".into())))
         .await
@@ -1145,4 +1166,424 @@ fn the_factory_finds_profiles_again() {
             && !caps.typing_indicator
             && !caps.calls
     );
+}
+
+// ------------------------------------------------ review round: hardening
+
+fn rooms_with(activity: &[(&str, i64)]) -> String {
+    let rooms: Vec<String> = activity
+        .iter()
+        .map(|(t, a)| {
+            format!(r#"{{"token":"{t}","type":2,"displayName":"Demo {t}","lastActivity":{a},"lastMessage":[]}}"#)
+        })
+        .collect();
+    format!("[{}]", rooms.join(","))
+}
+
+async fn settle(ms: u64) {
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+fn pq() -> SecurityPolicy {
+    SecurityPolicy {
+        allow_unprotected: false,
+        require_quantum_safe: true,
+    }
+}
+
+/// A TCP server that takes connections and closes them: every TLS probe fails.
+fn deaf_server() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n2 = n.clone();
+    std::thread::spawn(move || {
+        for _ in l.incoming().flatten() {
+            n2.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    (port, n)
+}
+
+#[tokio::test]
+async fn a_failed_probe_is_retried_after_the_retry_time_not_kept_for_good() {
+    for (retry_ms, probes) in [(0u64, 3), (60_000, 1)] {
+        let (port, accepted) = deaf_server();
+        let server = format!("https://127.0.0.1:{port}");
+        let secrets = Arc::new(MemoryStore::default());
+        secrets.set(&stored(&server, "alice")).unwrap();
+        let mut e = env(&secrets, None, vec![]);
+        e.timing.probe_retry = Duration::from_millis(retry_ms);
+        let b = TalkBackend::build("p1", e, Some(&server), pq()).unwrap();
+        let me = AccountId("alice".into());
+        for _ in 0..3 {
+            let e = b.conversations(&me, 5).await.unwrap_err();
+            // Refused, and told why: the exchange could not be checked.
+            assert_eq!(e.kind(), ErrorKind::InsecureConnection);
+            assert!(e.message().contains("could not be checked"));
+        }
+        assert_eq!(
+            accepted.load(Ordering::SeqCst),
+            probes,
+            "retry {retry_ms} ms"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_probe_expires_and_is_made_again() {
+    let mock = Mock::https();
+    mock.on("GET", ROOMS, vec![ocs("[]")]);
+    let (b, me, _) = signed_in_with(&mock, |t| t.probe_ttl = Duration::ZERO);
+    for _ in 0..3 {
+        b.security(&me, None).await.unwrap();
+    }
+    assert_eq!(mock.accepted.load(Ordering::SeqCst), 3);
+    // Without the PQ requirement a request probes nothing.
+    let (b, me, _) = signed_in_with(&mock, |t| t.probe_ttl = Duration::ZERO);
+    let before = mock.accepted.load(Ordering::SeqCst);
+    b.conversations(&me, 5).await.unwrap();
+    assert_eq!(mock.accepted.load(Ordering::SeqCst), before + 1);
+}
+
+#[tokio::test]
+async fn room_tokens_from_the_server_never_reach_a_path() {
+    let mock = Mock::http();
+    mock.on(
+        "GET",
+        ROOMS,
+        vec![ocs(&rooms_with(&[
+            ("good1", 5),
+            ("a/../b", 9),
+            ("x?y=1", 8),
+            ("", 7),
+        ]))],
+    );
+    mock.on(
+        "GET",
+        &format!("{CHAT}/good1"),
+        vec![resp(304, "").delayed(Duration::from_millis(30))],
+    );
+    let (b, me, _) = signed_in(&mock);
+    let list = b.conversations(&me, 10).await.unwrap();
+    assert_eq!(
+        list.iter().map(|c| c.id.0.as_str()).collect::<Vec<_>>(),
+        ["good1"]
+    );
+    let mut s = b.events(&me).await.unwrap();
+    wait_for(&mut s, |e| {
+        matches!(e, Event::Connection(ConnectionState::Connected))
+    })
+    .await;
+    settle(200).await;
+    assert!(
+        mock.requests()
+            .iter()
+            .all(|r| r.path == ROOMS || r.path == format!("{CHAT}/good1")),
+        "{:?}",
+        mock.requests()
+    );
+}
+
+#[tokio::test]
+async fn rooms_that_leave_the_top_are_no_longer_polled() {
+    let mock = Mock::http();
+    let names: Vec<String> = (0..11).map(|i| format!("t{i}")).collect();
+    let phase = |up: bool| -> String {
+        let a: Vec<(&str, i64)> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.as_str(), if up { 100 + i as i64 } else { 100 - i as i64 }))
+            .collect();
+        rooms_with(&a)
+    };
+    // t0 is the quietest room first, then the most active one.
+    mock.on(
+        "GET",
+        ROOMS,
+        vec![ocs(&phase(true)), ocs(&phase(true)), ocs(&phase(false))],
+    );
+    for n in &names {
+        mock.on(
+            "GET",
+            &format!("{CHAT}/{n}"),
+            vec![resp(304, "").delayed(Duration::from_millis(20))],
+        );
+    }
+    let (b, me, _) = signed_in(&mock);
+    let mut s = b.events(&me).await.unwrap();
+    wait_for(&mut s, |e| {
+        matches!(e, Event::Connection(ConnectionState::Connected))
+    })
+    .await;
+    settle(150).await;
+    let polls = |n: &str| mock.requests_to(&format!("{CHAT}/{n}")).len();
+    assert_eq!((polls("t0"), polls("t10") > 0), (0, true));
+    // After the next refreshes t10 has left the top ten and t0 is in it.
+    settle(500).await;
+    let (a, b0) = (polls("t10"), polls("t0"));
+    assert!(b0 > 0, "t0 is polled now");
+    settle(300).await;
+    assert_eq!(polls("t10"), a, "t10 is not polled any more");
+    assert!(polls("t0") > b0);
+}
+
+#[tokio::test]
+async fn a_room_that_is_gone_is_forgotten_and_tried_again_later() {
+    let mock = Mock::http();
+    mock.on("GET", ROOMS, vec![ocs(&rooms_with(&[("gone", 5)]))]);
+    mock.on("GET", &format!("{CHAT}/gone"), vec![resp(404, "{}")]);
+    let (b, me, _) = signed_in(&mock);
+    let mut s = b.events(&me).await.unwrap();
+    wait_for(&mut s, |e| {
+        matches!(e, Event::Connection(ConnectionState::Connected))
+    })
+    .await;
+    settle(450).await;
+    // One poll per refresh (100 ms), not one per ever-running task.
+    let n = mock.requests_to(&format!("{CHAT}/gone")).len();
+    assert!((2..=8).contains(&n), "{n}");
+}
+
+#[tokio::test]
+async fn dropping_the_event_stream_stops_all_polling() {
+    let mock = Mock::http();
+    mock.on("GET", ROOMS, vec![ocs(&rooms_json())]);
+    mock.on(
+        "GET",
+        &format!("{CHAT}/r1"),
+        vec![resp(304, "").delayed(Duration::from_millis(30))],
+    );
+    let (b, me, _) = signed_in(&mock);
+    let mut s = b.events(&me).await.unwrap();
+    wait_for(&mut s, |e| {
+        matches!(e, Event::Connection(ConnectionState::Connected))
+    })
+    .await;
+    drop(s);
+    settle(300).await;
+    let n = mock.requests().len();
+    settle(500).await;
+    assert_eq!(
+        mock.requests().len(),
+        n,
+        "the backend itself is still alive"
+    );
+    drop(b);
+}
+
+#[tokio::test]
+async fn an_old_stream_failing_does_not_stop_the_new_one() {
+    let mock = Mock::http();
+    // The first stream's room list is slow and then rejected; the second is fine.
+    mock.on(
+        "GET",
+        ROOMS,
+        vec![
+            resp(401, "{}").delayed(Duration::from_millis(300)),
+            ocs(&rooms_json()),
+        ],
+    );
+    mock.on(
+        "GET",
+        &format!("{CHAT}/r1"),
+        vec![resp(304, "").delayed(Duration::from_millis(30))],
+    );
+    let (b, me, _) = signed_in(&mock);
+    let _old = b.events(&me).await.unwrap();
+    settle(50).await;
+    let mut new = b.events(&me).await.unwrap();
+    wait_for(&mut new, |e| {
+        matches!(e, Event::Connection(ConnectionState::Connected))
+    })
+    .await;
+    settle(500).await;
+    // Still alive: later refreshes keep coming and the stream is open.
+    let n = mock.requests_to(ROOMS).len();
+    settle(300).await;
+    assert!(mock.requests_to(ROOMS).len() > n);
+    let polled = tokio::time::timeout(Duration::from_millis(50), new.next()).await;
+    assert!(!matches!(polled, Ok(None)), "the new stream ended");
+}
+
+/// A store that refuses writes (a locked keyring) or deletes.
+#[derive(Default)]
+struct Flaky {
+    inner: MemoryStore,
+    fail_set: std::sync::atomic::AtomicBool,
+    fail_delete: std::sync::atomic::AtomicBool,
+}
+
+impl SecretStore for Flaky {
+    fn get(&self) -> Result<Option<String>, String> {
+        self.inner.get()
+    }
+    fn set(&self, json: &str) -> Result<(), String> {
+        if self.fail_set.load(Ordering::SeqCst) {
+            return Err("locked".into());
+        }
+        self.inner.set(json)
+    }
+    fn delete(&self) -> Result<(), String> {
+        if self.fail_delete.load(Ordering::SeqCst) {
+            return Err("locked".into());
+        }
+        self.inner.delete()
+    }
+    fn is_keyring(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn a_locked_keyring_leaves_the_sign_in_in_memory_and_sign_out_is_all_or_nothing() {
+    let mock = Mock::http();
+    flow(&mock, vec![grant()]);
+    mock.on(
+        "GET",
+        "/ocs/v2.php/cloud/user",
+        vec![ocs(r#"{"id":"alice","displayname":"A"}"#)],
+    );
+    mock.on("DELETE", "/ocs/v2.php/core/apppassword", vec![ocs("[]")]);
+    let dir = TmpDir::new();
+    let flaky = Arc::new(Flaky::default());
+    flaky.fail_set.store(true, Ordering::SeqCst);
+    let mut e = env(&Arc::new(MemoryStore::default()), Some(&dir), vec![]);
+    e.secrets = flaky.clone();
+    e.timing = fast();
+    let b = TalkBackend::build("p1", e, Some(&mock.url()), LAX).unwrap();
+    assert!(b.uses_keyring());
+    let p = b
+        .begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+        .await
+        .unwrap();
+    let a = b.complete_sign_in(&p, None).await.unwrap();
+    // Signed in, in memory: not revoked, not on disk, said so.
+    assert!(mock.requests_to("/ocs/v2.php/core/apppassword").is_empty());
+    assert!(!b.uses_keyring());
+    assert_eq!(b.accounts().await.unwrap()[0].id, a.id);
+    assert!(!dir.0.join("p1.json").exists());
+    assert!(flaky.get().unwrap().is_none());
+    // Signing out of a memory-only sign-in works though the keyring stays locked.
+    flaky.fail_delete.store(true, Ordering::SeqCst);
+    b.sign_out(&a.id).await.unwrap();
+    assert!(b.accounts().await.unwrap().is_empty());
+
+    // With a working keyring, a failing delete keeps profile and sign-in.
+    flaky.fail_set.store(false, Ordering::SeqCst);
+    flaky.fail_delete.store(false, Ordering::SeqCst);
+    let p = b
+        .begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+        .await
+        .unwrap();
+    let a = b.complete_sign_in(&p, None).await.unwrap();
+    assert!(dir.0.join("p1.json").exists() && b.uses_keyring());
+    flaky.fail_delete.store(true, Ordering::SeqCst);
+    let e = b.sign_out(&a.id).await.unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Service);
+    assert!(
+        dir.0.join("p1.json").exists(),
+        "the profile stays while the secret does"
+    );
+    assert_eq!(b.accounts().await.unwrap().len(), 1);
+    flaky.fail_delete.store(false, Ordering::SeqCst);
+    b.sign_out(&a.id).await.unwrap();
+    assert!(!dir.0.join("p1.json").exists() && flaky.get().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_login_poll_backs_off_on_proxy_pages_and_rate_limits_but_not_on_refusals() {
+    // A proxy's 403, a 429 and a 503 are waited out; the grant then works.
+    let mock = Mock::http();
+    flow(
+        &mock,
+        vec![
+            resp(403, "<html>blocked</html>"),
+            resp(429, "{}"),
+            resp(503, "{}"),
+            grant(),
+        ],
+    );
+    mock.on(
+        "GET",
+        "/ocs/v2.php/cloud/user",
+        vec![ocs(r#"{"id":"alice","displayname":"A"}"#)],
+    );
+    let dir = TmpDir::new();
+    let (b, _) = fresh(&mock, &dir, |_| {});
+    let p = b
+        .begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+        .await
+        .unwrap();
+    b.complete_sign_in(&p, None).await.unwrap();
+    assert_eq!(mock.requests_to("/index.php/login/v2/poll").len(), 4);
+
+    // Without end: it gives up after a few tries with the status' kind.
+    let mock = Mock::http();
+    flow(&mock, vec![resp(403, "<html>blocked</html>")]);
+    let (b, _) = fresh(&mock, &dir, |_| {});
+    let p = b
+        .begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+        .await
+        .unwrap();
+    let e = b.complete_sign_in(&p, None).await.unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::PermissionDenied);
+    assert_eq!(mock.requests_to("/index.php/login/v2/poll").len(), 6);
+}
+
+#[tokio::test]
+async fn unfinished_sign_ins_are_bounded_and_expire() {
+    let mock = Mock::http();
+    flow(&mock, vec![resp(404, "{}")]);
+    let dir = TmpDir::new();
+    let (b, _) = fresh(&mock, &dir, |_| {});
+    let mut first = None;
+    for _ in 0..12 {
+        let p = b
+            .begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+            .await
+            .unwrap();
+        first.get_or_insert(p);
+    }
+    assert_eq!(lock(&b.inner.pending).len(), 8);
+    // The oldest was dropped: it cannot be completed any more.
+    let e = b.complete_sign_in(&first.unwrap(), None).await.unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InvalidInput);
+
+    let (b, _) = fresh(&mock, &dir, |t| t.login_ttl = Duration::from_millis(30));
+    b.begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+        .await
+        .unwrap();
+    settle(60).await;
+    b.begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+        .await
+        .unwrap();
+    assert_eq!(lock(&b.inner.pending).len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_profile_file_is_private_and_written_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TmpDir::new();
+    let nested = dir.0.join("a").join("talk");
+    let mock = Mock::http();
+    let secrets = Arc::new(MemoryStore::default());
+    let b = TalkBackend::build(
+        "p1",
+        env(&secrets, Some(&TmpDir(nested.clone())), vec![]),
+        Some(&mock.url()),
+        LAX,
+    )
+    .unwrap();
+    b.inner.write_profile();
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&nested.join("p1.json")), 0o600);
+    assert_eq!(mode(&nested), 0o700);
+    // No temporary file is left behind.
+    let names: Vec<_> = std::fs::read_dir(&nested)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["p1.json"]);
 }

@@ -28,6 +28,7 @@ pub struct Pending {
     endpoint: String,
     token: Secret,
     kind: AccountKind,
+    created: Instant,
 }
 
 impl fmt::Debug for Pending {
@@ -64,8 +65,23 @@ struct UserData {
 }
 
 const SIGN_IN: &str = "sign-in";
-/// Poll failures in a row (network glitches) before the sign-in gives up.
+/// Poll failures in a row (network glitches, 429, 5xx, a proxy's 403) before
+/// the sign-in gives up; each one doubles the wait before the next poll.
 const MAX_POLL_FAILURES: u32 = 5;
+/// Sign-ins that were started and not finished, at most (the oldest go).
+const MAX_PENDING: usize = 8;
+
+/// Whether a 403 body is an OCS answer saying 403 (the server's own
+/// refusal), as opposed to a proxy's or firewall's page. Nextcloud's login
+/// flow poll answers 404 until the person agreed and gives no documented
+/// refusal, so this is deliberately narrow.
+fn ocs_refusal(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
+        v.pointer("/ocs/meta/statuscode")
+            .and_then(serde_json::Value::as_i64)
+            == Some(403)
+    })
+}
 
 fn same_origin_url(inner: &Inner, raw: &str) -> Result<()> {
     let bad = || {
@@ -106,14 +122,30 @@ impl Inner {
         let id = self
             .next_prompt
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        lock(&self.pending).insert(
-            id,
-            Pending {
-                endpoint: init.poll.endpoint,
-                token: Secret::new(init.poll.token),
-                kind,
-            },
-        );
+        {
+            let mut pending = lock(&self.pending);
+            let ttl = self.env.timing.login_ttl;
+            pending.retain(|_, p| p.created.elapsed() < ttl);
+            while pending.len() >= MAX_PENDING {
+                let Some(oldest) = pending
+                    .iter()
+                    .min_by_key(|(_, p)| p.created)
+                    .map(|(k, _)| *k)
+                else {
+                    break;
+                };
+                pending.remove(&oldest);
+            }
+            pending.insert(
+                id,
+                Pending {
+                    endpoint: init.poll.endpoint,
+                    token: Secret::new(init.poll.token),
+                    kind,
+                    created: Instant::now(),
+                },
+            );
+        }
         Ok(SignInPrompt {
             id,
             method: SignInMethod::Browser,
@@ -128,8 +160,8 @@ impl Inner {
         let pending = lock(&self.pending).remove(&prompt.id).ok_or_else(|| {
             Error::new(ErrorKind::InvalidInput, "This sign-in was not started here")
         })?;
-        let deadline = Instant::now() + self.env.timing.login_ttl;
-        let mut failures = 0;
+        let deadline = pending.created + self.env.timing.login_ttl;
+        let mut failures = 0u32;
         let done: Done = loop {
             if Instant::now() >= deadline {
                 return Err(Error::new(
@@ -149,12 +181,19 @@ impl Inner {
                 }
                 // Not agreed yet.
                 Ok(r) if r.status == 404 => failures = 0,
-                // The server refuses the flow (the person turned it down).
-                Ok(r) if r.status == 403 => {
+                // The server's own refusal.
+                Ok(r) if r.status == 403 && ocs_refusal(&r.body) => {
                     return Err(Error::new(
                         ErrorKind::SignInDeclined,
                         "The sign-in was declined",
                     ));
+                }
+                // A proxy's 403, rate limits, server trouble: wait and try again.
+                Ok(r) if matches!(r.status, 403 | 429 | 500..=599) => {
+                    failures += 1;
+                    if failures > MAX_POLL_FAILURES {
+                        return Err(status_error(r.status));
+                    }
                 }
                 Ok(r) => return Err(status_error(r.status)),
                 Err(e) if e.kind() == ErrorKind::Network && failures < MAX_POLL_FAILURES => {
@@ -162,7 +201,7 @@ impl Inner {
                 }
                 Err(e) => return Err(e),
             }
-            tokio::time::sleep(self.env.timing.login_poll).await;
+            tokio::time::sleep(self.env.timing.login_poll * (1 << failures.min(4))).await;
         };
         let password = Secret::new(done.app_password);
         let display_name = self
@@ -181,14 +220,24 @@ impl Inner {
             .map(|u| u.displayname)
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| user.clone());
-        self.store_sign_in(Stored {
+        let stored = Stored {
             server: self.server()?.as_str().to_string(),
             user: user.clone(),
             display_name: display.clone(),
             work: matches!(pending.kind, AccountKind::Work),
             app_password: password.clone(),
-        })
-        .await?;
+        };
+        if let Err(e) = self.store_sign_in(&stored).await {
+            // Never leave an app password on the server that nobody holds.
+            let revoke = Req::delete(
+                "/ocs/v2.php/core/apppassword",
+                SIGN_IN,
+                DataCategory::Account,
+            )
+            .auth(Auth::Explicit(user, password));
+            let _ = self.send(revoke).await;
+            return Err(e);
+        }
         let kind = pending.kind;
         {
             let mut st = lock(&self.state);
@@ -209,25 +258,30 @@ impl Inner {
     }
 
     /// Puts the app password in the keyring and the server in the profile.
-    async fn store_sign_in(&self, stored: Stored) -> Result<()> {
-        let json = serde_json::to_string(&stored)
+    /// When the keyring refuses it, the sign-in stays in memory for this
+    /// process (and no profile is written): the person is signed in, and
+    /// signs in again at the next start. Only a sign-in that cannot be
+    /// kept at all is an error.
+    async fn store_sign_in(&self, stored: &Stored) -> Result<()> {
+        let json = serde_json::to_string(stored)
             .map_err(|_| Error::new(ErrorKind::Service, "The sign-in could not be stored"))?;
         let store = self.env.secrets.clone();
-        tokio::task::spawn_blocking(move || store.set(&json))
-            .await
-            .map_err(|_| Error::new(ErrorKind::Service, "The sign-in could not be stored"))?
-            .map_err(|_| {
-                Error::new(
-                    ErrorKind::Service,
-                    "The sign-in could not be stored in the keyring",
-                )
-            })?;
-        self.write_profile();
+        let stored_in_keyring = matches!(
+            tokio::task::spawn_blocking(move || store.set(&json)).await,
+            Ok(Ok(()))
+        );
+        lock(&self.state).memory_only = !stored_in_keyring;
+        if stored_in_keyring {
+            self.write_profile();
+        }
         Ok(())
     }
 
     /// Signs out: revokes the app password on the server (best effort) and
-    /// removes it from the keyring and the profile.
+    /// removes it from the keyring, then the profile. When the keyring
+    /// does not give the secret up, the error is returned and the profile
+    /// and the sign-in stay, so signing out can be tried again; the
+    /// password is revoked on the server by then.
     pub async fn sign_out(&self) -> Result<()> {
         self.stop_stream();
         let revoke = Req::delete(
@@ -237,19 +291,24 @@ impl Inner {
         );
         let _ = self.send(revoke).await;
         let store = self.env.secrets.clone();
-        let deleted = tokio::task::spawn_blocking(move || store.delete()).await;
+        let deleted = matches!(
+            tokio::task::spawn_blocking(move || store.delete()).await,
+            Ok(Ok(()))
+        );
+        // A sign-in that only lives in memory has no entry to wait for.
+        if !deleted && !lock(&self.state).memory_only {
+            return Err(Error::new(
+                ErrorKind::Service,
+                "The stored sign-in could not be removed from the keyring",
+            ));
+        }
         {
             let mut st = lock(&self.state);
             st.session = None;
             st.loaded = true;
+            st.memory_only = false;
         }
         self.remove_profile();
-        match deleted {
-            Ok(Ok(())) => Ok(()),
-            _ => Err(Error::new(
-                ErrorKind::Service,
-                "The stored sign-in could not be removed from the keyring",
-            )),
-        }
+        Ok(())
     }
 }
