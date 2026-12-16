@@ -102,6 +102,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `gui_traffic` | The front end's traffic log file (JSON lines). |
 | `gui_settings` | The front end's settings file. |
 | `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
+| `matrix_events` | What the Matrix backend parses itself: events as a homeserver sends them (messages, edits, redactions, reactions, media, mentions, undecryptable events, sync-like objects), applied twice to one timeline (the second time changes nothing), the text helpers (reply fallback, mentions, previews, the content of an edit), the homeserver address, the profile file and the stored sign-in. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 
 ### Not yet covered
@@ -109,5 +110,5 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 <!-- PLACEHOLDER (to be added later): -->
 - **Wire protocol** (the interface between front end and backend processes):
   targets are added with the wire protocol itself.
-- **Matrix events** (sync responses and events of the Matrix backend):
-  targets are added with the Matrix backend.
+- **Matrix sync responses** as the SDK's own types: the SDK parses them (ruma),
+  the backend decodes the event JSON, which `matrix_events` covers.

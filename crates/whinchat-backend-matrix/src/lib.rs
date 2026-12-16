@@ -18,3 +18,138 @@ mod verify;
 pub mod test_support;
 
 pub use backend::{ID, MatrixBackend, MatrixFactory};
+
+/// The decoders of what a homeserver sends and of the files that name it, for
+/// the fuzzers in `fuzz/` only (`cfg(fuzzing)`, set by cargo-fuzz; never in a
+/// normal build).
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    use std::collections::HashMap;
+
+    use serde_json::Value;
+    use whinchat_protocol::SecurityPolicy;
+
+    use crate::decode::{
+        Ctx, Timeline, decode, edit_content, find_mentions, local_part, preview_of,
+        strip_reply_fallback,
+    };
+
+    /// Events as the homeserver sends them: one event, a list of events, or a
+    /// sync-like object. Every event is decoded and applied twice to one
+    /// timeline; the second time changes nothing.
+    pub fn events(data: &[u8]) {
+        let Ok(v) = serde_json::from_slice::<Value>(data) else {
+            return;
+        };
+        let mut names = HashMap::new();
+        names.insert("@a:example.invalid".to_string(), "Demo A".to_string());
+        let ctx = Ctx {
+            own: "@a:example.invalid",
+            room: "!r:example.invalid",
+            names: &names,
+        };
+        let mut list = Vec::new();
+        collect(&v, &mut list, 0);
+        let mut tl = Timeline::new();
+        for ev in list {
+            let _ = decode(ev, &ctx);
+            let _ = tl.apply(ev, &ctx);
+            assert!(
+                tl.apply(ev, &ctx).is_empty(),
+                "an event applied twice changed the timeline"
+            );
+        }
+    }
+
+    /// The events inside `v`: itself when it has a `type`, the elements of an
+    /// array, the `events` lists and the room timelines of a sync object.
+    fn collect<'a>(v: &'a Value, out: &mut Vec<&'a Value>, depth: usize) {
+        if depth > 6 || out.len() > 512 {
+            return;
+        }
+        match v {
+            Value::Array(a) => a.iter().for_each(|e| collect(e, out, depth + 1)),
+            Value::Object(o) => {
+                if o.contains_key("type") {
+                    out.push(v);
+                }
+                for k in ["events", "chunk", "timeline", "rooms", "join", "unsigned"] {
+                    if let Some(x) = o.get(k) {
+                        collect(x, out, depth + 1);
+                    }
+                }
+                if depth <= 3 {
+                    for x in o.values() {
+                        if x.is_object() {
+                            collect(x, out, depth + 1);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The text helpers: reply fallback, mentions, previews, and the content of
+    /// an edit, which must decode again as an edit of its target.
+    pub fn text(input: &str) {
+        let (a, b) = input.split_once('\n').unwrap_or((input, ""));
+        let _ = strip_reply_fallback(input);
+        let _ = preview_of(input);
+        let _ = local_part(a);
+        let names = HashMap::from([(a.to_string(), b.to_string())]);
+        let ids = [a, b];
+        for m in find_mentions(input, &ids, &names) {
+            // A range found is a range of the text.
+            assert!(m.start + m.len <= input.chars().count());
+        }
+        let content = edit_content("$t:example.invalid", input, &[a.to_string()]);
+        let ev = serde_json::json!({
+            "type": "m.room.message",
+            "event_id": "$e:example.invalid",
+            "sender": "@a:example.invalid",
+            "content": content,
+        });
+        let names = HashMap::new();
+        let ctx = Ctx {
+            own: "@a:example.invalid",
+            room: "!r:example.invalid",
+            names: &names,
+        };
+        let _ = decode(&ev, &ctx);
+    }
+
+    /// A homeserver address as the person typed it, under both policies.
+    pub fn server(input: &str) {
+        for allow_unprotected in [false, true] {
+            let policy = SecurityPolicy {
+                allow_unprotected,
+                ..Default::default()
+            };
+            if let Ok(s) = crate::server::Server::parse(input, policy) {
+                let _ = (s.host(), s.port(), s.is_https());
+                // What a good address prints parses again to the same server.
+                assert_eq!(
+                    crate::server::Server::parse(s.as_str(), policy)
+                        .ok()
+                        .map(|x| x.as_str().to_string()),
+                    Some(s.as_str().to_string())
+                );
+            }
+        }
+    }
+
+    /// A profile file's bytes.
+    pub fn profile(bytes: &[u8]) {
+        let dir = std::env::temp_dir().join(format!("whinchat-fuzz-matrix-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(crate::profile::path(&dir, "p"), bytes);
+        let _ = crate::profile::read_server(&dir, "p");
+    }
+
+    /// The stored sign-in as the keyring hands it back.
+    pub fn stored(text: &str) {
+        let _ = serde_json::from_str::<crate::secret::Stored>(text);
+    }
+}
