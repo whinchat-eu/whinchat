@@ -8,7 +8,7 @@ field-clear = Leeren
 
 ## Anmeldung
 sign-in-title = Bei Whinchat anmelden
-sign-in-subtitle = Welche Art von Konto möchtest du verbinden?
+sign-in-subtitle = Welches Konto möchtest du verbinden?
 sign-in-kind-personal = Privates Konto
 sign-in-kind-personal-hint = Für deine privaten Chats
 sign-in-kind-work = Arbeitskonto
@@ -35,7 +35,6 @@ sign-in-try-again = Noch einmal versuchen
 
 ## Konten
 accounts-title = Konten
-accounts-active = Aktiv
 accounts-add = Konto hinzufügen
 accounts-sign-out-named = { $name } abmelden
 account-kind-work = Arbeit
@@ -71,7 +70,6 @@ composer-send-hint = Senden (Enter), neue Zeile (Umschalt+Enter)
 
 ## Status und Verbindung
 presence-auto = Automatisch
-presence-menu-tip = Deinen Status ändern
 connection-reconnecting = Verbindung wird wiederhergestellt…
 connection-offline = Du bist offline.
 
@@ -110,3 +108,185 @@ webauthn-fail-not-registered = Dieser Schlüssel ist für dieses Konto nicht ein
 webauthn-fail-pin-blocked = Die PIN des Schlüssels ist gesperrt. Melde dich auf anderem Weg an.
 webauthn-fail-removed = Der Schlüssel wurde während der PIN-Eingabe abgezogen. Stecke ihn wieder ein und versuche es erneut.
 webauthn-fail-other = Der Schlüssel konnte nicht verwendet werden. Versuche es noch einmal oder melde dich anders an.
+
+## Bereiche und Leiste
+rail-all = Alle
+rail-add-area = Bereich hinzufügen
+area-add = Bereich hinzufügen
+area-add-title = Neuer Bereich
+area-rename = Umbenennen
+area-rename-ok = Umbenennen
+area-rename-title = Bereich umbenennen
+area-name-label = Name des Bereichs
+area-delete = Löschen
+area-delete-title = Bereich löschen?
+area-delete-text = Der Bereich „{ $name }“ wird gelöscht. Seine Konten und Chats bleiben erhalten, die Konten gehören nur zu keinem Bereich mehr.
+area-rename-named = { $name } umbenennen
+area-delete-named = { $name } löschen
+area-accounts =
+    { $n ->
+        [one] { $n } Konto
+       *[other] { $n } Konten
+    }
+areas-intro = Bereiche fassen deine Konten zusammen, zum Beispiel Arbeit und Privat. Wähle links einen Bereich, um nur seine Chats zu sehen. Ein Konto ordnest du in den Einstellungen des Kontos einem Bereich zu.
+
+## Einstellungsseiten
+settings-page-general = Allgemein
+settings-page-accounts = Konten
+settings-page-areas = Bereiche
+settings-page-security = Sicherheit
+settings-page-privacy = Datenschutz
+settings-page-connections = Verbindungen
+
+## Kontoeinstellungen
+account-label = Name
+account-backend-name = Name beim Dienst: { $name }
+account-abbr = Kürzel
+account-abbr-hint = 1 bis 3 Zeichen, steht im Abzeichen des Kontos.
+account-color = Farbe
+account-color-hex = Farbe als Hex-Code
+account-color-invalid = Nimm einen Hex-Code wie #3A6593.
+account-area = Bereich
+account-area-none = Kein Bereich
+account-protection = Verbindung
+account-allow-unprotected = Ungeschützte Verbindungen zulassen
+account-allow-unprotected-hint = Nachrichten dieses Kontos dürfen dann unverschlüsselt übertragen werden. Nur für Server, denen du voll vertraust.
+account-data-sheet = Datenblatt
+account-sign-out = Abmelden
+account-sign-out-title = Abmelden und Konto entfernen?
+account-sign-out-text = { $account } wird abgemeldet und aus Whinchat entfernt. Du kannst es später wieder hinzufügen.
+account-suggested = Dieses Konto ist neu. Whinchat hat einen Namen, eine Farbe, ein Kürzel und einen Bereich vorgeschlagen. Ändere sie, wenn du magst.
+account-state-connecting = Verbindet…
+account-state-connected = Verbunden
+account-state-reconnecting = Verbindet erneut…
+account-state-offline = Offline
+account-state-blocked = Gesperrt
+
+## Konto hinzufügen
+backend-corp = Microsoft Teams
+backend-corp-hint = Arbeits- oder privates Konto
+backend-talk = Nextcloud Talk
+backend-talk-hint = Auf deinem eigenen oder dem Server deiner Organisation
+sign-in-server-label = Serveradresse
+sign-in-server-placeholder = cloud.example.org
+sign-in-server-hint = Die Adresse, unter der du Nextcloud im Browser öffnest. Danach öffnet sich eine Seite, auf der du Whinchat freigibst.
+sign-in-other-service = Anderen Dienst wählen
+sign-in-login-flow-intro = Öffne die Seite unten, melde dich an und gib Whinchat frei. Dieses Fenster geht von selbst weiter.
+sign-in-browser-instead = Stattdessen im Browser öffnen
+
+## Gesperrte Verbindungen
+blocked-title = { $account } ist gesperrt
+blocked-text = Die Verbindung ist nicht geschützt, deshalb hat Whinchat sie nicht aufgebaut.
+blocked-details = Details
+unprotected-allow-anyway = Trotzdem zulassen
+unprotected-warn-title = Ungeschützte Verbindung zulassen?
+unprotected-warn-text = Ohne Schutz kann jeder im Netz zwischen dir und dem Server deine Nachrichten lesen und verändern und die Anmeldedaten von { $account } sehen. Lass das nur zu, wenn du weißt, warum der Server keine Verschlüsselung hat, und das Risiko trägst. In den Einstellungen des Kontos kannst du es wieder ausschalten.
+
+## Dialoge
+dialog-cancel = Abbrechen
+dialog-close = Schließen
+dialog-type-word = Tippe „{ $word }“ zur Bestätigung.
+
+## Schutzstufen
+level-unprotected = Ungeschützt
+level-unprotected-hint = Nachrichten werden unverschlüsselt übertragen.
+level-encrypted = Verschlüsselt
+level-encrypted-hint = Auf dem Transportweg geschützt. Der Anbieter kann mitlesen.
+level-e2e = Ende-zu-Ende-verschlüsselt
+level-e2e-hint = Nur die Beteiligten können die Nachrichten lesen.
+level-quantum = Quantensicher
+level-quantum-hint = Ende-zu-Ende-verschlüsselt, zusätzlich mit Post-Quanten-Kryptografie.
+level-unknown = Unbekannt
+level-unknown-hint = Der Dienst hat nicht gemeldet, wie diese Verbindung geschützt ist.
+
+## Sicherheit
+security-title = So ist diese Verbindung geschützt
+security-yes = Ja
+security-no = Nein
+security-unknown = Unbekannt
+security-not-reported = Der Dienst hat nicht gemeldet, wie diese Verbindung geschützt ist. Mehr kann Whinchat dazu nicht sagen.
+security-transport = Verbindung zum Server
+security-transport-secure = Die Verbindung zum Server ist verschlüsselt. Unterwegs kann niemand mitlesen.
+security-transport-insecure = Die Verbindung zum Server ist nicht verschlüsselt. Jeder im Netz auf dem Weg kann mitlesen und verändern, was gesendet wird.
+security-tls-version = Verschlüsselungsprotokoll
+security-key-exchange = Schlüsselaustausch
+security-post-quantum = Post-Quanten-Kryptografie
+security-host = Server
+security-e2e = Zwischen dir und den anderen Beteiligten
+security-e2e-enabled = Ende-zu-Ende-Verschlüsselung
+security-e2e-method = Verfahren
+security-verification = Überprüfung der Gegenseite
+security-verification-not-applicable = Nicht zutreffend
+security-verification-unverified = Nicht überprüft
+security-verification-verified = Überprüft
+security-verification-unknown = Unbekannt
+security-e2e-off = Die Ende-zu-Ende-Verschlüsselung ist aus. Der Anbieter des Dienstes kann deine Nachrichten lesen.
+security-e2e-off-plain = Die Ende-zu-Ende-Verschlüsselung ist aus.
+security-policy = Deine Entscheidung
+security-policy-allowed = Du hast für dieses Konto ungeschützte Verbindungen erlaubt.
+security-require-quantum = Nur quantensichere Verbindungen
+security-require-quantum-hint = Whinchat verbindet sich dann nur, wenn die Verbindung zum Server Post-Quanten-Kryptografie nutzt. Andere Verbindungen werden gesperrt.
+security-accounts = Verbindung jedes Kontos
+security-legend = Was die Symbole bedeuten
+
+## Datenschutz
+privacy-external-on-click = Externe Inhalte nur auf Klick laden
+privacy-external-on-click-hint = Bilder, Link-Vorschauen und GIFs von anderen Servern werden erst nach einem Klick auf „Laden“ abgerufen. Bis dahin erfährt der andere Server nicht, dass du die Nachricht gelesen hast.
+privacy-hide-notification-text = Benachrichtigungen ohne Nachrichtentext
+privacy-hide-notification-text-hint = Benachrichtigungen sagen nur, dass etwas Neues angekommen ist.
+privacy-accounts = Pro Konto
+privacy-read-receipts = Lesebestätigungen senden
+privacy-read-receipts-hint = Andere sehen, wann du ihre Nachrichten gelesen hast.
+privacy-typing = Anzeigen, wenn ich tippe
+privacy-typing-hint = Andere sehen, dass du gerade schreibst.
+privacy-delete-intro = Entfernt jede Datei, die Whinchat auf diesem Gerät gespeichert hat, und meldet alle Konten ab.
+privacy-delete-all = Alle lokalen Daten löschen…
+privacy-delete-title = Alle lokalen Daten löschen?
+privacy-delete-text = Alle Konten werden abgemeldet und alles, was Whinchat auf diesem Gerät gespeichert hat, wird gelöscht: Einstellungen, Bereiche, Farben und Zwischenspeicher. Das lässt sich nicht rückgängig machen. Nachrichten bei den Diensten bleiben unberührt.
+privacy-delete-word = LÖSCHEN
+privacy-delete-confirm = Alles löschen
+
+## Datenblatt und Verbindungen
+sheet-title = Datenblatt: { $account }
+sheet-intro = Was dieses Konto sendet, an welche Server und welche Art von Daten. Optionale Teile kannst du ausschalten.
+sheet-hosts = Server
+sheet-categories = Daten
+sheet-third-party = Drittanbieter
+sheet-optional = Diese Funktion nutzen
+sheet-optional-hint = Optional. Wenn du sie ausschaltest, wird dafür nichts gesendet.
+sheet-required = Nötig, damit das Konto funktioniert.
+feature-account = Konto und Anmeldung
+feature-messages = Nachrichten
+feature-contacts = Kontakte
+feature-presence = Status
+feature-files = Dateien
+feature-calendar = Kalender
+feature-link-previews = Link-Vorschauen
+feature-gifs = GIFs
+feature-external-images = Externe Bilder
+feature-read-receipts = Lesebestätigungen
+feature-typing = Tippanzeige
+category-account = Kontodaten
+category-messages = Nachrichten
+category-contacts = Kontakte
+category-presence = Status
+category-files = Dateien
+category-calendar = Kalender
+category-metadata = Technische Daten (Adressen, Zeiten)
+traffic-intro = Verbindungen, die Whinchat in den letzten 24 Stunden aufgebaut hat, die neueste zuerst. Nur wohin und wie viel, nie der Inhalt.
+traffic-clear = Liste leeren
+traffic-empty = Keine Verbindungen in den letzten 24 Stunden
+traffic-sent = Gesendet
+traffic-received = Empfangen
+
+## Externe Inhalte, Eingabe, Status
+external-image-from = Externes Bild von { $host }
+external-preview-from = Link-Vorschau von { $host }
+external-link-from = Link zu { $host }
+external-hint = Es wird nichts geladen, bis du klickst.
+external-load = Laden
+external-load-named = Inhalt von { $host } laden
+external-failed = Der Inhalt konnte nicht geladen werden.
+composer-writing-as = Du schreibst als { $account }
+presence-menu-tip-account = Deinen Status für { $account } ändern
+presence-menu-tip-all = Deinen Status für alle Konten ändern

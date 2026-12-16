@@ -8,7 +8,7 @@ field-clear = Clear
 
 ## Sign-in
 sign-in-title = Sign in to Whinchat
-sign-in-subtitle = Which kind of account do you want to connect?
+sign-in-subtitle = Which account do you want to connect?
 sign-in-kind-personal = Personal account
 sign-in-kind-personal-hint = For your private chats
 sign-in-kind-work = Work account
@@ -35,7 +35,6 @@ sign-in-try-again = Try again
 
 ## Accounts
 accounts-title = Accounts
-accounts-active = Active
 accounts-add = Add account
 accounts-sign-out-named = Sign out { $name }
 account-kind-work = Work
@@ -71,7 +70,6 @@ composer-send-hint = Send (Enter), new line (Shift+Enter)
 
 ## Status and connection
 presence-auto = Automatic
-presence-menu-tip = Change your status
 connection-reconnecting = Reconnecting…
 connection-offline = You are offline.
 
@@ -110,3 +108,185 @@ webauthn-fail-not-registered = This key is not registered for this account. Try 
 webauthn-fail-pin-blocked = The PIN of the key is blocked. Use another way to sign in.
 webauthn-fail-removed = The key was removed while you entered the PIN. Plug it in again and retry.
 webauthn-fail-other = The key could not be used. Try again or sign in another way.
+
+## Areas and rail
+rail-all = All
+rail-add-area = Add area
+area-add = Add area
+area-add-title = New area
+area-rename = Rename
+area-rename-ok = Rename
+area-rename-title = Rename area
+area-name-label = Name of the area
+area-delete = Delete
+area-delete-title = Delete area?
+area-delete-text = The area "{ $name }" will be deleted. Its accounts and chats stay, the accounts just belong to no area any more.
+area-rename-named = Rename { $name }
+area-delete-named = Delete { $name }
+area-accounts =
+    { $n ->
+        [one] { $n } account
+       *[other] { $n } accounts
+    }
+areas-intro = Areas group your accounts, for example Work and Private. Choose an area on the left to see only its chats. You put an account into an area in the account's settings.
+
+## Settings pages
+settings-page-general = General
+settings-page-accounts = Accounts
+settings-page-areas = Areas
+settings-page-security = Security
+settings-page-privacy = Privacy
+settings-page-connections = Connections
+
+## Account settings
+account-label = Name
+account-backend-name = Name at the service: { $name }
+account-abbr = Abbreviation
+account-abbr-hint = 1 to 3 characters, shown in the badge of the account.
+account-color = Colour
+account-color-hex = Colour as hex code
+account-color-invalid = Use a hex code like #3A6593.
+account-area = Area
+account-area-none = No area
+account-protection = Connection
+account-allow-unprotected = Allow unprotected connections
+account-allow-unprotected-hint = Messages of this account may then travel without encryption. Only for servers you trust completely.
+account-data-sheet = Data sheet
+account-sign-out = Sign out
+account-sign-out-title = Sign out and remove the account?
+account-sign-out-text = { $account } will be signed out and removed from Whinchat. You can add it again later.
+account-suggested = This account is new. Whinchat suggested a name, colour, abbreviation and area. Change them if you like.
+account-state-connecting = Connecting…
+account-state-connected = Connected
+account-state-reconnecting = Reconnecting…
+account-state-offline = Offline
+account-state-blocked = Blocked
+
+## Adding an account
+backend-corp = Microsoft Teams
+backend-corp-hint = Work or personal account
+backend-talk = Nextcloud Talk
+backend-talk-hint = On your own or your organisation's server
+sign-in-server-label = Server address
+sign-in-server-placeholder = cloud.example.org
+sign-in-server-hint = The address you use to open Nextcloud in the browser. Next, a page opens where you approve Whinchat.
+sign-in-other-service = Choose another service
+sign-in-login-flow-intro = Open the page below, sign in and approve Whinchat. This window continues on its own.
+sign-in-browser-instead = Open in the browser instead
+
+## Blocked connections
+blocked-title = { $account } is blocked
+blocked-text = The connection is not protected, so Whinchat did not make it.
+blocked-details = Details
+unprotected-allow-anyway = Allow anyway
+unprotected-warn-title = Allow an unprotected connection?
+unprotected-warn-text = Without protection, everyone on the network between you and the server can read and change your messages and see the sign-in data of { $account }. Allow this only if you know why the server has no encryption and accept the risk. You can switch it off again in the settings of the account.
+
+## Dialogs
+dialog-cancel = Cancel
+dialog-close = Close
+dialog-type-word = Type "{ $word }" to confirm.
+
+## Protection levels
+level-unprotected = Unprotected
+level-unprotected-hint = Messages are sent without encryption.
+level-encrypted = Encrypted
+level-encrypted-hint = Protected in transit. The provider can read messages.
+level-e2e = End-to-end encrypted
+level-e2e-hint = Only the participants can read messages.
+level-quantum = Quantum-safe
+level-quantum-hint = End-to-end encrypted with post-quantum cryptography.
+level-unknown = Unknown
+level-unknown-hint = The service did not report how this connection is protected.
+
+## Security
+security-title = How this connection is protected
+security-yes = Yes
+security-no = No
+security-unknown = Unknown
+security-not-reported = The service did not report how this connection is protected, so Whinchat cannot say more.
+security-transport = Connection to the server
+security-transport-secure = The connection to the server is encrypted. Nobody on the way can read it.
+security-transport-insecure = The connection to the server is not encrypted. Anyone on the network path can read and change what is sent.
+security-tls-version = Encryption protocol
+security-key-exchange = Key exchange
+security-post-quantum = Post-quantum cryptography
+security-host = Server
+security-e2e = Between you and the other participants
+security-e2e-enabled = End-to-end encryption
+security-e2e-method = Method
+security-verification = Verification of the other side
+security-verification-not-applicable = Not applicable
+security-verification-unverified = Not verified
+security-verification-verified = Verified
+security-verification-unknown = Unknown
+security-e2e-off = End-to-end encryption is off. The provider of the service can read your messages.
+security-e2e-off-plain = End-to-end encryption is off.
+security-policy = Your decision
+security-policy-allowed = You allowed unprotected connections for this account.
+security-require-quantum = Only quantum-safe connections
+security-require-quantum-hint = Whinchat then only connects when the connection to the server uses post-quantum cryptography. Other connections are blocked.
+security-accounts = Connection of each account
+security-legend = What the symbols mean
+
+## Privacy
+privacy-external-on-click = Load external content only on click
+privacy-external-on-click-hint = Images, link previews and GIFs from other servers are fetched only after you click "Load". Until then the other server does not learn that you read the message.
+privacy-hide-notification-text = Notifications without message text
+privacy-hide-notification-text-hint = Notifications only say that something new arrived.
+privacy-accounts = Per account
+privacy-read-receipts = Send read receipts
+privacy-read-receipts-hint = Others can see when you have read their messages.
+privacy-typing = Show when I am typing
+privacy-typing-hint = Others can see that you are writing.
+privacy-delete-intro = Remove every file Whinchat saved on this device and sign out of all accounts.
+privacy-delete-all = Delete all local data…
+privacy-delete-title = Delete all local data?
+privacy-delete-text = All accounts are signed out and everything Whinchat saved on this device is deleted: settings, areas, colours and caches. This cannot be undone. Messages at the services are not affected.
+privacy-delete-word = DELETE
+privacy-delete-confirm = Delete everything
+
+## Data sheet and connections
+sheet-title = Data sheet: { $account }
+sheet-intro = What this account sends, to which servers and what kind of data. Optional parts can be switched off.
+sheet-hosts = Servers
+sheet-categories = Data
+sheet-third-party = Third party
+sheet-optional = Use this feature
+sheet-optional-hint = Optional. If you switch it off, nothing is sent for it.
+sheet-required = Needed for the account to work.
+feature-account = Account and sign-in
+feature-messages = Messages
+feature-contacts = Contacts
+feature-presence = Status
+feature-files = Files
+feature-calendar = Calendar
+feature-link-previews = Link previews
+feature-gifs = GIFs
+feature-external-images = External images
+feature-read-receipts = Read receipts
+feature-typing = Typing indicator
+category-account = Account data
+category-messages = Messages
+category-contacts = Contacts
+category-presence = Status
+category-files = Files
+category-calendar = Calendar
+category-metadata = Technical data (addresses, times)
+traffic-intro = Connections Whinchat made in the last 24 hours, newest first. Only where to and how much, never the content.
+traffic-clear = Clear list
+traffic-empty = No connections in the last 24 hours
+traffic-sent = Sent
+traffic-received = Received
+
+## External content, composer, status
+external-image-from = External image from { $host }
+external-preview-from = Link preview from { $host }
+external-link-from = Link to { $host }
+external-hint = Nothing is loaded until you click.
+external-load = Load
+external-load-named = Load content from { $host }
+external-failed = The content could not be loaded.
+composer-writing-as = Writing as { $account }
+presence-menu-tip-account = Change your status for { $account }
+presence-menu-tip-all = Change your status for all accounts

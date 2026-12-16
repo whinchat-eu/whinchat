@@ -1,36 +1,49 @@
 import QtQuick
 import eu.whinchat.app
 
-// One message. `m` is an entry of messagesJson plus `showSender` / `showDay`.
+// One message; the roles are those of MessagesModel. `prev` is the row above (or null).
 Column {
     id: root
-    required property var m
-    readonly property bool mine: m.fromMe
+    required property var model            // `id` cannot be a property name, so read model.id
+    required property string sender
+    required property string text
+    required property double sentAtMs
+    required property bool fromMe
+    required property bool pending
+    required property bool failed
+    required property bool externalUnlocked
+    property var prev: null
+    readonly property bool showDay: sentAtMs > 0 && (!prev || !Util.sameDay(prev.sentAtMs, sentAtMs))
+    readonly property bool showSender: !fromMe && (!prev || prev.fromMe || prev.sender !== sender || !Util.sameDay(prev.sentAtMs, sentAtMs))
+    readonly property var externals: Util.externalUrls(text).filter(e => e.kind !== "link" || App.currentCapLinkPreviews)
+    readonly property bool mine: fromMe
+    readonly property int extWidth: Math.min(320, Theme.bubbleMax, root.width - 2 * Theme.s4 - 2 * Theme.s3)
     readonly property color fg: mine ? Theme.bubbleOwnText : Theme.bubbleOtherText
     readonly property color fgMuted: mine ? Theme.bubbleOwnMuted : Theme.bubbleOtherMuted
-    readonly property string statusText: m.failed ? App.tr("message-failed", App.revision)
-        : m.pending ? App.tr("message-pending", App.revision) : ""
+    readonly property string statusText: failed ? App.tr("message-failed", App.revision)
+        : pending ? App.tr("message-pending", App.revision) : ""
 
     spacing: 2
     Accessible.role: Accessible.StaticText
-    Accessible.name: (mine ? App.tr("message-from-me", App.revision) : m.sender) + ", "
-        + Util.clockTime(m.sentAtMs) + ": " + m.text + (statusText !== "" ? ", " + statusText : "")
+    Accessible.name: (mine ? App.tr("message-from-me", App.revision) : sender) + ", "
+        + Util.clockTime(sentAtMs) + ": " + text + (statusText !== "" ? ", " + statusText : "")
 
     DaySeparator {
-        visible: root.m.showDay
+        visible: root.showDay
         height: visible ? 36 : 0
         width: root.width
-        ms: root.m.sentAtMs
+        ms: root.sentAtMs
     }
     Item {
         width: root.width
-        height: bubble.height + (root.m.showSender ? Theme.s2 : 0)
+        height: bubble.height + (root.showSender ? Theme.s2 : 0)
 
         Rectangle {
             id: bubble
-            y: root.m.showSender ? Theme.s2 : 0
+            y: root.showSender ? Theme.s2 : 0
             x: root.mine ? root.width - width - Theme.s4 : Theme.s4
-            width: Math.max(body.width, meta.implicitWidth, sender.visible ? sender.implicitWidth : 0) + 2 * Theme.s3
+            width: Math.max(body.width, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
+                             root.externals.length > 0 ? root.extWidth : 0) + 2 * Theme.s3
             height: content.implicitHeight + 2 * Theme.s2 + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
@@ -43,9 +56,9 @@ Column {
                 y: Theme.s2
                 spacing: 2
                 Txt {
-                    id: sender
-                    visible: !root.mine && root.m.showSender
-                    text: root.m.sender
+                    id: senderText
+                    visible: !root.mine && root.showSender
+                    text: root.sender
                     color: Theme.dark ? Theme.link : Theme.focus
                     font.bold: true
                     font.pixelSize: Theme.fontSmall
@@ -56,7 +69,7 @@ Column {
                     id: body
                     readonly property int maxWidth: Math.min(Theme.bubbleMax, root.width - 2 * Theme.s4 - 2 * Theme.s3)
                     width: Math.min(implicitWidth, maxWidth)
-                    text: root.m.text
+                    text: root.text
                     readOnly: true
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
@@ -69,20 +82,34 @@ Column {
                     activeFocusOnTab: false
                     Accessible.ignored: true
                 }
+                Repeater {
+                    model: root.externals
+                    delegate: ExternalContent {
+                        required property var modelData
+                        width: root.extWidth
+                        url: modelData.url
+                        kind: modelData.kind
+                        messageId: root.model ? String(root.model.id) : ""
+                        unlocked: root.externalUnlocked
+                        fg: root.fg
+                        fgMuted: root.fgMuted
+                        panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    }
+                }
                 Row {
                     id: meta
                     spacing: Theme.s1
                     anchors.right: parent.right
                     Icon {
-                        visible: root.m.failed || root.m.pending
-                        name: root.m.failed ? "warning-circle" : "clock"
+                        visible: root.failed || root.pending
+                        name: root.failed ? "warning-circle" : "clock"
                         size: 14
-                        color: root.m.failed && !root.mine ? Theme.danger : root.fgMuted
+                        color: root.failed && !root.mine ? Theme.danger : root.fgMuted
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Txt {
-                        text: root.statusText !== "" ? root.statusText : Util.clockTime(root.m.sentAtMs)
-                        color: root.m.failed && !root.mine ? Theme.danger : root.fgMuted
+                        text: root.statusText !== "" ? root.statusText : Util.clockTime(root.sentAtMs)
+                        color: root.failed && !root.mine ? Theme.danger : root.fgMuted
                         font.pixelSize: Theme.fontSmall
                         wrapMode: Text.NoWrap
                     }

@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Message input: Enter sends, Shift+Enter inserts a line break.
+// Message input: Enter sends, Shift+Enter inserts a line break. The chip inside the field
+// names the account the message goes out as.
 Rectangle {
     id: root
     property bool active: true
@@ -33,38 +34,67 @@ Rectangle {
         anchors.margins: Theme.s3
         spacing: Theme.s2
 
-        ScrollView {
+        Rectangle {
+            id: frame
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(input.implicitHeight, 140)
             Layout.alignment: Qt.AlignBottom
-            TextArea {
-                id: input
-                enabled: root.active
-                wrapMode: TextEdit.Wrap
-                selectByMouse: true
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontBody
-                color: Theme.text
-                placeholderText: App.tr("composer-placeholder", App.revision)
-                placeholderTextColor: Theme.muted
-                selectionColor: Theme.accent
-                selectedTextColor: Theme.accentText
-                topPadding: Theme.s3 - 2
-                bottomPadding: Theme.s3 - 2
-                leftPadding: Theme.s3
-                rightPadding: Theme.s3
-                Accessible.name: App.tr("composer-placeholder", App.revision)
-                background: Rectangle {
-                    radius: Theme.radiusM
-                    color: Theme.card
-                    border.width: input.activeFocus ? 2 : 1
-                    border.color: input.activeFocus ? Theme.focus : Theme.outline
+            implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, 140) + Theme.s2 + 2
+            radius: Theme.radiusM
+            color: Theme.card
+            border.width: input.activeFocus ? 2 : 1
+            border.color: input.activeFocus ? Theme.focus : Theme.outline
+
+            RowLayout {
+                id: chip
+                x: Theme.s3
+                y: Theme.s2
+                spacing: Theme.s2
+                Accessible.role: Accessible.StaticText
+                Accessible.name: writingAs.text
+                AccountDot {
+                    accountColor: App.currentAccountColor
+                    abbr: App.currentAccountAbbr
+                    label: App.currentAccountName
+                    size: 14
+                    tip: false
                 }
-                Keys.onPressed: event => {
-                    const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                    if (enter && !(event.modifiers & Qt.ShiftModifier) && !input.inputMethodComposing) {
-                        event.accepted = true
-                        root.send()
+                Txt {
+                    id: writingAs
+                    text: App.trArgs("composer-writing-as", JSON.stringify({ account: App.currentAccountName }), App.revision)
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSmall
+                    wrapMode: Text.NoWrap
+                }
+            }
+            ScrollView {
+                anchors.top: chip.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                TextArea {
+                    id: input
+                    enabled: root.active
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontBody
+                    color: Theme.text
+                    placeholderText: App.tr("composer-placeholder", App.revision)
+                    placeholderTextColor: Theme.muted
+                    selectionColor: Theme.accent
+                    selectedTextColor: Theme.accentText
+                    topPadding: Theme.s1
+                    bottomPadding: Theme.s2
+                    leftPadding: Theme.s3
+                    rightPadding: Theme.s3
+                    Accessible.name: App.tr("composer-placeholder", App.revision) + ", " + writingAs.text
+                    background: null
+                    Keys.onPressed: event => {
+                        const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                        if (enter && !(event.modifiers & Qt.ShiftModifier) && !input.inputMethodComposing) {
+                            event.accepted = true
+                            root.send()
+                        }
                     }
                 }
             }

@@ -60,6 +60,9 @@ QtObject {
     readonly property color sidebarText: "#F3E6D6"
     readonly property color sidebarMuted: "#A8BACF"
     readonly property color sidebarFocus: "#F59A4E"
+    readonly property color rail: dark ? "#07121E" : "#0E1F33"
+    readonly property color dangerFill: dark ? "#FF9B90" : "#B3261E"
+    readonly property color dangerOn: dark ? "#14283F" : "#FFFFFF"
 
     // Status
     readonly property color success: dark ? "#5CC48A" : "#1E7A46"
@@ -90,6 +93,25 @@ QtObject {
         default: return "circle"
         }
     }
+    // Protection level colours (green only for end-to-end and quantum-safe, red only for
+    // unprotected). `night` picks the dark variant on the always dark sidebar.
+    function levelColor(level, night) {
+        const d = night || dark
+        switch (level) {
+        case "unprotected": return d ? "#FF7A70" : "#C62828"
+        case "encrypted": return d ? "#8FB3DE" : "#3A6593"
+        case "e2e":
+        case "quantum": return d ? "#4CD08F" : "#1E7D4F"
+        default: return d ? "#A8BACF" : "#55627A"
+        }
+    }
+    function levelIcon(level) {
+        return level === "unprotected" || level === "encrypted" || level === "e2e" || level === "quantum"
+            ? "security-" + level : "circle"
+    }
+    // Offered account colours: mid tones that stay readable on light and dark surfaces.
+    readonly property var accountPalette: ["#3A6593", "#1E7D4F", "#C2570C", "#8A3B9E", "#B3261E",
+        "#0E7C86", "#B8860B", "#5B5FC7", "#C0397A", "#5E6B7D"]
     // Avatar fills; white text reaches AA on each.
     readonly property var avatarColors: ["#3A6593", "#2D6A5B", "#8F4A14", "#486A2E", "#8A3B3B", "#4F5D75"]
     readonly property color avatarText: "#FFFFFF"
@@ -109,6 +131,9 @@ QtObject {
     readonly property int iconSize: 20
     readonly property int avatarSize: 44
     readonly property int sidebarWidth: 340
+    readonly property int railWidth: 84
+    readonly property int railCompactWidth: 60
+    readonly property int settingsWidth: 860
     readonly property int narrowBelow: 760
     readonly property int bubbleMax: 520
     readonly property int dialogWidth: 440
