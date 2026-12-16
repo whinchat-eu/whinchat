@@ -34,6 +34,20 @@ struct Server {
     requests: Arc<AtomicUsize>,
 }
 
+impl Server {
+    /// The finished handshakes, once the server thread has counted the first
+    /// (the client is done a moment before the server's `accept` returns).
+    async fn handshakes_seen(&self) -> usize {
+        for _ in 0..200 {
+            if self.handshakes.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        self.handshakes.load(Ordering::SeqCst)
+    }
+}
+
 /// An HTTPS server on 127.0.0.1 that answers every request with 200
 /// (keeping the connection), set up by `setup`.
 fn serve(setup: impl FnOnce(&mut SslAcceptorBuilder)) -> Server {
@@ -151,7 +165,7 @@ async fn a_handshake_reports_what_the_server_picked_and_is_cached() {
     assert!(!h.post_quantum());
     assert_eq!(g.handshake(HOST, server.port).await.unwrap(), h);
     assert_eq!(
-        server.handshakes.load(Ordering::SeqCst),
+        server.handshakes_seen().await,
         1,
         "the second answer is cached"
     );
@@ -196,7 +210,7 @@ async fn connections_that_open_together_share_one_probe() {
             .iter()
             .all(|a| a.as_ref().is_ok_and(|h| h.group == "secp384r1"))
     );
-    assert_eq!(server.handshakes.load(Ordering::SeqCst), 1);
+    assert_eq!(server.handshakes_seen().await, 1);
 }
 
 #[tokio::test]
@@ -442,7 +456,7 @@ async fn a_switched_off_feature_does_not_contact_its_hosts() {
         refusal(&e),
         Some(Refusal::FeatureOff(HOST.into(), feature::GIFS.into()))
     );
-    assert_eq!(server.handshakes.load(Ordering::SeqCst), 1);
+    assert_eq!(server.handshakes_seen().await, 1);
 }
 
 #[tokio::test]
@@ -493,7 +507,7 @@ async fn post_quantum_key_exchange_is_checked_before_any_request_data() {
     // The probe's handshake carried no request, and the real connection
     // was never opened.
     assert_eq!(classical.requests.load(Ordering::SeqCst), 0);
-    assert_eq!(classical.handshakes.load(Ordering::SeqCst), 1);
+    assert_eq!(classical.handshakes_seen().await, 1);
     // (Only the probe is in the log.)
     assert_eq!(g.traffic().recent().len(), 1);
     // Not required: the same host works.
