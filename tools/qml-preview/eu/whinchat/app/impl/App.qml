@@ -333,7 +333,10 @@ QtObject {
         refresh()
         showMessages()
     }
-    function sendMessage(text) {
+    function sendMessage(accountId, convId, text) {
+        // Like the real App: a draft only goes to the conversation it was written for.
+        if (accountId !== currentAccountId || convId !== currentConvId)
+            return
         const list = (history[currentKey] || []).slice()
         list.push({ id: "n" + list.length, sender: currentAccountName, text: text, sentAtMs: Date.now(), fromMe: true,
                     pending: true, failed: false, externalUnlocked: false })

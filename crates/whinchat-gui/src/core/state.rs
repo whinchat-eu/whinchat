@@ -953,16 +953,22 @@ impl State {
 
     // ---- sending ----
 
-    /// Shows a pending message in the selected conversation. `None` for an
-    /// empty text or without a selection.
-    pub fn begin_send(&mut self, text: &str) -> Option<SendJob> {
+    /// Shows a pending message in the conversation the draft was written
+    /// for, which has to be the selected one. `None` for an empty text,
+    /// another selection or a blocked account.
+    pub fn begin_send(&mut self, account: &str, conversation: &str, text: &str) -> Option<SendJob> {
         let text = text.trim();
         if text.is_empty() {
             return None;
         }
-        let sel = self.selected.as_ref()?;
+        let sel = self
+            .selected
+            .as_ref()
+            .filter(|s| s.account == account && s.id.0 == conversation)?;
         let (account_key, conversation) = (sel.account.clone(), sel.id.clone());
-        let slot = self.slot(&account_key)?;
+        let slot = self
+            .slot(&account_key)
+            .filter(|s| s.state != AccState::Blocked)?;
         let (account, sender) = (slot.account.id.clone(), slot.account.display_name.clone());
         self.next_local += 1;
         let local_id = format!("{LOCAL_PREFIX}{}", self.next_local);

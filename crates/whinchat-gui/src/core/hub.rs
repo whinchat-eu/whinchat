@@ -461,8 +461,8 @@ impl Inner {
         });
     }
 
-    fn send(self: &Arc<Self>, text: &str) {
-        let Some(job) = self.update(|s| s.begin_send(text)) else {
+    fn send(self: &Arc<Self>, account: &str, conversation: &str, text: &str) {
+        let Some(job) = self.update(|s| s.begin_send(account, conversation, text)) else {
             return;
         };
         let inner = self.clone();
@@ -873,7 +873,11 @@ impl Inner {
                 account,
                 conversation,
             } => self.select(&account, &conversation),
-            Command::Send(text) => self.send(&text),
+            Command::Send {
+                account,
+                conversation,
+                text,
+            } => self.send(&account, &conversation, &text),
             Command::UnlockExternal {
                 account,
                 conversation,

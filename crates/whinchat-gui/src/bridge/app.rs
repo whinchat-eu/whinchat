@@ -131,7 +131,7 @@ pub mod qobject {
         fn select_conversation(self: &App, account_id: &QString, conv_id: &QString);
         #[qinvokable]
         #[cxx_name = "sendMessage"]
-        fn send_message(self: &App, text: &QString);
+        fn send_message(self: &App, account_id: &QString, conv_id: &QString, text: &QString);
         #[qinvokable]
         #[cxx_name = "unlockExternal"]
         fn unlock_external(
@@ -448,8 +448,12 @@ impl qobject::App {
         });
     }
 
-    pub fn send_message(&self, text: &QString) {
-        send(Command::Send(text.to_string()));
+    pub fn send_message(&self, account_id: &QString, conv_id: &QString, text: &QString) {
+        send(Command::Send {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+            text: text.to_string(),
+        });
     }
 
     pub fn unlock_external(&self, account_id: &QString, conv_id: &QString, message_id: &QString) {

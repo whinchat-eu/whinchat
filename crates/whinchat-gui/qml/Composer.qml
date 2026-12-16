@@ -16,7 +16,7 @@ Rectangle {
         const t = input.text.trim()
         if (t === "" || !active)
             return
-        App.sendMessage(t)
+        App.sendMessage(App.currentAccountId, App.currentConvId, t)
         input.clear()
     }
 

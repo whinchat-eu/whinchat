@@ -438,7 +438,7 @@ fn select_loads_the_history_in_order_and_ignores_unknown_or_old_answers() {
 fn the_composer_sends_as_the_account_of_the_conversation() {
     let (mut s, _a, b) = two_accounts();
     s.select(&b, "c1").unwrap();
-    let job = s.begin_send("  hello  ").unwrap();
+    let job = s.begin_send(&b, "c1", "  hello  ").unwrap();
     assert_eq!(
         (
             job.account_key.as_str(),
@@ -449,18 +449,18 @@ fn the_composer_sends_as_the_account_of_the_conversation() {
     );
     let m = &s.message_rows()[0];
     assert!(m.pending && m.from_me && m.sender == "Demo Beta");
-    assert!(s.begin_send("   ").is_none());
+    assert!(s.begin_send(&b, "c1", "   ").is_none());
 }
 
 #[test]
 fn echo_before_the_answer_and_failure() {
     let (mut s, a, _) = two_accounts();
     s.select(&a, "c1").unwrap();
-    let job = s.begin_send("hello").unwrap();
+    let job = s.begin_send(&a, "c1", "hello").unwrap();
     s.apply_event(&a, Event::Message(msg("c1", "real", "hello", true, 99)));
     s.finish_send(&job.local_id, Ok(()));
     assert_eq!(s.message_rows().len(), 1);
-    let job = s.begin_send("again").unwrap();
+    let job = s.begin_send(&a, "c1", "again").unwrap();
     s.finish_send(&job.local_id, Err(ErrorKind::Network));
     let last = s.message_rows().pop().unwrap();
     assert!(last.failed && !last.pending);
@@ -1235,6 +1235,14 @@ struct Harness {
     changes: Arc<AtomicUsize>,
 }
 
+fn send_cmd(account: &str, conversation: &str, text: &str) -> Command {
+    Command::Send {
+        account: account.into(),
+        conversation: conversation.into(),
+        text: text.into(),
+    }
+}
+
 fn start(name: &str, factory: &Arc<FakeFactory>) -> Harness {
     start_with(name, factory, |_, _| {})
 }
@@ -1482,7 +1490,7 @@ async fn two_accounts_of_one_backend_stay_apart() {
     until_ok("history", || h.core.message_rows().len() == 2).await;
     assert!(f2.calls().contains(&"messages c1 50".to_string()));
     assert!(!f1.calls().iter().any(|c| c.starts_with("messages")));
-    h.send(Command::Send("hi".into()));
+    h.send(send_cmd("corp:p2", "c1", "hi"));
     until_ok("sent", || {
         f2.calls().iter().any(|c| c == "send p2-acct c1 hi")
     })
@@ -1834,7 +1842,7 @@ async fn send_shows_pending_then_confirms_and_a_failure_is_marked() {
     until_ok("history", || h.core.message_rows().len() == 2).await;
     let (tx, rx) = oneshot::channel();
     *f.send_gate.lock().unwrap() = Some(rx);
-    h.send(Command::Send("hello demo".into()));
+    h.send(send_cmd("corp:p1", "c1", "hello demo"));
     until_ok("pending", || {
         h.core.message_rows().last().is_some_and(|m| m.pending)
     })
@@ -1848,7 +1856,7 @@ async fn send_shows_pending_then_confirms_and_a_failure_is_marked() {
     })
     .await;
     *f.send_result.lock().unwrap() = Some(ErrorKind::Network);
-    h.send(Command::Send("lost".into()));
+    h.send(send_cmd("corp:p1", "c1", "lost"));
     until_ok("failed", || {
         h.core.message_rows().last().is_some_and(|m| m.failed)
     })
@@ -2578,4 +2586,20 @@ fn the_same_user_on_two_servers_is_two_accounts() {
         Some("two.example.invalid")
     );
     assert_eq!(StoreData::from_json_str(&data.to_json_string()), data);
+}
+
+#[test]
+fn a_message_goes_only_to_the_conversation_it_was_written_for() {
+    let (mut s, a, b) = two_accounts();
+    s.select(&b, "c1").unwrap();
+    assert!(s.begin_send(&a, "c1", "wrong account").is_none());
+    assert!(s.begin_send(&b, "c9", "wrong conversation").is_none());
+    assert!(s.message_rows().is_empty());
+    let job = s.begin_send(&b, "c1", "right").unwrap();
+    assert_eq!(job.conversation.0, "c1");
+    s.select(&b, "c9").unwrap();
+    assert!(
+        s.begin_send(&b, "c1", "late").is_none(),
+        "selection moved on"
+    );
 }

@@ -203,7 +203,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | Call | Effect |
 |---|---|
 | `selectConversation(accountId, convId)` | `convId` `""` deselects. Loads the history, calls `mark_read` at the backend, zeroes the unread locally, fetches the conversation's security info |
-| `sendMessage(text)` | to the selected conversation, from its account |
+| `sendMessage(accountId, convId, text)` | to that conversation, from its account; ignored when it is not the selected conversation any more (a draft never goes to another one) |
 | `unlockExternal(accountId, convId, messageId)` | the person clicked "load" for this message (memory only) |
 | `externalContentAllowed(accountId, convId, messageId) -> bool` | `true` when `loadExternalOnClick` is off or the message is unlocked |
 

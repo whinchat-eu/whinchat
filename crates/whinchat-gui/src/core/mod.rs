@@ -60,7 +60,13 @@ pub enum Command {
         account: String,
         conversation: String,
     },
-    Send(String),
+    /// A message for the conversation the draft was written in; refused when
+    /// that is not the selected one any more.
+    Send {
+        account: String,
+        conversation: String,
+        text: String,
+    },
     UnlockExternal {
         account: String,
         conversation: String,
