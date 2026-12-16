@@ -25,6 +25,7 @@ use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
 
 mod talk;
+mod ux;
 
 // ---- helpers ----
 

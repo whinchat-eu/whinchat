@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use super::settings::{LANGUAGES, THEMES, normalize_accent, valid_language, valid_theme};
+use super::ui::{FONT_SCALE_MAX, FONT_SCALE_MIN};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -15,6 +16,13 @@ pub struct Options {
     pub theme: Option<String>,
     /// Overrides the saved accent colour (`#rrggbb`, or empty for the theme's own) for this run only.
     pub accent: Option<String>,
+    /// Overrides the saved font scale (percent, 80 to 200) for this run only.
+    pub font_scale: Option<u16>,
+    /// Compact view for this run only.
+    pub compact: bool,
+    /// With `--screenshot`: split view with the n-th conversation in the second pane (this
+    /// run only).
+    pub split: Option<usize>,
     /// Settings file instead of the default.
     pub settings: Option<PathBuf>,
     /// Test hook: save a picture of the window to this file and quit.
@@ -43,6 +51,8 @@ pub const VIEWS: &[&str] = &[
     "dataSheet",
     "trafficLog",
     "addAccount",
+    "quickSwitcher",
+    "shortcutHelp",
 ];
 
 impl Options {
@@ -88,6 +98,26 @@ impl Options {
                     o.accent = Some(
                         normalize_accent(&v)
                             .ok_or_else(|| format!("--accent: '{v}' is not a #rrggbb colour"))?,
+                    );
+                }
+                "--font-scale" => {
+                    let v = value("a percentage (80 to 200)")?;
+                    o.font_scale = Some(
+                        v.trim_end_matches('%')
+                            .parse::<u16>()
+                            .ok()
+                            .filter(|n| (FONT_SCALE_MIN..=FONT_SCALE_MAX).contains(n))
+                            .ok_or_else(|| {
+                                format!("--font-scale: '{v}' is not a percentage from 80 to 200")
+                            })?,
+                    );
+                }
+                "--compact" => o.compact = true,
+                "--split" => {
+                    let v = value("a number")?;
+                    o.split = Some(
+                        v.parse()
+                            .map_err(|_| format!("--split: '{v}' is not a number"))?,
                     );
                 }
                 // Absolute: the wipe only accepts absolute paths.
@@ -222,6 +252,23 @@ mod tests {
         assert_eq!(o.view.as_deref(), Some("dataSheet"));
         assert!(parse(&["--view", "nope"]).is_err());
         assert!(parse(&["--area", "x"]).is_err());
+    }
+
+    #[test]
+    fn display_options() {
+        let o = parse(&["--font-scale", "140%", "--compact", "--split=1"]).unwrap();
+        assert_eq!(
+            (o.font_scale, o.compact, o.split),
+            (Some(140), true, Some(1))
+        );
+        assert_eq!(parse(&["--font-scale=80"]).unwrap().font_scale, Some(80));
+        for bad in ["79", "201", "big", ""] {
+            assert!(parse(&["--font-scale", bad]).is_err(), "{bad}");
+        }
+        assert!(parse(&["--split", "x"]).is_err());
+        assert!(
+            parse(&["--view", "quickSwitcher"]).is_ok() && parse(&["--view=shortcutHelp"]).is_ok()
+        );
     }
 
     #[test]

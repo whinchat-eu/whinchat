@@ -22,9 +22,10 @@ use whinchat_protocol::{
 
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
-use super::state::{AccState, Init, State, now_ms, presence_from_name};
+use super::state::{AccState, Init, SelectJob, State, now_ms, presence_from_name};
 use super::store::{self, AccountMeta, StoreData};
 use super::traffic::{self, TrafficEntry, TrafficLog};
+use super::ui;
 use super::wipe;
 use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
 
@@ -520,6 +521,11 @@ impl Inner {
         let Some(job) = self.update(|s| s.select(account, conversation)) else {
             return;
         };
+        self.load_history(job);
+    }
+
+    /// Loads the history of a conversation that a pane shows now.
+    fn load_history(self: &Arc<Self>, job: SelectJob) {
         let inner = self.clone();
         self.spawn(async move {
             let Some(instance) = inner.instance(&job.account_key) else {
@@ -541,8 +547,9 @@ impl Inner {
                 }
             };
             // Nothing was shown (the load failed, or another conversation was
-            // selected meanwhile): no read receipt for what nobody saw.
-            if !shown {
+            // selected meanwhile): no read receipt for what nobody saw. Nor for a
+            // conversation in the pane the person does not work in.
+            if !shown || !inner.read(|s| s.is_reading(&job.account_key, &job.conversation)) {
                 return;
             }
             // Whether a read receipt goes out is the backend's decision.
@@ -550,6 +557,29 @@ impl Inner {
             inner
                 .refresh_conversation_security(&job.account_key, &job.conversation)
                 .await;
+        });
+    }
+
+    fn select_second(self: &Arc<Self>, account: &str, conversation: &str) {
+        if conversation.is_empty() {
+            self.update(State::close_second);
+            // The first pane's conversation is read now.
+            self.focus_pane(0);
+        } else if let Some(job) = self.update(|s| s.select_second(account, conversation)) {
+            self.load_history(job);
+        }
+    }
+
+    /// The person works in another pane: its conversation counts as read.
+    fn focus_pane(self: &Arc<Self>, pane: u8) {
+        let Some(job) = self.update(|s| s.set_focus(pane)) else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            if let Some(instance) = inner.instance(&job.account_key) {
+                let _ = instance.mark_read(&job.account, &job.conversation).await;
+            }
         });
     }
 
@@ -1057,6 +1087,17 @@ impl Inner {
                     self.save_settings(|f| f.accent = color);
                 }
             }
+            Command::SetUi(key, value) => {
+                if self.update(|s| s.set_ui(&key, &value)) {
+                    // Only this choice goes to the file, not a command-line override.
+                    self.save_settings(|f| _ = f.ui.set(&key, &value));
+                }
+            }
+            Command::SelectSecond {
+                account,
+                conversation,
+            } => self.select_second(&account, &conversation),
+            Command::FocusPane(n) => self.focus_pane(n),
             Command::ClearError => self.update(State::clear_error),
         }
     }
@@ -1095,6 +1136,19 @@ impl Core {
             .accent_override
             .and_then(|a| settings::normalize_accent(&a))
             .unwrap_or_else(|| saved.accent.clone());
+        // What is shown: the saved display choices, the desktop's wish for motion, and the
+        // command-line overrides of this run.
+        let mut ui = saved.ui.clone();
+        ui.system_reduced_motion = ui::system_reduces_motion(&|n| std::env::var(n).ok());
+        if let Some(n) = config.font_scale_override {
+            ui.font_scale = ui::clamp_scale(i64::from(n));
+        }
+        ui.compact = config.compact_override.unwrap_or(ui.compact);
+        ui.split = config.split_override.unwrap_or(ui.split);
+        let shown = Settings {
+            ui,
+            ..saved.clone()
+        };
         let stored = config.initial_store.unwrap_or_else(|| {
             paths
                 .store
@@ -1113,7 +1167,7 @@ impl Core {
         let state = State::new(Init {
             backends,
             store: stored,
-            settings: &saved,
+            settings: &shown,
             language: &language,
             theme: &theme,
             accent: &accent,
@@ -1188,6 +1242,10 @@ impl Core {
 
     pub fn message_rows(&self) -> Vec<MsgRow> {
         self.inner.read(State::message_rows)
+    }
+
+    pub fn second_message_rows(&self) -> Vec<MsgRow> {
+        self.inner.read(State::second_message_rows)
     }
 
     pub fn traffic_rows(&self) -> Vec<TrafficRow> {
