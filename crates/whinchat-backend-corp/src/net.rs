@@ -271,6 +271,14 @@ pub(crate) struct Watching {
     running: bool,
 }
 
+#[cfg(test)]
+impl Watching {
+    /// How many connections wait, and whether the watcher thread runs.
+    pub(crate) fn state(&self) -> (usize, bool) {
+        (self.list.len(), self.running)
+    }
+}
+
 /// Logs the opening of the connection `local` to `remote` (0 bytes) and,
 /// when the kernel says it is over, its closing with the bytes it last
 /// counted. One thread looks at all open connections together every

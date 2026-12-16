@@ -210,6 +210,24 @@ fn open_secret_store() -> Option<Box<dyn SecretStore>> {
 static KEYRING_STORE: Scoped<std::sync::OnceLock<Option<Arc<keyring_core::CredentialStore>>>> =
     Scoped::new(std::sync::OnceLock::new);
 
+/// Whether this instance has looked for its credential store, and found one
+/// (tests). `mark` records "looked, found none" when it has not looked yet,
+/// which is what a test machine without a keyring gets.
+#[cfg(test)]
+pub(crate) fn keyring_store_state(mark: bool) -> Option<bool> {
+    if mark {
+        KEYRING_STORE.get_or_init(|| None);
+    }
+    KEYRING_STORE.get().map(Option::is_some)
+}
+
+/// Sets (or only asks, with `None`) whether this instance holds the portal's
+/// secret (tests).
+#[cfg(test)]
+pub(crate) fn portal_secret_held(set: Option<&[u8]>) -> bool {
+    portal_secret::held(set)
+}
+
 /// Opens the platform's credential store: Secret Service through libdbus on
 /// Linux and the other Unixes (no Tokio or zbus involved, so a call from a
 /// Tokio worker cannot wait on itself), the Keychain on macOS, the

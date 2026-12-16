@@ -232,6 +232,12 @@ impl Guard {
         self.0.requests.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    /// Requests counted so far (tests).
+    #[cfg(test)]
+    pub(crate) fn requests(&self) -> u64 {
+        self.0.requests.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn watching(&self) -> &Mutex<crate::net::Watching> {
         &self.0.watching
     }

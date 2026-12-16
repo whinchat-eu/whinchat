@@ -123,6 +123,15 @@ fn app_secret() -> Option<Vec<u8>> {
     }
 }
 
+/// Sets (or only asks, with `None`) the instance's secret (tests).
+#[cfg(test)]
+pub(super) fn held(set: Option<&[u8]>) -> bool {
+    if let Some(s) = set {
+        let _ = PORTAL.secret.set(s.to_vec());
+    }
+    PORTAL.secret.get().is_some()
+}
+
 /// Ask the portal on a thread of its own (callers may be on a Tokio
 /// runtime, or not on one at all).
 fn retrieve() -> Option<Vec<u8>> {

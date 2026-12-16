@@ -192,10 +192,12 @@ impl Drop for CorpBackend {
     fn drop(&mut self) {
         // Ends the push channel and with it the event streams.
         let _ = self.stop_sender().send(true);
-        // An instance's values are never freed (see `crate::instance`), so
-        // what it holds of the account goes now: its tokens, the kept
-        // config (with its tokens), the names and rosters. (The default
-        // instance serves the whole process and is left as it is.)
+        // The instance's values go with the instance (see
+        // `crate::instance`), but another holder of it (a second backend of
+        // the profile) may keep it alive: what it holds of the account goes
+        // now: its tokens, the kept config (with its tokens), the names and
+        // rosters. (The default instance serves the whole process and is
+        // left as it is.)
         if !self.instance.is_default() {
             self.instance.run(|| {
                 auth::oauth::forget_session_tokens();
