@@ -9,6 +9,7 @@
 //! by its method, host and the first segments of its path (no query), a
 //! token mint by its scope.
 
+use crate::instance::Scoped;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,9 +20,9 @@ use std::time::Instant;
 pub const TARGET: &str = "ost_net";
 
 /// Connections opened (TCP and TLS) by the clients that count them.
-static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+static CONNECTIONS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
 /// Requests sent through [`TimedSend`].
-static REQUESTS: AtomicU64 = AtomicU64::new(0);
+static REQUESTS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
 
 /// How many connections the counted clients have opened so far.
 pub fn connections() -> u64 {

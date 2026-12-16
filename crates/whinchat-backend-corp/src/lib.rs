@@ -15,6 +15,9 @@ pub mod event_hub;
 pub mod html_safe;
 pub mod i18n;
 pub mod identity;
+pub mod instance;
+#[cfg(test)]
+mod instance_tests;
 pub mod log_file;
 pub mod net;
 pub mod policy;
@@ -44,4 +47,4 @@ pub fn dev_env(name: &str) -> Option<std::ffi::OsString> {
 pub fn dev_env_string(name: &str) -> Option<String> {
     dev_env(name).and_then(|v| v.into_string().ok())
 }
-pub use corp_backend::CorpBackend;
+pub use corp_backend::{CorpBackend, CorpFactory};

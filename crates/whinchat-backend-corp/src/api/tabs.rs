@@ -7,6 +7,7 @@
 //! disabled states as Teams computes them), Teams' order algorithm for
 //! moves, and rename / remove / copy link through the same services.
 
+use crate::instance::Scoped;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -512,7 +513,7 @@ fn str_at(t: &serde_json::Value, p: &str) -> String {
 }
 
 type Facts = (AppFlags, String, String);
-static APP_FACTS: Mutex<Option<HashMap<String, Facts>>> = Mutex::new(None);
+static APP_FACTS: Scoped<Mutex<Option<HashMap<String, Facts>>>> = Scoped::new(|| Mutex::new(None));
 
 /// Forget the app definitions read (signing out or in).
 pub(crate) fn forget_app_facts() {
@@ -1041,7 +1042,7 @@ fn hidden_page(t: &Tab, me: &str) -> bool {
 /// The stand-in Pages' ids by channel: Teams makes one `tab::{uuid}` per
 /// channel view and keeps it until the view goes; the app keeps it while it
 /// runs, so a reload of the tab list never starts a second page.
-static LIE_IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+static LIE_IDS: Scoped<Mutex<Option<HashMap<String, String>>>> = Scoped::new(|| Mutex::new(None));
 
 fn lie_page_id(channel_id: &str) -> String {
     let mut ids = LIE_IDS

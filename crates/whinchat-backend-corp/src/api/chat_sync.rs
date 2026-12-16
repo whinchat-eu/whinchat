@@ -30,6 +30,7 @@
 //! refused sync is remembered: nothing is asked again before its
 //! `Retry-After`, or a backoff (5 s doubling to 5 min) when it gave none.
 
+use crate::instance::Scoped;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -226,9 +227,11 @@ fn communities_list(s: &SyncState) -> Vec<Community> {
 
 /// Counts the forgets: a sync that began before one is the old account's
 /// and keeps nothing.
-static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static GENERATION: Scoped<std::sync::atomic::AtomicU64> =
+    Scoped::new(|| std::sync::atomic::AtomicU64::new(0));
 
-static STATE: std::sync::Mutex<Option<SyncState>> = std::sync::Mutex::new(None);
+static STATE: Scoped<std::sync::Mutex<Option<SyncState>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Forget what the syncs kept (signing out or in: the chats, their
 /// members and the delta token are the account's).
@@ -240,7 +243,8 @@ pub(crate) fn forget() {
 }
 
 /// One sync at a time: list reads that overlap wait for the one in flight.
-static IN_FLIGHT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static IN_FLIGHT: Scoped<tokio::sync::Mutex<()>> =
+    Scoped::new(|| tokio::sync::Mutex::const_new(()));
 
 fn with_state<T>(f: impl FnOnce(&mut SyncState) -> T) -> T {
     f(STATE

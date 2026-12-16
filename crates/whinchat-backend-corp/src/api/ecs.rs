@@ -18,6 +18,7 @@
 //! agents `TflNorthstar`, `TeamsBuilds` and Segmentation. Its settings are read
 //! from `TflNorthstar`.
 
+use crate::instance::Scoped;
 use std::path::Path;
 use std::sync::RwLock;
 
@@ -40,7 +41,7 @@ const MSA_TENANT: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
 /// account next to a work one).
 const DESKTOP_VERSION_PERSONAL: &str = "26304.1207.5384.858";
 
-static SETTINGS: RwLock<Option<serde_json::Value>> = RwLock::new(None);
+static SETTINGS: Scoped<RwLock<Option<serde_json::Value>>> = Scoped::new(|| RwLock::new(None));
 
 /// The query Teams desktop sends, for this user.
 pub fn query(
@@ -230,7 +231,8 @@ pub async fn license(client: &TeamsClient) -> Option<serde_json::Value> {
 }
 
 /// The licence details fetched by [`license_as_issued`] this session.
-static FETCHED: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+static FETCHED: Scoped<std::sync::Mutex<Option<serde_json::Value>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Forget the licence details fetched this session (signing out or in:
 /// they are the account's).

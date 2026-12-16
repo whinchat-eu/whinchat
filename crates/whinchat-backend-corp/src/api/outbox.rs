@@ -1015,7 +1015,7 @@ impl Outbox {
         let Some(o) = found else { return };
         self.save_and_notify();
         let me = Arc::clone(self);
-        tokio::spawn(async move {
+        crate::instance::spawn(async move {
             let result = post(&o).await;
             // Outside the queue, so a failure is final: back to Error,
             // where Retry is offered again. (Retrying, the queue's state,
@@ -1114,7 +1114,7 @@ impl Outbox {
             return;
         }
         let me = Arc::clone(self);
-        tokio::spawn(async move {
+        crate::instance::spawn(async move {
             // Frees the conversation however the run ends, a panic or a
             // cancelled task included, so its queue isn't stuck behind a
             // run that is gone.
