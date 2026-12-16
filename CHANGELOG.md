@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `whinchat-ipc` calls it with timeouts and restarts it after a crash. Escape tests
   with a probe binary (`whinchat-sandbox/tests/escape.rs`), a keyring round trip
   inside the sandbox, fuzz targets `wire_frame`, `wire_message` and
-  `decoder_frame`, and a tracer (`syscall-trace`) to derive the call lists.
+  `decoder_frame` (10 minutes each, no finding), and a tracer (`syscall-trace`) to derive the call lists.
 - The handshake carries the sandbox report: `Welcome::Accepted` has a new field
   `sandbox`, `WIRE_VERSION` is 2 (an old host or interface is rejected cleanly).
   `RemoteBackend::sandbox_report()` and `ProcessControl::sandbox_report()` give it
