@@ -55,14 +55,17 @@ What exists today:
   encrypted (protected in transit, the provider can read messages), end-to-end
   encrypted, and quantum-safe (end-to-end encrypted, with post-quantum
   cryptography in the end-to-end method and in the transport). The level
-  is taken from what the connection negotiated (TLS version, key exchange),
-  not from configuration; a details dialog shows the facts. A backend that
+  is taken from what the real connection negotiated (TLS version, key exchange,
+  read from the connection itself), not from configuration; a details dialog shows the facts. A backend that
   reports nothing shows "unknown".
 - **Unprotected connections are blocked by default.** The account is marked as
   blocked until you allow it for that account, behind a warning. Certificate
   checks cannot be switched off, and the lowest TLS version accepted is 1.2.
+  TLS is rustls (aws-lc-rs) with the system's trust store and the
+  post-quantum hybrid X25519MLKEM768 offered first; see [docs/tls.md](docs/tls.md).
 - **Optional quantum-safe-only mode.** A global setting that refuses every
-  connection without a post-quantum key exchange (off by default).
+  connection without a post-quantum key exchange (off by default). The
+  handshake is checked before any request data is sent, also through a proxy.
 - **Privacy settings.** Per account: read receipts and typing indicator, and
   every optional feature of the data sheet (for example link previews, GIFs, external
   images, presence). Globally: load external content only on click (on by

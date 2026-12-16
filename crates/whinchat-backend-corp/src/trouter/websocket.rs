@@ -22,19 +22,13 @@ pub(crate) type WsStream =
 /// before it is given up as a dead network.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The TLS every WebSocket uses: the system OpenSSL's defaults and
-/// configuration (X25519MLKEM768 first where it has ML-KEM, TLS 1.3
-/// preferred) with TLS 1.2 at least, as the HTTP clients
-/// ([`crate::tls`]).
-pub(crate) fn tls_connector() -> Result<native_tls::TlsConnector> {
-    native_tls::TlsConnector::builder()
-        .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
-        .build()
-        .context("WebSocket TLS setup")
-}
-
 /// Open a WebSocket, giving up after [`CONNECT_TIMEOUT`] (a black-holed
 /// network otherwise leaves the caller waiting on the kernel's retries).
+///
+/// The TCP and TLS connection is made here, not by tokio-tungstenite, so
+/// that what the TLS handshake negotiated is checked against the policy
+/// ([`Guard::connected`]) before the upgrade request is written to it. The
+/// WebSocket connects directly (no proxy), as before.
 pub async fn connect_with_timeout<R>(request: R) -> Result<(WsStream, Response)>
 where
     R: IntoClientRequest + Unpin,
@@ -55,16 +49,12 @@ where
     // which no sheet lists.)
     let local_test = cfg!(any(test, feature = "test-support")) && host == "127.0.0.1";
     if !local_test {
-        guard.check_connect(&scheme, &host, port).await?;
+        guard.check_connect(&scheme, &host)?;
     }
     #[cfg(any(test, feature = "test-support"))]
     let request = crate::test_support::ws_route(request);
-    let connect = tokio_tungstenite::connect_async_tls_with_config(
-        request,
-        None,
-        false,
-        Some(tokio_tungstenite::Connector::NativeTls(tls_connector()?)),
-    );
+    // (Boxed: the TLS state would make every future that awaits a socket large.)
+    let connect = Box::pin(open(request, &guard));
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
         Ok(r) => {
             if let Ok((ws, _)) = &r {
@@ -77,7 +67,7 @@ where
                     None => guard.record(&host, 0, 0),
                 }
             }
-            r.map_err(anyhow::Error::from)
+            r
         }
         Err(_) => anyhow::bail!(
             "WebSocket connection timed out after {} s",
@@ -86,12 +76,60 @@ where
     }
 }
 
+/// Connects to the address `request` names (TCP, then TLS for `wss`) and
+/// upgrades the connection.
+pub(crate) async fn open(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    guard: &crate::security::Guard,
+) -> Result<(WsStream, Response)> {
+    use tokio_tungstenite::MaybeTlsStream;
+    let uri = request.uri().clone();
+    let host = uri.host().context("WebSocket address without a host")?;
+    let secure = uri.scheme_str() == Some("wss");
+    let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+    let tcp = tokio::net::TcpStream::connect((host, port))
+        .await
+        .context("WebSocket connect")?;
+    let stream = if secure {
+        MaybeTlsStream::Rustls(tls_stream(guard, host, port, tcp).await?)
+    } else {
+        MaybeTlsStream::Plain(tcp)
+    };
+    Ok(tokio_tungstenite::client_async(request, stream).await?)
+}
+
+/// The TLS handshake of a WebSocket to `host:port` over `tcp`: the
+/// certificate and host name are checked against the system's trust store,
+/// and the guard is told what was negotiated (and may refuse it) before
+/// anything else is written.
+pub(crate) async fn tls_stream(
+    guard: &crate::security::Guard,
+    host: &str,
+    port: u16,
+    tcp: tokio::net::TcpStream,
+) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+    use tokio_rustls::rustls::pki_types::ServerName;
+    let config = crate::tls::client_config(&guard.extra_roots())?;
+    let name = ServerName::try_from(host.to_string()).context("WebSocket host name")?;
+    let tls = tokio_rustls::TlsConnector::from(config)
+        .connect(name, tcp)
+        .await
+        .context("WebSocket TLS handshake")?;
+    guard.connected(
+        "wss",
+        host,
+        port,
+        whinchat_tls::handshake_of(tls.get_ref().1),
+    )?;
+    Ok(tls)
+}
+
 /// The local and remote address of the TCP connection under `ws`.
 fn tcp_addresses(ws: &WsStream) -> Option<(std::net::SocketAddr, std::net::SocketAddr)> {
     use tokio_tungstenite::MaybeTlsStream;
     let tcp = match ws.get_ref() {
         MaybeTlsStream::Plain(tcp) => tcp,
-        MaybeTlsStream::NativeTls(tls) => tls.get_ref().get_ref().get_ref(),
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().0,
         _ => return None,
     };
     Some((tcp.local_addr().ok()?, tcp.peer_addr().ok()?))
