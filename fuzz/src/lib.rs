@@ -2,7 +2,8 @@
 //!
 //! The Qt front end cannot be built without Qt, so the three readers of its
 //! files (store, traffic log, settings) are compiled here from their own
-//! source files; they depend on `fsutil` and nothing else of the front end.
+//! source files; they depend on `fsutil` and `ui` (a settings field) and nothing
+//! else of the front end.
 
 #![allow(dead_code, clippy::all, clippy::pedantic)]
 
@@ -14,6 +15,8 @@ pub mod settings;
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
+#[path = "../../crates/whinchat-gui/src/core/ui.rs"]
+pub mod ui;
 
 use std::path::PathBuf;
 
