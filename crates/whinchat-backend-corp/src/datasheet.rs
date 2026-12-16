@@ -39,6 +39,10 @@
 //!   download asks as well ([`crate::api::emoticons::fun_media_file`]).
 //! - External images have no flow: pictures of other hosts are not loaded
 //!   at all, whatever the switch says (fail closed).
+//! - Calendar: `graph.microsoft.com` is also the contacts' host, which comes
+//!   first, so a connection to it is named `contacts`. The calendar code
+//!   asks its switches ([`feature::CALENDAR`], and
+//!   [`feature::CALENDAR_SYNC`] for events that mirror another account's).
 //! - `sharepoint.com` is listed under the files, as the organization's own;
 //!   any tenant can register a name under it, so it is not a promise that
 //!   the host is the person's own organization.
@@ -223,6 +227,22 @@ pub fn corp_sheet() -> DataSheet {
                 false,
                 false,
             ),
+            // After the others: the Graph host is named after the contacts
+            // (see the module notes), so the calendar code asks its switch.
+            flow(
+                feature::CALENDAR,
+                hosts(&["graph.microsoft.com"], &[]),
+                &[DataCategory::Calendar],
+                false,
+                true,
+            ),
+            flow(
+                feature::CALENDAR_SYNC,
+                hosts(&["graph.microsoft.com"], &[]),
+                &[DataCategory::Calendar],
+                false,
+                true,
+            ),
         ],
     }
 }
@@ -341,6 +361,8 @@ mod tests {
             feature::READ_RECEIPTS,
             feature::TYPING,
             feature::PRESENCE,
+            feature::CALENDAR,
+            feature::CALENDAR_SYNC,
         ];
         for f in corp_sheet().flows {
             assert_eq!(
