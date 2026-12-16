@@ -1,1 +1,89 @@
+# Texte der Qt-Quick-Oberfläche. Der Kern ergänzt core.ftl (error-*, presence-*-Namen).
+
 app-name = Whinchat
+busy-label = Einen Moment…
+copied = Kopiert
+dismiss = Schließen
+field-clear = Leeren
+
+## Anmeldung
+sign-in-title = Bei Whinchat anmelden
+sign-in-subtitle = Welche Art von Konto möchtest du verbinden?
+sign-in-kind-personal = Privates Konto
+sign-in-kind-personal-hint = Für deine privaten Chats
+sign-in-kind-work = Arbeitskonto
+sign-in-kind-work-hint = Für deine Organisation
+sign-in-use-browser = Statt des Geräte-Codes den Browser verwenden
+sign-in-back = Zurück
+sign-in-cancel = Abbrechen
+sign-in-code-title = Gib diesen Code ein
+sign-in-code-intro = Öffne die Seite unten auf einem beliebigen Gerät und tippe dort den Code ein.
+sign-in-code-label = Geräte-Code
+sign-in-code-waiting = Warte darauf, dass du im Browser fertig wirst…
+sign-in-page-label = Seite zum Öffnen
+sign-in-open-page = Seite öffnen
+sign-in-copy-link = Link kopieren
+sign-in-copy-code = Code kopieren
+sign-in-switch-browser = Probleme mit dem Code? Melde dich über den Browser an
+sign-in-browser-title = Mit dem Browser anmelden
+sign-in-browser-intro = Öffne die Seite und melde dich an. Kopiere danach die Adresse aus der Adresszeile des Browsers und füge sie unten ein.
+sign-in-address-label = Adresse aus dem Browser
+sign-in-address-placeholder = Adresse hier einfügen
+sign-in-continue = Weiter
+sign-in-failed-title = Die Anmeldung hat nicht geklappt
+sign-in-failed-hint = Prüfe deine Verbindung und versuche es noch einmal.
+sign-in-try-again = Noch einmal versuchen
+
+## Konten
+accounts-title = Konten
+accounts-active = Aktiv
+accounts-add = Konto hinzufügen
+accounts-sign-out-named = { $name } abmelden
+account-kind-work = Arbeit
+account-kind-personal = Privat
+
+## Unterhaltungen
+conversations-title = Unterhaltungen
+conversations-search = Unterhaltungen durchsuchen
+conversations-empty = Noch keine Unterhaltungen
+conversations-empty-hint = Neue Chats erscheinen hier.
+conversations-no-match = Nichts passt zu deiner Suche
+conversation-muted = Stummgeschaltet
+unread-count =
+    { $n ->
+        [one] { $n } ungelesene Nachricht
+       *[other] { $n } ungelesene Nachrichten
+    }
+
+## Nachrichten
+messages-select = Wähle eine Unterhaltung
+messages-select-hint = Such dir eine aus der Liste aus, um zu lesen und zu schreiben.
+messages-empty = Noch keine Nachrichten
+messages-empty-hint = Schreib unten die erste.
+messages-back = Zurück zu den Unterhaltungen
+message-from-me = Du
+message-pending = Wird gesendet…
+message-failed = Nicht gesendet
+time-today = Heute
+time-yesterday = Gestern
+composer-placeholder = Nachricht schreiben…
+composer-send = Senden
+composer-send-hint = Senden (Enter), neue Zeile (Umschalt+Enter)
+
+## Status und Verbindung
+presence-auto = Automatisch
+presence-menu-tip = Deinen Status ändern
+connection-reconnecting = Verbindung wird wiederhergestellt…
+connection-offline = Du bist offline.
+
+## Einstellungen
+settings-open = Einstellungen
+settings-title = Einstellungen
+settings-close = Schließen
+settings-language = Sprache
+settings-theme = Darstellung
+language-name-en = English
+language-name-de = Deutsch
+theme-system = System
+theme-light = Hell
+theme-dark = Dunkel
