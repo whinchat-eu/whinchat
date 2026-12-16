@@ -353,6 +353,8 @@ impl ReleaseProvider for Github {
             // reqwest builds its TLS from the process default.
             whinchat_tls::install_default();
             let client = reqwest::Client::builder()
+                // Read as sent, whichever crate of the build turns reqwest's `gzip` on.
+                .no_gzip()
                 .user_agent(USER_AGENT)
                 .https_only(true)
                 .tls_version_min(reqwest::tls::Version::TLS_1_2)

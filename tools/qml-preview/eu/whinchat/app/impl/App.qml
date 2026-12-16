@@ -26,8 +26,9 @@ QtObject {
     property string signInBackend: ""
     property string lastAddedAccount: ""
     readonly property string backendsJson: JSON.stringify([
-        { id: "corp", needsServer: false, kinds: ["work", "personal"] },
-        { id: "talk", needsServer: true, kinds: [] }])
+        { id: "corp", needsServer: false, needsPassword: false, kinds: ["work", "personal"] },
+        { id: "talk", needsServer: true, needsPassword: false, kinds: [] },
+        { id: "matrix", needsServer: true, needsPassword: true, kinds: [] }])
     property string currentArea: ""
     property int allUnread: 0
     property string currentKey: ""
@@ -295,6 +296,14 @@ QtObject {
                                          : "https://example.invalid/device-login"
         signInCode = browser ? "" : "K7QX-2MPD"
         signInState = browser ? "browser" : "waiting"
+    }
+    // The mock keeps what the form handed over, to let a test check it (a real
+    // core never stores the password).
+    property var lastPasswordSignIn: null
+    function beginPasswordSignIn(backendId, server, user, password) {
+        signInBackend = backendId
+        lastPasswordSignIn = { backend: backendId, server: server, user: user, password: password }
+        signInState = "idle"
     }
     function completeSignIn(address) {
         const id = "corp:new" + nextId++

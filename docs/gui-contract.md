@@ -74,7 +74,7 @@ are the usual `<name>Changed`.
 | `signInCode` | string | device code to type there (empty for the browser flow) |
 | `signInBackend` | string | backend id of the running sign-in, `""` when idle |
 | `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
-| `backendsJson` | string | `[{"id":"corp","needsServer":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"kinds":[]}]` backends that can be added; `needsServer` means `beginSignIn` needs a server address; `kinds` empty means no choice |
+| `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]}]` backends that can be added; `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice |
 | `currentArea` | string | selected area id, `""` = All |
 | `allUnread` | int | unread of all accounts |
 | `currentKey` | string | key of the selected conversation, `""` when none |
@@ -207,6 +207,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 
 | Call | Effect |
 |---|---|
+| `beginPasswordSignIn(backendId, server, user, password)` | adds an account of a backend with `needsPassword` (Matrix). The password goes to the backend once, in this call (`Backend::sign_in_with_password`); the core does not keep it, print it or put it in any property, and the form empties its field at once. A wrong password or server ends in `signInState` `failed` with the error text, like `beginSignIn`; success gives `done` and `lastAddedAccount`. A backend without `needsPassword` fails with `Unsupported` |
 | `beginSignIn(backendId, kind, browser, server)` | adds an account. `kind`: `personal`, `work` (or `""` for backends without a choice). `browser`: false = device code, true = browser address flow. `server`: server address for backends with `needsServer`, else `""`. Sets `signInState` |
 | `completeSignIn(address)` | browser flow: the address the person pasted; device code: `""` |
 | `cancelSignIn()` | back to `idle`; the half-created account is dropped |

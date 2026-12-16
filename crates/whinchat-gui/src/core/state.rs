@@ -1520,7 +1520,7 @@ impl State {
         let backends: Vec<Value> = self
             .backends
             .iter()
-            .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "kinds": b.kinds}))
+            .map(|b| json!({"id": b.id, "needsServer": b.needs_server, "needsPassword": b.needs_password, "kinds": b.kinds}))
             .collect();
         let conv_level = self
             .selected
