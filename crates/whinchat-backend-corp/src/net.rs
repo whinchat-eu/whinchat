@@ -749,7 +749,8 @@ mod tests {
         let ms = std::time::Duration::from_millis(1);
         let json = br#"{"videoBackgroundImages":[{"id":"a","src":"/a.jpg"}]}"#.repeat(20);
         let gz = gzip(&json);
-        let client = reqwest::Client::new();
+        // The app's clients do not decompress (`no_gzip`), whatever else the build turns on.
+        let client = reqwest::Client::builder().no_gzip().build().unwrap();
         // Said to be gzip (Teams' CDN, whatever was asked): inflated.
         let url = serve(
             "HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\nconnection: close",
@@ -758,9 +759,7 @@ mod tests {
         )
         .await;
         let r = client.get(&url).send().await.unwrap();
-        // Another crate of the build may turn reqwest's `gzip` feature on; the client
-        // has then inflated the body already and dropped the header.
-        assert!(is_gzip_encoded(&r) || r.headers().get("content-length").is_none());
+        assert!(is_gzip_encoded(&r));
         assert_eq!(read_capped_decoded(r, 4096).await.unwrap(), json);
         // Inflating past the cap is refused.
         let r = client.get(&url).send().await.unwrap();

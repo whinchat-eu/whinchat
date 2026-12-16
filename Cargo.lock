@@ -5407,6 +5407,7 @@ dependencies = [
  "futures",
  "tokio",
  "whinchat-backend-corp",
+ "whinchat-backend-matrix",
  "whinchat-backend-selfhosted",
  "whinchat-ipc",
  "whinchat-protocol",

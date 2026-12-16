@@ -275,6 +275,9 @@ impl Inner {
         whinchat_tls::install_default();
         let client = |layer: ObserveLayer| -> Result<reqwest::Client> {
             let mut b = reqwest::Client::builder()
+                // No automatic decompression, whichever crate of the build turns
+                // reqwest's `gzip` feature on: answers are read as sent.
+                .no_gzip()
                 .tls_version_min(reqwest::tls::Version::TLS_1_2)
                 .connect_timeout(CONNECT_TIMEOUT)
                 // A redirect could carry the password to another host.
