@@ -463,3 +463,34 @@ fn the_weakest_transport_has_the_lowest_version_then_a_classical_exchange() {
     assert_eq!((w.host.as_str(), w.post_quantum), ("b", false));
     assert!(weakest(Vec::new()).is_none());
 }
+
+/// `Backend::security` end to end: the stored sign-in names a chat service
+/// (here the local test server, whose certificate the backend's guard
+/// trusts), and the answer is what that server negotiated.
+#[tokio::test]
+async fn the_backend_reports_the_connection_to_its_chat_service() {
+    use whinchat_protocol::{AccountId, Backend, ErrorKind};
+
+    let server = serve(tls12_only);
+    let b = crate::corp_backend::CorpBackend::with_profile("security-test").unwrap();
+    let mut config = crate::test_support::signed_in_config();
+    config.set_region_gtms(serde_json::json!({
+        "chatService": format!("https://{HOST}:{}", server.port),
+    }));
+    b.instance().run(|| {
+        crate::config::test_config::set(Some(config));
+        Guard::current().trust_for_tests(server.cert.clone());
+    });
+    let me = AccountId(crate::test_support::ME_OID.into());
+    let info = b.security(&me, None).await.unwrap();
+    assert_eq!(info.transport.host, HOST);
+    assert_eq!(info.transport.tls_version.as_deref(), Some("TLS 1.2"));
+    assert_eq!(info.transport.key_exchange.as_deref(), Some("secp384r1"));
+    assert!(!info.transport.post_quantum && !info.end_to_end.enabled);
+    // Another account is not this backend's to describe.
+    let other = AccountId("8:orgid:99999999-0000-0000-0000-000000000009".into());
+    assert_eq!(
+        b.security(&other, None).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+}
