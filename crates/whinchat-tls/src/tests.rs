@@ -9,7 +9,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use super::*;
-use crate::test_server::{Authority, Offer, server_config};
+use crate::test_server::{Authority, Offer, server_config, server_config_for};
 
 const HOST: &str = "tls-test.invalid";
 
@@ -143,23 +143,18 @@ async fn the_certificate_and_the_name_are_checked() {
     // Another authority's certificates are not trusted.
     let port = serve(&Authority::new(), Offer::Everything).await;
     assert!(connect(config_for(&ca), port, HOST).await.is_err());
-    // A certificate for another name is not accepted either: the server
-    // signs for the SNI, so ask for a name the certificate cannot cover.
-    let ca2 = Authority::new();
-    let port = serve(&ca2, Offer::Everything).await;
-    let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let config = config_for(&ca2);
-    let ok = TlsConnector::from(config.clone())
-        .connect(ServerName::try_from(HOST).unwrap(), tcp)
-        .await;
-    assert!(ok.is_ok());
-    let port = serve(&ca2, Offer::Everything).await;
-    let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    // (An IP address has no certificate in the authority's leaf for it.)
-    let wrong = TlsConnector::from(config)
-        .connect(ServerName::try_from("127.0.0.1").unwrap(), tcp)
-        .await;
-    assert!(wrong.is_err());
+    // A certificate of the trusted authority for another name is refused.
+    let acceptor = TlsAcceptor::from(server_config_for(&ca, &["other.invalid"]));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let _ = acceptor.accept(tcp).await;
+    });
+    assert!(connect(config_for(&ca), port, HOST).await.is_err());
+    // The right name works.
+    let port = serve(&ca, Offer::Everything).await;
+    assert!(connect(config_for(&ca), port, HOST).await.is_ok());
 }
 
 #[test]

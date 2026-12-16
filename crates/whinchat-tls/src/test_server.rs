@@ -108,6 +108,26 @@ pub enum Offer {
     Tls12Only,
 }
 
+/// A server configuration that always presents one certificate, valid for
+/// `names` only, whatever name the client asks for (a name mismatch).
+pub fn server_config_for(authority: &Arc<Authority>, names: &[&str]) -> Arc<ServerConfig> {
+    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(Fixed(authority.leaf(names))));
+    Arc::new(config)
+}
+
+#[derive(Debug)]
+struct Fixed(Arc<CertifiedKey>);
+
+impl ResolvesServerCert for Fixed {
+    fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
 /// A server configuration for `offer` with `authority`'s certificates.
 pub fn server_config(authority: &Arc<Authority>, offer: Offer) -> Arc<ServerConfig> {
     let mut provider: CryptoProvider = aws_lc_rs::default_provider();
