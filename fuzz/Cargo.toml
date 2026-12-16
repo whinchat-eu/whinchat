@@ -108,3 +108,10 @@ path = "fuzz_targets/text_utils.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "filename_sanitize"
+path = "fuzz_targets/filename_sanitize.rs"
+test = false
+doc = false
+bench = false

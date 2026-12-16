@@ -193,7 +193,9 @@ pub fn unique_filename(name: &str, taken: impl Fn(&str) -> bool) -> String {
         return base;
     }
     let (stem, ext) = match base.rfind('.') {
-        Some(i) if i > 0 => base.split_at(i),
+        // (A "extension" longer than a real one is part of the stem; else the
+        // suffix could not fit and the candidate would exceed the limit.)
+        Some(i) if i > 0 && base.len() - i <= 16 => base.split_at(i),
         _ => (base.as_str(), ""),
     };
     for n in 2..10_000u32 {
@@ -461,6 +463,18 @@ mod tests {
             s.len() <= MAX_FILENAME_BYTES && s.ends_with(" (2).txt"),
             "{s}"
         );
+    }
+
+    /// Fuzz finding (crash-619a05a0): a long run after the last dot counted as
+    /// the extension, so the " (2)" suffix pushed the name over the limit.
+    #[test]
+    fn unique_name_with_a_huge_dot_tail_stays_in_bounds() {
+        let name = format!("%\u{7f}.{}", "\u{FFFD}".repeat(100));
+        let s = sanitize_filename(&name);
+        let u = unique_filename(&name, |n| n == s.to_lowercase());
+        assert!(!u.is_empty() && u.len() <= MAX_FILENAME_BYTES, "{}", u.len());
+        assert_ne!(u, s);
+        assert_eq!(sanitize_filename(&u), u);
     }
 
     /// A fixed set of nasty strings and all characters of a few classes:
