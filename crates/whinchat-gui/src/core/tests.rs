@@ -24,6 +24,8 @@ use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
 
+mod talk;
+
 // ---- helpers ----
 
 fn account(id: &str, name: &str) -> Account {

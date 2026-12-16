@@ -26,6 +26,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[dev-dependencies]
+# The Talk backend's hooks for the integration test against the local instance.
+whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", features = ["test-support"] }
+
 [build-dependencies]
 cxx-qt-build = "0.10"
 
