@@ -32,6 +32,8 @@ use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
 
+mod cachewire;
+
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
 
@@ -107,6 +109,8 @@ struct Inner {
     checking: std::sync::atomic::AtomicBool,
     /// The version of this program.
     app_version: Version,
+    /// The encrypted message cache; `None` without a key store (demo, tests).
+    cache: Option<Arc<cachewire::Wire>>,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -119,6 +123,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .collect();
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
+    doomed.extend(paths.cache_dir.iter().cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -476,8 +481,18 @@ impl Inner {
             return;
         };
         match instance.conversations(&account, LIMIT).await {
-            Ok(list) => self.update(|s| s.set_conversations(key, list)),
-            Err(e) => self.update(|s| s.account_failed(key, e.kind())),
+            Ok(list) => {
+                self.cache_conversations(key, &list);
+                self.update(|s| s.set_conversations(key, list));
+            }
+            Err(e) => {
+                self.update(|s| s.account_failed(key, e.kind()));
+                // Not reachable: the list of the last time, from the cache.
+                if e.kind() != ErrorKind::InsecureConnection {
+                    let cached = self.cached_conversations(key).await;
+                    self.update(|s| s.set_cached_conversations(key, cached));
+                }
+            }
         }
     }
 
@@ -535,7 +550,13 @@ impl Inner {
                     tracing::debug!("ignored the echo of a presence set by {origin:?}");
                     continue;
                 }
+                let resync = matches!(event, Event::Connection(ConnectionState::Connected))
+                    && inner.was_down(&k);
+                inner.cache_event(&k, &event);
                 let applied = inner.update(|s| s.apply_event(&k, event));
+                if resync {
+                    inner.resync(&k);
+                }
                 if applied.reload {
                     inner.reload_conversations(&k).await;
                 }
@@ -564,6 +585,14 @@ impl Inner {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
+            // An account that is not connected shows what the cache has at once.
+            if inner.cache.is_some() && !inner.read(|s| s.is_connected(&job.account_key)) {
+                let cached = inner
+                    .cached_messages(&job.account_key, &job.conversation)
+                    .await;
+                inner
+                    .update(|s| s.set_history_cached(&job.account_key, &job.conversation, &cached));
+            }
             let shown = {
                 let _busy = Busy::new(&inner);
                 match instance
@@ -571,6 +600,7 @@ impl Inner {
                     .await
                 {
                     Ok(list) => {
+                        inner.cache_messages(&job.account_key, &list);
                         inner.update(|s| s.set_history(&job.account_key, &job.conversation, &list))
                     }
                     Err(e) => {
@@ -1233,6 +1263,7 @@ impl Inner {
                         s.sign_in_reset();
                     });
                     inner.stop_events(&key);
+                    inner.cache_remove_account(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
                     if !inner.remove_profile(&meta.backend, &meta.profile).await {
@@ -1311,6 +1342,12 @@ impl Inner {
                     let _io = lock(&io.io);
                     // Writes and starts that began earlier now drop their work.
                     io.epoch.fetch_add(1, Ordering::SeqCst);
+                    // Every message cache and every key of it, also of removed accounts.
+                    let known: Vec<String> = profiles
+                        .iter()
+                        .map(|(b, p)| store::account_id(b, p))
+                        .collect();
+                    io.cache_wipe_everything(&known);
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -1514,6 +1551,14 @@ impl Inner {
                 let c = self.update(|s| s.remove_placeholder(&id));
                 stored(self, c);
             }
+            c @ (Command::SetCacheRetention(..)
+            | Command::ClearCache(_)
+            | Command::ClearAllCaches
+            | Command::RefreshCache
+            | Command::Search { .. }
+            | Command::ClearSearch
+            | Command::OpenMessage { .. }
+            | Command::ClearJump) => self.cache_command(c),
             Command::SetCheckUpdates(on) => self.set_check_updates(on),
             Command::DismissUpdate => {
                 lock(&self.update_stored).dismissed = self
@@ -1611,6 +1656,12 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let cache = match (&paths.cache_dir, config.key_store) {
+            (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
+                super::cache::Config::new(dir.clone(), keys),
+            ))),
+            _ => None,
+        };
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -1633,12 +1684,14 @@ impl Core {
             update_stored: Mutex::new(stored_update.clone()),
             checking: std::sync::atomic::AtomicBool::new(false),
             app_version,
+            cache,
         });
         inner.update(|s| {
             s.set_update_enabled(stored_update.enabled);
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
         });
         inner.backup_view("idle", None, "", None);
+        inner.start_cache();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
             let backend = factory.id().to_string();
@@ -1684,6 +1737,14 @@ impl Core {
                 tokio::time::sleep(UPDATE_POLL).await;
             }
         });
+    }
+
+    /// Writes what is pending (the message cache); call when the program ends.
+    pub fn shutdown(&self) {
+        if let Some(w) = &self.inner.cache {
+            w.flush();
+            w.cache.checkpoint();
+        }
     }
 
     /// A user action. Never blocks; the work runs on the tokio runtime.

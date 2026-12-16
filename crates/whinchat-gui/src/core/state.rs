@@ -119,6 +119,8 @@ pub struct Msg {
     pub from_me: bool,
     pub pending: bool,
     pub failed: bool,
+    /// Shown from the cache (the account is not connected), not from the service.
+    pub cached: bool,
 }
 
 impl Msg {
@@ -136,6 +138,7 @@ impl Msg {
             from_me: m.from_me,
             pending: false,
             failed: false,
+            cached: false,
         }
     }
 
@@ -240,6 +243,7 @@ pub struct Applied {
 }
 
 mod extras;
+mod offline;
 
 use extras::Extras;
 
@@ -292,6 +296,7 @@ pub struct State {
     revision: i32,
     loc: Localizer,
     extra: Extras,
+    cache_ui: offline::CacheUi,
 }
 
 impl State {
@@ -331,6 +336,7 @@ impl State {
             revision: 0,
             loc: i18n::localizer(init.language),
             extra: Extras::default(),
+            cache_ui: offline::CacheUi::default(),
         }
     }
 
@@ -889,6 +895,11 @@ impl State {
                 }
             }
             Event::Message(m) => applied.reload = self.apply_message(key, &m),
+            Event::MessageEdited(m) => self.apply_edit(key, &m),
+            Event::MessageDeleted {
+                conversation,
+                message,
+            } => self.apply_delete(key, &conversation, &message.0),
             Event::Unread {
                 conversation,
                 count,
@@ -972,6 +983,7 @@ impl State {
             self.second = None;
         }
         self.focus = 0;
+        self.cache_ui.jump.clear();
         self.unread.remove(&key);
         self.title = title;
         self.messages.clear();
@@ -1133,6 +1145,7 @@ impl State {
             from_me: true,
             pending: true,
             failed: false,
+            cached: false,
         };
         match self.second.as_mut().filter(|_| in_second) {
             Some(p) => p.messages.push(msg),
@@ -1348,6 +1361,7 @@ impl State {
                 pending: m.pending,
                 failed: m.failed,
                 external_unlocked: self.unlocked.contains(&(sel.key.clone(), m.id.clone())),
+                cached: m.cached,
             })
             .collect()
     }
@@ -1367,6 +1381,7 @@ impl State {
                 pending: m.pending,
                 failed: m.failed,
                 external_unlocked: self.unlocked.contains(&(p.sel.key.clone(), m.id.clone())),
+                cached: m.cached,
             })
             .collect()
     }
@@ -1591,6 +1606,9 @@ impl State {
             motion_reduced: self.ui.motion_reduced(),
             second: self.second_json(),
             focused_pane: i32::from(self.focus),
+            search_json: self.cache_ui.search_json.clone(),
+            cache_json: self.cache_ui.cache_json.clone(),
+            jump_message: self.cache_ui.jump.clone(),
         }
     }
 }
@@ -1622,7 +1640,8 @@ fn merge_history(current: Vec<Msg>, loaded: &[Message]) -> Vec<Msg> {
             && !m.failed
             && merged.iter().any(|x| x.from_me && x.text == m.text);
         if !known && !echoed {
-            merged.push(m);
+            // The service answered: what was shown from the cache is current again.
+            offline::insert_by_time(&mut merged, Msg { cached: false, ..m });
         }
     }
     merged

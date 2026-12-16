@@ -111,6 +111,10 @@ fn main() {
     } else {
         (registry(), None)
     };
+    // The message cache keeps its keys in the OS keyring only; without one (or with
+    // `WHINCHAT_NO_KEYRING`) there is no cache.
+    let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
+        .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
     let core = core::Core::start(
         rt.handle(),
         CoreConfig {
@@ -127,10 +131,11 @@ fn main() {
             release_provider: (!options.demo)
                 .then(|| Arc::new(core::update::Github) as Arc<dyn core::update::ReleaseProvider>),
             app_version: None,
+            key_store,
         },
         Arc::new(bridge::notify_change),
     );
-    bridge::install_core(core);
+    bridge::install_core(core.clone());
     if let Some(path) = &options.screenshot {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
@@ -152,7 +157,9 @@ fn main() {
         engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
     }
     if let Some(app) = app.as_mut() {
-        std::process::exit(app.exec());
+        let code = app.exec();
+        core.shutdown();
+        std::process::exit(code);
     }
 }
 
