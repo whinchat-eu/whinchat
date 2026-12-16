@@ -8,6 +8,21 @@
 
 #[path = "../../crates/whinchat-gui/src/core/fsutil.rs"]
 pub mod fsutil;
+/// The two helpers of the core's `state` module that `notify` uses (the module
+/// itself needs the whole core).
+pub mod state {
+    pub fn now_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    pub fn conv_key(account: &str, conversation: &str) -> String {
+        format!("{account}|{conversation}")
+    }
+}
+#[path = "../../crates/whinchat-gui/src/core/notify.rs"]
+pub mod notify;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]
 pub mod settings;
 #[path = "../../crates/whinchat-gui/src/core/ui.rs"]
@@ -16,8 +31,6 @@ pub mod ui;
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
-#[path = "../../crates/whinchat-gui/src/core/ui.rs"]
-pub mod ui;
 
 use std::path::PathBuf;
 
