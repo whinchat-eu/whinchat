@@ -76,7 +76,7 @@ pub struct Outgoing {
     #[serde(default)]
     pub shared_in_main: bool,
     /// A new message in a Threads-layout channel: the post fields without
-    /// a post type (measured on winpc 2026-11-10, "OST TEST 85").
+    /// a post type (measured on winpc 2026-11-10, "TEST 85").
     #[serde(default)]
     pub threads_layout: bool,
     /// Media-store objects the message carries (Teams' `amsreferences`):
@@ -125,7 +125,7 @@ pub struct LoopEmbed {
 }
 
 /// The message's `FluidEmbedCard` span (as Teams writes it after the text,
-/// captured 2026-11-20, "OST TEST 85 loop component from Teams").
+/// captured 2026-11-20, "TEST 85 loop component from Teams").
 pub fn loop_embed_span(card_client_id: &str) -> String {
     format!(
         " \n        <span itemtype=\"http://schema.skype.com/FluidEmbedCard\" itemid=\"{card_client_id}\"></span>"
@@ -371,7 +371,7 @@ pub fn failure_text(pipeline: Option<&str>) -> String {
             tr_id("Message limit reached", "messaging:kbk4x8bad")
         }
         Some("SPAM_MESSAGE_DETECTED") => {
-            "This message might not meet Teams standards. Edit it, and try again.".into()
+            crate::i18n::tr("This message might not meet Teams standards. Edit it, and try again.")
         }
         Some("QUARANTINE_URLS_BLOCKED") => tr_id(
             "You can't send links in this message until the invite is accepted.",
@@ -484,7 +484,7 @@ pub fn post_body(o: &Outgoing) -> serde_json::Value {
         body["messagetype"] = "Text".into();
         body["properties"]["skipfanouttobots"] = true.into();
     }
-    // An app's link card (OST TEST 168a/b): the card in `cards` with the
+    // An app's link card (TEST 168a/b): the card in `cards` with the
     // preview turned off, or, collapsed, only its preview.
     if let Some((c, id)) = &o.app_card {
         let p = &mut body["properties"];
@@ -533,7 +533,7 @@ pub fn post_body(o: &Outgoing) -> serde_json::Value {
         }
         body["crossPostChannels"] = serde_json::json!([]);
     }
-    // A channel reply (measured on winpc 2026-12-01, Teams 26304, "OST TEST
+    // A channel reply (measured on winpc 2026-12-01, Teams 26304, "TEST
     // 420"): the channel as its conversation, the post fields, and the
     // thread it's in (replyChainId); the drafts service delivers a
     // scheduled reply by these. A Threads-layout reply also sent to the
@@ -581,6 +581,21 @@ fn location_id(resp: &reqwest::Response) -> Option<String> {
 
 /// POST the message, retrying as Teams' transport does.
 pub async fn post(o: &Outgoing) -> PostResult {
+    post_in(o, crate::auth::oauth::session()).await
+}
+
+/// [`post`] for the sign-in session `started` (taken when the send began):
+/// once another session is current (signed out, or in as someone else),
+/// nothing more goes out, so the message never leaves under the next
+/// account's token.
+async fn post_in(o: &Outgoing, started: u64) -> PostResult {
+    let signed_out = || PostResult::Failed {
+        status: None,
+        body: "signed out".into(),
+    };
+    if crate::auth::oauth::session() != started {
+        return signed_out();
+    }
     let Ok(mut client) = TeamsClient::new().await else {
         return PostResult::Failed {
             status: None,
@@ -611,7 +626,7 @@ pub async fn post(o: &Outgoing) -> PostResult {
         o
     };
     let body = post_body(o);
-    // A post for other channels too (captured 2026-11-24, "OST TEST 265
+    // A post for other channels too (captured 2026-11-24, "TEST 265
     // post edit"): Teams' cross-post call with the same message, less its
     // crossPostChannels; the reply names the post in its channel.
     if !o.cross_post_channels.is_empty() && is_channel_post(&o.conversation_id) {
@@ -646,6 +661,9 @@ pub async fn post(o: &Outgoing) -> PostResult {
     let mut attempt = 0;
     let mut created = false;
     loop {
+        if crate::auth::oauth::session() != started {
+            return signed_out();
+        }
         let url = format!(
             "{}/v1/users/ME/conversations/{}/messages",
             client.chat_service_url(),
@@ -710,6 +728,9 @@ pub async fn post(o: &Outgoing) -> PostResult {
             return PostResult::Failed { status, body: text };
         };
         tokio::time::sleep(wait).await;
+        if crate::auth::oauth::session() != started {
+            return signed_out();
+        }
         if status == Some(401) {
             // The chat service refused the token: the one retry 401 gets
             // goes with a renewed one. TeamsClient::new alone renews only
@@ -877,13 +898,20 @@ fn now_ms() -> i64 {
 
 impl Outbox {
     /// Open the outbox stored at `path` (None: memory only). Messages that
-    /// were in flight when OST stopped are replayed like Retrying ones.
+    /// were in flight when the app stopped are replayed like Retrying ones.
     pub fn open(path: Option<PathBuf>) -> Arc<Self> {
         let mut entries: Vec<Outgoing> = path.as_deref().map_or_default(load);
         let now = now_ms();
         entries.retain(|o| {
             !(o.state == SendState::Delivered && now - o.arrival_ms > DELIVERED_KEEP_MS)
         });
+        // A Retry in flight (sent outside the queue) would stay Sending,
+        // where neither a replay nor Retry takes it: it goes in the queue.
+        for o in &mut entries {
+            if matches!(o.state, SendState::Sending | SendState::Retrying) {
+                o.queued = true;
+            }
+        }
         Arc::new(Self {
             entries: Mutex::new(entries),
             path,
@@ -1185,7 +1213,7 @@ impl Drop for RunGuard {
 }
 
 /// The outbox stored at `path`. A file that can't be read as one (cut short
-/// by a crash in an older OST) is kept aside as `<name>.bad` rather than
+/// by a crash in an older version) is kept aside as `<name>.bad` rather than
 /// overwritten by the next save, and the outbox starts empty.
 fn load(path: &std::path::Path) -> Vec<Outgoing> {
     let Ok(bytes) = std::fs::read(path) else {
@@ -1401,8 +1429,8 @@ mod tests {
             reply_permission: String::new(),
             cross_post_channels: Vec::new(),
         };
-        // An app's link card as Teams sent it (OST TEST 168a), and collapsed
-        // as its preview (OST TEST 168b).
+        // An app's link card as Teams sent it (TEST 168a), and collapsed
+        // as its preview (TEST 168b).
         let card = super::super::link_unfurl::AppCard {
             url: "https://en.wikipedia.org/wiki/Lighthouse".into(),
             app_id: "25492237-70ef-4c56-a36e-dd3405edd40e".into(),
@@ -1477,7 +1505,7 @@ mod tests {
         assert_eq!(b["crossPostChannels"], serde_json::json!([]));
         assert_eq!(b["properties"]["subject"], "");
         assert!(b.get("postType").is_none(), "a reply is not a post");
-        // Any channel reply, as Teams sends it ("OST TEST 420"): the channel
+        // Any channel reply, as Teams sends it ("TEST 420"): the channel
         // as its conversation (the link keeps the thread), its thread,
         // the post fields, and not shared in the channel.
         let reply = Outgoing {
@@ -1495,7 +1523,7 @@ mod tests {
         assert_eq!(b["properties"]["title"], "");
         assert_eq!(b["properties"]["policyViolation"], serde_json::Value::Null);
         assert!(b["properties"].get("isSharedInMain").is_none());
-        // A new message in a Threads-layout channel ("OST TEST 85").
+        // A new message in a Threads-layout channel ("TEST 85").
         let root = Outgoing {
             conversation_id: "19:c@thread.tacv2".into(),
             threads_layout: true,
@@ -1544,7 +1572,7 @@ mod tests {
 
     #[test]
     fn channel_posts_carry_teams_post_fields() {
-        // Teams' captured posts (OST TEST 74 / 75 on winpc, 2026-11-09).
+        // Teams' captured posts (TEST 74 / 75 on winpc, 2026-11-09).
         let mut o = Outgoing {
             conversation_id: "19:x@thread.tacv2".into(),
             client_message_id: "1".into(),
@@ -1589,7 +1617,7 @@ mod tests {
             b["properties"].get("replyPermission").is_none(),
             "Everyone sends none"
         );
-        // Change permissions ▸ You and moderators (OST TEST 265, captured
+        // Change permissions ▸ You and moderators (TEST 265, captured
         // 2026-11-24).
         o.reply_permission = "AuthorAndOwners".into();
         assert_eq!(
@@ -1631,7 +1659,7 @@ mod tests {
         );
         assert!(super::super::messages::property_cards(Some(&props)).is_empty());
 
-        // A picture banner (Teams' OST TEST 78): the crop as both images,
+        // A picture banner (Teams' TEST 78): the crop as both images,
         // appName, and the object in amsreferences.
         o.banner_image = Some(BannerImage {
             path: "/tmp/a.png".into(),
@@ -1788,6 +1816,27 @@ mod tests {
         assert!(ob.for_conversation("19:b").is_empty());
         let reopened = Outbox::open(Some(path.clone()));
         assert!(reopened.entries.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A Retry still posting when the app stopped is replayed at the next
+    /// start rather than left Sending for good.
+    #[test]
+    fn a_retry_in_flight_is_replayed_after_a_restart() {
+        let dir = scratch("retry-in-flight");
+        let path = dir.join("outbox.json");
+        let ob = Outbox::open(Some(path.clone()));
+        let mut o = queued("19:a", "1");
+        o.state = SendState::Sending;
+        o.queued = false;
+        o.failures = 1;
+        ob.entries.lock().unwrap().push(o);
+        ob.save_and_notify();
+        let reopened = Outbox::open(Some(path.clone()));
+        assert_eq!(
+            reopened.queue_head("19:a").map(|o| o.client_message_id),
+            Some("1".to_string())
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

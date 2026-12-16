@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! Network plumbing shared by OST's HTTP requests: timing logs for
+//! Network plumbing shared by the app's HTTP requests: timing logs for
 //! requests, new connections and token mints (TASK-0458).
 //!
 //! Everything here logs at debug level under the `ost_net` target
@@ -178,7 +178,7 @@ pub async fn timed<T, F: Future<Output = T>>(what: &str, f: F) -> T {
 
 /// A response's body, read piece by piece and given up as soon as it
 /// passes `max` bytes (a declared `Content-Length` over `max` is refused
-/// before anything is read), so a server can't make OST buffer, or write
+/// before anything is read), so a server can't make the app buffer, or write
 /// to disk, more than the caller expects; a chunked body without a length
 /// is counted as it comes.
 pub async fn read_capped(mut resp: reqwest::Response, max: usize) -> anyhow::Result<Vec<u8>> {
@@ -196,7 +196,7 @@ pub async fn read_capped(mut resp: reqwest::Response, max: usize) -> anyhow::Res
 }
 
 /// Whether a response says its body is gzip-encoded (`content-encoding:
-/// gzip`). OST's HTTP clients don't decompress, and don't ask for it, but
+/// gzip`). The app's HTTP clients don't decompress, and don't ask for it, but
 /// Teams' CDN sends some files gzip-encoded whatever was asked (the
 /// reactions' sprite sheets, the backgrounds catalog).
 pub fn is_gzip_encoded(resp: &reqwest::Response) -> bool {

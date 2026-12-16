@@ -8,6 +8,25 @@ use whinchat_protocol::{
     Account, AccountKind, ConnectionState, Conversation, ConversationKind, Event, Message, Presence,
 };
 
+/// Text from a remote party for a terminal: control characters (escape
+/// sequences, bell, carriage return) become `?`; `\n` and `\t` stay.
+fn clean(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Like [`clean`] for a field that must stay on one line.
+fn one_line(s: &str) -> String {
+    clean(s).replace(['\n', '\t'], " ")
+}
+
 pub fn presence_name(p: Presence) -> &'static str {
     match p {
         Presence::Available => "available",
@@ -47,7 +66,7 @@ pub fn account_text(a: &Account) -> String {
     format!(
         "{} {}  {} ({})",
         if a.active { "*" } else { " " },
-        a.display_name,
+        one_line(&a.display_name),
         kind,
         a.id
     )
@@ -65,7 +84,7 @@ pub fn conversation_text(c: &Conversation) -> String {
         "{}  {:<8} {}  {}",
         time_text(c.last_activity_ms),
         kind_name(c.kind),
-        c.title,
+        one_line(&c.title),
         c.id
     )
 }
@@ -78,10 +97,14 @@ pub fn conversation_json(c: &Conversation) -> Value {
 }
 
 pub fn message_text(m: &Message) -> String {
-    let who = if m.from_me { "me" } else { &m.sender.name };
-    let mut line = format!("{}  {}: {}", time_text(m.sent_at_ms), who, m.text);
+    let who = if m.from_me {
+        "me".to_string()
+    } else {
+        one_line(&m.sender.name)
+    };
+    let mut line = format!("{}  {}: {}", time_text(m.sent_at_ms), who, clean(&m.text));
     if !m.attachments.is_empty() {
-        line.push_str(&format!("  [{}]", m.attachments.join(", ")));
+        line.push_str(&format!("  [{}]", one_line(&m.attachments.join(", "))));
     }
     line
 }
@@ -124,6 +147,19 @@ pub fn event_json(e: &Event) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_text_cannot_carry_terminal_escapes() {
+        let mut m = message();
+        m.text = "a\x1b[2Jb\x07\r\nc\td".into();
+        m.sender.name = "x\x1b]0;t\x07\ny".into();
+        m.attachments = vec!["f\x1b[31m.txt".into()];
+        let line = message_text(&m);
+        assert!(!line.contains('\x1b') && !line.contains('\x07') && !line.contains('\r'));
+        assert!(line.contains("a?[2Jb??\nc\td"), "{line}");
+        assert!(line.contains("x?]0;t? y: "), "{line}");
+        assert!(line.contains("[f?[31m.txt]"), "{line}");
+    }
     use whinchat_protocol::{AccountId, ConversationId, MessageId, Sender};
 
     fn message() -> Message {

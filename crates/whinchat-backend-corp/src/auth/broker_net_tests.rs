@@ -72,7 +72,10 @@ async fn malformed_requests_are_contract_violations() {
     // Only an https frame may ask for a token (here one without a scheme).
     let v: Value = serde_json::from_str(
         &execute(
-            &req("GetToken", json!({ "clientId": "c", "scope": "s" })),
+            &req(
+                "GetToken",
+                json!({ "clientId": "00000000-0000-4000-8000-0000000000a0", "scope": "s" }),
+            ),
             "app.example.test",
             true,
             true,
@@ -98,7 +101,7 @@ async fn a_token_is_minted_once_and_then_kept() {
     );
     let ask = req(
         "GetToken",
-        json!({ "clientId": "broker-test-kept", "scope": "api://kept/.default" }),
+        json!({ "clientId": "00000000-0000-4000-8000-0000000000a1", "scope": "api://kept/.default" }),
     );
     let before = cleared();
     let v = answer(&ask, true).await;
@@ -113,7 +116,7 @@ async fn a_token_is_minted_once_and_then_kept() {
     assert_eq!(sent.len(), 1);
     assert_eq!(
         sent[0].query("client_id").as_deref(),
-        Some("broker-test-kept")
+        Some("00000000-0000-4000-8000-0000000000a1")
     );
     assert!(sent[0].text().contains("refresh_token=test-refresh"));
 
@@ -136,7 +139,7 @@ async fn a_token_is_minted_once_and_then_kept() {
     let forced = answer(
         &req(
             "GetToken",
-            json!({ "clientId": "broker-test-kept", "scope": "api://kept/.default", "forceRefresh": true }),
+            json!({ "clientId": "00000000-0000-4000-8000-0000000000a1", "scope": "api://kept/.default", "forceRefresh": true }),
         ),
         true,
     )
@@ -160,7 +163,7 @@ async fn a_token_close_to_expiry_is_not_kept_and_clear_forgets_tokens() {
     );
     let ask = req(
         "GetToken",
-        json!({ "clientId": "broker-test-short", "scope": "api://short/.default", "claims": "{}" }),
+        json!({ "clientId": "00000000-0000-4000-8000-0000000000a2", "scope": "api://short/.default", "claims": "{}" }),
     );
     let before = cleared();
     let v = answer(&ask, true).await;
@@ -173,7 +176,7 @@ async fn a_token_close_to_expiry_is_not_kept_and_clear_forgets_tokens() {
     );
     // Within five minutes of expiring: not reused by the broker's cache.
     let key = cache_key(
-        "broker-test-short",
+        "00000000-0000-4000-8000-0000000000a2",
         ORIGIN,
         "api://short/.default",
         Some("{}"),
@@ -208,7 +211,7 @@ async fn azure_ad_failures_are_reported_as_teams_does() {
     let v = answer(
         &req(
             "GetToken",
-            json!({ "clientId": "broker-test-mfa", "scope": "api://mfa/.default" }),
+            json!({ "clientId": "00000000-0000-4000-8000-0000000000a3", "scope": "api://mfa/.default" }),
         ),
         true,
     )
@@ -228,7 +231,7 @@ async fn azure_ad_failures_are_reported_as_teams_does() {
     let v = answer(
         &req(
             "GetToken",
-            json!({ "clientId": "broker-test-busy", "scope": "api://busy/.default" }),
+            json!({ "clientId": "00000000-0000-4000-8000-0000000000a4", "scope": "api://busy/.default" }),
         ),
         true,
     )
@@ -237,7 +240,7 @@ async fn azure_ad_failures_are_reported_as_teams_does() {
     assert_eq!(v["error"]["isExpected"], false);
 }
 
-/// A work account's device-code sign-in (Teams desktop's own client: OST's
+/// A work account's device-code sign-in (Teams desktop's own client: the app's
 /// "Use a passkey from your browser or password manager", issue #402)
 /// brokers embedded apps' tokens through that client, as Teams desktop's
 /// host does: `brk_client_id` is Teams desktop's and `brk_redirect_uri` its
@@ -255,7 +258,7 @@ async fn a_device_code_sign_in_brokers_through_teams_desktops_client() {
     let v = answer(
         &req(
             "GetToken",
-            json!({ "clientId": "broker-test-device", "scope": "api://d/.default" }),
+            json!({ "clientId": "00000000-0000-4000-8000-0000000000a5", "scope": "api://d/.default" }),
         ),
         true,
     )
@@ -265,7 +268,7 @@ async fn a_device_code_sign_in_brokers_through_teams_desktops_client() {
     let sent = server.requests_to(TOKEN_HOST);
     let ask = sent
         .iter()
-        .find(|r| r.query("client_id").as_deref() == Some("broker-test-device"))
+        .find(|r| r.query("client_id").as_deref() == Some("00000000-0000-4000-8000-0000000000a5"))
         .expect("the app's token asked for");
     let work = crate::auth::AuthConfig::work();
     assert_eq!(ask.query("brk_client_id").as_deref(), Some(work.client_id));
@@ -287,7 +290,7 @@ async fn a_personal_device_code_sign_in_gets_no_app_tokens() {
     let v = answer(
         &req(
             "GetToken",
-            json!({ "clientId": "broker-test-personal", "scope": "api://p/.default" }),
+            json!({ "clientId": "00000000-0000-4000-8000-0000000000a6", "scope": "api://p/.default" }),
         ),
         true,
     )

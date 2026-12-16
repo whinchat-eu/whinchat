@@ -579,13 +579,16 @@ impl TeamsClient {
         token_hosts::transfer_client()
     }
 
-    /// Chat service aggregator URL from `region_gtms`, falling back to default.
+    /// Chat service aggregator URL from `region_gtms`, falling back to default
+    /// (also when the value isn't on Teams' services: it carries tokens,
+    /// [`token_hosts::allowed`]).
     pub fn chatsvcagg_url(&self) -> String {
         self.config
             .get_region_gtms()
             .and_then(|v| {
                 v.get("chatServiceAggregator")
                     .and_then(|s| s.as_str())
+                    .filter(|u| token_hosts::allowed(u, Audience::Teams))
                     .map(String::from)
             })
             .unwrap_or_else(|| CHATSVCAGG.to_string())
@@ -831,7 +834,7 @@ impl TeamsClient {
         let auth = format!("skype_token {token}");
         // AMS reads the caller's platform from the User-Agent's
         // `Teams/{version}/{platform}` part (Teams desktop sends …/49) and
-        // refuses a request without it; OST is platform 1415 elsewhere.
+        // refuses a request without it; the app is platform 1415 elsewhere.
         const UA: &str = TEAMS_WEB_UA;
         let mut body = serde_json::json!({
             "type": "pish/image",
@@ -1126,7 +1129,17 @@ pub mod chat_gate {
 async fn check_response(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        bail!("401 Unauthorized for {url}. The sign-in may be invalid: sign in again.");
+        // An HttpError under the familiar text, so callers can tell an
+        // expired sign-in (401) from other failures.
+        return Err(anyhow::Error::new(HttpError {
+            status: 401,
+            url: url.to_string(),
+            body: String::new(),
+            retry_after: None,
+        })
+        .context(format!(
+            "401 Unauthorized for {url}. The sign-in may be invalid: sign in again."
+        )));
     }
     if !status.is_success() {
         let retry_after = retry_after(resp.headers());

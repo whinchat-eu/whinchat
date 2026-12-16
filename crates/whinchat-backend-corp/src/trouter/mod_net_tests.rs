@@ -100,6 +100,8 @@ async fn socketio_events_are_published_by_kind() {
     let wrapped = json!({"evt": 107, "gp": b64(&inner), "to": "NGCallManagerWin"}).to_string();
     let plain_call = json!({"callEnd": {"m": m}, "to": "NGCallManagerWin"}).to_string();
     let broken_call = format!("{{NGCallManagerWin {m}");
+    // A peer's text that names a call app is still a chat event.
+    let spoof = json!({"resourceType": "NewMessage", "resource": {"content": format!("NGCallManagerWin {m}")}}).to_string();
     for f in [
         format!("2::{m}"),
         format!("5:3::{chat}"),
@@ -110,6 +112,7 @@ async fn socketio_events_are_published_by_kind() {
         format!("5:5::{wrapped}"),
         format!("5:6::{plain_call}"),
         format!("5:7::{broken_call}"),
+        format!("5:9::{spoof}"),
         format!("5:8::not json {m}"),
         format!("6:::1+[{{\"m\":\"{m}\"}}]"),
         format!("6:::{{\"m\":\"{m}\"}}"),
@@ -124,7 +127,7 @@ async fn socketio_events_are_published_by_kind() {
             // A call controller's wrapper comes off.
             (EventKind::Call, inner),
             (EventKind::Call, plain_call),
-            (EventKind::Call, broken_call),
+            (EventKind::Chat, spoof),
         ]
     );
 }
@@ -181,7 +184,7 @@ async fn data_frames_are_published_by_kind() {
 
 #[tokio::test]
 async fn calendar_changes_are_published_for_the_calendar() {
-    // Teams' /tpsUpdate/calendar push, as OST Test 2's socket got it on
+    // Teams' /tpsUpdate/calendar push, as Test 2's socket got it on
     // 2026-12-09 for an event created in Outlook (the body a JSON string
     // whose rawPayload is JSON again).
     let m = marker();

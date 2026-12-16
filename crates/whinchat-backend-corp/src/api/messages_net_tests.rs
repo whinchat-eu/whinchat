@@ -202,7 +202,7 @@ async fn images_come_only_from_teams_media_store() {
     });
 
     assert_eq!(fetch_image(&client, url).await.unwrap(), png);
-    // Whatever the sender stored, only a raster picture reaches QML.
+    // Whatever the sender stored, only a raster picture reaches the front end.
     assert!(fetch_image(&client, svg_url).await.is_err());
     assert_eq!(
         server.requests()[0].header("authorization"),
@@ -998,8 +998,8 @@ async fn unread_chats_follow_teams_rule() {
 }
 
 // TASK-0707: the unread chats come from every slice of conversations, not
-// only the latest hundred (OST Test 2's "OST TEST 348 invite" and "Event
-// group: Quarterly all-hands" were past them, read in OST and unread in
+// only the latest hundred (Test 2's "TEST 348 invite" and "Event
+// group: Quarterly all-hands" were past them, read in the app and unread in
 // Teams); a pushed change still reads just the first slice.
 #[tokio::test]
 async fn unread_chats_come_from_every_slice() {

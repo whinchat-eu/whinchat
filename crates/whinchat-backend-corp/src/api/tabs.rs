@@ -511,12 +511,20 @@ fn str_at(t: &serde_json::Value, p: &str) -> String {
         .to_string()
 }
 
+type Facts = (AppFlags, String, String);
+static APP_FACTS: Mutex<Option<HashMap<String, Facts>>> = Mutex::new(None);
+
+/// Forget the app definitions read (signing out or in).
+pub(crate) fn forget_app_facts() {
+    if let Ok(mut c) = APP_FACTS.lock() {
+        *c = None;
+    }
+}
+
 /// What a tab needs from its app's definition: its menu flags and its
 /// icon (largeImageUrl, https only). Cached.
 pub(crate) async fn app_facts(client: &TeamsClient, app_id: &str) -> (AppFlags, String, String) {
-    type Facts = (AppFlags, String, String);
-    static CACHE: Mutex<Option<HashMap<String, Facts>>> = Mutex::new(None);
-    if let Some(v) = CACHE
+    if let Some(v) = APP_FACTS
         .lock()
         .ok()
         .and_then(|c| c.as_ref()?.get(app_id).cloned())
@@ -559,7 +567,7 @@ pub(crate) async fn app_facts(client: &TeamsClient, app_id: &str) -> (AppFlags, 
     let Some(v) = v else {
         return (AppFlags::default(), String::new(), String::new());
     };
-    if let Ok(mut c) = CACHE.lock() {
+    if let Ok(mut c) = APP_FACTS.lock() {
         c.get_or_insert_with(HashMap::new)
             .insert(app_id.to_string(), v.clone());
     }
@@ -600,7 +608,7 @@ pub struct AppAbout {
 
 /// An app's description as Teams shows it (module 160381: markdown-it's
 /// "zero" profile with link, emphasis, list, newline and escape, each line
-/// its own block), as Qt rich text: runs of text lines joined by line
+/// its own block), as the UI toolkit rich text: runs of text lines joined by line
 /// breaks, "- " / "* " / "+ " lines as a list, `[text](https://…)` links and
 /// `*` / `**` emphasis; everything else escaped.
 pub fn description_html(md: &str) -> String {
@@ -609,6 +617,22 @@ pub fn description_html(md: &str) -> String {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('"', "&quot;")
+    }
+    /// Where the link text that `s` opens ends (its matching `]`; brackets
+    /// inside nest, escaped ones don't count), as markdown-it reads it.
+    fn label_end(s: &str) -> Option<usize> {
+        let (mut depth, mut escaped) = (0usize, false);
+        for (i, c) in s.char_indices().skip(1) {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '[' => depth += 1,
+                ']' if depth == 0 => return Some(i),
+                ']' => depth -= 1,
+                _ => {}
+            }
+        }
+        None
     }
     fn inline(s: &str) -> String {
         let mut out = String::new();
@@ -622,7 +646,8 @@ pub fn description_html(md: &str) -> String {
                 continue;
             }
             if rest.starts_with('[')
-                && let Some(close) = rest.find("](")
+                && let Some(close) = label_end(rest)
+                && rest[close..].starts_with("](")
                 && let Some(end) = rest[close + 2..].find(')')
                 && rest[close + 2..].starts_with("https://")
             {
@@ -1014,7 +1039,7 @@ fn hidden_page(t: &Tab, me: &str) -> bool {
 }
 
 /// The stand-in Pages' ids by channel: Teams makes one `tab::{uuid}` per
-/// channel view and keeps it until the view goes; OST keeps it while it
+/// channel view and keeps it until the view goes; the app keeps it while it
 /// runs, so a reload of the tab list never starts a second page.
 static LIE_IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
@@ -1185,7 +1210,7 @@ pub fn rename_error(name: &str, others: &[String]) -> Option<String> {
     if trimmed.is_empty() {
         Some(tr_id("Name is required", "extensibility:k7hld280c"))
     } else if name.chars().count() > 128 {
-        Some("Tab name cannot exceed 128 characters.".into())
+        Some(crate::i18n::tr("Tab name cannot exceed 128 characters."))
     } else if others
         .iter()
         .any(|o| o.trim().to_lowercase() == trimmed.to_lowercase())
@@ -1199,14 +1224,16 @@ pub fn rename_error(name: &str, others: &[String]) -> Option<String> {
     }
 }
 
-/// Rename a tab, as Teams saves it (`UpdatePinnedTabs` with the new name).
+/// Rename a tab, as Teams saves it (`UpdatePinnedTabs` with the new name,
+/// stored URI-encoded as Teams stores tab names).
 pub async fn rename(client: &TeamsClient, channel_id: &str, tab: &str, name: &str) -> Result<()> {
     check_tab(tab)?;
     let tabs = pinned(client, channel_id).await?;
+    // The names as shown: the stored ones are URI-encoded ("Team%20Notebook").
     let others: Vec<String> = tabs
         .iter()
         .filter(|t| str_at(t, "/id") != tab)
-        .map(|t| str_at(t, "/name"))
+        .map(|t| super::tab_add::display_name(&str_at(t, "/name")))
         .collect();
     if let Some(e) = rename_error(name, &others) {
         bail!(e);
@@ -1215,12 +1242,12 @@ pub async fn rename(client: &TeamsClient, channel_id: &str, tab: &str, name: &st
         .into_iter()
         .find(|t| str_at(t, "/id") == tab)
         .context("No such tab")?;
-    t["name"] = serde_json::json!(name.trim());
+    t["name"] = serde_json::json!(super::tab_add::stored_name(name, &[]));
     patch_pinned(client, channel_id, &[t]).await
 }
 
 /// Remove a tab, as Teams does: its channel thread property set to null
-/// (captured on winpc 2026-11-16, removing a website tab from OST Test
+/// (captured on winpc 2026-11-16, removing a website tab from Test
 /// Team › General: `PUT {chatsvc}/v1/threads/{channel}/properties?name=tab::{id}`
 /// with `{"tab::{id}": null}`).
 ///
@@ -1456,7 +1483,7 @@ mod tests {
         assert!(!app_flags(&serde_json::json!({})).side_panel_in(false));
     }
 
-    /// The menus Windows Teams showed for OST Test Team › General
+    /// The menus Windows Teams showed for Test Team › General
     /// (read from the live client, 2026-11-06).
     #[test]
     fn the_channel_calendar_tab_has_teams_menu() {

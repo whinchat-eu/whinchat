@@ -21,9 +21,9 @@
 //! its 7 backrooms; of the 66 listed meeting chats it left out, none of
 //! the 63 whose threads answered was a backroom. Teams' later
 //! `GET {csa}/api/v1/teams/users/me/nonrecentchats?skipNonRecentMeeting=…`
-//! added one chat, so OST doesn't read it.
+//! added one chat, so the app doesn't read it.
 //!
-//! OST does the same: one clean sync per session, then a delta, only when
+//! The app does the same: one clean sync per session, then a delta, only when
 //! the chat list shows a titled meeting chat no sync has been asked about
 //! yet (a new one), at most once a minute. A chat a sync left out stays
 //! unnamed (its plain title) rather than being asked about again. A
@@ -224,11 +224,16 @@ fn communities_list(s: &SyncState) -> Vec<Community> {
     list
 }
 
+/// Counts the forgets: a sync that began before one is the old account's
+/// and keeps nothing.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 static STATE: std::sync::Mutex<Option<SyncState>> = std::sync::Mutex::new(None);
 
 /// Forget what the syncs kept (signing out or in: the chats, their
 /// members and the delta token are the account's).
 pub(crate) fn forget() {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *STATE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -408,8 +413,13 @@ pub(crate) async fn meeting_kinds(
         return with_state(pick);
     };
     let delta = token.is_some();
+    let started = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     let answer = sync(client, token.as_deref()).await;
     with_state(|s| {
+        // Forgotten meanwhile (signed out or in): the old account's answer.
+        if GENERATION.load(std::sync::atomic::Ordering::SeqCst) != started {
+            return HashMap::new();
+        }
         let now = Instant::now();
         match answer {
             Ok(v) => {
@@ -490,8 +500,13 @@ pub async fn engage_communities(client: &TeamsClient) -> Result<Vec<Community>> 
         return Ok(with_state(|s| communities_list(s)));
     };
     let delta = token.is_some();
+    let started = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     let answer = sync(client, token.as_deref()).await;
     with_state(|s| {
+        // Forgotten meanwhile (signed out or in): the old account's answer.
+        if GENERATION.load(std::sync::atomic::Ordering::SeqCst) != started {
+            return Ok(Vec::new());
+        }
         let now = Instant::now();
         match answer {
             Ok(v) => {
@@ -579,7 +594,7 @@ fn community_url(base: &str, op: &str, id: &str) -> String {
 /// unfollowEngageCommunity and leaveEngageCommunity): `POST {csa}/v1/
 /// teams/users/me/EngageCommunity/Unfollow` (Hide) or `…/Leave`
 /// `?communityId={conversation id}` with no body; Teams then drops the
-/// community from its list (isDeleted), as OST does here. Returns the list
+/// community from its list (isDeleted), as the app does here. Returns the list
 /// as it now stands.
 pub async fn community_unfollow_or_leave(
     client: &TeamsClient,
@@ -676,8 +691,8 @@ mod tests {
 
     #[test]
     fn a_community_link_is_teams_own() {
-        // OST Test Community's Copy link on Teams desktop 26304
-        // (OST Test 2, 2026-12-11).
+        // Test Community's Copy link on Teams desktop 26304
+        // (Test 2, 2026-12-11).
         let g = "eyJfdHlwZSI6Ikdyb3VwIiwiaWQiOiIyMTA0Nzg1Mzg4MTU4OTc2In0";
         assert_eq!(
             community_link(&format!("19:{g}@EngageCommunity"), g),

@@ -14,7 +14,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use futures::StreamExt;
 use serde_json::Value;
 use whinchat_backend_corp::CorpBackend;
-use whinchat_backend_corp::config::{Config, TokenStorage, token_storage};
+use whinchat_backend_corp::config::{Config, TokenStorage, keyring_disabled, token_storage};
 use whinchat_protocol::{AccountKind, Backend, ConversationId, Presence, SignInMethod};
 
 #[derive(Parser)]
@@ -117,10 +117,9 @@ fn main() {
 
 /// Checks and environment that must be settled before any thread starts.
 fn prepare(cli: &Cli) -> Result<()> {
-    // Tokens live in the keyring only: refuse the library's file option.
-    if let Some(v) = std::env::var_os("WHINCHAT_NO_KEYRING")
-        && !matches!(v.to_str(), Some("" | "0" | "false" | "no" | "off"))
-    {
+    // Tokens live in the keyring only: refuse the library's file option,
+    // read the way the library reads it.
+    if keyring_disabled() {
         bail!("WHINCHAT_NO_KEYRING is set; this program keeps tokens in the keyring only");
     }
     if let Some(p) = &cli.profile {
@@ -248,6 +247,10 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Command::Watch => {
             ensure_keyring()?;
             let mut events = backend.events().await?;
+            // One listener for the whole run: a Ctrl+C while an event is
+            // printed would be lost with a new listener per turn.
+            let ctrl_c = tokio::signal::ctrl_c();
+            tokio::pin!(ctrl_c);
             loop {
                 tokio::select! {
                     next = events.next() => match next {
@@ -257,7 +260,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                         }
                         None => return Ok(()),
                     },
-                    _ = tokio::signal::ctrl_c() => return Ok(()),
+                    _ = &mut ctrl_c => return Ok(()),
                 }
             }
         }
@@ -278,7 +281,10 @@ async fn login(backend: &dyn Backend, kind: Kind, browser: bool, json: bool) -> 
     let response = if prompt.needs_response {
         println!("Open this page in a browser and sign in:\n{}\n", prompt.url);
         println!("When the page shows no more sign-in, copy the address of the");
-        println!("browser's address bar and paste it here, then press Enter:");
+        println!("browser's address bar and paste it here, then press Enter.");
+        println!("If the address has no \"#code=\" part (the page removes it), take the");
+        println!("\"Location\" value of the last redirect from the browser's developer");
+        println!("tools (Network tab, \"Preserve log\"), or use the device code instead:");
         let mut line = String::new();
         std::io::stdin().read_line(&mut line)?;
         Some(line.trim().to_string())

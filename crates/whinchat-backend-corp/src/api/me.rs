@@ -30,10 +30,10 @@ pub async fn whoami() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Data-returning API functions for TUI integration
+// Data-returning API functions for front-end integration
 // ---------------------------------------------------------------------------
 
-/// User info for TUI display.
+/// User info for display.
 #[allow(dead_code)]
 pub struct UserInfo {
     pub display_name: String,

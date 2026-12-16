@@ -35,7 +35,7 @@ pub struct ListenOptions {
 
 impl ListenOptions {
     /// The CLI: print everything; calls ring unanswered unless
-    /// `teams-cli trouter --auto-answer` asks (it answers with the
+    /// an auto-answer option asks (it answers with the
     /// microphone).
     pub const CLI: Self = Self {
         console: true,
@@ -68,14 +68,14 @@ static CURRENT_ENDPOINT: std::sync::Mutex<Option<(String, String)>> = std::sync:
 static ENDPOINT_PUBLISHED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// How long call signalling waits for the push channel when it isn't
-/// connected yet (OST has just started, or the socket is reconnecting)
+/// connected yet (the app has just started, or the socket is reconnecting)
 /// before the call fails (TASK-0803). Teams never fails a call for this:
 /// each of its call requests first waits for the Trouter URL
 /// (calling-pluginless's `[waitForTrouter]` step,
 /// `ensureMessageChannelReady` → `getTrouterUrlAsync`, a promise settled
 /// only when Trouter connects or stops), with no limit of its own; its
 /// connection attempts give up after 20 s (`trouterConnectTimeoutInMs`),
-/// as ours do ([`websocket::CONNECT_TIMEOUT`]). OST bounds the wait so a
+/// as ours do ([`websocket::CONNECT_TIMEOUT`]). The app bounds the wait so a
 /// push channel that can't connect ends the call with a reason: long
 /// enough for one attempt that hangs to its timeout and the retry after
 /// it.
@@ -682,7 +682,7 @@ where
     // Report the user's activity as Teams does (docs/spec/presence.md):
     // `active` unless the machine is locked, sent twice on connect (the
     // second 10 s later), then on each lock change; chat pushes only flow
-    // to active endpoints. (eisbaw/ost#88) Each report asks for an ack; none
+    // to active endpoints. Each report asks for an ack; none
     // within 10 s means the connection is broken.
     let cv_base = uuid::Uuid::new_v4().simple().to_string();
     let mut cv_n: u32 = 0;
@@ -740,8 +740,8 @@ where
                     Ok(Some(frame)) => {
                         // On the first message_loss after connect, re-register
                         // the chat (CDL) entry with the 1.9 template, as the
-                        // Teams clients do. (eisbaw/ost#88)
-                        if !personal && !cdl_reregistered && frame.text.contains("trouter.message_loss") {
+                        // Teams clients do.
+                        if !personal && !cdl_reregistered && is_message_loss(&frame.text) {
                             cdl_reregistered = true;
                             if let Some(ref reg_url) = session.registrar_url {
                                 let (h, tok, reg, surl, ep) = (
@@ -974,10 +974,11 @@ async fn handle_frame(
             .filter(|s| s.starts_with('{'));
 
         if let Some(json_str) = json_str {
-            let is_call = text.contains("NGCallManagerWin");
+            let target = socket_target(json_str);
+            let is_call = target.as_deref() == Some("NGCallManagerWin");
             let prefix = if is_call {
                 "[CALL]"
-            } else if text.contains("SkypeSpacesWeb") {
+            } else if target.as_deref() == Some("SkypeSpacesWeb") {
                 "[CALL-INFO]"
             } else {
                 "[MSG]"
@@ -1168,6 +1169,27 @@ fn decode_body(body: String, gzip_header: bool) -> (Option<String>, Option<serde
     }
 }
 
+/// Whether a frame is Trouter's `trouter.message_loss` event: a `5:` event
+/// frame whose top-level `name` says so. Not a search of the text, which
+/// holds message content a peer wrote.
+fn is_message_loss(text: &str) -> bool {
+    const NAME: &str = "trouter.message_loss";
+    let Some(after_5) = text.strip_prefix("5:").filter(|t| t.contains(NAME)) else {
+        return false;
+    };
+    after_5
+        .find("::")
+        .and_then(|pos| parse_json(&after_5[pos + 2..]))
+        .is_some_and(|v| v.get("name").and_then(serde_json::Value::as_str) == Some(NAME))
+}
+
+/// The app a `5:` event frame is addressed to: its top-level `to` field.
+/// Not a search of the text, which holds message content a peer wrote.
+fn socket_target(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v.get("to")?.as_str().map(str::to_string)
+}
+
 /// Every JSON parse of pushed text goes through here (tests count them).
 fn parse_json(text: &str) -> Option<serde_json::Value> {
     #[cfg(test)]
@@ -1185,7 +1207,7 @@ mod test_counts {
     }
 }
 
-/// The `callAgentPath` prefix of the call events OST publishes itself
+/// The `callAgentPath` prefix of the call events the app publishes itself
 /// from the meeting's data channel (`ost/controlInput/`,
 /// `ost/screenControl/`, `ost/transcript/`…). The desktop dispatches on
 /// these paths, so a push from the network must never carry one.
@@ -1229,7 +1251,7 @@ fn is_internal_value(text: &str, v: &serde_json::Value) -> bool {
             .is_some_and(is_internal_path)
 }
 
-/// A pushed call event that would pass for one of OST's own: its
+/// A pushed call event that would pass for one of the app's own: its
 /// `callAgentPath` (top level, as `data_frame_call` builds it or a `5:`
 /// frame carries it) is under `ost/`, or the text names such a path
 /// anywhere (the desktop matches the path as text).
@@ -1238,7 +1260,7 @@ pub(crate) fn is_internal_call_event(body: &str) -> bool {
 }
 
 /// A `5:` frame's call event, unwrapped ([`unwrap_call_payload`]), and
-/// whether it is on one of OST's own paths.
+/// whether it is on one of the app's own paths.
 fn socket_call_event(json: &str) -> (String, bool) {
     let Some(v) = parse_json(json) else {
         return (json.to_string(), names_internal_path(json));
@@ -1263,7 +1285,7 @@ pub(crate) fn data_frame_event(data: &DataFrame) -> Option<String> {
 /// worker's `DesktopCalendar` and TPS sync engines): `…/tpsUpdate/calendar`
 /// with a `CalendarScenario` body, e.g. `{"eventType":"CalendarScenario",
 /// "rawPayload":"{\"ActionType\":\"Create\",…,\"EventInfo\":{…}}"}`
-/// (seen on OST's socket and Teams' for OST Test 2, 2026-12-09: Create,
+/// (seen on the app's socket and Teams' for Test 2, 2026-12-09: Create,
 /// Update and Delete, about 1.5 s after the change). The body, as is.
 pub(crate) fn calendar_push(data: &DataFrame) -> Option<String> {
     let path = data.url.split('?').next().unwrap_or_default();
@@ -1281,7 +1303,7 @@ pub(crate) fn calendar_push(data: &DataFrame) -> Option<String> {
 }
 
 /// The call event a data frame carries (an invitation or another
-/// call-controller callback, unwrapped), and whether it is on one of OST's
+/// call-controller callback, unwrapped), and whether it is on one of the app's
 /// own paths.
 pub(crate) fn data_frame_call(data: &DataFrame) -> Option<(String, bool)> {
     let body = data.body.as_deref()?;
@@ -1776,7 +1798,7 @@ mod data_frame_tests {
         assert_eq!(got, before);
     }
 
-    /// A push on one of OST's own event paths (`ost/controlInput/`, which
+    /// A push on one of the app's own event paths (`ost/controlInput/`, which
     /// the desktop plays as keys and clicks) never reaches the event hub;
     /// a real callback does.
     #[tokio::test]
@@ -1985,6 +2007,31 @@ mod data_frame_tests {
         assert!(!super::is_ack_of("6:::12", 1));
         assert!(!super::is_ack_of("5:1+::{}", 1));
         assert!(super::is_ack_of("6:::10+[]", 10));
+    }
+
+    /// Only Trouter's own `trouter.message_loss` event re-registers the
+    /// chat entry, not a pushed message whose text names it.
+    #[test]
+    fn message_loss_is_the_event_not_a_message_naming_it() {
+        assert!(super::is_message_loss(
+            r#"5:9::{"name":"trouter.message_loss"}"#
+        ));
+        assert!(super::is_message_loss(
+            r#"5:::{"name":"trouter.message_loss","args":[]}"#
+        ));
+        let chat = serde_json::json!({"resourceType": "NewMessage",
+            "resource": {"content": "hello trouter.message_loss"}})
+        .to_string();
+        let push = format!(
+            "3:::{}",
+            serde_json::json!({"id": 5, "url": "/v4/f/abc/messaging", "body": chat})
+        );
+        assert!(!super::is_message_loss(&push));
+        assert!(!super::is_message_loss(&format!("5:3::{chat}")));
+        assert!(!super::is_message_loss(
+            r#"5:9::{"name":"x","args":["trouter.message_loss"]}"#
+        ));
+        assert!(!super::is_message_loss("5:9::trouter.message_loss"));
     }
 
     /// A session's endpoints are withdrawn when it ends, but never a newer

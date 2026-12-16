@@ -109,7 +109,7 @@ pub async fn graph_gets(client: &TeamsClient, paths: &[String]) -> Vec<Option<Va
 }
 
 /// Listings kept to show again at once, newest last (TASK-0470): a folder,
-/// view or library opened before shows its last answer while OST asks
+/// view or library opened before shows its last answer while the app asks
 /// again, as Teams' `OneDrive` does, and the answer replaces it only when
 /// the files differ.
 pub struct Kept {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OST's own short-lived files (the `KWin` script, developer dumps): in its
+//! The app's own short-lived files (the `KWin` script, developer dumps): in its
 //! runtime folder ([`crate::private_fs::runtime_dir`], `$XDG_RUNTIME_DIR/whinchat`),
 //! a folder only the user can enter (0700), each file created new (0600),
 //! never in the shared `/tmp` where another user could plant a file or a
@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 
-/// OST's runtime folder, created owner-only; an error when there is none
+/// The app's runtime folder, created owner-only; an error when there is none
 /// or the folder there isn't the user's own.
 pub fn runtime_dir() -> io::Result<PathBuf> {
     let dir = crate::private_fs::runtime_dir()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no runtime folder"))?;
-    // (Its parent is $XDG_RUNTIME_DIR, or OST's state folder without one.)
+    // (Its parent is $XDG_RUNTIME_DIR, or the app's state folder without one.)
     if let Some(parent) = dir.parent().filter(|p| !p.exists()) {
         crate::private_fs::create_private_dir(parent)?;
     }

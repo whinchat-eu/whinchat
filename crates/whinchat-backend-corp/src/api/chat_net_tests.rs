@@ -1969,6 +1969,14 @@ async fn the_chat_list_as_teams_lists_it() {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].header("ms-ic3-product"), Some("tfl"));
         assert_eq!(sent[0].header("ms-ic3-additional-product"), Some("Sfl"));
+        // The work account's older slices, kept minutes ago, aren't this
+        // account's chats.
+        assert_eq!(
+            chats.len(),
+            1,
+            "{:?}",
+            chats.iter().map(|c| &c.id).collect::<Vec<_>>()
+        );
         let chat = find(&chats, mixed);
         assert!(chat.external);
         assert_eq!(chat.name, "Kay and Wes");

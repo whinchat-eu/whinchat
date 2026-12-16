@@ -91,7 +91,7 @@ impl AccountIdentity {
     /// A personal account's identity from its sign-in's `OpenID` token
     /// (`name`, `preferred_username`, `oid`): the `oid` is
     /// `00000000-0000-0000-<cid>`, and the MRI is `8:live:.cid.<cid>` with
-    /// the cid's leading zeros dropped, as Teams writes it (OST Personal 2:
+    /// the cid's leading zeros dropped, as Teams writes it (Personal 2:
     /// oid `…-0ca2-738c364862c6`, MRI `8:live:.cid.a1b2c3d4e5f6071`). The
     /// Skype token's `skypeid` replaces the MRI once known
     /// ([`Self::with_skype_id`]). None for a token that isn't a personal
@@ -207,7 +207,7 @@ pub fn is_person_mri(mri: &str) -> bool {
     mri.starts_with("8:") && mri.len() > 2
 }
 
-/// The longest phone number id ([`is_phone_mri`]) OST sends or accepts:
+/// The longest phone number id ([`is_phone_mri`]) the app sends or accepts:
 /// E.164 allows 15 digits; this leaves room for a dial string's `*` and
 /// `#` and an extension.
 pub const MAX_PHONE_MRI: usize = 64;
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn personal_identity_from_the_id_token() {
-        // OST Personal 2's (captured 2026-11-27): the cid drops its zero.
+        // Personal 2's (captured 2026-11-27): the cid drops its zero.
         let t = jwt_with(
             r#"{"oid":"00000000-0000-0000-0a1b-2c3d4e5f6071","tid":"9188040d-6c67-4c5b-b112-36a304b66dad","name":"OST Personal 2","preferred_username":"personal2@outlook.test"}"#,
         );

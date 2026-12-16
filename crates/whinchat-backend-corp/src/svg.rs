@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! Make Teams' SVG pictures draw right in Qt.
+//! Make Teams' SVG pictures draw right in the UI toolkit.
 //!
 //! Some of Teams' template icons (Illustrator exports) clip a shape with
 //! `<clipPath><use xlink:href="#shape"/></clipPath>`, the shape kept in
-//! `<defs>` and the clip path outside it. Qt's SVG renderer draws such a
+//! `<defs>` and the clip path outside it. The UI toolkit's SVG renderer draws such a
 //! clip path's shape (black) over the picture. `for_qt` puts a copy of the
 //! shape in the clip path in place of the `<use>`, drops `<defs>` blocks
 //! that hold only shapes (which SVG never draws anyway) and puts the clip
-//! path in `<defs>`, where Qt uses it as a clip (checked with Qt 6.10).
+//! path in `<defs>`, where the UI toolkit uses it as a clip (checked with a current release).
 //!
 //! Every pass reads the picture once, front to back (the shapes are
 //! indexed by id first), and the result may grow only to
@@ -23,7 +23,7 @@ pub const MAX_INPUT: usize = 512 * 1024;
 /// The biggest rewritten picture: past it the original is kept.
 pub const MAX_OUTPUT: usize = 2 * MAX_INPUT;
 
-/// The picture rewritten for Qt, or None when it needs nothing (or isn't
+/// The picture rewritten for the UI toolkit, or None when it needs nothing (or isn't
 /// an SVG, or is too big to rewrite).
 pub fn for_qt(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.len() > MAX_INPUT {
@@ -157,7 +157,7 @@ fn drop_shape_defs(svg: &str) -> String {
     out
 }
 
-/// Each clip path outside `<defs>` wrapped in one (Qt draws a clip path's
+/// Each clip path outside `<defs>` wrapped in one (the UI toolkit draws a clip path's
 /// shape unless it sits in `<defs>`); whether any was. How deep in
 /// `<defs>` a clip path sits is counted as the text goes by.
 fn clip_paths_in_defs(svg: &str) -> (String, bool) {

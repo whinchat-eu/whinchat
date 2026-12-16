@@ -215,9 +215,12 @@ pub async fn get_session_id(
     tracing::debug!("Session response: {} bytes", text.len());
 
     // Format: "{session_id}:180:180:websocket,xhr-polling"
+    // (`split` always yields a first field: an empty one is no session id)
     let session_id = text
         .split(':')
         .next()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
         .context("Empty session response")?
         .to_string();
 

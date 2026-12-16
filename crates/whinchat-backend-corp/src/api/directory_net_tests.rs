@@ -33,7 +33,7 @@ fn has_bearer(req: &crate::test_support::Request) {
     );
 }
 
-/// A Teams free account (OST Personal 1's shape) on Teams free's middle tier.
+/// A Teams free account (Personal 1's shape) on Teams free's middle tier.
 fn personal_config() -> Config {
     let mut c = signed_in_config();
     c.set_identity(AccountIdentity {

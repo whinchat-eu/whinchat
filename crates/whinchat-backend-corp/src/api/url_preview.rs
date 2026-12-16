@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn sends_teams_links_property() {
-        // As Teams sent OST TEST 158 (2026-11-15).
+        // As Teams sent TEST 158 (2026-11-15).
         let want = r#"[{"@type":"http://schema.skype.com/HyperLink","itemid":"0","url":"https://www.rust-lang.org/","previewenabled":true,"preview":{"previewurl":"https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=https%3a%2f%2fwww.rust-lang.org%2fstatic%2fimages%2frust-social.jpg","title":"\n            Rust Programming Language\n        ","description":"A language empowering everyone to build reliable and efficient software."}}]"#;
         let got: serde_json::Value = serde_json::from_str(&links_property(Some(&rust()))).unwrap();
         assert_eq!(

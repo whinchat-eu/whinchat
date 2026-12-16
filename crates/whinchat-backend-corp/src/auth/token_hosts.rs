@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! Where OST's tokens may go: the one check every request that attaches a
+//! Where the app's tokens may go: the one check every request that attaches a
 //! Teams, Skype, IC3 or Graph token makes on its exact destination.
 //!
 //! A token is attached only when the address is `https`, carries no user
@@ -217,7 +217,7 @@ pub fn microsoft_service_hosts() -> (Vec<&'static str>, Vec<&'static str>) {
 }
 
 /// Loop's own sites, the only origins in a Loop component's view that get
-/// the clipboard (LoopPage.qml): the host page (teams.cloud.microsoft, as
+/// the clipboard (the Loop page): the host page (teams.cloud.microsoft, as
 /// Teams hosts Loop), Loop itself and the Fluid CDN its code comes from.
 const LOOP_CLIPBOARD_HOSTS: &[&str] = &[
     "teams.cloud.microsoft",
@@ -386,7 +386,7 @@ fn plain_builder() -> reqwest::ClientBuilder {
 }
 
 /// [`plain_client`], https only (every request and redirect): for the
-/// public content OST downloads from Microsoft's CDNs without a token
+/// public content the app downloads from Microsoft's CDNs without a token
 /// (video effects' backgrounds, the clip recorder's music), each body read
 /// with [`crate::net::read_capped`].
 pub fn https_plain_client() -> reqwest::Client {

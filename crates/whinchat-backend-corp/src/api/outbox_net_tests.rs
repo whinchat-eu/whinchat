@@ -108,6 +108,22 @@ async fn a_message_is_posted_and_delivered() {
     assert_eq!(body["clientmessageid"], "111");
 }
 
+/// A send that started under an earlier sign-in session sends nothing.
+#[tokio::test]
+async fn a_send_of_an_earlier_session_goes_nowhere() {
+    let server = MockServer::start();
+    server.sign_in();
+    let conv = "19:obsession@thread.v2";
+    server.on("POST", &messages_url(conv), |_| created("1700000000124"));
+    let earlier = crate::auth::oauth::session().wrapping_sub(1);
+    let r = post_in(&outgoing(conv, "112"), earlier).await;
+    assert!(
+        matches!(r, PostResult::Failed { status: None, .. }),
+        "{r:?}"
+    );
+    assert!(server.requests_to(&messages_url(conv)).is_empty());
+}
+
 #[tokio::test]
 async fn an_answer_without_an_id_or_a_refusal_fails() {
     let server = MockServer::start();

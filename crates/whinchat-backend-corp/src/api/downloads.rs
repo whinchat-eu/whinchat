@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OST's download history: what Settings and more ▸ Downloads lists (Teams
+//! The app's download history: what Settings and more ▸ Downloads lists (Teams
 //! shows `WebView2`'s downloads hub there: each file with Open file, Open
 //! containing folder and Delete file, a removed one struck through). Every
-//! file OST saves into the Downloads folder is recorded here, newest first,
-//! in `$XDG_STATE_HOME/ost/downloads.json` (else ~/.local/state).
+//! file the app saves into the Downloads folder is recorded here, newest first,
+//! in `$XDG_STATE_HOME/whinchat/downloads.json` (else ~/.local/state).
 
 use std::path::{Path, PathBuf};
 
@@ -72,7 +72,7 @@ pub fn record_in(file: &Path, path: &Path, at: i64) -> Result<()> {
     save_to(file, &all)
 }
 
-/// Record a file OST saved as a download. Failures are only logged.
+/// Record a file the app saved as a download. Failures are only logged.
 pub fn record(path: &Path) {
     let Some(file) = history_path() else { return };
     if let Err(e) = record_in(&file, path, crate::clock::now_ms()) {

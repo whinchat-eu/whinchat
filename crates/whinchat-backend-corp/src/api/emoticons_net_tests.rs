@@ -289,7 +289,7 @@ async fn card_pictures_from_teams_go_with_the_skype_token_and_are_kept() {
     assert_eq!(path.extension().unwrap(), "png");
     assert!(path.starts_with(dir.0.join("card-images")));
     assert_eq!(std::fs::read(&path).unwrap(), b"\x89PNG\r\n\x1a\nbody");
-    // Kept as OST's private data: the file 0600, its folder 0700.
+    // Kept as the app's private data: the file 0600, its folder 0700.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

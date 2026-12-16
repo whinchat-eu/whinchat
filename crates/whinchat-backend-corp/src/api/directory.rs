@@ -457,7 +457,7 @@ pub async fn photo(
             anyhow::bail!("No name to draw");
         }
         // Teams asks for a guest's picture by name (HR64 for its 32 px
-        // avatars); 196 px keeps it sharp at every size OST draws.
+        // avatars); 196 px keeps it sharp at every size the app draws.
         format!("{base}/beta/users/defaultProfilePictureV2?displayname={name}&size=HR196x196")
     } else if client.is_personal() && matches!(owner, PhotoOwner::Consumer | PhotoOwner::User) {
         // Teams free's client: `users/{mri}/profilepicturev2` on its own
@@ -540,6 +540,25 @@ pub async fn photo(
     }
     let bytes = resp.bytes().await.context("Picture download")?;
     Ok((!bytes.is_empty()).then(|| bytes.to_vec()))
+}
+
+type TflProfiles = std::collections::HashMap<String, (std::time::Instant, serde_json::Value)>;
+type TflInviters =
+    std::collections::HashMap<String, (std::time::Instant, Option<serde_json::Value>)>;
+/// Teams free profiles by MRI ([`tfl_profiles`]).
+static TFL_PROFILES: std::sync::Mutex<Option<TflProfiles>> = std::sync::Mutex::new(None);
+/// Teams free inviters by person and chat ([`tfl_inviter`]).
+static TFL_INVITERS: std::sync::Mutex<Option<TflInviters>> = std::sync::Mutex::new(None);
+
+/// Forget the Teams free profiles and inviters read (signing out or in:
+/// they are the account's).
+pub(crate) fn forget_tfl_profiles() {
+    *TFL_PROFILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *TFL_INVITERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// The picture cookie kept by [`picture_cookie`], with when it came.
@@ -690,7 +709,7 @@ mod group_picture_tests {
                 "https://substrate.office.com/profile/v1.0/users/cid:1A2B3C4D5E6F7081/image/$value?hashKey=''"
             )
         );
-        // (The cid is 16 digits there, as Teams free writes OST Personal 2's.)
+        // (The cid is 16 digits there, as Teams free writes Personal 2's.)
         assert_eq!(
             consumer_image_uri("8:live:.cid.a1b2c3d4e5f6071").as_deref(),
             Some(
@@ -703,7 +722,7 @@ mod group_picture_tests {
 
     #[test]
     fn teams_free_profiles_read_as_short_profiles() {
-        // fetchTflProfiles' answers for OST Personal 2 seen from test-account1
+        // fetchTflProfiles' answers for Personal 2 seen from test-account1
         // (2026-11-27): by MRI, and as the one who started a chat.
         let plain = serde_json::json!({"skypeId":"live:.cid.a1b2c3d4e5f6071","isShortProfile":false,"userPrincipalName":"live:.cid.a1b2c3d4e5f6071","emailsInfo":[],"accountEnabled":true,"displayName":"OST Personal 2","type":"TflConsumer","mri":"8:live:.cid.a1b2c3d4e5f6071"});
         let p = tfl_profile_record(&plain).unwrap();
@@ -926,15 +945,12 @@ pub fn with_listed_email(mut p: serde_json::Value) -> serde_json::Value {
 /// when they share it). Remembered for an hour, so every chat, roster and
 /// name lookup doesn't ask again.
 pub async fn tfl_profiles(client: &TeamsClient, mris: &[String]) -> Result<Vec<serde_json::Value>> {
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    type Cache = std::collections::HashMap<String, (Instant, serde_json::Value)>;
-    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     const TTL: Duration = Duration::from_secs(3600);
     let mut out = Vec::new();
     let mut want = Vec::new();
     {
-        let cache = CACHE
+        let cache = TFL_PROFILES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for m in mris {
@@ -974,7 +990,7 @@ pub async fn tfl_profiles(client: &TeamsClient, mris: &[String]) -> Result<Vec<s
         .flatten()
         .filter_map(tfl_profile_record)
         .collect();
-    let mut cache = CACHE
+    let mut cache = TFL_PROFILES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cache = cache.get_or_insert_with(Default::default);
@@ -998,15 +1014,12 @@ pub async fn tfl_inviter(
     mri: &str,
     thread: &str,
 ) -> Option<serde_json::Value> {
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    type Cache = std::collections::HashMap<String, (Instant, Option<serde_json::Value>)>;
-    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     if !crate::identity::is_consumer_mri(mri) || !thread.starts_with("19:") {
         return None;
     }
     let key = format!("{}|{thread}", mri.to_ascii_lowercase());
-    if let Some((_, v)) = CACHE
+    if let Some((_, v)) = TFL_INVITERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
@@ -1053,7 +1066,7 @@ pub async fn tfl_inviter(
             tracing::debug!("Teams free inviter: {e:#}");
             None
         });
-    CACHE
+    TFL_INVITERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get_or_insert_with(Default::default)
@@ -1102,7 +1115,7 @@ pub fn tfl_profile_record(u: &serde_json::Value) -> Option<serde_json::Value> {
 }
 
 /// The short name Teams uses for someone in a group chat's notification
-/// ("OST: hello" for OST Test 2; Teams' 99234 `ob`): the given name when
+/// ("OST: hello" for Test 2; Teams' 99234 `ob`): the given name when
 /// the display name starts with it (and not with the surname); the display
 /// name up to any "(" when it starts with the surname instead; in Japanese
 /// the surname; otherwise the display name.

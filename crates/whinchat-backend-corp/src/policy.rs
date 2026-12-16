@@ -3,7 +3,7 @@
 
 //! The organization's policy (TASK-0501): a read-only JSON file an
 //! administrator puts on the machine, which locks settings and turns
-//! features off for every user of OST there.
+//! features off for every user of the app there.
 //!
 //! - Native packages read `/etc/whinchat/policy.json`.
 //! - The Flatpak can't see the host's `/etc` (Flatpak reserves it), so it
@@ -12,19 +12,19 @@
 //!   Chromium's Flatpaks take policies), else
 //!   `/run/host/etc/whinchat/policy.json` when the admin granted `host-etc`.
 //!
-//! The file is read once, when OST starts. A key that's set locks that
+//! The file is read once, when the app starts. A key that's set locks that
 //! setting to the value given; a key that's left out leaves the setting to
 //! the user. Unknown keys and keys with a wrong value are ignored with a
-//! warning (`ost-desktop --print-policy` lists them); a file that isn't a
+//! warning (the policy report lists them); a file that isn't a
 //! JSON object is ignored as a whole, with a warning in the log.
-//! Documented in docs/security/hardening.md ("Admin policy").
+//! An example is in docs/security/policy.example.json.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The schema version this version reads. A file with a newer one is still
-/// read: the keys this OST knows apply, the rest are ignored with a
+/// read: the keys this the app knows apply, the rest are ignored with a
 /// warning.
 pub const SCHEMA_VERSION: u64 = 1;
 
@@ -38,7 +38,7 @@ pub const FLATPAK_PATHS: [&str; 2] = [
     "/run/host/etc/whinchat/policy.json",
 ];
 
-/// The log levels a policy may cap OST's logs at.
+/// The log levels a policy may cap the app's logs at.
 pub const LOG_LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 
 /// What "Open Word, `PowerPoint` and Excel files in" may be locked to.
@@ -64,14 +64,14 @@ pub struct Policy {
     /// These apps (app IDs) may not run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_apps: Option<Vec<String>>,
-    /// Copilot and OST's other AI features.
+    /// Copilot and the app's other AI features.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copilot: Option<bool>,
     /// Optional connected experiences: GIF search (Giphy), GIFs shown from
     /// Giphy and third-party link previews.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connected_experiences: Option<bool>,
-    /// The most detailed level OST logs at (file and stderr).
+    /// The most detailed level the app logs at (file and stderr).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_log_level: Option<String>,
     /// Settings ▸ Privacy ▸ Extended diagnostics data.
@@ -94,7 +94,7 @@ pub struct Policy {
     /// Always ask where to save downloaded files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask_download_location: Option<bool>,
-    /// Start OST when the user signs in to the desktop.
+    /// Start the app when the user signs in to the desktop.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_start: Option<bool>,
     /// Only cameras whose name contains one of these (any case) are
@@ -263,7 +263,7 @@ pub fn load_from(path: &Path) -> Loaded {
     }
 }
 
-/// OST runs in the Flatpak sandbox.
+/// Whether the app runs in the Flatpak sandbox.
 fn in_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
 }
@@ -350,7 +350,7 @@ impl Policy {
     }
 
     /// Whether the policy limits which apps may run (an allow or block
-    /// list, or Copilot's app turned off): an app OST can't name is then
+    /// list, or Copilot's app turned off): an app the app can't name is then
     /// not taken to be allowed.
     pub fn restricts_apps(&self) -> bool {
         self.allowed_apps.is_some()
@@ -518,7 +518,7 @@ fn device_allowed(list: Option<&[String]>, name: &str) -> bool {
     list.is_none_or(|l| l.iter().any(|w| !w.is_empty() && name.contains(w.as_str())))
 }
 
-/// `ost-desktop --print-policy`: the policy in force, where it came from,
+/// The policy report: the policy in force, where it came from,
 /// and what was ignored, for administrators to check.
 pub fn print_text(l: &Loaded) -> String {
     let mut out = String::new();

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Checks the GUI texts: every key used in QML exists in both gui.ftl files and
+# both files define the same keys. Keys of the core (core.ftl) are skipped.
+cd "$(dirname "$0")/../crates/whinchat-gui" || exit 2
+tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
+# Keys: the first literal of tr()/trArgs(), plus hyphenated literals on tr lines (ternaries).
+{
+  grep -rhoE 'tr(Args)?\("[a-z0-9-]+"' qml | sed -E 's/.*\("//; s/"$//'
+  grep -rh 'App\.tr' qml | grep -oE '"[a-z][a-z0-9]*(-[a-z0-9]+)+"' | tr -d '"'
+} | grep -vE '^(presence-(available|busy|dnd|away|brb|offline|unknown)|error-)' | sort -u > "$tmp/used"
+for l in en de; do
+  grep -oE '^[a-z][a-z0-9-]*' locales/$l/gui.ftl | sort > "$tmp/$l"
+  [ "$(sort "$tmp/$l" | uniq -d | wc -l)" -eq 0 ] || { echo "duplicate keys in $l:"; sort "$tmp/$l" | uniq -d; exit 1; }
+done
+status=0
+for l in en de; do
+  missing=$(comm -23 "$tmp/used" "$tmp/$l")
+  [ -z "$missing" ] || { echo "used in QML, missing in $l/gui.ftl:"; echo "$missing"; status=1; }
+done
+diff=$(diff "$tmp/en" "$tmp/de") || { echo "en and de differ:"; echo "$diff"; status=1; }
+unused=$(comm -13 "$tmp/used" "$tmp/en")
+[ -z "$unused" ] || { echo "defined but unused (warning):"; echo "$unused"; }
+# No literal UI text: Text/Label items must not assign a quoted string to text:.
+lit=$(grep -rnE '^\s*(text|title|placeholderText|label|hint):\s*"[^"]*[A-Za-z]' qml || true)
+[ -z "$lit" ] || { echo "literal texts in QML:"; echo "$lit"; status=1; }
+[ $status -eq 0 ] && echo "gui texts ok: $(wc -l < "$tmp/used") keys used, $(wc -l < "$tmp/en") defined"
+exit $status

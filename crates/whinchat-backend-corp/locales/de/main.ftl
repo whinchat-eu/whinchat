@@ -266,3 +266,8 @@ duration-full =
         *[other] { $sec } Sekunden
     }
 
+
+media-image = Bild
+media-video = Videoclip
+tab-name-too-long = Der Tabname darf höchstens 128 Zeichen lang sein.
+send-spam-detected = Diese Nachricht entspricht möglicherweise nicht den Teams-Standards. Bearbeite sie und versuche es erneut.

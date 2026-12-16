@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The chat service thread properties that hold the tabs of a chat or a
-//! channel (`tab::{guid}`): the part of OST's tab adding that reading and
+//! channel (`tab::{guid}`): the part of the app's tab adding that reading and
 //! removing tabs need. Adding tabs is not taken over.
 
 use anyhow::{Context, Result, bail};
@@ -98,7 +98,7 @@ pub async fn remove_property(client: &TeamsClient, thread_id: &str, tab_id: &str
 }
 
 /// A tab's name as Teams shows it: the stored name is URI-encoded (Teams
-/// keeps `encodeURIComponent(name)`, e.g. "OST%20Notebook") and shown
+/// keeps `encodeURIComponent(name)`, e.g. "Team%20Notebook") and shown
 /// decoded; a name that doesn't decode is shown as it is.
 pub fn display_name(stored: &str) -> String {
     crate::text::percent_decode_strict(stored).unwrap_or_else(|| stored.to_string())
@@ -106,8 +106,8 @@ pub fn display_name(stored: &str) -> String {
 
 /// The name Teams stores for a new or renamed tab (worker module 850195
 /// `l`): `encodeURIComponent` of the (decoded, trimmed) name, with " (n)"
-/// added when another tab here already has that name ("OST test list" →
-/// "OST%20test%20list (1)").
+/// added when another tab here already has that name ("test list" →
+/// "test%20list (1)").
 pub fn stored_name(name: &str, others: &[String]) -> String {
     let encoded = tabs::encode_uri_component(&display_name(name.trim()));
     let plain = display_name(&encoded);
@@ -201,7 +201,7 @@ async fn put_property(
 /// A channel meeting's tabs live on its channel post, not on a thread:
 /// the channel and post of `id` when it names a post
 /// (`<channel>;messageid=<post>`). Captured on winpc 2026-11-29 adding a
-/// Website tab to "Design review" (OST Test Team > General) with its page's
+/// Website tab to "Design review" (Test Team > General) with its page's
 /// "+": `PUT {chatsvc}/v1/users/ME/conversations/{channel}/messages/{post}/
 /// properties?name=tab::{id}` with the tab JSON, and Remove the same PUT
 /// with `""`.

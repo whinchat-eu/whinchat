@@ -29,6 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entry in `assets/linux`, and `scripts/dev.sh install` puts the icons into the
   hicolor theme under `~/.local/share/icons`.
 
+- `whinchat-gui`: the Qt Quick front end (`whinchat`), built with cxx-qt. A Qt-free
+  core talks to the backends through the `Backend` trait only, several backends
+  at once, with a demo backend (`--demo`). The interface covers sign-in (a window of the
+  app with Qt WebEngine, including a prompt for security keys and passkeys, or a
+  device code), accounts, conversations with unread markers, history,
+  sending, live incoming messages, presence and settings (language, theme).
+  Own design with a light and a dark theme from the logo colours, Phosphor
+  icons (MIT) and Atkinson Hyperlegible (OFL); all texts through Fluent.
+- `scripts/dev.sh install` installs the GUI, the desktop entry and the icons;
+  `packaging/arch/PKGBUILD` is a draft.
+- The notes chat is part of the conversation list of every account.
+
 ### Changed
 
 - Sign-in and error texts no longer mention OST, teams-cli or a text UI.
@@ -38,8 +50,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keyring access uses `keyring-core` with the Secret Service store, which
   removes three unmaintained crates from the dependency tree.
 - Test data uses placeholder names, addresses and ids only.
+- CI checks out with `actions/checkout@v7` (the repository uses SHA-256 object ids) and
+  installs the Qt development packages.
+- The chat sync is skipped for personal accounts, which have no such service.
+- Cleanup: comments no longer refer to the former project, its CLI or UI toolkit; confirmations log through `tracing`; the `test-support` feature builds; the policy example path in the licence notes is complete.
+
+### Fixed
+
+- Pushed messages keep their send time; presence pushes for the own account
+  reach the GUI; the event stream ends at sign-out.
+- An HTTP 401 asks for a new sign-in instead of showing a service error.
+- After an account switch no chats, caches or sends of the earlier account
+  remain; a retry that was in flight is sent again after a restart.
+- The GUI keeps its scroll position on updates, follows new messages to the
+  real end, shows no 1970 dates for unknown times and names yesterday
+  correctly across a clock change.
+- A second sign-in answer no longer breaks the running sign-in; a language
+  switch also translates the shown error and the notes title.
+- The edit box keeps spaces between formatted words; more preview and error
+  texts are translated.
+- Smaller fixes: paging of tagged contacts, failed app lookups are not kept,
+  tab rename checks, link texts in tab descriptions, Trouter frame checks,
+  the keyring switch of the command line, Ctrl+C in `watch`.
 
 ### Security
 
 - Secret scan with gitleaks (pre-commit hook and CI), `cargo audit` and
   `cargo deny` in CI.
+- Fixes from a security review: terminal escapes in command line output,
+  size limits for downloads, token caches and table layouts, checked broker
+  requests and link-app patterns, token hosts for the chat service
+  aggregator, a pinned gitleaks checksum in CI.

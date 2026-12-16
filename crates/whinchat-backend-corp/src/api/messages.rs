@@ -700,7 +700,7 @@ pub struct MessageView {
     pub bot_kind: String,
     pub time: String,
     pub mine: bool,
-    /// Sanitised HTML for display (a subset Qt renders), "" when deleted.
+    /// Sanitised HTML for display (a subset the UI toolkit renders), "" when deleted.
     pub html: String,
     /// Plain text (search, notifications, accessibility).
     pub text: String,
@@ -1072,7 +1072,7 @@ pub struct RecapRecording {
     doc_id: String,
     #[serde(skip)]
     timestamp: String,
-    /// The recording's title ("Call with OST Test 3"): a 1:1 call's card.
+    /// The recording's title ("Call with Test 3"): a 1:1 call's card.
     #[serde(skip)]
     title: String,
     /// Who recorded it (`RecordingInitiatorId`, an MRI): the older
@@ -1127,7 +1127,7 @@ fn call_id_of(content: &str) -> String {
 /// that carry its call id. A meeting's or group call's end gives its
 /// subject and times, as on its ended row. A 1:1 call's chat has no end
 /// of the call, so its card is the recording's (Teams' Details on testpc1,
-/// 2026-12-12: "Call with OST Test 3" over the recording's span).
+/// 2026-12-12: "Call with Test 3" over the recording's span).
 pub fn recap_of_call(
     raw: &[serde_json::Value],
     call_id: &str,
@@ -1511,7 +1511,7 @@ impl ChatEvent {
 }
 
 /// A meeting recording message (`RichText/Media_CallRecording`) as Teams'
-/// control rows show it (seen in OST calendar test on winpc, 2026-11-10;
+/// control rows show it (seen in calendar test on winpc, 2026-11-10;
 /// docs/spec/message-types.md §17):
 /// - `RecordingStarted`: "{initiator} started recording." (Record icon);
 /// - `RecordingStopped`: "{terminator} stopped recording." (`RecordStop`);
@@ -1609,10 +1609,10 @@ pub fn chat_event(message_type: &str, content: &str) -> Option<ChatEvent> {
     // A message pinned or unpinned (PinnedItemsUpdate): Teams has a
     // renderer for it ("{name} pinned a message.") but its timeline's
     // message types leave it out, and Teams desktop shows no row when a
-    // message is pinned, only the pinned banner (testpc1, OST perf chat 18,
+    // message is pinned, only the pinned banner (testpc1, perf chat 18,
     // 2026-12-09; TASK-0616). None here either.
     // Meeting chats send members joining and leaving as JSON
-    // ({"initiator", "members": [{"id", "friendlyname"}]}), seen in OST
+    // ({"initiator", "members": [{"id", "friendlyname"}]}), seen in a
     // calendar test for its guests.
     if content.trim_start().starts_with('{')
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(content)
@@ -1789,7 +1789,7 @@ pub fn backroom_event_text(
     let ts = &e.targets;
     let self_join = e.kind == "SelfJoined" || (ts.len() == 1 && ts[0] == e.actor);
     // Someone added by another (not adding themselves too): Teams' plain
-    // meeting-chat line, without shared history ("OST Test 1 added OST
+    // meeting-chat line, without shared history ("Test 1 added
     // Test 3 to the chat.", seen on winpc 2026-11-20).
     if !self_join && !e.actor_added {
         let plain = ChatEvent {
@@ -2562,7 +2562,8 @@ pub async fn name_events(client: &TeamsClient, chat_id: &str, out: &mut [Message
     }
     for f in out.iter_mut().filter_map(|m| m.forward.as_mut()) {
         if f.sender_name.is_empty() {
-            f.sender_name = cached_name(&f.sender_mri).unwrap_or_else(|| "Unknown user".into());
+            f.sender_name = cached_name(&f.sender_mri)
+                .unwrap_or_else(|| crate::i18n::tr_id("Unknown user", "messaging:kmddh5x4"));
         }
     }
     let meeting = chat_id.starts_with("19:meeting_");
@@ -2719,7 +2720,7 @@ fn odsl_strings(v: &serde_json::Value) -> serde_json::Map<String, serde_json::Va
 
 /// An ODSL statement as the command Teams' renderer draws (the augloop
 /// resolver's statement → command map, `rt`, then 541316's renderers), for
-/// the commands OST draws; Null for the rest:
+/// the commands the app draws; Null for the rest:
 /// - `plan` (`PlanCommand`, `kc`): a plan's title, its tasks (a hierarchy
 ///   when any has a parent or is a summary task), DRAFT or SAVED, the
 ///   save status and the service's strings;
@@ -2992,7 +2993,7 @@ pub fn reasoning_view(arg: impl Fn(&str) -> serde_json::Value) -> serde_json::Va
 ///   whole value) as JSON;
 /// - `openUrl` with an http(s) address;
 /// - `Action.ODSL`: Copilot's own statements (kind "odsl"; counted, not
-///   drawn by OST).
+///   drawn by the app).
 ///
 /// Whether a suggested action's mention id is an MRI as Teams writes them
 /// (`8:orgid:<guid>`, `28:<app id>`, `8:live:.cid.…`): a type prefix and
@@ -3131,7 +3132,7 @@ pub fn suggested_actions(v: Option<&serde_json::Value>) -> Vec<serde_json::Value
 /// instance, the same id its messages carry as fromAppMetadata.id. Teams
 /// words that row "{agent} was added to the channel." (posts layout);
 /// in a threads-layout channel it shows no row (seen on winpc 2026-11-21,
-/// "OST TEST 206 agent G"). Such events become `AgentAdded`.
+/// "TEST 206 agent G"). Such events become `AgentAdded`.
 pub fn mark_agent_adds(out: &mut [MessageView]) {
     let agents: std::collections::HashSet<String> = out
         .iter()
@@ -3156,7 +3157,7 @@ pub fn mark_agent_adds(out: &mut [MessageView]) {
 /// up), so order by arrival time; ids are arrival milliseconds.
 /// A message sent twice (a retried send: the same sender and
 /// clientmessageid under two ids) shows once, as Teams keys its messages
-/// by clientmessageid (seen in OST threads test, 2026-11-30: OST Test 1's
+/// by clientmessageid (seen in threads test, 2026-11-30: Test 1's
 /// "Looks good…" stored as 1795757982126 and 1795757986832, shown once).
 /// The last to arrive stays (the copy the service's notifications name:
 /// test-account1's Activity item for that reply links 1795757986832).
@@ -3199,11 +3200,8 @@ struct ChannelMeeting {
 /// `<conversationUrl>`.
 fn channel_meeting(m: &serde_json::Value, content: &str) -> ChannelMeeting {
     let props = m.get("properties");
-    let meeting: serde_json::Value = props
-        .and_then(|p| p.get("meeting"))
-        .and_then(|v| v.as_str())
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default();
+    // (As the message's header reads it: a JSON string or an object.)
+    let meeting = meeting_prop(m);
     let tag = |t: &str| {
         content
             .split(&format!("<{t}>"))
@@ -3224,7 +3222,7 @@ fn channel_meeting(m: &serde_json::Value, content: &str) -> ChannelMeeting {
     };
     ChannelMeeting {
         join_url: s(&meeting, "meetingJoinUrl"),
-        title: s(&meeting, "meetingtitle"),
+        title: meeting_title_of(&meeting),
         started_at,
         conversation_url: tag("conversationUrl"),
         linked_root: props.map_or_default(|p| s(p, "linkedRootMessageId")),
@@ -3270,7 +3268,7 @@ pub fn merge_pages(older: &[MessageView], newest: Vec<MessageView>) -> Vec<Messa
     all
 }
 
-/// A message from the chat service as OST shows it (for streams outside a
+/// A message from the chat service as the app shows it (for streams outside a
 /// chat's timeline, such as scheduled drafts).
 pub fn message_view(m: &serde_json::Value, me: &str, own_name: &str) -> Option<MessageView> {
     view_of(m, me, own_name)
@@ -3568,12 +3566,12 @@ fn view_of(m: &serde_json::Value, me: &str, own_name: &str) -> Option<MessageVie
     }
     let text = if text.is_empty() && !videos.is_empty() {
         // Teams' default text for a clip (videoMessage.video_preview_default_text).
-        "Video Clip".to_string()
+        crate::i18n::tr("Video Clip")
     } else if text.is_empty() && (!images.is_empty() || !media.is_empty()) {
-        "Image".to_string()
+        crate::i18n::tr("Image")
     } else if text.is_empty() && !cards.is_empty() {
         // Teams' preview of a message that is only cards.
-        "Sent a card".to_string()
+        crate::i18n::tr_id("Sent a card", "messaging:k8dmn31tp")
     } else {
         text
     };
@@ -3931,7 +3929,7 @@ fn reactions_counted(
     mine
 }
 
-/// Reduce Teams message HTML to the subset Qt's rich text renders safely:
+/// Reduce Teams message HTML to the subset the UI toolkit's rich text renders safely:
 /// paragraphs, line breaks, emphasis, lists, code, quotes and links. Emoji
 /// images become their alt text, other tags and all attributes except a
 /// link's href are dropped. A web address that isn't in a link stays text,
@@ -4075,7 +4073,7 @@ fn sanitize_core(
     let mut open_spans = 0usize;
     // Kept elements open now (by name, innermost last), tables among
     // them, and the opening tags dropped for nesting too deep (by name:
-    // their closing tags go too), as html_safe limits nesting: Qt's rich
+    // their closing tags go too), as html_safe limits nesting: the UI toolkit's rich
     // text has no limit of its own. Only a closing tag that matches an
     // open element closes anything (a stray `</b>` can't make room for
     // more nesting, release candidate 3 M-5).
@@ -4786,7 +4784,7 @@ pub fn edit_form(
             }
             let num = |k: &str| attr(pic, k).and_then(|v| v.parse().ok()).unwrap_or(0u32);
             let title = attr(pic, "alt").unwrap_or_default();
-            // A GIF or sticker keeps its address as QML may load it.
+            // A GIF or sticker keeps its address as the front end may load it.
             let (kind, (w, h), url) = match media_kind(pic) {
                 Some(("gif", u)) => ("gif", fit(num("width"), num("height"), 444, 250), u),
                 Some((_, u)) => ("sticker", (180, 180), u),
@@ -4902,7 +4900,7 @@ fn mentions_as_tokens(html: &str, mentions: &[(String, String)]) -> String {
     let mut rest = html;
     let mut k = 0;
     // Whether the last mention was a word of a person mentioned one span
-    // per word (the older form, as OST and Teams sent a person before
+    // per word (the older form, as the app and Teams sent a person before
     // Teams 26304): those words are edited, and sent, as they were.
     let mut in_word_run = false;
     while let Some(i) = rest.find("<span class=\"mention") {
@@ -4974,7 +4972,7 @@ fn mentions_as_tokens(html: &str, mentions: &[(String, String)]) -> String {
     out
 }
 
-/// HTML without the line breaks and spaces between its tags (Qt's editor
+/// HTML without the line breaks (and spaces with them) between its tags (the UI toolkit's editor
 /// would keep them as a space, sent back as `<p> </p>`).
 fn between_tags_trimmed(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
@@ -4983,7 +4981,9 @@ fn between_tags_trimmed(html: &str) -> String {
         out.push_str(&rest[..=i]);
         rest = &rest[i + 1..];
         let ws = rest.len() - rest.trim_start().len();
-        if rest[ws..].starts_with('<') {
+        // (Only a run with a line break: a space between two formatted
+        // words or two mentions is the text's own.)
+        if rest[ws..].starts_with('<') && rest[..ws].contains(['\n', '\r']) {
             rest = &rest[ws..];
         }
     }
@@ -5194,8 +5194,8 @@ fn without_empty_paragraphs(html: &str) -> String {
 }
 
 /// Whether an `<img>` tag is a GIF or sticker from the fun picker, which,
-/// and its address as QML may load it (`qt_picture_url`: Teams' sticker
-/// CDN or Giphy's media hosts only, however Qt reads it).
+/// and its address as the front end may load it (`qt_picture_url`: Teams' sticker
+/// CDN or Giphy's media hosts only, however the UI toolkit reads it).
 fn media_kind(tag: &str) -> Option<(&'static str, String)> {
     let src = attr(tag, "src")?;
     let sticker = attr(tag, "itemtype").is_some_and(|t| t.ends_with("schema.skype.com/Sticker"));
@@ -5209,8 +5209,8 @@ fn media_kind(tag: &str) -> Option<(&'static str, String)> {
     }
 }
 
-/// A GIF's address as QML may load it: Giphy's media hosts only, however
-/// Qt reads it (`qt_picture_url`); None for any other address.
+/// A GIF's address as the front end may load it: Giphy's media hosts only, however
+/// the UI toolkit reads it (`qt_picture_url`); None for any other address.
 pub fn gif_picture_url(src: &str) -> Option<String> {
     super::qt_picture_url(src, |h| h.starts_with("media") && h.ends_with(".giphy.com"))
 }
@@ -5356,7 +5356,7 @@ pub fn is_ams_url(url: &str) -> bool {
 pub const INLINE_IMAGE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// (Up to [`INLINE_IMAGE_MAX_BYTES`], and only a raster picture: the
-/// sender chose the object, and QML shows the file with Qt's loaders.)
+/// sender chose the object, and the front end shows the file with the UI toolkit's loaders.)
 pub async fn fetch_image(client: &TeamsClient, url: &str) -> Result<Vec<u8>> {
     anyhow::ensure!(is_ams_url(url), "Not a Teams media URL");
     let bytes = client.ams_get_capped(url, INLINE_IMAGE_MAX_BYTES).await?;
@@ -6461,6 +6461,13 @@ pub async fn conversation_state(
 static KNOWN_READ: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> =
     std::sync::Mutex::new(None);
 
+/// Forget the read positions (signing out or in: they are the account's).
+pub(crate) fn forget_read_positions() {
+    *KNOWN_READ
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 /// Note a read position for `chat_id` (kept only if it's later than the
 /// one known).
 pub fn remember_read_position(chat_id: &str, position: u64) {
@@ -6637,11 +6644,11 @@ pub async fn set_read_receipts_enabled(client: &TeamsClient, on: bool) -> Result
     Ok(())
 }
 
-/// Turn the rich text Qt's editor produces (`getFormattedText`: a full HTML
+/// Turn the rich text the UI toolkit's editor produces (`getFormattedText`: a full HTML
 /// document with styled spans) into the small, safe HTML Teams sends:
 /// paragraphs, line breaks, b/i/u/s, lists and http(s) links. Everything
 /// else (head, styles, fonts, colours, scripts) is dropped; text keeps the
-/// escaping Qt gave it.
+/// escaping the UI toolkit gave it.
 pub fn teams_html_from_editor(qt: &str) -> String {
     teams_html_and_mentions(qt).0
 }
@@ -6666,7 +6673,7 @@ pub struct OutMention {
 }
 
 /// What lies between two links of one pick, when it is only spaces or
-/// nothing, maybe in formatting opened and closed there (Qt puts a
+/// nothing, maybe in formatting opened and closed there (the UI toolkit puts a
 /// formatted space between a bold mention's words in `<b>&nbsp;</b>`, or
 /// in a style span of its own): whether there is a space (two words) or
 /// not (one word in two runs, part of it formatted). None for anything
@@ -6771,8 +6778,8 @@ pub fn compose_media_html(m: &ComposeMedia) -> String {
                 id = escape(&m.id),
             )
         }
-        // A picture pasted into the box (measured on winpc 2026-11-20, "OST
-        // TEST 203 pasted picture"): in its own paragraph at its own size,
+        // A picture pasted into the box (measured on winpc 2026-11-20, "TEST 203
+        // pasted picture"): in its own paragraph at its own size,
         // uploaded to AMS (`id` the object, `url` its imgo view), with
         // Teams' inline-image attributes and the file's size.
         "pasted" => format!(
@@ -7145,8 +7152,8 @@ pub fn teams_html_with_media(qt: &str, media: &[ComposeMedia]) -> (String, Vec<O
                     open_wrapped = grouped;
                     if grouped {
                         // As Teams 26304 posts a team, channel, tag or
-                        // person mention ("OST TEST 428", OST Test Team and
-                        // OST Test 3, on winpc): its editor's read-only
+                        // person mention ("TEST 428", Test Team and
+                        // Test 3, on winpc): its editor's read-only
                         // wrapper stays.
                         out.push_str(&format!(
                             "<readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"{itemid}\">"
@@ -7226,7 +7233,7 @@ mod compose_media_tests {
 
     #[test]
     fn formatting_bar_output_is_sent_as_teams_sends_it() {
-        // What the compose box's RichText exports for "OST TEST 66"…
+        // What the compose box's RichText exports for "TEST 66"…
         let ours = r#"<blockquote><p><span style="background-color:#FDD472">OST TEST 66 highlighted</span></p></blockquote><p><span style="background-color:#FDD472; color:#B6424C">red text</span></p><p><span style="font-size:24px">large text</span></p>"#;
         let (html, _) = teams_html_and_mentions(ours);
         // …goes out as Teams sent it (its line breaks aside; Teams' reset
@@ -7346,8 +7353,8 @@ pub fn favorites_from_properties(json: &str) -> Vec<String> {
 
 /// Chats with messages from someone else newer than our read horizon:
 /// every one of them, as Teams' full sync knows them (TASK-0707: a chat
-/// past the service's latest hundred, OST TEST 348 invite or "Event
-/// group: Quarterly all-hands", was read in OST and unread in Teams).
+/// past the service's latest hundred, TEST 348 invite or "Event
+/// group: Quarterly all-hands", was read in the app and unread in Teams).
 pub async fn unread_chat_ids(client: &TeamsClient) -> Result<Vec<String>> {
     Ok(chat_unread_pages(client, ALL_CONVERSATION_PAGES)
         .await?
@@ -7572,7 +7579,7 @@ pub fn is_unread(conv: &serde_json::Value, me: &str) -> bool {
     // any other (a call recording, a card) is read only by the horizon
     // since Teams' minBackCompatMessageTimestampMs, with
     // enableRemoveCustomMsgFromMeBolding (live on, ECS 2026-11-29; "Event
-    // group: Quarterly all-hands" is bold for OST Test 2 on Teams web).
+    // group: Quarterly all-hands" is bold for Test 2 on Teams web).
     let kind = last
         .get("messagetype")
         .and_then(|k| k.as_str())
@@ -7604,7 +7611,7 @@ mod quote_tests {
     fn a_pick_ends_without_a_space_as_teams_sends_it() {
         // TASK-0449: Teams' editor puts no space after a picked person,
         // only word joiners, and sends a message ending in the mention as
-        // "…</readonly></p>" ("OST TEST 449", winpc 2026-12-02). The compose
+        // "…</readonly></p>" ("TEST 449", winpc 2026-12-02). The compose
         // box puts one joiner after the pick.
         let mri = "8:orgid:00000000-0000-4000-8000-000000000017";
         let words = |pick: &str| {
@@ -7686,8 +7693,8 @@ mod quote_tests {
         assert_eq!(j[0]["@type"], "http://schema.skype.com/Mention");
         assert_eq!(j[0]["mentionType"], "person");
         // A team, a channel, a tag and General picked in @, one link per
-        // word as the compose box has them (Qt's export), go out as Teams
-        // 26304 posted them ("OST TEST 428", OST Test Team > OST test
+        // word as the compose box has them (the UI toolkit's export), go out as Teams
+        // 26304 posted them ("TEST 428", Test Team > test
         // channel, on winpc): one mention each, in its read-only wrapper.
         let team = "19:ekCPvoD9glVOIeBqbQQXdfV-vTnBPkGFtas97c_IYnA1@thread.tacv2";
         let ch2 = "19:e1974817d2fe48858ad1cb8f9df219bb@thread.tacv2";
@@ -7782,7 +7789,7 @@ mod quote_tests {
     fn person_picks_go_out_as_one_mention_in_teams_wrapper() {
         // A person picked in @, one link per word with the pick, as the
         // compose box exports it, goes out byte for byte as Teams 26304
-        // posted "OST TEST 435 person capture" (OST Test Team > OST test
+        // posted "TEST 435 person capture" (Test Team > test
         // channel, on winpc, read over CDP, then deleted): one mention with
         // the whole name, in the read-only wrapper, `itemscope` bare and
         // `itemid` a string.
@@ -7897,7 +7904,7 @@ mod quote_tests {
     /// a channel post's thread (Teams' post view), never yours to undo.
     #[test]
     fn others_deleted_messages_are_post_thread_tombstones() {
-        // OST Test 3's deleted reply in OST Test Team > General, as the
+        // Test 3's deleted reply in Test Team > General, as the
         // chat service gave it to test-account1 (2026-11-30).
         let m = serde_json::json!({"id": "1795831348390", "messagetype": "RichText/Html", "content": "",
             "from": "https://x/contacts/8:orgid:c3", "imdisplayname": "OST Test 3",
@@ -7964,8 +7971,8 @@ mod quote_tests {
 
     #[test]
     fn tag_mentions_send_and_highlight_as_teams() {
-        // As Teams posted "OST TEST 69 tag mention: @OST test tag check" in
-        // OST Test Team's General channel.
+        // As Teams posted "TEST 69 tag mention: @test tag check" in
+        // Test Team's General channel.
         let (html, m) = teams_html_and_mentions(
             r#"<p>OST TEST 69 tag mention: <a href="mention-tag:tmu3aacUko">OST test tag</a>&nbsp;check</p>"#,
         );
@@ -8009,7 +8016,7 @@ mod quote_tests {
     #[test]
     fn channel_and_team_mentions_highlight_posts() {
         let team = "19:ekCPvoD9glVOIeBqbQQXdfV-vTnBPkGFtas97c_IYnA1@thread.tacv2";
-        // As Teams posted "OST TEST 60" (a channel and a team mention).
+        // As Teams posted "TEST 60" (a channel and a team mention).
         let mentions = serde_json::json!([
             {"@type": "http://schema.skype.com/Mention", "itemid": 0, "mri": team, "mentionType": "channel", "displayName": "General"},
             {"@type": "http://schema.skype.com/Mention", "itemid": 1, "mri": team, "mentionType": "team", "displayName": "OST Test Team"}
@@ -8053,7 +8060,7 @@ mod quote_tests {
     #[test]
     fn shared_contacts_read_and_send_as_teams_does() {
         let png = SHARE_CONTACT_IDCARD_PNG.trim();
-        // As Teams sent "OST TEST 64" (Share someone's contact info).
+        // As Teams sent "TEST 64" (Share someone's contact info).
         let wire = format!(
             "<p><span title=\"ID card\" type=\"(idcard)\" class=\"animated-emoticon-20-idcard\" itemscope=\"Share_Contact_Card\"><img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"idcard\" src=\"data:image/png;base64,{png}\" title=\"ID card\" alt=\"\u{1FAAA}\" style=\"width:20px; height:20px\"></span><span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"Share_Contact_Card\" itemid=\"0\">Rudy Example</span>&nbsp; OST TEST 64 shared contact</p>"
         );
@@ -8093,7 +8100,7 @@ mod quote_tests {
 
     #[test]
     fn odsl_commands_read_as_teams_draws_them() {
-        // Captured from a Channel Agent on winpc (2026-11-22, "OST TEST 246
+        // Captured from a Channel Agent on winpc (2026-11-22, "TEST 246
         // agent"): a draft plan (typed object arguments), a Planner task, a
         // meeting to schedule and two bot-mention buttons.
         let plan = &super::odsl_statements(
@@ -8192,7 +8199,7 @@ mod quote_tests {
     #[test]
     fn agent_loop_link_unfurls_in_place() {
         // A Channel Agent's answer with a Loop page (captured 2026-11-22,
-        // "OST TEST 206 agent I"): the FluidAutoEmbedLink becomes a Loop
+        // "TEST 206 agent I"): the FluidAutoEmbedLink becomes a Loop
         // part where the link was; the emoticon before it stays in the text.
         let content = "<p>\n<blockquote itemscope itemtype=\"http://schema.skype.com/Reply\" itemid=\"1795382862995\"><strong itemprop=\"mri\" itemid=\"8:orgid:00000000-0000-4000-8000-000000000001\">OST Test 1</strong><span itemprop=\"time\" itemid=\"1795382862995\"></span><p itemprop=\"preview\">OST TEST channel Agent OST TEST 206: create a weekly status report for this channel</p></blockquote>\n\n\n<p>Hi <span itemscope itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">OST Test 1</span>, here's this week's status report — since the channel launched today, it's a quiet note:</p>\n\n\n<p><span title=\"Page\" type=\"(1f4c4_pagefacingup)\" class=\"animated-emoticon-20-1f4c4_pagefacingup\" itemscope><img itemscope itemtype=\"http://schema.skype.com/Emoji\" itemid=\"1f4c4_pagefacingup\" src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/1f4c4_pagefacingup/default/20_f.png\" title=\"Page\" alt=\"📄\" style=\"width:20px;height:20px\" /></span> <a href=\"https://example.sharepoint.com/:fl:/r/sites/OSTTEST206agentI/Shared%20Documents/OST%20TEST%20channel/Generated%20Docs/Weekly%20Status%20Report%20%E2%80%94%20Week%20of%20Nov%2017%E2%80%9322,%202026.loop?d=w84f81467346c4a1e868204716bccb9e1&amp;csf=1&amp;web=1&amp;nav=cz0lMkZzaXRlcyUyRk9TVFRFU1QyMDZhZ2VudEkmZD1iIWtVbnUwSkVJMmtHV0FKclFzWjZxRkx4ZnpqTUp0ZUpDaHRGZERXaGtIRE9EWFZhdnZCWXNSTE82THU5MlhadkUmZj0wMVI0RUFLQ1RIQ1Q0SUkzQlVEWkZJTkFRRU9GVjRaT1BCJmM9JTJGJmZsdWlkPTEmcD0lNDBmbHVpZHglMkZsb29wLXBhZ2UtY29udGFpbmVy\" itemtype=\"http://schema.skype.com/FluidAutoEmbedLink\" title=\"https://example.sharepoint.com/:fl:/r/sites/osttest206agenti/shared%20documents/ost%20test%20channel/generated%20docs/weekly%20status%20report%20%e2%80%94%20week%20of%20nov%2017%e2%80%9322,%202026.loop?d=w84f81467346c4a1e868204716bccb9e1&amp;csf=1&amp;web=1&amp;nav=cz0lmkzzaxrlcyuyrk9tvfrfu1qymdzhz2vudekmzd1iiwtvbnuwskvjmmthv0fkclfzwjzxrkx4znpqtup0zupdahrgzerxagtire9ewfzhdnzcwxnste82thu5mlhadkumzj0wmvi0ruflq1riq1q0sukzqlvewkzjtkfrru9gvjrat1bcjmm9jtjgjmzsdwlkptemcd0lndbmbhvpzhglmkzsb29wlxbhz2uty29udgfpbmvy\">Weekly Status Report — Week of Nov 17–22, 2026</a></p>\n\n\n<p>To set up a recurring weekly routine, what day and time would you like the report posted? (e.g., \"every Monday at 9 AM\")</p>\n\n</p>";
         let m = serde_json::json!({"id": "1795382871609", "messagetype": "RichText/Html", "content": content, "from": "https://x/contacts/28:00000000-0000-4000-8000-000000000032", "imdisplayname": "Project-Agent-Prod"});
@@ -8271,7 +8278,7 @@ mod quote_tests {
     #[test]
     fn teams_formatting_reads_as_teams_shows_it() {
         let m = |c: &str| serde_json::json!({"id": "1", "messagetype": "RichText/Html", "content": c, "from": "https://x/contacts/8:orgid:them", "imdisplayname": "Them"});
-        // As Teams sent "OST TEST 66": a quote, highlight, colour, size.
+        // As Teams sent "TEST 66": a quote, highlight, colour, size.
         let fmt = "<blockquote>\r\n<p><span style=\"background-color:#FDD472\">OST TEST 66 highlighted</span></p>\r\n</blockquote>\r\n<p><span style=\"background-color:#FDD472; color:#B6424C\">red text</span></p>\r\n<p><span style=\"background-color:inherit; color:inherit; font-size:x-large\">large text</span></p>\r\n<p>&nbsp;</p>";
         let v = view_of(&m(fmt), "8:orgid:me", "Me").unwrap();
         assert_eq!(v.html, "");
@@ -8283,7 +8290,7 @@ mod quote_tests {
             v.flow[1].html,
             "<p><span style=\"background-color:#fdd472; color:#b6424c\">red text</span></p>\r\n<p style=\"line-height:34px\"><span style=\"font-size:24px\">large text</span></p>\r\n<p>&nbsp;</p>"
         );
-        // As Teams sent "OST TEST 68": text, then a code block.
+        // As Teams sent "TEST 68": text, then a code block.
         let code = "<p>OST TEST 68 code block:</p>\r\n<p></p>\r\n<p itemtype=\"http://schema.skype.com/CodeBlockEditor\" id=\"x_codeBlockEditor-1b8c\">\r\n&nbsp;</p>\r\n<pre class=\"language-plaintext\" itemid=\"codeBlockEditor-1b8c\"><code>let x = 1;\nlet y = x &lt; 2;</code></pre>";
         let v = view_of(&m(code), "8:orgid:me", "Me").unwrap();
         assert_eq!(v.html, "<p>OST TEST 68 code block:</p>");
@@ -8609,7 +8616,7 @@ mod quote_tests {
 
     #[test]
     fn edit_extras_as_teams_edit_box() {
-        // Shaped as Teams' edit PUTs captured on winpc 2026-11-23 (OST TEST
+        // Shaped as Teams' edit PUTs captured on winpc 2026-11-23 (TEST
         // 95 in test-account1's own chat): delivery option, a file added then
         // taken out, a Loop component.
         let kept =
@@ -8689,7 +8696,7 @@ mod quote_tests {
 
     #[test]
     fn edit_keeps_or_drops_clips_and_loops_as_teams() {
-        // "OST TEST 263 edit tools" (test-account1's own chat, 2026-11-24): a
+        // "TEST 263 edit tools" (test-account1's own chat, 2026-11-24): a
         // clip over the text and a Loop component; Teams' PUTs after taking
         // out the clip, then the Loop component.
         let video = "<video src=\"https://us-api.asm.skype.com/v1/objects/0-wus-d10-abc/views/video\" cardId=\"3fa8\" itemscope itemtype=\"http://schema.skype.com/AMSVideo\" data-duration=\"PT3S\" width=\"1280\" height=\"720\">Video-Clip</video>";
@@ -8747,7 +8754,7 @@ mod quote_tests {
 
     #[test]
     fn post_edit_as_teams_post_composer() {
-        // "OST TEST 265 plain post" (OST test channel, 2026-11-24): Change
+        // "TEST 265 plain post" (test channel, 2026-11-24): Change
         // permissions to You and moderators, saved with Post.
         let original = serde_json::json!({
             "id": "1795481657152", "conversationid": "19:782662e702f14fa7b33f95096b357dd8@thread.tacv2",
@@ -8900,8 +8907,8 @@ mod tests {
 
     #[test]
     fn channel_agent_is_named_after_its_app() {
-        // The Channel Agent's welcome in "OST TEST 206 agent F2" (2026-11-21):
-        // Teams shows "OST TEST channel Agent" with its "AI agent" tag.
+        // The Channel Agent's welcome in "TEST 206 agent F2" (2026-11-21):
+        // Teams shows "TEST channel Agent" with its "AI agent" tag.
         let m = serde_json::json!({"id": "1795280517037", "messagetype": "RichText/Html", "content": "<p>Hi, I'm your Channel Agent</p>",
             "from": "https://x/v1/users/ME/contacts/28:00000000-0000-4000-8000-000000000032", "imdisplayname": "Project-Agent-Prod",
             "originalarrivaltime": "2026-11-21T17:01:57.0370000Z",
@@ -8988,11 +8995,11 @@ mod tests {
                 )
             ]
         );
-        // "tasks" is a command OST draws (an empty task list here).
+        // "tasks" is a command the app draws (an empty task list here).
         assert_eq!(st[0]["command"]["kind"], "tasks");
         assert!(st[1]["command"].is_null());
         assert!(super::odsl_statements("not json").is_empty());
-        // A Channel Agent's reasoning (captured in "OST TEST 206 agent I",
+        // A Channel Agent's reasoning (captured in "TEST 206 agent I",
         // 2026-11-22; trimmed): its steps' chain of thought, the service's
         // header text.
         let iterations = serde_json::json!([
@@ -9047,7 +9054,7 @@ mod tests {
         assert_eq!(super::bot_kind_of(Some(&meta)), "QuestionsSummarization");
         assert_eq!(super::bot_kind_of(Some(&serde_json::json!("not json"))), "");
         assert_eq!(super::bot_kind_of(None), "");
-        // Its AddCustomApp ("OST TEST 206 agent G", 2026-11-21): the agent's
+        // Its AddCustomApp ("TEST 206 agent G", 2026-11-21): the agent's
         // app instance as the target.
         let add = serde_json::json!({"id": "1795280500000", "messagetype": "ThreadActivity/AddCustomApp",
             "content": "<AddCustomApp><eventtime>1</eventtime><initiator>8:orgid:me</initiator><target>00000000-0000-4000-8000-000000000033</target><DeprecatedTargetName></DeprecatedTargetName><targetName>OST TEST channel Agent</targetName><initiatorType>User</initiatorType></AddCustomApp>",
@@ -9067,7 +9074,7 @@ mod tests {
 
     #[test]
     fn polls_cards_name_who_sent_them() {
-        // OST TEST 126: the Polls bot's card, sent for OST Test 1.
+        // TEST 126: the Polls bot's card, sent for Test 1.
         let v = serde_json::json!([{ "displayName": "OST Test 1", "itemid": 0, "mentionType": "person", "mri": "8:orgid:00061461" }]);
         assert_eq!(super::on_behalf_of_name(Some(&v)), "OST Test 1");
         assert_eq!(
@@ -9601,7 +9608,7 @@ mod tests {
 
     #[test]
     fn unread_counts_any_message_by_someone_else_as_teams_does() {
-        // OST TEST 348 invite (test-account1, 2026-11-29): Rudy added test-account1,
+        // TEST 348 invite (test-account1, 2026-11-29): Rudy added test-account1,
         // who never opened the chat and then left it. Teams lists it as
         // unread (the Unread filter, bold, the Chat badge).
         let added = |by: &str| {
@@ -9619,7 +9626,7 @@ mod tests {
         seen["properties"]["consumptionhorizon"] =
             serde_json::json!("1795779617343;1795779700000;1795779617343");
         assert!(!is_unread(&seen, "8:orgid:me"));
-        // Your own call recording past the horizon (OST Test 2's "Event
+        // Your own call recording past the horizon (Test 2's "Event
         // group: Quarterly all-hands", never opened): unread, as Teams
         // shows it; the same from before minBackCompat: read.
         let recording = |id: &str| {
@@ -9658,7 +9665,7 @@ mod tests {
 
     #[test]
     fn text_after_a_picture_stays_after_it_and_edits_keep_pictures() {
-        // As OST's compose sends text, an emoticon, a GIF and more text.
+        // As the app's compose sends text, an emoticon, a GIF and more text.
         let c = r#"<p>Look <span title="Surprised" type="(surprised)" class="animated-emoticon-20-surprised" itemscope=""><img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="surprised" src="https://statics.teams.cdn.office.net/x/20_f.png" title="Surprised" alt="😮" style="width:20px; height:20px"></span></p><p>&nbsp;</p>
 <img src="https://media1.giphy.com/media/abc/giphy.gif" width="444" height="250" alt="Cat Dance (GIF Image)" style="height:auto; margin-top:4px; max-width:100%">
 <p>&nbsp;</p><p>after it</p>"#;
@@ -9784,7 +9791,7 @@ mod tests {
         let text_first = r#"<p>hi</p><p>&nbsp;</p><img src="https://media1.giphy.com/media/abc/giphy.gif" width="480" height="270" alt="Cat (GIF Image)"><p>&nbsp;</p>"#;
         let v = view_of(&m(text_first, "8:orgid:me"), "8:orgid:me", "Me").unwrap();
         assert_eq!((v.html.as_str(), v.flow.len()), ("<p>hi</p>", 0));
-        // A sticker, an emoticon line, then a GIF (as OST's fun picker test
+        // A sticker, an emoticon line, then a GIF (as the app's fun picker test
         // sent them): each in its place.
         let mixed = r#"<p>&nbsp;</p><img src="https://us-api.asm.skype.com/v1/objects/0-wus-d1-abc/views/imgo" width="240" height="180" itemtype="http://schema.skype.com/AMSImage" alt="Sticker image, hi" itemid="0-wus-d1-abc"><p>&nbsp;</p><p>wow</p><p>&nbsp;</p><img src="https://media1.giphy.com/media/abc/giphy.gif" width="444" height="250" alt="Cat (GIF Image)"><p>&nbsp;</p>"#;
         let v = view_of(&m(mixed, "8:orgid:them"), "8:orgid:me", "Me").unwrap();
@@ -9835,7 +9842,7 @@ mod tests {
                 .is_empty()
         );
         assert!(message_media(r#"<img src="https://evil.example/giphy.gif">"#).is_empty());
-        // QML loads the address through Qt, which reads the host after a
+        // the front end loads the address through the UI toolkit, which reads the host after a
         // `\@`, user info or a port differently from this check: none of
         // those is media, and an address that is goes as parsed.
         for src in [
@@ -9938,7 +9945,7 @@ mod tests {
 
     #[test]
     fn video_clips_show_where_teams_put_them() {
-        // OST TEST 135, recorded in Teams on winpc.
+        // TEST 135, recorded in Teams on winpc.
         let m = serde_json::json!({
             "id": "1", "messagetype": "RichText/Html", "from": "8:orgid:x", "imdisplayname": "OST Test 1",
             "composetime": "2026-11-14T06:03:08.930Z", "originalarrivaltime": "2026-11-14T06:03:08.930Z",
@@ -9993,7 +10000,7 @@ mod tests {
 
     #[test]
     fn picture_between_text_keeps_teams_lines() {
-        // As "OST TEST 246 image post" went out (2026-11-22): six lines,
+        // As "TEST 246 image post" went out (2026-11-22): six lines,
         // the picture, three lines. Teams draws no line for the break that
         // ends the first paragraph nor for the paragraph left open before
         // the picture; the second run keeps its leading blank line.
@@ -10029,7 +10036,7 @@ mod tests {
 
     #[test]
     fn tables_go_out_as_teams_sends_them_and_show_as_teams_draws_them() {
-        // OST's export of a 3x2 table ("OST TEST 111", as Teams sent it on
+        // The app's export of a 3x2 table ("TEST 111", as Teams sent it on
         // 2026-11-12 less its CRLFs).
         let qt = "<p>&nbsp;</p><table><tbody><tr><td><p>OST TEST 111</p></td><td><p>b</p></td></tr></tbody></table><p>&nbsp;</p>";
         let (html, _) = teams_html_and_mentions(qt);
@@ -10237,7 +10244,7 @@ mod paging_and_event_tests {
             "Ann, Bo and 2 others joined the event group chat OST TEST 217 town hall 2, for organizers, presenters and helpers of the event."
         );
         // added by someone else: the chat's plain line, no shared history
-        // (winpc: "OST Test 1 added OST Test 3 to the chat.")
+        // (winpc: "Test 1 added Test 3 to the chat.")
         let added = ChatEvent {
             actor_added: false,
             history_days: Some(0),
@@ -10275,7 +10282,7 @@ mod paging_and_event_tests {
     }
 
     /// TASK-0400 (D-11, D-12): a Meet now chat as Teams desktop showed
-    /// "OST AUDITD 1" (winpc, 2026-11-29): the organizer's own join reads
+    /// "AUDITD 1" (winpc, 2026-11-29): the organizer's own join reads
     /// "joined the conversation." (an `AddMember` of only themselves, Teams'
     /// self-join), a meeting's `MemberJoined` still "was invited to the
     /// meeting.", and the chat setting's control message.
@@ -10468,7 +10475,7 @@ mod paging_and_event_tests {
                 .collect::<Vec<_>>(),
             ["8:orgid:a", "8:orgid:b"]
         );
-        // OST layout test's conversion to threads (Teams, 2026-11-11).
+        // layout test's conversion to threads (Teams, 2026-11-11).
         let layout = "<modalityupdate><eventtime>1</eventtime><initiator>8:orgid:a</initiator><value>Conversational</value></modalityupdate>";
         let e = chat_event("ThreadActivity/ModalityUpdate", layout).unwrap();
         assert_eq!(
@@ -10481,8 +10488,8 @@ mod paging_and_event_tests {
             event_text(&e, &names, false),
             "The layout was changed to posts."
         );
-        // Adding Polls to OST group test (OST, 2026-11-09): the bot's
-        // AddMember is hidden; the app events read as Teams words them.
+        // Adding Polls to group test (2026-11-09): the bot's
+        // AddMember is hidden; the events read as Teams words them.
         let bot = "<addmember><eventtime>1794234644843</eventtime><initiator>8:orgid:a</initiator><target>28:00000000-0000-4000-8000-000000000035</target><detailedtargetinfo><id>28:00000000-0000-4000-8000-000000000035</id></detailedtargetinfo></addmember>";
         assert!(chat_event("ThreadActivity/AddMember", bot).is_none());
         let add = "<AddCustomApp><eventtime>1794234645103</eventtime><initiator>8:orgid:a</initiator><target>00000000-0000-4000-8000-000000000036</target><DeprecatedTargetName></DeprecatedTargetName><targetName>Polls</targetName><initiatorType>User</initiatorType></AddCustomApp>";
@@ -10494,7 +10501,7 @@ mod paging_and_event_tests {
             event_text(&e, &names, false),
             "Ann removed Polls from the chat."
         );
-        // Opening OST group test's Notes in Teams (2026-11-16, shortened).
+        // Opening group test's Notes in Teams (2026-11-16, shortened).
         let notes = "<fileadd><eventtime>1794824035822</eventtime><initiator>8:orgid:a</initiator><target><id>00061475</id><uri>https://x.sharepoint.com/contentstorage/CSP_b2c9/Document%20Library/19_ef21_thread_v2/loop_loopThread.loop?nav=cz0</uri><type>loop</type><subtype>loopthread</subtype><creator>8:orgid:a</creator><createdAt>1794824028156</createdAt></target></fileadd>";
         let e = chat_event("ThreadActivity/FileAdd", notes).unwrap();
         assert_eq!(e.kind, "NotesCreated");
@@ -10528,7 +10535,7 @@ mod paging_and_event_tests {
 
     #[test]
     fn threads_layout_replies_also_sent_to_the_channel() {
-        // As Teams sent "OST TEST 82" (Send to: thread and channel).
+        // As Teams sent "TEST 82" (Send to: thread and channel).
         let m = serde_json::json!({"id": "1794313462721", "messagetype": "RichText/Html", "content": "<p>OST TEST 82 thread and channel</p>", "from": "https://x/contacts/8:orgid:me", "imdisplayname": "Me", "rootMessageId": "1794312901896", "properties": {"isSharedInMain": true}});
         let v = view_of(&m, "8:orgid:me", "Me").unwrap();
         assert!(v.shared_in_main);
@@ -10544,8 +10551,8 @@ mod paging_and_event_tests {
 
     #[test]
     fn thread_read_state_from_rcmetadata() {
-        // As the service returned it for "OST threads test" after Teams'
-        // Mark as unread and OST reading the thread.
+        // As the service returned it for "threads test" after Teams'
+        // Mark as unread and reading the thread.
         let v = serde_json::json!({"rcMetadataList": [{"rcMetadata": {"ch": 1794315486744_i64, "chb": 1794313462719_i64, "chbv": 1794313949207_i64, "f": 2, "sl2": []}, "rootMessageId": 1794312901896_i64}]});
         let h = super::super::msgactions::horizons_from(&v);
         let t = h["1794312901896"];
@@ -10649,7 +10656,7 @@ mod paging_and_event_tests {
 
     #[test]
     fn meeting_chat_members_from_json_events() {
-        // As OST calendar test holds its guests leaving and joining.
+        // As calendar test holds its guests leaving and joining.
         let left = chat_event("ThreadActivity/MemberLeft", r#"{"eventtime":1794200002535,"initiator":"8:orgid:me","members":[{"id":"8:teamsvisitor:dfeeb0b8","friendlyname":"OST Guest 1"}]}"#).unwrap();
         let names = |id: &str| {
             if id == "8:teamsvisitor:dfeeb0b8" {
@@ -10707,10 +10714,18 @@ mod channel_meeting_tests {
         assert_eq!(c.linked_root, "");
         let linked = serde_json::json!({"properties": {"linkedRootMessageId": "1794373384701"}});
         assert_eq!(channel_meeting(&linked, "").linked_root, "1794373384701");
+        // The meeting as an object, its title as `meetingTitle`: read as
+        // the message's header reads it (the start kept the header's title).
+        let object = serde_json::json!({"properties": {"meeting": {"meetingTitle": "Test meeting", "meetingJoinUrl": "https://teams.example.com/l/x"}}});
+        let c = channel_meeting(&object, "");
+        assert_eq!(
+            (c.title.as_str(), c.join_url.as_str()),
+            ("Test meeting", "https://teams.example.com/l/x")
+        );
     }
 
-    /// A scheduled channel meeting's post (as the chat service sent "OST
-    /// TEST 265 channel meeting", ids shortened): its calendar card and
+    /// A scheduled channel meeting's post (as the chat service sent
+    /// "TEST 265 channel meeting", ids shortened): its calendar card and
     /// the header's title; a cancelled one.
     #[test]
     fn reads_a_scheduled_meetings_post() {
@@ -10763,11 +10778,11 @@ mod channel_meeting_tests {
         assert!(plain.scheduled_meeting.is_none() && plain.meeting_title.is_empty());
     }
 
-    /// A Meet now in a channel (as the chat service sent it in OST test
+    /// A Meet now in a channel (as the chat service sent it in a test
     /// channel, 2026-11-27, ids shortened): the call's root carries
     /// `properties.meeting` as `ScheduledMeetingCreated` with no title and
     /// the .NET zero date. Teams shows "Meeting in … ended" and no calendar
-    /// card (its card needs a start after 1970), so OST has no card either
+    /// card (its card needs a start after 1970), so the app has no card either
     /// (it showed "No title, Sunday, December 31, -0001").
     #[test]
     fn a_meet_now_posts_zero_date_has_no_meeting_card() {

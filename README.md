@@ -30,22 +30,42 @@ What exists today:
 - `whinchat-backend-corp`: the Microsoft Teams backend, implementing the trait
   (accounts, conversations, messages, presence, live events).
 - `whinchat-cli`: a small command-line client on top of the trait.
+- `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
+  trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
+  unread markers, history, sending, live incoming messages, presence, English
+  and German texts (Fluent), light and dark theme. Several backends can run at
+  the same time; `whinchat --demo` starts with synthetic data and no network.
 
-There is no graphical interface yet.
+<p align="center">
+  <img src="docs/screenshots/demo-light.png" alt="Whinchat with demo data, light theme" width="48%">
+  <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
+</p>
+
+Known limits: one Teams account per process (the backend code keeps its state
+per process; use `--profile` with the command line client for more), and no
+attachments, reactions or calls yet.
 
 ## Build and test
 
-Rust (edition 2024) and a C compiler are needed; the keyring support links
-libdbus on Linux and needs a running Secret Service (GNOME Keyring, KeePassXC
-and similar).
+Rust (edition 2024), a C++ compiler, Qt 6 with Quick and Quick Controls
+(`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine` on Arch) and libdbus are needed.
+Secret storage needs a running Secret Service (GNOME Keyring, KeePassXC and
+similar).
 
 ```sh
 scripts/dev.sh build     # build the workspace
 scripts/dev.sh test      # run the tests
 scripts/dev.sh check     # fmt, clippy, cargo audit, cargo deny, gitleaks
-scripts/dev.sh install   # install whinchat-cli to ~/.local/bin
+scripts/dev.sh install   # install whinchat and whinchat-cli to ~/.local/bin,
+                         # the desktop entry and the icons under ~/.local/share
 scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 ```
+
+## Graphical client
+
+After `scripts/dev.sh install` Whinchat is in the application menu, or run
+`whinchat`. Options: `--demo`, `--lang en|de`, `--theme system|light|dark`,
+`--settings <file>`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
 
 ## Command line
 

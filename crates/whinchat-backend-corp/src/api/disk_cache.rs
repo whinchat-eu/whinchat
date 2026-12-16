@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! OST's disk cache (`$XDG_CACHE_HOME/ost`): bodies streamed to files
+//! The app's disk cache (`$XDG_CACHE_HOME/whinchat`): bodies streamed to files
 //! without holding them in memory, freshness checks for cached files, a
 //! size sweeper that trims the cache's picture and file folders (least
 //! recently used first), and a map of fetches in flight that forgets a
@@ -31,31 +31,43 @@ impl ChunkSource for reqwest::Response {
     }
 }
 
+/// The most a download into the Downloads folder may write.
+pub const MAX_DOWNLOAD_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// The most a body cached by [`stream_to_path`] or [`stream_to_private`] may
+/// write.
+pub const MAX_CACHED_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Copy `src` into `out` one chunk at a time: each chunk is written before
-/// the next is read, so the body is never held whole. The bytes written.
-pub async fn copy_chunks<S, W>(src: &mut S, out: &mut W) -> Result<u64>
+/// the next is read, so the body is never held whole. The bytes written;
+/// an error once the body is longer than `max_bytes`.
+pub async fn copy_chunks<S, W>(src: &mut S, out: &mut W, max_bytes: u64) -> Result<u64>
 where
     S: ChunkSource,
     W: AsyncWrite + Unpin,
 {
     let mut n = 0u64;
     while let Some(chunk) = src.next_chunk().await? {
-        out.write_all(&chunk).await?;
         n += chunk.len() as u64;
+        if n > max_bytes {
+            anyhow::bail!("Download is larger than {} MB", max_bytes / 1024 / 1024);
+        }
+        out.write_all(&chunk).await?;
     }
     out.flush().await?;
     Ok(n)
 }
 
 /// Stream `src` into `file` (already created at `path`); the file is
-/// removed again when the body fails half way.
+/// removed again when the body fails half way or exceeds `max_bytes`.
 pub async fn stream_into<S: ChunkSource>(
     src: &mut S,
     file: std::fs::File,
     path: &Path,
+    max_bytes: u64,
 ) -> Result<u64> {
     let mut out = tokio::fs::File::from_std(file);
-    match copy_chunks(src, &mut out).await {
+    match copy_chunks(src, &mut out, max_bytes).await {
         Ok(n) => {
             out.sync_all().await.ok();
             Ok(n)
@@ -102,7 +114,7 @@ async fn stream_to<S: ChunkSource>(src: &mut S, path: &Path, private: bool) -> R
     #[cfg(not(unix))]
     let _ = private;
     let file = opts.open(&part)?;
-    let n = stream_into(src, file, &part).await?;
+    let n = stream_into(src, file, &part, MAX_CACHED_BYTES).await?;
     if let Err(e) = std::fs::rename(&part, path) {
         let _ = std::fs::remove_file(&part);
         return Err(e.into());
@@ -126,7 +138,7 @@ pub async fn read_prefix<S: ChunkSource>(src: &mut S, limit: usize) -> Result<Ve
 // ---------------------------------------------------------------------------
 // Cached files
 
-/// OST's cache folder: `$XDG_CACHE_HOME/ost` (`~/.cache/ost`).
+/// The app's cache folder: `$XDG_CACHE_HOME/whinchat` (`~/.cache/whinchat`).
 pub fn base() -> Option<PathBuf> {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -167,7 +179,7 @@ pub fn tag(s: &str) -> String {
 /// The cache's folders that hold only re-fetchable copies whose users
 /// look for the file again before using it (pictures, previews, videos):
 /// the sweeper trims these and leaves everything else. Not swept: models,
-/// recordings, backgrounds; `photos` (the profile pictures OST keeps in
+/// recordings, backgrounds; `photos` (the profile pictures the app keeps in
 /// memory by file name for the session) and `open` (files opened in a
 /// desktop app, which you may have edited there).
 pub const SWEPT: &[&str] = &[
@@ -275,7 +287,7 @@ fn remove_empty_dirs(dir: &Path, remove_self: bool) {
     }
 }
 
-/// Sweep OST's cache now and then, on a thread of its own: a couple of
+/// Sweep the app's cache now and then, on a thread of its own: a couple of
 /// minutes after the start, then every few hours.
 pub fn spawn_sweeper() {
     let Some(base) = base() else { return };
@@ -505,7 +517,7 @@ mod tests {
         let total = 256 * 1024 * 1024;
         let mut src = lazy(total);
         let written = src.written.clone();
-        let n = copy_chunks(&mut src, &mut Counting(written.clone()))
+        let n = copy_chunks(&mut src, &mut Counting(written.clone()), u64::MAX)
             .await
             .unwrap();
         assert_eq!(n, total);
@@ -548,8 +560,25 @@ mod tests {
         let file = std::fs::File::create(&new).unwrap();
         let mut src = lazy(4 * 1024 * 1024);
         src.fail_at = Some(1024 * 1024);
-        assert!(stream_into(&mut src, file, &new).await.is_err());
+        assert!(stream_into(&mut src, file, &new, u64::MAX).await.is_err());
         assert!(!new.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_body_over_the_cap_is_cut_off_and_removed() {
+        let dir = tmp("cap");
+        let path = dir.join("huge.bin");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut src = lazy(4 * 1024 * 1024);
+        assert!(
+            stream_into(&mut src, file, &path, 1024 * 1024)
+                .await
+                .is_err()
+        );
+        assert!(!path.exists());
+        // Not read to the end.
+        assert!(src.made < 4 * 1024 * 1024);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

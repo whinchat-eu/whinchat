@@ -404,7 +404,7 @@ async fn notify_when_available_tags_and_untags_people() {
             None => Reply::json(
                 200,
                 json!({ "contacts": [{ "id": "c1", "mri": "8:orgid:ABC", "systemTags": [{ "displayName": "Tagged" }] }],
-                        "nextSkipToken": "p2" }),
+                        "nextSkipToken": "p2+a/b=&x" }),
             ),
             _ => Reply::json(
                 200,
@@ -429,7 +429,8 @@ async fn notify_when_available_tags_and_untags_people() {
     let pages = server.requests_to(&contacts_url());
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].query("pageSize").as_deref(), Some("1000"));
-    assert_eq!(pages[1].query("skipToken").as_deref(), Some("p2"));
+    // The token goes encoded: its `+`, `/`, `=` and `&` arrive as sent.
+    assert_eq!(pages[1].query("skipToken").as_deref(), Some("p2+a/b=&x"));
 
     server.json("POST", &contacts_url(), 200, json!({ "id": "c9" }));
     assert_eq!(notify_when_available(&client, AMY).await.unwrap(), "c9");

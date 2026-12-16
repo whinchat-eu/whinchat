@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the OST contributors
 // SPDX-License-Identifier: MIT
 
-//! The part of OST's personal-account file handling that files need.
+//! The part of the app's personal-account file handling that files need.
 
 /// The media store object id in an AMS view address
 /// (`…/v1/objects/{id}/views/imgo`).

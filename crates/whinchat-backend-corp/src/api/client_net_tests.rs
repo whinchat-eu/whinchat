@@ -175,7 +175,10 @@ async fn error_answers_name_the_status_and_keep_the_wait_the_service_asked_for()
 
     let e = client.graph_get("/denied").await.unwrap_err();
     assert!(format!("{e}").contains("401 Unauthorized"), "{e}");
-    assert!(e.downcast_ref::<HttpError>().is_none());
+    // Still an HttpError underneath, so the backend maps it to an expired
+    // sign-in.
+    assert_eq!(e.downcast_ref::<HttpError>().map(|h| h.status), Some(401));
+    assert!(throttle_wait(&e, Duration::from_secs(2)).is_none());
 }
 
 #[tokio::test]
@@ -414,6 +417,18 @@ async fn region_endpoints_come_from_the_account_and_must_be_https() {
     assert_eq!(bare.chat_service_url(), DEFAULT_CHAT_SERVICE);
     assert_eq!(bare.chatsvcagg_url(), CHATSVCAGG);
     assert_eq!(bare.middle_tier_url(), None);
+    // A value off Teams' services is not used (it would get the token).
+    let mut c = signed_in_config();
+    c.set_region_gtms(json!({ "chatServiceAggregator": "https://agg.example.invalid" }));
+    assert_eq!(TeamsClient::for_tests(c).chatsvcagg_url(), CHATSVCAGG);
+    let mut c = signed_in_config();
+    c.set_region_gtms(
+        json!({ "chatServiceAggregator": "https://x.chatsvcagg.teams.microsoft.com" }),
+    );
+    assert_eq!(
+        TeamsClient::for_tests(c).chatsvcagg_url(),
+        "https://x.chatsvcagg.teams.microsoft.com"
+    );
     assert!(bare.display_name().is_none() && bare.self_mri().is_none());
     assert!(!bare.is_personal());
 }
