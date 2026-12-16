@@ -15,6 +15,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-gui`: an encrypted message cache per account with offline reading and full-text
+  search across all accounts. Append-only segment files with XChaCha20-Poly1305 (associated data
+  binds account, segment and sequence), one random data key per account that lives only in the
+  system keyring (no keyring: the cache is off, never plaintext), a rollback counter, and
+  tamper, swap, replay and truncation detection. An in-memory index (diacritics folding,
+  prefix, phrase, AND, ranking, snippets, filters, bound of 200,000 messages) is built in the
+  background. Retention off, 7 days, 30 days (default), 1 year or forever, pruned at start and
+  daily. The sidebar search field searches all accounts from three characters, a hit opens the
+  conversation at the message; offline the cached history is shown and the composer is off. New
+  settings page "Message cache". Wiped by sign-out, account removal and "Delete all local data".
+  Fuzz target `cache_segment`. See `docs/cache.md` and `docs/gui-contract.md`.
+- Calendar. `whinchat-backend-selfhosted` reads and writes the calendars of a
+  Nextcloud server through CalDAV (discovery, time-range queries, own iCalendar
+  reader with bounded recurrence expansion, time zones, all-day and cancelled
+  events, `If-Match` writes, a stale etag is `Conflict`); `whinchat-backend-corp`
+  reads and writes Teams calendars through Microsoft Graph as far as the Graph
+  token's permission goes (`Calendars.Read` reads, `Calendars.ReadWrite` writes,
+  otherwise a permission error that names it; no consent flow). Both have the
+  feature keys `calendar` and `calendar-sync` in the data sheet and the privacy
+  settings. `whinchat-gui` has a Qt-free core module for a merged agenda,
+  conflict groups between accounts and optional busy-block mirroring between
+  accounts (origin marker, only own blocks are changed, loop free, idempotent,
+  dry run, write caps, kill switch). Everything is off by default, nothing starts
+  the mirroring yet, and the settings export never carries its switches (the
+  account store is version 3). Fuzz targets `ical_parse` and `caldav_multistatus`.
+  See `docs/calendar.md`.
+- Attachments in both backends (`send_attachment`, `Message::attachment_info`,
+  `fetch_attachment`, `fetch_thumbnail`). Teams: OneDrive chat files (simple
+  PUT or upload session, cancelled on drop). Talk: WebDAV `PUT` plus share
+  (`shareType` 10), previews through `core/preview`. Limit 100 MiB; size checked
+  before reading; download only on an explicit call. New in `whinchat-protocol`:
+  `sanitize_filename` (one shared, fuzzed file name sanitiser), content-type
+  checks and a `DownloadGuard` (announced size, truncation, type mismatch).
+  The data-sheet flow `files` is now `attachments` (optional). New fuzz target
+  `filename_sanitize`. See `docs/backend-contract.md`.
+- `whinchat-gui`: desktop notifications (freedesktop portal, with a fallback to the older
+  notification interface), a weekly do-not-disturb schedule and the notification settings per
+  area (new settings page "Notifications"), a manual pause (30 minutes, 1 hour, until tomorrow
+  morning) in the rail and the tray menu, rate limits (one per conversation per 3 s, ten a
+  minute, then one summary), a tray icon with the number of unread messages (Qt Labs Platform,
+  no new library; closing to the tray is a setting, off by default), the unread number in the
+  window title and as a launcher badge. Notifications are local and use no network. In `--demo`
+  they are listed on the settings page instead of shown. See `docs/gui-contract.md`.
+- Message actions in both backends (`docs/backend-contract.md`): replies, mentions (on send and on
+  received messages), edit, delete, reactions and people search through the `Backend` trait, with
+  `MessageEdited`, `MessageDeleted` and `ReactionsChanged` events and capability flags. Teams (corp)
+  keeps the code in `trait_actions.rs` and `teams_mentions.rs` (escaped markup, fuzz target
+  `teams_mentions`); Nextcloud Talk probes the server's capabilities and caches them. New optional
+  data sheet flows `reactions` and `edit` in both backends; a switched-off feature or a host not on
+  the data sheet fails closed before any request. `scripts/talk-instance.sh` takes `TALK_PREFIX`
+  to run a second test instance.
 - `whinchat-gui`: status sync (per account switches to share a presence change with other accounts
   and to follow others, both off by default, loop-safe), export and import of the settings as a
   JSON file with a preview, undo and placeholders for accounts that need a sign-in (no credential

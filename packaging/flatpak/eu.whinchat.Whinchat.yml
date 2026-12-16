@@ -22,9 +22,11 @@ finish-args:
   # crate uses, so the name is needed.
   - --talk-name=org.freedesktop.secrets
   # Notifications: the XDG notification portal (org.freedesktop.portal.Notification)
-  # is always reachable and is the preferred way. This name is kept for the Qt
-  # fallback; drop it once the app notifies through the portal only.
+  # is always reachable and is the preferred way. This name is kept for the fallback
+  # to the older interface where there is no portal.
   - --talk-name=org.freedesktop.Notifications
+  # The tray icon (StatusNotifierItem through Qt): the watcher where icons register.
+  - --talk-name=org.kde.StatusNotifierWatcher
   # Qt WebEngine (sign-in window): Chromium's own sandbox needs user namespaces,
   # which the Flatpak sandbox does not give nested processes (the BaseApp for Qt 6
   # has no zypak). The Flatpak sandbox is the boundary instead.

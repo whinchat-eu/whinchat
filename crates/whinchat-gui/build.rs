@@ -61,6 +61,10 @@ fn main() {
         .qt_module("WebEngineQuick")
         .include_dir("cpp")
         .cpp_file("cpp/webview_init.cpp")
-        .files(["src/bridge/app.rs", "src/bridge/models.rs"])
+        .files([
+            "src/bridge/app.rs",
+            "src/bridge/models.rs",
+            "src/bridge/notifications.rs",
+        ])
         .build();
 }

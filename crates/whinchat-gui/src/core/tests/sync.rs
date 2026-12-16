@@ -220,7 +220,7 @@ async fn the_switches_are_stored_and_survive_a_restart() {
     })
     .await;
     let v = read_json(&path);
-    assert_eq!(v["version"], 2);
+    assert_eq!(v["version"], 3);
     assert_eq!(v["accounts"][0]["syncIn"], false);
     let dir = h.dir.clone();
     let factory2 = FakeFactory::new(&["p1", "p2"]);

@@ -9,6 +9,8 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property bool active: true
+    // The account is not connected: the history is read from the cache and nothing can be sent.
+    property bool offline: false
     property string accountId: App.currentAccountId
     property string convId: App.currentConvId
     property string accountName: App.currentAccountName
@@ -19,7 +21,7 @@ Rectangle {
     property string processState: App.currentProcessState
     property string processText: App.currentProcessText
     readonly property bool processOk: processState === "" || processState === "running"
-    readonly property bool usable: active && processOk
+    readonly property bool usable: active && !offline && processOk
     readonly property bool ctrlToSend: App.sendMode === "ctrl-enter"
     readonly property alias input: input
 
@@ -114,7 +116,7 @@ Rectangle {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontBody
                     color: Theme.text
-                    placeholderText: App.tr("composer-placeholder", App.revision)
+                    placeholderText: App.tr(root.offline ? "cache-composer-offline" : "composer-placeholder", App.revision)
                     placeholderTextColor: Theme.muted
                     selectionColor: Theme.accent
                     selectedTextColor: Theme.accentText

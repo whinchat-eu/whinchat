@@ -1,4 +1,3 @@
-import QtCore
 import QtQuick
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -46,7 +45,6 @@ SettingsPage {
             title: App.tr("settings-io-choose-export", App.revision)
             nameFilters: [App.tr("settings-io-filter", App.revision)]
             defaultSuffix: "json"
-            currentFile: StandardPaths.writableLocation(StandardPaths.DocumentsLocation) + "/whinchat-settings.json"
             onAccepted: {
                 App.exportSettings(root.localPath(selectedFile))
                 destroy()
@@ -60,7 +58,6 @@ SettingsPage {
             fileMode: FileDialog.OpenFile
             title: App.tr("settings-io-choose-import", App.revision)
             nameFilters: [App.tr("settings-io-filter", App.revision)]
-            currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
             onAccepted: {
                 App.previewImport(root.localPath(selectedFile))
                 destroy()

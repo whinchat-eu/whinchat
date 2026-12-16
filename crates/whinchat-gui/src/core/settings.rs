@@ -34,6 +34,8 @@ pub struct Settings {
     pub notification_hide_content: bool,
     /// Font size, compact and split view, how Enter sends, reduced motion.
     pub ui: super::ui::Ui,
+    /// Notifications per area, the do-not-disturb schedule, closing to the tray.
+    pub notifications: super::notify::NotifyPrefs,
 }
 
 /// What the file holds, as a writer sees it.
@@ -48,6 +50,7 @@ struct File {
     notification_hide_content: Option<bool>,
     #[serde(flatten)]
     ui: super::ui::Ui,
+    notifications: serde_json::Value,
 }
 
 pub fn valid_language(code: &str) -> bool {
@@ -102,6 +105,7 @@ impl Settings {
             load_external_on_click: true,
             notification_hide_content: false,
             ui: super::ui::Ui::default(),
+            notifications: super::notify::NotifyPrefs::default(),
         }
     }
 
@@ -132,6 +136,9 @@ impl Settings {
         s.load_external_on_click = flag("loadExternalOnClick", s.load_external_on_click);
         s.notification_hide_content = flag("notificationHideContent", s.notification_hide_content);
         s.ui = super::ui::Ui::from_json(v);
+        s.notifications = super::notify::NotifyPrefs::from_value(
+            v.get("notifications").unwrap_or(&serde_json::Value::Null),
+        );
         s
     }
 
@@ -145,6 +152,7 @@ impl Settings {
             load_external_on_click: Some(self.load_external_on_click),
             notification_hide_content: Some(self.notification_hide_content),
             ui: self.ui.clone(),
+            notifications: self.notifications.to_value(),
         };
         serde_json::to_value(file).unwrap_or_default()
     }
@@ -201,6 +209,14 @@ mod tests {
                 reduced_motion: "on".into(),
                 show_abbr: true,
                 system_reduced_motion: false,
+            },
+            notifications: {
+                let mut n = super::super::notify::NotifyPrefs {
+                    close_to_tray: true,
+                    ..Default::default()
+                };
+                n.set_enabled("w", false);
+                n
             },
         };
         s.save(&path).unwrap();

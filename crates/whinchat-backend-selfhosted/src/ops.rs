@@ -14,12 +14,13 @@ use serde::Deserialize;
 use serde_json::json;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Conversation, ConversationId, DataCategory, Error, ErrorKind, Message, Presence, Result,
+    Conversation, ConversationId, DataCategory, Error, ErrorKind, Event, Message, Presence, Result,
 };
 
 use crate::client::{Inner, Req, Resp, Session};
 use crate::talk::{
-    ChatMessage, Room, conversation_from, message_from, ocs_data, presence_from, status_for,
+    ChatMessage, Room, change_event, conversation_from, message_from, ocs_data, presence_from,
+    status_for,
 };
 
 const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
@@ -27,6 +28,10 @@ const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
 const STATUS: &str = "/ocs/v2.php/apps/user_status/api/v1/user_status";
 /// Talk's limit for one history request.
 const MAX_HISTORY: usize = 200;
+/// Pages fetched beyond the first to make up for bookkeeping messages.
+const MAX_EXTRA_PAGES: usize = 4;
+/// Messages looked at by the catch-up after an idle poll.
+const CATCH_UP: usize = 20;
 /// Talk's limit for one message.
 const MAX_TEXT: usize = 32_000;
 
@@ -90,21 +95,38 @@ impl Inner {
         limit: usize,
     ) -> Result<Vec<Message>> {
         let t = token(c)?;
-        let r = self
-            .send(
-                Req::get(&format!("{CHAT}/{t}"), "messages", DataCategory::Messages)
-                    .query("lookIntoFuture", 0)
-                    .query("limit", limit.clamp(1, MAX_HISTORY))
-                    .query("setReadMarker", 0)
-                    .query("includeLastKnown", 0),
-            )
-            .await?;
-        if r.status == 304 {
-            return Ok(Vec::new());
+        let page = limit.clamp(1, MAX_HISTORY);
+        let mut kept: Vec<ChatMessage> = Vec::new();
+        let mut before: Option<i64> = None;
+        // Edits, deletions and reactions leave bookkeeping messages behind
+        // that are not shown; look further back until the page is full.
+        for _ in 0..=MAX_EXTRA_PAGES {
+            let mut req = Req::get(&format!("{CHAT}/{t}"), "messages", DataCategory::Messages)
+                .query("lookIntoFuture", 0)
+                .query("limit", page)
+                .query("setReadMarker", 0)
+                .query("includeLastKnown", 0);
+            if let Some(id) = before {
+                req = req.query("lastKnownMessageId", id);
+            }
+            let r = self.send(req).await?;
+            if r.status == 304 {
+                break;
+            }
+            let raw = parse_messages(&r.ok()?)?;
+            let full = raw.len() >= page;
+            before = raw.first().map(|m| m.id);
+            let mut older: Vec<ChatMessage> = raw.into_iter().filter(|m| !m.is_noise()).collect();
+            older.append(&mut kept);
+            kept = older;
+            if kept.len() >= page || !full || before.is_none() {
+                break;
+            }
         }
-        Ok(parse_messages(&r.ok()?)?
+        let skip = kept.len().saturating_sub(page);
+        Ok(kept
             .iter()
-            .filter(|m| !m.is_noise())
+            .skip(skip)
             .map(|m| message_from(m, t, &s.user))
             .collect())
     }
@@ -229,7 +251,7 @@ impl Inner {
         s: &Session,
         t: &str,
         last_known: i64,
-    ) -> Result<(Vec<Message>, i64)> {
+    ) -> Result<(Vec<Event>, i64)> {
         if !valid_token(t) {
             return Err(Error::new(ErrorKind::NotFound, "No such conversation"));
         }
@@ -245,16 +267,70 @@ impl Inner {
                     .timeout(std::time::Duration::from_secs(u64::from(secs) + 20)),
             )
             .await?;
-        if r.status == 304 {
-            return Ok((Vec::new(), last_known));
-        }
-        let all = parse_messages(&r.ok()?)?;
+        let all = if r.status == 304 {
+            self.catch_up(t, last_known).await?
+        } else {
+            parse_messages(&r.ok()?)?
+        };
         let newest = all.iter().map(|m| m.id).fold(last_known, i64::max);
-        let shown = all
-            .iter()
-            .filter(|m| !m.is_noise())
-            .map(|m| message_from(m, t, &s.user))
-            .collect();
-        Ok((shown, newest))
+        // New messages, and what the system messages say about older ones:
+        // deletions, edits, reactions.
+        let mut events = Vec::new();
+        for m in &all {
+            if !m.is_noise() {
+                events.push(Event::Message(message_from(m, t, &s.user)));
+                continue;
+            }
+            let fresh = if m.system_message.starts_with("reaction") {
+                self.message_now(t, m.parent_id()).await
+            } else {
+                None
+            };
+            events.extend(change_event(m, t, &s.user, fresh.as_ref()));
+        }
+        Ok((events, newest))
+    }
+
+    /// What is newer than `last_known`, looked up without waiting. The
+    /// server's long poll does not report bookkeeping messages (reactions,
+    /// edits) that were posted between two polls until a regular message
+    /// follows; a look at the newest few messages after each idle poll
+    /// brings them in.
+    async fn catch_up(&self, t: &str, last_known: i64) -> Result<Vec<ChatMessage>> {
+        let r = self
+            .send(
+                Req::get(&format!("{CHAT}/{t}"), "messages", DataCategory::Messages)
+                    .query("lookIntoFuture", 0)
+                    .query("limit", CATCH_UP)
+                    .query("setReadMarker", 0)
+                    .query("includeLastKnown", 0),
+            )
+            .await?;
+        if r.status == 304 {
+            return Ok(Vec::new());
+        }
+        let mut all = parse_messages(&r.ok()?)?;
+        all.retain(|m| m.id > last_known);
+        Ok(all)
+    }
+
+    /// One message as the server holds it now, when it can be had.
+    async fn message_now(&self, t: &str, id: Option<i64>) -> Option<ChatMessage> {
+        let id = id?;
+        let r = self
+            .send(
+                Req::get(&format!("{CHAT}/{t}"), "messages", DataCategory::Messages)
+                    .query("lookIntoFuture", 0)
+                    .query("limit", 1)
+                    .query("setReadMarker", 0)
+                    .query("lastKnownMessageId", id.checked_add(1)?)
+                    .query("includeLastKnown", 0),
+            )
+            .await
+            .ok()?;
+        parse_messages(&r.ok().ok()?)
+            .ok()?
+            .into_iter()
+            .find(|m| m.id == id)
     }
 }

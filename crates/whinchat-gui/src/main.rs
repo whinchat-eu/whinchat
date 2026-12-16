@@ -17,6 +17,7 @@ use whinchat_ipc::ProcessBackendFactory;
 use whinchat_protocol::BackendFactory;
 
 use crate::core::demo::DemoFactory;
+use crate::core::notify::{Clock, NotificationSink, RecordingSink, SystemClock};
 use crate::core::options::Options;
 use crate::core::process::Control;
 use crate::core::{CoreConfig, LocalPaths};
@@ -90,6 +91,32 @@ fn profile_dir() -> core::ProfileDir {
         "matrix" => matrix.profile_file(profile),
         _ => None,
     })
+}
+
+/// Seconds the local time is ahead of UTC, as Qt knows it.
+fn local_offset() -> i32 {
+    cxx_qt_lib::QDateTime::current_date_time().offset_from_utc()
+}
+
+/// Where notifications go: the desktop, or in the demo a list that the settings page shows.
+fn notification_sink(demo: bool, rt: &tokio::runtime::Handle) -> Arc<dyn NotificationSink> {
+    if demo {
+        return Arc::new(RecordingSink::default());
+    }
+    #[cfg(target_os = "linux")]
+    return Arc::new(core::desktop::DbusSink::start(rt));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = rt;
+        Arc::new(crate::core::notify::NullSink)
+    }
+}
+
+/// The private directory of the tray icon with the unread number: the runtime directory.
+fn tray_dir(demo: bool) -> Option<PathBuf> {
+    let base = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    (!demo && std::path::Path::new(&base).is_absolute())
+        .then(|| PathBuf::from(base).join("whinchat"))
 }
 
 fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
@@ -194,6 +221,10 @@ fn main() {
         let (factories, controls) = process_registry(&host);
         (factories, controls, None)
     };
+    // The message cache keeps its keys in the OS keyring only; without one (or with
+    // `WHINCHAT_NO_KEYRING`) there is no cache.
+    let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
+        .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
     let core = core::Core::start(
         rt.handle(),
         CoreConfig {
@@ -210,12 +241,18 @@ fn main() {
             release_provider: (!options.demo)
                 .then(|| Arc::new(core::update::Github) as Arc<dyn core::update::ReleaseProvider>),
             app_version: None,
+            key_store,
+            notify_sink: Some(notification_sink(options.demo, rt.handle())),
+            clock: Some(Arc::new(SystemClock {
+                offset: local_offset,
+            }) as Arc<dyn Clock>),
+            tray_dir: tray_dir(options.demo),
             controls,
             demo_process: options.demo.then(|| options.process.clone()).flatten(),
         },
         Arc::new(bridge::notify_change),
     );
-    bridge::install_core(core);
+    bridge::install_core(core.clone());
     if let Some(path) = &options.screenshot {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
@@ -237,7 +274,9 @@ fn main() {
         engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
     }
     if let Some(app) = app.as_mut() {
-        std::process::exit(app.exec());
+        let code = app.exec();
+        core.shutdown();
+        std::process::exit(code);
     }
 }
 

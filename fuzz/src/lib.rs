@@ -2,12 +2,28 @@
 //!
 //! The Qt front end cannot be built without Qt, so the three readers of its
 //! files (store, traffic log, settings) are compiled here from their own
-//! source files; they depend on `fsutil` and nothing else of the front end.
+//! source files; they depend on `fsutil` and `ui` (a settings field) and nothing
+//! else of the front end.
 
-#![allow(dead_code, clippy::all, clippy::pedantic)]
+#![allow(dead_code, unexpected_cfgs, clippy::all, clippy::pedantic)]
 
 #[path = "../../crates/whinchat-gui/src/core/fsutil.rs"]
 pub mod fsutil;
+/// The two helpers of the core's `state` module that `notify` uses (the module
+/// itself needs the whole core).
+pub mod state {
+    pub fn now_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    pub fn conv_key(account: &str, conversation: &str) -> String {
+        format!("{account}|{conversation}")
+    }
+}
+#[path = "../../crates/whinchat-gui/src/core/notify.rs"]
+pub mod notify;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]
 pub mod settings;
 #[path = "../../crates/whinchat-gui/src/core/ui.rs"]
@@ -16,6 +32,18 @@ pub mod ui;
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
+
+/// The message cache's segment reader, compiled from its own source files; they depend on
+/// `crate::core::fsutil` (re-exported here) and the protocol crate.
+pub mod core {
+    pub use crate::fsutil;
+}
+#[path = "../../crates/whinchat-gui/src/core/cache/crypto.rs"]
+pub mod crypto;
+#[path = "../../crates/whinchat-gui/src/core/cache/record.rs"]
+pub mod record;
+#[path = "../../crates/whinchat-gui/src/core/cache/segment.rs"]
+pub mod segment;
 
 use std::path::PathBuf;
 

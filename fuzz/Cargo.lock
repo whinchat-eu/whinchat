@@ -1827,6 +1827,7 @@ checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -3015,6 +3016,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -4858,10 +4868,14 @@ name = "whinchat-backend-selfhosted"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "base64 0.23.1",
  "dbus-secret-service-keyring-store",
  "directories",
  "futures",
+ "jiff",
  "keyring-core",
+ "libc",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
@@ -4878,6 +4892,8 @@ dependencies = [
 name = "whinchat-fuzz"
 version = "0.0.0"
 dependencies = [
+ "chacha20poly1305",
+ "getrandom 0.4.4",
  "jiff",
  "libfuzzer-sys",
  "serde",
@@ -4888,6 +4904,7 @@ dependencies = [
  "whinchat-backend-selfhosted",
  "whinchat-ipc",
  "whinchat-protocol",
+ "zeroize",
 ]
 
 [[package]]

@@ -67,7 +67,9 @@ A parser that is private gets a small public entry in a `fuzzing` module
 that exists only under `#[cfg(fuzzing)]` (set by cargo-fuzz, never by a normal
 build), marked `#[doc(hidden)]`, for example
 `whinchat_backend_corp::trouter::fuzzing`, `net::fuzzing`,
-`api::messages::fuzzing` and `whinchat_backend_selfhosted::fuzzing`. There is
+`api::messages::fuzzing`, `whinchat_backend_selfhosted::fuzzing` and
+`whinchat_protocol::filename::fuzzing` (target `filename_sanitize`: the file name
+sanitiser, the unique-name helper, the content check and the download guard). There is
 no Cargo feature for it and no change to a shipped binary. The workspace
 lint config lists `cfg(fuzzing)` as a known cfg.
 
@@ -101,7 +103,11 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `gui_store` | The front end's account store file. |
 | `gui_traffic` | The front end's traffic log file (JSON lines). |
 | `gui_settings` | The front end's settings file. |
+| `cache_segment` | A segment file of the encrypted message cache under a fixed key: header and frame parsing, authentication failures, replay and cut-off frames; plus a well-formed segment made from the input, which must read back with no bad frame. |
 | `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
+| `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
+| `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
+| `caldav_multistatus` | The WebDAV `multistatus` reader of the CalDAV client (`dav_xml`), including documents with a DOCTYPE that must be refused. |
 | `matrix_events` | What the Matrix backend parses itself: events as a homeserver sends them (messages, edits, redactions, reactions, media, mentions, undecryptable events, sync-like objects), applied twice to one timeline (the second time changes nothing), the text helpers (reply fallback, mentions, previews, the content of an edit), the homeserver address, the profile file and the stored sign-in. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 

@@ -12,6 +12,7 @@
 #
 # Variables (all optional):
 #   CONTAINER=podman|docker   container engine (default: podman)
+#   TALK_PREFIX=whinchat-talk-test  name and label of container, volume, marker (use another to run a second instance)
 #   TALK_PORT=8443            HTTPS port on 127.0.0.1
 #   TALK_STATE_DIR=...        state directory (default: <repo>/target/talk-instance)
 #   TALK_BRUTEFORCE=on|off    Nextcloud brute-force protection (default: on)
@@ -22,7 +23,7 @@
 # listener is Apache on 127.0.0.1:$TALK_PORT inside the host's loopback.
 set -eu
 
-PREFIX=whinchat-talk-test
+PREFIX=${TALK_PREFIX:-whinchat-talk-test}
 CONTAINER=${CONTAINER:-podman}
 TALK_PORT=${TALK_PORT:-8443}
 NEXTCLOUD_IMAGE=${NEXTCLOUD_IMAGE:-docker.io/library/nextcloud:34.0.7-apache}
@@ -53,7 +54,7 @@ owned() {
   [ "$("$CONTAINER" "$1" inspect --format "$_f" "$2" 2>/dev/null || true)" = 1 ]
 }
 
-occ() { "$CONTAINER" exec -u www-data "$NAME" php occ "$@"; }
+occ() { "$CONTAINER" exec -u 33 "$NAME" php occ "$@"; }
 
 # api METHOD PATH USER PASSWORD [curl args...]; credentials never appear in argv.
 api() {
@@ -192,13 +193,16 @@ provision() {
     U=$(upper "$u"); eval "pw=\$PW_$U"
     if ! occ user:info "$u" >/dev/null 2>&1; then
       log "creating user $u"
-      OC_PASS=$pw "$CONTAINER" exec -u www-data -e OC_PASS "$NAME" php occ user:add \
+      OC_PASS=$pw "$CONTAINER" exec -u 33 -e OC_PASS "$NAME" php occ user:add \
         --password-from-env --display-name="Demo $u" "$u" >/dev/null
     fi
     occ user:setting "$u" settings email "$u@example.invalid" >/dev/null
+    # The default calendar is made on a first web login, which no seeded user has done;
+    # the calendar tests need it (an existing one is left alone).
+    occ dav:create-calendar "$u" personal >/dev/null 2>&1 || true
     eval "ap=\${APP_$U:-}"
     if [ -z "$ap" ]; then
-      ap=$(OC_PASS=$pw "$CONTAINER" exec -u www-data -e OC_PASS "$NAME" php occ user:auth-tokens:add \
+      ap=$(OC_PASS=$pw "$CONTAINER" exec -u 33 -e OC_PASS "$NAME" php occ user:auth-tokens:add \
         --password-from-env --name "$PREFIX" "$u" | tail -n 1)
       [ -n "$ap" ] || die "no app password for $u"
       eval "APP_$U=\$ap"

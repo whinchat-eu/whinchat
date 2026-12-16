@@ -104,6 +104,11 @@ pub struct State {
     pub handshake_failed: Option<Instant>,
     /// The keyring refused the sign-in: it lives in memory only.
     pub memory_only: bool,
+    /// What the server's capabilities say Talk can do (see
+    /// [`crate::actions`]); `None` until asked.
+    pub talk: Option<(Instant, crate::actions::TalkCaps)>,
+    /// When asking for the capabilities last failed.
+    pub talk_failed: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -134,10 +139,21 @@ pub struct Req {
     pub category: DataCategory,
     auth: Auth,
     timeout: Duration,
+    /// Request headers beyond the standard ones (the calendar's `Depth`, `If-Match`).
+    headers: Vec<(&'static str, String)>,
+    /// A raw body with its content type (`WebDAV` XML, iCalendar).
+    raw: Option<(Vec<u8>, &'static str)>,
+    /// An `Accept` other than JSON.
+    accept: Option<&'static str>,
 }
 
 impl Req {
-    fn new(method: Method, path: &str, feature: &'static str, category: DataCategory) -> Self {
+    pub(crate) fn new(
+        method: Method,
+        path: &str,
+        feature: &'static str,
+        category: DataCategory,
+    ) -> Self {
         Self {
             method,
             path: path.to_string(),
@@ -149,7 +165,32 @@ impl Req {
             category,
             auth: Auth::Session,
             timeout: REQUEST_TIMEOUT,
+            headers: Vec::new(),
+            raw: None,
+            accept: None,
         }
+    }
+    /// A `WebDAV` method (`PROPFIND`, `REPORT`, ...).
+    pub fn dav(
+        method: &'static str,
+        path: &str,
+        feature: &'static str,
+        category: DataCategory,
+    ) -> Self {
+        let m = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
+        Self::new(m, path, feature, category)
+    }
+    pub fn header(mut self, name: &'static str, value: impl ToString) -> Self {
+        self.headers.push((name, value.to_string()));
+        self
+    }
+    pub fn raw_body(mut self, body: Vec<u8>, content_type: &'static str) -> Self {
+        self.raw = Some((body, content_type));
+        self
+    }
+    pub fn accept(mut self, value: &'static str) -> Self {
+        self.accept = Some(value);
+        self
     }
     pub fn get(path: &str, feature: &'static str, category: DataCategory) -> Self {
         Self::new(Method::GET, path, feature, category)
@@ -193,6 +234,8 @@ impl Req {
 pub struct Resp {
     pub status: u16,
     pub body: Vec<u8>,
+    /// The `ETag` header, quotes as the server sent them.
+    pub etag: Option<String>,
 }
 
 impl Resp {
@@ -213,8 +256,11 @@ pub fn status_error(status: u16) -> Error {
         401 => ErrorKind::SessionExpired,
         403 => ErrorKind::PermissionDenied,
         404 => ErrorKind::NotFound,
+        409 => ErrorKind::Conflict,
         429 => ErrorKind::RateLimited,
         400 | 405 | 412 | 413 | 422 => ErrorKind::InvalidInput,
+        // 507: the account or the server has no room left; waiting does not help.
+        507 => ErrorKind::Service,
         500..=599 => ErrorKind::Network,
         _ => ErrorKind::Service,
     };
@@ -245,6 +291,8 @@ pub struct Inner {
     next_stream: std::sync::atomic::AtomicU64,
     pub pending: Mutex<std::collections::HashMap<u64, crate::login::Pending>>,
     pub next_prompt: std::sync::atomic::AtomicU64,
+    /// The calendar home found by discovery (path on the server).
+    pub calendar_home: Mutex<Option<String>>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -268,6 +316,8 @@ impl Inner {
             handshake: None,
             handshake_failed: None,
             memory_only: false,
+            talk: None,
+            talk_failed: None,
         }));
         // (reqwest builds its TLS from the process default: ours, which
         // reports each handshake to the layer. Without it nothing is seen
@@ -309,6 +359,7 @@ impl Inner {
             next_stream: std::sync::atomic::AtomicU64::new(1),
             pending: Mutex::new(std::collections::HashMap::new()),
             next_prompt: std::sync::atomic::AtomicU64::new(1),
+            calendar_home: Mutex::new(None),
         })
     }
 
@@ -387,7 +438,7 @@ impl Inner {
     }
 
     /// Hands a traffic record to the event stream, or keeps it until one starts.
-    fn record(
+    pub(crate) fn record(
         &self,
         server: &Server,
         feature: &str,
@@ -530,6 +581,25 @@ impl Inner {
 
     /// Sends a request and returns the answer, whatever its status.
     pub async fn send(&self, r: Req) -> Result<Resp> {
+        let (req, server, bytes_out) = self.prepare(&r).await?;
+        let result = read(req).await;
+        self.record(
+            &server,
+            r.feature,
+            r.category,
+            bytes_out,
+            result.as_ref().map_or(0, |x| x.body.len() as u64),
+        );
+        result
+    }
+
+    /// Everything [`Self::send`] does before it sends: the address (on the
+    /// server's origin), the transport policy, the credentials and the
+    /// headers. The request builder is for a caller that streams a body or
+    /// reads the answer piece by piece; it then counts the traffic itself
+    /// ([`Self::record`]). Also the number of bytes the request line and
+    /// body of `r` account for.
+    pub(crate) async fn prepare(&self, r: &Req) -> Result<(reqwest::RequestBuilder, Server, u64)> {
         let server = self.server()?;
         let policy = self.policy();
         let creds = match &r.auth {
@@ -561,8 +631,11 @@ impl Inner {
             .http
             .request(r.method.clone(), &url)
             .header("OCS-APIRequest", "true")
-            .header("Accept", "application/json")
+            .header("Accept", r.accept.unwrap_or("application/json"))
             .timeout(r.timeout);
+        for (k, v) in &r.headers {
+            req = req.header(*k, v);
+        }
         if let Some((user, pw)) = &creds {
             req = req.basic_auth(user, Some(pw.expose()));
         }
@@ -570,7 +643,10 @@ impl Inner {
             req = req.query(&r.query);
         }
         let mut bytes_out = r.path.len() as u64;
-        if let Some(j) = &r.json {
+        if let Some((body, ct)) = &r.raw {
+            bytes_out += body.len() as u64;
+            req = req.header("Content-Type", *ct).body(body.clone());
+        } else if let Some(j) = &r.json {
             bytes_out += j.to_string().len() as u64;
             req = req.json(j);
         } else if !r.form.is_empty() {
@@ -581,21 +657,18 @@ impl Inner {
                 .sum::<u64>();
             req = req.form(&r.form);
         }
-        let result = read(req).await;
-        self.record(
-            &server,
-            r.feature,
-            r.category,
-            bytes_out,
-            result.as_ref().map_or(0, |x| x.body.len() as u64),
-        );
-        result
+        Ok((req, server, bytes_out))
     }
 }
 
 async fn read(req: reqwest::RequestBuilder) -> Result<Resp> {
     let mut resp = req.send().await.map_err(net_error)?;
     let status = resp.status().as_u16();
+    let etag = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(net_error)? {
         body.extend_from_slice(&chunk);
@@ -606,12 +679,12 @@ async fn read(req: reqwest::RequestBuilder) -> Result<Resp> {
             ));
         }
     }
-    Ok(Resp { status, body })
+    Ok(Resp { status, body, etag })
 }
 
 /// A transport failure without the address or any detail that could hold
 /// an identifier.
-fn net_error(e: reqwest::Error) -> Error {
+pub(crate) fn net_error(e: reqwest::Error) -> Error {
     if let Some(r) = refused(&e) {
         let kind = match r {
             Refused::NotQuantumSafe | Refused::Unseen => ErrorKind::InsecureConnection,

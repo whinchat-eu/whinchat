@@ -2243,6 +2243,7 @@ checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -3531,6 +3532,15 @@ name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "quinn"
@@ -5497,10 +5507,14 @@ name = "whinchat-backend-selfhosted"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "base64 0.23.1",
  "dbus-secret-service-keyring-store",
  "directories",
  "futures",
+ "jiff",
  "keyring-core",
+ "libc",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
@@ -5545,14 +5559,21 @@ dependencies = [
 name = "whinchat-gui"
 version = "0.1.0"
 dependencies = [
+ "apple-native-keyring-store",
+ "ashpd",
+ "chacha20poly1305",
  "cxx",
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
+ "dbus-secret-service-keyring-store",
  "futures",
+ "getrandom 0.4.3",
+ "keyring-core",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5562,6 +5583,8 @@ dependencies = [
  "whinchat-ipc",
  "whinchat-protocol",
  "whinchat-tls",
+ "windows-native-keyring-store",
+ "zeroize",
 ]
 
 [[package]]

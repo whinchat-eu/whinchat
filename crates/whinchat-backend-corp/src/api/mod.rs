@@ -5,6 +5,7 @@
 
 pub mod app_details;
 pub mod better_together;
+pub mod calendar_graph;
 pub mod channel_meetings;
 pub mod channels;
 pub mod chat;

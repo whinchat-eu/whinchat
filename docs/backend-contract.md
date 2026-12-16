@@ -38,6 +38,35 @@ Rules that hold for everything below:
 - `MAX_ATTACHMENT_BYTES` (100 MiB) is the ceiling for every backend; each
   backend states its own limit in `Capabilities::max_attachment_bytes` (0 when it
   has no attachments).
+- Everything a peer controls is untrusted. Names go through the one shared
+  `whinchat_protocol::sanitize_filename` (no separator, control or invisible
+  character, no leading dot, at most 255 bytes, never a Windows device name;
+  idempotent; fuzzed by `filename_sanitize`). A size that differs from the
+  announced one, a truncated body or more bytes than announced end the stream
+  with an error (`DownloadGuard`). The first bytes are compared with the
+  claimed media type (`content::check_content`); a mismatch (for example HTML
+  announced as `image/png`) ends the stream with `ErrorKind::InvalidInput`. The
+  contract has no `sniffed_mime` field on purpose: an interface never has to
+  decide, it only sees a failed stream. The backends never decode an image.
+- `AttachmentSource::Path` is read only from the backend's staging folder
+  (`CorpBackend::staging_dir()`, `TalkBackend::staging_dir()`): the path is
+  canonicalised, must stay inside, is opened without following a link, must be a
+  regular file and must have the declared size. The interface copies a file
+  there first. Nothing is read when the declared size is above the limit.
+- Downloads run only on an explicit call; previews only on `fetch_thumbnail`.
+  A redirect to another host is never followed. The privacy switch for
+  attachments (`feature::ATTACHMENTS`, optional) and the security guard apply
+  to every call; a host that is not in the data sheet for that feature is
+  refused (Teams: `Refusal::NotAttachmentHost`).
+
+| | Teams (corporate) | Talk (self-hosted) |
+|---|---|---|
+| `max_attachment_bytes` | 100 MiB | 100 MiB |
+| Upload | OneDrive "Microsoft Teams Chat Files": one PUT up to 4 MiB, else an upload session with 5 MiB pieces; cancelled on drop; shared by invite, posted as a file record | WebDAV `PUT` into the Talk folder (`spreed` capability, default `/Talk`), then share with `shareType` 10; single `PUT`, streamed, no chunked upload (a web server in front may cap it lower: 413 and 507 map to `InvalidInput` and `Service`) |
+| Download | Graph `/shares/u!.../driveItem/content` | WebDAV `GET` by path |
+| Preview | AMS preview or Graph thumbnail, up to 8 MiB | `/index.php/core/preview`, up to 8 MiB |
+| Hosts (data sheet) | `*.sharepoint.com` (per tenant), `1drv.com`, `svc.ms`, `asm.skype.com`, `asyncgw.teams.microsoft.com`, `teams.public.onecdn.static.microsoft`; third-party hosts are refused | the server's own host only |
+| Channels | `Unsupported` (only chats) | all rooms |
 
 ## Message actions
 
@@ -53,6 +82,35 @@ Rules that hold for everything below:
   `people_search`).
 - Events: `MessageEdited`, `MessageDeleted`, `ReactionsChanged`.
 
+Each action fails closed before any request when the person switched the
+matching feature off (`reactions` for `react`; `edit` for `edit_message` and
+`delete_message`; the capability flags follow the switches) and when the backend
+does not offer it (`ErrorKind::Unsupported`). Failures are classified the same
+way in both backends: 401 `SessionExpired`, 403 `PermissionDenied`, 404
+`NotFound`, 409 and 412 `Conflict`, 429 `RateLimited`, 400, 405 and 413
+`InvalidInput`, 5xx and a lost connection `Network` (retryable).
+
+### What each backend supports
+
+| | Teams (corp) | Nextcloud Talk (selfhosted) |
+| --- | --- | --- |
+| Reply (`reply_to`) | yes; the quoted message is fetched and sent as a quote | yes (`replyTo`), needs server feature `chat-replies` |
+| Mentions on send | yes; markup `<span itemtype="http://schema.skype.com/Mention" itemscope itemid="N">` plus the `mentions` property, text escaped, at most 100 per message | yes; written as `@"<user id>"`, ids and ranges validated, at most 100 |
+| Mentions on `Message` | yes; read from the span form and from Graph style `<at id="N">` | yes; from `{mention-userN}` placeholders, users and guests (not `@all`/calls) |
+| Edit | own, not deleted, not voice messages; a quote stays in place | `PUT`, needs `edit-messages` |
+| Delete | soft delete; own tombstones are not listed, `deleted` arrives with the event | `DELETE` (200 and 202); tombstones are listed with `deleted` set and no text |
+| Reactions | the six standard ones (like, heart, laugh, surprised, sad, angry), other emoji give `InvalidInput` | the server's `supported-reactions` list; adding twice is fine (409 is success) |
+| `search_people` | the people/contacts search, own account and unusable ids dropped, at most 25 | the user autocomplete, own account and groups dropped, at most 25 |
+| Events | from push (`MessageUpdate` with edit/delete marks and `emotions`) | from the system messages `message_edited`, `message_deleted`, `reaction*` |
+| Capabilities | static, minus the switches | probed from `/ocs/v2.php/cloud/capabilities` (feature list and reactions), cached for one hour; all `false` until the first probe |
+
+Notes for Talk. The server's long poll does not report bookkeeping messages
+posted between two polls, so an idle poll is followed by a look at the newest
+messages, and a reaction event is built from the message as the server holds it
+now (the parent in the system message can lag). The history list is topped up
+with older pages so bookkeeping messages do not shorten it. Both backends
+count mention ranges in Unicode scalar values.
+
 ## Calendar (`calendar_read`, `calendar_write`)
 
 - `list_calendars`, `list_events(account, TimeRange)` (all calendars of the
@@ -64,6 +122,10 @@ Rules that hold for everything below:
   free/busy share). `origin_marker` marks events this program created for a sync,
   so a sync never mirrors its own events back.
 - Event: `CalendarChanged`.
+- Teams reads the permission of its Graph token (`scp`) and offers reading with
+  `Calendars.Read` and writing with `Calendars.ReadWrite`; without it the methods
+  fail with `PermissionDenied` naming the permission. Nextcloud uses CalDAV.
+  Details, limits and the mirroring rules: `docs/calendar.md`.
 - `Capabilities::calendar` is the older, coarse flag for the interface; the
   two new flags say what the trait offers.
 

@@ -17,16 +17,23 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family account-state- connecting connected reconnecting offline blocked
   family process-state- starting running restarting failed stopped
   family category- account messages contacts presence files calendar metadata
-  family feature- messages contacts presence files calendar account link-previews gifs external-images read-receipts typing updates
+  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing updates
   family backend- corp corp-hint talk talk-hint
   family security-verification- not-applicable unverified verified unknown
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas security privacy backup connections
-  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content font-scale compact show-abbr split split-ratio send-mode reduced-motion
+  family settings-page- general accounts areas notifications security privacy cache backup connections
+  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
   family settings-io-change- added changed removed
   family settings-io-group- settings areas accounts
+  family cache-retention- off 7d 30d 1y forever
+  family cache-state- off no-keyring altered rolled-back
+  family search-date- any day week month year
+  family notify- new-message summary title
+  family notify-pause- 30m 1h tomorrow off
+  family notify-day- 1 2 3 4 5 6 7
+  family notify-day-full- 1 2 3 4 5 6 7
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do

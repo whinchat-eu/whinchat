@@ -29,6 +29,10 @@ Rectangle {
     readonly property string level: second ? (info ? info.level : "unknown") : App.currentLevel
     readonly property bool linkPreviews: second ? (info ? info.capLinkPreviews : false) : App.currentCapLinkPreviews
     readonly property bool hasConversation: convKey !== ""
+    // The account is not connected: the history comes from the encrypted local cache.
+    readonly property bool offline: hasConversation && accountState !== "" && accountState !== "connected"
+    // The message a search hit opened is marked for a moment.
+    property string highlightId: ""
     readonly property bool worked: split && App.focusedPane === pane
     readonly property var msgModel: second ? SecondMessagesModel : MessagesModel
     // Counted from the model's own signals: ListView.count does not announce a change that
@@ -43,11 +47,37 @@ Rectangle {
     Component.onCompleted: rows = msgModel.rowCount()
     Connections {
         target: root.msgModel
-        function onRowsInserted() { root.rows = root.msgModel.rowCount() }
+        function onRowsInserted() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump) }
         function onRowsRemoved() { root.rows = root.msgModel.rowCount() }
-        function onModelReset() { root.rows = root.msgModel.rowCount() }
+        function onModelReset() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump) }
     }
 
+    // Scrolls to the message of a search hit (pane 0) once its row is in the model; the
+    // rows of an older conversation arrive after the jump was asked for.
+    function tryJump() {
+        const id = App.jumpMessage
+        if (second || id === "" || !hasConversation)
+            return
+        for (let i = 0; i < lookup.items.count; i++) {
+            if (lookup.items.get(i).model.id === id) {
+                highlightId = id
+                list.follow = false
+                list.positionViewAtIndex(i, ListView.Center)
+                highlightTimer.restart()
+                App.clearJump()
+                return
+            }
+        }
+    }
+    Connections {
+        target: App
+        function onJumpMessageChanged() { Qt.callLater(root.tryJump) }
+    }
+    Timer {
+        id: highlightTimer
+        interval: 2500
+        onTriggered: root.highlightId = ""
+    }
     // Reaching the top (or a list too short to scroll) loads the next older chunk.
     function requestOlder() {
         if (hasOlder && !loadingOlder && hasConversation && (list.atYBeginning || list.contentHeight < list.height))
@@ -175,6 +205,33 @@ Rectangle {
         ConnectionBanner {
             Layout.fillWidth: true
         }
+        // Reading from the cache while the account of this conversation is not connected.
+        Rectangle {
+            visible: root.offline
+            Layout.fillWidth: true
+            implicitHeight: visible ? Math.max(Theme.control - Theme.s2, cacheRow.implicitHeight + Theme.s3) : 0
+            color: Theme.warnBg
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: cacheNote.text
+            RowLayout {
+                id: cacheRow
+                anchors.fill: parent
+                anchors.leftMargin: Theme.s4
+                anchors.rightMargin: Theme.s4
+                spacing: Theme.s2
+                Icon {
+                    name: "wifi-slash"
+                    color: Theme.warn
+                    size: Theme.px(18)
+                }
+                Txt {
+                    id: cacheNote
+                    text: App.tr("cache-offline-banner", App.revision)
+                    color: Theme.warn
+                    Layout.fillWidth: true
+                }
+            }
+        }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -246,6 +303,8 @@ Rectangle {
                 onCountChanged: if (follow) Qt.callLater(toEnd)
                 // positionViewAtEnd stops short of bottomMargin, where atYEnd (and so follow) is still false.
                 function toEnd() {
+                    if (root.highlightId !== "")
+                        return   // a search hit was opened: stay on it
                     positionViewAtEnd()
                     contentY = Math.max(originY - topMargin, originY + contentHeight + bottomMargin - height)
                 }
@@ -263,6 +322,7 @@ Rectangle {
                     accountId: root.accountId
                     convId: root.convId
                     linkPreviews: root.linkPreviews
+                    highlighted: root.highlightId !== "" && model.id === root.highlightId
                 }
             }
             // Shown while older messages come in.
@@ -304,6 +364,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: root.hasConversation
             active: root.hasConversation
+            offline: root.offline
             accountId: root.accountId
             convId: root.convId
             accountName: root.accountName

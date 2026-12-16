@@ -26,7 +26,7 @@
 //!
 //! - Link previews: `*.asyncgw.teams.microsoft.com` also serves the files
 //!   (`/v1/objects`), which come first, so the preview proxy is named
-//!   `files`. [`crate::api::url_preview::fetch`] checks the switch.
+//!   `attachments`. [`crate::api::url_preview::fetch`] checks the switch.
 //! - Presence on a personal account: `teams.live.com` carries its messages,
 //!   contacts and presence (`/ups`); the first flow, the messages, names it.
 //!   [`crate::api::presence`] checks the switch before each request. A work
@@ -35,13 +35,38 @@
 //!   messages use; the messages name them. The switches are asked where the
 //!   markers are sent ([`crate::security::Guard::sends_typing`],
 //!   [`crate::security::Guard::sends_read_receipts`]).
+//! - Reactions, editing and deleting go to the same chat service hosts
+//!   (`reactions`, `edit`); the trait's actions ask the switch before any
+//!   request ([`crate::trait_actions`]). Quotes, mentions and the people
+//!   search for mentions use the hosts of the messages and the contacts.
 //! - GIFs and stickers have a host of their own, which the guard stops; the
 //!   download asks as well ([`crate::api::emoticons::fun_media_file`]).
 //! - External images have no flow: pictures of other hosts are not loaded
 //!   at all, whatever the switch says (fail closed).
-//! - `sharepoint.com` is listed under the files, as the organization's own;
-//!   any tenant can register a name under it, so it is not a promise that
-//!   the host is the person's own organization.
+//! - Calendar: `graph.microsoft.com` is also the contacts' host, which comes
+//!   first, so a connection to it is named `contacts`. The calendar code
+//!   asks its switches ([`feature::CALENDAR`], and
+//!   [`feature::CALENDAR_SYNC`] for events that mirror another account's).
+//! - `sharepoint.com` is listed under the attachments, as the organization's
+//!   own; any tenant can register a name under it, so it is not a promise
+//!   that the host is the person's own organization. The names are per
+//!   tenant (`contoso.sharepoint.com`, `contoso-my.sharepoint.com`), so the
+//!   sheet can only name the domain. Attachments on any other host are
+//!   refused ([`crate::attachments`], `Refusal::NotAttachmentHost`).
+//!
+//! # Attachments
+//!
+//! One flow, `attachments` ([`feature::ATTACHMENTS`]), names every host a
+//! file goes to or comes from: the media store (`*.asm.skype.com`, the
+//! `asyncgw` gateway and the public CDN) for pictures and previews,
+//! `OneDrive` and `SharePoint` (`*.sharepoint.com`, `*.1drv.com`,
+//! `*.svc.ms`) for files. It is optional: with the switch off the guard
+//! refuses these hosts, so no attachment, preview or inline picture moves.
+//! It is not third-party: the hosts are the service provider's. (A GIF
+//! service is the only third party of the sheet.) Graph itself
+//! (`graph.microsoft.com`), which carries the file calls (`/me/drive`,
+//! `/shares`), belongs to the contacts flow; the code that sends or fetches
+//! a file asks the switch itself ([`crate::attachments`]).
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{DataCategory, DataFlow, DataSheet};
@@ -54,7 +79,6 @@ pub mod flow {
     pub const ACCOUNT: &str = "account";
     pub const MESSAGES: &str = "messages";
     pub const CONTACTS: &str = "contacts";
-    pub const FILES: &str = "files";
     pub const METADATA: &str = "metadata";
 }
 
@@ -170,8 +194,26 @@ pub fn corp_sheet() -> DataSheet {
                 false,
                 true,
             ),
+            // Reactions, edits and deletions go to the chat service like
+            // messages do; the entries name them so the person can switch them
+            // off, and the code that sends them asks the switch itself (see
+            // the notes above).
             flow(
-                flow::FILES,
+                feature::REACTIONS,
+                chat_service_hosts(),
+                &[Messages],
+                false,
+                true,
+            ),
+            flow(
+                feature::EDIT,
+                chat_service_hosts(),
+                &[Messages],
+                false,
+                true,
+            ),
+            flow(
+                feature::ATTACHMENTS,
                 hosts(
                     &["teams.public.onecdn.static.microsoft"],
                     &[
@@ -184,7 +226,7 @@ pub fn corp_sheet() -> DataSheet {
                 ),
                 &[Files, Metadata],
                 false,
-                false,
+                true,
             ),
             // Microsoft's URL preview service fetches the linked page; this
             // app never contacts the linked site.
@@ -222,6 +264,22 @@ pub fn corp_sheet() -> DataSheet {
                 &[Metadata],
                 false,
                 false,
+            ),
+            // After the others: the Graph host is named after the contacts
+            // (see the module notes), so the calendar code asks its switch.
+            flow(
+                feature::CALENDAR,
+                hosts(&["graph.microsoft.com"], &[]),
+                &[DataCategory::Calendar],
+                false,
+                true,
+            ),
+            flow(
+                feature::CALENDAR_SYNC,
+                hosts(&["graph.microsoft.com"], &[]),
+                &[DataCategory::Calendar],
+                false,
+                true,
             ),
         ],
     }
@@ -335,12 +393,17 @@ mod tests {
     #[test]
     fn optional_flows_use_the_keys_of_the_switches() {
         let keys = [
+            feature::ATTACHMENTS,
             feature::LINK_PREVIEWS,
             feature::GIFS,
             feature::EXTERNAL_IMAGES,
             feature::READ_RECEIPTS,
             feature::TYPING,
             feature::PRESENCE,
+            feature::REACTIONS,
+            feature::EDIT,
+            feature::CALENDAR,
+            feature::CALENDAR_SYNC,
         ];
         for f in corp_sheet().flows {
             assert_eq!(
@@ -372,8 +435,11 @@ mod tests {
         let sheet = corp_sheet();
         let of = |h: &str| flow_of(&sheet, h).map(|f| f.feature.as_str());
         assert_eq!(of("teams.live.com"), Some(flow::MESSAGES));
-        assert_eq!(of("us-prod.asyncgw.teams.microsoft.com"), Some(flow::FILES));
-        assert_eq!(of("tenant.sharepoint.com"), Some(flow::FILES));
+        assert_eq!(
+            of("us-prod.asyncgw.teams.microsoft.com"),
+            Some(feature::ATTACHMENTS)
+        );
+        assert_eq!(of("tenant.sharepoint.com"), Some(feature::ATTACHMENTS));
         assert!(
             sheet
                 .flows
@@ -392,7 +458,7 @@ mod tests {
         assert_eq!(of("teams.microsoft.com"), Some(flow::MESSAGES));
         assert_eq!(of("graph.microsoft.com"), Some(flow::CONTACTS));
         assert_eq!(of("presence.teams.microsoft.com"), Some(feature::PRESENCE));
-        assert_eq!(of("us-api.asm.skype.com"), Some(flow::FILES));
+        assert_eq!(of("us-api.asm.skype.com"), Some(feature::ATTACHMENTS));
         assert_eq!(of("urlp.asm.skype.com"), Some(feature::LINK_PREVIEWS));
         assert_eq!(of("media3.giphy.com"), Some(feature::GIFS));
         assert_eq!(of("config.teams.microsoft.com"), Some(flow::METADATA));

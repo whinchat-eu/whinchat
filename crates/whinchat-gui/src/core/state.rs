@@ -13,6 +13,7 @@ use whinchat_protocol::{
     ProtectionLevel, SecurityInfo, SecurityPolicy, Verification,
 };
 
+use super::notify::Incoming;
 use super::process::ProcView;
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::Settings;
@@ -120,6 +121,8 @@ pub struct Msg {
     pub from_me: bool,
     pub pending: bool,
     pub failed: bool,
+    /// Shown from the cache (the account is not connected), not from the service.
+    pub cached: bool,
 }
 
 impl Msg {
@@ -137,6 +140,7 @@ impl Msg {
             from_me: m.from_me,
             pending: false,
             failed: false,
+            cached: false,
         }
     }
 
@@ -240,12 +244,16 @@ pub struct Applied {
     pub reload: bool,
     /// A traffic entry to append to the file.
     pub traffic: Option<TrafficEntry>,
+    /// A new message of someone else: the notification logic decides about it.
+    pub notify: Option<Incoming>,
     /// The connection came back after it was lost (a restart of the process, a
     /// reconnect): what was missed meanwhile has to be fetched again.
     pub resync: bool,
 }
 
 mod extras;
+mod notices;
+mod offline;
 mod process;
 
 use extras::Extras;
@@ -300,6 +308,7 @@ pub struct State {
     revision: i32,
     loc: Localizer,
     extra: Extras,
+    cache_ui: offline::CacheUi,
     procs: Procs,
 }
 
@@ -340,6 +349,7 @@ impl State {
             revision: 0,
             loc: i18n::localizer(init.language),
             extra: Extras::default(),
+            cache_ui: offline::CacheUi::default(),
             procs: Procs::default(),
         }
     }
@@ -902,7 +912,15 @@ impl State {
                     s.presence = presence;
                 }
             }
-            Event::Message(m) => applied.reload = self.apply_message(key, &m),
+            Event::Message(m) => {
+                applied.notify = self.incoming_of(key, &m);
+                applied.reload = self.apply_message(key, &m);
+            }
+            Event::MessageEdited(m) => self.apply_edit(key, &m),
+            Event::MessageDeleted {
+                conversation,
+                message,
+            } => self.apply_delete(key, &conversation, &message.0),
             Event::Unread {
                 conversation,
                 count,
@@ -986,6 +1004,7 @@ impl State {
             self.second = None;
         }
         self.focus = 0;
+        self.cache_ui.jump.clear();
         self.unread.remove(&key);
         self.reset_older(&key);
         self.title = title;
@@ -1149,6 +1168,7 @@ impl State {
             from_me: true,
             pending: true,
             failed: false,
+            cached: false,
         };
         match self.second.as_mut().filter(|_| in_second) {
             Some(p) => p.messages.push(msg),
@@ -1372,6 +1392,7 @@ impl State {
                 pending: m.pending,
                 failed: m.failed,
                 external_unlocked: self.unlocked.contains(&(sel.key.clone(), m.id.clone())),
+                cached: m.cached,
             })
             .collect()
     }
@@ -1391,6 +1412,7 @@ impl State {
                 pending: m.pending,
                 failed: m.failed,
                 external_unlocked: self.unlocked.contains(&(p.sel.key.clone(), m.id.clone())),
+                cached: m.cached,
             })
             .collect()
     }
@@ -1624,6 +1646,9 @@ impl State {
             motion_reduced: self.ui.motion_reduced(),
             second: self.second_json(),
             focused_pane: i32::from(self.focus),
+            search_json: self.cache_ui.search_json.clone(),
+            cache_json: self.cache_ui.cache_json.clone(),
+            jump_message: self.cache_ui.jump.clone(),
             current_process_state: current_process.0,
             current_process_text: current_process.1,
             current_has_older: current_older.0,
@@ -1670,13 +1695,18 @@ fn merge_history(current: Vec<Msg>, loaded: &[Message]) -> Vec<Msg> {
         if window.contains(m.id.as_str()) || echoed {
             continue;
         }
+        // The service answered: what was shown from the cache is current again.
+        let m = Msg { cached: false, ..m };
         match first_known {
             Some(p) if i < p => merged.push(m),
             _ => newer.push(m),
         }
     }
     merged.extend(loaded.iter().map(Msg::from_message));
-    merged.extend(newer);
+    for m in newer {
+        // A message of the cache that the window does not hold goes where its time says.
+        offline::insert_by_time(&mut merged, m);
+    }
     merged
 }
 

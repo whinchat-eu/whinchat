@@ -6,13 +6,16 @@
 pub mod attachment;
 pub mod backend;
 pub mod calendar;
+pub mod content;
 pub mod error;
 pub mod event;
+pub mod filename;
 pub mod i18n;
 pub mod model;
 pub mod privacy;
 pub mod security;
 pub mod verification;
+pub mod transfer;
 
 pub use attachment::{
     Attachment, AttachmentChunk, AttachmentKind, AttachmentSource, AttachmentUpload, CHUNK_BYTES,
@@ -22,6 +25,7 @@ pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream, option};
 pub use calendar::{BusyStatus, Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{ConnectionState, Event};
+pub use filename::{MAX_FILENAME_BYTES, sanitize_filename};
 pub use model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
     ConversationKind, Mention, Message, MessageId, OutgoingMessage, Person, Presence, Reaction,
@@ -32,6 +36,7 @@ pub use security::{
     EndToEndInfo, ProtectionLevel, SecurityInfo, SecurityPolicy, TransportInfo, Verification,
 };
 pub use verification::{VerificationEmoji, VerificationId, VerificationInfo, VerificationState};
+pub use transfer::{DownloadGuard, Expect};
 
 #[cfg(test)]
 mod wire_tests {

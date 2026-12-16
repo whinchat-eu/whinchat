@@ -51,14 +51,31 @@
 //! server `require_quantum_safe` refuses everything: no TLS, no such key
 //! exchange.
 //!
-//! Not offered: typing indicator, reactions, link previews, calls (Talk
+//! # Message actions
+//!
+//! Quotes (`replyTo`), mentions, edit, delete, reactions and people search
+//! for mention completion (see the `actions` module). What the server's Talk
+//! can do is read from its capabilities (`/ocs/v2.php/cloud/capabilities`,
+//! asked once and kept for an hour, when the room list or an action first
+//! needs it): until then, and for a Talk without the feature, the matching
+//! `Capabilities` flags are false and the action fails with `Unsupported`.
+//! Edit, delete and reactions can also be switched off by the person
+//! (`edit`, `reactions` in `PrivacySettings`): then they are hidden and fail
+//! with `PermissionDenied` before any request.
+//!
+//! Not offered: typing indicator, link previews, calls (Talk
 //! carries typing over signaling, which this backend does not speak), so
 //! those capabilities are false. Standard Talk rooms are not end-to-end
 //! encrypted: `SecurityInfo` says so.
 
+mod actions;
+mod attachments;
 mod backend;
+mod calendar_caldav;
 mod client;
+mod dav_xml;
 mod events;
+mod ical;
 mod login;
 mod observe;
 mod ops;
@@ -70,6 +87,8 @@ mod talk;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+#[cfg(test)]
+mod actions_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
@@ -134,6 +153,41 @@ pub mod fuzzing {
                     crate::server::Server::parse(s.as_str(), policy).ok(),
                     Some(s)
                 );
+            }
+        }
+    }
+
+    /// An iCalendar resource: parsed, expanded for two ranges, patched.
+    pub fn ical_parse(data: &[u8]) {
+        let Ok(text) = std::str::from_utf8(data) else {
+            return;
+        };
+        let Ok(root) = crate::ical::parse(text) else {
+            return;
+        };
+        for range in [
+            whinchat_protocol::TimeRange {
+                start_ms: 0,
+                end_ms: 4_102_444_800_000,
+            },
+            whinchat_protocol::TimeRange {
+                start_ms: 1_700_000_000_000,
+                end_ms: 1_700_000_000_000 + 40 * 86_400_000,
+            },
+        ] {
+            let _ = crate::ical::events_in_range(&root, range);
+        }
+        // Writing what was read parses again.
+        let written = crate::ical::write(&root);
+        assert!(crate::ical::parse(&written).is_ok() || written.is_empty());
+        let _ = crate::ical::patch_object(text, &whinchat_protocol::CalendarEvent::default(), 0);
+    }
+
+    /// A WebDAV `multistatus` answer.
+    pub fn caldav_multistatus(data: &[u8]) {
+        if let Ok(list) = crate::dav_xml::multistatus(data) {
+            for r in &list {
+                let _ = (r.text("getetag"), r.text_raw("calendar-data"));
             }
         }
     }

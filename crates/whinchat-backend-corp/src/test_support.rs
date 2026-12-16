@@ -85,6 +85,9 @@ pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The `content-length` to announce when it is not the body's (a server
+    /// that lies or breaks off); the connection ends after such an answer.
+    pub declared: Option<usize>,
 }
 
 impl Reply {
@@ -93,6 +96,7 @@ impl Reply {
             status,
             headers: vec![("content-type".into(), "application/json".into())],
             body: body.to_string().into_bytes(),
+            declared: None,
         }
     }
 
@@ -101,6 +105,7 @@ impl Reply {
             status,
             headers: vec![("content-type".into(), "text/plain".into())],
             body: body.as_bytes().to_vec(),
+            declared: None,
         }
     }
 
@@ -109,6 +114,7 @@ impl Reply {
             status,
             headers: vec![("content-type".into(), content_type.into())],
             body,
+            declared: None,
         }
     }
 
@@ -118,7 +124,16 @@ impl Reply {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            declared: None,
         }
+    }
+
+    /// Announces `length` as the `content-length` whatever the body's is,
+    /// then ends the connection: shorter than announced is a broken-off
+    /// transfer, longer is a body the client must not read past.
+    pub fn declared_length(mut self, length: usize) -> Self {
+        self.declared = Some(length);
+        self
     }
 
     pub fn header(mut self, name: &str, value: &str) -> Self {
@@ -612,7 +627,7 @@ fn serve(config: &Arc<rustls::ServerConfig>, stream: TcpStream, state: &State) {
             "HTTP/1.1 {} {}\r\ncontent-length: {}\r\n",
             reply.status,
             reason(reply.status),
-            reply.body.len()
+            reply.declared.unwrap_or(reply.body.len())
         );
         for (k, v) in &reply.headers {
             out.push_str(&format!("{k}: {v}\r\n"));
@@ -622,6 +637,7 @@ fn serve(config: &Arc<rustls::ServerConfig>, stream: TcpStream, state: &State) {
         if tls.write_all(out.as_bytes()).is_err()
             || tls.write_all(&reply.body).is_err()
             || tls.flush().is_err()
+            || reply.declared.is_some()
         {
             return;
         }

@@ -79,6 +79,9 @@ pub mod qobject {
         #[qproperty(bool, motion_reduced, cxx_name = "motionReduced")]
         #[qproperty(QString, second)]
         #[qproperty(i32, focused_pane, cxx_name = "focusedPane")]
+        #[qproperty(QString, search_json, cxx_name = "searchJson")]
+        #[qproperty(QString, cache_json, cxx_name = "cacheJson")]
+        #[qproperty(QString, jump_message, cxx_name = "jumpMessage")]
         #[qproperty(QString, current_process_state, cxx_name = "currentProcessState")]
         #[qproperty(QString, current_process_text, cxx_name = "currentProcessText")]
         #[qproperty(bool, current_has_older, cxx_name = "currentHasOlder")]
@@ -259,6 +262,29 @@ pub mod qobject {
         #[cxx_name = "dismissUpdate"]
         fn dismiss_update(self: &App);
         #[qinvokable]
+        #[cxx_name = "setCacheRetention"]
+        fn set_cache_retention(self: &App, account_id: &QString, retention: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearCache"]
+        fn clear_cache(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearAllCaches"]
+        fn clear_all_caches(self: &App);
+        #[qinvokable]
+        #[cxx_name = "refreshCache"]
+        fn refresh_cache(self: &App);
+        #[qinvokable]
+        fn search(self: &App, query: &QString, filters_json: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearSearch"]
+        fn clear_search(self: &App);
+        #[qinvokable]
+        #[cxx_name = "openMessage"]
+        fn open_message(self: &App, account_id: &QString, conv_id: &QString, message_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearJump"]
+        fn clear_jump(self: &App);
+        #[qinvokable]
         #[cxx_name = "restartProcess"]
         fn restart_process(self: &App, account_id: &QString);
         #[qinvokable]
@@ -347,6 +373,9 @@ pub struct AppRust {
     motion_reduced: bool,
     second: QString,
     focused_pane: i32,
+    search_json: QString,
+    cache_json: QString,
+    jump_message: QString,
     current_process_state: QString,
     current_process_text: QString,
     current_has_older: bool,
@@ -448,6 +477,9 @@ impl qobject::App {
         self.as_mut().set_motion_reduced(s.motion_reduced);
         self.as_mut().set_second(q(&s.second));
         self.as_mut().set_focused_pane(s.focused_pane);
+        self.as_mut().set_search_json(q(&s.search_json));
+        self.as_mut().set_cache_json(q(&s.cache_json));
+        self.as_mut().set_jump_message(q(&s.jump_message));
         self.as_mut()
             .set_current_process_state(q(&s.current_process_state));
         self.as_mut()
@@ -604,6 +636,48 @@ impl qobject::App {
 
     pub fn dismiss_update(&self) {
         send(Command::DismissUpdate);
+    }
+
+    pub fn set_cache_retention(&self, account_id: &QString, retention: &QString) {
+        send(Command::SetCacheRetention(
+            account_id.to_string(),
+            retention.to_string(),
+        ));
+    }
+
+    pub fn clear_cache(&self, account_id: &QString) {
+        send(Command::ClearCache(account_id.to_string()));
+    }
+
+    pub fn clear_all_caches(&self) {
+        send(Command::ClearAllCaches);
+    }
+
+    pub fn refresh_cache(&self) {
+        send(Command::RefreshCache);
+    }
+
+    pub fn search(&self, query: &QString, filters_json: &QString) {
+        send(Command::Search {
+            query: query.to_string(),
+            filters: filters_json.to_string(),
+        });
+    }
+
+    pub fn clear_search(&self) {
+        send(Command::ClearSearch);
+    }
+
+    pub fn open_message(&self, account_id: &QString, conv_id: &QString, message_id: &QString) {
+        send(Command::OpenMessage {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+            message: message_id.to_string(),
+        });
+    }
+
+    pub fn clear_jump(&self) {
+        send(Command::ClearJump);
     }
 
     pub fn restart_process(&self, account_id: &QString) {

@@ -20,6 +20,8 @@ use whinchat_protocol::{
     SignInPrompt, option,
 };
 
+mod notifications;
+
 use super::backup::{self, Backup, Parsed};
 use super::process::{Control, Phase};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
@@ -31,7 +33,9 @@ use super::traffic::{self, TrafficEntry, TrafficLog};
 use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
-use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
+use super::{BackendInfo, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot};
+
+mod cachewire;
 
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
@@ -44,6 +48,9 @@ const PRESENCE_SETTLE: Duration = Duration::from_secs(2);
 
 /// How often it is looked at whether the update check is due.
 const UPDATE_POLL: Duration = Duration::from_secs(3600);
+
+/// How often waiting notifications and the end of a pause are looked at.
+const NOTIFY_EVERY: Duration = Duration::from_secs(5);
 
 /// How often the traffic log is cut to 24 hours.
 const PRUNE_EVERY: Duration = Duration::from_secs(600);
@@ -133,6 +140,10 @@ struct Inner {
     checking: std::sync::atomic::AtomicBool,
     /// The version of this program.
     app_version: Version,
+    /// The encrypted message cache; `None` without a key store (demo, tests).
+    cache: Option<Arc<cachewire::Wire>>,
+    /// Notifications, the pause, the tray's unread number.
+    notify: notifications::Notify,
     /// The supervisors of the backends that run in their own processes, by backend id.
     controls: HashMap<String, Control>,
     /// Demo only: the process state the accounts show.
@@ -149,6 +160,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .collect();
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
+    doomed.extend(paths.cache_dir.iter().cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -179,7 +191,11 @@ impl Drop for Busy {
 impl Inner {
     /// Changes the state, then tells the UI (after the lock is released).
     fn update<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
-        let r = f(&mut lock(&self.state));
+        let (r, unread) = {
+            let mut state = lock(&self.state);
+            (f(&mut state), state.unread_total())
+        };
+        self.notify_unread(unread);
         (self.on_change)();
         r
     }
@@ -555,9 +571,18 @@ impl Inner {
                         self.update(|s| s.set_conversations(key, all.clone()));
                     }
                 }
-                Err(e) => return self.update(|s| s.account_failed(key, e.kind())),
+                Err(e) => {
+                    self.update(|s| s.account_failed(key, e.kind()));
+                    // Not reachable: the list of the last time, from the cache.
+                    if e.kind() != ErrorKind::InsecureConnection {
+                        let cached = self.cached_conversations(key).await;
+                        self.update(|s| s.set_cached_conversations(key, cached));
+                    }
+                    return;
+                }
             }
         }
+        self.cache_conversations(key, &all);
         if !progressive || all.is_empty() {
             self.update(|s| s.set_conversations(key, all));
         }
@@ -617,11 +642,26 @@ impl Inner {
                     tracing::debug!("ignored the echo of a presence set by {origin:?}");
                     continue;
                 }
+                let resync = matches!(event, Event::Connection(ConnectionState::Connected))
+                    && inner.was_down(&k);
+                inner.cache_event(&k, &event);
+                // Read elsewhere: the notification of that conversation goes.
+                if let Event::Unread {
+                    conversation,
+                    count: 0,
+                } = &event
+                {
+                    inner.notify_read(&k, &conversation.0);
+                }
                 let applied = inner.update(|s| s.apply_event(&k, event));
+                if let Some(incoming) = &applied.notify {
+                    inner.notify_incoming(incoming);
+                }
                 if applied.reload {
                     inner.reload_conversations(&k).await;
                 }
-                if applied.resync {
+                // The account was down (the cache showed its history): fetch again.
+                if applied.resync || resync {
                     inner.resync(&k).await;
                 }
                 if let Some(entry) = applied.traffic {
@@ -644,11 +684,20 @@ impl Inner {
 
     /// Loads the history of a conversation that a pane shows now.
     fn load_history(self: &Arc<Self>, job: SelectJob) {
+        self.notify_read(&job.account_key, &job.conversation.0);
         let inner = self.clone();
         self.spawn(async move {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
+            // An account that is not connected shows what the cache has at once.
+            if inner.cache.is_some() && !inner.read(|s| s.is_connected(&job.account_key)) {
+                let cached = inner
+                    .cached_messages(&job.account_key, &job.conversation)
+                    .await;
+                inner
+                    .update(|s| s.set_history_cached(&job.account_key, &job.conversation, &cached));
+            }
             let shown = {
                 let _busy = Busy::new(&inner);
                 let mut chunks = instance.messages_stream(&job.account, &job.conversation, LIMIT);
@@ -664,11 +713,14 @@ impl Inner {
                     }
                 }
                 match failed {
-                    None => inner.update(|s| {
-                        let shown = s.set_history(&job.account_key, &job.conversation, &list);
-                        s.older_loaded(&job.account_key, &job.conversation, LIMIT, list.len());
-                        shown
-                    }),
+                    None => {
+                        inner.cache_messages(&job.account_key, &list);
+                        inner.update(|s| {
+                            let shown = s.set_history(&job.account_key, &job.conversation, &list);
+                            s.older_loaded(&job.account_key, &job.conversation, LIMIT, list.len());
+                            shown
+                        })
+                    }
                     Some(kind) => {
                         inner.update(|s| s.account_failed(&job.account_key, kind));
                         false
@@ -704,6 +756,7 @@ impl Inner {
         let Some(job) = self.update(|s| s.set_focus(pane)) else {
             return;
         };
+        self.notify_read(&job.account_key, &job.conversation.0);
         let inner = self.clone();
         self.spawn(async move {
             if let Some(instance) = inner.instance(&job.account_key) {
@@ -859,6 +912,7 @@ impl Inner {
             while let Some(chunk) = chunks.next().await {
                 match chunk {
                     Ok(c) => {
+                        inner.cache_messages(&job.account_key, &c);
                         inner.update(|s| s.prepend_older(&job, &c));
                         window.extend(c);
                     }
@@ -1120,6 +1174,7 @@ impl Inner {
         let before = self.read(State::store_data);
         let before_quantum = self.read(|s| s.require_quantum_safe);
         self.update(|s| s.apply_import(&settings, &store));
+        self.notify_reload(&settings);
         let quantum = settings.require_quantum_safe;
         self.save_settings(|f| *f = settings);
         self.persist_store();
@@ -1531,6 +1586,7 @@ impl Inner {
                         s.sign_in_reset();
                     });
                     inner.stop_events(&key);
+                    inner.cache_remove_account(&key);
                     inner.stop_watch(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
@@ -1611,12 +1667,19 @@ impl Inner {
                     let _io = lock(&io.io);
                     // Writes and starts that began earlier now drop their work.
                     io.epoch.fetch_add(1, Ordering::SeqCst);
+                    // Every message cache and every key of it, also of removed accounts.
+                    let known: Vec<String> = profiles
+                        .iter()
+                        .map(|(b, p)| store::account_id(b, p))
+                        .collect();
+                    io.cache_wipe_everything(&known);
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
                     // none can bring a file back.
                     let defaults = Settings::defaults(io.lang_env.as_deref());
                     *lock(&io.saved) = defaults.clone();
+                    io.notify_reload(&defaults);
                     io.update(|s| {
                         s.reset(&defaults);
                         if wiped.is_err() {
@@ -1718,6 +1781,7 @@ impl Inner {
             Command::DeleteArea(id) => {
                 let c = self.update(|s| s.delete_area(&id));
                 stored(self, c);
+                self.notify_forget_area(&id);
             }
             Command::SelectArea(id) => self.update(|s| s.select_area(&id)),
             Command::Select {
@@ -1770,6 +1834,7 @@ impl Inner {
                 self.update(|s| s.load_external_on_click = on);
                 self.save_switches();
             }
+            Command::Notify(c) => self.notify_command(c),
             Command::SetNotificationHideContent(on) => {
                 self.update(|s| s.notification_hide_content = on);
                 self.save_switches();
@@ -1820,6 +1885,14 @@ impl Inner {
                 let c = self.update(|s| s.remove_placeholder(&id));
                 stored(self, c);
             }
+            c @ (Command::SetCacheRetention(..)
+            | Command::ClearCache(_)
+            | Command::ClearAllCaches
+            | Command::RefreshCache
+            | Command::Search { .. }
+            | Command::ClearSearch
+            | Command::OpenMessage { .. }
+            | Command::ClearJump) => self.cache_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
             Command::LoadOlder {
                 account,
@@ -1922,6 +1995,14 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let cache = match (&paths.cache_dir, config.key_store) {
+            (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
+                super::cache::Config::new(dir.clone(), keys),
+            ))),
+            _ => None,
+        };
+        let notify =
+            notifications::Notify::new(config.notify_sink, config.clock, config.tray_dir, &saved);
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -1944,14 +2025,29 @@ impl Core {
             update_stored: Mutex::new(stored_update.clone()),
             checking: std::sync::atomic::AtomicBool::new(false),
             app_version,
+            cache,
+            notify,
             controls: config.controls.into_iter().collect(),
             demo_process: config.demo_process,
         });
+        let activate = Arc::downgrade(&inner);
+        inner
+            .notify
+            .sink()
+            .on_activate(Arc::new(move |account, conversation| {
+                if let Some(inner) = activate.upgrade() {
+                    inner.notify_command(NotifyCommand::Open {
+                        account: account.to_string(),
+                        conversation: conversation.to_string(),
+                    });
+                }
+            }));
         inner.update(|s| {
             s.set_update_enabled(stored_update.enabled);
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
         });
         inner.backup_view("idle", None, "", None);
+        inner.start_cache();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
             let backend = factory.id().to_string();
@@ -1969,6 +2065,7 @@ impl Core {
         inner.rewrite_traffic();
         Self::prune_periodically(&inner);
         Self::check_updates_periodically(&inner);
+        Self::notify_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -1981,6 +2078,18 @@ impl Core {
                 if inner.update(|s| s.prune_traffic(now_ms())) {
                     inner.rewrite_traffic();
                 }
+            }
+        });
+    }
+
+    /// Releases notices that waited for their turn and ends a pause on time.
+    fn notify_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(NOTIFY_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.notify_tick();
             }
         });
     }
@@ -1999,9 +2108,28 @@ impl Core {
         });
     }
 
+    /// Writes what is pending (the message cache); call when the program ends.
+    pub fn shutdown(&self) {
+        if let Some(w) = &self.inner.cache {
+            w.flush();
+            w.cache.checkpoint();
+        }
+    }
+
     /// A user action. Never blocks; the work runs on the tokio runtime.
     pub fn dispatch(&self, command: Command) {
         self.inner.dispatch(command);
+    }
+
+    /// What the `Notifications` singleton shows.
+    pub fn notify_view(&self) -> NotifyView {
+        self.inner.notify_view()
+    }
+
+    /// One step of the timer that releases waiting notices (tests drive it by hand).
+    #[cfg(test)]
+    pub fn notify_tick(&self) {
+        self.inner.notify_tick();
     }
 
     pub fn snapshot(&self) -> Snapshot {
