@@ -15,7 +15,9 @@ pub mod feature {
 }
 
 /// What kind of data a connection carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 #[non_exhaustive]
 pub enum DataCategory {
     /// Sign-in, tokens, account name.
@@ -35,7 +37,7 @@ pub enum DataCategory {
 }
 
 /// One feature and the data it sends.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct DataFlow {
     /// Stable key of the feature, see [`feature`]; the interface looks its
     /// text up as `feature-<key>`.
@@ -52,7 +54,7 @@ pub struct DataFlow {
 
 /// Every host a backend may contact, by feature. The backend contacts no
 /// host that is not in here (a CI test checks this).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct DataSheet {
     /// The backend's `id()`.
     pub backend: String,
@@ -75,7 +77,7 @@ impl DataSheet {
 }
 
 /// What the person allows, per account. The default allows everything.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct PrivacySettings {
     /// Tell others that their messages were read.
     pub read_receipts: bool,
@@ -104,7 +106,7 @@ impl PrivacySettings {
 }
 
 /// One outgoing connection, for the local log. Never holds content.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TrafficRecord {
     /// Milliseconds since the Unix epoch.
     pub time_ms: i64,

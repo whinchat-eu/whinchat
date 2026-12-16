@@ -5,7 +5,7 @@ use std::fmt;
 macro_rules! id_type {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(pub String);
 
         impl fmt::Display for $name {
@@ -36,7 +36,7 @@ id_type!(
 );
 
 /// The kind of an account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AccountKind {
     /// An account of an organisation (work or school).
@@ -46,7 +46,7 @@ pub enum AccountKind {
 }
 
 /// An account that is signed in on this device.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Account {
     pub id: AccountId,
     pub display_name: String,
@@ -56,7 +56,7 @@ pub struct Account {
 }
 
 /// What a conversation is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConversationKind {
     /// A chat with one other person.
@@ -70,7 +70,7 @@ pub enum ConversationKind {
 }
 
 /// A conversation the account takes part in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Conversation {
     pub id: ConversationId,
     pub title: String,
@@ -85,14 +85,14 @@ pub struct Conversation {
 }
 
 /// Who wrote a message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Sender {
     pub id: Option<AccountId>,
     pub name: String,
 }
 
 /// A message as plain text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub id: MessageId,
     pub conversation: ConversationId,
@@ -107,7 +107,7 @@ pub struct Message {
 }
 
 /// Availability of an account as shown to other people.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Presence {
     Available,
@@ -120,7 +120,7 @@ pub enum Presence {
 }
 
 /// How a person signs in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SignInMethod {
     /// A code is typed on the service's page; works on any device.
@@ -131,7 +131,7 @@ pub enum SignInMethod {
 }
 
 /// What a person has to do to finish a sign-in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SignInPrompt {
     /// Names the sign-in at the backend.
     pub id: u64,
@@ -149,7 +149,7 @@ pub struct SignInPrompt {
 
 /// What a backend can do. An interface hides what a backend lacks; the
 /// default offers nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub calendar: bool,
     pub calls: bool,

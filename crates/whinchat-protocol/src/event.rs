@@ -4,7 +4,7 @@ use crate::model::{AccountId, ConversationId, Message, Presence, Sender};
 use crate::privacy::TrafficRecord;
 
 /// State of the live connection to the service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConnectionState {
     /// Connected; messages sent in the meantime are replayed.
@@ -14,7 +14,7 @@ pub enum ConnectionState {
 }
 
 /// An event from the live connection.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
     Connection(ConnectionState),

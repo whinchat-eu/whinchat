@@ -30,6 +30,13 @@ pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
 /// Every call that concerns an account names it; a call for an account the
 /// instance does not hold fails with `ErrorKind::NotFound`.
 /// Errors never contain credentials or tokens.
+///
+/// Built so that a backend can later run as its own process behind IPC: every
+/// type in a signature is `Serialize + Deserialize`, nothing is shared between
+/// accounts (each instance has its own storage under its profile name: its own
+/// keyring entries and data directory), and everything a backend reports on
+/// its own goes through the `events` stream, never through callbacks or shared
+/// state.
 pub trait Backend: Send + Sync {
     /// Short stable name of the backend, for settings and logs.
     fn id(&self) -> &'static str;

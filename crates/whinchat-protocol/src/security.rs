@@ -5,7 +5,9 @@
 //! never from configuration.
 
 /// How well a conversation is protected, from weakest to strongest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
 pub enum ProtectionLevel {
     /// No transport encryption.
     Unprotected,
@@ -20,7 +22,7 @@ pub enum ProtectionLevel {
 
 /// The transport of the weakest connection that carries a conversation's
 /// messages (sending or receiving).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TransportInfo {
     /// The connection is TLS-protected and its certificate was verified.
     pub secure: bool,
@@ -36,7 +38,7 @@ pub struct TransportInfo {
 }
 
 /// Whether the other side's keys were checked by the person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Verification {
     /// There is no end-to-end encryption to verify.
@@ -46,7 +48,7 @@ pub enum Verification {
 }
 
 /// End-to-end encryption of a conversation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct EndToEndInfo {
     pub enabled: bool,
     /// The method, for example `Olm` or `MLS`; `None` when not enabled.
@@ -57,7 +59,7 @@ pub struct EndToEndInfo {
 }
 
 /// The protection of one account's connection, or of one conversation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SecurityInfo {
     pub transport: TransportInfo,
     pub end_to_end: EndToEndInfo,
@@ -83,7 +85,7 @@ impl SecurityInfo {
 /// The rules the person set for the connections of one account. A backend
 /// enforces them when it connects: a connection that breaks them is refused
 /// with [`crate::ErrorKind::InsecureConnection`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SecurityPolicy {
     /// Connections without TLS are allowed (off by default).
     pub allow_unprotected: bool,

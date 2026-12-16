@@ -3094,6 +3094,8 @@ version = "0.1.0"
 dependencies = [
  "fluent-bundle",
  "futures-core",
+ "serde",
+ "serde_json",
  "tokio",
  "unic-langid",
 ]
