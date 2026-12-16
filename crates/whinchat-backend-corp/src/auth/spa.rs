@@ -147,30 +147,27 @@ impl BrowserSignIn {
         let url = url.trim();
         // Not an address: the answer alone (`code=...&state=...`, as the
         // browser's developer tools show the redirect's fragment).
-        let params: Vec<(String, String)> = match url::Url::parse(url) {
-            Ok(parsed) => {
-                // MSAL asks for the answer in the fragment; accept the query too.
-                let found: Vec<(String, String)> = parsed
-                    .fragment()
-                    .map(|f| {
-                        url::form_urlencoded::parse(f.as_bytes())
-                            .into_owned()
-                            .collect()
-                    })
-                    .filter(|p: &Vec<(String, String)>| !p.is_empty())
-                    .unwrap_or_else(|| parsed.query_pairs().into_owned().collect());
-                if found.is_empty() && Self::is_redirect(url) {
-                    // The page has already removed the answer from the address.
-                    bail!("The address has no sign-in answer: the page removed it");
-                }
-                found
+        let params: Vec<(String, String)> = if let Ok(parsed) = url::Url::parse(url) {
+            // MSAL asks for the answer in the fragment; accept the query too.
+            let found: Vec<(String, String)> = parsed
+                .fragment()
+                .map(|f| {
+                    url::form_urlencoded::parse(f.as_bytes())
+                        .into_owned()
+                        .collect()
+                })
+                .filter(|p: &Vec<(String, String)>| !p.is_empty())
+                .unwrap_or_else(|| parsed.query_pairs().into_owned().collect());
+            if found.is_empty() && Self::is_redirect(url) {
+                // The page has already removed the answer from the address.
+                bail!("The address has no sign-in answer: the page removed it");
             }
-            Err(_) => {
-                let raw = url.rsplit_once('#').map_or(url, |(_, f)| f);
-                url::form_urlencoded::parse(raw.as_bytes())
-                    .into_owned()
-                    .collect()
-            }
+            found
+        } else {
+            let raw = url.rsplit_once('#').map_or(url, |(_, f)| f);
+            url::form_urlencoded::parse(raw.as_bytes())
+                .into_owned()
+                .collect()
         };
         let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         // The state first: an answer that isn't this sign-in's (a code or
