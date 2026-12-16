@@ -102,6 +102,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `gui_traffic` | The front end's traffic log file (JSON lines). |
 | `gui_settings` | The front end's settings file. |
 | `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
+| `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 
 ### Not yet covered

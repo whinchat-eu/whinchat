@@ -53,6 +53,35 @@ Rules that hold for everything below:
   `people_search`).
 - Events: `MessageEdited`, `MessageDeleted`, `ReactionsChanged`.
 
+Each action fails closed before any request when the person switched the
+matching feature off (`reactions` for `react`; `edit` for `edit_message` and
+`delete_message`; the capability flags follow the switches) and when the backend
+does not offer it (`ErrorKind::Unsupported`). Failures are classified the same
+way in both backends: 401 `SessionExpired`, 403 `PermissionDenied`, 404
+`NotFound`, 409 and 412 `Conflict`, 429 `RateLimited`, 400, 405 and 413
+`InvalidInput`, 5xx and a lost connection `Network` (retryable).
+
+### What each backend supports
+
+| | Teams (corp) | Nextcloud Talk (selfhosted) |
+| --- | --- | --- |
+| Reply (`reply_to`) | yes; the quoted message is fetched and sent as a quote | yes (`replyTo`), needs server feature `chat-replies` |
+| Mentions on send | yes; markup `<span itemtype="http://schema.skype.com/Mention" itemscope itemid="N">` plus the `mentions` property, text escaped, at most 100 per message | yes; written as `@"<user id>"`, ids and ranges validated, at most 100 |
+| Mentions on `Message` | yes; read from the span form and from Graph style `<at id="N">` | yes; from `{mention-userN}` placeholders, users and guests (not `@all`/calls) |
+| Edit | own, not deleted, not voice messages; a quote stays in place | `PUT`, needs `edit-messages` |
+| Delete | soft delete; own tombstones are not listed, `deleted` arrives with the event | `DELETE` (200 and 202); tombstones are listed with `deleted` set and no text |
+| Reactions | the six standard ones (like, heart, laugh, surprised, sad, angry), other emoji give `InvalidInput` | the server's `supported-reactions` list; adding twice is fine (409 is success) |
+| `search_people` | the people/contacts search, own account and unusable ids dropped, at most 25 | the user autocomplete, own account and groups dropped, at most 25 |
+| Events | from push (`MessageUpdate` with edit/delete marks and `emotions`) | from the system messages `message_edited`, `message_deleted`, `reaction*` |
+| Capabilities | static, minus the switches | probed from `/ocs/v2.php/cloud/capabilities` (feature list and reactions), cached for one hour; all `false` until the first probe |
+
+Notes for Talk. The server's long poll does not report bookkeeping messages
+posted between two polls, so an idle poll is followed by a look at the newest
+messages, and a reaction event is built from the message as the server holds it
+now (the parent in the system message can lag). The history list is topped up
+with older pages so bookkeeping messages do not shorten it. Both backends
+count mention ranges in Unicode scalar values.
+
 ## Calendar (`calendar_read`, `calendar_write`)
 
 - `list_calendars`, `list_events(account, TimeRange)` (all calendars of the

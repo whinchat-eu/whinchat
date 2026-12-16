@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Message actions in both backends (`docs/backend-contract.md`): replies, mentions (on send and on
+  received messages), edit, delete, reactions and people search through the `Backend` trait, with
+  `MessageEdited`, `MessageDeleted` and `ReactionsChanged` events and capability flags. Teams (corp)
+  keeps the code in `trait_actions.rs` and `teams_mentions.rs` (escaped markup, fuzz target
+  `teams_mentions`); Nextcloud Talk probes the server's capabilities and caches them. New optional
+  data sheet flows `reactions` and `edit` in both backends; a switched-off feature or a host not on
+  the data sheet fails closed before any request. `scripts/talk-instance.sh` takes `TALK_PREFIX`
+  to run a second test instance.
 - `whinchat-gui`: status sync (per account switches to share a presence change with other accounts
   and to follow others, both off by default, loop-safe), export and import of the settings as a
   JSON file with a preview, undo and placeholders for accounts that need a sign-in (no credential
