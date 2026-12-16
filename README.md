@@ -31,7 +31,7 @@ What exists today:
   (accounts, conversations, messages, presence, live events).
 - `whinchat-cli`: a small command-line client on top of the trait.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
-  trait. Sign-in with a device code or in the browser, conversations with
+  trait. Sign-in in a window of the app (Qt WebEngine, nothing stored) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English
   and German texts (Fluent), light and dark theme. Several backends can run at
   the same time; `whinchat --demo` starts with synthetic data and no network.
@@ -48,7 +48,7 @@ attachments, reactions or calls yet.
 ## Build and test
 
 Rust (edition 2024), a C++ compiler, Qt 6 with Quick and Quick Controls
-(`qt6-base`, `qt6-declarative`, `qt6-svg` on Arch) and libdbus are needed.
+(`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine` on Arch) and libdbus are needed.
 Secret storage needs a running Secret Service (GNOME Keyring, KeePassXC and
 similar).
 

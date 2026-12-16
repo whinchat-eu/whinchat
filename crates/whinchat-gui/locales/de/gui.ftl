@@ -13,7 +13,6 @@ sign-in-kind-personal = Privates Konto
 sign-in-kind-personal-hint = Für deine privaten Chats
 sign-in-kind-work = Arbeitskonto
 sign-in-kind-work-hint = Für deine Organisation
-sign-in-use-browser = Statt des Geräte-Codes den Browser verwenden
 sign-in-back = Zurück
 sign-in-cancel = Abbrechen
 sign-in-code-title = Gib diesen Code ein
@@ -24,7 +23,7 @@ sign-in-page-label = Seite zum Öffnen
 sign-in-open-page = Seite öffnen
 sign-in-copy-link = Link kopieren
 sign-in-copy-code = Code kopieren
-sign-in-switch-browser = Probleme mit dem Code? Melde dich über den Browser an
+sign-in-switch-browser = Probleme mit dem Code? Melde dich in einem Fenster an
 sign-in-browser-title = Mit dem Browser anmelden
 sign-in-browser-intro = Öffne die Seite und melde dich an. Kopiere danach die Adresse aus der Adresszeile des Browsers und füge sie unten ein.
 sign-in-address-label = Adresse aus dem Browser
@@ -90,3 +89,6 @@ theme-dark = Dunkel
 
 conversation-notes = Notizen
 sign-in-browser-hint = Die Seite entfernt die Anmeldeantwort oft sofort aus der Adresse. Hat die Adresse keinen Teil "#code=", öffne die Entwicklerwerkzeuge des Browsers (F12), wähle den Reiter Netzwerk, aktiviere "Log beibehalten" und melde dich erneut an. Kopiere dann den Wert "Location" der letzten Weiterleitung oder nur den Teil nach "#" und füge ihn hier ein. Einfacher geht es mit dem Geräte-Code.
+sign-in-use-device-code = Statt eines Anmeldefensters einen Geräte-Code verwenden
+sign-in-window-title = Bei deinem Konto anmelden
+sign-in-address-instead = Adresse einfügen

@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `whinchat-gui`: the Qt Quick front end (`whinchat`), built with cxx-qt. A Qt-free
   core talks to the backends through the `Backend` trait only, several backends
-  at once, with a demo backend (`--demo`). The interface covers sign-in (device
-  code and browser), accounts, conversations with unread markers, history,
+  at once, with a demo backend (`--demo`). The interface covers sign-in (a window of the
+  app with Qt WebEngine, or a device code), accounts, conversations with unread markers, history,
   sending, live incoming messages, presence and settings (language, theme).
   Own design with a light and a dark theme from the logo colours, Phosphor
   icons (MIT) and Atkinson Hyperlegible (OFL); all texts through Fluent.

@@ -23,6 +23,8 @@ pub struct Options {
     pub size: Option<(u32, u32)>,
     /// With `--screenshot`: milliseconds to wait before the picture (default 1500).
     pub delay: Option<u32>,
+    /// With `--screenshot`: start the in-app sign-in of this kind (`personal` or `work`).
+    pub sign_in: Option<String>,
 }
 
 impl Options {
@@ -67,6 +69,13 @@ impl Options {
                         v.parse()
                             .map_err(|_| format!("--open: '{v}' is not a number"))?,
                     );
+                }
+                "--sign-in" => {
+                    let v = value("personal or work")?;
+                    if v != "personal" && v != "work" {
+                        return Err(format!("--sign-in: unknown kind '{v}' (personal, work)"));
+                    }
+                    o.sign_in = Some(v);
                 }
                 "--delay" => {
                     let v = value("milliseconds")?;

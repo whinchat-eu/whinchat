@@ -10,11 +10,60 @@ Rectangle {
     signal closed
 
     readonly property string step: App.signInState
+    // The browser step runs in a window of the app; pasting an address stays as the fallback.
+    property bool manualAddress: false
+    readonly property bool inWindow: step === "browser" && !manualAddress
     readonly property bool idle: step !== "waiting" && step !== "browser" && step !== "failed"
 
     color: Theme.canvas
 
+    onStepChanged: if (step !== "browser") manualAddress = false
+
+    ColumnLayout {
+        anchors.fill: parent
+        visible: root.inWindow
+        spacing: 0
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: Theme.s3
+            spacing: Theme.s3
+            Brand {
+                size: 32
+            }
+            Txt {
+                text: App.tr("sign-in-window-title", App.revision)
+                font.bold: true
+                font.pixelSize: Theme.fontLarge
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                Accessible.role: Accessible.Heading
+            }
+            AppButton {
+                kind: "ghost"
+                glyph: "link"
+                text: App.tr("sign-in-address-instead", App.revision)
+                onClicked: root.manualAddress = true
+            }
+            AppButton {
+                kind: "ghost"
+                glyph: "x"
+                text: App.tr("sign-in-cancel", App.revision)
+                onClicked: App.cancelSignIn()
+            }
+        }
+        Loader {
+            id: web
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            active: root.inWindow
+            source: "SignInWeb.qml"
+            onStatusChanged: if (status === Loader.Error) root.manualAddress = true
+        }
+    }
+
     Flickable {
+        visible: !root.inWindow
         anchors.fill: parent
         contentHeight: Math.max(height, card.implicitHeight + 2 * Theme.s6)
         boundsBehavior: Flickable.StopAtBounds
@@ -62,7 +111,7 @@ Rectangle {
                 onBrowserRequested: App.beginSignIn(root.kind, true)
             }
             SignInBrowser {
-                visible: root.step === "browser"
+                visible: root.step === "browser" && root.manualAddress
                 Layout.fillWidth: true
             }
             ColumnLayout {

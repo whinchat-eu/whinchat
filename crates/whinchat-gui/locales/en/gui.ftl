@@ -13,7 +13,6 @@ sign-in-kind-personal = Personal account
 sign-in-kind-personal-hint = For your private chats
 sign-in-kind-work = Work account
 sign-in-kind-work-hint = For your organisation
-sign-in-use-browser = Use the browser instead of a device code
 sign-in-back = Back
 sign-in-cancel = Cancel
 sign-in-code-title = Enter this code
@@ -24,7 +23,7 @@ sign-in-page-label = Page to open
 sign-in-open-page = Open page
 sign-in-copy-link = Copy link
 sign-in-copy-code = Copy code
-sign-in-switch-browser = Trouble with the code? Sign in with the browser
+sign-in-switch-browser = Trouble with the code? Sign in in a window
 sign-in-browser-title = Sign in with the browser
 sign-in-browser-intro = Open the page and sign in. Then copy the address from the browser's address bar and paste it below.
 sign-in-address-label = Address from the browser
@@ -90,3 +89,6 @@ theme-dark = Dark
 
 conversation-notes = Notes
 sign-in-browser-hint = The page may remove the sign-in answer from the address right away. If the address has no "#code=" part, open the browser's developer tools (F12), choose the Network tab, tick "Preserve log" and sign in again. Then copy the "Location" value of the last redirect, or just the part after "#", and paste it here. The device code is the easier way.
+sign-in-use-device-code = Use a device code instead of a sign-in window
+sign-in-window-title = Sign in to your account
+sign-in-address-instead = Paste an address instead

@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// First step: pick the kind of account (and optionally the browser flow).
+// First step: pick the kind of account (signing in inside the app, or with a device code).
 ColumnLayout {
     id: root
     signal picked(string kind, bool browser)
@@ -62,21 +62,21 @@ ColumnLayout {
 
     KindCard {
         kind: "personal"
-        onClicked: root.picked(kind, browserBox.checked)
+        onClicked: root.picked(kind, !deviceBox.checked)
         glyph: "house"
         title: App.tr("sign-in-kind-personal", App.revision)
         hint: App.tr("sign-in-kind-personal-hint", App.revision)
     }
     KindCard {
         kind: "work"
-        onClicked: root.picked(kind, browserBox.checked)
+        onClicked: root.picked(kind, !deviceBox.checked)
         glyph: "briefcase"
         title: App.tr("sign-in-kind-work", App.revision)
         hint: App.tr("sign-in-kind-work-hint", App.revision)
     }
     CheckBox {
-        id: browserBox
-        text: App.tr("sign-in-use-browser", App.revision)
+        id: deviceBox
+        text: App.tr("sign-in-use-device-code", App.revision)
         Layout.topMargin: Theme.s2
         indicator: Rectangle {
             x: 0
@@ -85,17 +85,17 @@ ColumnLayout {
             height: 22
             radius: 5
             color: Theme.card
-            border.width: browserBox.visualFocus ? 3 : 2
-            border.color: browserBox.visualFocus ? Theme.focus : Theme.text
+            border.width: deviceBox.visualFocus ? 3 : 2
+            border.color: deviceBox.visualFocus ? Theme.focus : Theme.text
             Icon {
-                visible: browserBox.checked
+                visible: deviceBox.checked
                 anchors.centerIn: parent
                 name: "check"
                 size: 16
             }
         }
         contentItem: Txt {
-            text: browserBox.text
+            text: deviceBox.text
             leftPadding: 22 + Theme.s2
             verticalAlignment: Text.AlignVCenter
         }

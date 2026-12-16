@@ -6,7 +6,7 @@ pkgdesc='Multi-protocol desktop messenger (Qt Quick, Rust)'
 arch=('x86_64')
 url='https://github.com/chrweiss123/whinchat'
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'dbus' 'gnome-keyring')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-webengine' 'dbus' 'gnome-keyring')
 makedepends=('cargo' 'gcc' 'pkgconf' 'git')
 optdepends=('keepassxc: Secret Service provider instead of gnome-keyring')
 # Replace with a release tarball and its checksum once there is a release.

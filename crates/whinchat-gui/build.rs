@@ -26,6 +26,7 @@ fn collect(dir: &Path, ext: &[&str], out: &mut Vec<PathBuf>) {
 fn main() {
     println!("cargo:rerun-if-changed=qml");
     println!("cargo:rerun-if-changed=src/bridge");
+    println!("cargo:rerun-if-changed=cpp");
     let mut files = Vec::new();
     collect(
         Path::new("qml"),
@@ -48,6 +49,9 @@ fn main() {
         .qrc_resources(assets)
         .qt_module("Quick")
         .qt_module("QuickControls2")
+        .qt_module("WebEngineQuick")
+        .include_dir("cpp")
+        .cpp_file("cpp/webview_init.cpp")
         .files(["src/bridge/app.rs"])
         .build();
 }

@@ -19,6 +19,8 @@ Item {
         onTriggered: {
             hook.window.width = hook.spec.width
             hook.window.height = hook.spec.height
+            if (hook.spec.signIn)
+                App.beginSignIn(hook.spec.signIn, true)
             const list = hook.conversations()
             if (hook.spec.open !== null && hook.spec.open < list.length) {
                 App.selectConversation(list[hook.spec.open].id)

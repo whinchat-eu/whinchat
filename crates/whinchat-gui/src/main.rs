@@ -18,7 +18,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--size <w>x<h>] [--delay <ms>]]"
+                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
             );
             std::process::exit(2);
         }
@@ -62,12 +62,14 @@ fn main() {
         bridge::app::install_screenshot(
             serde_json::json!({
                 "path": path, "open": options.open, "width": width, "height": height,
-                "delay": options.delay.unwrap_or(1500)
+                "delay": options.delay.unwrap_or(1500),
+                "signIn": options.sign_in
             })
             .to_string(),
         );
     }
 
+    bridge::app::init_web_view();
     let mut app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {

@@ -11,6 +11,12 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
     }
 
+    unsafe extern "C++" {
+        include!("webview_init.h");
+        /// Prepares Qt WebEngine; call before the application object exists.
+        fn init_webview();
+    }
+
     extern "RustQt" {
         #[qobject]
         #[qml_element]
@@ -90,6 +96,11 @@ static CORE: OnceLock<Arc<Core>> = OnceLock::new();
 /// JSON of the `--screenshot` test hook (empty in normal runs).
 static SCREENSHOT: OnceLock<String> = OnceLock::new();
 static UI: Mutex<Option<CxxQtThread<qobject::App>>> = Mutex::new(None);
+
+/// Prepares the embedded web view used by the sign-in window.
+pub fn init_web_view() {
+    qobject::init_webview();
+}
 
 /// Hands the core to the bridge; call before the QML engine loads.
 pub fn install_core(core: Arc<Core>) {
