@@ -46,14 +46,34 @@ fn local_paths(options: &Options) -> LocalPaths {
             ..LocalPaths::default()
         };
     }
+    let env = |name: &str| std::env::var(name).ok();
     let mut paths = match &options.settings {
         // Another settings file: its directory is the only place Whinchat
-        // writes to and deletes from.
-        Some(path) => LocalPaths::beside(path.clone(), Vec::new()),
-        None => LocalPaths::standard(&|name| std::env::var(name).ok()),
+        // writes to and deletes from; `isolate_environment` moved the
+        // backends there too.
+        Some(path) => LocalPaths::beside(path.clone(), Vec::new()).with_app_dirs(&env),
+        None => LocalPaths::standard(&env),
     };
     paths.profile_dir = Some(profile_dir());
     paths
+}
+
+/// The XDG variables for a run with its own settings file: the config, data,
+/// cache and state directories of everything Whinchat does lie beside that
+/// file, so the profiles and sign-ins of a normal run are neither read nor
+/// deleted.
+fn isolated_environment(settings: &std::path::Path) -> Vec<(&'static str, PathBuf)> {
+    let dir = settings
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    [
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("XDG_STATE_HOME", "state"),
+    ]
+    .map(|(name, sub)| (name, dir.join("xdg").join(sub)))
+    .into()
 }
 
 fn main() {
@@ -67,6 +87,14 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if !options.demo
+        && let Some(settings) = &options.settings
+    {
+        for (name, path) in isolated_environment(settings) {
+            // SAFETY: nothing else runs yet (no runtime, no Qt, no other thread).
+            unsafe { std::env::set_var(name, path) };
+        }
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("WHINCHAT_LOG")
@@ -133,6 +161,28 @@ mod tests {
         assert!(dir("talk", "acct-1").is_some_and(|p| p.ends_with("talk/acct-1.json")));
         assert!(dir("talk", "../x").is_none() && dir("talk", "").is_none());
         assert!(dir("other", "acct-1").is_none());
+    }
+
+    #[test]
+    fn a_run_with_its_own_settings_file_keeps_everything_beside_it() {
+        let env = isolated_environment(std::path::Path::new("/t/run/gui.json"));
+        assert_eq!(env.len(), 4);
+        assert!(env.iter().all(|(_, p)| p.starts_with("/t/run/xdg")));
+        let var = |name: &str| {
+            env.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, p)| p.to_string_lossy().into_owned())
+        };
+        let paths = LocalPaths::beside("/t/run/gui.json".into(), Vec::new()).with_app_dirs(&var);
+        assert!(
+            paths.roots.iter().all(|r| r.starts_with("/t/run")),
+            "{:?}",
+            paths.roots
+        );
+        assert_eq!(
+            paths.contents,
+            ["/t/run/xdg/cache/whinchat"].map(PathBuf::from)
+        );
     }
 
     #[test]

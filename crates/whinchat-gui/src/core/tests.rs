@@ -2318,13 +2318,23 @@ async fn delete_all_refuses_paths_outside_the_injected_roots() {
     h.send(Command::SetTheme("dark".into()));
     until_ok("settings", || h.dir.join("gui.json").exists()).await;
     h.send(Command::DeleteAllLocalData);
-    let s = h.until("answered", |s| !s.signed_in && !s.busy).await;
+    let s = h
+        .until("answered", |s| !s.error_text.is_empty() && !s.busy)
+        .await;
     assert!(precious.exists(), "outside the roots: untouched");
     assert!(
         h.dir.join("chat-names.json").exists() && h.dir.join("gui.json").exists(),
         "nothing was deleted at all"
     );
-    assert!(!s.error_text.is_empty(), "the person is told");
+    assert!(s.signed_in, "and nobody was signed out");
+    assert!(
+        !factory
+            .fake("p1")
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("sign_out")),
+        "the check comes before the first sign-out"
+    );
 }
 
 #[tokio::test]
@@ -2858,4 +2868,156 @@ fn an_account_that_is_gone_takes_no_events_and_no_conversations() {
     s.set_conversations(&a, vec![c]);
     assert_eq!(s.snapshot().all_unread, 0);
     assert_eq!(s.store_data().accounts.len(), 1);
+}
+
+#[tokio::test]
+async fn delete_all_also_removes_the_cache_and_the_download_history() {
+    let factory = FakeFactory::new(&["p1"]);
+    let outside = temp_dir("wipe-app-dirs");
+    let (cache, state) = (outside.join("cache"), outside.join("state"));
+    let (c, s, root) = (cache.clone(), state.clone(), outside.clone());
+    let h = start_with("wipe-app-dirs-cfg", &factory, move |cfg, _| {
+        std::fs::create_dir_all(c.join("sub")).unwrap();
+        std::fs::write(c.join("sub").join("body"), "x").unwrap();
+        std::fs::write(c.join("index"), "x").unwrap();
+        std::fs::create_dir_all(&s).unwrap();
+        std::fs::write(s.join("downloads.json"), "[]").unwrap();
+        std::fs::write(s.join("other"), "keep").unwrap();
+        cfg.paths.contents.push(c);
+        cfg.paths.extra.push(s.join("downloads.json"));
+        cfg.paths.roots.push(root);
+    });
+    h.ready(&["p1"]).await;
+    h.send(Command::DeleteAllLocalData);
+    until_ok("wiped", || {
+        !h.core.snapshot().signed_in && !cache.join("index").exists()
+    })
+    .await;
+    assert!(cache.exists() && std::fs::read_dir(&cache).unwrap().count() == 0);
+    assert!(!state.join("downloads.json").exists());
+    assert!(
+        state.join("other").exists(),
+        "only what Whinchat wrote there"
+    );
+}
+
+#[test]
+fn the_standard_places_cover_cache_and_state_without_deleting_a_whole_directory() {
+    let var = |k: &str| match k {
+        "HOME" => Some("/home/u".to_string()),
+        "XDG_STATE_HOME" => Some("/x/state".to_string()),
+        _ => None,
+    };
+    let p = LocalPaths::standard(&var);
+    assert_eq!(p.contents, [PathBuf::from("/home/u/.cache/whinchat")]);
+    assert!(p.extra.contains(&"/x/state/whinchat/downloads.json".into()));
+    assert!(p.roots.contains(&"/x/state/whinchat".into()));
+    assert!(p.roots.iter().all(|r| r.ends_with("whinchat")));
+}
+
+#[tokio::test]
+async fn delete_all_that_cannot_sign_out_reports_it_and_keeps_the_files() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("wipe-partial", &factory);
+    h.ready(&["p1", "p2"]).await;
+    *factory.fake("p1").sign_out_error.lock().unwrap() = Some(ErrorKind::Service);
+    h.send(Command::SetTheme("dark".into()));
+    until_ok("files", || {
+        h.dir.join("gui.json").exists() && h.dir.join("gui-accounts.json").exists()
+    })
+    .await;
+    h.send(Command::DeleteAllLocalData);
+    let s = h
+        .until("reported", |s| !s.error_text.is_empty() && !s.busy)
+        .await;
+    assert!(s.signed_in && s.theme == "dark", "nothing was reset");
+    assert!(h.dir.join("gui.json").exists());
+    assert_eq!(
+        h.account_ids(),
+        ["corp:p1"],
+        "the signed-out account is gone"
+    );
+    assert!(!factory.removed.lock().unwrap().contains(&"p1".to_string()));
+    // The account that stayed runs again.
+    let f = factory.fake("p1");
+    until_ok("restarted", || {
+        f.calls().iter().filter(|c| *c == "events").count() == 2
+    })
+    .await;
+    until_ok("stored", || {
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"]
+            .as_array()
+            .is_some_and(|a| a.len() == 1)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_all_drops_a_sign_in_that_is_under_way() {
+    let factory = FakeFactory::new(&[]);
+    let h = start("wipe-sign-in", &factory);
+    h.send(Command::BeginSignIn {
+        backend: "corp".into(),
+        kind: AccountKind::Work,
+        browser: false,
+        server: String::new(),
+    });
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    let profile = factory.options.lock().unwrap().last().unwrap().0.clone();
+    let f = factory.newest();
+    *f.accounts.lock().unwrap() = Ok(vec![account("late", "Late")]);
+    h.send(Command::DeleteAllLocalData);
+    let s = h
+        .until("idle", |s| s.sign_in_state == "idle" && !s.busy)
+        .await;
+    assert!(!s.signed_in);
+    assert!(f.calls().contains(&"sign_out late".to_string()));
+    assert!(factory.removed.lock().unwrap().contains(&profile));
+    // Whatever the person does with the old prompt now changes nothing.
+    h.send(Command::CompleteSignIn(Some(
+        "https://x.example.invalid/".into(),
+    )));
+    let _ = factory
+        .gates
+        .lock()
+        .unwrap()
+        .pop()
+        .map(|g| g.send(Ok(account("late", "Late"))));
+    h.idle().await;
+    assert!(h.account_ids().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_that_comes_up_during_delete_all_does_not_survive_it() {
+    let factory = FakeFactory::new(&["p1"]);
+    let open = Arc::new(Mutex::new(None));
+    let slot = open.clone();
+    *factory.setup.lock().unwrap() = Some(Box::new(move |f| {
+        *slot.lock().unwrap() = Some(Fake::hold(&f.accounts_gate));
+    }));
+    let h = start("wipe-restore", &factory);
+    until_ok("restoring", || {
+        factory.made().len() == 1 && factory.fake("p1").calls().contains(&"accounts".to_string())
+    })
+    .await;
+    h.send(Command::SetTheme("dark".into()));
+    until_ok("settings", || h.dir.join("gui.json").exists()).await;
+    h.send(Command::DeleteAllLocalData);
+    until_ok("wiped", || !h.dir.join("gui.json").exists()).await;
+    open.lock().unwrap().take().unwrap().send(()).unwrap();
+    let f = factory.fake("p1");
+    until_ok("signed out", || {
+        f.calls().contains(&"sign_out p1-acct".to_string())
+    })
+    .await;
+    until_ok("profile removed", || {
+        factory.removed.lock().unwrap().contains(&"p1".to_string())
+    })
+    .await;
+    h.idle().await;
+    assert!(h.account_ids().is_empty());
+    assert!(
+        !h.dir.join("gui-accounts.json").exists(),
+        "nothing written back"
+    );
 }

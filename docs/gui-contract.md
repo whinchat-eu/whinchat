@@ -216,7 +216,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `loadDataSheet(accountId)` | fills `DataSheetModel`, sets `dataSheetAccount` |
 | `setFeatureEnabled(accountId, feature, enabled)` | only for `optional` rows; pushed to the backend; updates `DataSheetModel` |
 | `clearTrafficLog()` | |
-| `deleteAllLocalData()` | signs out every account, deletes every local file Whinchat wrote and returns to the empty first-run state (`signedIn` false). QML confirms first |
+| `deleteAllLocalData()` | signs out every account, deletes every local file Whinchat wrote and returns to the empty first-run state (`signedIn` false). That includes the cache and the download history. A path outside the allowed directories, an account that cannot be signed out or a profile that cannot be removed stops it with an error before any file is deleted. QML confirms first |
 
 ### Misc
 
@@ -318,6 +318,8 @@ save the picture of the window and quit. `ScreenshotHook.qml` implements it.
 
 Starts the app with synthetic backends: 3 accounts, 2 areas, all in memory (no
 file is read or written except the optional `--settings` file; no network).
+
+Without `--demo`, `--settings <file>` keeps everything of the run beside that file: its config, data, cache and state directories lie in `xdg/` next to it, so the profiles and sign-ins of a normal run are neither read nor deleted by `deleteAllLocalData`.
 
 | Account | Area | Level | Notes |
 |---|---|---|---|

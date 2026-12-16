@@ -53,6 +53,11 @@ fn checked(roots: &[PathBuf], path: &Path) -> Result<PathBuf, WipeError> {
     ok.then_some(resolved).ok_or_else(bad)
 }
 
+/// Whether every path is strictly inside a root; nothing is touched.
+pub fn validate(roots: &[PathBuf], paths: &[PathBuf]) -> Result<(), WipeError> {
+    paths.iter().try_for_each(|p| checked(roots, p).map(|_| ()))
+}
+
 /// Deletes every file or directory in `paths` (missing ones are fine). Fails
 /// without deleting anything when one is not strictly inside a root.
 pub fn remove_all(roots: &[PathBuf], paths: &[PathBuf]) -> Result<(), WipeError> {

@@ -77,7 +77,12 @@ impl Options {
                     }
                     o.theme = Some(v);
                 }
-                "--settings" => o.settings = Some(PathBuf::from(value("a path")?)),
+                // Absolute: the wipe only accepts absolute paths.
+                "--settings" => {
+                    let p = value("a path")?;
+                    o.settings =
+                        Some(std::path::absolute(&p).map_err(|e| format!("--settings: {p}: {e}"))?);
+                }
                 "--screenshot" => o.screenshot = Some(PathBuf::from(value("a path")?)),
                 "--open" => {
                     let v = value("a number")?;
@@ -159,6 +164,15 @@ mod tests {
         assert_eq!(o.language.as_deref(), Some("de"));
         assert_eq!(o.theme.as_deref(), Some("dark"));
         assert_eq!(o.settings, Some("/x/y.json".into()));
+    }
+
+    #[test]
+    fn a_relative_settings_path_becomes_absolute() {
+        let p = parse(&["--settings", "x/y.json"])
+            .unwrap()
+            .settings
+            .unwrap();
+        assert!(p.is_absolute() && p.ends_with("x/y.json"));
     }
 
     #[test]
