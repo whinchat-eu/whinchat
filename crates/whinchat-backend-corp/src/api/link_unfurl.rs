@@ -182,9 +182,10 @@ fn label_matches(pat: &[u8], s: &[u8]) -> bool {
 /// A path pattern's regex, compiled once (None: Teams' pattern isn't a
 /// valid regex, so it never matches).
 fn path_pattern(d: &str) -> Option<regex::Regex> {
-    static CACHE: std::sync::LazyLock<
+    // (Per instance: the patterns come from the account's own link apps.)
+    static CACHE: Scoped<
         std::sync::Mutex<std::collections::HashMap<String, Option<regex::Regex>>>,
-    > = std::sync::LazyLock::new(Default::default);
+    > = Scoped::new(Default::default);
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

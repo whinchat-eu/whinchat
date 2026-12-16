@@ -50,7 +50,7 @@ enum Pending {
 static LISTENING: Scoped<Mutex<Option<u64>>> = Scoped::new(|| Mutex::new(None));
 
 /// The numbers of push loops.
-static NEXT_LOOP: AtomicU64 = AtomicU64::new(1);
+static NEXT_LOOP: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(1));
 
 /// The backend for the corporate messaging service.
 pub struct CorpBackend {
@@ -105,6 +105,26 @@ impl CorpBackend {
             unread: Mutex::new(None),
             traffic_replayed: AtomicBool::new(false),
         }
+    }
+
+    /// Sets the language of this backend's texts from a tag such as `de`,
+    /// `de-DE` or `en_GB` (English when it has no texts). The language is the
+    /// backend's own: another backend in the process keeps its.
+    pub fn set_language(&self, tag: &str) {
+        self.instance.run(|| crate::i18n::install(tag));
+    }
+
+    /// The language tag set with [`Self::set_language`] (empty: English).
+    #[must_use]
+    pub fn language(&self) -> String {
+        self.instance.run(crate::i18n::locale)
+    }
+
+    /// Reads the organization policy file again for this backend and returns
+    /// whether anything is managed. Each backend keeps a snapshot of its own,
+    /// taken on first use ([`crate::policy`]).
+    pub fn reload_policy(&self) -> bool {
+        !self.instance.run(crate::policy::reload).policy.is_empty()
     }
 
     /// The instance's network rules and records (policy, privacy settings,
@@ -525,7 +545,9 @@ impl CorpBackend {
         if running.is_some() {
             return;
         }
-        let id = NEXT_LOOP.fetch_add(1, Ordering::Relaxed);
+        let id = self
+            .instance
+            .run(|| NEXT_LOOP.fetch_add(1, Ordering::Relaxed));
         *running = Some(id);
         drop(running);
         let stop = self.stop_sender().subscribe();

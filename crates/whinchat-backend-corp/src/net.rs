@@ -9,25 +9,20 @@
 //! by its method, host and the first segments of its path (no query), a
 //! token mint by its scope.
 
-use crate::instance::Scoped;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::PoisonError;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Instant;
 
 /// The log target of every timing line here.
 pub const TARGET: &str = "ost_net";
 
-/// Connections opened (TCP and TLS) by the clients that count them.
-static CONNECTIONS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
-/// Requests sent through [`TimedSend`].
-static REQUESTS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
-
-/// How many connections the counted clients have opened so far.
+/// How many connections the counted clients of the current instance have
+/// opened so far (the counters belong to its
+/// [`Guard`](crate::security::Guard)).
 pub fn connections() -> u64 {
-    CONNECTIONS.load(Ordering::Relaxed)
+    crate::security::Guard::current().connections()
 }
 
 /// Whether the timing logs are on (debug level for [`TARGET`]).
@@ -62,21 +57,38 @@ pub fn describe(method: &reqwest::Method, url: &reqwest::Url) -> String {
 
 /// The connector layer that counts and times new connections
 /// (`reqwest::ClientBuilder::connector_layer`). A request that opens no
-/// connection went over one kept from before.
-#[derive(Clone, Copy, Default)]
-pub struct ConnectionLog;
+/// connection went over one kept from before. It counts for the guard its
+/// [`GuardLayer`] asks, so the number is the account's own.
+#[derive(Clone)]
+pub struct ConnectionLog {
+    source: Source,
+}
+
+impl ConnectionLog {
+    /// The log of the guard that `layer` asks.
+    #[must_use]
+    pub fn of(layer: &GuardLayer) -> Self {
+        Self {
+            source: layer.source.clone(),
+        }
+    }
+}
 
 impl<S> tower_layer::Layer<S> for ConnectionLog {
     type Service = ConnectionLogService<S>;
 
     fn layer(&self, inner: S) -> Self::Service {
-        ConnectionLogService { inner }
+        ConnectionLogService {
+            inner,
+            source: self.source.clone(),
+        }
     }
 }
 
 #[derive(Clone)]
 pub struct ConnectionLogService<S> {
     inner: S,
+    source: Source,
 }
 
 impl<S, R> tower_service::Service<R> for ConnectionLogService<S>
@@ -95,10 +107,11 @@ where
     fn call(&mut self, req: R) -> Self::Future {
         let started = Instant::now();
         let fut = self.inner.call(req);
+        let source = self.source.clone();
         Box::pin(async move {
             let r = fut.await;
             if r.is_ok() {
-                let n = CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
+                let n = source.guard().map_or(0, |g| g.count_connection());
                 tracing::debug!(
                     target: TARGET,
                     connection = n,
@@ -249,17 +262,14 @@ struct Watched {
     last: (u64, u64),
 }
 
+/// The connections of one account's guard that wait for their closing
+/// record, and whether its watcher thread runs.
 #[derive(Default)]
-struct Watching {
+pub(crate) struct Watching {
     list: Vec<Watched>,
     /// A watcher thread is running.
     running: bool,
 }
-
-static WATCHING: std::sync::Mutex<Watching> = std::sync::Mutex::new(Watching {
-    list: Vec::new(),
-    running: false,
-});
 
 /// Logs the opening of the connection `local` to `remote` (0 bytes) and,
 /// when the kernel says it is over, its closing with the bytes it last
@@ -275,7 +285,11 @@ pub(crate) fn watch_until_closed(
     remote: std::net::SocketAddr,
 ) {
     guard.record(&host, 0, 0);
-    let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+    let watcher = guard.clone();
+    let mut w = watcher
+        .watching()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     w.list.push(Watched {
         guard,
         host,
@@ -286,16 +300,22 @@ pub(crate) fn watch_until_closed(
     if !w.running {
         w.running = std::thread::Builder::new()
             .name("whinchat-connection-watch".into())
-            .spawn(watch_loop)
+            .spawn({
+                let watcher = watcher.clone();
+                move || watch_loop(&watcher)
+            })
             .is_ok();
     }
 }
 
-fn watch_loop() {
+fn watch_loop(guard: &crate::security::Guard) {
     loop {
         std::thread::sleep(WATCH_EVERY);
         let wanted: Vec<_> = {
-            let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut w = guard
+                .watching()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if w.list.is_empty() {
                 w.running = false;
                 return;
@@ -303,7 +323,10 @@ fn watch_loop() {
             w.list.iter().map(|c| (c.local, c.remote)).collect()
         };
         let counts = crate::tcp_stats::bytes_of(&wanted);
-        let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut w = guard
+            .watching()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         // (Connections are only added meanwhile, at the end: the first ones
         // are the ones that were looked at.)
         let mut done = Vec::new();
@@ -458,7 +481,7 @@ impl TimedSend for reqwest::RequestBuilder {
         let (client, request) = self.build_split();
         let request = request?;
         let what = describe(request.method(), request.url());
-        let n = REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
+        let n = crate::security::Guard::current().count_request();
         let conns = connections();
         let started = Instant::now();
         let r = client.execute(request).await;
