@@ -10,7 +10,7 @@ repository = "https://github.com/chrweiss123/whinchat"
 publish = false
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ost_coverage)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ost_coverage)", "cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

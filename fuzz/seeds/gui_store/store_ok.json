@@ -1,0 +1,1 @@
+{"version": 1, "areas": [{"id": "a1", "name": "Work"}], "accounts": [{"id": "acct-1", "backend": "corp", "profile": "p", "label": "Demo", "color": "#336699", "abbr": "D", "area": "a1", "features": ["gifs"]}]}

@@ -1,0 +1,1 @@
+{"poll": {"token": "t", "endpoint": "https://cloud.example.invalid/index.php/login/v2/poll"}, "login": "https://cloud.example.invalid/index.php/login/v2/flow/t"}

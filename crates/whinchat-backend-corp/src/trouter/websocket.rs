@@ -386,6 +386,16 @@ fn extract_socketio_ack_id(frame: &str) -> Option<u64> {
     id_part.parse().ok()
 }
 
+/// The socket's address and frame-id readers for the fuzzers in `fuzz/` only.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn socket_text(text: &str) {
+        let _ = super::secure_ws_url(text);
+        let _ = super::extract_socketio_ack_id(text);
+    }
+}
+
 #[cfg(test)]
 #[cfg_attr(ost_coverage, coverage(off))]
 pub(crate) mod tests {
