@@ -73,6 +73,11 @@ What exists today:
 - **Data sheet.** For each account, which feature talks to which hosts, which
   kinds of data it sends, whether a host belongs to a third party and whether
   you can switch the feature off.
+- **Message cache and search.** Messages you have seen are kept encrypted on this
+  computer (the key is in the system keyring; without a keyring the cache stays off) so
+  you can read them offline and search all accounts. The cache is local only and never
+  sent anywhere; retention per account, and it is deleted by sign-out and "delete all
+  local data". See [docs/cache.md](docs/cache.md).
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.

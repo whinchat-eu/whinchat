@@ -106,6 +106,18 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## Message cache (Rust crates)
+
+The encrypted message cache uses these crates, all permissive licences (checked by
+`cargo deny check`):
+
+- `chacha20poly1305` (Apache-2.0 OR MIT) with `aead`, `chacha20`, `poly1305`, `cipher`
+  and `universal-hash` (Apache-2.0 OR MIT): XChaCha20-Poly1305 from RustCrypto
+- `zeroize` (Apache-2.0 OR MIT): clears the key from memory
+- `getrandom` (MIT OR Apache-2.0): random keys and nonces from the system
+- `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
+  backends use): the data key is kept in the system keyring
+
 ## Phosphor Icons
 
 The icons in `crates/whinchat-gui/qml/assets/icons/` (and `qml/IconData.js`,

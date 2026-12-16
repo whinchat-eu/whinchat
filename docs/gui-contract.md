@@ -106,6 +106,9 @@ are the usual `<name>Changed`.
 | `motionReduced` | bool | animations are off: `reducedMotion` is `on`, or `system` and the desktop asks for it (KDE `AnimationDurationFactor=0`, GTK `gtk-enable-animations=false`, read at start). QML binds `Theme.reducedMotion` to it |
 | `second` | string | JSON of the conversation in pane 1, `""` for none: `{"key","accountId","convId","title","accountName","accountColor","accountAbbr","accountState","level","capLinkPreviews"}` |
 | `focusedPane` | int | 0 or 1, the pane the person works in |
+| `searchJson` | string | result of the last `search`, `""` for none: see "Message cache and search" |
+| `cacheJson` | string | state of the message cache per account (settings page): see "Message cache and search" |
+| `jumpMessage` | string | id of a message to scroll to in the selected conversation, `""` for none; set by `openMessage`, cleared by `clearJump` |
 | `screenshotSpec` | string | JSON of the `--screenshot` hook, `""` in normal runs (see below) |
 
 ## Models
@@ -169,7 +172,9 @@ selecting another conversation removes all rows and inserts the new ones.
 
 `id`, `sender`, `text`, `sentAtMs` (double, 0 = unknown), `fromMe`, `pending`
 (sent, not yet confirmed), `failed`, `externalUnlocked` (bool: the person
-unlocked external content of this message; see "External content").
+unlocked external content of this message; see "External content"), `cached`
+(bool: the row comes from the local cache and has not been confirmed by the
+service in this session; the account is offline).
 
 ### `SecondMessagesModel`
 
@@ -265,6 +270,18 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setCheckUpdates(on)` | the opt-in of the update check; `loadDataSheet("app")` and `setFeatureEnabled("app", "updates", on)` do the same from the data sheet |
 | `dismissUpdate()` | hides the notice of the shown version |
 
+### Message cache and search
+
+| Call | Effect |
+|---|---|
+| `search(query, filtersJson)` | full-text search over the cache of all accounts; only for 3 or more characters (shorter clears); the answer arrives in `searchJson`; an older answer never replaces a newer one |
+| `clearSearch()` | `searchJson` becomes `""` |
+| `openMessage(accountId, conversationId, messageId)` | selects the conversation (in the pane you work in) and sets `jumpMessage` to the id; the cached neighbours are merged into the history so that the row exists |
+| `clearJump()` | after QML scrolled to it |
+| `setCacheRetention(accountId, value)` | `off`, `7d`, `30d`, `1y`, `forever`; `off` deletes the cache of the account at once; unknown values are ignored |
+| `clearCache(accountId)`, `clearAllCaches()` | delete the cached messages (keys stay); QML confirms "clear all" first |
+| `refreshCache()` | recomputes `cacheJson` (sizes); call when the settings page opens |
+
 ### Misc
 
 | Call | Effect |
@@ -275,6 +292,56 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
 | `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
 | `clearError()` | |
+
+## Message cache and search
+
+The cache is described in `docs/cache.md` (encrypted, local only). The GUI sees
+only these parts. Both JSON values are objects, parsed with `Util.parseObject`.
+
+`searchJson`:
+
+```json
+{"query": "text", "building": false, "total": 3,
+ "hits": [{"accountId": "", "accountName": "", "accountColor": "#rrggbb", "accountAbbr": "",
+           "convId": "", "convTitle": "", "messageId": "", "sender": "", "sentAtMs": 0,
+           "fromMe": false, "snippet": "plain <b>match</b> text"}]}
+```
+
+`total` counts all hits, `hits` holds the best 50, ranked. `snippet` is escaped
+(`&lt;`, `&gt;`, `&amp;`) with `<b>` around matches: show it with `Text.StyledText`.
+`building` is true while the index is still being built.
+
+`filtersJson` (argument of `search`), all keys optional:
+
+```json
+{"accounts": ["id"], "area": "area-id", "conversation": {"accountId": "", "convId": ""},
+ "sender": "name part", "fromMs": 0, "toMs": 0, "hasAttachment": false}
+```
+
+`cacheJson`:
+
+```json
+{"available": true, "building": false, "indexed": 0, "retentions": ["off", "7d", "30d", "1y", "forever"],
+ "accounts": [{"accountId": "", "retention": "30d", "state": "ok", "bytes": 0, "messages": 0}]}
+```
+
+`available` is false when the application has no cache (demo mode, no keyring
+store). `state` per account: `ok`, `off` (retention off), `no-keyring` (no
+system keyring, the cache is off for this account), `altered` (a file was
+changed on disk), `rolled-back` (the files are older than the keyring says).
+Hint text for a state other than `ok` and `off` must be visible on the page.
+
+Offline reading: while an account's state is not `connected`, the history and the
+conversation list of its conversations come from the cache and `MessagesModel`
+rows carry `cached: true`. The composer is disabled with a hint; sending does
+nothing. When the account connects the live data is merged by message id.
+
+Sign-out, removing an account and `deleteAllLocalData()` delete the cache
+directories and the keys of the accounts concerned.
+
+These two properties are the exception to "no JSON lists" below: results of
+a search are not a model because a new answer replaces the whole list and
+never changes row by row.
 
 ## Status sync
 
@@ -492,4 +559,4 @@ Events of the demo backends include traffic records, so `TrafficModel` fills.
   unless a design says so.
 - The UI never parses ids; it passes them back as received.
 - Lists are only read through the models; there are no JSON lists any more
-  (only `backendsJson`, `securityDetails`, `screenshotSpec`).
+  (only `backendsJson`, `securityDetails`, `screenshotSpec`, `searchJson`, `cacheJson`).
