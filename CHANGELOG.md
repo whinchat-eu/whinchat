@@ -37,6 +37,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replayed). `ProcessBackendFactory` is a `BackendFactory` that starts,
   watches (heartbeat) and restarts the host processes with backoff and a
   `ProcessState` per account; the sandbox has a hook. See `docs/ipc.md`.
+- Sandbox and decoder process (`whinchat-sandbox`, `whinchat-decoder`, `docs/sandbox.md`).
+  Every `whinchat-host` puts a sandbox on itself before it opens a connection:
+  Landlock (files only below the account's own folders, TCP connect only to the
+  ports it needs, unix sockets only the session bus, no signals or abstract
+  sockets outside the process), a seccomp allow-list per backend (every other call
+  ends the process), `NO_NEW_PRIVS`, not dumpable, no core files, descriptor and
+  address-space limits, death with the supervisor, a reduced environment. The first
+  account (empty profile name) never gets the folder of the other profiles.
+  `--allow-rw <path>` and `ProcessBackendFactory::with_allowed_rw` add folders.
+  `whinchat-decoder` decodes images (PNG, JPEG, GIF, WebP, with size and pixel
+  limits), extracts link previews from HTML and checks attachment headers in a
+  process with no files and no network (12 system calls); `Decoder` in
+  `whinchat-ipc` calls it with timeouts and restarts it after a crash. Escape tests
+  with a probe binary (`whinchat-sandbox/tests/escape.rs`), a keyring round trip
+  inside the sandbox, fuzz targets `wire_frame`, `wire_message` and
+  `decoder_frame` (10 minutes each, no finding), and a tracer (`syscall-trace`) to derive the call lists.
+- The handshake carries the sandbox report: `Welcome::Accepted` has a new field
+  `sandbox`, `WIRE_VERSION` is 2 (an old host or interface is rejected cleanly).
+  `RemoteBackend::sandbox_report()` and `ProcessControl::sandbox_report()` give it
+  to the interface.
 - GUI: keyboard shortcuts (quick switcher Ctrl+K over all accounts, navigation,
   area switch, F6 focus zones, help dialog; `docs/shortcuts.md`), accessibility
   work (names and roles, focus ring contrast test, focus handling in dialogs,
@@ -121,6 +141,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Four security icons (`security-*.svg`), original drawings of the project.
 
 ### Changed
+
+- `whinchat-host` and `whinchat-decoder` refuse to start (exit status 3) when the kernel gives no
+  Landlock enforcement or seccomp cannot be installed. Only debug builds and builds
+  with the feature `developer` of `whinchat-sandbox` read `WHINCHAT_SANDBOX=off|log`.
 
 - Breaking: the `Backend` trait takes the account on every call, and a backend
   can serve several accounts. Code that implements or calls the trait must pass

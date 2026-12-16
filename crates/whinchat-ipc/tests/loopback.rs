@@ -938,6 +938,7 @@ async fn a_silent_process_is_declared_dead_after_three_missed_pings() {
             profile: "p1".into(),
             capabilities: Capabilities::default(),
             data_sheet: FakeBackend::default().data_sheet(),
+            sandbox: Default::default(),
         };
         write_encoded(&mut peer, &encode_frame(&Frame::Welcome(welcome)).unwrap())
             .await
