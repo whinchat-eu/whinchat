@@ -29,9 +29,27 @@ impl Drop for Scratch {
     }
 }
 
+/// Whether this machine can enforce the sandbox. When it cannot, the host
+/// refuses to start (fail closed); the tests then run it with the developer
+/// switch and say so, so a missing sandbox is never silent.
+fn sandbox_possible() -> bool {
+    let ok = whinchat_sandbox::landlock_abi() >= 1 && whinchat_sandbox::seccomp_available();
+    if !ok {
+        eprintln!("NOTE: no Landlock or seccomp here: the host tests run WITHOUT the sandbox");
+        assert!(
+            std::env::var_os("WHINCHAT_REQUIRE_SANDBOX").is_none(),
+            "WHINCHAT_REQUIRE_SANDBOX is set, but the sandbox is not available"
+        );
+    }
+    ok
+}
+
 fn isolated(id: &'static str, scratch: &Scratch) -> ProcessBackendFactory {
     let mut f = ProcessBackendFactory::new(id, HOST)
         .with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+    if !sandbox_possible() {
+        f = f.with_env("WHINCHAT_SANDBOX", "off");
+    }
     for (var, sub) in [
         ("XDG_CONFIG_HOME", "config"),
         ("XDG_DATA_HOME", "data"),
@@ -86,6 +104,32 @@ async fn each_registered_backend_runs_in_its_own_process() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_host_sandboxes_itself_and_says_so() {
+    if !sandbox_possible() {
+        return;
+    }
+    for id in ["corp", "talk"] {
+        let scratch = Scratch::new(&format!("sbx-{id}"));
+        let f = isolated(id, &scratch);
+        let _b = f.create("ipc-test").unwrap();
+        running(&f, "ipc-test").await;
+        let r = f.sandbox_report("ipc-test").unwrap();
+        assert_eq!(r.profile, id);
+        assert!(r.fs_rules && r.hardened && !r.developer_override, "{r:?}");
+        assert_eq!(r.seccomp, whinchat_sandbox::SeccompState::Kill, "{r:?}");
+        assert!(r.net_ports.contains(&443), "{r:?}");
+        // The kernel agrees with what the host said.
+        let pid = f.process_id("ipc-test").unwrap();
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        for want in ["NoNewPrivs:\t1", "Seccomp:\t2"] {
+            assert!(status.contains(want), "{id}: {want} in\n{status}");
+        }
+        let log = f.recent_log("ipc-test").join("\n");
+        assert!(log.contains("seccomp Kill"), "{log}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn data_dir_moves_the_storage_of_the_host() {
     let scratch = Scratch::new("datadir");
     let dir = scratch.0.join("host-data");
@@ -95,15 +139,16 @@ async fn data_dir_moves_the_storage_of_the_host() {
     let _b = f.create("acc").unwrap();
     running(&f, "acc").await;
     let pid = f.process_id("acc").unwrap();
-    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
-    let env: Vec<String> = environ
-        .split(|b| *b == 0)
-        .map(|kv| String::from_utf8_lossy(kv).into_owned())
-        .collect();
+    // The host is not dumpable: nobody else can read its environment.
     assert!(
-        env.contains(&format!("XDG_CONFIG_HOME={}", dir.join("config").display())),
-        "{env:?}"
+        std::fs::read(format!("/proc/{pid}/environ")).is_err(),
+        "the environment of a sandboxed host is private"
     );
+    // The host started again with the storage below `dir` and made its own
+    // folders there (the sandbox grants exactly these).
+    for sub in ["config", "data", "cache", "state"] {
+        assert!(dir.join(sub).join("whinchat").is_dir(), "{sub}");
+    }
     assert!(dir.join("data").is_dir());
     use std::os::unix::fs::PermissionsExt as _;
     assert_eq!(

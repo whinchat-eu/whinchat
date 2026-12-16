@@ -94,7 +94,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   (`MAX_FRAME_BYTES`) ends the connection.
 - The codec is `postcard` (MIT or Apache-2.0): compact and deterministic. It is
   not self-describing, so every change of a wire type, including a type of
-  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 1). The handshake
+  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 2). The handshake
   refuses a peer with another version instead of misreading it.
 - Decoders are total: hostile input gives a `WireError`, never a panic, and
   memory is bounded by the frame limit (a claimed list length is not trusted:

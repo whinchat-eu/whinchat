@@ -95,6 +95,49 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     })
 }
 
+/// What the process keeps of its environment: the storage, the keyring, the
+/// locale, the proxies and the developer switches (`WHINCHAT_*`).
+const ENV_KEEP: &[&str] = &[
+    "HOME",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "LANG",
+    "LC_ALL",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+];
+
+/// Puts the sandbox of this backend on the process, before it reads anything
+/// untrusted or starts a second thread.
+#[cfg(unix)]
+fn sandbox(args: &Args) -> Result<whinchat_sandbox::SandboxReport, String> {
+    // SAFETY: `main` is single-threaded here (nothing was started yet).
+    unsafe { whinchat_sandbox::scrub_env(ENV_KEEP, &["XDG_", "LC_", "WHINCHAT_"]) };
+    let mut extra_ports = Vec::new();
+    if args.backend == "talk" {
+        extra_ports.extend(whinchat_backend_selfhosted::stored_server_port(
+            &args.profile,
+        ));
+    }
+    let setup = whinchat_sandbox::HostSetup {
+        backend: args.backend.clone(),
+        server: args.options.get(whinchat_protocol::option::SERVER).cloned(),
+        extra_ports,
+    };
+    let mut profile = whinchat_sandbox::Profile::for_host(&setup, &|n| std::env::var_os(n))
+        .map_err(|e| format!("cannot prepare the sandbox ({:?})", e.kind()))?;
+    if !matches!(args.mode, Mode::Serve { .. }) {
+        // The one-shot forms never use the network.
+        profile.net = whinchat_sandbox::NetPolicy::None;
+    }
+    profile.apply().map_err(|e| e.to_string())
+}
+
 #[cfg(unix)]
 fn main() -> ExitCode {
     // A panic message can carry data of the account; say only where.
@@ -119,6 +162,15 @@ fn main() -> ExitCode {
         eprintln!("whinchat-host: cannot use the data directory: {why}");
         return ExitCode::from(2);
     }
+    let report = match sandbox(&args) {
+        Ok(r) => r,
+        Err(why) => {
+            // Fail closed: no sandbox, no backend.
+            eprintln!("whinchat-host: {why}");
+            return ExitCode::from(3);
+        }
+    };
+    eprintln!("whinchat-host: {}", report.summary());
     let Some(factory) = registry(&args.backend) else {
         eprintln!("whinchat-host: unknown backend");
         return ExitCode::from(2);
@@ -137,7 +189,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Mode::Serve { fd } => serve(factory, &args, fd),
+        Mode::Serve { fd } => serve(factory, &args, fd, report),
     }
 }
 
@@ -189,7 +241,12 @@ fn restart_in(dir: &std::path::Path, raw: &[String]) -> std::io::Error {
 }
 
 #[cfg(unix)]
-fn serve(factory: Box<dyn BackendFactory>, args: &Args, fd: i32) -> ExitCode {
+fn serve(
+    factory: Box<dyn BackendFactory>,
+    args: &Args,
+    fd: i32,
+    report: whinchat_sandbox::SandboxReport,
+) -> ExitCode {
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -220,6 +277,7 @@ fn serve(factory: Box<dyn BackendFactory>, args: &Args, fd: i32) -> ExitCode {
         let opts = whinchat_ipc::ServeOptions {
             profile: Some(args.profile.clone()),
             factory: Some(factory.into()),
+            sandbox: report,
             ..whinchat_ipc::ServeOptions::default()
         };
         match whinchat_ipc::serve_with(backend, stream, opts).await {

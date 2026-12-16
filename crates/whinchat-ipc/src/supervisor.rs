@@ -31,6 +31,8 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use whinchat_protocol::{Backend, BackendFactory, BoxFuture, Error, ErrorKind, Result};
 
+use whinchat_sandbox::SandboxReport;
+
 use crate::client::{BoxedStream, CloseReason, ConnectOptions, Link, RemoteBackend};
 
 /// What the supervisor knows about the process of one account.
@@ -90,7 +92,7 @@ impl Default for SupervisorConfig {
     }
 }
 
-/// Hook point for the sandbox of a later stage (Landlock, seccomp).
+/// Hook point for the supervisor side of the sandbox.
 ///
 /// `apply` runs on the command before it is spawned. An implementation sets
 /// up its restrictions with `unsafe { cmd.pre_exec(..) }` (they then run in
@@ -107,11 +109,51 @@ pub trait Sandbox: Send + Sync {
     }
 }
 
-/// The sandbox of this stage: none.
+/// No sandbox hook (tests with the fake host).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoSandbox;
 
 impl Sandbox for NoSandbox {}
+
+/// The supervisor's half of the host sandbox, the default of
+/// [`ProcessBackendFactory`]. In the child between `fork` and `exec` it makes
+/// the host die with its supervisor (`PR_SET_PDEATHSIG`: the signal follows
+/// the *thread* that forked, which is a worker of the supervisor's runtime and
+/// lives as long as the runtime) and forbids core dumps. Everything else
+/// (Landlock, seccomp, limits; the profile by backend id) the host puts on
+/// itself right after reading its arguments (`whinchat_sandbox::Profile`), so
+/// the same sandbox holds when the host is started by other means, for
+/// example inside Flatpak.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HostSandbox;
+
+impl Sandbox for HostSandbox {
+    fn apply(&self, cmd: &mut tokio::process::Command) -> io::Result<()> {
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: the closure runs in the child between fork and exec and
+        // calls only `prctl`, `setrlimit` and `getppid`, which are
+        // async-signal-safe, on constant arguments and a local struct.
+        unsafe {
+            cmd.pre_exec(move || {
+                let none = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
+                };
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0
+                    || libc::setrlimit(libc::RLIMIT_CORE, &raw const none) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                // The supervisor may have gone before the signal was armed.
+                if libc::getppid() != parent {
+                    return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+                }
+                Ok(())
+            });
+        }
+        Ok(())
+    }
+}
 
 /// What an interface can ask the supervisor.
 pub trait ProcessControl {
@@ -127,6 +169,9 @@ pub trait ProcessControl {
     /// The last lines the process wrote to its error output (no secrets: see
     /// `docs/ipc.md`).
     fn recent_log(&self, profile: &str) -> Vec<String>;
+    /// What the host's sandbox enforces, as the host reported in its last
+    /// handshake; `None` when this factory never created the profile.
+    fn sandbox_report(&self, profile: &str) -> Option<SandboxReport>;
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -213,6 +258,8 @@ pub fn env_allowed(name: &str) -> bool {
         || matches!(
             name,
             "HOME" | "DBUS_SESSION_BUS_ADDRESS" | "LANG" | "LC_ALL"
+                // Read by the host in debug builds only (`whinchat-sandbox`).
+                | "WHINCHAT_SANDBOX"
         )
         || matches!(
             name.to_ascii_lowercase().as_str(),
@@ -300,6 +347,7 @@ struct Entry {
     cmd: mpsc::UnboundedSender<Cmd>,
     log: Arc<LogRing>,
     pid: Arc<AtomicU32>,
+    sandbox: Mutex<Option<Arc<Mutex<SandboxReport>>>>,
     /// Closed when the supervisor task has ended.
     done: Mutex<Option<oneshot::Receiver<()>>>,
 }
@@ -329,7 +377,7 @@ impl ProcessBackendFactory {
                 id,
                 host_exe: host_exe.into(),
                 config: SupervisorConfig::default(),
-                sandbox: Arc::new(NoSandbox),
+                sandbox: Arc::new(HostSandbox),
                 env: Vec::new(),
                 data_dir: None,
             }),
@@ -404,6 +452,7 @@ impl ProcessBackendFactory {
             cmd: cmd_tx.clone(),
             log: Arc::new(LogRing::default()),
             pid: Arc::new(AtomicU32::new(0)),
+            sandbox: Mutex::new(None),
             done: Mutex::new(Some(done_rx)),
         });
         // A second instance of a profile replaces the first, after the first
@@ -438,11 +487,9 @@ impl ProcessBackendFactory {
         opts.ping_misses = self.spec.config.ping_misses;
         opts.wait_for_connection = self.spec.config.call_wait;
         let _guard = rt.enter();
-        Ok(Arc::new(RemoteBackend::new(
-            opts,
-            link,
-            Some(Box::new(StopOnDrop(cmd_tx))),
-        )))
+        let remote = RemoteBackend::new(opts, link, Some(Box::new(StopOnDrop(cmd_tx))));
+        *lock(&entry.sandbox) = Some(remote.sandbox_cell());
+        Ok(Arc::new(remote))
     }
 
     fn entry(&self, profile: &str) -> Option<Arc<Entry>> {
@@ -560,6 +607,11 @@ impl ProcessControl for ProcessBackendFactory {
 
     fn recent_log(&self, profile: &str) -> Vec<String> {
         self.entry(profile).map_or_else(Vec::new, |e| e.log.lines())
+    }
+
+    fn sandbox_report(&self, profile: &str) -> Option<SandboxReport> {
+        let cell = lock(&self.entry(profile)?.sandbox).clone()?;
+        Some(lock(&cell).clone())
     }
 }
 

@@ -27,6 +27,7 @@ pub use client::{BoxedStream, CloseReason, ConnectOptions, Duplex, Link, RemoteB
 pub use server::{ServeOptions, serve, serve_with};
 #[cfg(unix)]
 pub use supervisor::{
-    NoSandbox, ProcessBackendFactory, ProcessControl, ProcessState, Sandbox, SupervisorConfig,
+    HostSandbox, NoSandbox, ProcessBackendFactory, ProcessControl, ProcessState, Sandbox,
+    SupervisorConfig,
 };
 pub use wire::{WIRE_VERSION, WireError};
