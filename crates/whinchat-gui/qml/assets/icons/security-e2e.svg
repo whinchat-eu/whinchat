@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="End-to-end encrypted">
+  <g stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="4" y="10" width="16" height="11.5" rx="2.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor"/>
+  <path d="M8 10 V7 A4 4 0 0 1 16 7 V10" fill="none" stroke="currentColor"/>
+  <path d="M9 15.8 L11.2 18 L15 14" fill="none" stroke="currentColor" stroke-width="1.8"/>
+  </g>
+</svg>

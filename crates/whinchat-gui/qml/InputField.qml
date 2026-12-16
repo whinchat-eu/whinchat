@@ -8,6 +8,7 @@ TextField {
     property string glyph
     property bool clearable: false
     property bool night: false
+    property bool invalid: false
 
     implicitHeight: Theme.control
     leftPadding: glyph !== "" ? Theme.s2 + Theme.iconSize + Theme.s2 : Theme.s3
@@ -22,8 +23,8 @@ TextField {
     background: Rectangle {
         radius: Theme.radiusM
         color: root.night ? Theme.sidebarField : Theme.card
-        border.width: root.activeFocus ? 2 : 1
-        border.color: root.activeFocus ? (root.night ? Theme.sidebarFocus : Theme.focus)
+        border.width: root.activeFocus || root.invalid ? 2 : 1
+        border.color: root.invalid ? Theme.danger : root.activeFocus ? (root.night ? Theme.sidebarFocus : Theme.focus)
             : root.night ? Theme.sidebarOutline : Theme.outline
         Icon {
             visible: root.glyph !== ""

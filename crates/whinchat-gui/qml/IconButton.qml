@@ -14,6 +14,8 @@ Button {
     implicitHeight: Theme.control
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
+    Keys.onReturnPressed: if (enabled) clicked()
+    Keys.onEnterPressed: if (enabled) clicked()
     Accessible.name: tip
     ToolTip.text: tip
     ToolTip.visible: (hovered || visualFocus) && tip !== ""

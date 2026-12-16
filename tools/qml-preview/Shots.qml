@@ -11,6 +11,29 @@ TestCase {
 
     property var win: null
     readonly property string outDir: "@OUT@"
+    readonly property string only: "@ONLY@"   // regular expression for scene names (env ONLY), empty = all
+
+    // First object below `obj` (items and popups) for which `pred` holds; each object once.
+    function find(obj, pred, seen) {
+        seen = seen || []
+        if (obj === null || obj === undefined || seen.indexOf(obj) >= 0)
+            return null
+        seen.push(obj)
+        if (pred(obj))
+            return obj
+        const kids = Array.from(obj.data || [])
+        if (obj.contentItem)
+            kids.push(obj.contentItem)
+        for (let i = 0; i < kids.length; i++) {
+            const r = find(kids[i], pred, seen)
+            if (r)
+                return r
+        }
+        return null
+    }
+    function findIn(pred) {
+        return find(win.contentItem, pred) || find(win.overlay, pred)
+    }
 
     function setup(size, theme, lang) {
         win.width = size.w
@@ -20,45 +43,79 @@ TestCase {
             App.setLanguage(lang)
     }
     function reset() {
-        App.seed()
+        win.closePopups()
+        App.init()
         App.signInState = "idle"
         App.errorText = ""
         App.connection = "connected"
-        App.presence = "available"
-        App.selectConversation("")
+        App.selectConversation("", "")
         win.chatOpen = false
         win.addingAccount = false
+    }
+    function open(account, conv) {
+        App.selectConversation(account, conv)
+    }
+    function wipeAccounts() {
+        for (const id of ["corp:alpha", "corp:beta", "talk:gamma", "talk:delta"])
+            App.signOut(id)
     }
 
     readonly property var wide: ({ w: 1100, h: 700 })
     readonly property var narrow: ({ w: 420, h: 760 })
     readonly property var scenes: [
-        { name: "01-wide-light-en", size: wide, theme: "light", lang: "en", run: () => App.selectConversation("c1") },
-        { name: "02-wide-dark-en", size: wide, theme: "dark", lang: "en", run: () => App.selectConversation("c1") },
+        { name: "01-wide-light-en", size: wide, theme: "light", lang: "en", run: () => open("corp:alpha", "c1") },
+        { name: "02-wide-dark-en", size: wide, theme: "dark", lang: "en", run: () => open("corp:alpha", "c1") },
         { name: "03-wide-light-de-empty", size: wide, theme: "light", lang: "de", run: () => {} },
         { name: "04-narrow-list-light", size: narrow, theme: "light", lang: "en", run: () => {} },
-        { name: "05-narrow-chat-dark", size: narrow, theme: "dark", lang: "en", run: () => { App.selectConversation("c1"); win.chatOpen = true } },
-        { name: "06-signin-choose-light", size: wide, theme: "light", lang: "en", run: () => { App.signOut("a1"); App.signOut("a2") } },
-        { name: "07-signin-code-dark", size: wide, theme: "dark", lang: "en", run: () => { App.signOut("a1"); App.signOut("a2"); App.beginSignIn("work", false) } },
-        { name: "08-signin-browser-light-de", size: wide, theme: "light", lang: "de", run: () => { App.signOut("a1"); App.signOut("a2"); App.beginSignIn("personal", true) } },
-        { name: "09-signin-failed-narrow", size: narrow, theme: "light", lang: "en", run: () => { App.beginSignIn("work", false); App.errorText = "Demo error: the sign-in was refused."; App.signInState = "failed" } },
-        { name: "10-error-reconnecting", size: wide, theme: "light", lang: "en", run: () => { App.selectConversation("c2"); App.connection = "reconnecting"; App.errorText = "Demo error: the message could not be sent." } },
-        { name: "11-offline-empty-chat", size: wide, theme: "dark", lang: "en", run: () => { App.selectConversation("c3"); App.connection = "offline" } },
-        { name: "12-settings-light", size: wide, theme: "light", lang: "en", run: () => { App.selectConversation("c1"); win.openSettings() } },
-        { name: "13-accounts-popup-dark", size: wide, theme: "dark", lang: "en", run: () => { App.selectConversation("c1"); win.openAccounts() } },
-        { name: "14-presence-menu-light", size: wide, theme: "light", lang: "en", run: () => { App.selectConversation("c2"); win.openPresence() } },
-        { name: "15-empty-lists", size: wide, theme: "light", lang: "en", run: () => { App.conversationsJson = "[]" } }
+        { name: "05-narrow-chat-dark", size: narrow, theme: "dark", lang: "en", run: () => { open("corp:alpha", "c1"); win.chatOpen = true } },
+        { name: "06-area-private-dark-gamma", size: wide, theme: "dark", lang: "en", run: () => { App.selectArea("p"); open("talk:gamma", "c7") } },
+        { name: "07-area-work-light-de", size: wide, theme: "light", lang: "de", run: () => { App.selectArea("w"); open("corp:alpha", "c2") } },
+        { name: "08-signin-backends-light", size: wide, theme: "light", lang: "en", run: () => wipeAccounts() },
+        { name: "09-signin-kind-light", size: wide, theme: "light", lang: "en", run: () => { wipeAccounts(); findIn(o => typeof o.choose === "function").choose("corp") } },
+        { name: "10-signin-server-dark-de", size: wide, theme: "dark", lang: "de", run: () => { wipeAccounts(); findIn(o => typeof o.choose === "function").choose("talk") } },
+        { name: "11-signin-code-dark", size: wide, theme: "dark", lang: "en", run: () => { wipeAccounts(); App.beginSignIn("corp", "work", false, "") } },
+        { name: "12-signin-loginflow-light", size: wide, theme: "light", lang: "en", run: () => { wipeAccounts(); App.beginSignIn("talk", "", true, "cloud.example.invalid"); findIn(o => o.manualAddress !== undefined).manualAddress = true } },
+        { name: "13-signin-browser-light-de", size: wide, theme: "light", lang: "de", run: () => { wipeAccounts(); App.beginSignIn("corp", "personal", true, ""); findIn(o => o.manualAddress !== undefined).manualAddress = true } },
+        { name: "14-signin-failed-narrow", size: narrow, theme: "light", lang: "en", run: () => { App.beginSignIn("corp", "work", false, ""); App.errorText = "Demo error: the sign-in was refused."; App.signInState = "failed" } },
+        { name: "15-error-reconnecting", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); App.connection = "reconnecting"; App.errorText = "Demo error: the message could not be sent." } },
+        { name: "16-offline-empty-chat", size: wide, theme: "dark", lang: "en", run: () => { open("corp:alpha", "c3"); App.connection = "offline" } },
+        { name: "20-settings-general-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); win.openSettings("general") } },
+        { name: "21-settings-accounts-light-de", size: wide, theme: "light", lang: "de", run: () => win.openSettings("accounts") },
+        { name: "22-settings-account-dark", size: wide, theme: "dark", lang: "en", run: () => win.openSettings("accounts", "corp:beta") },
+        { name: "23-settings-account-blocked-light", size: wide, theme: "light", lang: "en", run: () => win.openSettings("accounts", "talk:delta") },
+        { name: "24-settings-areas-light", size: wide, theme: "light", lang: "en", run: () => win.openSettings("areas") },
+        { name: "25-settings-security-dark", size: wide, theme: "dark", lang: "en", run: () => win.openSettings("security") },
+        { name: "26-settings-privacy-light-de", size: wide, theme: "light", lang: "de", run: () => win.openSettings("privacy") },
+        { name: "27-datasheet-light", size: wide, theme: "light", lang: "en", run: () => win.openSettings("privacy", "talk:gamma") },
+        { name: "28-datasheet-dark-de", size: wide, theme: "dark", lang: "de", run: () => win.openSettings("privacy", "corp:alpha") },
+        { name: "29-connections-dark", size: wide, theme: "dark", lang: "en", run: () => win.openSettings("connections") },
+        { name: "30-settings-narrow-pages", size: narrow, theme: "light", lang: "en", run: () => win.openSettings("general") },
+        { name: "31-settings-narrow-account-dark", size: narrow, theme: "dark", lang: "de", run: () => win.openSettings("accounts", "corp:alpha") },
+        { name: "32-security-quantum-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); win.openSecurity("corp:alpha", "c1", "Demo Zeta") } },
+        { name: "33-security-e2e-dark-de", size: wide, theme: "dark", lang: "de", run: () => { open("corp:alpha", "c2"); win.openSecurity("corp:alpha", "c2", "Team Delta") } },
+        { name: "34-security-unprotected-light", size: wide, theme: "light", lang: "en", run: () => win.openSecurity("talk:gamma", "", "Demo Gamma") },
+        { name: "35-security-unknown-dark", size: wide, theme: "dark", lang: "en", run: () => win.openSecurity("talk:delta", "", "Demo Delta") },
+        { name: "36-allow-unprotected-light", size: wide, theme: "light", lang: "en", run: () => findIn(o => typeof o.ask === "function" && o.accountId !== undefined).ask("talk:delta", "Demo Delta") },
+        { name: "37-allow-unprotected-dark-de", size: wide, theme: "dark", lang: "de", run: () => findIn(o => typeof o.ask === "function" && o.accountId !== undefined).ask("talk:delta", "Demo Delta") },
+        { name: "38-delete-all-light-de", size: wide, theme: "light", lang: "de", run: () => { win.openSettings("privacy"); findIn(o => o.requireWord !== undefined && o.requireWord !== "").open() } },
+        { name: "39-area-prompt-light", size: wide, theme: "light", lang: "en", run: () => findIn(o => typeof o.add === "function" && typeof o.rename === "function").add() },
+        { name: "40-presence-menu-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:beta", "c4"); win.openPresence() } },
+        { name: "41-external-unlocked-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); App.unlockExternal("corp:alpha", "c1", App.history["corp:alpha|c1"][5].id) } },
+        { name: "42-empty-lists", size: wide, theme: "light", lang: "en", run: () => { wipeAccounts(); App.convs = []; App.refresh() } }
     ]
 
     function test_shots() {
         for (const s of scenes) {
-            reset()
+            if (only !== "" && !new RegExp(only).test(s.name))
+                continue
             setup(s.size, s.theme, s.lang)
+            reset()
             s.run()
             wait(700)
+            if (s.after)
+                s.after()
             const img = grabImage(win.contentItem)
             img.save(outDir + "/" + s.name + ".png")
-            win.closePopups()
             wait(100)
         }
         Qt.quit()

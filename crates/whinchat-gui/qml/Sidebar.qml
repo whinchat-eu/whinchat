@@ -3,33 +3,26 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Night-blue column: brand, settings, own presence, search, conversations, account.
+// Night-blue column: brand, settings, own presence, search, blocked accounts,
+// the shared conversation list and the accounts button.
 Rectangle {
     id: root
-    signal chosen(string id)
+    signal chosen(string accountId, string convId)
     signal settingsRequested
-    signal addAccountRequested
+    signal accountsRequested(string accountId)
 
     function focusSearch() {
         search.forceActiveFocus()
         search.selectAll()
     }
-
-    function openAccounts() {
-        accountPopup.open()
-    }
     function openPresence() {
         presenceMenu.openMenu()
     }
     function closePopups() {
-        accountPopup.close()
         presenceMenu.closeMenu()
     }
 
     color: Theme.sidebar
-
-    readonly property var accounts: Util.parse(App.accountsJson)
-    readonly property var active: accounts.find(a => a.active) || accounts[0] || null
 
     ColumnLayout {
         anchors.fill: parent
@@ -61,6 +54,7 @@ Rectangle {
         PresenceMenu {
             id: presenceMenu
             night: true
+            visible: App.currentKey === "" || App.currentCapPresence
         }
         InputField {
             id: search
@@ -74,12 +68,16 @@ Rectangle {
             Keys.onEscapePressed: clear()
             Keys.onDownPressed: list.focusList()
         }
+        BlockedBanner {
+            Layout.fillWidth: true
+            onDetailsRequested: id => root.accountsRequested(id)
+        }
         ConversationList {
             id: list
             filter: search.text
             Layout.fillWidth: true
             Layout.fillHeight: true
-            onChosen: id => root.chosen(id)
+            onChosen: (accountId, convId) => root.chosen(accountId, convId)
         }
         Rectangle {
             color: Theme.sidebarLine
@@ -87,31 +85,39 @@ Rectangle {
             Layout.preferredHeight: 1
         }
         Button {
-            id: accountButton
-            visible: root.active !== null
+            id: accountsButton
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
             Layout.fillWidth: true
-            implicitHeight: 56
-            Accessible.name: App.tr("accounts-title", App.revision) + ": " + (root.active ? root.active.name : "")
-            onClicked: accountPopup.open()
+            implicitHeight: 48
+            Accessible.name: App.tr("accounts-title", App.revision)
+            onClicked: root.accountsRequested("")
             background: Rectangle {
                 radius: Theme.radiusM
-                color: accountButton.hovered ? Theme.sidebarHover : "transparent"
-                border.width: accountButton.visualFocus ? 2 : 0
+                color: accountsButton.hovered ? Theme.sidebarHover : "transparent"
+                border.width: accountsButton.visualFocus ? 2 : 0
                 border.color: Theme.sidebarFocus
             }
             contentItem: RowLayout {
                 spacing: Theme.s3
-                Avatar {
-                    name: root.active ? root.active.name : ""
-                    size: 36
-                    ringColor: Theme.sidebar
-                    presence: App.presence
-                    night: true
+                Row {
+                    spacing: -Theme.s1
+                    Repeater {
+                        model: AccountsModel
+                        delegate: AccountDot {
+                            required property var model
+                            accountColor: model.color
+                            abbr: model.abbr
+                            label: model.label
+                            size: 22
+                            showAbbr: true
+                            night: true
+                            tip: false
+                        }
+                    }
                 }
                 Txt {
-                    text: root.active ? root.active.name : ""
+                    text: App.tr("accounts-title", App.revision)
                     color: Theme.sidebarText
                     font.bold: true
                     elide: Text.ElideRight
@@ -119,31 +125,11 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 Icon {
-                    name: "caret-down"
+                    name: "caret-left"
+                    rotation: 180
                     size: 14
                     color: Theme.sidebarMuted
-                    rotation: 180
                 }
-            }
-        }
-    }
-
-    Popup {
-        id: accountPopup
-        modal: false
-        padding: Theme.s4
-        width: Math.min(root.width - 2 * Theme.s3, 340)
-        x: Theme.s3
-        y: root.height - height - 64
-        background: Rectangle {
-            radius: Theme.radiusL
-            color: Theme.card
-            border.color: Theme.line
-        }
-        contentItem: AccountList {
-            onAddRequested: {
-                accountPopup.close()
-                root.addAccountRequested()
             }
         }
     }

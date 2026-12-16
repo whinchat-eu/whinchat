@@ -13,7 +13,7 @@ QtObject {
             console.warn("unknown icon", name)
             return ""
         }
-        return "data:image/svg+xml;utf8," + encodeURIComponent(svg.replace("currentColor", String(color)))
+        return "data:image/svg+xml;utf8," + encodeURIComponent(svg.split("currentColor").join(String(color)))
     }
 
     function parse(json) {
@@ -23,6 +23,80 @@ QtObject {
         } catch (e) {
             return []
         }
+    }
+
+    // A JSON object, or null when the text is empty or not an object.
+    function parseObject(json) {
+        try {
+            const v = JSON.parse(json || "null")
+            return v !== null && typeof v === "object" && !Array.isArray(v) ? v : null
+        } catch (e) {
+            return null
+        }
+    }
+
+    // "#rrggbb" (lower case) from "#abc", "abc", "#AABBCC" or "aabbcc"; "" when invalid.
+    function normalizeHex(text) {
+        let t = (text || "").trim().replace(/^#/, "")
+        if (/^[0-9a-fA-F]{3}$/.test(t))
+            t = t[0] + t[0] + t[1] + t[1] + t[2] + t[2]
+        return /^[0-9a-fA-F]{6}$/.test(t) ? "#" + t.toLowerCase() : ""
+    }
+
+    // True when dark text reads better on this background (WCAG relative luminance).
+    function isLight(hex) {
+        const h = normalizeHex(hex)
+        if (h === "")
+            return false
+        const lin = i => {
+            const c = parseInt(h.substr(i, 2), 16) / 255
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        const l = 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5)
+        // Dark text (#14283F, luminance about 0.02) wins once the contrast to it beats white's.
+        return (l + 0.05) / 0.07 > 1.05 / (l + 0.05)
+    }
+
+    // Human readable size: "512 B", "1.5 kB", "2.0 MB".
+    function bytesText(n) {
+        const v = Number(n)
+        if (!(v >= 0))
+            return ""
+        if (v < 1000)
+            return Math.round(v) + " B"
+        const units = ["kB", "MB", "GB"]
+        let x = v / 1000
+        let u = 0
+        while (x >= 1000 && u < units.length - 1) {
+            x /= 1000
+            u++
+        }
+        return x.toLocaleString(Qt.locale(language), "f", x < 10 ? 1 : 0) + " " + units[u]
+    }
+
+    // Words of a comma separated list: "a, b" gives ["a", "b"]; empty text gives [].
+    function splitList(text) {
+        return (text || "").split(",").map(s => s.trim()).filter(s => s !== "")
+    }
+
+    // Host of an http(s) address, "" otherwise.
+    function hostOf(url) {
+        const m = /^https?:\/\/([^\/?#:]+)/i.exec(url || "")
+        return m ? m[1].toLowerCase() : ""
+    }
+
+    // External addresses in a message text: [{url, kind}] with kind "image", "gif" or "link".
+    // shortcut: finds addresses in the text only; the contract has no attachment roles yet.
+    function externalUrls(text) {
+        const out = []
+        const re = /https?:\/\/[^\s<>"]+/gi
+        let m
+        while ((m = re.exec(text || "")) !== null) {
+            const url = m[0].replace(/[.,;:!?)]+$/, "")
+            const path = url.split(/[?#]/)[0].toLowerCase()
+            out.push({ url: url, kind: /\.gif$/.test(path) ? "gif" : /\.(png|jpe?g|webp|bmp)$/.test(path) ? "image" : "link" })
+        }
+        return out
     }
 
     // Copies `items` into a ListModel row by row. Unlike a new array as model,
@@ -71,6 +145,15 @@ QtObject {
         if (now - ms < 6 * 86400000)
             return d.toLocaleDateString(loc, "ddd")
         return d.toLocaleDateString(loc, Locale.ShortFormat)
+    }
+
+    // Clock time today, else weekday and clock time (for the last 24 hours).
+    function dayTime(ms) {
+        if (!(ms > 0))
+            return ""
+        if (sameDay(ms, Date.now()))
+            return clockTime(ms)
+        return new Date(ms).toLocaleDateString(Qt.locale(language), "ddd") + " " + clockTime(ms)
     }
 
     function clockTime(ms) {

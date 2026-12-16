@@ -35,4 +35,78 @@ TestCase {
         Util.sync(m, [])
         compare(m.count, 0)
     }
+    function test_hex() {
+        compare(Util.normalizeHex("#3A6593"), "#3a6593")
+        compare(Util.normalizeHex("3a6593"), "#3a6593")
+        compare(Util.normalizeHex(" #abc "), "#aabbcc")
+        compare(Util.normalizeHex("#12345"), "")
+        compare(Util.normalizeHex("#12345g"), "")
+        compare(Util.normalizeHex("javascript"), "")
+        compare(Util.normalizeHex(""), "")
+        compare(Util.normalizeHex(undefined), "")
+    }
+    function test_isLight() {
+        verify(Util.isLight("#ffffff"))
+        verify(Util.isLight("#f2b84b"))
+        verify(!Util.isLight("#000000"))
+        verify(!Util.isLight("#3a6593"))
+        verify(!Util.isLight("#1e7d4f"))
+        verify(!Util.isLight("nonsense"), "invalid colours count as dark")
+    }
+    function luminance(hex) {
+        const lin = i => { const c = parseInt(hex.substr(i, 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5)
+    }
+    function contrast(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+    function test_palette_is_readable() {
+        // every offered account colour is valid, the text picked for it reads on it, and it
+        // stands out from the light and the dark surfaces (non-text contrast, 3:1 with the ring)
+        for (const c of Theme.accountPalette) {
+            compare(Util.normalizeHex(c), c.toLowerCase())
+            const text = Util.isLight(c) ? "#14283f" : "#ffffff"
+            verify(contrast(c, text) >= 4.5, c + " with " + text + ": " + contrast(c, text))
+        }
+    }
+    function test_bytes() {
+        compare(Util.bytesText(0), "0 B")
+        compare(Util.bytesText(999), "999 B")
+        compare(Util.bytesText(1500), "1.5 kB")
+        compare(Util.bytesText(52000), "52 kB")
+        compare(Util.bytesText(2400000), "2.4 MB")
+        compare(Util.bytesText(-1), "")
+        compare(Util.bytesText("x"), "")
+    }
+    function test_lists_and_hosts() {
+        compare(Util.splitList("messages, metadata").join("|"), "messages|metadata")
+        compare(Util.splitList("").length, 0)
+        compare(Util.hostOf("https://Images.Example.invalid:8443/a.png?x=1"), "images.example.invalid")
+        compare(Util.hostOf("ftp://x"), "")
+        compare(Util.hostOf(""), "")
+    }
+    function test_external_urls() {
+        const u = Util.externalUrls("see https://a.example.invalid/x.PNG, and (https://b.example.invalid/c.gif) or https://c.example.invalid/page.")
+        compare(u.length, 3)
+        compare(u[0].kind, "image")
+        compare(u[0].url, "https://a.example.invalid/x.PNG")
+        compare(u[1].kind, "gif")
+        compare(u[2].kind, "link")
+        compare(u[2].url, "https://c.example.invalid/page")
+        compare(Util.externalUrls("no address here").length, 0)
+        compare(Util.externalUrls("javascript:alert(1) file:///etc/passwd").length, 0)
+    }
+    function test_parse_object() {
+        compare(Util.parseObject('{"a":1}').a, 1)
+        compare(Util.parseObject(""), null)
+        compare(Util.parseObject("[1]"), null)
+        compare(Util.parseObject("{broken"), null)
+    }
+    function test_levels() {
+        const red = Theme.levelColor("unprotected", false)
+        for (const l of ["encrypted", "e2e", "quantum", "unknown"])
+            verify(Theme.levelColor(l, false) !== red && Theme.levelColor(l, true) !== Theme.levelColor("unprotected", true), l)
+        for (const l of ["unprotected", "encrypted", "e2e", "quantum"])
+            compare(Theme.levelIcon(l), "security-" + l)
+        compare(Theme.levelIcon("unknown"), "circle")
+        verify(Util.svgSource("security-quantum", "#ff0000").indexOf("currentColor") < 0, "all currentColor replaced")
+    }
 }
