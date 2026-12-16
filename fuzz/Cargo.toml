@@ -22,6 +22,7 @@ whinchat-protocol = { path = "../crates/whinchat-protocol" }
 whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+whinchat-backend-telegram = { path = "../crates/whinchat-backend-telegram" }
 
 [profile.release]
 debug = 1
@@ -155,6 +156,13 @@ bench = false
 [[bin]]
 name = "caldav_multistatus"
 path = "fuzz_targets/caldav_multistatus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "telegram_updates"
+path = "fuzz_targets/telegram_updates.rs"
 test = false
 doc = false
 bench = false

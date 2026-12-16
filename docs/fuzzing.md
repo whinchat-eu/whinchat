@@ -107,6 +107,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
 | `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
 | `caldav_multistatus` | The WebDAV `multistatus` reader of the CalDAV client (`dav_xml`), including documents with a DOCTYPE that must be refused. |
+| `telegram_updates` | The Telegram decoders: the JSON objects TDLib sends (updates, messages, chats, reactions, errors, authorization states, formatted text with mention ranges, which must stay inside the text) and the cleaners for typed phone numbers and codes, with the UTF-16 offset mapping round trip. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 
 ### Not yet covered

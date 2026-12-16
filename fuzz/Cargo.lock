@@ -2952,6 +2952,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "whinchat-backend-telegram"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "base64",
+ "dbus-secret-service-keyring-store",
+ "directories",
+ "futures",
+ "keyring-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "whinchat-protocol",
+ "windows-native-keyring-store",
+]
+
+[[package]]
 name = "whinchat-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -2962,6 +2980,7 @@ dependencies = [
  "url",
  "whinchat-backend-corp",
  "whinchat-backend-selfhosted",
+ "whinchat-backend-telegram",
  "whinchat-ipc",
  "whinchat-protocol",
 ]

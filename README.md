@@ -33,6 +33,10 @@ What exists today:
 - `whinchat-backend-selfhosted`: the Nextcloud Talk backend (backend id `talk`):
   sign-in with Login Flow v2, rooms, messages, presence. It asks for the
   server address before sign-in.
+- `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
+  TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
+  library; sign-in is stepwise (phone number, code, password). Tested against a
+  fake client only so far: `docs/telegram.md`.
 - `whinchat-cli`: a small command-line client on top of the trait.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with

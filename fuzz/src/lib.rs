@@ -32,8 +32,6 @@ pub mod ui;
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
-#[path = "../../crates/whinchat-gui/src/core/ui.rs"]
-pub mod ui;
 
 use std::path::PathBuf;
 

@@ -129,6 +129,26 @@ count mention ranges in Unicode scalar values.
 - `Capabilities::calendar` is the older, coarse flag for the interface; the
   two new flags say what the trait offers.
 
+## Stepwise sign-in (`Capabilities::stepwise_sign_in`)
+
+For a service that asks for one input after the other (Telegram: phone number,
+code, password), `begin_sign_in` returns the first prompt and
+`continue_sign_in(prompt, input)` takes one input and returns
+`SignInOutcome::Next(prompt)` or `SignInOutcome::Done(account)`.
+
+- The prompt is a `SignInPrompt` with `needs_response` true and an empty `url`.
+  `user_code` names the input that is asked for, in the backend's own words
+  (Telegram: `phone`, `code`, `password`); the interface shows one field and
+  looks the label up by that word. `id` is the same for all steps of one
+  sign-in; a prompt with another id is refused with `InvalidInput`.
+- A wrong input fails with `InvalidInput` (or `RateLimited`, `SignInExpired`,
+  `SignInBlocked`) and the same prompt stays valid. `Done` is the account, as
+  `complete_sign_in` returns it.
+- The input can be a password. It is never printed: on the wire it is a
+  `Redacted` string (`Debug` prints `Redacted`), and a backend keeps it in no
+  log, error or state. `complete_sign_in` of such a backend is `Unsupported`.
+- The default of `continue_sign_in` is `Unsupported`; the flag is false.
+
 ## Status sync
 
 Nothing in the trait. A local feature reads the calendar and calls

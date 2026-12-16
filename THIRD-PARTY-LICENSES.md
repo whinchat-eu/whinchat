@@ -275,3 +275,20 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## TDLib (not bundled)
+
+`whinchat-backend-telegram` talks to Telegram through TDLib's JSON interface
+(`libtdjson`). TDLib is **not** part of this repository, is not linked at build
+time and is not shipped in Whinchat's binaries or packages: the backend loads
+the library with `dlopen` at run time if the system has it (on Arch Linux the
+`tdlib` package). The text below is what applies to a person who installs it.
+
+Source:    https://github.com/tdlib/td
+Copyright: (c) Aliaksei Levin, Arseny Smirnov (Telegram FZ-LLC)
+Licence:   Boost Software License 1.0 (BSL-1.0), permissive and compatible with
+           GPL-3.0-or-later; `deny.toml` already allows `BSL-1.0` for crates.
+
+The Whinchat code that talks to it is covered by this repository's licence
+(GPL-3.0-or-later). The Telegram API terms of use apply to every application
+that uses an API id and hash; Whinchat ships none (see `docs/telegram.md`).
