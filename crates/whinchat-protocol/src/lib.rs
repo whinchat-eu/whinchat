@@ -28,7 +28,7 @@ pub use filename::{MAX_FILENAME_BYTES, sanitize_filename};
 pub use model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
     ConversationKind, Mention, Message, MessageId, OutgoingMessage, Person, Presence, Reaction,
-    ReactionAction, ReplyRef, Sender, SignInMethod, SignInPrompt,
+    ReactionAction, ReplyRef, Sender, SignInMethod, SignInOutcome, SignInPrompt,
 };
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
 pub use security::{

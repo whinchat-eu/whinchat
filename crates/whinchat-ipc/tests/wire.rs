@@ -145,6 +145,10 @@ fn requests() -> Vec<Request> {
             prompt: prompt(),
             response: Some("r".into()),
         },
+        Request::ContinueSignIn {
+            prompt: prompt(),
+            input: whinchat_ipc::wire::Redacted("secret".into()),
+        },
         Request::SignOut { account: a.clone() },
         Request::Conversations {
             account: a.clone(),
@@ -280,6 +284,7 @@ fn request_name(r: &Request) -> &'static str {
         Accounts => "Accounts",
         BeginSignIn { .. } => "BeginSignIn",
         CompleteSignIn { .. } => "CompleteSignIn",
+        ContinueSignIn { .. } => "ContinueSignIn",
         SignOut { .. } => "SignOut",
         Conversations { .. } => "Conversations",
         Messages { .. } => "Messages",
@@ -562,6 +567,7 @@ fn requests_name_their_account() {
                 | "Accounts"
                 | "BeginSignIn"
                 | "CompleteSignIn"
+                | "ContinueSignIn"
                 | "FactoryId"
                 | "FactoryCreate"
                 | "FactoryRemoveProfile"

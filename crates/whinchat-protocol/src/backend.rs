@@ -14,7 +14,7 @@ use crate::event::Event;
 use crate::model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
     Mention, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction, SignInMethod,
-    SignInPrompt,
+    SignInOutcome, SignInPrompt,
 };
 use crate::privacy::{DataSheet, PrivacySettings};
 use crate::security::{SecurityInfo, SecurityPolicy};
@@ -107,6 +107,23 @@ pub trait Backend: Send + Sync {
         prompt: &'a SignInPrompt,
         response: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Account>>;
+
+    /// One step of a sign-in that asks for several inputs one after the other
+    /// (`Capabilities::stepwise_sign_in`; Telegram: phone number, code,
+    /// password). `prompt` is the one the previous step returned (the first is
+    /// the one of `begin_sign_in`); `prompt.user_code` names the input it asks
+    /// for (a backend-defined word such as `phone`, `code` or `password`) and
+    /// `input` is what the person typed. The input is a secret and must never
+    /// reach a log. Returns the next prompt or the finished account; a wrong
+    /// input fails with `ErrorKind::InvalidInput` and the same prompt stays
+    /// valid. Default: `Unsupported`.
+    fn continue_sign_in<'a>(
+        &'a self,
+        _prompt: &'a SignInPrompt,
+        _input: &'a str,
+    ) -> BoxFuture<'a, Result<SignInOutcome>> {
+        unsupported("continue_sign_in")
+    }
 
     /// Signs the account out and removes its stored sign-in.
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>>;
@@ -631,6 +648,17 @@ mod tests {
                 .unwrap_err()
         ));
         assert!(unsupported(b.search_people(&a, "q", 5).await.unwrap_err()));
+        let prompt = SignInPrompt {
+            id: 1,
+            method: SignInMethod::Browser,
+            url: String::new(),
+            user_code: None,
+            expires_in_secs: None,
+            needs_response: true,
+        };
+        assert!(unsupported(
+            b.continue_sign_in(&prompt, "x").await.unwrap_err()
+        ));
         assert!(unsupported(b.list_calendars(&a).await.unwrap_err()));
         assert!(unsupported(
             b.list_events(&a, TimeRange::default()).await.unwrap_err()

@@ -18,7 +18,7 @@ use whinchat_protocol::{
     CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
     DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
     Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy,
-    Sender, SignInMethod, SignInPrompt, TimeRange, TransportInfo, Verification,
+    Sender, SignInMethod, SignInOutcome, SignInPrompt, TimeRange, TransportInfo, Verification,
 };
 
 /// The account of [`FakeBackend`].
@@ -204,6 +204,25 @@ impl Backend for FakeBackend {
     ) -> BoxFuture<'a, Result<Account>> {
         self.note(format!("complete_sign_in:{}", response.unwrap_or("-")));
         Box::pin(async { Ok(Self::account()) })
+    }
+
+    fn continue_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        input: &'a str,
+    ) -> BoxFuture<'a, Result<SignInOutcome>> {
+        self.note(format!("continue_sign_in:{input}"));
+        let prompt = prompt.clone();
+        Box::pin(async move {
+            Ok(if input == "last" {
+                SignInOutcome::Done(Self::account())
+            } else {
+                SignInOutcome::Next(SignInPrompt {
+                    user_code: Some("code".into()),
+                    ..prompt
+                })
+            })
+        })
     }
 
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {

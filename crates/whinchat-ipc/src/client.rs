@@ -21,13 +21,13 @@ use whinchat_protocol::{
     BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities,
     ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event, Mention,
     Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
-    SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
+    SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, TimeRange,
 };
 use whinchat_sandbox::SandboxReport;
 
 use crate::wire::{
-    ATTACHMENT_WINDOW, Data, EVENT_WINDOW, Frame, Hello, MAX_LIST_ITEMS, Request, Response,
-    WIRE_VERSION, Welcome, WireError, WireEvent, encode_frame, read_frame, write_encoded,
+    ATTACHMENT_WINDOW, Data, EVENT_WINDOW, Frame, Hello, MAX_LIST_ITEMS, Redacted, Request,
+    Response, WIRE_VERSION, Welcome, WireError, WireEvent, encode_frame, read_frame, write_encoded,
 };
 
 /// A byte stream the client can talk over.
@@ -970,6 +970,22 @@ impl Backend for RemoteBackend {
         };
         Box::pin(self.shared.unary_as(request, |r| match r {
             Response::Account(a) => Some(a),
+            _ => None,
+        }))
+    }
+
+    fn continue_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        input: &'a str,
+    ) -> BoxFuture<'a, Result<SignInOutcome>> {
+        let request = Request::ContinueSignIn {
+            prompt: prompt.clone(),
+            input: Redacted(input.to_string()),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::SignInPrompt(p) => Some(SignInOutcome::Next(p)),
+            Response::Account(a) => Some(SignInOutcome::Done(a)),
             _ => None,
         }))
     }
