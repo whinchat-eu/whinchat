@@ -15,7 +15,6 @@ ColumnLayout {
     visible: procState !== ""
     spacing: Theme.s2
 
-    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
     Txt { text: App.tr("process-title", App.revision); font.bold: true; Layout.fillWidth: true }
     RowLayout {
         spacing: Theme.s3
@@ -68,4 +67,5 @@ ColumnLayout {
         Accessible.name: App.trArgs("process-restart-named", JSON.stringify({ name: root.model.label }), App.revision)
         onClicked: App.restartProcess(root.model.accountId)
     }
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
 }

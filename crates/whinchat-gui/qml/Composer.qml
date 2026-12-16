@@ -75,6 +75,7 @@ Rectangle {
             implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, Theme.px(140)) + Theme.s2 + 2
             radius: Theme.radiusM
             color: Theme.card
+            opacity: root.processOk ? 1 : 0.6
             border.width: input.activeFocus ? 2 : 1
             border.color: input.activeFocus ? Theme.focus : Theme.outline
 

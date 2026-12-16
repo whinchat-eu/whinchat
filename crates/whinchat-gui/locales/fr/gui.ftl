@@ -458,6 +458,6 @@ process-sandbox = Bac à sable : { $summary }
 process-sandbox-unknown = Bac à sable : pas encore signalé.
 process-restart = Redémarrer
 process-restart-named = Redémarrer le programme d'arrière-plan de { $name }
-process-composer-hint = Le programme d'arrière-plan de ce compte ne fonctionne pas. Ce que vous saisissez reste ici et pourra être envoyé dès qu'il fonctionne.
+process-composer-hint = Ce que vous saisissez reste ici et pourra être envoyé dès que le programme d'arrière-plan de ce compte fonctionne de nouveau.
 process-conv-stale = peut être périmé, le programme d'arrière-plan du compte ne fonctionne pas
 messages-loading-older = Chargement des messages plus anciens…

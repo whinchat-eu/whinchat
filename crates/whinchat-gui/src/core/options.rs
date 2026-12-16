@@ -61,6 +61,7 @@ pub const PROCESS_STATES: &[&str] = &[
 /// The views `--view` knows; QML opens them.
 pub const VIEWS: &[&str] = &[
     "settings",
+    "accounts",
     "accountSettings",
     "security",
     "dataSheet",

@@ -69,7 +69,7 @@ Item {
             wait(100)
             verify(!composer.usable, "disabled while the process does not run")
             compare(composer.input.text, "a draft", "the text stays")
-            verify(texts(composer).indexOf("not running") >= 0, "a hint says why")
+            verify(texts(composer).indexOf("What you type stays here") >= 0, "a hint says why")
             composer.send()
             compare(composer.input.text, "a draft", "nothing is sent and nothing is cleared")
             App.setProcess(a.accountId, "running", 0)

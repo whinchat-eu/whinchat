@@ -457,6 +457,6 @@ process-sandbox = Sandbox: { $summary }
 process-sandbox-unknown = Sandbox: noch nicht gemeldet.
 process-restart = Neu starten
 process-restart-named = Hintergrundprogramm von { $name } neu starten
-process-composer-hint = Das Hintergrundprogramm dieses Kontos läuft nicht. Was du tippst, bleibt hier stehen und kann gesendet werden, sobald es läuft.
+process-composer-hint = Was du tippst, bleibt hier stehen und kann gesendet werden, sobald das Hintergrundprogramm dieses Kontos wieder läuft.
 process-conv-stale = möglicherweise veraltet, das Hintergrundprogramm des Kontos läuft nicht
 messages-loading-older = Ältere Nachrichten werden geladen…

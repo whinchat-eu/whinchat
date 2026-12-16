@@ -48,6 +48,11 @@ SettingsPage {
         Layout.fillWidth: true
     }
 
+    // The state of the account's background program comes first: when it is stopped, nothing else matters.
+    ProcessSection {
+        model: root.model
+        Layout.fillWidth: true
+    }
     ColumnLayout {
         spacing: Theme.s2
         Layout.fillWidth: true
@@ -110,11 +115,6 @@ SettingsPage {
                 onClicked: App.setAccountArea(root.accountId, areaId)
             }
         }
-    }
-
-    ProcessSection {
-        model: root.model
-        Layout.fillWidth: true
     }
 
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }

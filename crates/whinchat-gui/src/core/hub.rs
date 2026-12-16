@@ -740,7 +740,25 @@ impl Inner {
     fn watch_process(self: &Arc<Self>, key: &str, backend: &str, profile: &str) {
         if let Some(mode) = self.demo_process.as_deref() {
             let index = self.read(|s| s.keys().iter().position(|k| k == key).unwrap_or(0));
-            self.update(|s| s.set_process(key, demo_phase(mode, index)));
+            // A demo shows the count of restarts that goes with the state.
+            let phase = demo_phase(mode, index);
+            let runs = match phase {
+                Some(Phase::Restarting { .. }) => 2,
+                Some(Phase::Failed { .. }) => 8,
+                _ => 0,
+            };
+            for attempt in 1..=runs {
+                self.update(|s| {
+                    s.set_process(
+                        key,
+                        Some(Phase::Restarting {
+                            attempt,
+                            next_in_secs: 1,
+                        }),
+                    );
+                });
+            }
+            self.update(|s| s.set_process(key, phase));
             return;
         }
         let Some(control) = self.controls.get(backend).cloned() else {
