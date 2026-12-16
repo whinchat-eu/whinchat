@@ -7,15 +7,21 @@ use std::time::Duration;
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
-    ConnectionState, Conversation, ConversationId, ConversationKind, DataCategory, DataFlow,
-    DataSheet, EndToEndInfo, Error, ErrorKind, Event, Message, MessageId, Presence, Result,
-    SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt, TrafficRecord, TransportInfo,
-    Verification,
+    Account, AccountId, AccountKind, Attachment, AttachmentChunk, AttachmentId, AttachmentSource,
+    AttachmentUpload, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities, ConnectionState,
+    Conversation, ConversationId, ConversationKind, DataCategory, DataFlow, DataSheet,
+    EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Person,
+    Presence, Reaction, ReactionAction, ReplyRef, Result, SecurityInfo, SecurityPolicy, Sender,
+    SignInMethod, SignInPrompt, TrafficRecord, TransportInfo, Verification,
 };
+
+mod files;
 
 use super::state::now_ms;
 use super::store::{AccountMeta, Area, StoreData};
+
+/// The largest file a demo account takes, 25 MiB.
+const DEMO_MAX_ATTACHMENT: u64 = 25 * 1024 * 1024;
 
 const OTHERS: [&str; 5] = [
     "Demo Bravo",
@@ -288,6 +294,75 @@ impl BackendFactory for DemoFactory {
     }
 }
 
+/// Gives a few messages of the second and the fifth conversation what the
+/// message functions show: formatting, a quote, reactions, files, an edited
+/// and a deleted message.
+fn decorate(messages: &mut [Message], index: usize) {
+    if messages.len() < 10 {
+        return;
+    }
+    let file = |id: &str| {
+        let b = files::blob(id).expect("a known demo file");
+        Attachment {
+            id: AttachmentId(id.to_string()),
+            name: b.name.to_string(),
+            mime: b.mime.to_string(),
+            size: Some(b.size),
+            kind: b.kind,
+            thumbnail_available: b.image,
+        }
+    };
+    let reaction = |emoji: &str, count: u32, mine: bool| Reaction {
+        emoji: emoji.to_string(),
+        count,
+        mine,
+    };
+    match index {
+        1 => {
+            messages[2].text = "**Heads up:** the *release notes* are in `docs/notes.md`, \
+                see [the project page](https://example.invalid/project)."
+                .to_string();
+            messages[3].reactions = vec![
+                reaction("\u{1F44D}", 2, true),
+                reaction("\u{2764}\u{FE0F}", 1, false),
+            ];
+            let quoted = messages[2].clone();
+            messages[4].reply_to = Some(ReplyRef {
+                id: quoted.id,
+                sender_name: Some(quoted.sender.name),
+                preview: Some("Heads up: the release notes are in docs/notes.md".to_string()),
+            });
+            messages[5].attachment_info = vec![file("demo-picture")];
+            messages[5].attachments = vec!["harbour-sketch.png".to_string()];
+            messages[5].text = "The sketch for tomorrow.".to_string();
+            messages[6].attachment_info = vec![file("demo-notes"), file("demo-archive")];
+            messages[6].attachments = vec![
+                "meeting-notes.txt".to_string(),
+                "build-logs.zip".to_string(),
+            ];
+            messages[6].text = "Notes and the logs of the last run.".to_string();
+            messages[7].text = "This line was changed after it was sent.".to_string();
+            messages[7].edited = true;
+            messages[8].text = String::new();
+            messages[8].deleted = true;
+        }
+        4 => {
+            messages[3].text = "@Demo Bravo can you take the notes today?".to_string();
+            messages[3].mentions = vec![Mention {
+                start: 0,
+                len: 11,
+                account_or_user_id: AccountId("demo-bravo".to_string()),
+            }];
+            messages[4].reactions = vec![
+                reaction("\u{1F44D}", 3, false),
+                reaction("\u{1F606}", 1, true),
+                reaction("\u{1F62E}", 1, false),
+            ];
+        }
+        _ => {}
+    }
+}
+
 fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
     let now = now_ms();
     let minute = 60_000;
@@ -343,6 +418,8 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                     }
                 })
                 .collect();
+            let mut messages = messages;
+            decorate(&mut messages, i);
             let latest = messages.last();
             Conv {
                 info: Conversation {
@@ -384,12 +461,102 @@ impl Shared {
             calls: self.calendar_and_calls,
             reactions: true,
             attachments: true,
+            replies: true,
+            mentions: true,
+            people_search: true,
+            // The unprotected demo account cannot change what it sent, so the
+            // interface shows how it hides those functions.
+            edit_messages: self.level != DemoLevel::Unprotected,
+            delete_messages: self.level != DemoLevel::Unprotected,
+            max_attachment_bytes: DEMO_MAX_ATTACHMENT,
             read_receipts: true,
             typing_indicator: true,
             presence: true,
             link_previews: true,
             ..Capabilities::default()
         }
+    }
+
+    fn find<'d>(
+        d: &'d mut Data,
+        conversation: &ConversationId,
+        message: &MessageId,
+    ) -> Result<&'d mut Message> {
+        d.convs
+            .iter_mut()
+            .find(|c| c.info.id == *conversation)
+            .and_then(|c| c.messages.iter_mut().find(|m| m.id == *message))
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such message"))
+    }
+
+    /// Appends an own message; `fill` sets what makes it different from an
+    /// empty one and sees the messages already there.
+    fn push_own(
+        &self,
+        conversation: &ConversationId,
+        fill: impl FnOnce(&mut Message, &[Message]),
+    ) -> Result<()> {
+        let mut d = lock(&self.data);
+        Self::require_sign_in(&d)?;
+        d.counter += 1;
+        let id = MessageId(format!("out{}", d.counter));
+        let conv = d
+            .convs
+            .iter_mut()
+            .find(|c| c.info.id == *conversation)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such conversation"))?;
+        let now = Some(now_ms());
+        let mut m = Message {
+            id,
+            conversation: conversation.clone(),
+            sender: Sender {
+                id: Some(self.account.clone()),
+                name: self.display_name.clone(),
+            },
+            sent_at_ms: now,
+            from_me: true,
+            ..Default::default()
+        };
+        fill(&mut m, &conv.messages);
+        conv.info.preview = Some(if m.text.is_empty() {
+            m.attachments.join(", ")
+        } else {
+            m.text.clone()
+        });
+        conv.info.last_activity_ms = now;
+        conv.messages.push(m);
+        Ok(())
+    }
+
+    /// The bytes and the pace of an attachment of a message in `conversation`.
+    fn file_of(
+        &self,
+        conversation: &ConversationId,
+        attachment: &AttachmentId,
+    ) -> Result<(Vec<u8>, bool)> {
+        let d = lock(&self.data);
+        Self::require_sign_in(&d)?;
+        let info = d
+            .convs
+            .iter()
+            .find(|c| c.info.id == *conversation)
+            .into_iter()
+            .flat_map(|c| &c.messages)
+            .flat_map(|m| &m.attachment_info)
+            .find(|a| a.id == *attachment)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such attachment"))?;
+        Ok(match files::blob(&attachment.0) {
+            Some(b) => (files::content(&b), b.slow),
+            None => (
+                b"Synthetic demo content, nothing real is in this file.\n"
+                    .iter()
+                    .copied()
+                    .cycle()
+                    .take(usize::try_from(info.size.unwrap_or(0)).unwrap_or(0))
+                    .collect(),
+                false,
+            ),
+        })
     }
 
     fn secure(&self) -> bool {
@@ -783,6 +950,203 @@ impl Backend for DemoBackend {
                 ..Default::default()
             });
             Ok(())
+        })
+    }
+
+    fn send_message_with<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if message.text.trim().is_empty() {
+                return Err(Error::new(ErrorKind::InvalidInput, "empty message"));
+            }
+            self.shared.push_own(conversation, |m, quoted| {
+                m.text.clone_from(&message.text);
+                m.mentions.clone_from(&message.mentions);
+                m.reply_to = message.reply_to.as_ref().map(|id| {
+                    let q = quoted.iter().find(|q| q.id == *id);
+                    ReplyRef {
+                        id: id.clone(),
+                        sender_name: q.map(|q| q.sender.name.clone()),
+                        preview: q.map(|q| q.text.chars().take(80).collect()),
+                    }
+                });
+            })
+        })
+    }
+
+    fn edit_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        text: &'a str,
+        mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if text.trim().is_empty() {
+                return Err(Error::new(ErrorKind::InvalidInput, "empty message"));
+            }
+            let mut d = lock(&self.shared.data);
+            Shared::require_sign_in(&d)?;
+            let m = Shared::find(&mut d, conversation, message)?;
+            if !m.from_me {
+                return Err(Error::new(ErrorKind::PermissionDenied, "not your message"));
+            }
+            m.text = text.to_string();
+            m.mentions = mentions.to_vec();
+            m.edited = true;
+            Ok(())
+        })
+    }
+
+    fn delete_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut d = lock(&self.shared.data);
+            Shared::require_sign_in(&d)?;
+            if !Shared::find(&mut d, conversation, message)?.from_me {
+                return Err(Error::new(ErrorKind::PermissionDenied, "not your message"));
+            }
+            if let Some(c) = d.convs.iter_mut().find(|c| c.info.id == *conversation) {
+                c.messages.retain(|m| m.id != *message);
+            }
+            Ok(())
+        })
+    }
+
+    fn react<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        emoji: &'a str,
+        action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut d = lock(&self.shared.data);
+            Shared::require_sign_in(&d)?;
+            let m = Shared::find(&mut d, conversation, message)?;
+            let at = m.reactions.iter().position(|r| r.emoji == emoji);
+            match (action, at) {
+                (ReactionAction::Add, Some(i)) if !m.reactions[i].mine => {
+                    m.reactions[i].count += 1;
+                    m.reactions[i].mine = true;
+                }
+                (ReactionAction::Add, None) => m.reactions.push(Reaction {
+                    emoji: emoji.to_string(),
+                    count: 1,
+                    mine: true,
+                }),
+                (ReactionAction::Remove, Some(i)) if m.reactions[i].mine => {
+                    m.reactions[i].count -= 1;
+                    m.reactions[i].mine = false;
+                    if m.reactions[i].count == 0 {
+                        m.reactions.remove(i);
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    }
+
+    fn search_people<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        Box::pin(async move {
+            let q = query.trim().to_lowercase();
+            Ok(OTHERS
+                .iter()
+                .chain(NEW_NAMES.iter())
+                .filter(|n| n.to_lowercase().contains(&q))
+                .take(limit)
+                .map(|n| {
+                    let slug = n.to_lowercase().replace(' ', "-");
+                    Person {
+                        id: AccountId(slug.clone()),
+                        display_name: (*n).to_string(),
+                        detail: Some(format!("{slug}@example.invalid")),
+                    }
+                })
+                .collect())
+        })
+    }
+
+    fn send_attachment<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        upload: &'a AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if upload.size > DEMO_MAX_ATTACHMENT {
+                return Err(Error::new(ErrorKind::InvalidInput, "file too big"));
+            }
+            let ok = match &upload.bytes_source {
+                AttachmentSource::Inline(b) => b.len() as u64 == upload.size,
+                AttachmentSource::Path(_) => true,
+                _ => false,
+            };
+            if !ok {
+                return Err(Error::new(ErrorKind::InvalidInput, "size does not match"));
+            }
+            // A sent file is kept as a name and a size only; a download of it
+            // shows invented text of that size.
+            self.shared.push_own(conversation, |m, _| {
+                let n = {
+                    let d = lock(&self.shared.data);
+                    d.counter
+                };
+                m.attachments = vec![upload.name.clone()];
+                m.attachment_info = vec![Attachment {
+                    id: AttachmentId(format!("demo-sent-{n}")),
+                    name: upload.name.clone(),
+                    mime: upload.mime.clone(),
+                    size: Some(upload.size),
+                    kind: whinchat_protocol::AttachmentKind::Other,
+                    thumbnail_available: false,
+                }];
+            })
+        })
+    }
+
+    fn fetch_attachment<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        Box::pin(async move {
+            let (bytes, slow) = self.shared.file_of(conversation, attachment)?;
+            files::stream(bytes, max_bytes.min(DEMO_MAX_ATTACHMENT), slow)
+        })
+    }
+
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        Box::pin(async move {
+            let (bytes, _) = self.shared.file_of(conversation, attachment)?;
+            if !files::blob(&attachment.0).is_some_and(|b| b.image) {
+                return Err(Error::new(ErrorKind::NotFound, "no preview"));
+            }
+            files::stream(bytes, max_bytes, false)
         })
     }
 
