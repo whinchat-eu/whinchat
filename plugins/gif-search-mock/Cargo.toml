@@ -1,0 +1,19 @@
+[package]
+name = "gif-search-mock"
+description = "EXPERIMENTAL sample plugin: GIF search against a MOCK provider (no real service)"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Not a member of the main workspace; built by scripts/build-plugins.sh for wasm32.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

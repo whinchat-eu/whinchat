@@ -28,3 +28,7 @@ qrc_*.cpp
 /fuzz/target
 /fuzz/artifacts
 /fuzz/corpus
+
+# Plugins (EXPERIMENTAL): sample build output
+/plugins/dist
+/plugins/gif-search-mock/target
