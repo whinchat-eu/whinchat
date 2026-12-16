@@ -18,15 +18,73 @@ pub const MAX_FEATURES: usize = 64;
 const MAX_FEATURE_LEN: usize = 64;
 const MAX_FILE: u64 = 256 * 1024;
 /// The version of the store file. 1: accounts and areas. 2: adds the status
-/// sync switches (`syncOut`, `syncIn`) and `placeholder`. Older files load
-/// with the new values off (see [`migrate`]); the next write is version 2.
-pub const VERSION: u64 = 2;
+/// sync switches (`syncOut`, `syncIn`) and `placeholder`. 3: adds the calendar
+/// mirroring settings (`calendarPairs`). Older files load with the new values
+/// off (see [`migrate`]); the next write is version 3.
+pub const VERSION: u64 = 3;
+/// The most calendar pairs one account holds.
+pub const MAX_CALENDAR_PAIRS: usize = 16;
 
 /// A user-defined group of accounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Area {
     pub id: String,
     pub name: String,
+}
+
+/// The calendar mirroring of one ordered pair of accounts: events of the
+/// account that holds the setting (A) become details-free "Busy" blocks in
+/// `target` (B). Everything is off until the person switches it on, and the
+/// settings export never carries it (see `core::calendar`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarPair {
+    /// The account id the blocks go to.
+    pub target: String,
+    /// Mirror on request ("mirror now"). Default off.
+    pub busy_block: bool,
+    /// Keep the blocks in step by itself (create, move, delete). Needs
+    /// `busy_block`. Default off.
+    pub realtime: bool,
+    /// Also mirror tentative events (default off) ...
+    pub include_tentative: bool,
+    /// ... and all-day events (default on).
+    pub include_all_day: bool,
+}
+
+impl CalendarPair {
+    pub fn new(target: &str) -> Self {
+        Self {
+            target: target.to_string(),
+            busy_block: false,
+            realtime: false,
+            include_tentative: false,
+            include_all_day: true,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "target": self.target, "busyBlock": self.busy_block, "realtime": self.realtime,
+            "includeTentative": self.include_tentative, "includeAllDay": self.include_all_day,
+        })
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        let target = v.get("target")?.as_str()?;
+        if target.is_empty() || target.len() > 130 || target.chars().any(char::is_control) {
+            return None;
+        }
+        let flag = |k: &str, d: bool| v.get(k).and_then(Value::as_bool).unwrap_or(d);
+        let busy_block = flag("busyBlock", false);
+        Some(Self {
+            target: target.to_string(),
+            busy_block,
+            // Real time needs the mirroring itself.
+            realtime: busy_block && flag("realtime", false),
+            include_tentative: flag("includeTentative", false),
+            include_all_day: flag("includeAllDay", true),
+        })
+    }
 }
 
 /// What Whinchat stores per account.
@@ -63,6 +121,8 @@ pub struct AccountMeta {
     /// Created by an import of settings: signed out, waits for a sign-in. No
     /// backend instance exists for it and none is started.
     pub placeholder: bool,
+    /// Calendar mirroring from this account to others, one entry per target.
+    pub calendar_pairs: Vec<CalendarPair>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -161,6 +221,8 @@ fn migrate(v: &mut Value) {
             a.entry("placeholder").or_insert(json!(false));
         }
     }
+    // 2 -> 3: no calendar mirroring until the person sets it up (an absent
+    // `calendarPairs` reads as none).
 }
 
 impl AccountMeta {
@@ -190,6 +252,7 @@ impl AccountMeta {
             sync_out: false,
             sync_in: false,
             placeholder: false,
+            calendar_pairs: Vec::new(),
         }
     }
 
@@ -201,6 +264,7 @@ impl AccountMeta {
             "readReceipts": self.read_receipts, "typingIndicator": self.typing_indicator,
             "disabledFeatures": self.disabled_features,
             "syncOut": self.sync_out, "syncIn": self.sync_in, "placeholder": self.placeholder,
+            "calendarPairs": self.calendar_pairs.iter().map(CalendarPair::to_json).collect::<Vec<_>>(),
         })
     }
 
@@ -226,6 +290,19 @@ impl AccountMeta {
         m.sync_out = flag("syncOut", false);
         m.sync_in = flag("syncIn", false);
         m.placeholder = flag("placeholder", false);
+        for p in v
+            .get("calendarPairs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(CalendarPair::from_json)
+        {
+            if m.calendar_pairs.len() < MAX_CALENDAR_PAIRS
+                && m.calendar_pairs.iter().all(|x| x.target != p.target)
+            {
+                m.calendar_pairs.push(p);
+            }
+        }
         m.disabled_features = v
             .get("disabledFeatures")
             .and_then(Value::as_array)
@@ -390,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_store_loads_with_the_new_switches_off_and_is_written_as_version_2() {
+    fn a_version_1_store_loads_with_the_new_switches_off_and_is_written_as_the_current_version() {
         let v1 = r#"{"version":1,"areas":[],"accounts":[
             {"backend":"corp","profile":"p1","label":"Mine","readReceipts":false}]}"#;
         let d = StoreData::from_json_str(v1);
@@ -399,7 +476,7 @@ mod tests {
         assert!(!a.read_receipts, "what was stored stays");
         let text = d.to_json_string();
         let v: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["version"], 2);
+        assert_eq!(v["version"], VERSION);
         assert_eq!(v["accounts"][0]["syncOut"], false);
         // Round trip of the new values.
         let mut d = sample();
@@ -411,6 +488,60 @@ mod tests {
         let bad = r#"{"accounts":[{"backend":"corp","profile":"p","syncOut":"yes","syncIn":1}]}"#;
         let a = &StoreData::from_json_str(bad).accounts[0];
         assert!(!a.sync_out && !a.sync_in);
+    }
+
+    #[test]
+    fn calendar_pairs_default_off_round_trip_and_are_repaired() {
+        // An older file has none; the new store has the careful defaults.
+        let old = r#"{"version":2,"accounts":[{"backend":"corp","profile":"p1"}]}"#;
+        assert!(
+            StoreData::from_json_str(old).accounts[0]
+                .calendar_pairs
+                .is_empty()
+        );
+        let p = CalendarPair::new("talk:p2");
+        assert!(!p.busy_block && !p.realtime && !p.include_tentative && p.include_all_day);
+        // Round trip.
+        let mut d = sample();
+        d.accounts[0].calendar_pairs = vec![
+            CalendarPair {
+                busy_block: true,
+                realtime: true,
+                include_tentative: true,
+                include_all_day: false,
+                ..CalendarPair::new("talk:p2")
+            },
+            CalendarPair::new("corp:acct-2"),
+        ];
+        assert_eq!(StoreData::from_json_str(&d.to_json_string()), d);
+        // Wrong types fall back to off; real time without mirroring is off; doubles and junk go.
+        let bad = r#"{"accounts":[{"backend":"corp","profile":"p","calendarPairs":[
+            {"target":"a","busyBlock":"yes","realtime":true},
+            {"target":"b","realtime":true},
+            {"target":"c","busyBlock":true,"realtime":1},
+            {"target":"a","busyBlock":true},
+            {"target":""}, {"busyBlock":true}, 5, "x"]}]}"#;
+        let pairs = &StoreData::from_json_str(bad).accounts[0].calendar_pairs;
+        let got: Vec<_> = pairs
+            .iter()
+            .map(|p| (p.target.as_str(), p.busy_block, p.realtime))
+            .collect();
+        assert_eq!(
+            got,
+            [("a", false, false), ("b", false, false), ("c", true, false)]
+        );
+        // Bounded.
+        let many: Vec<Value> = (0..40)
+            .map(|i| json!({"target": format!("t{i}")}))
+            .collect();
+        let text =
+            json!({"accounts":[{"backend":"corp","profile":"p","calendarPairs":many}]}).to_string();
+        assert_eq!(
+            StoreData::from_json_str(&text).accounts[0]
+                .calendar_pairs
+                .len(),
+            MAX_CALENDAR_PAIRS
+        );
     }
 
     #[test]

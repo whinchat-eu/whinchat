@@ -17,7 +17,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family account-state- connecting connected reconnecting offline blocked
   family process-state- starting running restarting failed stopped
   family category- account messages contacts presence files calendar metadata
-  family feature- messages contacts presence files calendar account link-previews gifs external-images read-receipts typing updates
+  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing updates
   family backend- corp corp-hint talk talk-hint
   family security-verification- not-applicable unverified verified unknown
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark

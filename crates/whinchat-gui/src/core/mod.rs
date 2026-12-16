@@ -7,6 +7,7 @@
 
 mod backup;
 pub mod cache;
+mod calendar;
 pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;
