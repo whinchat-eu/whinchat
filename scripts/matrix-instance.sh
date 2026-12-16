@@ -15,7 +15,8 @@
 #   CONTAINER=podman|docker   container engine (default: podman)
 #   MATRIX_PORT=8448          HTTPS port on 127.0.0.1
 #   MATRIX_STATE_DIR=...      state directory (default: <repo>/target/matrix-instance)
-#   SYNAPSE_IMAGE, MATRIX_USERS
+#   SYNAPSE_IMAGE, MATRIX_USERS (default: alice bob carol dave; the first two
+#   and the last two are pairs that share rooms)
 #
 # Host networking is used on purpose: it needs no tun device, bridge or NAT
 # (rootless podman networking is unavailable on some machines).
@@ -25,7 +26,7 @@ PREFIX=whinchat-matrix-test
 CONTAINER=${CONTAINER:-podman}
 MATRIX_PORT=${MATRIX_PORT:-8448}
 SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-docker.io/matrixdotorg/synapse:v1.167.0}
-MATRIX_USERS=${MATRIX_USERS:-alice bob}
+MATRIX_USERS=${MATRIX_USERS:-alice bob carol dave}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -240,42 +241,52 @@ except urllib.error.HTTPError as e:
 PY
 }
 
-# Creates the rooms once (alice owns them, bob joins) and a few messages.
-seed_data() {
-  set -- $MATRIX_USERS
-  a=$1; b=${2:-}
-  [ -n "$b" ] || return 0
+# Creates the rooms of one pair of users once (the first owns them, the second
+# joins): a group, a direct chat (a verification of a person runs in it) and an
+# encrypted room. "secret" leaves out the group and the direct chat.
+seed_pair() { # first second full|secret
+  a=$1; b=$2; what=$3
   eval "apw=\$PW_$(upper "$a"); bpw=\$PW_$(upper "$b")"
   ta=$(login "$a" "$apw"); tb=$(login "$b" "$bpw")
   [ -n "$ta" ] && [ -n "$tb" ] || die "could not log in the seed users"
   ida="@$a:$SERVER_NAME"; idb="@$b:$SERVER_NAME"
   if [ "$(api GET "/_matrix/client/v3/joined_rooms" "$ta" | jq '.joined_rooms | length')" != 0 ]; then
-    log "rooms exist"; api POST /_matrix/client/v3/logout "$ta" -d '{}' >/dev/null; api POST /_matrix/client/v3/logout "$tb" -d '{}' >/dev/null; return 0
+    log "rooms of $a and $b exist"
+  else
+    log "creating rooms of $a and $b"
+    api PUT "/_matrix/client/v3/profile/$ida/displayname" "$ta" -d "{\"displayname\":\"Demo $a\"}" >/dev/null
+    api PUT "/_matrix/client/v3/profile/$idb/displayname" "$tb" -d "{\"displayname\":\"Demo $b\"}" >/dev/null
+    mkroom() { # name encrypted(0|1) direct(0|1)
+      body=$(jq -n --arg n "$1" --arg inv "$idb" --argjson enc "$2" --argjson dm "$3" '
+        {name:$n, invite:[$inv], preset:"private_chat", is_direct:($dm==1)}
+        + (if $enc==1 then {initial_state:[{type:"m.room.encryption",state_key:"",content:{algorithm:"m.megolm.v1.aes-sha2"}}]} else {} end)')
+      api POST /_matrix/client/v3/createRoom "$ta" -d "$body" | jq -r '.room_id // empty'
+    }
+    join() { api POST "/_matrix/client/v3/join/$(printf '%s' "$1" | jq -sRr @uri)" "$tb" -d '{}' >/dev/null; }
+    say() { # token room text
+      api PUT "/_matrix/client/v3/rooms/$(printf '%s' "$2" | jq -sRr @uri)/send/m.room.message/$(openssl rand -hex 8)" "$1" \
+        -d "$(jq -n --arg t "$3" '{msgtype:"m.text",body:$t}')" >/dev/null
+    }
+    if [ "$what" = full ]; then
+      g=$(mkroom "Demo Group" 0 0); [ -n "$g" ] || die "could not create a room"; join "$g"
+      for m in "Demo message one" "Demo message two" "Demo message three"; do say "$ta" "$g" "$m"; done
+      dm=$(mkroom "Demo direct" 0 1); join "$dm"
+      say "$tb" "$dm" "Hello from $b"
+      # The one-to-one room is a direct chat for both accounts.
+      api PUT "/_matrix/client/v3/user/$ida/account_data/m.direct" "$ta" -d "$(jq -n --arg o "$idb" --arg r "$dm" '{($o):[$r]}')" >/dev/null
+      api PUT "/_matrix/client/v3/user/$idb/account_data/m.direct" "$tb" -d "$(jq -n --arg o "$ida" --arg r "$dm" '{($o):[$r]}')" >/dev/null
+    fi
+    e=$(mkroom "Demo Secret" 1 0); [ -n "$e" ] || die "could not create a room"; join "$e"
   fi
-  log "creating rooms and messages"
-  api PUT "/_matrix/client/v3/profile/$ida/displayname" "$ta" -d "{\"displayname\":\"Demo $a\"}" >/dev/null
-  api PUT "/_matrix/client/v3/profile/$idb/displayname" "$tb" -d "{\"displayname\":\"Demo $b\"}" >/dev/null
-  mkroom() { # name encrypted(0|1) direct(0|1)
-    body=$(jq -n --arg n "$1" --arg inv "$idb" --argjson enc "$2" --argjson dm "$3" '
-      {name:$n, invite:[$inv], preset:"private_chat", is_direct:($dm==1)}
-      + (if $enc==1 then {initial_state:[{type:"m.room.encryption",state_key:"",content:{algorithm:"m.megolm.v1.aes-sha2"}}]} else {} end)')
-    api POST /_matrix/client/v3/createRoom "$ta" -d "$body" | jq -r '.room_id // empty'
-  }
-  join() { api POST "/_matrix/client/v3/join/$(printf '%s' "$1" | jq -sRr @uri)" "$tb" -d '{}' >/dev/null; }
-  say() { # token room text
-    api PUT "/_matrix/client/v3/rooms/$(printf '%s' "$2" | jq -sRr @uri)/send/m.room.message/$(openssl rand -hex 8)" "$1" \
-      -d "$(jq -n --arg t "$3" '{msgtype:"m.text",body:$t}')" >/dev/null
-  }
-  g=$(mkroom "Demo Group" 0 0); [ -n "$g" ] || die "could not create a room"; join "$g"
-  for m in "Demo message one" "Demo message two" "Demo message three"; do say "$ta" "$g" "$m"; done
-  dm=$(mkroom "Demo direct" 0 1); join "$dm"
-  say "$tb" "$dm" "Hello from $b"
-  e=$(mkroom "Demo Secret" 1 0); join "$e"
-  # The one-to-one room is a direct chat for both accounts.
-  api PUT "/_matrix/client/v3/user/$ida/account_data/m.direct" "$ta" -d "$(jq -n --arg o "$idb" --arg r "$dm" '{($o):[$r]}')" >/dev/null
-  api PUT "/_matrix/client/v3/user/$idb/account_data/m.direct" "$tb" -d "$(jq -n --arg o "$ida" --arg r "$dm" '{($o):[$r]}')" >/dev/null
   api POST /_matrix/client/v3/logout "$ta" -d '{}' >/dev/null
   api POST /_matrix/client/v3/logout "$tb" -d '{}' >/dev/null
+}
+
+seed_data() {
+  set -- $MATRIX_USERS
+  [ -n "${2:-}" ] && seed_pair "$1" "$2" full
+  [ -n "${4:-}" ] && seed_pair "$3" "$4" full
+  return 0
 }
 
 cmd_up() {
