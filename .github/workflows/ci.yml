@@ -148,7 +148,9 @@ jobs:
         run: |
           for t in $(cargo fuzz list); do
             mkdir -p "fuzz/corpus/$t"
-            cargo fuzz run "$t" "fuzz/corpus/$t" "fuzz/seeds/$t" -- \
+            seeds=()
+            [ -d "fuzz/seeds/$t" ] && seeds=("fuzz/seeds/$t")
+            cargo fuzz run "$t" "fuzz/corpus/$t" "${seeds[@]}" -- \
               -max_total_time="${FUZZ_SECONDS}" -max_len=16384 -timeout=10 -rss_limit_mb=2048
           done
       - name: Keep the crashing inputs
