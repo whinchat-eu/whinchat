@@ -19,6 +19,8 @@ Rectangle {
     readonly property bool done: state === WebEngineWebAuthUxRequest.WebAuthUxState.Cancelled
         || state === WebEngineWebAuthUxRequest.WebAuthUxState.Completed
 
+    readonly property string pinProblem: needsPin ? pinProblemKey() : ""
+
     visible: request !== null && !done
     color: Theme.scrim
     onDoneChanged: if (done) request = null
@@ -128,8 +130,8 @@ Rectangle {
                     onVisibleChanged: if (visible) forceActiveFocus()
                 }
                 Txt {
-                    visible: root.pinProblemKey() !== ""
-                    text: root.pinProblemKey() !== "" ? root.tr(root.pinProblemKey()) : ""
+                    visible: root.pinProblem !== ""
+                    text: root.pinProblem !== "" ? root.tr(root.pinProblem) : ""
                     color: Theme.danger
                     Layout.fillWidth: true
                     Accessible.role: Accessible.AlertMessage

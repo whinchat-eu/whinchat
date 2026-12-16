@@ -13,7 +13,6 @@ Item {
         "https://teams.live.com/v2/authv2",
         "https://teams.cloud.microsoft/v2/authv2"
     ]
-    readonly property bool loading: view.loading
     readonly property bool canGoBack: view.canGoBack
 
     function goBack() {
@@ -21,11 +20,7 @@ Item {
     }
 
     function isReturnAddress(address) {
-        for (const prefix of returnAddresses) {
-            if (address.indexOf(prefix) === 0)
-                return true
-        }
-        return false
+        return returnAddresses.some(prefix => address.startsWith(prefix))
     }
 
     // Nothing of the sign-in stays on disk: no cookies, no cache.
