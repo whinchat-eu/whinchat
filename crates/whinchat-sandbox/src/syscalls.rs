@@ -10,7 +10,7 @@
 //! a different distribution does not kill the host. What the host never needs
 //! is not on a list and ends the process: `execve`, `fork`, `ptrace`, `mount`,
 //! `bpf`, `io_uring_*`, `keyctl`, `personality`, `process_vm_*`,
-//! `userfaultfd`, `unshare`, `setns`, `kexec_*`, module and swap calls, `bind`,
+//! `userfaultfd`, `unshare`, `setns`, `kexec_*`, module and swap calls,
 //! `listen`, `accept`, signals to other processes, `setrlimit`, `chroot`,
 //! the `set*id` family.
 
@@ -124,6 +124,14 @@ const HOST: &[i64] = &[
     libc::SYS_shutdown,
     libc::SYS_getrusage,
     libc::SYS_getgroups,
+    // `bind` is for the local ends of datagram and netlink sockets (the
+    // resolver); a TCP bind is refused by Landlock, and `listen` and `accept`
+    // are not on the list at all.
+    libc::SYS_bind,
+    // systemd's resolver plugin (nss-resolve) probes extended attributes on
+    // its socket; harmless on the files the host may write.
+    libc::SYS_fgetxattr,
+    libc::SYS_fsetxattr,
 ];
 
 /// The older call numbers that only x86-64 has (aarch64 has none of them).
@@ -188,6 +196,17 @@ fn any_of(arg: u8, values: &[u64]) -> Vec<SeccompRule> {
     values.iter().map(|v| when_eq(arg, *v)).collect()
 }
 
+/// The numbers of the calls a profile lets through (some of them only with
+/// the right arguments). For the tracer and the documentation.
+#[must_use]
+pub fn allowed(set: &SyscallSet) -> Vec<i64> {
+    #[cfg(target_arch = "x86_64")]
+    let arch = TargetArch::x86_64;
+    #[cfg(target_arch = "aarch64")]
+    let arch = TargetArch::aarch64;
+    rules(set, arch).into_keys().collect()
+}
+
 pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
     let mut r = Rules::new();
     let mut allow = |list: &[i64]| {
@@ -244,19 +263,31 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         any_of(1, &[0x5421, 0x5450, 0x5451, 0x541b, 0x5401]),
     );
     if let SyscallSet::Host(_) = set {
-        // Only unix sockets (the session bus, a local resolver) and IP: no raw,
-        // packet, netlink, bluetooth, vsock or key sockets.
-        r.insert(
-            libc::SYS_socket,
-            any_of(
-                0,
-                &[
-                    libc::AF_UNIX as u64,
-                    libc::AF_INET as u64,
-                    libc::AF_INET6 as u64,
-                ],
-            ),
+        // Unix sockets (the session bus, a local resolver) and IP; no raw,
+        // packet, bluetooth, vsock or key sockets.
+        let mut sockets = any_of(
+            0,
+            &[
+                libc::AF_UNIX as u64,
+                libc::AF_INET as u64,
+                libc::AF_INET6 as u64,
+            ],
         );
+        // The C library asks the routing table for the interface list while it
+        // resolves names: a netlink socket of the route protocol, nothing else.
+        sockets.push(
+            SeccompRule::new(vec![
+                cond(
+                    0,
+                    SeccompCmpArgLen::Dword,
+                    SeccompCmpOp::Eq,
+                    libc::AF_NETLINK as u64,
+                ),
+                cond(2, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, 0),
+            ])
+            .expect("two conditions"),
+        );
+        r.insert(libc::SYS_socket, sockets);
         r.insert(libc::SYS_socketpair, any_of(0, &[libc::AF_UNIX as u64]));
     }
     r
@@ -308,7 +339,6 @@ mod tests {
                 libc::SYS_kexec_load,
                 libc::SYS_unshare,
                 libc::SYS_setns,
-                libc::SYS_bind,
                 libc::SYS_listen,
                 libc::SYS_accept,
                 libc::SYS_accept4,

@@ -113,8 +113,13 @@ fn main() {
             }
             libc::ptrace(libc::PTRACE_SYSCALL, tid, 0, inject);
         }
+        // `*` marks a call that the host profile does not allow.
+        let host = whinchat_sandbox::syscalls::allowed(&whinchat_sandbox::SyscallSet::Host(
+            std::env::var("TRACE_BACKEND").unwrap_or_else(|_| "talk".into()),
+        ));
         for (nr, a, b) in seen {
-            println!("{nr} {a} {b}");
+            let mark = if host.contains(&(nr as i64)) { "" } else { " *" };
+            println!("{nr} {a} {b}{mark}");
         }
     }
 }

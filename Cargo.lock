@@ -3571,7 +3571,9 @@ dependencies = [
 name = "whinchat-host"
 version = "0.1.0"
 dependencies = [
+ "dbus-secret-service-keyring-store",
  "futures",
+ "keyring-core",
  "tokio",
  "whinchat-backend-corp",
  "whinchat-backend-selfhosted",

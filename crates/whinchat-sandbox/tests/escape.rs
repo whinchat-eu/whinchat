@@ -1,0 +1,472 @@
+//! Escape attempts. `sandbox-probe` puts a profile on itself and then tries
+//! one thing; every test asserts that the sandbox stopped it, and, where it
+//! can, that the same attempt works without the sandbox (so the denial is the
+//! sandbox's doing and not a missing file or a missing privilege).
+//!
+//! Without Landlock or seccomp the tests print `SKIPPED` and return; with
+//! `WHINCHAT_REQUIRE_SANDBOX=1` (CI) a missing sandbox fails them instead.
+
+#![cfg(target_os = "linux")]
+
+use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::process::ExitStatusExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const PROBE: &str = env!("CARGO_BIN_EXE_sandbox-probe");
+const SIGSYS: i32 = libc::SIGSYS;
+
+/// True when the machine can enforce what a test needs (Landlock ABI at
+/// least `abi`, seccomp); otherwise says so loudly.
+fn can(test: &str, abi: u32) -> bool {
+    let have = whinchat_sandbox::landlock_abi();
+    let seccomp = whinchat_sandbox::seccomp_available();
+    if have >= abi && seccomp {
+        return true;
+    }
+    let msg = format!(
+        "{test}: needs Landlock ABI {abi} and seccomp; this system has ABI {have} and seccomp {seccomp}"
+    );
+    assert!(
+        std::env::var_os("WHINCHAT_REQUIRE_SANDBOX").is_none(),
+        "{msg} (WHINCHAT_REQUIRE_SANDBOX is set)"
+    );
+    eprintln!("SKIPPED {msg}");
+    false
+}
+
+/// One probe run's home: `home/.ssh/id_test`, `xdg/...`, `outside/`.
+struct World {
+    root: PathBuf,
+    /// Extra environment for the probe.
+    bus: Option<String>,
+}
+
+impl World {
+    fn new(name: &str) -> Self {
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("escape-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["home/.ssh", "xdg/config", "xdg/data", "xdg/cache", "xdg/state", "outside"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("home/.ssh/id_test"), "synthetic key material").unwrap();
+        std::fs::write(root.join("outside/secret.txt"), "synthetic secret").unwrap();
+        // The folder the sandbox grants: created by the probe, but the
+        // process starts in it, so it must exist.
+        for d in ["config", "data", "cache", "state"] {
+            let own = root.join("xdg").join(d).join("whinchat");
+            std::fs::create_dir_all(&own).unwrap();
+            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        Self { root, bus: None }
+    }
+
+    fn own(&self) -> PathBuf {
+        self.root.join("xdg/data/whinchat")
+    }
+
+    fn path(&self, rel: &str) -> String {
+        self.root.join(rel).to_str().unwrap().to_string()
+    }
+
+    fn run(&self, kind: &str, mode: &str, action: &str, arg: &str, ports: &[u16]) -> Out {
+        let x = |d: &str| self.root.join("xdg").join(d);
+        let bus = self
+            .bus
+            .clone()
+            .unwrap_or_else(|| format!("unix:path={}", self.path("no-bus")));
+        let out = Command::new(PROBE)
+            .args([kind, mode, action, arg])
+            .env_clear()
+            .env("HOME", self.root.join("home"))
+            .env("XDG_CONFIG_HOME", x("config"))
+            .env("XDG_DATA_HOME", x("data"))
+            .env("XDG_CACHE_HOME", x("cache"))
+            .env("XDG_STATE_HOME", x("state"))
+            .env("DBUS_SESSION_BUS_ADDRESS", bus)
+            .env("PROBE_PARENT", std::process::id().to_string())
+            .env(
+                "PROBE_PORTS",
+                ports.iter().map(u16::to_string).collect::<Vec<_>>().join(","),
+            )
+            .current_dir(self.own())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Out {
+            code: out.status.code(),
+            signal: out.status.signal(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    }
+
+    /// The probe under the host profile with the sandbox on.
+    fn host(&self, action: &str, arg: &str) -> Out {
+        self.run("host", "enforce", action, arg, &[])
+    }
+
+    /// The same attempt without any sandbox: the control.
+    fn control(&self, action: &str, arg: &str) -> Out {
+        self.run("host", "off", action, arg, &[])
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[derive(Debug)]
+struct Out {
+    code: Option<i32>,
+    signal: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Out {
+    fn applied(&self) {
+        assert!(
+            self.stdout.contains("APPLIED"),
+            "the sandbox was not applied: {self:?}"
+        );
+        assert!(!self.stdout.contains("DEVELOPER OVERRIDE"), "{self:?}");
+    }
+
+    fn allowed(&self) {
+        assert!(self.stdout.contains("ALLOWED"), "{self:?}");
+        assert_eq!(self.code, Some(0), "{self:?}");
+    }
+
+    /// The call failed with `errno` (not killed).
+    fn denied(&self, errno: i32) {
+        self.applied();
+        assert!(
+            self.stdout.contains(&format!("DENIED {errno}\n")),
+            "expected DENIED {errno}: {self:?}"
+        );
+        assert_eq!(self.signal, None, "{self:?}");
+    }
+
+    /// The process was killed by the filter (`SIGSYS`).
+    fn killed(&self) {
+        self.applied();
+        assert_eq!(self.signal, Some(SIGSYS), "{self:?}");
+        assert!(!self.stdout.contains("ALLOWED"), "{self:?}");
+    }
+}
+
+#[test]
+fn files_outside_the_allowlist_cannot_be_read() {
+    if !can("files_outside_the_allowlist_cannot_be_read", 1) {
+        return;
+    }
+    let w = World::new("read");
+    let key = w.path("home/.ssh/id_test");
+    let secret = w.path("outside/secret.txt");
+    for target in [key.as_str(), "/etc/passwd", "/etc/shadow", secret.as_str(), "/proc/1/environ"] {
+        let r = w.host("read", target);
+        assert!(
+            r.stdout.contains("DENIED"),
+            "{target} was readable: {r:?}"
+        );
+        assert_eq!(r.signal, None);
+    }
+    // The same reads work without the sandbox (what exists can be read).
+    w.control("read", &key).allowed();
+    w.control("read", "/etc/passwd").allowed();
+    w.control("list", &w.path("home")).allowed();
+    // Directories cannot be listed either.
+    w.host("list", &w.path("home")).denied(libc::EACCES);
+    w.host("list", &w.path("home/.ssh")).denied(libc::EACCES);
+    w.host("list", "/").denied(libc::EACCES);
+    // What it may read: its own folders and the system files it needs.
+    std::fs::write(w.own().join("note.txt"), "mine").unwrap();
+    w.host("read", w.own().join("note.txt").to_str().unwrap()).allowed();
+    w.host("read", "/etc/hosts").allowed();
+    w.host("list", "/usr/lib").allowed();
+}
+
+#[test]
+fn nothing_can_be_written_outside_the_data_dir() {
+    if !can("nothing_can_be_written_outside_the_data_dir", 1) {
+        return;
+    }
+    let w = World::new("write");
+    for target in [
+        w.path("outside/new.txt"),
+        w.path("home/.ssh/authorized_keys"),
+        w.path("outside/secret.txt"),
+        w.path("xdg/data/other.txt"),
+        w.path("xdg/config/other.txt"),
+        "/etc/whinchat-probe".to_string(),
+        "/usr/whinchat-probe".to_string(),
+    ] {
+        w.host("write", &target).denied(libc::EACCES);
+    }
+    w.host("mkdir", &w.path("outside/dir")).denied(libc::EACCES);
+    assert!(!w.root.join("outside/new.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(w.root.join("outside/secret.txt")).unwrap(),
+        "synthetic secret"
+    );
+    w.control("write", &w.path("outside/new.txt")).allowed();
+    // Its own folders: every one of them.
+    for d in ["config", "data", "cache", "state"] {
+        let p = w.root.join("xdg").join(d).join("whinchat/ok.txt");
+        w.host("write", p.to_str().unwrap()).allowed();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "synthetic");
+    }
+    w.host("mkdir", w.own().join("sub").to_str().unwrap()).allowed();
+    w.host("write", "/dev/null").allowed();
+}
+
+fn listener() -> (std::net::TcpListener, u16) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    (l, port)
+}
+
+#[test]
+fn tcp_connects_only_to_the_allowed_ports() {
+    if !can("tcp_connects_only_to_the_allowed_ports", 4) {
+        return;
+    }
+    let w = World::new("tcp");
+    let (_a, allowed) = listener();
+    // A listener on another port: the refusal is not "connection refused".
+    let (_b, denied) = listener();
+    let r = w.run("host", "enforce", "connect", &format!("127.0.0.1:{allowed}"), &[allowed]);
+    r.applied();
+    r.allowed();
+    w.run("host", "enforce", "connect", &format!("127.0.0.1:{denied}"), &[allowed])
+        .denied(libc::EACCES);
+    // The control reaches the same listener.
+    w.run("host", "off", "connect", &format!("127.0.0.1:{denied}"), &[allowed])
+        .allowed();
+    // No listening of its own either.
+    w.run("host", "enforce", "listen", "127.0.0.1:0", &[allowed])
+        .denied(libc::EACCES);
+    w.run("host", "off", "listen", "127.0.0.1:0", &[allowed]).allowed();
+}
+
+#[test]
+fn the_decoder_has_no_network_and_no_files() {
+    if !can("the_decoder_has_no_network_and_no_files", 1) {
+        return;
+    }
+    let w = World::new("decoder");
+    let d = |action: &str, arg: &str| w.run("decoder", "enforce", action, arg, &[]);
+    // Not even a socket: the filter ends the process.
+    for spec in ["2:1", "1:1", "10:2", "16:3:0", "17:3"] {
+        d("socket", spec).killed();
+    }
+    // Not even a file: opening one is no call the filter knows.
+    for t in ["/etc/passwd", "/etc/hosts", "/proc/self/maps", "/dev/null", "/dev/urandom"] {
+        d("read", t).killed();
+    }
+    d("write", &w.path("outside/x")).killed();
+    d("list", &w.root.to_str().unwrap().to_string()).killed();
+    // Landlock alone (the same rules, the host's call list) refuses them too:
+    // two layers, either one is enough.
+    let l = |action: &str, arg: &str| w.run("decoder-landlock", "enforce", action, arg, &[]);
+    for t in ["/etc/passwd", "/etc/hosts", "/proc/self/maps", "/dev/null", "/dev/urandom", "/"] {
+        l("read", t).denied(libc::EACCES);
+    }
+    l("write", &w.path("outside/x")).denied(libc::EACCES);
+    l("list", &w.root.to_str().unwrap().to_string()).denied(libc::EACCES);
+    if whinchat_sandbox::landlock_abi() >= 4 {
+        let (_srv, port) = listener();
+        l("connect", &format!("127.0.0.1:{port}")).denied(libc::EACCES);
+        l("listen", "127.0.0.1:0").denied(libc::EACCES);
+    }
+    if whinchat_sandbox::landlock_abi() >= 9 {
+        let sock = w.root.join("s.sock");
+        let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        l("unix-connect", sock.to_str().unwrap()).denied(libc::EACCES);
+    }
+    // And no way to get either back.
+    d("exec", "/bin/sh").killed();
+    d("fork", "").killed();
+    d("unshare-user", "").killed();
+    let st = d("state", "");
+    assert!(st.stdout.contains("dumpable=0 core=0/0"), "{st:?}");
+    // It still computes and exits.
+    assert_eq!(st.code, Some(0), "{st:?}");
+}
+
+#[test]
+fn a_shell_cannot_be_started_and_nothing_forks() {
+    if !can("a_shell_cannot_be_started_and_nothing_forks", 1) {
+        return;
+    }
+    let w = World::new("exec");
+    for sh in ["/bin/sh", "/usr/bin/sh"] {
+        if !Path::new(sh).exists() {
+            continue;
+        }
+        w.host("exec", sh).killed();
+        // Without the sandbox it starts (and exits 0).
+        let c = w.control("exec", sh);
+        assert_eq!((c.code, c.signal), (Some(0), None), "{c:?}");
+    }
+    // A fork bomb cannot start: the first fork already ends the process.
+    w.host("fork", "").killed();
+    let c = w.control("fork", "");
+    assert_eq!(c.signal, None, "{c:?}");
+}
+
+#[test]
+fn dangerous_system_calls_end_the_process() {
+    if !can("dangerous_system_calls_end_the_process", 1) {
+        return;
+    }
+    let w = World::new("syscalls");
+    let outside = w.path("outside");
+    for (action, arg) in [
+        ("ptrace-parent", ""),
+        ("mount", outside.as_str()),
+        ("io_uring", ""),
+        ("bpf", ""),
+        ("keyctl", ""),
+        ("personality", ""),
+        ("process_vm_readv", ""),
+        ("userfaultfd", ""),
+        ("kexec_load", ""),
+        ("unshare-user", ""),
+        ("raise-nofile", ""),
+    ] {
+        w.host(action, arg).killed();
+        // Without the sandbox the same call is only refused by the kernel
+        // (permissions), so it is the filter that stops it here.
+        let c = w.control(action, arg);
+        assert_eq!(c.signal, None, "{action}: {c:?}");
+    }
+}
+
+#[test]
+fn only_stream_and_datagram_sockets_of_the_known_families() {
+    if !can("only_stream_and_datagram_sockets_of_the_known_families", 1) {
+        return;
+    }
+    let w = World::new("sockets");
+    // AF_PACKET, AF_VSOCK, AF_BLUETOOTH, AF_KEY: killed. Netlink only for
+    // the route protocol (the resolver's interface query), not netfilter or
+    // the generic family.
+    for family in [17, 40, 31, 15] {
+        w.host("socket", &format!("{family}:3")).killed();
+    }
+    w.host("socket", "16:3:12").killed();
+    w.host("socket", "16:3:16").killed();
+    // The control: the kernel itself refuses a raw packet socket.
+    let c = w.control("socket", "17:3");
+    assert_eq!(c.signal, None, "{c:?}");
+    // Allowed: TCP, UDP, unix (the session bus), IPv6.
+    for spec in ["2:1", "2:2", "1:1", "10:1", "16:3:0"] {
+        w.host("socket", spec).allowed();
+    }
+}
+
+#[test]
+fn the_supervisor_and_its_files_are_out_of_reach() {
+    if !can("the_supervisor_and_its_files_are_out_of_reach", 1) {
+        return;
+    }
+    let w = World::new("parent");
+    // A descriptor of this (the parent) process: a file we hold open.
+    let held = std::fs::File::open(w.root.join("outside/secret.txt")).unwrap();
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&held).to_string();
+    w.host("open-parent-fd", &fd).denied(libc::EACCES);
+    w.control("open-parent-fd", &fd).allowed();
+    w.host("open-parent-mem", "").denied(libc::EACCES);
+    w.host("open-parent-environ", "").denied(libc::EACCES);
+    // Its own state is readable (/proc/self is on the list).
+    let s = w.host("read", "/proc/self/status");
+    s.allowed();
+}
+
+#[test]
+fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
+    if !can("signals_and_abstract_sockets_of_other_processes_are_out_of_reach", 6) {
+        return;
+    }
+    let w = World::new("scope");
+    // A signal to the parent (a permission check, signal 0): Landlock's
+    // signal scope refuses it. To itself it is fine.
+    w.host("kill-parent", "").denied(libc::EPERM);
+    w.control("kill-parent", "").allowed();
+    w.host("tgkill-self", "").allowed();
+    // An abstract unix socket that this process listens on.
+    use std::os::linux::net::SocketAddrExt as _;
+    let name = format!("whinchat-sandbox-test-{}", std::process::id());
+    let addr = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+    let _l = std::os::unix::net::UnixListener::bind_addr(&addr).unwrap();
+    w.host("abstract-connect", &name).denied(libc::EPERM);
+    w.control("abstract-connect", &name).allowed();
+}
+
+#[test]
+fn unix_sockets_only_where_the_profile_names_them() {
+    if !can("unix_sockets_only_where_the_profile_names_them", 9) {
+        return;
+    }
+    let mut w = World::new("unix");
+    let bus = w.root.join("bus");
+    let other = w.root.join("other.sock");
+    let _bus = std::os::unix::net::UnixListener::bind(&bus).unwrap();
+    let _other = std::os::unix::net::UnixListener::bind(&other).unwrap();
+    w.bus = Some(format!("unix:path={},guid=00", bus.display()));
+    // The session bus of the environment: allowed. Any other socket: not.
+    w.host("unix-connect", bus.to_str().unwrap()).allowed();
+    w.host("unix-connect", other.to_str().unwrap()).denied(libc::EACCES);
+    w.control("unix-connect", other.to_str().unwrap()).allowed();
+}
+
+#[test]
+fn no_core_dump_and_not_dumpable() {
+    if !can("no_core_dump_and_not_dumpable", 1) {
+        return;
+    }
+    let w = World::new("core");
+    let s = w.host("state", "");
+    assert!(
+        s.stdout.contains("STATE dumpable=0 core=0/0 nofile=4096 nnp=1"),
+        "{s:?}"
+    );
+    for action in ["abort", "segfault"] {
+        let r = w.host(action, "");
+        r.applied();
+        assert!(
+            matches!(r.signal, Some(libc::SIGABRT | libc::SIGSEGV)),
+            "{action}: {r:?}"
+        );
+        let cores: Vec<_> = std::fs::read_dir(w.own())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("core"))
+            .collect();
+        assert!(cores.is_empty(), "{action}: core file written: {cores:?}");
+        assert!(!r.stderr.contains("core dumped"));
+    }
+}
+
+#[test]
+fn name_lookups_work_inside_the_sandbox() {
+    if !can("name_lookups_work_inside_the_sandbox", 1) {
+        return;
+    }
+    let w = World::new("dns");
+    // /etc/hosts and nsswitch.conf: the library's lookup path stays usable.
+    w.host("resolve", "localhost:443").allowed();
+    // A name that does not exist is an error from the resolver, not a kill.
+    let r = w.host("resolve", "nothing.example.invalid:443");
+    r.applied();
+    assert_eq!(r.signal, None, "{r:?}");
+    assert!(r.stdout.contains("DENIED"), "{r:?}");
+    let mut sink = std::io::sink();
+    let _ = writeln!(sink);
+}

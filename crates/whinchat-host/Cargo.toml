@@ -19,5 +19,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 futures = "0.3"
 
+# For tests/keyring.rs: the same Secret Service client the backends use.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+keyring-core = "1"
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
+
+[[test]]
+name = "keyring"
+harness = false
+
 [lints]
 workspace = true

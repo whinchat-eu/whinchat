@@ -71,11 +71,14 @@ pub enum Mode {
 /// feature `developer` only.
 #[must_use]
 pub fn mode_from_env() -> Mode {
-    #[cfg(any(debug_assertions, feature = "developer"))]
-    {
-        match std::env::var("WHINCHAT_SANDBOX").as_deref() {
-            Ok("off") => return Mode::Off,
-            Ok("log") => return Mode::Log,
+    mode_from(std::env::var("WHINCHAT_SANDBOX").ok().as_deref())
+}
+
+fn mode_from(value: Option<&str>) -> Mode {
+    if developer_switch_compiled_in() {
+        match value {
+            Some("off") => return Mode::Off,
+            Some("log") => return Mode::Log,
             _ => {}
         }
     }
@@ -130,5 +133,21 @@ pub unsafe fn scrub_env(keep: &[&str], prefixes: &[&str]) {
             // SAFETY: the caller guarantees a single thread.
             unsafe { std::env::remove_var(&k) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_developer_switch_exists_only_where_it_is_compiled_in() {
+        assert_eq!(mode_from(None), Mode::Enforce);
+        assert_eq!(mode_from(Some("on")), Mode::Enforce);
+        let dev = developer_switch_compiled_in();
+        assert_eq!(dev, cfg!(any(debug_assertions, feature = "developer")));
+        // A release build without the feature ignores the variable.
+        assert_eq!(mode_from(Some("off")), if dev { Mode::Off } else { Mode::Enforce });
+        assert_eq!(mode_from(Some("log")), if dev { Mode::Log } else { Mode::Enforce });
     }
 }
