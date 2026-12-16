@@ -115,6 +115,99 @@ where
     }
 }
 
+/// The connector layer that holds every new connection to the account's
+/// [`Guard`](crate::security::Guard): a connection without TLS (unless the
+/// policy allows it), to a host that is not in the data sheet, to a host of
+/// a feature that is switched off, or without the post-quantum key exchange
+/// the policy asks for is refused with a [`Refusal`](crate::security::Refusal)
+/// before it is opened; any other is logged as a
+/// [`TrafficRecord`](whinchat_protocol::TrafficRecord). This is the one
+/// place HTTP connections are decided and logged (the WebSocket's is
+/// [`crate::trouter::websocket::connect_with_timeout`], which asks the same
+/// guard).
+///
+/// The record's byte counts are 0: reqwest hands the connection on as an
+/// opaque type that can't be wrapped to count its bytes.
+#[derive(Clone)]
+pub struct GuardLayer(pub crate::security::Guard);
+
+impl<S> tower_layer::Layer<S> for GuardLayer {
+    type Service = GuardService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        GuardService {
+            inner,
+            guard: self.0.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct GuardService<S> {
+    inner: S,
+    guard: crate::security::Guard,
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// The scheme, host and port a connector request names. reqwest's request
+/// type for connector layers can't be named or read, only printed
+/// (`Unnameable(https://host:443/)`); the first address in the text is
+/// taken, and a text without one is not connected to.
+fn target_of(printed: &str) -> Option<(String, String, u16)> {
+    let (before, after) = printed.split_once("://")?;
+    let scheme: String = before
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let authority: String = after
+        .chars()
+        .take_while(|c| !matches!(c, '/' | '?' | '#' | ')' | '"' | ' '))
+        .collect();
+    let u = url::Url::parse(&format!("{scheme}://{authority}")).ok()?;
+    let host = u.host_str()?.to_ascii_lowercase();
+    Some((scheme, host, u.port_or_known_default()?))
+}
+
+impl<S, R> tower_service::Service<R> for GuardService<S>
+where
+    S: tower_service::Service<R, Error = BoxError> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+    S::Response: Send + 'static,
+    R: std::fmt::Debug + Send + 'static,
+{
+    type Response = S::Response;
+    type Error = BoxError;
+    type Future = Pin<Box<dyn Future<Output = Result<S::Response, BoxError>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: R) -> Self::Future {
+        let target = target_of(&format!("{req:?}"));
+        let guard = self.guard.clone();
+        // (The service that was polled ready is the one that is called.)
+        let spare = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, spare);
+        Box::pin(async move {
+            let Some((scheme, host, port)) = target else {
+                return Err(crate::security::Refusal::Unreadable.into());
+            };
+            guard.check_connect(&scheme, &host, port).await?;
+            let r = inner.call(req).await;
+            if r.is_ok() {
+                guard.record(&host, 0, 0);
+            }
+            r
+        })
+    }
+}
+
 /// `send()` with a timing line: what was asked, the answer's status and
 /// HTTP version, how long it took, and how many connections were opened
 /// meanwhile (0: it went over a kept one, unless another request opened
@@ -512,6 +605,27 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_connector_target_is_read_from_its_printed_form() {
+        let t = |s: &str| target_of(s);
+        assert_eq!(
+            t("Unnameable(https://Host.Example:8443/)"),
+            Some(("https".into(), "host.example".into(), 8443))
+        );
+        assert_eq!(
+            t("Unnameable(http://h.example/)"),
+            Some(("http".into(), "h.example".into(), 80))
+        );
+        assert_eq!(
+            t("https://h.example"),
+            Some(("https".into(), "h.example".into(), 443))
+        );
+        // Anything that isn't an address is not connected to.
+        assert_eq!(t("Unnameable(nothing)"), None);
+        assert_eq!(t("Unnameable(https:///)"), None);
+        assert_eq!(t(""), None);
     }
 
     #[test]

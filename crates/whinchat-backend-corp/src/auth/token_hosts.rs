@@ -297,21 +297,28 @@ pub(crate) fn shared_builder() -> reqwest::ClientBuilder {
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connector_layer(crate::net::ConnectionLog)
+        // (The outermost layer: it decides before anything is connected.)
+        .connector_layer(crate::net::GuardLayer(
+            crate::security::Guard::global().clone(),
+        ))
 }
 
-/// The token clients' settings: https only, and [`redirect_policy`].
+/// The token clients' settings: [`redirect_policy`], and https only: the
+/// guard layer of [`shared_builder`] refuses a connection without TLS
+/// (also after a redirect) unless the account's security policy allows
+/// unprotected connections, which a request with a token never does (see
+/// [`allowed`]).
 fn token_builder() -> reqwest::ClientBuilder {
-    shared_builder()
-        .https_only(true)
-        .redirect(redirect_policy())
+    shared_builder().redirect(redirect_policy())
 }
 
 /// The HTTP client every Teams, Graph and middle-tier request goes through,
-/// and any other request that carries a token. It only speaks https: a
-/// request (or a redirect) to an http:// address fails before anything is
-/// sent, so no token, mail address or directory id can leave in cleartext
-/// even if a caller builds a URL from a server-provided endpoint without
-/// checking its scheme. Local helpers that serve <http://127.0.0.1> (live
+/// and any other request that carries a token. It only speaks https unless
+/// the security policy says otherwise (it doesn't by default): a request (or
+/// a redirect) to an http:// address fails before anything is sent, so no
+/// token, mail address or directory id can leave in cleartext even if a
+/// caller builds a URL from a server-provided endpoint without checking its
+/// scheme. Local helpers that serve <http://127.0.0.1> (live
 /// streaming, the diagnostics viewer) build their own clients.
 ///
 /// One client for the whole process (a clone shares it): its connections
@@ -504,7 +511,11 @@ mod tests {
             .send()
             .await
             .expect_err("an http:// request must fail");
-        assert!(err.is_builder(), "refused before sending, got {err}");
+        assert!(
+            std::error::Error::source(&err)
+                .is_some_and(|s| format!("{s:?}").contains("Unprotected")),
+            "refused by the guard before connecting, got {err:?}"
+        );
     }
 
     #[test]

@@ -954,10 +954,10 @@ fn anonymous_client() -> Result<reqwest::Client> {
 /// [`anonymous_client`]'s settings: public addresses only (by name and as
 /// resolved), up to ten redirects that stay on public https addresses.
 fn anonymous_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .tls_version_min(reqwest::tls::Version::TLS_1_2)
+    // (The shared settings, with the guard that refuses hosts outside the
+    // data sheet: a third-party address is not fetched.)
+    crate::auth::token_hosts::shared_builder()
         .dns_resolver(std::sync::Arc::new(crate::net::PublicDns))
-        .connect_timeout(crate::auth::token_hosts::CONNECT_TIMEOUT)
         .read_timeout(crate::auth::token_hosts::READ_TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|a| {
             if a.previous().len() >= 10 {
