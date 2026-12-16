@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, ConnectionState, Conversation,
-    ConversationId, ConversationKind, Error, ErrorKind, Event, Message, MessageId, Presence,
-    Result, Sender, SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, Capabilities, ConnectionState,
+    Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Message,
+    MessageId, Presence, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt,
 };
 
 use super::state::now_ms;
@@ -195,6 +195,7 @@ fn make_conversations(me: &str, seed: usize) -> Vec<Conv> {
                     last_activity_ms: latest.and_then(|m| m.sent_at_ms),
                     preview: latest.map(|m| m.text.clone()),
                     muted,
+                    unread: 0,
                 },
                 messages,
             }
@@ -288,6 +289,33 @@ impl Backend for DemoBackend {
         self.id
     }
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+
+    fn data_sheet(&self) -> DataSheet {
+        DataSheet {
+            backend: self.id.into(),
+            flows: Vec::new(),
+        }
+    }
+
+    fn security<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: Option<&'a ConversationId>,
+    ) -> BoxFuture<'a, Result<SecurityInfo>> {
+        Box::pin(async { Err(Error::new(ErrorKind::Unsupported, "no security data")) })
+    }
+
+    fn set_security_policy<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _policy: &'a SecurityPolicy,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
         Box::pin(async move {
             let d = lock(&self.shared.data);
@@ -340,14 +368,18 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn sign_out(&self) -> BoxFuture<'_, Result<()>> {
+    fn sign_out<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             lock(&self.shared.data).signed_in = false;
             Ok(())
         })
     }
 
-    fn conversations(&self, limit: usize) -> BoxFuture<'_, Result<Vec<Conversation>>> {
+    fn conversations<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         Box::pin(async move {
             let d = lock(&self.shared.data);
             Shared::require_sign_in(&d)?;
@@ -360,6 +392,7 @@ impl Backend for DemoBackend {
 
     fn messages<'a>(
         &'a self,
+        _account: &'a AccountId,
         conversation: &'a ConversationId,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
@@ -378,6 +411,7 @@ impl Backend for DemoBackend {
 
     fn send_message<'a>(
         &'a self,
+        _account: &'a AccountId,
         conversation: &'a ConversationId,
         text: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
@@ -413,7 +447,7 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn presence(&self) -> BoxFuture<'_, Result<Presence>> {
+    fn presence<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
         Box::pin(async move {
             let d = lock(&self.shared.data);
             Shared::require_sign_in(&d)?;
@@ -421,7 +455,11 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn set_presence(&self, presence: Option<Presence>) -> BoxFuture<'_, Result<()>> {
+    fn set_presence<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        presence: Option<Presence>,
+    ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let mut d = lock(&self.shared.data);
             Shared::require_sign_in(&d)?;
@@ -431,7 +469,10 @@ impl Backend for DemoBackend {
         })
     }
 
-    fn events(&self) -> BoxFuture<'_, Result<BoxStream<'static, Event>>> {
+    fn events<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
         Box::pin(async move {
             Shared::require_sign_in(&lock(&self.shared.data))?;
             Ok(event_stream(self.shared.clone()))
@@ -454,6 +495,10 @@ mod tests {
         )
     }
 
+    fn acct() -> AccountId {
+        AccountId("demo-a-account".into())
+    }
+
     #[tokio::test]
     async fn has_an_account_and_eight_conversations_of_all_kinds() {
         let b = demo();
@@ -461,7 +506,7 @@ mod tests {
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].display_name, "Demo Alpha");
         assert_eq!(accounts[0].kind, AccountKind::Work);
-        let list = b.conversations(50).await.unwrap();
+        let list = b.conversations(&acct(), 50).await.unwrap();
         assert_eq!(list.len(), 8);
         for kind in [
             ConversationKind::Direct,
@@ -475,21 +520,21 @@ mod tests {
             list.windows(2)
                 .all(|w| w[0].last_activity_ms >= w[1].last_activity_ms)
         );
-        assert_eq!(b.conversations(3).await.unwrap().len(), 3);
+        assert_eq!(b.conversations(&acct(), 3).await.unwrap().len(), 3);
     }
 
     #[tokio::test]
     async fn every_conversation_has_10_to_30_messages_oldest_first() {
         let b = demo();
-        for c in b.conversations(50).await.unwrap() {
-            let all = b.messages(&c.id, 100).await.unwrap();
+        for c in b.conversations(&acct(), 50).await.unwrap() {
+            let all = b.messages(&acct(), &c.id, 100).await.unwrap();
             assert!((10..=30).contains(&all.len()), "{}", c.title);
             assert!(all.windows(2).all(|w| w[0].sent_at_ms <= w[1].sent_at_ms));
-            assert_eq!(b.messages(&c.id, 5).await.unwrap().len(), 5);
+            assert_eq!(b.messages(&acct(), &c.id, 5).await.unwrap().len(), 5);
         }
         let missing = ConversationId("nope".into());
         assert_eq!(
-            b.messages(&missing, 5).await.unwrap_err().kind(),
+            b.messages(&acct(), &missing, 5).await.unwrap_err().kind(),
             ErrorKind::NotFound
         );
     }
@@ -497,15 +542,15 @@ mod tests {
     #[tokio::test]
     async fn send_appends_and_rejects_empty_text() {
         let b = demo();
-        let c = b.conversations(1).await.unwrap().remove(0).id;
-        let before = b.messages(&c, 100).await.unwrap().len();
-        b.send_message(&c, "Hello demo").await.unwrap();
-        let after = b.messages(&c, 100).await.unwrap();
+        let c = b.conversations(&acct(), 1).await.unwrap().remove(0).id;
+        let before = b.messages(&acct(), &c, 100).await.unwrap().len();
+        b.send_message(&acct(), &c, "Hello demo").await.unwrap();
+        let after = b.messages(&acct(), &c, 100).await.unwrap();
         assert_eq!(after.len(), before + 1);
         let last = after.last().unwrap();
         assert!(last.from_me && last.text == "Hello demo");
         assert_eq!(
-            b.send_message(&c, "  ").await.unwrap_err().kind(),
+            b.send_message(&acct(), &c, "  ").await.unwrap_err().kind(),
             ErrorKind::InvalidInput
         );
     }
@@ -513,7 +558,7 @@ mod tests {
     #[tokio::test]
     async fn events_start_with_connection_and_unread_then_keep_coming() {
         let b = demo();
-        let mut s = b.events().await.unwrap();
+        let mut s = b.events(&acct()).await.unwrap();
         assert_eq!(
             s.next().await,
             Some(Event::Connection(ConnectionState::Connected))
@@ -534,18 +579,20 @@ mod tests {
     #[tokio::test]
     async fn presence_can_be_set() {
         let b = demo();
-        b.set_presence(Some(Presence::DoNotDisturb)).await.unwrap();
-        assert_eq!(b.presence().await.unwrap(), Presence::DoNotDisturb);
-        b.set_presence(None).await.unwrap();
-        assert_eq!(b.presence().await.unwrap(), Presence::Available);
+        b.set_presence(&acct(), Some(Presence::DoNotDisturb))
+            .await
+            .unwrap();
+        assert_eq!(b.presence(&acct()).await.unwrap(), Presence::DoNotDisturb);
+        b.set_presence(&acct(), None).await.unwrap();
+        assert_eq!(b.presence(&acct()).await.unwrap(), Presence::Available);
     }
 
     #[tokio::test]
     async fn sign_out_and_in_again_with_the_fantasy_code() {
         let b = demo();
-        b.sign_out().await.unwrap();
+        b.sign_out(&acct()).await.unwrap();
         assert!(b.accounts().await.unwrap_err().needs_sign_in());
-        assert!(b.events().await.is_err());
+        assert!(b.events(&acct()).await.is_err());
         let p = b
             .begin_sign_in(SignInMethod::DeviceCode, AccountKind::Personal)
             .await
@@ -576,8 +623,8 @@ mod tests {
         let b = DemoBackend::new("demo-b", "Demo Beta", AccountKind::Personal);
         assert_ne!(a.id(), b.id());
         let (ca, cb) = (
-            a.conversations(50).await.unwrap(),
-            b.conversations(50).await.unwrap(),
+            a.conversations(&acct(), 50).await.unwrap(),
+            b.conversations(&acct(), 50).await.unwrap(),
         );
         assert_eq!(ca.len(), cb.len());
         assert_eq!(b.accounts().await.unwrap()[0].display_name, "Demo Beta");

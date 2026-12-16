@@ -9,9 +9,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, ConnectionState, Conversation,
-    ConversationId, ConversationKind, Error, ErrorKind, Event, Message, MessageId, Presence,
-    Result, Sender, SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, Capabilities, ConnectionState,
+    Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Message,
+    MessageId, Presence, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt,
 };
 
 use super::settings::{Settings, temp_dir};
@@ -54,6 +54,7 @@ fn conv(id: &str, title: &str, at: Option<i64>) -> Conversation {
         last_activity_ms: at,
         preview: None,
         muted: false,
+        unread: 0,
     }
 }
 
@@ -143,6 +144,29 @@ impl Backend for Fake {
     fn id(&self) -> &'static str {
         self.id
     }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+    fn data_sheet(&self) -> DataSheet {
+        DataSheet {
+            backend: self.id.into(),
+            flows: Vec::new(),
+        }
+    }
+    fn security<'a>(
+        &'a self,
+        _: &'a AccountId,
+        _: Option<&'a ConversationId>,
+    ) -> BoxFuture<'a, Result<SecurityInfo>> {
+        Box::pin(async { Err(Error::new(ErrorKind::Unsupported, "x")) })
+    }
+    fn set_security_policy<'a>(
+        &'a self,
+        _: &'a AccountId,
+        _: &'a SecurityPolicy,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
         Box::pin(async move {
             self.log("accounts");
@@ -184,14 +208,18 @@ impl Backend for Fake {
             }
         })
     }
-    fn sign_out(&self) -> BoxFuture<'_, Result<()>> {
+    fn sign_out<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log("sign_out");
             *self.accounts.lock().unwrap() = Err(ErrorKind::NotSignedIn);
             Ok(())
         })
     }
-    fn conversations(&self, limit: usize) -> BoxFuture<'_, Result<Vec<Conversation>>> {
+    fn conversations<'a>(
+        &'a self,
+        _: &'a AccountId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         Box::pin(async move {
             self.log(format!("conversations {limit}"));
             Ok(self.convs.lock().unwrap().clone())
@@ -199,6 +227,7 @@ impl Backend for Fake {
     }
     fn messages<'a>(
         &'a self,
+        _: &'a AccountId,
         conversation: &'a ConversationId,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
@@ -215,6 +244,7 @@ impl Backend for Fake {
     }
     fn send_message<'a>(
         &'a self,
+        _: &'a AccountId,
         conversation: &'a ConversationId,
         text: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
@@ -230,20 +260,24 @@ impl Backend for Fake {
             }
         })
     }
-    fn presence(&self) -> BoxFuture<'_, Result<Presence>> {
+    fn presence<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
         Box::pin(async move {
             self.log("presence");
             Ok(*self.presence.lock().unwrap())
         })
     }
-    fn set_presence(&self, presence: Option<Presence>) -> BoxFuture<'_, Result<()>> {
+    fn set_presence<'a>(
+        &'a self,
+        _: &'a AccountId,
+        presence: Option<Presence>,
+    ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("set_presence {presence:?}"));
             *self.presence.lock().unwrap() = presence.unwrap_or(Presence::Available);
             Ok(())
         })
     }
-    fn events(&self) -> BoxFuture<'_, Result<BoxStream<'static, Event>>> {
+    fn events<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
         Box::pin(async move {
             self.log("events");
             let (tx, rx) = mpsc::unbounded_channel();

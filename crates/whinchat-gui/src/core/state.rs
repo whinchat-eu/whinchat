@@ -322,6 +322,16 @@ impl State {
         self.slots.iter().any(|s| !s.accounts.is_empty())
     }
 
+    /// The account of the backend instance that calls are made for.
+    pub fn active_account(&self, backend: usize) -> Option<whinchat_protocol::AccountId> {
+        let s = self.slots.get(backend)?;
+        s.accounts
+            .iter()
+            .find(|a| a.active)
+            .or(s.accounts.first())
+            .map(|a| a.id.clone())
+    }
+
     pub fn has_accounts(&self, backend: usize) -> bool {
         self.slots
             .get(backend)

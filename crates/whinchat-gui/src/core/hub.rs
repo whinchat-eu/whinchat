@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use futures::StreamExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
-use whinchat_protocol::{Account, Backend, ErrorKind, SignInMethod, SignInPrompt};
+use whinchat_protocol::{Account, AccountId, Backend, ErrorKind, SignInMethod, SignInPrompt};
 
 use super::state::{SendJob, State, presence_from_name};
 use super::{Command, SettingsStore, Snapshot, ids, settings};
@@ -92,15 +92,23 @@ impl Inner {
             self.forget_backend(idx);
             return;
         }
+        let Some(account) = self.account_of(idx) else {
+            return;
+        };
         self.reload_conversations(idx).await;
-        match backend.events().await {
+        match backend.events(&account).await {
             Ok(stream) => self.start_events(idx, stream),
             Err(e) if e.kind() == ErrorKind::NotSignedIn => {}
             Err(e) => self.update(|s| s.set_error(e.kind())),
         }
-        if let Ok(p) = backend.presence().await {
+        if let Ok(p) = backend.presence(&account).await {
             self.update(|s| s.set_presence(idx, p));
         }
+    }
+
+    /// The account the backend instance works with.
+    fn account_of(&self, idx: usize) -> Option<AccountId> {
+        lock(&self.state).active_account(idx)
     }
 
     fn forget_backend(&self, idx: usize) {
@@ -109,7 +117,10 @@ impl Inner {
     }
 
     async fn reload_conversations(&self, idx: usize) {
-        match self.backends[idx].conversations(LIMIT).await {
+        let Some(account) = self.account_of(idx) else {
+            return;
+        };
+        match self.backends[idx].conversations(&account, LIMIT).await {
             Ok(list) => self.update(|s| s.set_conversations(idx, list)),
             Err(e) => self.update(|s| s.set_error(e.kind())),
         }
@@ -141,7 +152,10 @@ impl Inner {
                     let again = inner.clone();
                     inner.spawn(async move {
                         tokio::time::sleep(PRESENCE_SETTLE).await;
-                        if let Ok(p) = again.backends[idx].presence().await {
+                        let Some(account) = again.account_of(idx) else {
+                            return;
+                        };
+                        if let Ok(p) = again.backends[idx].presence(&account).await {
                             again.update(|s| s.set_presence(idx, p));
                         }
                     });
@@ -166,7 +180,10 @@ impl Inner {
         let inner = self.clone();
         self.spawn(async move {
             let _busy = Busy::new(&inner);
-            match inner.backends[idx].messages(&conv, LIMIT).await {
+            let Some(account) = inner.account_of(idx) else {
+                return;
+            };
+            match inner.backends[idx].messages(&account, &conv, LIMIT).await {
                 Ok(list) => inner.update(|s| s.set_history(idx, &conv, &list)),
                 Err(e) => inner.update(|s| s.set_error(e.kind())),
             }
@@ -185,8 +202,11 @@ impl Inner {
         };
         let inner = self.clone();
         self.spawn(async move {
+            let Some(account) = inner.account_of(backend) else {
+                return;
+            };
             let result = inner.backends[backend]
-                .send_message(&conversation, &text)
+                .send_message(&account, &conversation, &text)
                 .await
                 .map_err(|e| e.kind());
             inner.update(|s| s.finish_send(&local_id, result));
@@ -208,11 +228,14 @@ impl Inner {
                     continue;
                 }
                 let backend = &inner.backends[idx];
-                if let Err(e) = backend.set_presence(wanted).await {
+                let Some(account) = inner.account_of(idx) else {
+                    continue;
+                };
+                if let Err(e) = backend.set_presence(&account, wanted).await {
                     inner.update(|s| s.set_error(e.kind()));
                     continue;
                 }
-                if let Ok(p) = backend.presence().await {
+                if let Ok(p) = backend.presence(&account).await {
                     inner.update(|s| s.set_presence(idx, p));
                 }
             }
@@ -308,10 +331,13 @@ impl Inner {
         if idx >= self.backends.len() {
             return;
         }
+        let Some(account) = self.account_of(idx) else {
+            return;
+        };
         let inner = self.clone();
         self.spawn(async move {
             let _busy = Busy::new(&inner);
-            match inner.backends[idx].sign_out().await {
+            match inner.backends[idx].sign_out(&account).await {
                 Ok(()) => {
                     inner.forget_backend(idx);
                     inner.update(State::sign_in_reset);
