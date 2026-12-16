@@ -2,10 +2,12 @@
 
 use std::fmt;
 
+use crate::attachment::Attachment;
+
 macro_rules! id_type {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(pub String);
 
         impl fmt::Display for $name {
@@ -29,6 +31,10 @@ id_type!(
 id_type!(
     /// Opaque identifier of a conversation, unique within one backend.
     ConversationId
+);
+id_type!(
+    /// Opaque identifier of an attachment, unique within its conversation.
+    AttachmentId
 );
 id_type!(
     /// Opaque identifier of a message, unique within its conversation.
@@ -85,14 +91,15 @@ pub struct Conversation {
 }
 
 /// Who wrote a message.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sender {
     pub id: Option<AccountId>,
     pub name: String,
 }
 
-/// A message as plain text.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+/// A message as plain text. `Default` exists so that code builds one with
+/// `..Default::default()` and stays valid when fields are added.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Message {
     pub id: MessageId,
     pub conversation: ConversationId,
@@ -104,9 +111,97 @@ pub struct Message {
     pub attachments: Vec<String>,
     /// Written by the signed-in account.
     pub from_me: bool,
+    /// The attached files in detail (the names are also in `attachments`).
+    #[serde(default)]
+    pub attachment_info: Vec<Attachment>,
+    /// Reactions, one entry per emoji.
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+    /// The text was changed after it was sent.
+    #[serde(default)]
+    pub edited: bool,
+    /// The message was deleted; `text` is empty. Backends that keep a
+    /// tombstone report it so the interface can show "deleted".
+    #[serde(default)]
+    pub deleted: bool,
+    /// The message this one answers (a quote).
+    #[serde(default)]
+    pub reply_to: Option<ReplyRef>,
+    /// People mentioned in `text`.
+    #[serde(default)]
+    pub mentions: Vec<Mention>,
 }
 
-/// Availability of an account as shown to other people.
+/// The message an answer refers to, with what an interface needs to show a
+/// quote without fetching it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplyRef {
+    pub id: MessageId,
+    /// Name of the quoted message's sender, when known.
+    pub sender_name: Option<String>,
+    /// A short text of the quoted message, when known.
+    pub preview: Option<String>,
+}
+
+/// A mention inside a text. `start` and `len` count Unicode scalar values
+/// (Rust `char`s), not bytes and not UTF-16 units, so they mean the same on
+/// both sides of an IPC boundary. The range covers the text that shows the
+/// mention (usually including the `@`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mention {
+    pub start: usize,
+    pub len: usize,
+    /// The mentioned person: an account id of the backend, as found by
+    /// `search_people`.
+    pub account_or_user_id: AccountId,
+}
+
+/// One emoji reaction on a message.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    /// The signed-in account reacted with this emoji.
+    pub mine: bool,
+}
+
+/// Add or remove an own reaction.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReactionAction {
+    Add,
+    Remove,
+}
+
+/// A message to send: the text plus what makes it more than plain text.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutgoingMessage {
+    pub text: String,
+    /// Quote this message.
+    pub reply_to: Option<MessageId>,
+    pub mentions: Vec<Mention>,
+}
+
+impl OutgoingMessage {
+    /// Nothing but text: what `send_message` can carry.
+    #[must_use]
+    pub fn is_plain(&self) -> bool {
+        self.reply_to.is_none() && self.mentions.is_empty()
+    }
+}
+
+/// A person found by `search_people`, for mention completion.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Person {
+    pub id: AccountId,
+    pub display_name: String,
+    /// A secondary line to tell people apart (address, user name), when known.
+    pub detail: Option<String>,
+}
+
+/// Availability of an account as shown to other people. Serialisable like
+/// everything else; `set_presence` names the account, so a local feature
+/// (status sync from the calendar) can drive several accounts.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Presence {
@@ -150,6 +245,7 @@ pub struct SignInPrompt {
 /// What a backend can do. An interface hides what a backend lacks; the
 /// default offers nothing.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
 pub struct Capabilities {
     pub calendar: bool,
     pub calls: bool,
@@ -160,4 +256,22 @@ pub struct Capabilities {
     pub presence: bool,
     /// The service resolves link previews (a feature that can be switched off).
     pub link_previews: bool,
+    /// `send_message_with` carries quotes (`reply_to`).
+    pub replies: bool,
+    /// `send_message_with` and `edit_message` carry mentions.
+    pub mentions: bool,
+    /// `search_people` works.
+    pub people_search: bool,
+    /// `edit_message` works.
+    pub edit_messages: bool,
+    /// `delete_message` works.
+    pub delete_messages: bool,
+    /// `list_calendars` and `list_events` work.
+    pub calendar_read: bool,
+    /// `create_event`, `update_event` and `delete_event` work.
+    pub calendar_write: bool,
+    /// The largest file `send_attachment` takes and `fetch_attachment` hands
+    /// out, in bytes; 0 when the backend has no attachments. Never above
+    /// [`MAX_ATTACHMENT_BYTES`](crate::attachment::MAX_ATTACHMENT_BYTES).
+    pub max_attachment_bytes: u64,
 }

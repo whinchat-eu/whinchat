@@ -339,6 +339,7 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                         sent_at_ms: Some(last - back * minute),
                         attachments: Vec::new(),
                         from_me: own,
+                        ..Default::default()
                     }
                 })
                 .collect();
@@ -387,6 +388,7 @@ impl Shared {
             typing_indicator: true,
             presence: true,
             link_previews: true,
+            ..Capabilities::default()
         }
     }
 
@@ -560,6 +562,7 @@ impl Shared {
             sent_at_ms: Some(now_ms()),
             attachments: Vec::new(),
             from_me: false,
+            ..Default::default()
         };
         conv.info.preview = Some(message.text.clone());
         conv.info.last_activity_ms = message.sent_at_ms;
@@ -777,6 +780,7 @@ impl Backend for DemoBackend {
                 sent_at_ms: now,
                 attachments: Vec::new(),
                 from_me: true,
+                ..Default::default()
             });
             Ok(())
         })

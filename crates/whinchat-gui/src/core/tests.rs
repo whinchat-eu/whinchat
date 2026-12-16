@@ -61,6 +61,7 @@ fn msg(conversation: &str, id: &str, text: &str, from_me: bool, at: i64) -> Mess
         sent_at_ms: Some(at),
         attachments: Vec::new(),
         from_me,
+        ..Default::default()
     }
 }
 
@@ -74,6 +75,7 @@ fn all_caps() -> Capabilities {
         typing_indicator: true,
         presence: true,
         link_previews: true,
+        ..Capabilities::default()
     }
 }
 

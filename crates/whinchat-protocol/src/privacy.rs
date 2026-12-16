@@ -12,6 +12,14 @@ pub mod feature {
     pub const READ_RECEIPTS: &str = "read-receipts";
     pub const TYPING: &str = "typing";
     pub const PRESENCE: &str = "presence";
+    pub const CALENDAR: &str = "calendar";
+    /// Mirroring calendar entries between accounts (a local feature that
+    /// reads one calendar and writes another).
+    pub const CALENDAR_SYNC: &str = "calendar-sync";
+    pub const ATTACHMENTS: &str = "attachments";
+    pub const REACTIONS: &str = "reactions";
+    /// Editing and deleting sent messages.
+    pub const EDIT: &str = "edit";
 }
 
 /// What kind of data a connection carries.

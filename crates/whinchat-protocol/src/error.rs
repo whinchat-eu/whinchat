@@ -29,6 +29,9 @@ pub enum ErrorKind {
     /// The account's security policy refuses this connection (no TLS, or
     /// not post-quantum while that is required).
     InsecureConnection,
+    /// The thing changed since the caller last saw it (a stale `etag`);
+    /// fetch it again.
+    Conflict,
     /// This backend does not offer the operation.
     Unsupported,
     /// Anything else the service reported.

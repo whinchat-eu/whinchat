@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-protocol`: the optional parts of the `Backend` contract, all default
+  methods that fail with `Unsupported` and new `Capabilities` flags (default
+  off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,
+  `Message::attachment_info`, size limits), message actions (`send_message_with`
+  with quote and mentions, `edit_message`, `delete_message`, `react`,
+  `search_people`, reactions, edited and deleted flags), calendar
+  (`list_calendars`, `list_events`, `create_event`, `update_event`,
+  `delete_event`), new events and feature keys, and `ErrorKind::Conflict`. See
+  `docs/backend-contract.md`.
 - Cargo workspace with three crates: `whinchat-protocol`,
   `whinchat-backend-corp` and `whinchat-cli`.
 - `whinchat-protocol`: the `Backend` trait and its types for accounts,

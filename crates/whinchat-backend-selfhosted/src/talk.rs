@@ -155,6 +155,7 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
         sent_at_ms: secs_to_ms(m.timestamp),
         attachments,
         from_me: is_user && m.actor_id == me,
+        ..Default::default()
     }
 }
 

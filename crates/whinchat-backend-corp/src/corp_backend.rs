@@ -321,6 +321,7 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         text: m.content,
         sent_at_ms: iso_to_ms(&m.timestamp),
         attachments: m.files,
+        ..Default::default()
     }
 }
 
@@ -390,6 +391,7 @@ fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Ev
                     text: p.text,
                     sent_at_ms: iso_to_ms(&p.time),
                     attachments: Vec::new(),
+                    ..Default::default()
                 })
             })
             .chain(
@@ -591,6 +593,7 @@ impl Backend for CorpBackend {
             typing_indicator: true,
             presence: true,
             link_previews: true,
+            ..Capabilities::default()
         }
     }
 
