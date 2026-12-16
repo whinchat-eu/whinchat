@@ -1,0 +1,36 @@
+# Keyboard shortcuts
+
+The shortcuts are fixed (they cannot be changed). The same list is in the app:
+Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
+
+| Keys | What it does |
+|---|---|
+| Ctrl+K | Quick switcher: type a few letters of a conversation, its account or its last message (fuzzy, all accounts). Up and Down choose, Enter opens it in the pane you work in, Esc closes. While it is open it shows the area "All"; closing it without a choice puts your area back |
+| Ctrl+F | Search the conversation list |
+| Ctrl+, | Open the settings |
+| Ctrl+/ or ? | Show the shortcuts (`?` only when no text field has the focus) |
+| Esc | Close a dialog or the quick switcher; in a narrow window leave the history and go back to the list |
+| Alt+Up, Alt+Down | Previous or next conversation in the list (in the pane you work in) |
+| Ctrl+Shift+U | Next conversation with unread messages (muted ones are skipped) |
+| Ctrl+1 to Ctrl+9 | Switch area: 1 is All, 2 the first area, and so on |
+| F6, Shift+F6 | Move the focus between areas, list, messages and composer (and the same of the second pane); Tab moves within a part |
+| Enter | Send the message (default) |
+| Shift+Enter | New line (default) |
+| Ctrl+Enter | Send the message; always works. With the setting "Ctrl+Enter sends" Enter breaks the line instead |
+| Ctrl+Alt+Right | Open the highlighted conversation of the list in the split view (second pane) |
+| Ctrl+Alt+Left | Close the split view |
+| Left, Right | Move the divider of the split view by 5 % (divider focused with Tab) |
+| Shift+F10 or Menu key | Context menu of the focused conversation ("Open in split view") |
+
+New conversation (Ctrl+N) is not offered: the backend contract has no way to
+start a conversation yet.
+
+## Split view
+
+Two conversations side by side, also of different accounts. Open one with the
+context menu of a list row ("Open in split view") or Ctrl+Alt+Right. The pane you
+work in (focus, click, F6) carries an accent bar in its header; a conversation
+chosen in the list opens in that pane. Only the conversation in the pane you work
+in counts as read. Below a window width of 980 px (scaled with the text size) the
+window shows the single view again. The settings keep whether the split view is on
+and the width ratio, not the conversations.

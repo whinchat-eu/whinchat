@@ -8,11 +8,11 @@ QML can be written from this file alone; `docs/gui-contract-requests.md` lists w
    `BackendFactory` traits only, holds the application state, runs on a tokio
    runtime. Unit-tested without Qt.
 2. **Bridge** (`src/bridge/`, cxx-qt): the QML singleton `App` (scalars and
-   actions) and six list models (QML singletons too). Updates from async tasks
+   actions) and seven list models (QML singletons too). Updates from async tasks
    reach the UI thread through `CxxQtThread::queue`; the UI thread never blocks.
 3. **QML** (`qml/`): views, theme, icons. `import eu.whinchat.app` gives the
    singletons `App`, `AccountsModel`, `AreasModel`, `ConversationsModel`,
-   `MessagesModel`, `TrafficModel`, `DataSheetModel` (plus `Theme`, `Util`).
+   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel` (plus `Theme`, `Util`).
 
 Everything below is exact: names are case sensitive.
 
@@ -31,6 +31,15 @@ Everything below is exact: names are case sensitive.
   Actions take `accountId` and `convId` separately.
 - The **selected conversation** is `(currentAccountId, currentConvId)`. Sending
   goes out as the account of the selected conversation.
+- The **split view** shows a second conversation next to it (`second`,
+  `SecondMessagesModel`; also of another account). Each pane is a *pane*: 0 is
+  the selected conversation, 1 the second one. `focusedPane` is the pane the
+  person works in; only the conversation of that pane counts as read (its unread
+  count is zeroed and the backend's `mark_read` is called), a conversation that
+  is shown in the other pane keeps counting new messages until that pane gets
+  the focus. A conversation is in at most one pane: selecting the second pane's
+  conversation in pane 0 moves it over, and `selectSecond` refuses the one of
+  pane 0.
 
 ## Enums (string values)
 
@@ -83,6 +92,16 @@ are the usual `<name>Changed`.
 | `loadExternalOnClick` | bool | external images, link previews and GIFs load only on click (default true); change: `setLoadExternalOnClick` |
 | `notificationHideContent` | bool | notifications without message text (default false); change: `setNotificationHideContent` |
 | `dataSheetAccount` | string | account whose data sheet `DataSheetModel` holds, `""` when none |
+| `fontScale` | int | scale of all text and spacing in percent, 80 to 200 (default 100); `setUi("fontScale", n)`. QML binds `Theme.scale` to `fontScale / 100`; every size derives from it (`Theme.px(n)`) |
+| `compact` | bool | compact view (denser rows and messages, smaller avatars); `setUi("compact", ...)` |
+| `showAbbr` | bool | show the account abbreviation next to its colour dot in the list; `setUi("showAbbr", ...)` |
+| `split` | bool | split view on; shown only when the window is wide enough (`Theme.splitBelow`); `setUi("split", ...)` |
+| `splitRatio` | int | share of the width of pane 0 in percent, 25 to 75 (default 50); `setUi("splitRatio", n)` |
+| `sendMode` | string | `enter` (Enter sends, Shift+Enter breaks the line; default) or `ctrl-enter` (Ctrl+Enter sends, Enter breaks the line); Ctrl+Enter sends in both; `setUi("sendMode", ...)` |
+| `reducedMotion` | string | `system` (default), `on`, `off`; `setUi("reducedMotion", ...)` |
+| `motionReduced` | bool | animations are off: `reducedMotion` is `on`, or `system` and the desktop asks for it (KDE `AnimationDurationFactor=0`, GTK `gtk-enable-animations=false`, read at start). QML binds `Theme.reducedMotion` to it |
+| `second` | string | JSON of the conversation in pane 1, `""` for none: `{"key","accountId","convId","title","accountName","accountColor","accountAbbr","accountState","level","capLinkPreviews"}` |
+| `focusedPane` | int | 0 or 1, the pane the person works in |
 | `screenshotSpec` | string | JSON of the `--screenshot` hook, `""` in normal runs (see below) |
 
 ## Models
@@ -147,6 +166,11 @@ selecting another conversation removes all rows and inserts the new ones.
 (sent, not yet confirmed), `failed`, `externalUnlocked` (bool: the person
 unlocked external content of this message; see "External content").
 
+### `SecondMessagesModel`
+
+The same roles as `MessagesModel`, for the conversation of pane 1 (empty without
+a second pane). The conversation's header data is in `App.second`.
+
 ### `TrafficModel`
 
 Outgoing connections of the last 24 hours, **newest first**; never content.
@@ -204,7 +228,9 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | Call | Effect |
 |---|---|
 | `selectConversation(accountId, convId)` | `convId` `""` deselects. Loads the history, calls `mark_read` at the backend, zeroes the unread locally, fetches the conversation's security info |
-| `sendMessage(accountId, convId, text)` | to that conversation, from its account; ignored when it is not the selected conversation any more (a draft never goes to another one) |
+| `selectSecond(accountId, convId)` | opens a conversation in pane 1 and works in that pane (`focusedPane` 1). `convId` `""` closes pane 1 (pane 0 is worked in again). Refused for an unknown or blocked conversation and for the one of pane 0. Loads the history like `selectConversation`; `mark_read` only while pane 1 is the focused one |
+| `focusPane(n)` | the person works in pane `n` (0, or 1 when a second conversation is open). Its conversation counts as read now: unread zeroed and `mark_read` called when it had unread messages. `selectConversation` focuses pane 0, `selectSecond` pane 1 |
+| `sendMessage(accountId, convId, text)` | to that conversation, from its account; ignored when it is not shown in a pane any more (a draft never goes to another one) |
 | `unlockExternal(accountId, convId, messageId)` | the person clicked "load" for this message (memory only) |
 | `externalContentAllowed(accountId, convId, messageId) -> bool` | `true` when `loadExternalOnClick` is off or the message is unlocked |
 
@@ -225,6 +251,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 |---|---|
 | `init()` | call once from `Main.qml` (`Component.onCompleted`) |
 | `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
+| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
 | `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
 | `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
 | `clearError()` | |
@@ -311,14 +338,34 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
+| `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 
 Command line: `--lang en|de|fr`, `--theme <name>` (the values of `theme`), `--accent <#rrggbb>`
-override the saved language, theme and accent for one run; they are never saved.
+override the saved language, theme and accent for one run; they are never saved. So do
+`--font-scale <80-200>` (percent, `%` allowed), `--compact` and `--split <n>`.
 
-The hook order is: resize, `selectArea`, `selectConversation`, open `view`, then
+The hook order is: resize, `selectArea`, `selectConversation`, `selectSecond`, open `view`, then
 save the picture of the window and quit. `ScreenshotHook.qml` implements it.
+
+## Keyboard, accessibility and display
+
+The shortcuts are fixed and listed in `docs/shortcuts.md` (and in the help dialog,
+Ctrl+/ or ?). QML implements them in `Main.qml`; the core only knows `focusPane`.
+Rules for QML:
+
+- Every interactive item has `Accessible.name` (or a `text`), a role and, where
+  useful, a description. Protection levels always show icon and text, the account
+  dot has its label and abbreviation as accessible name and tooltip (and as text
+  with `showAbbr`).
+- Every control shows a focus ring of at least 3:1 in every theme
+  (`tests/tst_contrast.qml`), is at least 32 px high and wide (`Theme.touchMin`),
+  can be reached with Tab, and dialogs keep the focus inside and give it back.
+- Sizes come from `Theme` (`Theme.px(n)`, `Theme.s1..s6`, `Theme.fontX`), never
+  fixed pixel values for text or for boxes that hold text. Compact view: use
+  `Theme.rowHeight`, `Theme.listAvatar`, `Theme.messageGap`, `Theme.bubblePad`.
+- Animations use `Theme.ms(n)` and stop when `Theme.reducedMotion` is true.
 
 ## `--demo`
 
