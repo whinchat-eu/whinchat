@@ -36,6 +36,20 @@ flatpak uninstall --user -y eu.whinchat.Whinchat   # clean up
 Runtimes and the SDK extension are installed from flathub on first use
 (`--install-deps-from=flathub`). Uncommitted changes are not part of the build.
 
+## Notifications and tray
+
+- Desktop notifications go through the portal `org.freedesktop.portal.Notification`
+  (no permission needed); `--talk-name=org.freedesktop.Notifications` stays for the
+  fallback to the older interface where there is no portal.
+- The tray icon (StatusNotifierItem, through Qt Labs Platform) needs
+  `--talk-name=org.kde.StatusNotifierWatcher`, which the manifest has. Without a tray host
+  the app logs once and closes its window normally. Whether Qt's own item name
+  (`org.kde.StatusNotifierItem-*`) also needs `--own-name` inside the sandbox was not
+  verified (no desktop session on the build machine).
+- The badge on the launcher is a `com.canonical.Unity.LauncherEntry` signal; it needs no
+  permission to send, but the shell must listen for it.
+- The generated tray icon (unread number) is a small PNG under `$XDG_RUNTIME_DIR/whinchat`.
+
 ## Release
 
 Replace the `type: dir` source in the manifest by `type: git` with `url`, `tag` and

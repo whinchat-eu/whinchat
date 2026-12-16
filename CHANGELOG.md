@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-gui`: desktop notifications (freedesktop portal, with a fallback to the older
+  notification interface), a weekly do-not-disturb schedule and the notification settings per
+  area (new settings page "Notifications"), a manual pause (30 minutes, 1 hour, until tomorrow
+  morning) in the rail and the tray menu, rate limits (one per conversation per 3 s, ten a
+  minute, then one summary), a tray icon with the number of unread messages (Qt Labs Platform,
+  no new library; closing to the tray is a setting, off by default), the unread number in the
+  window title and as a launcher badge. Notifications are local and use no network. In `--demo`
+  they are listed on the settings page instead of shown. See `docs/gui-contract.md`.
 - `whinchat-gui`: status sync (per account switches to share a presence change with other accounts
   and to follow others, both off by default, loop-safe), export and import of the settings as a
   JSON file with a preview, undo and placeholders for accounts that need a sign-in (no credential

@@ -12,7 +12,7 @@ QML can be written from this file alone; `docs/gui-contract-requests.md` lists w
    reach the UI thread through `CxxQtThread::queue`; the UI thread never blocks.
 3. **QML** (`qml/`): views, theme, icons. `import eu.whinchat.app` gives the
    singletons `App`, `AccountsModel`, `AreasModel`, `ConversationsModel`,
-   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel` (plus `Theme`, `Util`).
+   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel`, `Notifications` (plus `Theme`, `Util`).
 
 Everything below is exact: names are case sensitive.
 
@@ -333,6 +333,92 @@ applied the previous state is written to `settings-backup.json` in the data
 directory (private); it stays until the next import and serves `undoImport`
 once. If it cannot be written, nothing is applied.
 
+## Notifications, tray and unread number
+
+The core decides about notifications (`core/notify.rs`, plain logic with an injected clock,
+unit-tested without sleeping); the desktop shows them (`core/desktop.rs`). A message of someone
+else produces a notification unless one of these holds: it is the person's own message, the
+conversation is muted (the backend's flag), the account is blocked, the conversation is open in
+the pane the person works in and the window is shown and active (`windowActive`), notifications
+of the account's area are off, the account's own presence is `dnd`, a manual pause lasts, or a
+do-not-disturb rule of the area covers the moment. Nothing is shown for what is skipped, and a
+skipped message does not count toward the limits.
+
+- **What is shown.** Title: the conversation (the sender when the conversation is not in the
+  list yet). Body: the text, in groups and channels `Sender: text`, at most 200 characters, line
+  breaks flattened. With "hide content" (the global switch `notificationHideContent` or the one
+  of the area) the body is the generic text `notify-new-message`. The icon is the application
+  icon. A click (the default action) selects the conversation (`account|conversation` is the
+  action target) and asks the window to show itself (`showRequest`). The notification of a
+  conversation has one id, so a new one replaces the old; opening or reading the conversation
+  withdraws it.
+- **Limits.** One notification per conversation per 3 seconds (the newest message waits for its
+  turn and replaces the shown one), at most 10 a minute; what the limit held back becomes one
+  notification `N new messages` once the minute has room again. A 5 second timer in the core
+  releases waiting notifications and ends a pause.
+- **Areas.** A conversation belongs to the area of its account; an account without an area, and
+  an area without settings of its own, follow "All" (area id `""`). Changing anything for an area
+  gives it its own settings (a copy of "All" first); `resetArea` takes them back. Per area:
+  `enabled` (default on), `hideContent` (default off) and `schedule`, a list of rules
+  `{"days": [1..7], "start": "22:00", "end": "07:00"}` (Monday is 1, local time of the computer;
+  an end that is not after the start runs over midnight into the next day, so a rule on Friday
+  22:00 to 07:00 covers the night to Saturday; at most 16 rules; a rule needs a day and start
+  different from end). Deleting an area deletes its settings.
+- **Pause.** `pause("30m" | "1h" | "tomorrow" | "off")`; "tomorrow" ends at 08:00 local time the
+  next morning. It is not saved (a restart ends it). `pausedUntilMs` is the end, 0 when none.
+- **Saved.** In `gui.json` the key `notifications`: `{"version": 1, "closeToTray": false, "all":
+  {"enabled", "hideContent", "schedule": [...]}, "areas": [{"id", "enabled", "hideContent",
+  "schedule"}]}` (area ids are values, so every key has a fixed name). A missing or wrong value is
+  the default, a newer `version` reads as the defaults. The settings export carries the whole
+  object (it holds no secret and no content); an import shows it as one changed setting
+  `notifications` (text `settings-io-key-notifications`).
+- **Sink.** `NotificationSink` (`send`, `withdraw`, `unread`, `on_activate`) is the only way out.
+  The real one (Linux) uses the portal `org.freedesktop.portal.Notification` and falls back to
+  `org.freedesktop.Notifications` where the portal is absent or refuses; it also emits the
+  `com.canonical.Unity.LauncherEntry` signal with the unread count (badge of the launcher). Without
+  a session bus it does nothing and logs once. Tests use `RecordingSink`; `--demo` records
+  instead of showing and lists the notifications on the settings page (`recordedJson`).
+  Everything is local, no network request is made.
+- **Tray.** `Tray.qml` is a `Qt.labs.platform` `SystemTrayIcon` (a StatusNotifierItem through
+  Qt; Qt Labs Platform is part of Qt Declarative and needs only Qt Widgets, which Qt Base
+  ships; no extra library, no extra crate). Chosen over `ksni` (it would bring `zbus` 5, whose
+  unmaintained crates the project avoids, see `whinchat-backend-corp/Cargo.toml`, and the
+  Unlicense) and over a hand-written DBusMenu. It is loaded
+  through a `Loader` so that a missing module or tray leaves the rest alone; no tray host: the
+  program logs once (`reportTray`) and keeps working. The icon is the application icon; with
+  unread messages it is a generated 64 by 64 badge with the number (`99+` above 99, drawn in
+  `core/trayicon.rs`, written as a PNG in `$XDG_RUNTIME_DIR/whinchat`, `trayIcon` is its
+  `file://` address). Menu: Open, Pause notifications (30 minutes, 1 hour, until tomorrow,
+  resume), Quit. A click on the icon shows the window. "Closing the window keeps Whinchat in the
+  tray" (`closeToTray`, default off) hides the window instead of closing it, only while a tray
+  exists.
+- **Window title** is `(N) Whinchat` while `Notifications.unread` is above 0.
+
+`Notifications` singleton:
+
+| Name | Type | Meaning |
+|---|---|---|
+| `prefsJson` | string | the saved `notifications` object (above) |
+| `pausedUntilMs` | double | end of the manual pause (ms since the epoch), 0 for none |
+| `closeToTray` | bool | the tray choice |
+| `unread` | int | unread of all accounts (same as `App.allUnread`) |
+| `trayIcon` | string | `file://` address of the badge icon, `""` for the plain application icon |
+| `showRequest` | int | grows when the window is to be shown (click on a notification, tray Open); `Main.qml` shows, raises and activates the window |
+| `recordedJson` | string | `[{"title","body"}]` of what a recording sink got (`--demo`); `""` for the real sink |
+| `trayAvailable` | bool | set by `reportTray`; the settings page notes when there is no tray |
+
+| Call | Effect |
+|---|---|
+| `init()` | call once from `Main.qml` after `App.init()` |
+| `setEnabled(areaId, on)`, `setHideContent(areaId, on)` | `areaId` `""` is "All" |
+| `setSchedule(areaId, rulesJson)` | replaces the rules of the area; broken rules are dropped |
+| `resetArea(areaId)` | the area follows "All" again |
+| `setCloseToTray(on)` | saved |
+| `pause(how)` | see above; an unknown `how` is ignored |
+| `windowActive(on)` | `Main.qml` reports whether the window is shown and active |
+| `openConversation(accountId, convId)`, `showWindow()` | what a click on a notification or the tray does (select, then `showRequest`) |
+| `reportTray(available)` | the tray icon is there or not; logs once when not |
+
 ## Update check
 
 Off by default. When the person switches it on (`setCheckUpdates`), the core
@@ -435,8 +521,7 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`; the hook opens it (`--view name`) |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 
@@ -482,7 +567,7 @@ Events of the demo backends include traffic records, so `TrafficModel` fills.
 
 ## Rules
 
-- Every visible text comes from `tr`/`trArgs` (Fluent). No literal UI text in QML.
+- Every visible text comes from `tr`/`trArgs` (Fluent). The texts of notifications, the tray and the window title are the `notify-*`, `tray-*` and `window-title-*` families of `gui.ftl`; the French ones are machine translated and marked. No literal UI text in QML.
 - Colours, spacing, radii and fonts come from the `Theme` singleton only; its colours
   come from the theme file (`docs/themes.md`), never from literals in components.
   Account colours are data (`#rrggbb` from the model); derive text colour for
