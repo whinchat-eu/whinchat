@@ -40,8 +40,9 @@ What exists today:
   people. It asks for the homeserver address; the sign-in is kept in the system
   keyring and the SDK's encrypted store. Limits: no single sign-on (SSO/OIDC),
   no key backup or recovery key, verification of a person needs an existing
-  direct chat, and the interface has no password form yet (the trait method
-  `sign_in_with_password` is there).
+  direct chat. The interface asks for server, user name and password (no
+  browser step), and the verification has no dialog in the interface yet (the
+  trait methods and events are there).
 - `whinchat-cli`: a small command-line client on top of the trait.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
@@ -96,9 +97,8 @@ typing indicator, reactions, link previews or calls, and its rooms are not
 end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
 room are the homeserver's business, not a Whinchat connection). The transport
-report for a Matrix account comes from a separate TLS probe of that
-homeserver, because the SDK's own HTTP session cannot be inspected, so the
-quantum-safe check judges the probe, not the SDK's connection. The command line client works with one Teams account
+report for a Matrix account comes from the real connection of the SDK's HTTP
+client (see `docs/tls.md`). The command line client works with one Teams account
 (`--profile` keeps separate sign-ins).
 
 ## Build and test

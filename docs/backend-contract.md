@@ -73,7 +73,8 @@ Rules that hold for everything below:
 name and a password (Matrix). The password is used for this one call and is
 never stored or logged; only what the service hands back (a token) is kept, in
 the keyring. A wrong password fails with `PermissionDenied`. The interface
-shows a name and password form when the flag is set; browser and device-code
+shows a server, name and password form (`beginPasswordSignIn`, see
+`docs/gui-contract.md`) for a backend that is listed with `needsPassword`; browser and device-code
 sign-in stay as they are.
 
 ## Verification of keys (`device_verification`)
