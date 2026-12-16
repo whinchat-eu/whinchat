@@ -581,6 +581,13 @@ pub async fn fun_media_file(url: &str, cache_dir: &Path) -> Result<PathBuf> {
     if let Some(p) = kept_picture(&base, false) {
         return Ok(p);
     }
+    // (A kept connection to the GIF host was checked when it was opened, so
+    // the switch is asked here too.)
+    anyhow::ensure!(
+        crate::security::Guard::current()
+            .feature_allowed(whinchat_protocol::privacy::feature::GIFS),
+        "GIFs are switched off"
+    );
     // GIFs on screen keep their files: QMovie opens the file again each
     // time a GIF starts over (Codex on #275).
     let keep: std::collections::HashSet<std::ffi::OsString> = pinned_fun_media()

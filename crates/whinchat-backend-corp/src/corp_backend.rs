@@ -547,8 +547,10 @@ impl Backend for CorpBackend {
         account: &'a AccountId,
         policy: &'a SecurityPolicy,
     ) -> BoxFuture<'a, Result<()>> {
-        // (Connections that are open keep serving until they close: the
-        // policy decides every new connection.)
+        // (The policy decides every new connection. A change makes the
+        // shared clients start new ones and the push socket reconnect, see
+        // [`Guard::set_policy`]; a client someone still holds keeps its old
+        // connections until it is dropped.)
         self.scoped(async move {
             Self::holds(account)?;
             Guard::current().set_policy(*policy);

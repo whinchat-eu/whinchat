@@ -523,6 +523,8 @@ where
     F: std::future::Future<Output = ()>,
 {
     let signed_in_at = crate::auth::session();
+    // (Before anything connects: a change during the connect ends the session too.)
+    let mut rules = rules_seen_now();
     let config = config_with_live_token().await?;
     let token = config
         .get_skype_token()
@@ -596,10 +598,27 @@ where
                 }
                 break DisconnectReason::Error(anyhow::anyhow!("Session max age reached"));
             }
+            _ = rules.changed() => break rules_changed(),
             () = shutdown() => break DisconnectReason::Shutdown,
         }
     };
     Ok(reason)
+}
+
+/// The guard's rules as they are now, for a session to notice a change
+/// that comes after (see [`rules_changed`]).
+fn rules_seen_now() -> tokio::sync::watch::Receiver<u64> {
+    let mut rules = crate::security::Guard::current().socket_rules();
+    rules.borrow_and_update();
+    rules
+}
+
+/// A socket checked at connect time under rules that moved since: it ends
+/// and the next one is made under the new rules.
+fn rules_changed() -> DisconnectReason {
+    DisconnectReason::Error(anyhow::anyhow!(
+        "The security or privacy rules changed; reconnecting"
+    ))
 }
 
 /// Run one full Trouter session: negotiate, connect, event loop.
@@ -614,6 +633,8 @@ where
     // Reload config each attempt so we pick up refreshed tokens; renew them
     // first if the Skype token has lapsed (long-running hosts outlive it).
     let signed_in_at = crate::auth::session();
+    // (Before anything connects: a change during the connect ends the session too.)
+    let mut rules = rules_seen_now();
     let config = config_with_live_token().await?;
 
     let skype_token = config.get_skype_token().with_context(|| {
@@ -865,6 +886,7 @@ where
             }, if awaiting_ack.is_some() => {
                 break DisconnectReason::Error(anyhow::anyhow!("user.activity not acknowledged in 10 s"));
             }
+            _ = rules.changed() => break rules_changed(),
             _ = heartbeat.tick() => {
                 if !signed_in(signed_in_at) {
                     break DisconnectReason::Shutdown;

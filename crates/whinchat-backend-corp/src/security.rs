@@ -22,8 +22,11 @@
 //! before the real connection is opened.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
@@ -105,6 +108,13 @@ struct Shared {
     enforce_sheet: bool,
     policy: RwLock<SecurityPolicy>,
     privacy: RwLock<PrivacySettings>,
+    /// Counts the changes of the policy and the privacy settings: a shared
+    /// client is built again when it moved, because a kept connection was
+    /// checked under the old rules and is not asked again.
+    generation: AtomicU64,
+    /// Counts the changes that a push socket that is up must see to
+    /// reconnect: a new policy, or presence switched on or off.
+    socket_rules: watch::Sender<u64>,
     traffic: TrafficLog,
     probes: Mutex<HashMap<(String, u16), Probed>>,
     /// The host of the push socket last connected to.
@@ -140,6 +150,8 @@ impl Guard {
             enforce_sheet,
             policy: RwLock::new(SecurityPolicy::default()),
             privacy: RwLock::new(PrivacySettings::default()),
+            generation: AtomicU64::new(0),
+            socket_rules: watch::channel(0).0,
             traffic,
             probes: Mutex::new(HashMap::new()),
             socket_host: Mutex::new(None),
@@ -166,12 +178,37 @@ impl Guard {
         &self.0.traffic
     }
 
+    /// Replaces the policy. A real change makes shared clients start new
+    /// connections ([`Self::generation`]) and a push socket reconnect.
     pub fn set_policy(&self, policy: SecurityPolicy) {
-        *self
+        let mut now = self
             .0
             .policy
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = policy;
+            .unwrap_or_else(PoisonError::into_inner);
+        if *now == policy {
+            return;
+        }
+        *now = policy;
+        drop(now);
+        self.0.generation.fetch_add(1, Ordering::SeqCst);
+        self.0.socket_rules.send_modify(|g| *g += 1);
+    }
+
+    /// How often the policy or the privacy settings changed. Connections
+    /// are checked when they are opened and then kept (90 s idle, longer
+    /// while used), so what holds them (the shared clients, see
+    /// [`crate::auth::token_hosts`]) is built again when this moved.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.0.generation.load(Ordering::SeqCst)
+    }
+
+    /// Moves when a push socket that is up has to reconnect to follow the
+    /// rules (a new policy, presence switched on or off).
+    #[must_use]
+    pub fn socket_rules(&self) -> watch::Receiver<u64> {
+        self.0.socket_rules.subscribe()
     }
 
     #[must_use]
@@ -179,12 +216,26 @@ impl Guard {
         *self.0.policy.read().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Replaces the privacy settings. A real change makes shared clients
+    /// start new connections ([`Self::generation`]), and a push socket
+    /// reconnect when presence was switched on or off.
     pub fn set_privacy(&self, privacy: PrivacySettings) {
-        *self
+        let mut now = self
             .0
             .privacy
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = privacy;
+            .unwrap_or_else(PoisonError::into_inner);
+        if *now == privacy {
+            return;
+        }
+        let presence =
+            now.feature_enabled(feature::PRESENCE) != privacy.feature_enabled(feature::PRESENCE);
+        *now = privacy;
+        drop(now);
+        self.0.generation.fetch_add(1, Ordering::SeqCst);
+        if presence {
+            self.0.socket_rules.send_modify(|g| *g += 1);
+        }
     }
 
     #[must_use]

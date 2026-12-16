@@ -452,6 +452,35 @@ fn privacy_switches_decide_what_is_sent() {
 }
 
 #[test]
+fn changed_rules_are_counted_and_only_some_reach_a_socket() {
+    let g = Guard::new(sheet("messages", false, &[HOST]), TrafficLog::new());
+    let (mut socket, start) = (g.socket_rules(), g.generation());
+    // The same rules again are no change.
+    g.set_policy(g.policy());
+    g.set_privacy(g.privacy());
+    assert_eq!(g.generation(), start);
+    assert!(!socket.has_changed().unwrap());
+    // Typing is no concern of a socket, but of the kept connections.
+    let mut p = g.privacy();
+    p.typing_indicator = false;
+    g.set_privacy(p.clone());
+    assert_eq!(g.generation(), start + 1);
+    assert!(!socket.has_changed().unwrap());
+    // Presence and the policy end the socket's session.
+    p.disabled_features.insert(feature::PRESENCE.into());
+    g.set_privacy(p);
+    assert_eq!(g.generation(), start + 2);
+    assert!(socket.has_changed().unwrap());
+    socket.borrow_and_update();
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    assert_eq!(g.generation(), start + 3);
+    assert!(socket.has_changed().unwrap());
+}
+
+#[test]
 fn the_weakest_transport_has_the_lowest_version_then_a_classical_exchange() {
     let hs = |v: &str, g: &str| Handshake {
         version: v.into(),
