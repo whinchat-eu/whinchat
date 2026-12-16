@@ -620,7 +620,8 @@ pub fn recording_summary(content: &str, organizer: Option<&str>) -> Option<Strin
 /// "Unknown"; None when there's nothing to show (deleted, or no text).
 fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Option<MessageInfo> {
     let text = view.text.trim();
-    if view.deleted || text.is_empty() {
+    // (A message that is only a file has no text and is shown.)
+    if view.deleted || (text.is_empty() && view.files.is_empty()) {
         return None;
     }
     let sender = if !view.sender.trim().is_empty() {
@@ -652,6 +653,7 @@ fn tui_message(view: super::messages::MessageView, own_name: Option<&str>) -> Op
             Vec::new()
         },
         files: view.files.iter().map(|f| f.name.clone()).collect(),
+        file_records: view.files.clone(),
     })
 }
 
@@ -2800,6 +2802,9 @@ pub struct MessageInfo {
     pub html: String,
     pub flow: Vec<super::messages::FlowPart>,
     pub files: Vec<String>,
+    /// The same files in detail (addresses, preview), for the trait's
+    /// attachment list.
+    pub file_records: Vec<super::files::FileAttachment>,
 }
 
 /// List recent chats and return structured data.

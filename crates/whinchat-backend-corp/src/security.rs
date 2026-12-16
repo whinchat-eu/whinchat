@@ -68,6 +68,9 @@ pub enum Refusal {
     FeatureOff(String, String),
     /// The connection target could not be read, so it can't be checked.
     Unreadable,
+    /// An attachment names a host that is not one the service stores
+    /// attachments on (a third party's address in a message).
+    NotAttachmentHost(String),
 }
 
 impl std::fmt::Display for Refusal {
@@ -83,6 +86,12 @@ impl std::fmt::Display for Refusal {
             Self::NotInSheet(h) => write!(f, "Refused {h}: not a host of the data sheet"),
             Self::FeatureOff(h, k) => write!(f, "Refused {h}: the feature {k} is switched off"),
             Self::Unreadable => f.write_str("Refused a connection to an unreadable address"),
+            Self::NotAttachmentHost(h) => {
+                write!(
+                    f,
+                    "Refused {h}: not a host the service keeps attachments on"
+                )
+            }
         }
     }
 }
@@ -97,7 +106,7 @@ impl Refusal {
             Self::Unprotected(_) | Self::NotQuantumSafe(_) | Self::KeyExchangeUnknown(_) => {
                 ErrorKind::InsecureConnection
             }
-            Self::FeatureOff(..) => ErrorKind::PermissionDenied,
+            Self::FeatureOff(..) | Self::NotAttachmentHost(_) => ErrorKind::PermissionDenied,
             Self::NotInSheet(_) | Self::Unreadable => ErrorKind::Service,
         }
     }
