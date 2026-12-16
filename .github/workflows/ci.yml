@@ -45,6 +45,14 @@ jobs:
       - run: tools/check-gui-texts.sh
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  gui-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window
+      - run: tools/run-gui-tests.sh
+
   audit:
     runs-on: ubuntu-latest
     steps:
