@@ -10,9 +10,9 @@
 A multi-protocol desktop messenger for Linux, written in Rust.
 
 Whinchat brings conversations from several services together in one
-place. Microsoft Teams is the first supported backend; Nextcloud Talk
-is planned. The protocol layer is kept separate from the interface so
-that further services can be added without touching the UI.
+place. Microsoft Teams and Nextcloud Talk (on a server you run yourself) are
+supported. The protocol layer is kept separate from the interface so that
+further services can be added without touching the UI.
 
 Whinchat is an independent project. It is not affiliated with,
 endorsed by, or supported by Microsoft or any other service provider
@@ -28,22 +28,61 @@ What exists today:
 - `whinchat-protocol`: the `Backend` trait, its error, event and data
   types, and the Fluent localisation scaffold. A UI talks to this crate only.
 - `whinchat-backend-corp`: the Microsoft Teams backend, implementing the trait
-  (accounts, conversations, messages, presence, live events).
+  (accounts, conversations, messages, presence, live events). Its state is kept
+  per instance, so several Teams accounts can run in one process.
+- `whinchat-backend-selfhosted`: the Nextcloud Talk backend (backend id `talk`):
+  sign-in with Login Flow v2, rooms, messages, presence. It asks for the
+  server address before sign-in.
 - `whinchat-cli`: a small command-line client on top of the trait.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English
-  and German texts (Fluent), light and dark theme. Several backends can run at
-  the same time; `whinchat --demo` starts with synthetic data and no network.
+  and German texts (Fluent), light and dark theme. `whinchat --demo` starts
+  with synthetic data and no network. See the next section for accounts,
+  protection levels and privacy.
+
+### Accounts, protection and privacy
+
+- **Several accounts at once.** Any number of accounts of both backends, for
+  example two Teams accounts of different tenants next to a Nextcloud Talk
+  account. Each account has its own name, colour and abbreviation, shown as a
+  badge in the merged conversation list.
+- **Areas.** Accounts can be grouped into areas (for example Work and Private)
+  that you create yourself. An area shows only the conversations of its
+  accounts; "All" shows everything.
+- **Protection levels.** Every account and conversation shows one of four
+  levels, each with its own padlock icon, a label and a tooltip: unprotected,
+  encrypted (protected in transit, the provider can read messages), end-to-end
+  encrypted, and quantum-safe (end-to-end encrypted, with post-quantum
+  cryptography in the end-to-end method and in the transport). The level
+  is taken from what the connection negotiated (TLS version, key exchange),
+  not from configuration; a details dialog shows the facts. A backend that
+  reports nothing shows "unknown".
+- **Unprotected connections are blocked by default.** The account is marked as
+  blocked until you allow it for that account, behind a warning. Certificate
+  checks cannot be switched off, and the lowest TLS version accepted is 1.2.
+- **Optional quantum-safe-only mode.** A global setting that refuses every
+  connection without a post-quantum key exchange (off by default).
+- **Privacy settings.** Per account: read receipts and typing indicator, and
+  every optional feature of the data sheet (for example link previews, GIFs, external
+  images, presence). Globally: load external content only on click (on by
+  default), notifications without message text, and "delete all local data".
+- **Data sheet.** For each account, which feature talks to which hosts, which
+  kinds of data it sends, whether a host belongs to a third party and whether
+  you can switch the feature off.
+- **Local connection log.** The outgoing connections of the last 24 hours
+  (time, host, feature, data category, bytes sent and received, account),
+  kept on this machine. It never holds message content.
 
 <p align="center">
   <img src="docs/screenshots/demo-light.png" alt="Whinchat with demo data, light theme" width="48%">
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits: one Teams account per process (the backend code keeps its state
-per process; use `--profile` with the command line client for more), and no
-attachments, reactions or calls yet.
+Known limits: no attachments, reactions or calls yet. Nextcloud Talk has no
+typing indicator, reactions, link previews or calls, and its rooms are not
+end-to-end encrypted. The command line client works with one Teams account
+(`--profile` keeps separate sign-ins).
 
 ## Build and test
 
@@ -66,6 +105,16 @@ scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 After `scripts/dev.sh install` Whinchat is in the application menu, or run
 `whinchat`. Options: `--demo`, `--lang en|de`, `--theme system|light|dark`,
 `--settings <file>`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
+
+The QML unit tests run headless with `tools/run-gui-tests.sh` (needs Qt 6's
+`qmltestrunner`; extra options such as `-input <file>` go to the runner).
+
+## Test instance for Nextcloud Talk
+
+`scripts/talk-instance.sh up` starts a throw-away Nextcloud with Talk in a
+container on `127.0.0.1` for integration tests, with synthetic users and a
+self-signed certificate; `down` removes it. Details and the facts verified
+against it are in `docs/talk-test-instance.md`.
 
 ## Command line
 
@@ -124,7 +173,10 @@ Artwork and fonts shipped with the program:
   reserved as trademarks; the licence grants no right to use them in a way that
   suggests an official or endorsed product.
 - The icons in `crates/whinchat-gui/qml/assets/icons` are Phosphor Icons,
-  Copyright (c) 2023 Phosphor Icons, MIT licence.
+  Copyright (c) 2023 Phosphor Icons, MIT licence, except the four
+  `security-*.svg` files for the protection levels: they are original drawings
+  of the project and fall under the licence of this repository
+  (GPL-3.0-or-later).
 - The fonts in `crates/whinchat-gui/qml/assets/fonts` are Atkinson Hyperlegible
   (Regular and Bold), Copyright 2020 Braille Institute of America, Inc., SIL
   Open Font License 1.1.
