@@ -914,10 +914,13 @@ async fn presence_follows_the_privacy_settings() {
     a.set_privacy(&ame, &PrivacySettings::default())
         .await
         .unwrap();
-    // (Synapse keeps a freshly active user online until it was offline once.)
-    for p in [Presence::Offline, Presence::Away, Presence::Available] {
-        // The sync loop's own requests count as activity and may flip the state
-        // back right after it was set, so set again a few times.
+    // Synapse keeps a user online for as long as a sync request of the user is in
+    // flight, so "offline" cannot be read back while the sync loop runs; the
+    // request is still accepted. Away and online do stick.
+    a.set_presence(&ame, Some(Presence::Offline)).await.unwrap();
+    for p in [Presence::Away, Presence::Available] {
+        // The sync loop's own requests may flip the state back right after it was
+        // set, so set again a few times.
         let mut seen = None;
         for _ in 0..10 {
             a.set_presence(&ame, Some(p)).await.unwrap();
