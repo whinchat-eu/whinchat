@@ -1,0 +1,25 @@
+pkgbase = whinchat
+	pkgdesc = Multi-protocol desktop messenger (Qt Quick, Rust)
+	pkgver = 0.1.0alpha.1
+	pkgrel = 1
+	url = https://whinchat.eu
+	arch = x86_64
+	license = GPL-3.0-or-later
+	makedepends = cargo
+	makedepends = gcc
+	makedepends = pkgconf
+	makedepends = qt6-tools
+	makedepends = qt6-shadertools
+	depends = qt6-base
+	depends = qt6-declarative
+	depends = qt6-svg
+	depends = qt6-webengine
+	depends = openssl
+	depends = dbus
+	depends = gnome-keyring
+	optdepends = keepassxc: Secret Service provider instead of gnome-keyring
+	options = !lto
+	source = whinchat-0.1.0-alpha.1.tar.gz::https://github.com/whinchat/whinchat/archive/v0.1.0-alpha.1.tar.gz
+	sha256sums = REPLACE_AT_RELEASE
+
+pkgname = whinchat
