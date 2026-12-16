@@ -12,6 +12,7 @@ use whinchat_backend_selfhosted::TalkFactory;
 use whinchat_protocol::BackendFactory;
 
 use crate::core::demo::DemoFactory;
+use crate::core::notify::{Clock, NotificationSink, RecordingSink, SystemClock};
 use crate::core::options::Options;
 use crate::core::{CoreConfig, LocalPaths};
 
@@ -31,6 +32,32 @@ fn profile_dir() -> core::ProfileDir {
         "talk" => talk.profile_file(profile),
         _ => None,
     })
+}
+
+/// Seconds the local time is ahead of UTC, as Qt knows it.
+fn local_offset() -> i32 {
+    cxx_qt_lib::QDateTime::current_date_time().offset_from_utc()
+}
+
+/// Where notifications go: the desktop, or in the demo a list that the settings page shows.
+fn notification_sink(demo: bool, rt: &tokio::runtime::Handle) -> Arc<dyn NotificationSink> {
+    if demo {
+        return Arc::new(RecordingSink::default());
+    }
+    #[cfg(target_os = "linux")]
+    return Arc::new(core::desktop::DbusSink::start(rt));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = rt;
+        Arc::new(crate::core::notify::NullSink)
+    }
+}
+
+/// The private directory of the tray icon with the unread number: the runtime directory.
+fn tray_dir(demo: bool) -> Option<PathBuf> {
+    let base = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    (!demo && std::path::Path::new(&base).is_absolute())
+        .then(|| PathBuf::from(base).join("whinchat"))
 }
 
 fn local_paths(options: &Options) -> LocalPaths {
@@ -127,6 +154,11 @@ fn main() {
             release_provider: (!options.demo)
                 .then(|| Arc::new(core::update::Github) as Arc<dyn core::update::ReleaseProvider>),
             app_version: None,
+            notify_sink: Some(notification_sink(options.demo, rt.handle())),
+            clock: Some(Arc::new(SystemClock {
+                offset: local_offset,
+            }) as Arc<dyn Clock>),
+            tray_dir: tray_dir(options.demo),
         },
         Arc::new(bridge::notify_change),
     );

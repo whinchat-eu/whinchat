@@ -13,6 +13,7 @@ use whinchat_protocol::{
     ProtectionLevel, SecurityInfo, SecurityPolicy, Verification,
 };
 
+use super::notify::Incoming;
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::Settings;
 use super::store::{self, AccountMeta, Area, StoreData};
@@ -237,9 +238,12 @@ pub struct Applied {
     pub reload: bool,
     /// A traffic entry to append to the file.
     pub traffic: Option<TrafficEntry>,
+    /// A new message of someone else: the notification logic decides about it.
+    pub notify: Option<Incoming>,
 }
 
 mod extras;
+mod notices;
 
 use extras::Extras;
 
@@ -888,7 +892,10 @@ impl State {
                     s.presence = presence;
                 }
             }
-            Event::Message(m) => applied.reload = self.apply_message(key, &m),
+            Event::Message(m) => {
+                applied.notify = self.incoming_of(key, &m);
+                applied.reload = self.apply_message(key, &m);
+            }
             Event::Unread {
                 conversation,
                 count,

@@ -20,6 +20,8 @@ use whinchat_protocol::{
     SignInPrompt, option,
 };
 
+mod notifications;
+
 use super::backup::{self, Backup, Parsed};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
@@ -30,7 +32,7 @@ use super::traffic::{self, TrafficEntry, TrafficLog};
 use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
-use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
+use super::{BackendInfo, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot};
 
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
@@ -40,6 +42,9 @@ const PRESENCE_SETTLE: Duration = Duration::from_secs(2);
 
 /// How often it is looked at whether the update check is due.
 const UPDATE_POLL: Duration = Duration::from_secs(3600);
+
+/// How often waiting notifications and the end of a pause are looked at.
+const NOTIFY_EVERY: Duration = Duration::from_secs(5);
 
 /// How often the traffic log is cut to 24 hours.
 const PRUNE_EVERY: Duration = Duration::from_secs(600);
@@ -107,6 +112,8 @@ struct Inner {
     checking: std::sync::atomic::AtomicBool,
     /// The version of this program.
     app_version: Version,
+    /// Notifications, the pause, the tray's unread number.
+    notify: notifications::Notify,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -149,7 +156,11 @@ impl Drop for Busy {
 impl Inner {
     /// Changes the state, then tells the UI (after the lock is released).
     fn update<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
-        let r = f(&mut lock(&self.state));
+        let (r, unread) = {
+            let mut state = lock(&self.state);
+            (f(&mut state), state.unread_total())
+        };
+        self.notify_unread(unread);
         (self.on_change)();
         r
     }
@@ -535,7 +546,18 @@ impl Inner {
                     tracing::debug!("ignored the echo of a presence set by {origin:?}");
                     continue;
                 }
+                // Read elsewhere: the notification of that conversation goes.
+                if let Event::Unread {
+                    conversation,
+                    count: 0,
+                } = &event
+                {
+                    inner.notify_read(&k, &conversation.0);
+                }
                 let applied = inner.update(|s| s.apply_event(&k, event));
+                if let Some(incoming) = &applied.notify {
+                    inner.notify_incoming(incoming);
+                }
                 if applied.reload {
                     inner.reload_conversations(&k).await;
                 }
@@ -559,6 +581,7 @@ impl Inner {
 
     /// Loads the history of a conversation that a pane shows now.
     fn load_history(self: &Arc<Self>, job: SelectJob) {
+        self.notify_read(&job.account_key, &job.conversation.0);
         let inner = self.clone();
         self.spawn(async move {
             let Some(instance) = inner.instance(&job.account_key) else {
@@ -608,6 +631,7 @@ impl Inner {
         let Some(job) = self.update(|s| s.set_focus(pane)) else {
             return;
         };
+        self.notify_read(&job.account_key, &job.conversation.0);
         let inner = self.clone();
         self.spawn(async move {
             if let Some(instance) = inner.instance(&job.account_key) {
@@ -879,6 +903,7 @@ impl Inner {
         let before = self.read(State::store_data);
         let before_quantum = self.read(|s| s.require_quantum_safe);
         self.update(|s| s.apply_import(&settings, &store));
+        self.notify_reload(&settings);
         let quantum = settings.require_quantum_safe;
         self.save_settings(|f| *f = settings);
         self.persist_store();
@@ -1317,6 +1342,7 @@ impl Inner {
                     // none can bring a file back.
                     let defaults = Settings::defaults(io.lang_env.as_deref());
                     *lock(&io.saved) = defaults.clone();
+                    io.notify_reload(&defaults);
                     io.update(|s| {
                         s.reset(&defaults);
                         if wiped.is_err() {
@@ -1412,6 +1438,7 @@ impl Inner {
             Command::DeleteArea(id) => {
                 let c = self.update(|s| s.delete_area(&id));
                 stored(self, c);
+                self.notify_forget_area(&id);
             }
             Command::SelectArea(id) => self.update(|s| s.select_area(&id)),
             Command::Select {
@@ -1464,6 +1491,7 @@ impl Inner {
                 self.update(|s| s.load_external_on_click = on);
                 self.save_switches();
             }
+            Command::Notify(c) => self.notify_command(c),
             Command::SetNotificationHideContent(on) => {
                 self.update(|s| s.notification_hide_content = on);
                 self.save_switches();
@@ -1611,6 +1639,8 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let notify =
+            notifications::Notify::new(config.notify_sink, config.clock, config.tray_dir, &saved);
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -1633,7 +1663,20 @@ impl Core {
             update_stored: Mutex::new(stored_update.clone()),
             checking: std::sync::atomic::AtomicBool::new(false),
             app_version,
+            notify,
         });
+        let activate = Arc::downgrade(&inner);
+        inner
+            .notify
+            .sink()
+            .on_activate(Arc::new(move |account, conversation| {
+                if let Some(inner) = activate.upgrade() {
+                    inner.notify_command(NotifyCommand::Open {
+                        account: account.to_string(),
+                        conversation: conversation.to_string(),
+                    });
+                }
+            }));
         inner.update(|s| {
             s.set_update_enabled(stored_update.enabled);
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
@@ -1656,6 +1699,7 @@ impl Core {
         inner.rewrite_traffic();
         Self::prune_periodically(&inner);
         Self::check_updates_periodically(&inner);
+        Self::notify_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -1668,6 +1712,18 @@ impl Core {
                 if inner.update(|s| s.prune_traffic(now_ms())) {
                     inner.rewrite_traffic();
                 }
+            }
+        });
+    }
+
+    /// Releases notices that waited for their turn and ends a pause on time.
+    fn notify_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(NOTIFY_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.notify_tick();
             }
         });
     }
@@ -1689,6 +1745,17 @@ impl Core {
     /// A user action. Never blocks; the work runs on the tokio runtime.
     pub fn dispatch(&self, command: Command) {
         self.inner.dispatch(command);
+    }
+
+    /// What the `Notifications` singleton shows.
+    pub fn notify_view(&self) -> NotifyView {
+        self.inner.notify_view()
+    }
+
+    /// One step of the timer that releases waiting notices (tests drive it by hand).
+    #[cfg(test)]
+    pub fn notify_tick(&self) {
+        self.inner.notify_tick();
     }
 
     pub fn snapshot(&self) -> Snapshot {

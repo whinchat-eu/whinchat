@@ -53,6 +53,7 @@ pub const VIEWS: &[&str] = &[
     "addAccount",
     "backup",
     "privacy",
+    "notifications",
     "quickSwitcher",
     "shortcutHelp",
 ];
