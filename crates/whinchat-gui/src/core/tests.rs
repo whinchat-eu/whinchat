@@ -1,41 +1,29 @@
-//! Tests of the state, the hub and the contract's JSON shape, with a fake
-//! backend that a test scripts.
+//! Tests of the state and of the hub with fake backends that a test scripts.
+//! Files only ever go to temporary directories.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
+use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, Capabilities, ConnectionState,
-    Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Message,
-    MessageId, Presence, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
+    ConnectionState, Conversation, ConversationId, ConversationKind, DataCategory, DataFlow,
+    DataSheet, EndToEndInfo, Error, ErrorKind, Event, Message, MessageId, Presence,
+    PrivacySettings, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt,
+    TrafficRecord, TransportInfo, Verification,
 };
 
 use super::settings::{Settings, temp_dir};
-use super::state::{State, presence_from_name, presence_name};
-use super::{Command, Core, SettingsStore, Snapshot, ids};
+use super::state::{AccState, Init, State, conv_key, presence_from_name, presence_name};
+use super::store::{AccountMeta, Area, StoreData};
+use super::traffic::TrafficLog;
+use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
 
-// ---- the fake backend ----
-
-type Gate<T> = Mutex<Option<oneshot::Receiver<T>>>;
-
-struct Fake {
-    id: &'static str,
-    accounts: Mutex<std::result::Result<Vec<Account>, ErrorKind>>,
-    convs: Mutex<Vec<Conversation>>,
-    history: Mutex<HashMap<String, Vec<Message>>>,
-    send_result: Mutex<Option<ErrorKind>>,
-    send_gate: Gate<()>,
-    presence: Mutex<Presence>,
-    calls: Mutex<Vec<String>>,
-    events_tx: Mutex<Option<mpsc::UnboundedSender<Event>>>,
-    prompt: Mutex<SignInPrompt>,
-    begin_error: Mutex<Option<ErrorKind>>,
-    complete_gate: Gate<std::result::Result<Account, ErrorKind>>,
-}
+// ---- helpers ----
 
 fn account(id: &str, name: &str) -> Account {
     Account {
@@ -73,11 +61,804 @@ fn msg(conversation: &str, id: &str, text: &str, from_me: bool, at: i64) -> Mess
     }
 }
 
+fn all_caps() -> Capabilities {
+    Capabilities {
+        calendar: true,
+        calls: true,
+        reactions: true,
+        attachments: true,
+        read_receipts: true,
+        typing_indicator: true,
+        presence: true,
+        link_previews: true,
+    }
+}
+
+fn flow(feat: &str, optional: bool, third: bool) -> DataFlow {
+    DataFlow {
+        feature: feat.into(),
+        hosts: vec![
+            format!("{feat}.example.invalid"),
+            "b.example.invalid".into(),
+        ],
+        categories: vec![DataCategory::Messages, DataCategory::Metadata],
+        third_party: third,
+        optional,
+    }
+}
+
+fn sheet() -> DataSheet {
+    DataSheet {
+        backend: "corp".into(),
+        flows: vec![
+            flow("messages", false, false),
+            flow(feature::GIFS, true, true),
+            flow(feature::READ_RECEIPTS, true, false),
+        ],
+    }
+}
+
+fn info(secure: bool, pq: bool, e2e: bool) -> SecurityInfo {
+    SecurityInfo {
+        transport: TransportInfo {
+            secure,
+            tls_version: secure.then(|| "TLS 1.3".into()),
+            key_exchange: secure.then(|| "X25519".into()),
+            post_quantum: pq,
+            host: "chat.example.invalid".into(),
+        },
+        end_to_end: EndToEndInfo {
+            enabled: e2e,
+            method: e2e.then(|| "MLS".into()),
+            post_quantum: e2e && pq,
+            verification: if e2e {
+                Verification::Verified
+            } else {
+                Verification::NotApplicable
+            },
+        },
+    }
+}
+
+fn record(t: i64, host: &str) -> TrafficRecord {
+    TrafficRecord {
+        time_ms: t,
+        host: host.into(),
+        feature: "messages".into(),
+        category: DataCategory::Messages,
+        bytes_out: 5,
+        bytes_in: 7,
+    }
+}
+
+// ---- the state ----
+
+fn state() -> State {
+    State::new(Init {
+        backends: vec![BackendInfo::of("corp")],
+        store: StoreData::default(),
+        settings: &Settings::defaults(Some("en")),
+        language: "en",
+        theme: "system",
+        traffic: TrafficLog::default(),
+    })
+}
+
+/// Adds a running account; returns its id.
+fn add(s: &mut State, profile: &str, name: &str) -> String {
+    let mut meta = AccountMeta::new("corp", profile);
+    s.complete_meta(&mut meta, None, name);
+    let key = meta.id.clone();
+    assert!(s.add_slot(
+        meta,
+        account(&format!("{profile}-acct"), name),
+        all_caps(),
+        sheet()
+    ));
+    key
+}
+
+fn with_convs(s: &mut State, key: &str, list: Vec<Conversation>) {
+    s.set_conversations(key, list);
+}
+
+fn two_accounts() -> (State, String, String) {
+    let mut s = state();
+    let a = add(&mut s, "p1", "Demo Alpha");
+    let b = add(&mut s, "p2", "Demo Beta");
+    with_convs(
+        &mut s,
+        &a,
+        vec![conv("c1", "Old", Some(1_000)), conv("c2", "Never", None)],
+    );
+    with_convs(
+        &mut s,
+        &b,
+        vec![
+            conv("c1", "Newest", Some(9_000)),
+            conv("c9", "Mid", Some(5_000)),
+        ],
+    );
+    (s, a, b)
+}
+
+fn titles(s: &State) -> Vec<String> {
+    s.conversation_rows().into_iter().map(|c| c.title).collect()
+}
+
+#[test]
+fn conversations_of_all_accounts_merge_newest_first_and_ids_stay_unique() {
+    let (s, a, b) = two_accounts();
+    assert_eq!(titles(&s), ["Newest", "Mid", "Old", "Never"]);
+    let rows = s.conversation_rows();
+    assert_eq!(rows[0].account_id, b);
+    assert_eq!(rows[2].account_id, a);
+    assert_eq!(rows[0].conv_id, "c1");
+    assert_eq!(rows[2].conv_id, "c1");
+    assert_ne!(rows[0].key, rows[2].key, "the same raw id in two accounts");
+    assert_eq!(rows[0].key, conv_key(&b, "c1"));
+    // The badge data of the account is on the row.
+    let acct = &s.accounts_rows()[1];
+    assert_eq!(
+        (
+            rows[0].account_color.as_str(),
+            rows[0].account_abbr.as_str(),
+            rows[0].account_name.as_str()
+        ),
+        (acct.color.as_str(), acct.abbr.as_str(), acct.label.as_str())
+    );
+}
+
+#[test]
+fn areas_filter_the_list_and_deleting_one_unassigns_its_accounts() {
+    let (mut s, a, b) = two_accounts();
+    let work = s.create_area("Work", "area-w".into()).unwrap();
+    let private = s.create_area("Private", "area-p".into()).unwrap();
+    assert!(s.set_account_area(&a, &work));
+    assert!(s.set_account_area(&b, &private));
+    assert!(!s.set_account_area(&a, "area-nope"), "unknown area");
+    s.select_area(&work);
+    assert_eq!(titles(&s), ["Old", "Never"]);
+    assert_eq!(s.snapshot().current_area, work);
+    s.select_area(&private);
+    assert_eq!(titles(&s), ["Newest", "Mid"]);
+    // The virtual area shows everything, also unassigned accounts.
+    assert!(s.set_account_area(&b, ""));
+    s.select_area("");
+    assert_eq!(titles(&s).len(), 4);
+    s.select_area("area-nope");
+    assert_eq!(s.snapshot().current_area, "");
+    // Rename, then delete the selected area.
+    assert!(s.rename_area(&work, "  Job  "));
+    assert!(!s.rename_area(&work, " "));
+    s.select_area(&work);
+    assert!(s.delete_area(&work));
+    assert_eq!(s.snapshot().current_area, "");
+    assert_eq!(s.accounts_rows()[0].area_id, "");
+    assert_eq!(s.areas_rows().len(), 1);
+    assert!(!s.delete_area(&work));
+    let rows = s.areas_rows();
+    assert_eq!(
+        (rows[0].area_id.as_str(), rows[0].account_count),
+        ("area-p", 0)
+    );
+}
+
+#[test]
+fn areas_are_bounded_and_need_a_name() {
+    let mut s = state();
+    assert_eq!(s.create_area("  ", "a".into()), None);
+    assert_eq!(s.create_area(&"x".repeat(49), "a".into()), None);
+    for i in 0..super::store::MAX_AREAS {
+        assert!(s.create_area("A", format!("a{i}")).is_some());
+    }
+    assert_eq!(s.create_area("A", "more".into()), None);
+}
+
+#[test]
+fn the_person_owns_label_colour_and_abbreviation() {
+    let mut s = state();
+    let a = add(&mut s, "p1", "Ann Example <ann@contoso.example.invalid>");
+    let row = s.accounts_rows().remove(0);
+    assert_eq!((row.label.as_str(), row.abbr.as_str()), ("Contoso", "CO"));
+    assert!(row.color.starts_with('#') && row.color.len() == 7);
+    assert!(s.rename_account(&a, "  My work  "));
+    assert!(s.set_account_color(&a, "#AABBCC"));
+    assert!(s.set_account_abbr(&a, "mw"));
+    let row = s.accounts_rows().remove(0);
+    assert_eq!(
+        (row.label.as_str(), row.color.as_str(), row.abbr.as_str()),
+        ("My work", "#aabbcc", "MW")
+    );
+    assert_eq!(row.name, "Ann Example <ann@contoso.example.invalid>");
+    assert!(!s.rename_account(&a, ""));
+    assert!(!s.set_account_color(&a, "blue"));
+    assert!(!s.set_account_abbr(&a, "toolong"));
+    assert!(!s.rename_account("corp:nope", "x"));
+    assert_eq!(s.accounts_rows()[0].label, "My work");
+    // A second account gets another colour while the palette lasts.
+    add(&mut s, "p2", "Ann Example <ann@contoso.example.invalid>");
+    let rows = s.accounts_rows();
+    assert_ne!(rows[0].color, rows[1].color);
+}
+
+#[test]
+fn the_same_account_cannot_run_twice_but_two_of_a_backend_can() {
+    let mut s = state();
+    add(&mut s, "p1", "Demo Alpha");
+    let mut dup = AccountMeta::new("corp", "p2");
+    s.complete_meta(&mut dup, None, "x");
+    assert!(!s.add_slot(dup, account("p1-acct", "x"), all_caps(), sheet()));
+    add(&mut s, "p2", "Demo Beta");
+    assert_eq!(s.slots.len(), 2);
+    // The order of the accounts is the order of the store.
+    let rows = s.accounts_rows();
+    assert_eq!(
+        (rows[0].account_id.as_str(), rows[1].account_id.as_str()),
+        ("corp:p1", "corp:p2")
+    );
+}
+
+#[test]
+fn the_store_keeps_order_areas_and_choices_also_of_stopped_accounts() {
+    let mut s = state();
+    let a = add(&mut s, "p1", "Demo Alpha");
+    let b = add(&mut s, "p2", "Demo Beta");
+    let area = s.create_area("Work", "area-1".into()).unwrap();
+    s.set_account_area(&b, &area);
+    s.set_allow_unprotected(&a, true);
+    let data = s.store_data();
+    assert_eq!(
+        data.accounts
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        [a.as_str(), b.as_str()]
+    );
+    assert_eq!(
+        data.areas,
+        [Area {
+            id: area.clone(),
+            name: "Work".into()
+        }]
+    );
+    assert!(data.accounts[0].allow_unprotected);
+    // A new state starts from it: accounts wait as stored profiles.
+    let s2 = State::new(Init {
+        backends: vec![],
+        store: data.clone(),
+        settings: &Settings::defaults(None),
+        language: "en",
+        theme: "system",
+        traffic: TrafficLog::default(),
+    });
+    assert_eq!(s2.stored_profiles("corp"), ["p1", "p2"]);
+    assert_eq!(s2.store_data(), data);
+}
+
+#[test]
+fn unread_counts_from_the_backend_events_and_the_selection() {
+    let (mut s, a, b) = two_accounts();
+    let mut c = conv("c1", "Old", Some(1_000));
+    c.unread = 3;
+    let mut muted = conv("c2", "Quiet", Some(900));
+    muted.unread = 5;
+    muted.muted = true;
+    s.set_conversations(&a, vec![c, muted]);
+    let row = |s: &State, key: &str| {
+        s.accounts_rows()
+            .into_iter()
+            .find(|r| r.account_id == key)
+            .unwrap()
+    };
+    assert_eq!(row(&s, &a).unread, 3, "muted conversations do not count");
+    assert_eq!(s.snapshot().all_unread, 3);
+    // A message of someone else counts while the backend sends no unread events.
+    s.apply_event(&b, Event::Message(msg("c1", "m1", "hi", false, 20_000)));
+    s.apply_event(&b, Event::Message(msg("c1", "m2", "mine", true, 20_001)));
+    assert_eq!(row(&s, &b).unread, 1);
+    // Once the backend reports unread counts, messages stop counting by themselves.
+    s.apply_event(
+        &b,
+        Event::Unread {
+            conversation: ConversationId("c9".into()),
+            count: 4,
+        },
+    );
+    s.apply_event(&b, Event::Message(msg("c9", "m3", "x", false, 20_002)));
+    assert_eq!(row(&s, &b).unread, 1 + 4);
+    // Selecting zeroes it locally and a later list keeps it at zero.
+    assert!(s.select(&a, "c1").is_some());
+    assert_eq!(row(&s, &a).unread, 0);
+    let mut again = conv("c1", "Old", Some(1_000));
+    again.unread = 3;
+    s.set_conversations(&a, vec![again]);
+    assert_eq!(row(&s, &a).unread, 0, "the selected conversation is read");
+    s.apply_event(
+        &b,
+        Event::Unread {
+            conversation: ConversationId("c9".into()),
+            count: 0,
+        },
+    );
+    assert_eq!(row(&s, &b).unread, 1);
+    // Per area.
+    let w = s.create_area("W", "area-w".into()).unwrap();
+    s.set_account_area(&b, &w);
+    assert_eq!(s.areas_rows()[0].unread, 1);
+}
+
+#[test]
+fn select_loads_the_history_in_order_and_ignores_unknown_or_old_answers() {
+    let (mut s, a, _b) = two_accounts();
+    assert!(s.select(&a, "nope").is_none());
+    assert!(s.select("corp:nope", "c1").is_none());
+    let job = s.select(&a, "c1").unwrap();
+    assert_eq!(job.account.0, "p1-acct");
+    let snap = s.snapshot();
+    assert_eq!(
+        (
+            snap.current_key.as_str(),
+            snap.current_account_id.as_str(),
+            snap.current_conv_id.as_str(),
+            snap.current_title.as_str()
+        ),
+        (conv_key(&a, "c1").as_str(), a.as_str(), "c1", "Old")
+    );
+    s.set_history(
+        &a,
+        &ConversationId("c2".into()),
+        &[msg("c2", "x", "other", false, 1)],
+    );
+    assert!(
+        s.message_rows().is_empty(),
+        "history of another conversation"
+    );
+    s.set_history(
+        &a,
+        &job.conversation,
+        &[
+            msg("c1", "m1", "one", false, 10),
+            msg("c1", "m2", "two", true, 20),
+        ],
+    );
+    let rows = s.message_rows();
+    assert_eq!(
+        rows.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        ["one", "two"]
+    );
+    // Deselect.
+    assert!(s.select(&a, "").is_none());
+    assert_eq!(s.snapshot().current_key, "");
+    assert!(s.message_rows().is_empty());
+}
+
+#[test]
+fn the_composer_sends_as_the_account_of_the_conversation() {
+    let (mut s, _a, b) = two_accounts();
+    s.select(&b, "c1").unwrap();
+    let job = s.begin_send("  hello  ").unwrap();
+    assert_eq!(
+        (
+            job.account_key.as_str(),
+            job.account.0.as_str(),
+            job.text.as_str()
+        ),
+        (b.as_str(), "p2-acct", "hello")
+    );
+    let m = &s.message_rows()[0];
+    assert!(m.pending && m.from_me && m.sender == "Demo Beta");
+    assert!(s.begin_send("   ").is_none());
+}
+
+#[test]
+fn echo_before_the_answer_and_failure() {
+    let (mut s, a, _) = two_accounts();
+    s.select(&a, "c1").unwrap();
+    let job = s.begin_send("hello").unwrap();
+    s.apply_event(&a, Event::Message(msg("c1", "real", "hello", true, 99)));
+    s.finish_send(&job.local_id, Ok(()));
+    assert_eq!(s.message_rows().len(), 1);
+    let job = s.begin_send("again").unwrap();
+    s.finish_send(&job.local_id, Err(ErrorKind::Network));
+    let last = s.message_rows().pop().unwrap();
+    assert!(last.failed && !last.pending);
+    assert_eq!(
+        s.snapshot().error_text,
+        "The service could not be reached. Check your connection."
+    );
+    // A failed message is not mistaken for an echo.
+    s.apply_event(&a, Event::Message(msg("c1", "real2", "again", true, 100)));
+    assert_eq!(s.message_rows().len(), 3);
+}
+
+#[test]
+fn messages_of_another_conversation_bump_the_list_not_the_history() {
+    let (mut s, a, b) = two_accounts();
+    s.select(&a, "c1").unwrap();
+    let applied = s.apply_event(
+        &b,
+        Event::Message(msg("c1", "m", "Hello there", false, 50_000)),
+    );
+    assert!(!applied.reload);
+    assert!(s.message_rows().is_empty());
+    assert_eq!(titles(&s)[0], "Newest");
+    let row = s
+        .conversation_rows()
+        .into_iter()
+        .find(|r| r.account_id == b && r.conv_id == "c1")
+        .unwrap();
+    assert_eq!(
+        (row.preview.as_str(), row.last_activity_ms),
+        ("Hello there", 50_000)
+    );
+    let unknown = s.apply_event(&b, Event::Message(msg("zz", "m", "x", false, 1)));
+    assert!(unknown.reload, "an unknown conversation reloads the list");
+}
+
+#[test]
+fn security_levels_come_only_from_what_the_backend_reported() {
+    let (mut s, a, _) = two_accounts();
+    let row = |s: &State| s.accounts_rows().remove(0);
+    assert_eq!(row(&s).level, "unknown");
+    assert!(s.conversation_rows().iter().all(|c| c.level == "unknown"));
+    s.set_security(&a, None, info(true, false, false));
+    assert_eq!(row(&s).level, "encrypted");
+    let c1 = |s: &State| {
+        s.conversation_rows()
+            .into_iter()
+            .find(|c| c.account_id == a && c.conv_id == "c1")
+            .unwrap()
+    };
+    assert_eq!(c1(&s).level, "encrypted", "falls back to the account");
+    s.set_security(&a, Some("c1"), info(true, true, true));
+    assert_eq!(c1(&s).level, "quantum");
+    s.set_security(&a, Some("c1"), info(true, false, true));
+    assert_eq!(c1(&s).level, "e2e");
+    s.select(&a, "c1").unwrap();
+    assert_eq!(s.snapshot().current_level, "e2e");
+    s.clear_conversation_security(&a);
+    assert_eq!(c1(&s).level, "encrypted");
+    s.set_security(&a, None, info(false, false, false));
+    assert_eq!(row(&s).level, "unprotected");
+}
+
+#[test]
+fn a_blocked_account_is_unprotected_with_an_error_and_no_conversations() {
+    let (mut s, a, b) = two_accounts();
+    s.set_security(&a, None, info(true, true, true));
+    s.select(&a, "c1").unwrap();
+    s.account_failed(&a, ErrorKind::InsecureConnection);
+    let row = s.accounts_rows().remove(0);
+    assert_eq!(
+        (row.state.as_str(), row.level.as_str()),
+        ("blocked", "unprotected")
+    );
+    assert_eq!(
+        row.error_text,
+        "This connection is not protected, so it was blocked. You can allow it in the account settings."
+    );
+    assert!(s.conversation_rows().iter().all(|c| c.account_id == b));
+    assert_eq!(s.snapshot().current_key, "", "the selection went with it");
+    assert_eq!(
+        s.snapshot().error_text,
+        "",
+        "no global error for a policy block"
+    );
+    let d: serde_json::Value = serde_json::from_str(&s.security_details(&a, "")).unwrap();
+    assert_eq!(
+        (d["known"].clone(), d["level"].clone()),
+        (false.into(), "unprotected".into())
+    );
+    assert!(d["transport"].is_null() && d["e2e"].is_null());
+}
+
+#[test]
+fn security_details_show_what_was_reported_and_the_policy() {
+    let (mut s, a, _) = two_accounts();
+    let d: serde_json::Value = serde_json::from_str(&s.security_details(&a, "")).unwrap();
+    assert_eq!(
+        (d["known"].clone(), d["level"].clone()),
+        (false.into(), "unknown".into())
+    );
+    assert!(d["transport"].is_null());
+    s.set_security(&a, None, info(true, true, false));
+    s.set_security(&a, Some("c1"), info(true, true, true));
+    s.set_allow_unprotected(&a, true);
+    s.require_quantum_safe = true;
+    let acct: serde_json::Value = serde_json::from_str(&s.security_details(&a, "")).unwrap();
+    assert_eq!(acct["level"], "encrypted");
+    assert_eq!(acct["transport"]["tlsVersion"], "TLS 1.3");
+    assert_eq!(acct["transport"]["host"], "chat.example.invalid");
+    assert_eq!(acct["transport"]["postQuantum"], true);
+    assert_eq!(acct["e2e"]["enabled"], false);
+    assert!(acct["e2e"]["method"].is_null());
+    assert_eq!(acct["e2e"]["verification"], "notApplicable");
+    assert_eq!(acct["policy"]["allowUnprotected"], true);
+    assert_eq!(acct["policy"]["requireQuantumSafe"], true);
+    let conv: serde_json::Value = serde_json::from_str(&s.security_details(&a, "c1")).unwrap();
+    assert_eq!(
+        (
+            conv["level"].clone(),
+            conv["e2e"]["method"].clone(),
+            conv["e2e"]["verification"].clone()
+        ),
+        ("quantum".into(), "MLS".into(), "verified".into())
+    );
+    assert_eq!(s.security_details("corp:nope", ""), "{}");
+}
+
+#[test]
+fn the_data_sheet_reflects_the_privacy_settings_and_only_optional_features_toggle() {
+    let (mut s, a, _) = two_accounts();
+    s.set_sheet_account(&a);
+    let rows = s.sheet_rows();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].hosts, "messages.example.invalid, b.example.invalid");
+    assert_eq!(rows[0].categories, "messages,metadata");
+    assert!(rows[1].third_party && rows[1].optional && rows[1].enabled);
+    assert!(
+        s.set_feature_enabled(&a, "messages", false).is_none(),
+        "not optional"
+    );
+    assert!(s.set_feature_enabled(&a, "unknown", false).is_none());
+    assert!(
+        s.set_feature_enabled("corp:nope", feature::GIFS, false)
+            .is_none()
+    );
+    let pushed = s.set_feature_enabled(&a, feature::GIFS, false).unwrap();
+    assert!(pushed.disabled_features.contains(feature::GIFS));
+    assert!(!s.sheet_rows()[1].enabled);
+    // Read receipts are a flag of their own.
+    let pushed = s
+        .set_feature_enabled(&a, feature::READ_RECEIPTS, false)
+        .unwrap();
+    assert!(!pushed.read_receipts && !s.sheet_rows()[2].enabled);
+    assert!(!s.accounts_rows()[0].read_receipts);
+    s.set_feature_enabled(&a, feature::GIFS, true).unwrap();
+    assert!(s.sheet_rows()[1].enabled);
+    s.set_sheet_account("corp:nope");
+    assert!(s.sheet_rows().is_empty());
+    assert_eq!(s.snapshot().data_sheet_account, "");
+}
+
+#[test]
+fn external_content_is_unlocked_per_message_in_memory() {
+    let (mut s, a, _) = two_accounts();
+    assert!(s.load_external_on_click, "the default is: only on click");
+    assert!(!s.external_allowed(&a, "c1", "m1"));
+    s.select(&a, "c1").unwrap();
+    s.set_history(
+        &a,
+        &ConversationId("c1".into()),
+        &[
+            msg("c1", "m1", "x", false, 1),
+            msg("c1", "m2", "y", false, 2),
+        ],
+    );
+    s.unlock_external(&a, "c1", "m1");
+    assert!(s.external_allowed(&a, "c1", "m1") && !s.external_allowed(&a, "c1", "m2"));
+    let rows = s.message_rows();
+    assert!(rows[0].external_unlocked && !rows[1].external_unlocked);
+    s.load_external_on_click = false;
+    assert!(s.external_allowed(&a, "c1", "m2"));
+    s.load_external_on_click = true;
+    s.unlock_external("corp:nope", "c1", "m9");
+    assert!(
+        !s.external_allowed("corp:nope", "c1", "m9"),
+        "no such account"
+    );
+    s.remove_slot(&a);
+    assert!(
+        !s.external_allowed(&a, "c1", "m1"),
+        "forgotten with the account"
+    );
+}
+
+#[test]
+fn traffic_rows_are_newest_first_and_go_with_the_account() {
+    let (mut s, a, b) = two_accounts();
+    s.apply_event(&a, Event::Traffic(record(10, "one.example.invalid")));
+    let applied = s.apply_event(&b, Event::Traffic(record(20, "two.example.invalid")));
+    assert_eq!(applied.traffic.unwrap().host, "two.example.invalid");
+    let rows = s.traffic_rows();
+    assert_eq!(
+        rows.iter().map(|r| r.host.as_str()).collect::<Vec<_>>(),
+        ["two.example.invalid", "one.example.invalid"]
+    );
+    assert_eq!(
+        (
+            rows[0].account_id.as_str(),
+            rows[0].category.as_str(),
+            rows[0].bytes_out,
+            rows[0].bytes_in
+        ),
+        (b.as_str(), "messages", 5, 7)
+    );
+    assert_eq!(rows[0].account_label, s.accounts_rows()[1].label);
+    s.remove_slot(&a);
+    assert_eq!(s.traffic_rows().len(), 1);
+    s.clear_traffic();
+    assert!(s.traffic_rows().is_empty());
+}
+
+#[test]
+fn capabilities_and_presence_follow_the_selected_conversations_account() {
+    let mut s = state();
+    let a = add(&mut s, "p1", "Demo Alpha");
+    let mut meta = AccountMeta::new("corp", "p2");
+    s.complete_meta(&mut meta, None, "Demo Beta");
+    let caps = Capabilities {
+        calendar: false,
+        calls: false,
+        presence: true,
+        ..all_caps()
+    };
+    s.add_slot(meta, account("p2-acct", "Demo Beta"), caps, sheet());
+    let b = "corp:p2".to_string();
+    s.set_conversations(&a, vec![conv("c1", "A", Some(1))]);
+    s.set_conversations(&b, vec![conv("c1", "B", Some(2))]);
+    s.set_presence(&a, Presence::Busy);
+    s.set_presence(&b, Presence::Away);
+    assert_eq!(s.snapshot().current_caps, [false; 8]);
+    assert_eq!(
+        s.snapshot().presence,
+        "busy",
+        "no selection: the first account"
+    );
+    s.select(&a, "c1").unwrap();
+    assert_eq!(s.snapshot().current_caps, [true; 8]);
+    s.select(&b, "c1").unwrap();
+    let snap = s.snapshot();
+    assert_eq!(
+        snap.current_caps,
+        [false, false, true, true, true, true, true, true]
+    );
+    assert_eq!(snap.presence, "away");
+    assert_eq!(snap.current_account_state, "connecting");
+    let rows = s.accounts_rows();
+    assert_eq!(
+        (rows[0].presence.as_str(), rows[1].presence.as_str()),
+        ("busy", "away")
+    );
+    assert!(rows[0].caps[0] && !rows[1].caps[0]);
+}
+
+#[test]
+fn the_connection_banner_follows_all_accounts() {
+    let (mut s, a, b) = two_accounts();
+    assert_eq!(s.snapshot().connection, "offline");
+    s.apply_event(&a, Event::Connection(ConnectionState::Reconnecting));
+    assert_eq!(s.snapshot().connection, "reconnecting");
+    s.apply_event(&b, Event::Connection(ConnectionState::Connected));
+    assert_eq!(s.snapshot().connection, "connected");
+    s.set_accounts_state(&b, AccState::Offline);
+    assert_eq!(s.snapshot().connection, "reconnecting");
+}
+
+#[test]
+fn language_theme_and_texts() {
+    let mut s = state();
+    assert_eq!(s.tr("presence-dnd", None), "Do not disturb");
+    s.set_language("de");
+    assert_eq!(s.tr("presence-dnd", None), "Nicht stören");
+    assert_eq!(s.snapshot().revision, 1);
+    s.set_theme("dark");
+    assert_eq!(s.snapshot().theme, "dark");
+    assert_eq!(s.tr("no-such-key", None), "no-such-key");
+    for p in ["available", "busy", "dnd", "away", "brb", "offline"] {
+        assert_eq!(presence_name(presence_from_name(p).unwrap()), p);
+    }
+    assert!(presence_from_name("auto").is_none() && presence_from_name("x").is_none());
+}
+
+#[test]
+fn the_notes_chat_has_a_translated_title() {
+    let mut s = state();
+    let a = add(&mut s, "p1", "Demo Alpha");
+    let mut notes = conv("n1", "", Some(1));
+    notes.kind = ConversationKind::Notes;
+    s.set_conversations(&a, vec![notes]);
+    s.select(&a, "n1").unwrap();
+    assert_eq!(s.snapshot().current_title, "Notes");
+    s.set_language("de");
+    assert_ne!(s.snapshot().current_title, "Notes");
+    assert_eq!(s.conversation_rows()[0].title, s.snapshot().current_title);
+}
+
+#[test]
+fn the_fresh_state_has_the_contracts_defaults() {
+    let snap = state().snapshot();
+    assert!(!snap.signed_in && !snap.busy && snap.error_text.is_empty());
+    assert_eq!(
+        (
+            snap.presence.as_str(),
+            snap.connection.as_str(),
+            snap.sign_in_state.as_str()
+        ),
+        ("unknown", "offline", "idle")
+    );
+    assert_eq!(
+        (
+            snap.current_area.as_str(),
+            snap.current_key.as_str(),
+            snap.current_level.as_str()
+        ),
+        ("", "", "unknown")
+    );
+    assert!(
+        snap.load_external_on_click
+            && !snap.require_quantum_safe
+            && !snap.notification_hide_content
+    );
+    assert_eq!(
+        snap.backends_json,
+        r#"[{"id":"corp","kinds":["work","personal"],"needsServer":false}]"#
+    );
+    assert_eq!(snap.all_unread, 0);
+}
+
+#[test]
+fn reset_returns_to_the_first_run_state() {
+    let (mut s, a, _) = two_accounts();
+    s.create_area("W", "area-w".into());
+    s.select(&a, "c1").unwrap();
+    s.apply_event(&a, Event::Traffic(record(1, "h.example.invalid")));
+    s.load_external_on_click = false;
+    s.reset(&Settings::defaults(Some("de")));
+    let snap = s.snapshot();
+    assert!(!snap.signed_in && snap.language == "de" && snap.load_external_on_click);
+    assert!(
+        s.areas_rows().is_empty()
+            && s.traffic_rows().is_empty()
+            && s.store_data() == StoreData::default()
+    );
+    assert!(
+        snap.backends_json.contains("corp"),
+        "the known backends stay"
+    );
+}
+
+// ---- the fake backend ----
+
+/// Prepares a new fake instance.
+type Setup = Box<dyn Fn(&Fake) + Send>;
+
+type Gate<T> = Mutex<Option<oneshot::Receiver<T>>>;
+
+struct Fake {
+    profile: String,
+    accounts: Mutex<std::result::Result<Vec<Account>, ErrorKind>>,
+    convs: Mutex<Vec<Conversation>>,
+    history: Mutex<HashMap<String, Vec<Message>>>,
+    send_result: Mutex<Option<ErrorKind>>,
+    send_gate: Gate<()>,
+    presence: Mutex<Presence>,
+    calls: Mutex<Vec<String>>,
+    events_tx: Mutex<Option<mpsc::UnboundedSender<Event>>>,
+    prompt: Mutex<SignInPrompt>,
+    begin_error: Mutex<Option<ErrorKind>>,
+    complete_gate: Gate<std::result::Result<Account, ErrorKind>>,
+    caps: Capabilities,
+    /// Security info by conversation (`None` is the connection).
+    security: Mutex<HashMap<Option<String>, SecurityInfo>>,
+    policy: Mutex<SecurityPolicy>,
+    policies: Mutex<Vec<SecurityPolicy>>,
+    privacy: Mutex<Vec<PrivacySettings>>,
+    /// Refuses the connection unless the policy allows unprotected ones.
+    unprotected: Mutex<bool>,
+}
+
 impl Fake {
-    fn new(id: &'static str) -> Arc<Self> {
+    fn new(profile: &str, signed_in: bool) -> Arc<Self> {
+        let name = format!("Demo {profile}");
         Arc::new(Self {
-            id,
-            accounts: Mutex::new(Ok(vec![account("a1", "Demo Alpha")])),
+            profile: profile.into(),
+            accounts: Mutex::new(if signed_in {
+                Ok(vec![account(&format!("{profile}-acct"), &name)])
+            } else {
+                Err(ErrorKind::NotSignedIn)
+            }),
             convs: Mutex::new(vec![
                 conv("c1", "Demo Bravo", Some(1_000)),
                 conv("c2", "Demo Charlie", Some(3_000)),
@@ -104,13 +885,13 @@ impl Fake {
             }),
             begin_error: Mutex::new(None),
             complete_gate: Mutex::new(None),
+            caps: all_caps(),
+            security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
+            policy: Mutex::new(SecurityPolicy::default()),
+            policies: Mutex::new(Vec::new()),
+            privacy: Mutex::new(Vec::new()),
+            unprotected: Mutex::new(false),
         })
-    }
-
-    fn signed_out(id: &'static str) -> Arc<Self> {
-        let f = Self::new(id);
-        *f.accounts.lock().unwrap() = Err(ErrorKind::NotSignedIn);
-        f
     }
 
     fn log(&self, call: impl Into<String>) {
@@ -138,34 +919,67 @@ impl Fake {
         *self.complete_gate.lock().unwrap() = Some(rx);
         tx
     }
+
+    fn check_policy(&self) -> Result<()> {
+        let refused =
+            *self.unprotected.lock().unwrap() && !self.policy.lock().unwrap().allow_unprotected;
+        if refused {
+            Err(Error::new(ErrorKind::InsecureConnection, "no TLS"))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 impl Backend for Fake {
     fn id(&self) -> &'static str {
-        self.id
+        "corp"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        self.caps
     }
     fn data_sheet(&self) -> DataSheet {
-        DataSheet {
-            backend: self.id.into(),
-            flows: Vec::new(),
-        }
+        sheet()
     }
     fn security<'a>(
         &'a self,
         _: &'a AccountId,
-        _: Option<&'a ConversationId>,
+        conversation: Option<&'a ConversationId>,
     ) -> BoxFuture<'a, Result<SecurityInfo>> {
-        Box::pin(async { Err(Error::new(ErrorKind::Unsupported, "x")) })
+        Box::pin(async move {
+            self.log(format!(
+                "security {}",
+                conversation.map_or("-", |c| c.0.as_str())
+            ));
+            self.check_policy()?;
+            let map = self.security.lock().unwrap();
+            map.get(&conversation.map(|c| c.0.clone()))
+                .cloned()
+                .ok_or_else(|| Error::new(ErrorKind::Unsupported, "x"))
+        })
     }
     fn set_security_policy<'a>(
         &'a self,
         _: &'a AccountId,
-        _: &'a SecurityPolicy,
+        policy: &'a SecurityPolicy,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            self.log("set_security_policy");
+            *self.policy.lock().unwrap() = *policy;
+            self.policies.lock().unwrap().push(*policy);
+            Ok(())
+        })
+    }
+    fn set_privacy<'a>(
+        &'a self,
+        _: &'a AccountId,
+        s: &'a PrivacySettings,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log("set_privacy");
+            self.privacy.lock().unwrap().push(s.clone());
+            Ok(())
+        })
     }
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
         Box::pin(async move {
@@ -208,9 +1022,9 @@ impl Backend for Fake {
             }
         })
     }
-    fn sign_out<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<()>> {
+    fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.log("sign_out");
+            self.log(format!("sign_out {account}"));
             *self.accounts.lock().unwrap() = Err(ErrorKind::NotSignedIn);
             Ok(())
         })
@@ -222,6 +1036,7 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         Box::pin(async move {
             self.log(format!("conversations {limit}"));
+            self.check_policy()?;
             Ok(self.convs.lock().unwrap().clone())
         })
     }
@@ -244,12 +1059,12 @@ impl Backend for Fake {
     }
     fn send_message<'a>(
         &'a self,
-        _: &'a AccountId,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
         text: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.log(format!("send {conversation} {text}"));
+            self.log(format!("send {account} {conversation} {text}"));
             let gate = self.send_gate.lock().unwrap().take();
             if let Some(g) = gate {
                 let _ = g.await;
@@ -258,6 +1073,16 @@ impl Backend for Fake {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
             }
+        })
+    }
+    fn mark_read<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("mark_read {conversation}"));
+            Ok(())
         })
     }
     fn presence<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
@@ -280,6 +1105,7 @@ impl Backend for Fake {
     fn events<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
         Box::pin(async move {
             self.log("events");
+            self.check_policy()?;
             let (tx, rx) = mpsc::unbounded_channel();
             *self.events_tx.lock().unwrap() = Some(tx);
             let stream =
@@ -292,54 +1118,157 @@ impl Backend for Fake {
     }
 }
 
-// ---- helpers ----
+/// Makes `Fake`s, one per profile, and remembers them.
+struct FakeFactory {
+    /// Profiles with a stored sign-in (they come up signed in).
+    signed_in: Mutex<HashSet<String>>,
+    listed: Vec<String>,
+    made: Mutex<Vec<Arc<Fake>>>,
+    options: Mutex<Vec<(String, BTreeMap<String, String>)>>,
+    /// Opened by a test to finish the sign-in of an instance that was not signed in.
+    gates: Mutex<Vec<oneshot::Sender<std::result::Result<Account, ErrorKind>>>>,
+    /// Applied to every new instance before it is used.
+    setup: Mutex<Option<Setup>>,
+}
 
-impl Drop for Harness {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+impl FakeFactory {
+    fn new(listed: &[&str]) -> Arc<Self> {
+        Arc::new(Self {
+            signed_in: Mutex::new(listed.iter().map(ToString::to_string).collect()),
+            listed: listed.iter().map(ToString::to_string).collect(),
+            made: Mutex::new(Vec::new()),
+            options: Mutex::new(Vec::new()),
+            gates: Mutex::new(Vec::new()),
+            setup: Mutex::new(None),
+        })
+    }
+
+    fn fake(&self, profile: &str) -> Arc<Fake> {
+        self.made
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|f| f.profile == profile)
+            .unwrap_or_else(|| panic!("no instance for {profile}"))
+            .clone()
+    }
+
+    fn made(&self) -> Vec<String> {
+        self.made
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|f| f.profile.clone())
+            .collect()
+    }
+
+    /// Finishes the sign-in of the instance made last.
+    fn finish_sign_in(&self, result: std::result::Result<Account, ErrorKind>) {
+        let gate = self
+            .gates
+            .lock()
+            .unwrap()
+            .pop()
+            .expect("a sign-in is waiting");
+        gate.send(result).unwrap();
+    }
+
+    /// The instance made last, for a sign-in under a generated profile.
+    fn newest(&self) -> Arc<Fake> {
+        self.made
+            .lock()
+            .unwrap()
+            .last()
+            .expect("an instance")
+            .clone()
     }
 }
 
-struct Harness {
-    core: Arc<Core>,
-    changes: Arc<AtomicUsize>,
-    dir: std::path::PathBuf,
+impl BackendFactory for FakeFactory {
+    fn id(&self) -> &'static str {
+        "corp"
+    }
+    fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        let signed_in = self.signed_in.lock().unwrap().contains(profile);
+        let fake = Fake::new(profile, signed_in);
+        if let Some(f) = self.setup.lock().unwrap().as_ref() {
+            f(&fake);
+        }
+        if !signed_in {
+            let gate = fake.gate_complete();
+            self.gates.lock().unwrap().push(gate);
+        }
+        self.made.lock().unwrap().push(fake.clone());
+        Ok(fake)
+    }
+    fn create_with(
+        &self,
+        profile: &str,
+        options: &BTreeMap<String, String>,
+    ) -> Result<Arc<dyn Backend>> {
+        self.options
+            .lock()
+            .unwrap()
+            .push((profile.into(), options.clone()));
+        self.create(profile)
+    }
+    fn profiles(&self) -> Vec<String> {
+        self.listed.clone()
+    }
 }
 
-fn start(name: &str, backends: &[&Arc<Fake>]) -> Harness {
-    start_with(name, backends, |_| {})
+// ---- the hub ----
+
+struct Harness {
+    core: Arc<Core>,
+    factory: Arc<FakeFactory>,
+    dir: PathBuf,
+    changes: Arc<AtomicUsize>,
+}
+
+fn start(name: &str, factory: &Arc<FakeFactory>) -> Harness {
+    start_with(name, factory, |_, _| {})
 }
 
 fn start_with(
     name: &str,
-    backends: &[&Arc<Fake>],
-    prepare: impl FnOnce(&mut SettingsStore),
+    factory: &Arc<FakeFactory>,
+    prepare: impl FnOnce(&mut CoreConfig, &std::path::Path),
 ) -> Harness {
-    let dir = temp_dir(name);
-    let mut store = SettingsStore {
-        path: Some(dir.join("gui.json")),
+    start_in(temp_dir(name), factory, prepare)
+}
+
+/// Starts on the files of an earlier run.
+fn start_in(
+    dir: PathBuf,
+    factory: &Arc<FakeFactory>,
+    prepare: impl FnOnce(&mut CoreConfig, &std::path::Path),
+) -> Harness {
+    let mut config = CoreConfig {
+        factories: vec![factory.clone() as Arc<dyn BackendFactory>],
+        paths: LocalPaths::beside(dir.join("gui.json"), Vec::new()),
         language_override: Some("en".into()),
-        ..SettingsStore::default()
+        ..CoreConfig::default()
     };
-    prepare(&mut store);
+    prepare(&mut config, &dir);
     let changes = Arc::new(AtomicUsize::new(0));
     let counter = changes.clone();
-    let list: Vec<Arc<dyn Backend>> = backends
-        .iter()
-        .map(|b| Arc::clone(*b) as Arc<dyn Backend>)
-        .collect();
     let core = Core::start(
         &tokio::runtime::Handle::current(),
-        list,
-        store,
+        config,
         Arc::new(move || {
             counter.fetch_add(1, Ordering::SeqCst);
         }),
     );
-    Harness { core, changes, dir }
+    Harness {
+        core,
+        factory: factory.clone(),
+        dir,
+        changes,
+    }
 }
 
-/// Polls until `done` holds (at most about three seconds).
 async fn until_ok(what: &str, mut done: impl FnMut() -> bool) {
     for _ in 0..1500 {
         if done() {
@@ -356,12 +1285,25 @@ impl Harness {
         self.core.snapshot()
     }
 
-    /// Loaded and the event stream is connected.
-    async fn ready(&self, fake: &Fake) {
-        until_ok("events", || fake.has_events()).await;
-        fake.emit(Event::Connection(ConnectionState::Connected));
-        self.until("connected", |s| {
-            s.connection == "connected" && s.presence != "unknown"
+    /// The accounts are up: loaded, connected through their event streams.
+    async fn ready(&self, profiles: &[&str]) {
+        for p in profiles {
+            until_ok("instance", || self.factory.made().iter().any(|m| m == p)).await;
+            let f = self.factory.fake(p);
+            until_ok("events", || f.has_events()).await;
+            f.emit(Event::Connection(ConnectionState::Connected));
+        }
+        until_ok("connected", || {
+            let rows: Vec<_> = self
+                .core
+                .accounts_rows()
+                .into_iter()
+                .filter(|r| profiles.iter().any(|p| r.account_id == format!("corp:{p}")))
+                .collect();
+            rows.len() == profiles.len()
+                && rows
+                    .iter()
+                    .all(|r| r.state == "connected" && r.presence != "unknown")
         })
         .await;
     }
@@ -369,452 +1311,115 @@ impl Harness {
     fn send(&self, c: Command) {
         self.core.dispatch(c);
     }
-}
 
-fn json(s: &str) -> Vec<Value> {
-    serde_json::from_str::<Value>(s)
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .clone()
-}
-
-fn conv_ids(s: &Snapshot) -> Vec<String> {
-    json(&s.conversations_json)
-        .iter()
-        .map(|c| c["id"].as_str().unwrap().to_string())
-        .collect()
-}
-
-fn messages_of(s: &Snapshot) -> Vec<Value> {
-    json(&s.messages_json)
-}
-
-// ---- state and reducer ----
-
-#[test]
-fn presence_names_map_both_ways() {
-    for (name, p) in [
-        ("available", Presence::Available),
-        ("busy", Presence::Busy),
-        ("dnd", Presence::DoNotDisturb),
-        ("away", Presence::Away),
-        ("brb", Presence::BeRightBack),
-        ("offline", Presence::Offline),
-    ] {
-        assert_eq!(presence_from_name(name), Some(p));
-        assert_eq!(presence_name(p), name);
+    fn account_ids(&self) -> Vec<String> {
+        self.core
+            .accounts_rows()
+            .into_iter()
+            .map(|r| r.account_id)
+            .collect()
     }
-    assert_eq!(presence_from_name("auto"), None);
-    assert_eq!(presence_from_name("Busy"), None);
-    assert_eq!(presence_name(Presence::Unknown), "unknown");
+
+    fn select(&self, account: &str, conv: &str) {
+        self.send(Command::Select {
+            account: account.into(),
+            conversation: conv.into(),
+        });
+    }
+
+    async fn idle(&self) {
+        until_ok("idle", || !self.core.snapshot().busy).await;
+    }
 }
 
-fn loaded_state() -> State {
-    let mut s = State::new(&["fake-a", "fake-b"], "en", "system");
-    s.set_accounts(0, vec![account("a1", "Demo Alpha")]);
-    s.set_accounts(1, vec![account("b1", "Demo Beta")]);
-    s.set_conversations(
-        0,
-        vec![conv("c1", "Old", Some(1_000)), conv("c2", "Never", None)],
-    );
-    s.set_conversations(
-        1,
-        vec![
-            conv("c1", "Newest", Some(9_000)),
-            conv("c9", "Mid", Some(5_000)),
-        ],
-    );
-    s
+fn read_json(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
-
-fn titles(s: &State) -> Vec<String> {
-    json(&s.snapshot().conversations_json)
-        .iter()
-        .map(|c| c["title"].as_str().unwrap().to_string())
-        .collect()
-}
-
-#[test]
-fn conversations_merge_over_backends_newest_first_with_unique_ids() {
-    let s = loaded_state();
-    assert_eq!(titles(&s), ["Newest", "Mid", "Old", "Never"]);
-    let snap = s.snapshot();
-    let all = conv_ids(&snap);
-    assert_eq!(all, ["1:c1", "1:c9", "0:c1", "0:c2"]);
-    let backends: Vec<_> = json(&snap.conversations_json)
-        .iter()
-        .map(|c| c["backend"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(backends, ["fake-b", "fake-b", "fake-a", "fake-a"]);
-    // Every id decodes to its backend and raw id.
-    assert_eq!(ids::decode(&all[0]), Some((1, "c1")));
-    let accounts = json(&snap.accounts_json);
-    assert_eq!(accounts.len(), 2);
-    assert_eq!(accounts[0]["id"], "0:a1");
-    assert_eq!(accounts[1]["id"], "1:b1");
-    assert!(snap.signed_in);
-}
-
-#[test]
-fn message_events_count_unread_and_resort() {
-    let mut s = loaded_state();
-    // Not selected: unread +1, preview and time updated, list resorted.
-    assert!(!s.apply_event(
-        0,
-        Event::Message(msg("c1", "x1", "hello there", false, 20_000))
-    ));
-    assert!(!s.apply_event(0, Event::Message(msg("c1", "x2", "again", false, 21_000))));
-    // Own messages do not count.
-    assert!(!s.apply_event(0, Event::Message(msg("c2", "x3", "mine", true, 22_000))));
-    let list = json(&s.snapshot().conversations_json);
-    assert_eq!(list[0]["id"], "0:c2");
-    assert_eq!(list[0]["unread"], 0);
-    assert_eq!(list[0]["preview"], "mine");
-    assert_eq!(list[1]["id"], "0:c1");
-    assert_eq!(list[1]["unread"], 2);
-    assert_eq!(list[1]["preview"], "again");
-    assert_eq!(list[1]["lastActivityMs"], 21_000);
-    // The same raw id in the other backend is untouched.
-    assert_eq!(list[2]["id"], "1:c1");
-    assert_eq!(list[2]["unread"], 0);
-}
-
-#[test]
-fn muted_conversations_still_count() {
-    let mut s = loaded_state();
-    let mut quiet = conv("q", "Quiet", Some(1));
-    quiet.muted = true;
-    s.set_conversations(0, vec![quiet]);
-    s.apply_event(0, Event::Message(msg("q", "m", "ping", false, 5)));
-    let list = json(&s.snapshot().conversations_json);
-    let q = list.iter().find(|c| c["id"] == "0:q").unwrap();
-    assert_eq!(
-        (q["unread"].clone(), q["muted"].clone()),
-        (json!(1), json!(true))
-    );
-}
-
-#[test]
-fn unknown_conversation_asks_for_a_reload_and_keeps_the_unread() {
-    let mut s = loaded_state();
-    assert!(s.apply_event(0, Event::Message(msg("new", "n1", "hi", false, 30_000))));
-    s.set_conversations(0, vec![conv("new", "Fresh", Some(30_000))]);
-    let list = json(&s.snapshot().conversations_json);
-    let fresh = list.iter().find(|c| c["id"] == "0:new").unwrap();
-    assert_eq!(fresh["unread"], 1);
-}
-
-#[test]
-fn selected_conversation_appends_without_duplicates_and_stays_read() {
-    let mut s = loaded_state();
-    s.apply_event(0, Event::Message(msg("c1", "x0", "before", false, 500)));
-    assert_eq!(s.select("0:c1"), Some((0, ConversationId("c1".into()))));
-    let snap = s.snapshot();
-    assert_eq!(snap.current_conversation, "0:c1");
-    assert_eq!(snap.current_title, "Old");
-    assert_eq!(json(&snap.conversations_json)[2]["unread"], 0);
-    s.set_history(
-        0,
-        &ConversationId("c1".into()),
-        &[msg("c1", "m1", "one", false, 10)],
-    );
-    let incoming = msg("c1", "m2", "two", false, 20);
-    s.apply_event(0, Event::Message(incoming.clone()));
-    s.apply_event(0, Event::Message(incoming));
-    // An edit replaces in place.
-    s.apply_event(0, Event::Message(msg("c1", "m2", "two, edited", false, 20)));
-    let texts: Vec<_> = messages_of(&s.snapshot())
-        .iter()
-        .map(|m| m["text"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(texts, ["one", "two, edited"]);
-    let list = json(&s.snapshot().conversations_json);
-    assert!(list.iter().all(|c| c["unread"] == 0));
-}
-
-#[test]
-fn history_of_another_conversation_is_dropped_and_deselect_clears() {
-    let mut s = loaded_state();
-    s.select("0:c1");
-    s.set_history(
-        0,
-        &ConversationId("c2".into()),
-        &[msg("c2", "z", "stale", false, 1)],
-    );
-    assert!(messages_of(&s.snapshot()).is_empty());
-    assert_eq!(s.select("nonsense"), None);
-    assert_eq!(s.select(""), None);
-    let snap = s.snapshot();
-    assert_eq!(
-        (
-            snap.current_conversation.as_str(),
-            snap.current_title.as_str()
-        ),
-        ("", "")
-    );
-}
-
-#[test]
-fn history_load_keeps_messages_that_arrived_meanwhile() {
-    let mut s = loaded_state();
-    s.select("0:c1");
-    s.apply_event(0, Event::Message(msg("c1", "m3", "live", false, 30)));
-    s.set_history(
-        0,
-        &ConversationId("c1".into()),
-        &[
-            msg("c1", "m2", "two", true, 20),
-            msg("c1", "m3", "live", false, 30),
-        ],
-    );
-    let ids: Vec<_> = messages_of(&s.snapshot())
-        .iter()
-        .map(|m| m["id"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(ids, ["m2", "m3"]);
-}
-
-#[test]
-fn clearing_a_backend_forgets_its_selection_and_unread() {
-    let mut s = loaded_state();
-    s.apply_event(1, Event::Message(msg("c1", "u", "x", false, 1)));
-    s.select("1:c9");
-    s.clear_backend(1);
-    let snap = s.snapshot();
-    assert_eq!(conv_ids(&snap), ["0:c1", "0:c2"]);
-    assert_eq!(snap.current_conversation, "");
-    assert!(snap.signed_in);
-    s.clear_backend(0);
-    assert!(!s.snapshot().signed_in);
-}
-
-#[test]
-fn a_language_switch_translates_the_shown_error_and_notes_title() {
-    let mut s = State::new(&["fake-a"], "en", "system");
-    s.set_accounts(0, vec![account("a1", "Demo Alpha")]);
-    let mut notes = conv("n1", "", Some(1));
-    notes.kind = ConversationKind::Notes;
-    s.set_conversations(0, vec![notes]);
-    s.select("0:n1");
-    s.set_error(ErrorKind::Network);
-    assert_eq!(s.snapshot().current_title, "Notes");
-    s.set_language("de");
-    let snap = s.snapshot();
-    assert_eq!(snap.current_title, "Notizen");
-    assert_eq!(
-        snap.error_text,
-        "Der Dienst ist nicht erreichbar. Prüfe deine Verbindung."
-    );
-}
-
-#[test]
-fn another_active_account_forgets_the_old_chats_but_a_reload_does_not() {
-    let mut s = loaded_state();
-    s.set_connection(1, Some(ConnectionState::Connected));
-    s.apply_event(1, Event::Message(msg("c1", "u", "x", false, 1)));
-    s.select("1:c9");
-    // The same account again (a reload) keeps everything.
-    s.set_accounts(1, vec![account("b1", "Demo Beta")]);
-    assert_eq!(s.snapshot().current_conversation, "1:c9");
-    s.set_accounts(1, vec![account("b2", "Demo Gamma")]);
-    let snap = s.snapshot();
-    assert_eq!(snap.current_conversation, "");
-    assert_eq!(conv_ids(&snap), ["0:c1", "0:c2"]);
-    assert_eq!(snap.connection, "connected");
-    assert!(s.begin_send("hello").is_none());
-    s.set_conversations(1, vec![conv("c1", "Newest", Some(9_000))]);
-    assert_eq!(json(&s.snapshot().conversations_json)[0]["unread"], 0);
-    // Accounts of the other backend stay untouched.
-    assert_eq!(json(&snap.accounts_json).len(), 2);
-}
-
-#[test]
-fn connection_and_presence_events() {
-    let mut s = loaded_state();
-    assert_eq!(s.snapshot().connection, "offline");
-    s.apply_event(0, Event::Connection(ConnectionState::Reconnecting));
-    assert_eq!(s.snapshot().connection, "reconnecting");
-    s.apply_event(1, Event::Connection(ConnectionState::Connected));
-    assert_eq!(s.snapshot().connection, "connected");
-    s.set_connection(1, None);
-    s.set_connection(0, None);
-    assert_eq!(s.snapshot().connection, "offline");
-
-    assert_eq!(s.snapshot().presence, "unknown");
-    // Only the own account counts.
-    s.apply_event(
-        0,
-        Event::Presence {
-            account: AccountId("someone".into()),
-            presence: Presence::Away,
-        },
-    );
-    assert_eq!(s.snapshot().presence, "unknown");
-    s.apply_event(
-        0,
-        Event::Presence {
-            account: AccountId("a1".into()),
-            presence: Presence::Away,
-        },
-    );
-    assert_eq!(s.snapshot().presence, "away");
-    assert_eq!(json(&s.snapshot().accounts_json)[0]["presence"], "away");
-}
-
-#[test]
-fn optimistic_message_and_echo_dedupe() {
-    let mut s = loaded_state();
-    assert!(s.begin_send("hi").is_none(), "nothing selected");
-    s.select("0:c1");
-    assert!(s.begin_send("  \n\t ").is_none());
-    let job = s.begin_send("  hello  ").unwrap();
-    assert_eq!((job.backend, job.text.as_str()), (0, "hello"));
-    let m = messages_of(&s.snapshot());
-    assert_eq!(m.len(), 1);
-    assert_eq!(
-        (m[0]["pending"].clone(), m[0]["fromMe"].clone()),
-        (json!(true), json!(true))
-    );
-    assert_eq!(m[0]["sender"], "Demo Alpha");
-    // The conversation moves to the top at once.
-    assert_eq!(json(&s.snapshot().conversations_json)[0]["id"], "0:c1");
-    s.finish_send(&job.local_id, Ok(()));
-    assert_eq!(messages_of(&s.snapshot())[0]["pending"], false);
-    // The echo replaces the local message.
-    s.apply_event(0, Event::Message(msg("c1", "real", "hello", true, 99)));
-    let m = messages_of(&s.snapshot());
-    assert_eq!((m.len(), m[0]["id"].clone()), (1, json!("real")));
-}
-
-#[test]
-fn echo_before_the_answer_and_failure() {
-    let mut s = loaded_state();
-    s.select("0:c1");
-    let job = s.begin_send("hello").unwrap();
-    s.apply_event(0, Event::Message(msg("c1", "real", "hello", true, 99)));
-    s.finish_send(&job.local_id, Ok(()));
-    assert_eq!(messages_of(&s.snapshot()).len(), 1);
-
-    let job = s.begin_send("again").unwrap();
-    s.finish_send(&job.local_id, Err(ErrorKind::Network));
-    let snap = s.snapshot();
-    let last = messages_of(&snap).pop().unwrap();
-    assert_eq!(
-        (last["failed"].clone(), last["pending"].clone()),
-        (json!(true), json!(false))
-    );
-    assert_eq!(
-        snap.error_text,
-        "The service could not be reached. Check your connection."
-    );
-    // A failed message is not mistaken for an echo.
-    s.apply_event(0, Event::Message(msg("c1", "real2", "again", true, 100)));
-    assert_eq!(messages_of(&s.snapshot()).len(), 3);
-}
-
-#[test]
-fn snapshot_json_has_the_fields_of_the_contract() {
-    let mut s = loaded_state();
-    s.select("0:c1");
-    s.begin_send("x").unwrap();
-    let snap = s.snapshot();
-    let keys = |v: &Value| {
-        let mut k: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
-        k.sort();
-        k
-    };
-    assert_eq!(
-        keys(&json(&snap.accounts_json)[0]),
-        ["active", "backend", "id", "kind", "name", "presence"]
-    );
-    assert_eq!(
-        keys(&json(&snap.conversations_json)[0]),
-        [
-            "backend",
-            "id",
-            "kind",
-            "lastActivityMs",
-            "muted",
-            "preview",
-            "title",
-            "unread"
-        ]
-    );
-    assert_eq!(
-        keys(&messages_of(&snap)[0]),
-        [
-            "failed", "fromMe", "id", "pending", "sender", "sentAtMs", "text"
-        ]
-    );
-    let c = &json(&snap.conversations_json)[0];
-    assert!(c["unread"].is_u64() && c["lastActivityMs"].is_i64() && c["muted"].is_boolean());
-    assert_eq!(json(&snap.accounts_json)[0]["kind"], "personal");
-    assert_eq!(c["kind"], "direct");
-    // Fresh state: the contract's defaults.
-    let fresh = State::new(&[], "en", "system").snapshot();
-    assert_eq!(
-        (
-            fresh.accounts_json.as_str(),
-            fresh.conversations_json.as_str(),
-            fresh.messages_json.as_str()
-        ),
-        ("[]", "[]", "[]")
-    );
-    assert_eq!(
-        (
-            fresh.presence.as_str(),
-            fresh.connection.as_str(),
-            fresh.sign_in_state.as_str()
-        ),
-        ("unknown", "offline", "idle")
-    );
-    assert!(!fresh.signed_in && !fresh.busy && fresh.error_text.is_empty());
-}
-
-// ---- the hub with a fake backend ----
 
 #[tokio::test]
-async fn start_loads_everything_and_registers_the_endpoint() {
-    let fake = Fake::new("fake");
-    let h = start("start", &[&fake]);
-    h.ready(&fake).await;
+async fn start_restores_the_listed_profiles_and_loads_everything_in_order() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("restore", &factory);
+    h.ready(&["p1", "p2"]).await;
     let s = h.core.snapshot();
-    assert!(s.signed_in);
+    assert!(s.signed_in && s.sign_in_state == "idle" && s.error_text.is_empty());
+    assert_eq!(h.account_ids(), ["corp:p1", "corp:p2"]);
     assert_eq!(s.presence, "busy");
-    assert_eq!(s.sign_in_state, "idle");
-    assert_eq!(conv_ids(&s), ["0:c2", "0:c1"]);
-    assert!(s.error_text.is_empty());
-    assert_eq!(json(&s.accounts_json)[0]["name"], "Demo Alpha");
-    // Order: accounts, conversations (limit 50), events, presence.
-    let calls = fake.calls();
+    let rows = h.core.conversation_rows();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].title, "Demo Charlie");
+    // Order per instance: accounts, policy, privacy, security, conversations, events, presence.
+    let calls = factory.fake("p1").calls();
     assert_eq!(
-        calls[..4],
-        ["accounts", "conversations 50", "events", "presence"]
+        calls[..7],
+        [
+            "accounts",
+            "set_security_policy",
+            "set_privacy",
+            "security -",
+            "conversations 50",
+            "events",
+            "presence"
+        ]
     );
     assert!(h.changes.load(Ordering::SeqCst) > 0);
-    until_ok("not busy", || !h.core.snapshot().busy).await;
+    h.idle().await;
+    // The accounts were written to the store, with suggested label, colour and abbreviation.
+    until_ok("store", || h.dir.join("accounts.json").exists()).await;
+    let accounts = read_json(&h.dir.join("accounts.json"))["accounts"].clone();
+    assert_eq!(accounts.as_array().unwrap().len(), 2);
+    assert_eq!(accounts[0]["profile"], "p1");
+    assert!(accounts[0]["color"].as_str().unwrap().starts_with('#'));
+}
+
+#[tokio::test]
+async fn stored_profiles_come_up_too_and_unknown_backends_are_ignored() {
+    let factory = FakeFactory::new(&[]);
+    factory.signed_in.lock().unwrap().insert("old".into());
+    let h = start_with("stored", &factory, |c, _| {
+        let mut a = AccountMeta::new("corp", "old");
+        a.label = "Stored".into();
+        a.color = "#112233".into();
+        a.abbr = "ST".into();
+        let ghost = AccountMeta::new("gone", "x");
+        c.initial_store = Some(StoreData {
+            areas: vec![],
+            accounts: vec![a, ghost],
+        });
+    });
+    h.ready(&["old"]).await;
+    let row = h.core.accounts_rows().remove(0);
+    assert_eq!(
+        (row.label.as_str(), row.color.as_str(), row.abbr.as_str()),
+        ("Stored", "#112233", "ST")
+    );
+    assert_eq!(factory.made(), ["old"], "no factory for `gone`");
 }
 
 #[tokio::test]
 async fn not_signed_in_is_no_account_and_no_error() {
-    let fake = Fake::signed_out("fake");
-    let h = start("nosignin", &[&fake]);
-    until_ok("asked", || !fake.calls().is_empty()).await;
-    until_ok("idle", || !h.core.snapshot().busy).await;
+    let factory = FakeFactory::new(&["p1"]);
+    factory.signed_in.lock().unwrap().clear();
+    let h = start("nosignin", &factory);
+    until_ok("asked", || {
+        !factory.made().is_empty() && !factory.fake("p1").calls().is_empty()
+    })
+    .await;
+    h.idle().await;
     let s = h.core.snapshot();
     assert!(!s.signed_in);
     assert_eq!(s.error_text, "");
-    assert_eq!(s.accounts_json, "[]");
     assert_eq!(s.connection, "offline");
-    assert_eq!(fake.calls(), ["accounts"]);
+    assert_eq!(factory.fake("p1").calls(), ["accounts"]);
 }
 
 #[tokio::test]
 async fn other_start_errors_show_a_translated_text() {
-    let fake = Fake::new("fake");
-    *fake.accounts.lock().unwrap() = Err(ErrorKind::Network);
-    let h = start("starterror", &[&fake]);
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(Box::new(|f| {
+        *f.accounts.lock().unwrap() = Err(ErrorKind::Network);
+    }));
+    let h = start("starterror", &factory);
     let s = h.until("error", |s| !s.error_text.is_empty()).await;
     assert_eq!(
         s.error_text,
@@ -827,544 +1432,936 @@ async fn other_start_errors_show_a_translated_text() {
 
 #[tokio::test]
 async fn no_backend_is_offline_and_idle() {
-    let h = start("nobackend", &[]);
+    let h = start_with("nobackend", &FakeFactory::new(&[]), |c, _| {
+        c.factories.clear();
+    });
     let s = h.core.snapshot();
-    assert_eq!((s.connection.as_str(), s.signed_in), ("offline", false));
+    assert!(!s.signed_in && s.connection == "offline" && !s.busy);
     h.send(Command::BeginSignIn {
+        backend: "corp".into(),
         kind: AccountKind::Work,
         browser: false,
+        server: String::new(),
     });
     let s = h.until("failed", |s| s.sign_in_state == "failed").await;
-    assert!(!s.error_text.is_empty());
+    assert_eq!(s.error_text, "This is not supported.");
 }
 
 #[tokio::test]
-async fn two_backends_merge_and_select_goes_to_the_right_one() {
-    let (a, b) = (Fake::new("fake-a"), Fake::new("fake-b"));
-    b.convs.lock().unwrap()[0] = conv("c1", "Same raw id", Some(9_000));
-    b.history
-        .lock()
-        .unwrap()
-        .insert("c1".into(), vec![msg("c1", "bm1", "from b", false, 5)]);
-    let h = start("two", &[&a, &b]);
-    until_ok("both events", || a.has_events() && b.has_events()).await;
-    let s = h.until("merged", |s| conv_ids(s).len() == 4).await;
-    assert_eq!(json(&s.accounts_json).len(), 2);
-    assert_eq!(conv_ids(&s)[0], "1:c1");
-
-    h.send(Command::Select("1:c1".into()));
-    let s = h.until("history", |s| !messages_of(s).is_empty()).await;
-    assert_eq!(messages_of(&s)[0]["text"], "from b");
-    assert_eq!(s.current_title, "Same raw id");
-    assert!(b.calls().contains(&"messages c1 50".to_string()));
-    assert!(!a.calls().iter().any(|c| c.starts_with("messages")));
-
-    // Presence of the first signed-in backend; connection: any connected.
-    a.emit(Event::Connection(ConnectionState::Reconnecting));
-    h.until("reconnecting", |s| s.connection == "reconnecting")
+async fn two_accounts_of_one_backend_stay_apart() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("isolation", &factory);
+    h.ready(&["p1", "p2"]).await;
+    let (f1, f2) = (factory.fake("p1"), factory.fake("p2"));
+    // The same raw conversation id in both: the keys differ.
+    let rows = h.core.conversation_rows();
+    let mut keys: Vec<_> = rows.iter().map(|r| r.key.clone()).collect();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), 4);
+    // An event of one account changes only that account.
+    f2.emit(Event::Message(msg("c2", "n1", "hello", false, 99_999)));
+    until_ok("unread", || h.core.accounts_rows()[1].unread == 1).await;
+    assert_eq!(h.core.accounts_rows()[0].unread, 0);
+    // Selecting loads from, and sending goes to, the right instance.
+    h.select("corp:p2", "c1");
+    h.until("selected", |s| s.current_account_id == "corp:p2")
         .await;
-    b.emit(Event::Connection(ConnectionState::Connected));
-    h.until("connected", |s| s.connection == "connected").await;
-}
-
-#[tokio::test]
-async fn select_loads_history_oldest_first_and_marks_read() {
-    let fake = Fake::new("fake");
-    let h = start("select", &[&fake]);
-    h.ready(&fake).await;
-    fake.emit(Event::Message(msg("c1", "m3", "new one", false, 30_000)));
-    let s = h
-        .until("unread", |s| {
-            json(&s.conversations_json).iter().any(|c| c["unread"] == 1)
-        })
-        .await;
-    assert_eq!(conv_ids(&s)[0], "0:c1");
-    h.send(Command::Select("0:c1".into()));
-    let s = h.until("history", |s| messages_of(s).len() == 2).await;
-    assert_eq!(s.current_conversation, "0:c1");
-    assert_eq!(s.current_title, "Demo Bravo");
-    let m = messages_of(&s);
-    assert_eq!(
-        (m[0]["id"].clone(), m[1]["id"].clone()),
-        (json!("m1"), json!("m2"))
-    );
-    assert_eq!(m[1]["fromMe"], true);
-    assert!(json(&s.conversations_json).iter().all(|c| c["unread"] == 0));
-    // Live messages of the selected conversation are appended.
-    fake.emit(Event::Message(msg("c1", "m3", "live", false, 40_000)));
-    let s = h.until("live", |s| messages_of(s).len() == 3).await;
-    assert!(json(&s.conversations_json).iter().all(|c| c["unread"] == 0));
-}
-
-#[tokio::test]
-async fn unknown_conversation_in_an_event_reloads_the_list() {
-    let fake = Fake::new("fake");
-    let h = start("unknownconv", &[&fake]);
-    h.ready(&fake).await;
-    fake.convs
-        .lock()
-        .unwrap()
-        .push(conv("c3", "Demo Delta", Some(50_000)));
-    fake.emit(Event::Message(msg("c3", "n1", "hello", false, 50_000)));
-    let s = h.until("reloaded", |s| conv_ids(s).len() == 3).await;
-    assert_eq!(conv_ids(&s)[0], "0:c3");
-    let s = h
-        .until("unread", |s| json(&s.conversations_json)[0]["unread"] == 1)
-        .await;
-    assert_eq!(json(&s.conversations_json)[0]["title"], "Demo Delta");
-}
-
-#[tokio::test]
-async fn send_shows_pending_then_confirms_and_survives_the_echo() {
-    let fake = Fake::new("fake");
-    let h = start("send", &[&fake]);
-    h.ready(&fake).await;
-    h.send(Command::Select("0:c1".into()));
-    h.until("history", |s| messages_of(s).len() == 2).await;
-    h.send(Command::Send("   ".into()));
-    h.send(Command::Send(String::new()));
-
-    let (open, gate) = oneshot::channel();
-    *fake.send_gate.lock().unwrap() = Some(gate);
-    h.send(Command::Send("hello demo".into()));
-    let s = h.core.snapshot();
-    let last = messages_of(&s).pop().unwrap();
-    assert_eq!(last["pending"], true, "shown at once");
-    until_ok("backend asked", || {
-        fake.calls().iter().any(|c| c == "send c1 hello demo")
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    assert!(f2.calls().contains(&"messages c1 50".to_string()));
+    assert!(!f1.calls().iter().any(|c| c.starts_with("messages")));
+    h.send(Command::Send("hi".into()));
+    until_ok("sent", || {
+        f2.calls().iter().any(|c| c == "send p2-acct c1 hi")
     })
     .await;
-    open.send(()).unwrap();
-    let s = h
-        .until("confirmed", |s| {
-            messages_of(s).last().is_some_and(|m| m["pending"] == false)
-        })
-        .await;
-    assert_eq!(messages_of(&s).len(), 3);
-    assert_eq!(s.error_text, "");
-    // The echo from the service does not double it.
-    fake.emit(Event::Message(msg("c1", "real", "hello demo", true, 99)));
-    let s = h
-        .until("echo", |s| {
-            messages_of(s).last().is_some_and(|m| m["id"] == "real")
-        })
-        .await;
-    assert_eq!(messages_of(&s).len(), 3);
+    assert!(!f1.calls().iter().any(|c| c.starts_with("send")));
     assert_eq!(
-        fake.calls()
-            .iter()
-            .filter(|c| c.starts_with("send"))
-            .count(),
-        1
+        h.core.snapshot().current_account_name,
+        h.core.accounts_rows()[1].label
     );
+    // One account losing its connection leaves the other connected.
+    f1.emit(Event::Connection(ConnectionState::Reconnecting));
+    until_ok("reconnecting", || {
+        h.core.accounts_rows()[0].state == "reconnecting"
+    })
+    .await;
+    assert_eq!(h.core.accounts_rows()[1].state, "connected");
+    assert_eq!(h.core.snapshot().connection, "connected");
 }
 
 #[tokio::test]
-async fn failed_send_is_marked_with_a_text() {
-    let fake = Fake::new("fake");
-    *fake.send_result.lock().unwrap() = Some(ErrorKind::RateLimited);
-    let h = start("sendfail", &[&fake]);
-    h.ready(&fake).await;
-    h.send(Command::Select("0:c1".into()));
-    h.until("history", |s| messages_of(s).len() == 2).await;
-    h.send(Command::Send("will fail".into()));
-    let s = h
-        .until("failed", |s| {
-            messages_of(s).last().is_some_and(|m| m["failed"] == true)
-        })
-        .await;
-    assert_eq!(messages_of(&s).last().unwrap()["pending"], false);
-    assert_eq!(
-        s.error_text,
-        "The service is limiting requests. Please try again in a moment."
-    );
+async fn selecting_loads_the_history_marks_it_read_and_fetches_the_conversations_security() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("select", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    f.security
+        .lock()
+        .unwrap()
+        .insert(Some("c1".into()), info(true, true, true));
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    until_ok("read", || f.calls().contains(&"mark_read c1".to_string())).await;
+    until_ok("security", || h.core.snapshot().current_level == "quantum").await;
+    assert_eq!(h.core.snapshot().current_title, "Demo Bravo");
+    let row = h
+        .core
+        .conversation_rows()
+        .into_iter()
+        .find(|c| c.conv_id == "c1")
+        .unwrap();
+    assert_eq!(row.level, "quantum");
+    // The other conversation shows the account's level.
+    let other = h
+        .core
+        .conversation_rows()
+        .into_iter()
+        .find(|c| c.conv_id == "c2")
+        .unwrap();
+    assert_eq!(other.level, "encrypted");
+    // After a reconnect the protection is asked again.
+    f.security
+        .lock()
+        .unwrap()
+        .insert(Some("c1".into()), info(true, false, true));
+    f.emit(Event::Connection(ConnectionState::Connected));
+    until_ok("refetched", || h.core.snapshot().current_level == "e2e").await;
 }
 
 #[tokio::test]
-async fn presence_commands_reach_the_backend_and_are_read_back() {
-    let fake = Fake::new("fake");
-    let h = start("presence", &[&fake]);
-    h.ready(&fake).await;
-    h.send(Command::SetPresence(Some("dnd".into())));
-    h.until("dnd", |s| s.presence == "dnd").await;
+async fn what_the_backend_does_not_report_stays_unknown() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(Box::new(|f| f.security.lock().unwrap().clear()));
+    let h = start("unknownsec", &factory);
+    h.ready(&["p1"]).await;
+    assert_eq!(h.core.accounts_rows()[0].level, "unknown");
+    h.select("corp:p1", "c1");
+    h.until("sel", |s| s.current_key.ends_with("|c1")).await;
+    until_ok("asked", || {
+        factory
+            .fake("p1")
+            .calls()
+            .contains(&"security c1".to_string())
+    })
+    .await;
+    assert_eq!(h.core.snapshot().current_level, "unknown");
+    let d: serde_json::Value =
+        serde_json::from_str(&h.core.security_details("corp:p1", "c1")).unwrap();
+    assert_eq!(d["known"], false);
+}
+
+#[tokio::test]
+async fn an_unprotected_connection_is_blocked_until_the_person_allows_it() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    *factory.setup.lock().unwrap() = Some(Box::new(|f| {
+        if f.profile == "p1" {
+            *f.unprotected.lock().unwrap() = true;
+            f.security
+                .lock()
+                .unwrap()
+                .insert(None, info(false, false, false));
+        }
+    }));
+    let h = start("blocked", &factory);
+    until_ok("blocked", || {
+        h.core
+            .accounts_rows()
+            .first()
+            .is_some_and(|r| r.state == "blocked")
+    })
+    .await;
+    let row = h.core.accounts_rows().remove(0);
+    assert_eq!(row.level, "unprotected");
+    assert!(row.error_text.contains("blocked"), "{}", row.error_text);
+    assert!(!row.allow_unprotected);
+    assert_eq!(h.core.snapshot().error_text, "");
+    // The other account is not affected. The refused one never got an event stream.
+    h.ready(&["p2"]).await;
+    assert!(!factory.fake("p1").has_events());
     assert!(
-        fake.calls()
-            .contains(&"set_presence Some(DoNotDisturb)".to_string())
+        h.core
+            .conversation_rows()
+            .iter()
+            .all(|c| c.account_id == "corp:p2")
     );
-    h.send(Command::SetPresence(None));
-    h.until("auto", |s| s.presence == "available").await;
-    assert!(fake.calls().contains(&"set_presence None".to_string()));
-    let before = fake.calls().len();
-    h.send(Command::SetPresence(Some("sleepy".into())));
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert_eq!(fake.calls().len(), before, "unknown names are ignored");
-    // An event for the own account changes it too.
-    fake.emit(Event::Presence {
-        account: AccountId("a1".into()),
-        presence: Presence::Away,
+
+    h.send(Command::SetAllowUnprotected("corp:p1".into(), true));
+    let f1 = factory.fake("p1");
+    until_ok("events", || f1.has_events()).await;
+    f1.emit(Event::Connection(ConnectionState::Connected));
+    until_ok("unblocked", || {
+        h.core.accounts_rows()[0].state == "connected"
+    })
+    .await;
+    let row = h.core.accounts_rows().remove(0);
+    assert!(row.allow_unprotected && row.error_text.is_empty());
+    assert_eq!(row.level, "unprotected", "allowed, but the level stays");
+    assert!(
+        f1.policies
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .allow_unprotected
+    );
+    until_ok("store", || {
+        read_json(&h.dir.join("accounts.json"))["accounts"][0]["allowUnprotected"] == true
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_policy_reaches_the_backend_when_the_instance_starts_and_whenever_it_changes() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("policy", &factory);
+    h.ready(&["p1", "p2"]).await;
+    for p in ["p1", "p2"] {
+        assert_eq!(
+            factory.fake(p).policies.lock().unwrap()[0],
+            SecurityPolicy::default()
+        );
+    }
+    h.send(Command::SetRequireQuantumSafe(true));
+    h.until("switch", |s| s.require_quantum_safe).await;
+    for p in ["p1", "p2"] {
+        let f = factory.fake(p);
+        until_ok("pushed", || {
+            f.policies
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|x| x.require_quantum_safe)
+        })
+        .await;
+    }
+    // The switch is saved in the settings file and is read again at the next start.
+    until_ok("saved", || {
+        std::fs::read_to_string(h.dir.join("gui.json"))
+            .is_ok_and(|t| t.contains("\"requireQuantumSafe\": true"))
+    })
+    .await;
+    assert!(Settings::load(&h.dir.join("gui.json"), None).require_quantum_safe);
+}
+
+#[tokio::test]
+async fn privacy_settings_are_pushed_per_account_and_saved() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("privacy", &factory);
+    h.ready(&["p1", "p2"]).await;
+    let f1 = factory.fake("p1");
+    h.send(Command::SetReadReceipts("corp:p1".into(), false));
+    until_ok("pushed", || {
+        f1.privacy
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|p| !p.read_receipts)
+    })
+    .await;
+    h.send(Command::SetTypingIndicator("corp:p1".into(), false));
+    until_ok("typing", || {
+        f1.privacy
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|p| !p.typing_indicator)
+    })
+    .await;
+    h.send(Command::LoadDataSheet("corp:p1".into()));
+    h.send(Command::SetFeatureEnabled {
+        account: "corp:p1".into(),
+        feature: feature::GIFS.into(),
+        enabled: false,
     });
-    h.until("away", |s| s.presence == "away").await;
+    until_ok("feature", || {
+        f1.privacy
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|p| p.disabled_features.contains(feature::GIFS))
+    })
+    .await;
+    assert!(
+        factory
+            .fake("p2")
+            .privacy
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|p| p.read_receipts && p.disabled_features.is_empty())
+    );
+    let rows = h.core.sheet_rows();
+    assert_eq!(
+        rows.iter().map(|r| r.enabled).collect::<Vec<_>>(),
+        [true, false, false]
+    );
+    until_ok("store", || {
+        let a = &read_json(&h.dir.join("accounts.json"))["accounts"][0];
+        a["readReceipts"] == false
+            && a["typingIndicator"] == false
+            && a["disabledFeatures"] == serde_json::json!(["gifs"])
+    })
+    .await;
+    // A non-optional feature does not toggle.
+    h.send(Command::SetFeatureEnabled {
+        account: "corp:p1".into(),
+        feature: "messages".into(),
+        enabled: false,
+    });
+    h.idle().await;
+    assert!(h.core.sheet_rows()[0].enabled);
 }
 
 #[tokio::test]
-async fn presence_is_read_again_after_the_connection_is_up() {
-    let fake = Fake::new("fake");
-    let h = start("presence-again", &[&fake]);
-    h.ready(&fake).await;
-    // The service shows the new endpoint as online a moment after connecting.
-    *fake.presence.lock().unwrap() = Presence::Away;
-    fake.emit(Event::Connection(ConnectionState::Connected));
-    h.until("away", |s| s.presence == "away").await;
-}
-
-// ---- sign-in ----
-
-fn demo_account() -> Account {
-    account("a9", "Demo Gamma")
+async fn traffic_events_of_every_account_fill_the_log_and_the_file() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("traffic", &factory);
+    h.ready(&["p1", "p2"]).await;
+    let now = super::state::now_ms();
+    factory
+        .fake("p1")
+        .emit(Event::Traffic(record(now - 10, "one.example.invalid")));
+    factory
+        .fake("p2")
+        .emit(Event::Traffic(record(now, "two.example.invalid")));
+    until_ok("rows", || h.core.traffic_rows().len() == 2).await;
+    let rows = h.core.traffic_rows();
+    assert_eq!(
+        (rows[0].host.as_str(), rows[0].account_id.as_str()),
+        ("two.example.invalid", "corp:p2")
+    );
+    let path = h.dir.join("traffic.jsonl");
+    until_ok("file", || {
+        std::fs::read_to_string(&path).is_ok_and(|t| t.lines().count() == 2)
+    })
+    .await;
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("hello"), "never content");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    h.send(Command::ClearTraffic);
+    until_ok("cleared", || h.core.traffic_rows().is_empty()).await;
+    until_ok("file cleared", || {
+        std::fs::read_to_string(&path).is_ok_and(|t| t.is_empty())
+    })
+    .await;
 }
 
 #[tokio::test]
-async fn device_code_sign_in_waits_then_loads_the_account() {
-    let fake = Fake::signed_out("fake");
-    let h = start("devcode", &[&fake]);
-    until_ok("started", || !fake.calls().is_empty()).await;
-    let result = fake.gate_complete();
+async fn the_traffic_log_of_the_last_24_hours_comes_back_after_a_restart() {
+    let now = super::state::now_ms();
+    let factory = FakeFactory::new(&[]);
+    let h = start_with("traffic-restart", &factory, |_, dir| {
+        let mut log = TrafficLog::default();
+        let old = log.push(
+            "corp:p1",
+            &record(now - 25 * 3_600_000, "old.example.invalid"),
+        );
+        let new = log.push("corp:p1", &record(now - 1_000, "new.example.invalid"));
+        super::traffic::append(&dir.join("traffic.jsonl"), &old).unwrap();
+        super::traffic::append(&dir.join("traffic.jsonl"), &new).unwrap();
+    });
+    let rows = h.core.traffic_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].host, "new.example.invalid");
+    // The file was cut as well.
+    until_ok("pruned", || {
+        std::fs::read_to_string(h.dir.join("traffic.jsonl")).is_ok_and(|t| t.lines().count() == 1)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn presence_is_set_per_account_or_for_all() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("presence", &factory);
+    h.ready(&["p1", "p2"]).await;
+    let (f1, f2) = (factory.fake("p1"), factory.fake("p2"));
+    h.send(Command::SetPresence {
+        account: "corp:p2".into(),
+        name: Some("dnd".into()),
+    });
+    until_ok("p2", || h.core.accounts_rows()[1].presence == "dnd").await;
+    assert_eq!(h.core.accounts_rows()[0].presence, "busy");
+    assert!(!f1.calls().iter().any(|c| c.starts_with("set_presence")));
+    h.send(Command::SetPresence {
+        account: String::new(),
+        name: None,
+    });
+    until_ok("auto", || {
+        h.core
+            .accounts_rows()
+            .iter()
+            .all(|r| r.presence == "available")
+    })
+    .await;
+    assert!(f1.calls().contains(&"set_presence None".to_string()));
+    let before = f2.calls().len();
+    h.send(Command::SetPresence {
+        account: String::new(),
+        name: Some("nonsense".into()),
+    });
+    h.idle().await;
+    assert_eq!(f2.calls().len(), before, "unknown names are ignored");
+}
+
+#[tokio::test]
+async fn send_shows_pending_then_confirms_and_a_failure_is_marked() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("send", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    let (tx, rx) = oneshot::channel();
+    *f.send_gate.lock().unwrap() = Some(rx);
+    h.send(Command::Send("hello demo".into()));
+    until_ok("pending", || {
+        h.core.message_rows().last().is_some_and(|m| m.pending)
+    })
+    .await;
+    tx.send(()).unwrap();
+    until_ok("confirmed", || {
+        h.core
+            .message_rows()
+            .last()
+            .is_some_and(|m| !m.pending && !m.failed)
+    })
+    .await;
+    *f.send_result.lock().unwrap() = Some(ErrorKind::Network);
+    h.send(Command::Send("lost".into()));
+    until_ok("failed", || {
+        h.core.message_rows().last().is_some_and(|m| m.failed)
+    })
+    .await;
+    assert!(!h.core.snapshot().error_text.is_empty());
+}
+
+#[tokio::test]
+async fn device_code_sign_in_adds_an_account_with_suggestions_and_stores_it() {
+    let factory = FakeFactory::new(&[]);
+    let h = start("signin-code", &factory);
+    h.idle().await;
     h.send(Command::BeginSignIn {
+        backend: "corp".into(),
         kind: AccountKind::Work,
         browser: false,
+        server: "https://cloud.example.invalid".into(),
     });
     let s = h.until("waiting", |s| s.sign_in_state == "waiting").await;
-    assert_eq!(s.sign_in_url, "https://sign-in.example/device");
-    assert_eq!(s.sign_in_code, "ABCD-1234");
-    assert!(!s.signed_in);
-    assert!(fake.calls().contains(&"begin DeviceCode Work".to_string()));
-    assert!(fake.calls().contains(&"complete None".to_string()));
-    result.send(Ok(demo_account())).unwrap();
-    let s = h
-        .until("signed in", |s| s.signed_in && s.sign_in_state == "done")
-        .await;
-    assert_eq!(s.error_text, "");
-    h.until("loaded", |s| conv_ids(s).len() == 2).await;
-    until_ok("events", || fake.has_events()).await;
     assert_eq!(
-        json(&h.core.snapshot().accounts_json)[0]["name"],
-        "Demo Gamma"
+        (
+            s.sign_in_url.as_str(),
+            s.sign_in_code.as_str(),
+            s.sign_in_backend.as_str()
+        ),
+        ("https://sign-in.example/device", "ABCD-1234", "corp")
     );
+    // The profile name is generated, never given by the person; the server is passed as an option.
+    let (profile, options) = factory.options.lock().unwrap()[0].clone();
+    assert!(
+        profile.starts_with("acct-") && profile.len() == 17,
+        "{profile}"
+    );
+    assert_eq!(
+        options.get("server").map(String::as_str),
+        Some("https://cloud.example.invalid")
+    );
+    assert!(
+        h.core.accounts_rows().is_empty(),
+        "no account before the sign-in is done"
+    );
+    let f = factory.newest();
+    factory.finish_sign_in(Ok(account(
+        "a9",
+        "Demo Gamma <gamma@fabrikam.example.invalid>",
+    )));
+    let s = h.until("done", |s| s.sign_in_state == "done").await;
+    assert_eq!(s.last_added_account, format!("corp:{profile}"));
+    assert!(s.signed_in);
+    until_ok("events", || f.has_events()).await;
+    let row = h.core.accounts_rows().remove(0);
+    assert_eq!(row.account_id, format!("corp:{profile}"));
+    assert_eq!(row.name, "Demo Gamma <gamma@fabrikam.example.invalid>");
+    assert_eq!(row.label, "Cloud", "the server names the account");
+    assert_eq!(row.abbr, "CL");
+    assert!(
+        f.calls().contains(&"begin DeviceCode Work".to_string())
+            && f.calls().contains(&"complete None".to_string())
+    );
+    until_ok("stored", || {
+        h.dir.join("accounts.json").exists()
+            && read_json(&h.dir.join("accounts.json"))["accounts"][0]["profile"] == profile.as_str()
+    })
+    .await;
+    // The person renames it; the store follows.
+    h.send(Command::RenameAccount(
+        row.account_id.clone(),
+        "My cloud".into(),
+    ));
+    until_ok("renamed", || {
+        read_json(&h.dir.join("accounts.json"))["accounts"][0]["label"] == "My cloud"
+    })
+    .await;
 }
 
 #[tokio::test]
-async fn sign_in_errors_are_translated_by_kind() {
-    for (kind, text) in [
-        (ErrorKind::SignInDeclined, "The sign-in was declined."),
-        (
-            ErrorKind::SignInExpired,
-            "The sign-in code has expired. Please start again.",
-        ),
-        (
-            ErrorKind::Network,
-            "The service could not be reached. Check your connection.",
-        ),
-        (
-            ErrorKind::RateLimited,
-            "The service is limiting requests. Please try again in a moment.",
-        ),
-        (
-            ErrorKind::SessionExpired,
-            "Your sign-in has expired. Please sign in again.",
-        ),
-        (
-            ErrorKind::Service,
-            "Something went wrong. Please try again.",
-        ),
-    ] {
-        let fake = Fake::signed_out("fake");
-        let h = start("signinerr", &[&fake]);
-        until_ok("started", || !fake.calls().is_empty()).await;
-        let result = fake.gate_complete();
-        h.send(Command::BeginSignIn {
-            kind: AccountKind::Personal,
-            browser: false,
-        });
-        h.until("waiting", |s| s.sign_in_state == "waiting").await;
-        result.send(Err(kind)).unwrap();
-        let s = h.until("failed", |s| s.sign_in_state == "failed").await;
-        assert_eq!(s.error_text, text, "{kind:?}");
-        assert!(!s.signed_in && s.sign_in_code.is_empty());
-        // Cancelling leaves the failure and its text.
-        h.send(Command::CancelSignIn);
-        let s = h.until("idle", |s| s.sign_in_state == "idle").await;
-        assert_eq!(s.error_text, "");
-    }
-}
-
-#[tokio::test]
-async fn begin_error_fails_the_sign_in() {
-    let fake = Fake::signed_out("fake");
-    *fake.begin_error.lock().unwrap() = Some(ErrorKind::SignInBlocked);
-    let h = start("beginerr", &[&fake]);
+async fn a_second_account_of_the_same_backend_is_added_next_to_the_first() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("signin-second", &factory);
+    h.ready(&["p1"]).await;
     h.send(Command::BeginSignIn {
-        kind: AccountKind::Work,
-        browser: true,
+        backend: "corp".into(),
+        kind: AccountKind::Personal,
+        browser: false,
+        server: String::new(),
     });
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    factory.finish_sign_in(Ok(account("other", "Demo Other")));
+    h.until("done", |s| s.sign_in_state == "done").await;
+    until_ok("two", || h.core.accounts_rows().len() == 2).await;
+    assert_eq!(
+        h.core.accounts_rows()[0].account_id,
+        "corp:p1",
+        "the first stays first"
+    );
+    assert!(factory.options.lock().unwrap()[0].1.is_empty());
+}
+
+#[tokio::test]
+async fn an_account_that_exists_already_is_refused() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("signin-dup", &factory);
+    h.ready(&["p1"]).await;
+    h.send(Command::BeginSignIn {
+        backend: "corp".into(),
+        kind: AccountKind::Personal,
+        browser: false,
+        server: String::new(),
+    });
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    factory.finish_sign_in(Ok(account("p1-acct", "Demo p1")));
     let s = h.until("failed", |s| s.sign_in_state == "failed").await;
+    assert_eq!(s.error_text, "This account is already added.");
+    assert_eq!(h.core.accounts_rows().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_or_cancelled_sign_in_leaves_no_account_and_no_stored_sign_in() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("signin-fail", &factory);
+    h.ready(&["p1"]).await;
+    // Declined by the person.
+    h.send(Command::BeginSignIn {
+        backend: "corp".into(),
+        kind: AccountKind::Work,
+        browser: false,
+        server: String::new(),
+    });
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    let f = factory.newest();
+    factory.finish_sign_in(Err(ErrorKind::SignInDeclined));
+    let s = h.until("failed", |s| s.sign_in_state == "failed").await;
+    assert_eq!(s.error_text, "The sign-in was declined.");
+    assert_eq!(h.core.accounts_rows().len(), 1);
+    // Cancel while waiting: the instance is dropped and what it signed in is signed out.
+    h.send(Command::BeginSignIn {
+        backend: "corp".into(),
+        kind: AccountKind::Work,
+        browser: false,
+        server: String::new(),
+    });
+    h.until("waiting again", |s| s.sign_in_state == "waiting")
+        .await;
+    let g = factory.newest();
+    assert!(!Arc::ptr_eq(&f, &g));
+    *g.accounts.lock().unwrap() = Ok(vec![account("late", "Late")]);
+    h.send(Command::CancelSignIn);
+    h.until("idle", |s| s.sign_in_state == "idle").await;
+    until_ok("signed out", || {
+        g.calls().contains(&"sign_out late".to_string())
+    })
+    .await;
+    assert_eq!(h.account_ids(), ["corp:p1"]);
+    assert!(
+        !factory
+            .fake("p1")
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("sign_out")),
+        "the existing account is left alone"
+    );
+    // A begin error.
+    *factory.setup.lock().unwrap() = Some(Box::new(|f| {
+        *f.begin_error.lock().unwrap() = Some(ErrorKind::Network);
+    }));
+    h.send(Command::BeginSignIn {
+        backend: "corp".into(),
+        kind: AccountKind::Work,
+        browser: false,
+        server: String::new(),
+    });
+    let s = h
+        .until("begin failed", |s| s.sign_in_state == "failed")
+        .await;
     assert_eq!(
         s.error_text,
-        "Your organisation or the service does not allow this sign-in."
+        "The service could not be reached. Check your connection."
     );
+    h.send(Command::CancelSignIn);
+    let s = h.until("cleared", |s| s.sign_in_state == "idle").await;
+    assert_eq!(s.error_text, "");
 }
 
 #[tokio::test]
-async fn browser_sign_in_asks_for_the_address() {
-    let fake = Fake::signed_out("fake");
-    {
-        let mut p = fake.prompt.lock().unwrap();
-        p.method = SignInMethod::Browser;
-        p.user_code = None;
-        p.needs_response = true;
-        p.url = "https://sign-in.example/start".into();
-    }
-    let h = start("browser", &[&fake]);
-    until_ok("started", || !fake.calls().is_empty()).await;
-    let result = fake.gate_complete();
+async fn browser_sign_in_asks_for_the_address_once() {
+    let factory = FakeFactory::new(&[]);
+    *factory.setup.lock().unwrap() =
+        Some(Box::new(|f| f.prompt.lock().unwrap().needs_response = true));
+    let h = start("signin-browser", &factory);
     h.send(Command::BeginSignIn {
+        backend: "corp".into(),
         kind: AccountKind::Personal,
         browser: true,
+        server: String::new(),
     });
     let s = h.until("browser", |s| s.sign_in_state == "browser").await;
     assert_eq!(
         (s.sign_in_url.as_str(), s.sign_in_code.as_str()),
-        ("https://sign-in.example/start", "")
+        ("https://sign-in.example/device", "")
     );
-    assert!(fake.calls().contains(&"begin Browser Personal".to_string()));
-    // No address yet: nothing happens.
-    h.send(Command::CompleteSignIn(None));
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert_eq!(h.core.snapshot().sign_in_state, "browser");
+    let f = factory.newest();
+    assert!(f.calls().contains(&"begin Browser Personal".to_string()));
     h.send(Command::CompleteSignIn(Some(
-        "https://back.example/?code=demo".into(),
+        "https://back.example/?code=1".into(),
+    )));
+    // A second address while the exchange runs does not start another.
+    h.send(Command::CompleteSignIn(Some(
+        "https://back.example/?code=2".into(),
     )));
     until_ok("completing", || {
-        fake.calls()
-            .contains(&"complete Some(\"https://back.example/?code=demo\")".to_string())
+        f.calls().iter().any(|c| c.starts_with("complete"))
     })
     .await;
-    result.send(Ok(demo_account())).unwrap();
-    let s = h
-        .until("done", |s| s.sign_in_state == "done" && s.signed_in)
-        .await;
-    assert_eq!(s.sign_in_url, "");
+    factory.finish_sign_in(Ok(account("a1", "Demo Gamma")));
+    h.until("done", |s| s.sign_in_state == "done").await;
+    assert_eq!(
+        f.calls()
+            .iter()
+            .filter(|c| c.starts_with("complete"))
+            .count(),
+        1
+    );
+    assert!(
+        f.calls()
+            .contains(&"complete Some(\"https://back.example/?code=1\")".to_string())
+    );
 }
 
 #[tokio::test]
-async fn a_second_address_does_not_restart_the_running_completion() {
-    let fake = Fake::signed_out("fake");
-    {
-        let mut p = fake.prompt.lock().unwrap();
-        p.method = SignInMethod::Browser;
-        p.user_code = None;
-        p.needs_response = true;
-    }
-    let h = start("browsertwice", &[&fake]);
-    until_ok("started", || !fake.calls().is_empty()).await;
-    let result = fake.gate_complete();
+async fn a_sign_in_that_needs_a_server_asks_for_one() {
+    let factory = FakeFactory::new(&[]);
+    let h = start("signin-server", &factory);
+    // `corp` needs no server, so the option is simply not set.
     h.send(Command::BeginSignIn {
-        kind: AccountKind::Personal,
-        browser: true,
-    });
-    h.until("browser", |s| s.sign_in_state == "browser").await;
-    let address = || Command::CompleteSignIn(Some("https://back.example/?code=demo".into()));
-    h.send(address());
-    until_ok("completing", || {
-        fake.calls().iter().any(|c| c.starts_with("complete"))
-    })
-    .await;
-    h.send(address());
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    result.send(Ok(demo_account())).unwrap();
-    h.until("done", |s| s.sign_in_state == "done" && s.signed_in)
-        .await;
-    let completes = fake
-        .calls()
-        .iter()
-        .filter(|c| c.starts_with("complete"))
-        .count();
-    assert_eq!(completes, 1);
-}
-
-#[tokio::test]
-async fn cancel_aborts_the_waiting_sign_in() {
-    let fake = Fake::signed_out("fake");
-    let h = start("cancel", &[&fake]);
-    until_ok("started", || !fake.calls().is_empty()).await;
-    let result = fake.gate_complete();
-    h.send(Command::BeginSignIn {
-        kind: AccountKind::Personal,
+        backend: "corp".into(),
+        kind: AccountKind::Work,
         browser: false,
+        server: "  ".into(),
     });
     h.until("waiting", |s| s.sign_in_state == "waiting").await;
-    h.send(Command::CancelSignIn);
-    let s = h.until("idle", |s| s.sign_in_state == "idle").await;
-    assert_eq!((s.sign_in_url.as_str(), s.sign_in_code.as_str()), ("", ""));
-    // The task is gone: a late result changes nothing.
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(result.send(Ok(demo_account())).is_err());
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    let s = h.core.snapshot();
-    assert_eq!((s.sign_in_state.as_str(), s.signed_in), ("idle", false));
+    assert!(factory.options.lock().unwrap()[0].1.is_empty());
+    assert!(BackendInfo::of("talk").needs_server && BackendInfo::of("talk").kinds.is_empty());
 }
 
 #[tokio::test]
-async fn sign_out_clears_the_state() {
-    let fake = Fake::new("fake");
-    let h = start("signout", &[&fake]);
-    h.ready(&fake).await;
-    h.send(Command::Select("0:c1".into()));
-    h.until("history", |s| messages_of(s).len() == 2).await;
-    h.send(Command::SignOut("0:a1".into()));
-    let s = h.until("signed out", |s| !s.signed_in).await;
-    assert_eq!(
-        (s.accounts_json.as_str(), s.conversations_json.as_str()),
-        ("[]", "[]")
+async fn sign_out_removes_only_that_account() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("signout", &factory);
+    h.ready(&["p1", "p2"]).await;
+    h.select("corp:p1", "c1");
+    h.until("sel", |s| s.current_account_id == "corp:p1").await;
+    h.send(Command::SignOut("corp:p1".into()));
+    h.until("gone", |s| s.current_key.is_empty()).await;
+    until_ok("one left", || h.account_ids() == ["corp:p2"]).await;
+    assert!(
+        factory
+            .fake("p1")
+            .calls()
+            .contains(&"sign_out p1-acct".to_string())
     );
-    assert_eq!(s.current_conversation, "");
-    assert_eq!(s.messages_json, "[]");
-    assert_eq!(s.connection, "offline");
-    assert_eq!(s.presence, "unknown");
-    assert_eq!(s.error_text, "");
-    assert!(fake.calls().contains(&"sign_out".to_string()));
-    // A bad id does nothing.
-    h.send(Command::SignOut("garbage".into()));
-    h.send(Command::SignOut("7:x".into()));
-}
-
-// ---- settings and texts ----
-
-#[tokio::test]
-async fn language_and_theme_are_saved_atomically_and_revision_grows() {
-    let h = start("settingsave", &[]);
-    let path = h.dir.join("gui.json");
-    let s = h.core.snapshot();
-    assert_eq!(
-        (s.language.as_str(), s.theme.as_str(), s.revision),
-        ("en", "system", 0)
+    assert!(
+        !factory
+            .fake("p2")
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("sign_out"))
     );
-    assert_eq!(h.core.tr("presence-dnd", None), "Do not disturb");
-
-    h.send(Command::SetLanguage("de".into()));
-    h.send(Command::SetTheme("dark".into()));
-    let s = h.core.snapshot();
-    assert_eq!(
-        (s.language.as_str(), s.theme.as_str(), s.revision),
-        ("de", "dark", 1)
-    );
-    assert_eq!(h.core.tr("presence-dnd", None), "Nicht stören");
-    until_ok("saved", || {
-        Settings::load(&path, Some("en"))
-            == Settings {
-                language: "de".into(),
-                theme: "dark".into(),
-            }
+    assert!(h.core.snapshot().signed_in);
+    until_ok("store", || {
+        read_json(&h.dir.join("accounts.json"))["accounts"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1
     })
     .await;
-    assert!(!h.dir.join("gui.json.tmp").exists());
+    h.send(Command::SignOut("corp:p2".into()));
+    h.until("none", |s| !s.signed_in).await;
+    assert!(h.core.conversation_rows().is_empty());
+}
 
-    // Invalid values change nothing; the same language does not bump the revision.
-    h.send(Command::SetLanguage("fr".into()));
-    h.send(Command::SetTheme("neon".into()));
-    h.send(Command::SetLanguage("de".into()));
+#[tokio::test]
+async fn areas_are_created_stored_and_survive_a_restart() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("areas", &factory);
+    h.ready(&["p1", "p2"]).await;
+    let id = h.core.create_area("Work");
+    assert!(id.starts_with("area-"));
+    assert_eq!(h.core.create_area("  "), "");
+    h.send(Command::SetAccountArea("corp:p1".into(), id.clone()));
+    h.send(Command::SelectArea(id.clone()));
+    let s = h.until("area", |s| s.current_area == id).await;
+    assert_eq!(s.current_area, id);
+    assert!(
+        h.core
+            .conversation_rows()
+            .iter()
+            .all(|c| c.account_id == "corp:p1")
+    );
+    until_ok("stored", || {
+        let d = read_json(&h.dir.join("accounts.json"));
+        d["areas"][0]["name"] == "Work" && d["accounts"][0]["area"] == id.as_str()
+    })
+    .await;
+    // A new core on the same files has the area and the assignment.
+    let factory2 = FakeFactory::new(&["p1", "p2"]);
+    let again = start_in(h.dir.clone(), &factory2, |_, _| {});
+    again.ready(&["p1", "p2"]).await;
+    assert_eq!(again.core.areas_rows()[0].name, "Work");
+    assert_eq!(again.core.areas_rows()[0].account_count, 1);
+    again.send(Command::DeleteArea(id.clone()));
+    until_ok("unassigned", || {
+        again.core.accounts_rows()[0].area_id.is_empty()
+    })
+    .await;
+    until_ok("store", || {
+        read_json(&again.dir.join("accounts.json"))["areas"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_all_signs_out_every_account_and_removes_every_local_file() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let profile_dirs = temp_dir("wipe-profiles");
+    let (d1, d2) = (profile_dirs.join("p1"), profile_dirs.join("p2"));
+    let (e1, e2) = (d1.clone(), d2.clone());
+    let root = profile_dirs.clone();
+    let h = start_with("wipe-all", &factory, move |c, dir| {
+        c.paths.profile_dir = Some(Arc::new(move |_, p| match p {
+            "p1" => Some(e1.clone()),
+            "p2" => Some(e2.clone()),
+            _ => None,
+        }));
+        c.paths.roots.push(root);
+        std::fs::write(dir.join("chat-names.json"), "{}").unwrap();
+    });
+    h.ready(&["p1", "p2"]).await;
+    for d in [&d1, &d2] {
+        std::fs::create_dir_all(d.join("cache")).unwrap();
+        std::fs::write(d.join("cache").join("x"), "x").unwrap();
+    }
+    h.send(Command::SetTheme("dark".into()));
+    factory.fake("p1").emit(Event::Traffic(record(
+        super::state::now_ms(),
+        "h.example.invalid",
+    )));
+    h.send(Command::SetLoadExternalOnClick(false));
+    until_ok("files", || {
+        ["gui.json", "accounts.json", "traffic.jsonl"]
+            .iter()
+            .all(|f| h.dir.join(f).exists())
+    })
+    .await;
+    h.idle().await;
+    h.send(Command::DeleteAllLocalData);
+    until_ok("empty", || {
+        !h.core.snapshot().signed_in && !h.core.snapshot().busy
+    })
+    .await;
+    for p in ["p1", "p2"] {
+        assert!(
+            factory
+                .fake(p)
+                .calls()
+                .contains(&format!("sign_out {p}-acct")),
+            "{p}"
+        );
+    }
+    for f in [
+        "gui.json",
+        "accounts.json",
+        "traffic.jsonl",
+        "chat-names.json",
+    ] {
+        assert!(!h.dir.join(f).exists(), "{f}");
+    }
+    assert!(!d1.exists() && !d2.exists());
+    assert!(
+        profile_dirs.exists() && h.dir.exists(),
+        "the roots themselves stay"
+    );
     let s = h.core.snapshot();
     assert_eq!(
-        (s.language.as_str(), s.theme.as_str(), s.revision),
-        ("de", "dark", 1)
+        (
+            s.theme.as_str(),
+            s.load_external_on_click,
+            s.error_text.as_str()
+        ),
+        ("system", true, "")
     );
-    h.send(Command::SetLanguage("en".into()));
-    assert_eq!(h.core.snapshot().revision, 2);
+    assert!(
+        h.core.areas_rows().is_empty()
+            && h.core.traffic_rows().is_empty()
+            && h.core.conversation_rows().is_empty()
+    );
 }
 
 #[tokio::test]
-async fn settings_load_from_the_file_and_overrides_are_not_saved() {
-    let dir = temp_dir("settingload");
-    let path = dir.join("gui.json");
-    Settings {
-        language: "de".into(),
-        theme: "light".into(),
-    }
-    .save(&path)
-    .unwrap();
-
-    let core = Core::start(
-        &tokio::runtime::Handle::current(),
-        Vec::new(),
-        SettingsStore {
-            path: Some(path.clone()),
-            ..SettingsStore::default()
-        },
-        Arc::new(|| {}),
+async fn delete_all_refuses_paths_outside_the_injected_roots() {
+    let factory = FakeFactory::new(&["p1"]);
+    let elsewhere = temp_dir("wipe-elsewhere");
+    let precious = elsewhere.join("precious.json");
+    std::fs::write(&precious, "keep").unwrap();
+    let target = precious.clone();
+    let h = start_with("wipe-outside", &factory, move |c, dir| {
+        // A hook that points out of the roots must not delete anything.
+        c.paths.extra.push(target);
+        std::fs::write(dir.join("chat-names.json"), "{}").unwrap();
+    });
+    h.ready(&["p1"]).await;
+    h.send(Command::SetTheme("dark".into()));
+    until_ok("settings", || h.dir.join("gui.json").exists()).await;
+    h.send(Command::DeleteAllLocalData);
+    let s = h.until("answered", |s| !s.signed_in && !s.busy).await;
+    assert!(precious.exists(), "outside the roots: untouched");
+    assert!(
+        h.dir.join("chat-names.json").exists() && h.dir.join("gui.json").exists(),
+        "nothing was deleted at all"
     );
-    let s = core.snapshot();
+    assert!(!s.error_text.is_empty(), "the person is told");
+}
+
+#[tokio::test]
+async fn no_paths_means_nothing_is_written() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start_with("nopaths", &factory, |c, _| c.paths = LocalPaths::default());
+    h.ready(&["p1"]).await;
+    h.send(Command::SetTheme("dark".into()));
+    h.send(Command::RenameAccount("corp:p1".into(), "X".into()));
+    h.idle().await;
+    assert_eq!(std::fs::read_dir(&h.dir).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn language_and_theme_are_saved_atomically_and_overrides_are_not_saved() {
+    let factory = FakeFactory::new(&[]);
+    let h = start_with("lang", &factory, |c, _| {
+        c.language_override = Some("de".into());
+        c.theme_override = Some("light".into());
+    });
+    let s = h.core.snapshot();
     assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "light"));
-
-    let core = Core::start(
-        &tokio::runtime::Handle::current(),
-        Vec::new(),
-        SettingsStore {
-            path: Some(path.clone()),
-            language_override: Some("en".into()),
-            theme_override: Some("dark".into()),
-        },
-        Arc::new(|| {}),
-    );
-    let s = core.snapshot();
-    assert_eq!((s.language.as_str(), s.theme.as_str()), ("en", "dark"));
-    assert_eq!(Settings::load(&path, None).theme, "light", "file untouched");
-    // Changing one value saves it and keeps the file's other value.
-    core.dispatch(Command::SetLanguage("de".into()));
-    core.dispatch(Command::SetLanguage("en".into()));
-    until_ok("saved", || Settings::load(&path, None).language == "en").await;
-    assert_eq!(Settings::load(&path, None).theme, "light");
+    assert_eq!(h.core.tr("presence-dnd", None), "Nicht stören");
+    h.send(Command::SetLanguage("en".into()));
+    h.send(Command::SetLanguage("xx".into()));
+    h.send(Command::SetTheme("dark".into()));
+    let s = h
+        .until("changed", |s| s.language == "en" && s.theme == "dark")
+        .await;
+    assert_eq!(s.revision, 1);
+    let path = h.dir.join("gui.json");
+    until_ok("saved", || Settings::load(&path, None).theme == "dark").await;
+    assert_eq!(Settings::load(&path, None).language, "en");
+    until_ok("no temporary file", || !h.dir.join("gui.json.tmp").exists()).await;
 }
 
 #[tokio::test]
-async fn tr_uses_the_current_language_with_fallbacks_and_arguments() {
-    let h = start("tr", &[]);
-    assert_eq!(
-        h.core.tr("error-network", None),
-        "The service could not be reached. Check your connection."
-    );
-    assert_eq!(h.core.tr("no.such-key", None), "no.such-key");
-    h.send(Command::SetLanguage("de".into()));
-    assert_eq!(
-        h.core.tr("error-network", None),
-        "Der Dienst ist nicht erreichbar. Prüfe deine Verbindung."
-    );
-    assert_eq!(h.core.tr("no.such-key", Some(r#"{"n":3}"#)), "no.such-key");
-    // The protocol's own texts are there too (plural with an argument).
-    assert_eq!(
-        h.core.tr("unread-messages", Some(r#"{"count": 1}"#)),
-        "1 ungelesene Nachricht"
-    );
-    assert_eq!(
-        h.core.tr("unread-messages", Some(r#"{"count": 2}"#)),
-        "2 ungelesene Nachrichten"
+async fn the_settings_file_is_read_at_the_start() {
+    let factory = FakeFactory::new(&[]);
+    let h = start_with("settings-read", &factory, |c, dir| {
+        std::fs::write(
+            dir.join("gui.json"),
+            r#"{"language":"de","theme":"dark","loadExternalOnClick":false,"notificationHideContent":true}"#,
+        )
+        .unwrap();
+        c.language_override = None;
+    });
+    let s = h.core.snapshot();
+    assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
+    assert!(!s.load_external_on_click && s.notification_hide_content && !s.require_quantum_safe);
+    h.send(Command::UnlockExternal {
+        account: "corp:x".into(),
+        conversation: "c".into(),
+        message: "m".into(),
+    });
+    assert!(
+        h.core.external_allowed("corp:x", "c", "m"),
+        "off: everything loads"
     );
 }
 
 #[tokio::test]
 async fn busy_is_set_while_a_request_runs() {
-    let fake = Fake::new("fake");
-    let h = start("busy", &[&fake]);
-    h.ready(&fake).await;
-    until_ok("idle", || !h.core.snapshot().busy).await;
-    h.send(Command::Select("0:c1".into()));
-    h.until("history", |s| messages_of(s).len() == 2).await;
-    until_ok("idle again", || !h.core.snapshot().busy).await;
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("busy", &factory);
+    h.ready(&["p1"]).await;
+    h.idle().await;
+    h.select("corp:p1", "c1");
+    h.until("done", |s| !s.busy && !s.current_key.is_empty())
+        .await;
+    assert!(!h.core.snapshot().busy);
 }
 
-#[tokio::test]
-async fn the_event_stream_ending_means_offline() {
-    let fake = Fake::new("fake");
-    let h = start("streamend", &[&fake]);
-    h.ready(&fake).await;
-    *fake.events_tx.lock().unwrap() = None;
-    h.until("offline", |s| s.connection == "offline").await;
+#[test]
+fn standard_paths_follow_xdg_and_stay_inside_whinchats_directories() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |k: &str| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_string())
+        }
+    };
+    let p = LocalPaths::standard(&env(&[("XDG_CONFIG_HOME", "/x/cfg"), ("HOME", "/home/u")]));
+    assert_eq!(p.settings, Some("/x/cfg/whinchat/gui.json".into()));
+    assert_eq!(p.store, Some("/x/cfg/whinchat/accounts.json".into()));
+    assert_eq!(p.traffic, Some("/x/cfg/whinchat/traffic.jsonl".into()));
+    assert!(p.roots.contains(&"/x/cfg/whinchat".into()));
+    assert!(p.roots.contains(&"/home/u/.local/share/whinchat".into()));
+    assert!(p.roots.contains(&"/home/u/.cache/whinchat".into()));
+    assert!(
+        p.roots.iter().all(|r| r.ends_with("whinchat")),
+        "never a whole home or config directory"
+    );
+    let rel = LocalPaths::standard(&env(&[
+        ("XDG_CONFIG_HOME", "relative"),
+        ("HOME", "/home/u"),
+    ]));
+    assert_eq!(
+        rel.settings,
+        Some("/home/u/.config/whinchat/gui.json".into())
+    );
+    assert!(LocalPaths::standard(&env(&[])).settings.is_none());
 }

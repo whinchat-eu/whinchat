@@ -1,45 +1,77 @@
 //! The hub: runs the backends' async work on the tokio runtime and feeds the
 //! results into the [`State`]. The state sits behind a `std::sync::Mutex`,
 //! locked for short, synchronous sections only, never across an `await`.
+//!
+//! One backend instance runs per account, created by the factory of its
+//! backend. Instances share nothing.
 
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use futures::StreamExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
-use whinchat_protocol::{Account, AccountId, Backend, ErrorKind, SignInMethod, SignInPrompt};
+use whinchat_protocol::{
+    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, SignInMethod, SignInPrompt,
+};
 
-use super::state::{SendJob, State, presence_from_name};
-use super::{Command, SettingsStore, Snapshot, ids, settings};
+use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
+use super::settings::{self, Settings};
+use super::state::{AccState, Init, State, now_ms, presence_from_name};
+use super::store::{self, AccountMeta, StoreData};
+use super::traffic::{self, TrafficEntry, TrafficLog};
+use super::wipe;
+use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
 
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
+
+/// How long the service needs to show a new endpoint as online.
+const PRESENCE_SETTLE: Duration = Duration::from_secs(2);
+
+/// How often the traffic log is cut to 24 hours.
+const PRUNE_EVERY: Duration = Duration::from_secs(600);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A sign-in that is under way: its instance exists, its account does not.
+struct Fresh {
+    backend: String,
+    profile: String,
+    server: Option<String>,
+    instance: Arc<dyn Backend>,
+}
+
 #[derive(Default)]
 struct Tasks {
-    /// The event reader of each backend, by backend index.
-    events: Vec<Option<JoinHandle<()>>>,
+    /// The event reader of each account.
+    events: HashMap<String, JoinHandle<()>>,
     /// The running sign-in (begin and device-code wait, or the completion).
     sign_in: Option<JoinHandle<()>>,
+    /// The instance of the running sign-in.
+    fresh: Option<Arc<Fresh>>,
     /// The browser sign-in that waits for the address.
-    prompt: Option<(usize, SignInPrompt)>,
+    prompt: Option<(Arc<Fresh>, SignInPrompt)>,
 }
 
 struct Inner {
     rt: Handle,
-    backends: Vec<Arc<dyn Backend>>,
+    factories: Vec<Arc<dyn BackendFactory>>,
     state: Mutex<State>,
+    /// The running instance of each account, by account id.
+    instances: Mutex<HashMap<String, Arc<dyn Backend>>>,
     on_change: Arc<dyn Fn() + Send + Sync>,
-    settings_path: Option<PathBuf>,
-    /// What the file holds; command-line overrides are not part of it.
-    saved: Mutex<settings::Settings>,
+    paths: LocalPaths,
+    /// What the settings file holds; command-line overrides are not part of it.
+    saved: Mutex<Settings>,
     tasks: Mutex<Tasks>,
+    /// Held while a file is written, so writes do not overlap.
+    io: Mutex<()>,
+    lang_env: Option<String>,
 }
 
 /// Counts a running request as `busy` until dropped, also when the task is
@@ -59,9 +91,6 @@ impl Drop for Busy {
     }
 }
 
-/// How long the service needs to show a new endpoint as online.
-const PRESENCE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
-
 impl Inner {
     /// Changes the state, then tells the UI (after the lock is released).
     fn update<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
@@ -70,150 +99,381 @@ impl Inner {
         r
     }
 
+    fn read<R>(&self, f: impl FnOnce(&State) -> R) -> R {
+        f(&lock(&self.state))
+    }
+
     fn spawn(self: &Arc<Self>, task: impl Future<Output = ()> + Send + 'static) -> JoinHandle<()> {
         self.rt.spawn(task)
     }
 
-    /// Accounts, conversations, event stream, presence of one backend.
-    async fn load_backend(self: &Arc<Self>, idx: usize) {
-        let _busy = Busy::new(self);
-        let backend = &self.backends[idx];
-        match backend.accounts().await {
-            Ok(accounts) => self.update(|s| s.set_accounts(idx, accounts)),
+    fn instance(&self, key: &str) -> Option<Arc<dyn Backend>> {
+        lock(&self.instances).get(key).cloned()
+    }
+
+    fn factory(&self, backend: &str) -> Option<Arc<dyn BackendFactory>> {
+        self.factories.iter().find(|f| f.id() == backend).cloned()
+    }
+
+    // ---- files ----
+
+    /// Writes the account store on the blocking pool. The data is read when
+    /// the write starts, so the last write has the latest state.
+    fn persist_store(self: &Arc<Self>) {
+        let Some(path) = self.paths.store.clone() else {
+            return;
+        };
+        let inner = self.clone();
+        self.rt.spawn_blocking(move || {
+            let _io = lock(&inner.io);
+            let data = inner.read(State::store_data);
+            if data.save(&path).is_err() {
+                tracing::warn!("the account store could not be written");
+            }
+        });
+    }
+
+    fn append_traffic(self: &Arc<Self>, entry: TrafficEntry) {
+        let Some(path) = self.paths.traffic.clone() else {
+            return;
+        };
+        let inner = self.clone();
+        self.rt.spawn_blocking(move || {
+            let _io = lock(&inner.io);
+            if traffic::append(&path, &entry).is_err() {
+                tracing::warn!("the traffic log could not be written");
+            }
+        });
+    }
+
+    fn rewrite_traffic(self: &Arc<Self>) {
+        let Some(path) = self.paths.traffic.clone() else {
+            return;
+        };
+        let inner = self.clone();
+        self.rt.spawn_blocking(move || {
+            let _io = lock(&inner.io);
+            let text = inner.read(State::traffic_file_text);
+            if traffic::rewrite(&path, &text).is_err() {
+                tracing::warn!("the traffic log could not be written");
+            }
+        });
+    }
+
+    /// Writes the settings file on the blocking pool; never on the caller's
+    /// thread.
+    fn save_settings(self: &Arc<Self>, change: impl FnOnce(&mut Settings)) {
+        change(&mut lock(&self.saved));
+        let Some(path) = self.paths.settings.clone() else {
+            return;
+        };
+        let inner = self.clone();
+        self.rt.spawn_blocking(move || {
+            let _io = lock(&inner.io);
+            // Hold the lock while writing, so the last write has the last value.
+            let saved = lock(&inner.saved);
+            if saved.save(&path).is_err() {
+                tracing::warn!("the settings file could not be written");
+            }
+        });
+    }
+
+    /// Stores a change of a global switch, in the state and in the file.
+    fn save_switches(self: &Arc<Self>) {
+        let (q, e, n) = self.read(|s| {
+            (
+                s.require_quantum_safe,
+                s.load_external_on_click,
+                s.notification_hide_content,
+            )
+        });
+        self.save_settings(|f| {
+            f.require_quantum_safe = q;
+            f.load_external_on_click = e;
+            f.notification_hide_content = n;
+        });
+    }
+
+    // ---- accounts: start, connect ----
+
+    /// Brings up the instance of a stored profile.
+    async fn restore(self: &Arc<Self>, backend: String, profile: String) {
+        let Some(factory) = self.factory(&backend) else {
+            return;
+        };
+        let meta = self
+            .update(|s| s.take_stored(&backend, &profile))
+            .unwrap_or_else(|| AccountMeta::new(&backend, &profile));
+        let instance = match factory.create(&profile) {
+            Ok(i) => i,
             Err(e) => {
-                self.forget_backend(idx);
-                if e.kind() != ErrorKind::NotSignedIn {
-                    self.update(|s| s.set_error(e.kind()));
-                }
+                self.update(|s| {
+                    s.park_meta(meta);
+                    s.set_error(e.kind());
+                });
                 return;
             }
+        };
+        let fresh = Fresh {
+            backend,
+            profile,
+            server: None,
+            instance,
+        };
+        if let Some(key) = self.register(&fresh, meta, true).await {
+            self.connect(&key).await;
         }
-        if !lock(&self.state).has_accounts(idx) {
-            self.forget_backend(idx);
-            return;
+    }
+
+    /// Reads the account of a new instance and adds it to the state. `None`
+    /// when it has no account, or when that account exists already.
+    async fn register(
+        self: &Arc<Self>,
+        fresh: &Fresh,
+        mut meta: AccountMeta,
+        restoring: bool,
+    ) -> Option<String> {
+        let _busy = Busy::new(self);
+        let accounts = match fresh.instance.accounts().await {
+            Ok(a) => a,
+            Err(e) => {
+                self.update(|s| {
+                    if restoring {
+                        s.park_meta(meta);
+                    }
+                    if e.kind() != ErrorKind::NotSignedIn {
+                        s.set_error(e.kind());
+                    }
+                });
+                return None;
+            }
+        };
+        let Some(account) = accounts
+            .iter()
+            .find(|a| a.active)
+            .or(accounts.first())
+            .cloned()
+        else {
+            if restoring {
+                self.update(|s| s.park_meta(meta));
+            }
+            return None;
+        };
+        let (caps, sheet) = (fresh.instance.capabilities(), fresh.instance.data_sheet());
+        let key = meta.id.clone();
+        let added = self.update(|s| {
+            s.complete_meta(&mut meta, fresh.server.as_deref(), &account.display_name);
+            s.add_slot(meta.clone(), account, caps, sheet)
+        });
+        if !added {
+            if restoring {
+                self.update(|s| s.park_meta(meta));
+            }
+            return None;
         }
-        let Some(account) = self.account_of(idx) else {
+        lock(&self.instances).insert(key.clone(), fresh.instance.clone());
+        self.persist_store();
+        Some(key)
+    }
+
+    /// Policy, privacy, security info, conversations, event stream, presence.
+    /// Also the restart after the person changed a policy.
+    async fn connect(self: &Arc<Self>, key: &str) {
+        let _busy = Busy::new(self);
+        let Some(instance) = self.instance(key) else {
             return;
         };
-        self.reload_conversations(idx).await;
-        match backend.events(&account).await {
-            Ok(stream) => self.start_events(idx, stream),
-            Err(e) if e.kind() == ErrorKind::NotSignedIn => {}
-            Err(e) => self.update(|s| s.set_error(e.kind())),
-        }
-        if let Ok(p) = backend.presence(&account).await {
-            self.update(|s| s.set_presence(idx, p));
-        }
-    }
-
-    /// The account the backend instance works with.
-    fn account_of(&self, idx: usize) -> Option<AccountId> {
-        lock(&self.state).active_account(idx)
-    }
-
-    fn forget_backend(&self, idx: usize) {
-        self.stop_events(idx);
-        self.update(|s| s.clear_backend(idx));
-    }
-
-    async fn reload_conversations(&self, idx: usize) {
-        let Some(account) = self.account_of(idx) else {
+        let (Some(account), Some(policy), Some(privacy)) =
+            self.read(|s| (s.account_of(key), s.policy(key), s.privacy(key)))
+        else {
             return;
         };
-        match self.backends[idx].conversations(&account, LIMIT).await {
-            Ok(list) => self.update(|s| s.set_conversations(idx, list)),
-            Err(e) => self.update(|s| s.set_error(e.kind())),
+        self.stop_events(key);
+        self.update(|s| s.set_accounts_state(key, AccState::Connecting));
+        if let Err(e) = instance.set_security_policy(&account, &policy).await {
+            self.update(|s| s.account_failed(key, e.kind()));
+        }
+        // A backend without privacy settings ignores them.
+        let _ = instance.set_privacy(&account, &privacy).await;
+        self.refresh_security(key).await;
+        if self.is_blocked(key) {
+            return;
+        }
+        self.reload_conversations(key).await;
+        if self.is_blocked(key) {
+            return;
+        }
+        match instance.events(&account).await {
+            Ok(stream) => self.start_events(key, stream),
+            Err(e) => self.update(|s| s.account_failed(key, e.kind())),
+        }
+        if let Ok(p) = instance.presence(&account).await {
+            self.update(|s| s.set_presence(key, p));
         }
     }
 
-    fn stop_events(&self, idx: usize) {
-        if let Some(h) = lock(&self.tasks).events.get_mut(idx).and_then(Option::take) {
+    fn is_blocked(&self, key: &str) -> bool {
+        self.read(|s| s.slot(key).is_none_or(|s| s.state == AccState::Blocked))
+    }
+
+    /// Asks the backend what protects the account's connection and the selected
+    /// conversation. What it does not report stays unknown.
+    async fn refresh_security(self: &Arc<Self>, key: &str) {
+        let Some(instance) = self.instance(key) else {
+            return;
+        };
+        let Some(account) = self.read(|s| s.account_of(key)) else {
+            return;
+        };
+        match instance.security(&account, None).await {
+            Ok(info) => self.update(|s| s.set_security(key, None, info)),
+            Err(e) if e.kind() == ErrorKind::InsecureConnection => {
+                self.update(|s| s.account_failed(key, e.kind()));
+                return;
+            }
+            Err(_) => {}
+        }
+        let selected = self
+            .read(State::selected_conversation)
+            .filter(|(a, _)| a == key);
+        if let Some((_, conv)) = selected {
+            self.refresh_conversation_security(key, &conv).await;
+        }
+    }
+
+    async fn refresh_conversation_security(
+        self: &Arc<Self>,
+        key: &str,
+        conv: &whinchat_protocol::ConversationId,
+    ) {
+        let (Some(instance), Some(account)) =
+            (self.instance(key), self.read(|s| s.account_of(key)))
+        else {
+            return;
+        };
+        match instance.security(&account, Some(conv)).await {
+            Ok(info) => self.update(|s| s.set_security(key, Some(&conv.0), info)),
+            Err(e) if e.kind() == ErrorKind::InsecureConnection => {
+                self.update(|s| s.account_failed(key, e.kind()));
+            }
+            Err(_) => {}
+        }
+    }
+
+    async fn reload_conversations(&self, key: &str) {
+        let (Some(instance), Some(account)) =
+            (self.instance(key), self.read(|s| s.account_of(key)))
+        else {
+            return;
+        };
+        match instance.conversations(&account, LIMIT).await {
+            Ok(list) => self.update(|s| s.set_conversations(key, list)),
+            Err(e) => self.update(|s| s.account_failed(key, e.kind())),
+        }
+    }
+
+    fn stop_events(&self, key: &str) {
+        if let Some(h) = lock(&self.tasks).events.remove(key) {
             h.abort();
         }
     }
 
     fn start_events(
         self: &Arc<Self>,
-        idx: usize,
-        mut stream: whinchat_protocol::BoxStream<'static, whinchat_protocol::Event>,
+        key: &str,
+        mut stream: whinchat_protocol::BoxStream<'static, Event>,
     ) {
-        self.stop_events(idx);
+        self.stop_events(key);
         let inner = self.clone();
+        let k = key.to_string();
         let handle = self.spawn(async move {
             while let Some(event) = stream.next().await {
-                // The service shows us as online only once the endpoint is
-                // registered, so read the presence again after (re)connecting.
-                if matches!(
-                    event,
-                    whinchat_protocol::Event::Connection(
-                        whinchat_protocol::ConnectionState::Connected
-                    )
-                ) {
+                if matches!(event, Event::Connection(ConnectionState::Connected)) {
+                    // The service shows us as online only once the endpoint is
+                    // registered, so read the presence again after
+                    // (re)connecting; the protection may have changed too.
+                    inner.update(|s| s.clear_conversation_security(&k));
                     let again = inner.clone();
+                    let k2 = k.clone();
                     inner.spawn(async move {
+                        again.refresh_security(&k2).await;
                         tokio::time::sleep(PRESENCE_SETTLE).await;
-                        let Some(account) = again.account_of(idx) else {
+                        let (Some(i), Some(a)) =
+                            (again.instance(&k2), again.read(|s| s.account_of(&k2)))
+                        else {
                             return;
                         };
-                        if let Ok(p) = again.backends[idx].presence(&account).await {
-                            again.update(|s| s.set_presence(idx, p));
+                        if let Ok(p) = i.presence(&a).await {
+                            again.update(|s| s.set_presence(&k2, p));
                         }
                     });
                 }
-                if inner.update(|s| s.apply_event(idx, event)) {
-                    inner.reload_conversations(idx).await;
+                let applied = inner.update(|s| s.apply_event(&k, event));
+                if applied.reload {
+                    inner.reload_conversations(&k).await;
+                }
+                if let Some(entry) = applied.traffic {
+                    inner.append_traffic(entry);
                 }
             }
-            inner.update(|s| s.set_connection(idx, None));
+            inner.update(|s| {
+                if s.slot(&k).is_some_and(|x| x.state != AccState::Blocked) {
+                    s.set_accounts_state(&k, AccState::Offline);
+                }
+            });
         });
-        if let Some(slot) = lock(&self.tasks).events.get_mut(idx) {
-            *slot = Some(handle);
-        }
+        lock(&self.tasks).events.insert(key.to_string(), handle);
     }
 
     // ---- commands ----
 
-    fn select(self: &Arc<Self>, id: &str) {
-        let Some((idx, conv)) = self.update(|s| s.select(id)) else {
+    fn select(self: &Arc<Self>, account: &str, conversation: &str) {
+        let Some(job) = self.update(|s| s.select(account, conversation)) else {
             return;
         };
         let inner = self.clone();
         self.spawn(async move {
-            let _busy = Busy::new(&inner);
-            let Some(account) = inner.account_of(idx) else {
+            let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
-            match inner.backends[idx].messages(&account, &conv, LIMIT).await {
-                Ok(list) => inner.update(|s| s.set_history(idx, &conv, &list)),
-                Err(e) => inner.update(|s| s.set_error(e.kind())),
+            {
+                let _busy = Busy::new(&inner);
+                match instance
+                    .messages(&job.account, &job.conversation, LIMIT)
+                    .await
+                {
+                    Ok(list) => {
+                        inner.update(|s| s.set_history(&job.account_key, &job.conversation, &list));
+                    }
+                    Err(e) => inner.update(|s| s.account_failed(&job.account_key, e.kind())),
+                }
             }
+            // Whether a read receipt goes out is the backend's decision.
+            let _ = instance.mark_read(&job.account, &job.conversation).await;
+            inner
+                .refresh_conversation_security(&job.account_key, &job.conversation)
+                .await;
         });
     }
 
     fn send(self: &Arc<Self>, text: &str) {
-        let Some(SendJob {
-            local_id,
-            backend,
-            conversation,
-            text,
-        }) = self.update(|s| s.begin_send(text))
-        else {
+        let Some(job) = self.update(|s| s.begin_send(text)) else {
             return;
         };
         let inner = self.clone();
         self.spawn(async move {
-            let Some(account) = inner.account_of(backend) else {
+            let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
-            let result = inner.backends[backend]
-                .send_message(&account, &conversation, &text)
+            let result = instance
+                .send_message(&job.account, &job.conversation, &job.text)
                 .await
                 .map_err(|e| e.kind());
-            inner.update(|s| s.finish_send(&local_id, result));
+            inner.update(|s| s.finish_send(&job.local_id, result));
         });
     }
 
-    fn set_presence(self: &Arc<Self>, name: Option<&str>) {
+    fn set_presence(self: &Arc<Self>, account: &str, name: Option<&str>) {
         let wanted = match name {
             Some(n) => match presence_from_name(n) {
                 Some(p) => Some(p),
@@ -221,33 +481,95 @@ impl Inner {
             },
             None => None,
         };
+        let keys = if account.is_empty() {
+            self.read(State::keys)
+        } else {
+            vec![account.to_string()]
+        };
         let inner = self.clone();
         self.spawn(async move {
-            for idx in 0..inner.backends.len() {
-                if !lock(&inner.state).has_accounts(idx) {
-                    continue;
-                }
-                let backend = &inner.backends[idx];
-                let Some(account) = inner.account_of(idx) else {
+            for key in keys {
+                let (Some(instance), Some(acct)) =
+                    (inner.instance(&key), inner.read(|s| s.account_of(&key)))
+                else {
                     continue;
                 };
-                if let Err(e) = backend.set_presence(&account, wanted).await {
+                if let Err(e) = instance.set_presence(&acct, wanted).await {
                     inner.update(|s| s.set_error(e.kind()));
                     continue;
                 }
-                if let Ok(p) = backend.presence(&account).await {
-                    inner.update(|s| s.set_presence(idx, p));
+                if let Ok(p) = instance.presence(&acct).await {
+                    inner.update(|s| s.set_presence(&key, p));
                 }
             }
         });
     }
 
-    fn begin_sign_in(self: &Arc<Self>, kind: whinchat_protocol::AccountKind, browser: bool) {
+    /// Pushes the account's privacy settings to its backend.
+    fn push_privacy(self: &Arc<Self>, key: &str) {
+        let (Some(instance), Some(account), Some(privacy)) = (
+            self.instance(key),
+            self.read(|s| s.account_of(key)),
+            self.read(|s| s.privacy(key)),
+        ) else {
+            return;
+        };
+        self.spawn(async move {
+            let _ = instance.set_privacy(&account, &privacy).await;
+        });
+    }
+
+    /// The policy changed: tell every backend; a changed policy may unblock or
+    /// block a connection, so the account starts again.
+    fn policy_changed(self: &Arc<Self>, keys: Vec<String>) {
+        for key in keys {
+            let inner = self.clone();
+            self.spawn(async move { inner.connect(&key).await });
+        }
+    }
+
+    // ---- sign-in ----
+
+    fn begin_sign_in(
+        self: &Arc<Self>,
+        backend: &str,
+        kind: whinchat_protocol::AccountKind,
+        browser: bool,
+        server: &str,
+    ) {
         self.cancel_sign_in();
-        if self.backends.is_empty() {
+        let info = self.read(|s| s.backend_info(backend).cloned());
+        let (Some(factory), Some(info)) = (self.factory(backend), info) else {
             self.update(|s| s.sign_in_failed(ErrorKind::Unsupported));
             return;
+        };
+        let server = server.trim();
+        if info.needs_server && server.is_empty() {
+            self.update(|s| s.sign_in_failed(ErrorKind::InvalidInput));
+            return;
         }
+        let profile = loop {
+            let p = format!("acct-{}", store::random_hex(12));
+            if !self.read(|s| s.profile_in_use(&p)) {
+                break p;
+            }
+        };
+        let mut options = BTreeMap::new();
+        if !server.is_empty() {
+            options.insert("server".to_string(), server.to_string());
+        }
+        let instance = match factory.create_with(&profile, &options) {
+            Ok(i) => i,
+            Err(e) => return self.update(|s| s.sign_in_failed(e.kind())),
+        };
+        let fresh = Arc::new(Fresh {
+            backend: backend.to_string(),
+            profile,
+            server: (!server.is_empty()).then(|| server.to_string()),
+            instance,
+        });
+        lock(&self.tasks).fresh = Some(fresh.clone());
+        self.update(|s| s.sign_in_started(backend));
         let inner = self.clone();
         let handle = self.spawn(async move {
             let method = if browser {
@@ -257,20 +579,20 @@ impl Inner {
             };
             let begun = {
                 let _busy = Busy::new(&inner);
-                inner.backends[0].begin_sign_in(method, kind).await
+                fresh.instance.begin_sign_in(method, kind).await
             };
             let prompt = match begun {
                 Ok(p) => p,
-                Err(e) => return inner.update(|s| s.sign_in_failed(e.kind())),
+                Err(e) => return inner.sign_in_failed(&fresh, e.kind()).await,
             };
             if prompt.needs_response {
-                lock(&inner.tasks).prompt = Some((0, prompt.clone()));
+                lock(&inner.tasks).prompt = Some((fresh.clone(), prompt.clone()));
                 inner.update(|s| s.sign_in_prompt(true, &prompt.url, None));
                 return;
             }
             inner.update(|s| s.sign_in_prompt(false, &prompt.url, prompt.user_code.as_deref()));
-            let done = inner.backends[0].complete_sign_in(&prompt, None).await;
-            inner.finish_sign_in(0, done).await;
+            let done = fresh.instance.complete_sign_in(&prompt, None).await;
+            inner.finish_sign_in(&fresh, done).await;
         });
         lock(&self.tasks).sign_in = Some(handle);
     }
@@ -280,18 +602,19 @@ impl Inner {
         let Some(address) = address else { return };
         // Taken, not copied: a second address (double submit, a repeated
         // redirect) must not abort the running exchange and redo it.
-        let Some((idx, prompt)) = lock(&self.tasks).prompt.take() else {
+        let Some((fresh, prompt)) = lock(&self.tasks).prompt.take() else {
             return;
         };
         let inner = self.clone();
         let handle = self.spawn(async move {
             let done = {
                 let _busy = Busy::new(&inner);
-                inner.backends[idx]
+                fresh
+                    .instance
                     .complete_sign_in(&prompt, Some(&address))
                     .await
             };
-            inner.finish_sign_in(idx, done).await;
+            inner.finish_sign_in(&fresh, done).await;
         });
         if let Some(old) = lock(&self.tasks).sign_in.replace(handle) {
             old.abort();
@@ -300,69 +623,282 @@ impl Inner {
 
     async fn finish_sign_in(
         self: &Arc<Self>,
-        idx: usize,
+        fresh: &Arc<Fresh>,
         done: whinchat_protocol::Result<Account>,
     ) {
-        lock(&self.tasks).prompt = None;
+        {
+            let mut tasks = lock(&self.tasks);
+            tasks.prompt = None;
+            tasks.fresh = None;
+        }
         match done {
             Ok(_) => {
-                self.update(State::sign_in_done);
-                self.load_backend(idx).await;
+                let meta = AccountMeta::new(&fresh.backend, &fresh.profile);
+                match self.register(fresh, meta, false).await {
+                    Some(key) => {
+                        self.update(|s| s.sign_in_done(&key));
+                        self.connect(&key).await;
+                    }
+                    None => self.update(State::sign_in_duplicate),
+                }
             }
-            Err(e) => self.update(|s| s.sign_in_failed(e.kind())),
+            Err(e) => self.sign_in_failed(fresh, e.kind()).await,
         }
     }
 
-    fn cancel_sign_in(&self) {
-        {
+    async fn sign_in_failed(self: &Arc<Self>, fresh: &Fresh, kind: ErrorKind) {
+        lock(&self.tasks).fresh = None;
+        self.update(|s| s.sign_in_failed(kind));
+        self.discard(fresh).await;
+    }
+
+    /// Drops an instance that did not become an account. The trait has no
+    /// call to remove a profile, so what the instance signed in (a sign-in
+    /// that finished while it was being cancelled) is signed out, unless that
+    /// account runs already.
+    async fn discard(&self, fresh: &Fresh) {
+        let Ok(accounts) = fresh.instance.accounts().await else {
+            return;
+        };
+        let known: Vec<_> = self.read(|s| {
+            s.slots
+                .iter()
+                .filter(|x| x.meta.backend == fresh.backend)
+                .map(|x| x.account.id.clone())
+                .collect()
+        });
+        for a in accounts.iter().filter(|a| !known.contains(&a.id)) {
+            let _ = fresh.instance.sign_out(&a.id).await;
+        }
+    }
+
+    fn cancel_sign_in(self: &Arc<Self>) {
+        let fresh = {
             let mut tasks = lock(&self.tasks);
             tasks.prompt = None;
             if let Some(h) = tasks.sign_in.take() {
                 h.abort();
             }
+            tasks.fresh.take()
+        };
+        if let Some(fresh) = fresh {
+            let inner = self.clone();
+            self.spawn(async move { inner.discard(&fresh).await });
         }
         self.update(State::sign_in_cancel);
     }
 
-    fn sign_out(self: &Arc<Self>, account_id: &str) {
-        let Some((idx, _)) = ids::decode(account_id) else {
+    fn sign_out(self: &Arc<Self>, key: &str) {
+        let (Some(instance), Some(account)) =
+            (self.instance(key), self.read(|s| s.account_of(key)))
+        else {
             return;
         };
-        if idx >= self.backends.len() {
-            return;
-        }
-        let Some(account) = self.account_of(idx) else {
-            return;
-        };
-        let inner = self.clone();
+        let (inner, key) = (self.clone(), key.to_string());
         self.spawn(async move {
             let _busy = Busy::new(&inner);
-            match inner.backends[idx].sign_out(&account).await {
+            match instance.sign_out(&account).await {
                 Ok(()) => {
-                    inner.forget_backend(idx);
-                    inner.update(State::sign_in_reset);
-                    // Another account of the backend may remain.
-                    inner.load_backend(idx).await;
+                    inner.stop_events(&key);
+                    lock(&inner.instances).remove(&key);
+                    inner.update(|s| {
+                        s.remove_slot(&key);
+                        s.sign_in_reset();
+                    });
+                    inner.persist_store();
+                    inner.rewrite_traffic();
                 }
                 Err(e) => inner.update(|s| s.set_error(e.kind())),
             }
         });
     }
 
-    /// Writes the file on the blocking pool; never on the caller's thread.
-    fn save_settings(self: &Arc<Self>, change: impl FnOnce(&mut settings::Settings)) {
-        change(&mut lock(&self.saved));
-        let Some(path) = self.settings_path.clone() else {
-            return;
-        };
+    /// Signs every account out, deletes every local file Whinchat wrote and
+    /// returns to the first-run state.
+    fn delete_all(self: &Arc<Self>) {
         let inner = self.clone();
-        self.rt.spawn_blocking(move || {
-            // Hold the lock while writing, so the last write has the last value.
-            let saved = lock(&inner.saved);
-            if saved.save(&path).is_err() {
-                tracing::warn!("the settings file could not be written");
+        self.spawn(async move {
+            let _busy = Busy::new(&inner);
+            if let Some(h) = lock(&inner.tasks).sign_in.take() {
+                h.abort();
             }
+            let profiles = inner.read(State::all_profiles);
+            let running: Vec<(String, Arc<dyn Backend>)> = lock(&inner.instances)
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            for (key, instance) in running {
+                inner.stop_events(&key);
+                if let Some(account) = inner.read(|s| s.account_of(&key)) {
+                    let _ = instance.sign_out(&account).await;
+                }
+            }
+            lock(&inner.instances).clear();
+            let mut doomed: Vec<std::path::PathBuf> = [
+                inner.paths.settings.clone(),
+                inner.paths.store.clone(),
+                inner.paths.traffic.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            doomed.extend(inner.paths.extra.iter().cloned());
+            if let Some(dir) = &inner.paths.profile_dir {
+                doomed.extend(profiles.iter().filter_map(|(b, p)| dir(b, p)));
+            }
+            let roots = inner.paths.roots.clone();
+            let io = inner.clone();
+            let wiped = inner
+                .rt
+                .spawn_blocking(move || {
+                    let _io = lock(&io.io);
+                    wipe::remove_all(&roots, &doomed)
+                })
+                .await;
+            let defaults = Settings::defaults(inner.lang_env.as_deref());
+            *lock(&inner.saved) = defaults.clone();
+            inner.update(|s| {
+                s.reset(&defaults);
+                if !matches!(wiped, Ok(Ok(()))) {
+                    s.set_error(ErrorKind::Service);
+                }
+            });
         });
+    }
+
+    fn create_area(self: &Arc<Self>, name: &str) -> String {
+        let id = loop {
+            let id = format!("area-{}", store::random_hex(8));
+            if !self.read(|s| s.area_id_in_use(&id)) {
+                break id;
+            }
+        };
+        let made = self.update(|s| s.create_area(name, id));
+        if made.is_some() {
+            self.persist_store();
+        }
+        made.unwrap_or_default()
+    }
+
+    fn dispatch(self: &Arc<Self>, command: Command) {
+        // Changes of the stored per-account choices, then saved.
+        let stored = |inner: &Arc<Self>, changed: bool| {
+            if changed {
+                inner.persist_store();
+            }
+        };
+        match command {
+            Command::BeginSignIn {
+                backend,
+                kind,
+                browser,
+                server,
+            } => self.begin_sign_in(&backend, kind, browser, &server),
+            Command::CompleteSignIn(address) => self.complete_sign_in(address),
+            Command::CancelSignIn => self.cancel_sign_in(),
+            Command::SignOut(key) => self.sign_out(&key),
+            Command::RenameAccount(key, label) => {
+                let c = self.update(|s| s.rename_account(&key, &label));
+                stored(self, c);
+            }
+            Command::SetAccountColor(key, color) => {
+                let c = self.update(|s| s.set_account_color(&key, &color));
+                stored(self, c);
+            }
+            Command::SetAccountAbbr(key, abbr) => {
+                let c = self.update(|s| s.set_account_abbr(&key, &abbr));
+                stored(self, c);
+            }
+            Command::SetAccountArea(key, area) => {
+                let c = self.update(|s| s.set_account_area(&key, &area));
+                stored(self, c);
+            }
+            Command::SetAllowUnprotected(key, allowed) => {
+                let c = self.update(|s| s.set_allow_unprotected(&key, allowed));
+                stored(self, c);
+                if c {
+                    self.policy_changed(vec![key]);
+                }
+            }
+            Command::SetReadReceipts(key, on) => {
+                let c = self.update(|s| s.set_read_receipts(&key, on));
+                stored(self, c);
+                if c {
+                    self.push_privacy(&key);
+                }
+            }
+            Command::SetTypingIndicator(key, on) => {
+                let c = self.update(|s| s.set_typing_indicator(&key, on));
+                stored(self, c);
+                if c {
+                    self.push_privacy(&key);
+                }
+            }
+            Command::SetPresence { account, name } => self.set_presence(&account, name.as_deref()),
+            Command::RenameArea(id, name) => {
+                let c = self.update(|s| s.rename_area(&id, &name));
+                stored(self, c);
+            }
+            Command::DeleteArea(id) => {
+                let c = self.update(|s| s.delete_area(&id));
+                stored(self, c);
+            }
+            Command::SelectArea(id) => self.update(|s| s.select_area(&id)),
+            Command::Select {
+                account,
+                conversation,
+            } => self.select(&account, &conversation),
+            Command::Send(text) => self.send(&text),
+            Command::UnlockExternal {
+                account,
+                conversation,
+                message,
+            } => self.update(|s| s.unlock_external(&account, &conversation, &message)),
+            Command::LoadDataSheet(key) => self.update(|s| s.set_sheet_account(&key)),
+            Command::SetFeatureEnabled {
+                account,
+                feature,
+                enabled,
+            } => {
+                let pushed = self.update(|s| s.set_feature_enabled(&account, &feature, enabled));
+                if pushed.is_some() {
+                    self.persist_store();
+                    self.push_privacy(&account);
+                }
+            }
+            Command::ClearTraffic => {
+                self.update(State::clear_traffic);
+                self.rewrite_traffic();
+            }
+            Command::DeleteAllLocalData => self.delete_all(),
+            Command::SetRequireQuantumSafe(on) => {
+                self.update(|s| s.require_quantum_safe = on);
+                self.save_switches();
+                let keys = self.read(State::keys);
+                self.policy_changed(keys);
+            }
+            Command::SetLoadExternalOnClick(on) => {
+                self.update(|s| s.load_external_on_click = on);
+                self.save_switches();
+            }
+            Command::SetNotificationHideContent(on) => {
+                self.update(|s| s.notification_hide_content = on);
+                self.save_switches();
+            }
+            Command::SetLanguage(code) => {
+                if settings::valid_language(&code) {
+                    self.update(|s| s.set_language(&code));
+                    self.save_settings(|f| f.language = code);
+                }
+            }
+            Command::SetTheme(name) => {
+                if settings::valid_theme(&name) {
+                    self.update(|s| s.set_theme(&name));
+                    self.save_settings(|f| f.theme = name);
+                }
+            }
+            Command::ClearError => self.update(State::clear_error),
+        }
     }
 }
 
@@ -372,88 +908,146 @@ pub struct Core {
 }
 
 impl Core {
-    /// Starts the work: loads the settings, then for every backend the accounts,
-    /// the conversations and the event stream (this registers the endpoint, so
-    /// the presence is right). `on_change` is called from any thread.
+    /// Starts the work: loads the settings and the account store, then for
+    /// every stored profile (and every profile a factory lists) brings up an
+    /// instance with its accounts, conversations and event stream. `on_change`
+    /// is called from any thread.
     pub fn start(
         rt: &Handle,
-        backends: Vec<Arc<dyn Backend>>,
-        store: SettingsStore,
+        config: CoreConfig,
         on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
         let lang_env = std::env::var("LANG").ok();
-        let path = store.path.or_else(|| {
-            settings::default_path(
-                std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
-                std::env::var("HOME").ok().as_deref(),
-            )
-        });
-        let saved = path.as_deref().map_or_else(
-            || settings::Settings::defaults(lang_env.as_deref()),
-            |p| settings::Settings::load(p, lang_env.as_deref()),
+        let paths = config.paths;
+        let saved = paths.settings.as_deref().map_or_else(
+            || Settings::defaults(lang_env.as_deref()),
+            |p| Settings::load(p, lang_env.as_deref()),
         );
-        let language = store
+        let language = config
             .language_override
             .filter(|l| settings::valid_language(l))
             .unwrap_or_else(|| saved.language.clone());
-        let theme = store
+        let theme = config
             .theme_override
             .filter(|t| settings::valid_theme(t))
             .unwrap_or_else(|| saved.theme.clone());
-        let ids: Vec<&str> = backends.iter().map(|b| b.id()).collect();
-        let count = backends.len();
+        let stored = config.initial_store.unwrap_or_else(|| {
+            paths
+                .store
+                .as_deref()
+                .map_or_else(StoreData::default, StoreData::load)
+        });
+        let log = paths
+            .traffic
+            .as_deref()
+            .map_or_else(TrafficLog::default, |p| TrafficLog::load(p, now_ms()));
+        let backends = config
+            .factories
+            .iter()
+            .map(|f| BackendInfo::of(f.id()))
+            .collect();
+        let state = State::new(Init {
+            backends,
+            store: stored,
+            settings: &saved,
+            language: &language,
+            theme: &theme,
+            traffic: log,
+        });
         let inner = Arc::new(Inner {
             rt: rt.clone(),
-            state: Mutex::new(State::new(&ids, &language, &theme)),
-            backends,
+            factories: config.factories,
+            state: Mutex::new(state),
+            instances: Mutex::new(HashMap::new()),
             on_change,
-            settings_path: path,
+            paths,
             saved: Mutex::new(saved),
-            tasks: Mutex::new(Tasks {
-                events: (0..count).map(|_| None).collect(),
-                ..Tasks::default()
-            }),
+            tasks: Mutex::new(Tasks::default()),
+            io: Mutex::new(()),
+            lang_env,
         });
-        for idx in 0..count {
-            let i = inner.clone();
-            inner.spawn(async move { i.load_backend(idx).await });
+        // Instances of every stored profile and of those the factories list.
+        for factory in inner.factories.clone() {
+            let backend = factory.id().to_string();
+            let mut profiles = inner.read(|s| s.stored_profiles(&backend));
+            for p in factory.profiles() {
+                if store::valid_name(&p) && !profiles.contains(&p) {
+                    profiles.push(p);
+                }
+            }
+            for profile in profiles {
+                let (i, backend) = (inner.clone(), backend.clone());
+                inner.spawn(async move { i.restore(backend, profile).await });
+            }
         }
+        inner.rewrite_traffic();
+        Self::prune_periodically(&inner);
         Arc::new(Self { inner })
+    }
+
+    fn prune_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(PRUNE_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                if inner.update(|s| s.prune_traffic(now_ms())) {
+                    inner.rewrite_traffic();
+                }
+            }
+        });
     }
 
     /// A user action. Never blocks; the work runs on the tokio runtime.
     pub fn dispatch(&self, command: Command) {
-        let inner = &self.inner;
-        match command {
-            Command::BeginSignIn { kind, browser } => inner.begin_sign_in(kind, browser),
-            Command::CompleteSignIn(address) => inner.complete_sign_in(address),
-            Command::CancelSignIn => inner.cancel_sign_in(),
-            Command::SignOut(id) => inner.sign_out(&id),
-            Command::Select(id) => inner.select(&id),
-            Command::Send(text) => inner.send(&text),
-            Command::SetPresence(name) => inner.set_presence(name.as_deref()),
-            Command::SetLanguage(code) => {
-                if settings::valid_language(&code) {
-                    inner.update(|s| s.set_language(&code));
-                    inner.save_settings(|f| f.language = code);
-                }
-            }
-            Command::SetTheme(name) => {
-                if settings::valid_theme(&name) {
-                    inner.update(|s| s.set_theme(&name));
-                    inner.save_settings(|f| f.theme = name);
-                }
-            }
-            Command::ClearError => inner.update(State::clear_error),
-        }
+        self.inner.dispatch(command);
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        lock(&self.inner.state).snapshot()
+        self.inner.read(State::snapshot)
+    }
+
+    pub fn accounts_rows(&self) -> Vec<AccountRow> {
+        self.inner.read(State::accounts_rows)
+    }
+
+    pub fn areas_rows(&self) -> Vec<AreaRow> {
+        self.inner.read(State::areas_rows)
+    }
+
+    pub fn conversation_rows(&self) -> Vec<ConvRow> {
+        self.inner.read(State::conversation_rows)
+    }
+
+    pub fn message_rows(&self) -> Vec<MsgRow> {
+        self.inner.read(State::message_rows)
+    }
+
+    pub fn traffic_rows(&self) -> Vec<TrafficRow> {
+        self.inner.read(State::traffic_rows)
+    }
+
+    pub fn sheet_rows(&self) -> Vec<SheetRow> {
+        self.inner.read(State::sheet_rows)
+    }
+
+    /// Creates an area; its id, `""` for an unusable name.
+    pub fn create_area(&self, name: &str) -> String {
+        self.inner.create_area(name)
+    }
+
+    pub fn external_allowed(&self, account: &str, conversation: &str, message: &str) -> bool {
+        self.inner
+            .read(|s| s.external_allowed(account, conversation, message))
+    }
+
+    pub fn security_details(&self, account: &str, conversation: &str) -> String {
+        self.inner
+            .read(|s| s.security_details(account, conversation))
     }
 
     /// Fluent text of the GUI in the current language; the key itself when missing.
     pub fn tr(&self, key: &str, args_json: Option<&str>) -> String {
-        lock(&self.inner.state).tr(key, args_json)
+        self.inner.read(|s| s.tr(key, args_json))
     }
 }

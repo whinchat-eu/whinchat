@@ -2,15 +2,43 @@
 
 mod bridge;
 mod core;
+mod corp;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
-use whinchat_backend_corp::CorpBackend;
-use whinchat_protocol::{AccountKind, Backend};
+use whinchat_protocol::BackendFactory;
 
-use crate::core::demo::DemoBackend;
+use crate::core::demo::DemoFactory;
 use crate::core::options::Options;
+use crate::core::{CoreConfig, LocalPaths};
+
+/// The real backends. A further backend is one more line here.
+fn registry() -> Vec<Arc<dyn BackendFactory>> {
+    vec![Arc::new(corp::CorpFactory)]
+}
+
+fn local_paths(options: &Options) -> LocalPaths {
+    if options.demo {
+        // Nothing of a demo run is stored; a settings file only on request.
+        return LocalPaths {
+            settings: options.settings.clone(),
+            roots: options
+                .settings
+                .iter()
+                .filter_map(|p| p.parent().map(PathBuf::from))
+                .collect(),
+            ..LocalPaths::default()
+        };
+    }
+    match &options.settings {
+        // Another settings file: its directory is the only place Whinchat
+        // writes to and deletes from.
+        Some(path) => LocalPaths::beside(path.clone(), Vec::new()),
+        None => LocalPaths::standard(&|name| std::env::var(name).ok()),
+    }
+}
 
 fn main() {
     let options = match Options::parse(std::env::args().skip(1)) {
@@ -18,7 +46,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
+                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
             );
             std::process::exit(2);
         }
@@ -34,36 +62,32 @@ fn main() {
         .enable_all()
         .build()
         .expect("the async runtime starts");
-    let backends: Vec<Arc<dyn Backend>> = if options.demo {
-        vec![
-            Arc::new(DemoBackend::new("demo-a", "Demo Alpha", AccountKind::Work)),
-            Arc::new(DemoBackend::new(
-                "demo-b",
-                "Demo Beta",
-                AccountKind::Personal,
-            )),
-        ]
+    let (factories, initial_store): (Vec<Arc<dyn BackendFactory>>, _) = if options.demo {
+        (vec![Arc::new(DemoFactory)], Some(DemoFactory::seed()))
     } else {
-        vec![Arc::new(CorpBackend::new())]
+        (registry(), None)
     };
     let core = core::Core::start(
         rt.handle(),
-        backends,
-        core::SettingsStore {
-            path: options.settings,
+        CoreConfig {
+            factories,
+            paths: local_paths(&options),
             language_override: options.language,
             theme_override: options.theme,
+            initial_store,
         },
-        Arc::new(bridge::app::notify_change),
+        Arc::new(bridge::notify_change),
     );
-    bridge::app::install_core(core);
+    bridge::install_core(core);
     if let Some(path) = &options.screenshot {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
             serde_json::json!({
                 "path": path, "open": options.open, "width": width, "height": height,
                 "delay": options.delay.unwrap_or(1500),
-                "signIn": options.sign_in
+                "signIn": options.sign_in,
+                "area": options.area, "account": options.account,
+                "view": options.view.unwrap_or_default(),
             })
             .to_string(),
         );

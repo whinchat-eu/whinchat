@@ -268,7 +268,9 @@ checks and none must be added.
 The core supplies `error-*` (including `error-insecure-connection`,
 `error-account-exists`), `presence-*` and `core-*` keys in `core.ftl`
 (`core-area-suggest-work`, `core-area-suggest-private` are default names for
-new areas, `conversation-notes` the notes chat). Keys QML must add:
+new areas). The core also looks up `conversation-notes` (title of the notes
+chat) through `tr`; that key lives in `gui.ftl` and must stay there. Keys QML
+must add:
 
 - `level-<unprotected|encrypted|e2e|quantum|unknown>` (short label) and
   `level-<...>-hint` (tooltip/explanation, for `quantum`: end-to-end encrypted

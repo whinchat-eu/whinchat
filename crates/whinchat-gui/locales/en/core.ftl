@@ -13,6 +13,8 @@ error-not-found = The conversation could not be found.
 error-permission-denied = You are not allowed to do this.
 error-invalid-input = This input is not valid.
 error-unsupported = This is not supported.
+error-insecure-connection = This connection is not protected, so it was blocked. You can allow it in the account settings.
+error-account-exists = This account is already added.
 
 presence-available = Available
 presence-busy = Busy
@@ -21,3 +23,6 @@ presence-away = Away
 presence-brb = Be right back
 presence-offline = Offline
 presence-unknown = Unknown
+
+core-area-suggest-work = Work
+core-area-suggest-private = Private
