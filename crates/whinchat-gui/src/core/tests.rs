@@ -438,7 +438,7 @@ fn select_loads_the_history_in_order_and_ignores_unknown_or_old_answers() {
 fn the_composer_sends_as_the_account_of_the_conversation() {
     let (mut s, _a, b) = two_accounts();
     s.select(&b, "c1").unwrap();
-    let job = s.begin_send("  hello  ").unwrap();
+    let job = s.begin_send(&b, "c1", "  hello  ").unwrap();
     assert_eq!(
         (
             job.account_key.as_str(),
@@ -449,18 +449,18 @@ fn the_composer_sends_as_the_account_of_the_conversation() {
     );
     let m = &s.message_rows()[0];
     assert!(m.pending && m.from_me && m.sender == "Demo Beta");
-    assert!(s.begin_send("   ").is_none());
+    assert!(s.begin_send(&b, "c1", "   ").is_none());
 }
 
 #[test]
 fn echo_before_the_answer_and_failure() {
     let (mut s, a, _) = two_accounts();
     s.select(&a, "c1").unwrap();
-    let job = s.begin_send("hello").unwrap();
+    let job = s.begin_send(&a, "c1", "hello").unwrap();
     s.apply_event(&a, Event::Message(msg("c1", "real", "hello", true, 99)));
     s.finish_send(&job.local_id, Ok(()));
     assert_eq!(s.message_rows().len(), 1);
-    let job = s.begin_send("again").unwrap();
+    let job = s.begin_send(&a, "c1", "again").unwrap();
     s.finish_send(&job.local_id, Err(ErrorKind::Network));
     let last = s.message_rows().pop().unwrap();
     assert!(last.failed && !last.pending);
@@ -518,8 +518,12 @@ fn security_levels_come_only_from_what_the_backend_reported() {
     assert_eq!(c1(&s).level, "e2e");
     s.select(&a, "c1").unwrap();
     assert_eq!(s.snapshot().current_level, "e2e");
-    s.clear_conversation_security(&a);
-    assert_eq!(c1(&s).level, "encrypted");
+    s.clear_security(&a);
+    assert_eq!(
+        c1(&s).level,
+        "unknown",
+        "a reconnect forgets all that was known"
+    );
     s.set_security(&a, None, info(false, false, false));
     assert_eq!(row(&s).level, "unprotected");
 }
@@ -834,6 +838,14 @@ struct Fake {
     history: Mutex<HashMap<String, Vec<Message>>>,
     send_result: Mutex<Option<ErrorKind>>,
     send_gate: Gate<()>,
+    /// Held by the first call of the call it is named for, until opened.
+    messages_gate: Gate<()>,
+    events_gate: Gate<()>,
+    policy_gate: Gate<()>,
+    accounts_gate: Gate<()>,
+    messages_error: Mutex<Option<ErrorKind>>,
+    sign_out_error: Mutex<Option<ErrorKind>>,
+    privacy_error: Mutex<Option<ErrorKind>>,
     presence: Mutex<Presence>,
     calls: Mutex<Vec<String>>,
     events_tx: Mutex<Option<mpsc::UnboundedSender<Event>>>,
@@ -873,6 +885,13 @@ impl Fake {
             )])),
             send_result: Mutex::new(None),
             send_gate: Mutex::new(None),
+            messages_gate: Mutex::new(None),
+            events_gate: Mutex::new(None),
+            policy_gate: Mutex::new(None),
+            accounts_gate: Mutex::new(None),
+            messages_error: Mutex::new(None),
+            sign_out_error: Mutex::new(None),
+            privacy_error: Mutex::new(None),
             presence: Mutex::new(Presence::Busy),
             calls: Mutex::new(Vec::new()),
             events_tx: Mutex::new(None),
@@ -921,6 +940,20 @@ impl Fake {
         tx
     }
 
+    /// Makes the first call of `which` wait; the sender opens it.
+    fn hold(which: &Gate<()>) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        *which.lock().unwrap() = Some(rx);
+        tx
+    }
+
+    async fn wait_at(&self, which: &Gate<()>) {
+        let gate = which.lock().unwrap().take();
+        if let Some(g) = gate {
+            let _ = g.await;
+        }
+    }
+
     fn check_policy(&self) -> Result<()> {
         let refused =
             *self.unprotected.lock().unwrap() && !self.policy.lock().unwrap().allow_unprotected;
@@ -966,6 +999,7 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log("set_security_policy");
+            self.wait_at(&self.policy_gate).await;
             *self.policy.lock().unwrap() = *policy;
             self.policies.lock().unwrap().push(*policy);
             Ok(())
@@ -978,6 +1012,9 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log("set_privacy");
+            if let Some(k) = *self.privacy_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             self.privacy.lock().unwrap().push(s.clone());
             Ok(())
         })
@@ -985,6 +1022,7 @@ impl Backend for Fake {
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
         Box::pin(async move {
             self.log("accounts");
+            self.wait_at(&self.accounts_gate).await;
             self.accounts
                 .lock()
                 .unwrap()
@@ -1026,6 +1064,9 @@ impl Backend for Fake {
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("sign_out {account}"));
+            if let Some(k) = *self.sign_out_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             *self.accounts.lock().unwrap() = Err(ErrorKind::NotSignedIn);
             Ok(())
         })
@@ -1049,6 +1090,10 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
         Box::pin(async move {
             self.log(format!("messages {conversation} {limit}"));
+            self.wait_at(&self.messages_gate).await;
+            if let Some(k) = *self.messages_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             Ok(self
                 .history
                 .lock()
@@ -1106,6 +1151,7 @@ impl Backend for Fake {
     fn events<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
         Box::pin(async move {
             self.log("events");
+            self.wait_at(&self.events_gate).await;
             self.check_policy()?;
             let (tx, rx) = mpsc::unbounded_channel();
             *self.events_tx.lock().unwrap() = Some(tx);
@@ -1235,6 +1281,14 @@ struct Harness {
     changes: Arc<AtomicUsize>,
 }
 
+fn send_cmd(account: &str, conversation: &str, text: &str) -> Command {
+    Command::Send {
+        account: account.into(),
+        conversation: conversation.into(),
+        text: text.into(),
+    }
+}
+
 fn start(name: &str, factory: &Arc<FakeFactory>) -> Harness {
     start_with(name, factory, |_, _| {})
 }
@@ -1340,8 +1394,12 @@ impl Harness {
     }
 }
 
+/// The file's JSON, `Null` while it is missing (a test polls for the first write).
 fn read_json(path: &std::path::Path) -> serde_json::Value {
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
 #[tokio::test]
@@ -1373,9 +1431,14 @@ async fn start_restores_the_listed_profiles_and_loads_everything_in_order() {
     assert!(h.changes.load(Ordering::SeqCst) > 0);
     h.idle().await;
     // The accounts were written to the store, with suggested label, colour and abbreviation.
-    until_ok("store", || h.dir.join("gui-accounts.json").exists()).await;
+    // Each account's write may come after the file exists with the other one.
+    until_ok("store", || {
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2)
+    })
+    .await;
     let accounts = read_json(&h.dir.join("gui-accounts.json"))["accounts"].clone();
-    assert_eq!(accounts.as_array().unwrap().len(), 2);
     assert_eq!(accounts[0]["profile"], "p1");
     assert!(accounts[0]["color"].as_str().unwrap().starts_with('#'));
 }
@@ -1478,7 +1541,7 @@ async fn two_accounts_of_one_backend_stay_apart() {
     until_ok("history", || h.core.message_rows().len() == 2).await;
     assert!(f2.calls().contains(&"messages c1 50".to_string()));
     assert!(!f1.calls().iter().any(|c| c.starts_with("messages")));
-    h.send(Command::Send("hi".into()));
+    h.send(send_cmd("corp:p2", "c1", "hi"));
     until_ok("sent", || {
         f2.calls().iter().any(|c| c == "send p2-acct c1 hi")
     })
@@ -1830,7 +1893,7 @@ async fn send_shows_pending_then_confirms_and_a_failure_is_marked() {
     until_ok("history", || h.core.message_rows().len() == 2).await;
     let (tx, rx) = oneshot::channel();
     *f.send_gate.lock().unwrap() = Some(rx);
-    h.send(Command::Send("hello demo".into()));
+    h.send(send_cmd("corp:p1", "c1", "hello demo"));
     until_ok("pending", || {
         h.core.message_rows().last().is_some_and(|m| m.pending)
     })
@@ -1844,7 +1907,7 @@ async fn send_shows_pending_then_confirms_and_a_failure_is_marked() {
     })
     .await;
     *f.send_result.lock().unwrap() = Some(ErrorKind::Network);
-    h.send(Command::Send("lost".into()));
+    h.send(send_cmd("corp:p1", "c1", "lost"));
     until_ok("failed", || {
         h.core.message_rows().last().is_some_and(|m| m.failed)
     })
@@ -2117,9 +2180,7 @@ async fn sign_out_removes_only_that_account() {
     until_ok("store", || {
         read_json(&h.dir.join("gui-accounts.json"))["accounts"]
             .as_array()
-            .unwrap()
-            .len()
-            == 1
+            .is_some_and(|a| a.len() == 1)
     })
     .await;
     h.send(Command::SignOut("corp:p2".into()));
@@ -2164,8 +2225,7 @@ async fn areas_are_created_stored_and_survive_a_restart() {
     until_ok("store", || {
         read_json(&again.dir.join("gui-accounts.json"))["areas"]
             .as_array()
-            .unwrap()
-            .is_empty()
+            .is_some_and(Vec::is_empty)
     })
     .await;
 }
@@ -2263,13 +2323,23 @@ async fn delete_all_refuses_paths_outside_the_injected_roots() {
     h.send(Command::SetTheme("dark".into()));
     until_ok("settings", || h.dir.join("gui.json").exists()).await;
     h.send(Command::DeleteAllLocalData);
-    let s = h.until("answered", |s| !s.signed_in && !s.busy).await;
+    let s = h
+        .until("answered", |s| !s.error_text.is_empty() && !s.busy)
+        .await;
     assert!(precious.exists(), "outside the roots: untouched");
     assert!(
         h.dir.join("chat-names.json").exists() && h.dir.join("gui.json").exists(),
         "nothing was deleted at all"
     );
-    assert!(!s.error_text.is_empty(), "the person is told");
+    assert!(s.signed_in, "and nobody was signed out");
+    assert!(
+        !factory
+            .fake("p1")
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("sign_out")),
+        "the check comes before the first sign-out"
+    );
 }
 
 #[tokio::test]
@@ -2549,4 +2619,410 @@ async fn the_policy_is_in_force_from_the_creation_of_an_instance_also_for_a_new_
         }
     );
     assert!(options.contains_key(option::SERVER));
+}
+
+#[test]
+fn the_same_user_on_two_servers_is_two_accounts() {
+    let mut s = state();
+    let meta = |profile: &str, server: &str| {
+        let mut m = AccountMeta::new("corp", profile);
+        s.complete_meta(&mut m, Some(server), "Demo Alpha");
+        m
+    };
+    let (a, b, c) = (
+        meta("p1", "one.example.invalid"),
+        meta("p2", "two.example.invalid"),
+        meta("p3", "ONE.example.invalid"),
+    );
+    assert!(s.add_slot(a, account("alice", "Demo Alpha"), all_caps(), sheet()));
+    assert!(s.add_slot(b, account("alice", "Demo Alpha"), all_caps(), sheet()));
+    assert!(
+        !s.add_slot(c, account("alice", "Demo Alpha"), all_caps(), sheet()),
+        "same user on the same server, whatever the case"
+    );
+    // The server is part of the store.
+    let data = s.store_data();
+    assert_eq!(
+        data.accounts[1].server.as_deref(),
+        Some("two.example.invalid")
+    );
+    assert_eq!(StoreData::from_json_str(&data.to_json_string()), data);
+}
+
+#[test]
+fn a_message_goes_only_to_the_conversation_it_was_written_for() {
+    let (mut s, a, b) = two_accounts();
+    s.select(&b, "c1").unwrap();
+    assert!(s.begin_send(&a, "c1", "wrong account").is_none());
+    assert!(s.begin_send(&b, "c9", "wrong conversation").is_none());
+    assert!(s.message_rows().is_empty());
+    let job = s.begin_send(&b, "c1", "right").unwrap();
+    assert_eq!(job.conversation.0, "c1");
+    s.select(&b, "c9").unwrap();
+    assert!(
+        s.begin_send(&b, "c1", "late").is_none(),
+        "selection moved on"
+    );
+}
+
+#[test]
+fn history_tells_whether_it_was_shown() {
+    let (mut s, a, _) = two_accounts();
+    let job = s.select(&a, "c1").unwrap();
+    s.select(&a, "c2").unwrap();
+    assert!(!s.set_history(&a, &job.conversation, &[msg("c1", "m", "x", false, 1)]));
+    assert!(s.set_history(&a, &ConversationId("c2".into()), &[]));
+}
+
+#[test]
+fn every_state_without_a_working_connection_forgets_the_protection() {
+    let (mut s, a, _) = two_accounts();
+    let level = |s: &State| s.accounts_rows().remove(0).level;
+    for state in [
+        AccState::Connecting,
+        AccState::Reconnecting,
+        AccState::Offline,
+    ] {
+        s.set_security(&a, None, info(true, true, true));
+        s.set_security(&a, Some("c1"), info(true, true, true));
+        s.set_accounts_state(&a, state);
+        assert_eq!(level(&s), "unknown", "{state:?}");
+        assert_eq!(s.conversation_rows().last().unwrap().level, "unknown");
+    }
+    s.set_security(&a, None, info(true, true, true));
+    s.set_accounts_state(&a, AccState::Connected);
+    assert_eq!(level(&s), "quantum", "a working connection keeps it");
+    s.begin_connect(&a);
+    assert_eq!(level(&s), "unknown");
+}
+
+#[tokio::test]
+async fn a_read_receipt_goes_out_only_for_a_history_that_was_shown() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("read-receipt", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    let marked = |c: &str| f.calls().contains(&format!("mark_read {c}"));
+    // The history cannot be loaded.
+    *f.messages_error.lock().unwrap() = Some(ErrorKind::Network);
+    h.select("corp:p1", "c1");
+    until_ok("asked", || {
+        f.calls().contains(&"messages c1 50".to_string())
+    })
+    .await;
+    h.idle().await;
+    assert!(!marked("c1"));
+    *f.messages_error.lock().unwrap() = None;
+    // Another conversation is selected while the history loads.
+    let open = Fake::hold(&f.messages_gate);
+    h.select("corp:p1", "c1");
+    until_ok("loading", || {
+        f.calls().iter().filter(|c| *c == "messages c1 50").count() == 2
+    })
+    .await;
+    h.select("corp:p1", "c2");
+    until_ok("c2 loaded", || marked("c2")).await;
+    open.send(()).unwrap();
+    h.idle().await;
+    assert!(!marked("c1"), "c1 was never shown");
+    // The selected one is read as before.
+    h.select("corp:p1", "c1");
+    until_ok("c1 read", || marked("c1")).await;
+}
+
+#[tokio::test]
+async fn policy_changes_reach_the_backend_in_order_and_the_last_one_wins() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("policy-order", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    let open = Fake::hold(&f.policy_gate);
+    h.send(Command::SetAllowUnprotected("corp:p1".into(), true));
+    until_ok("first start", || {
+        f.calls()
+            .iter()
+            .filter(|c| *c == "set_security_policy")
+            .count()
+            == 2
+    })
+    .await;
+    h.send(Command::SetAllowUnprotected("corp:p1".into(), false));
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    open.send(()).unwrap();
+    h.idle().await;
+    let allowed: Vec<bool> = f
+        .policies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p.allow_unprotected)
+        .collect();
+    assert_eq!(allowed, [false, true, false]);
+    assert!(!f.policy.lock().unwrap().allow_unprotected);
+}
+
+#[tokio::test]
+async fn a_privacy_error_is_shown_and_the_settings_are_read_when_they_are_sent() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("privacy-error", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    *f.privacy_error.lock().unwrap() = Some(ErrorKind::Network);
+    h.send(Command::SetReadReceipts("corp:p1".into(), false));
+    h.until("shown", |s| !s.error_text.is_empty()).await;
+    *f.privacy_error.lock().unwrap() = None;
+    h.send(Command::ClearError);
+    h.send(Command::SetReadReceipts("corp:p1".into(), true));
+    h.send(Command::SetReadReceipts("corp:p1".into(), false));
+    h.idle().await;
+    until_ok("last value", || {
+        f.privacy
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|p| !p.read_receipts)
+    })
+    .await;
+    assert_eq!(h.core.snapshot().error_text, "");
+}
+
+#[tokio::test]
+async fn a_start_that_is_under_way_when_the_account_is_removed_runs_no_event_reader() {
+    let factory = FakeFactory::new(&["p1"]);
+    let hold = Arc::new(Mutex::new(None));
+    let slot = hold.clone();
+    *factory.setup.lock().unwrap() = Some(Box::new(move |f| {
+        *slot.lock().unwrap() = Some(Fake::hold(&f.events_gate));
+    }));
+    let h = start("start-then-signout", &factory);
+    until_ok("instance", || !factory.made().is_empty()).await;
+    let f = factory.fake("p1");
+    until_ok("events asked", || f.calls().contains(&"events".to_string())).await;
+    h.send(Command::SignOut("corp:p1".into()));
+    until_ok("gone", || h.account_ids().is_empty()).await;
+    hold.lock().unwrap().take().unwrap().send(()).unwrap();
+    h.idle().await;
+    until_ok("stream dropped", || {
+        f.events_tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(mpsc::UnboundedSender::is_closed)
+    })
+    .await;
+    assert!(h.account_ids().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_load_or_a_policy_change_leaves_no_stale_protection() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("stale-level", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    until_ok("level", || h.core.accounts_rows()[0].level == "encrypted").await;
+    // The next start cannot read the protection (another error than a refusal).
+    f.security.lock().unwrap().clear();
+    h.send(Command::SetRequireQuantumSafe(true));
+    until_ok("unknown", || h.core.accounts_rows()[0].level == "unknown").await;
+    h.idle().await;
+    assert_eq!(h.core.accounts_rows()[0].level, "unknown");
+}
+
+#[test]
+fn a_blocked_account_stays_blocked_until_it_connects_again() {
+    let (mut s, a, _) = two_accounts();
+    let row = |s: &State| s.accounts_rows().remove(0);
+    s.select(&a, "c1").unwrap();
+    s.account_failed(&a, ErrorKind::InsecureConnection);
+    // Late events, a late list, a late selection and a late send change nothing.
+    s.apply_event(&a, Event::Connection(ConnectionState::Connected));
+    s.apply_event(&a, Event::Connection(ConnectionState::Reconnecting));
+    s.apply_event(&a, Event::Message(msg("c1", "m9", "x", false, 5)));
+    s.set_conversations(&a, vec![conv("c1", "Again", Some(1))]);
+    s.set_security(&a, None, info(true, true, true));
+    assert_eq!(
+        (row(&s).state.as_str(), row(&s).level.as_str()),
+        ("blocked", "unprotected")
+    );
+    assert_eq!(row(&s).unread, 0);
+    assert!(s.conversation_rows().iter().all(|c| c.account_id != a));
+    assert!(s.select(&a, "c1").is_none());
+    assert!(s.begin_send(&a, "c1", "hi").is_none());
+    s.set_accounts_state(&a, AccState::Offline);
+    assert_eq!(row(&s).state, "blocked", "only a new start lifts it");
+    s.begin_connect(&a);
+    assert_eq!(row(&s).state, "connecting");
+}
+
+#[test]
+fn an_account_that_is_gone_takes_no_events_and_no_conversations() {
+    let (mut s, a, _) = two_accounts();
+    s.remove_slot(&a);
+    let applied = s.apply_event(&a, Event::Traffic(record(1, "h.example.invalid")));
+    assert!(applied.traffic.is_none() && s.traffic_rows().is_empty());
+    s.apply_event(&a, Event::Message(msg("c1", "m1", "x", false, 5)));
+    s.apply_event(
+        &a,
+        Event::Unread {
+            conversation: ConversationId("c1".into()),
+            count: 3,
+        },
+    );
+    let mut c = conv("c1", "Old", None);
+    c.unread = 4;
+    s.set_conversations(&a, vec![c]);
+    assert_eq!(s.snapshot().all_unread, 0);
+    assert_eq!(s.store_data().accounts.len(), 1);
+}
+
+#[tokio::test]
+async fn delete_all_also_removes_the_cache_and_the_download_history() {
+    let factory = FakeFactory::new(&["p1"]);
+    let outside = temp_dir("wipe-app-dirs");
+    let (cache, state) = (outside.join("cache"), outside.join("state"));
+    let (c, s, root) = (cache.clone(), state.clone(), outside.clone());
+    let h = start_with("wipe-app-dirs-cfg", &factory, move |cfg, _| {
+        std::fs::create_dir_all(c.join("sub")).unwrap();
+        std::fs::write(c.join("sub").join("body"), "x").unwrap();
+        std::fs::write(c.join("index"), "x").unwrap();
+        std::fs::create_dir_all(&s).unwrap();
+        std::fs::write(s.join("downloads.json"), "[]").unwrap();
+        std::fs::write(s.join("other"), "keep").unwrap();
+        cfg.paths.contents.push(c);
+        cfg.paths.extra.push(s.join("downloads.json"));
+        cfg.paths.roots.push(root);
+    });
+    h.ready(&["p1"]).await;
+    h.send(Command::DeleteAllLocalData);
+    until_ok("wiped", || {
+        !h.core.snapshot().signed_in && !cache.join("index").exists()
+    })
+    .await;
+    assert!(cache.exists() && std::fs::read_dir(&cache).unwrap().count() == 0);
+    assert!(!state.join("downloads.json").exists());
+    assert!(
+        state.join("other").exists(),
+        "only what Whinchat wrote there"
+    );
+}
+
+#[test]
+fn the_standard_places_cover_cache_and_state_without_deleting_a_whole_directory() {
+    let var = |k: &str| match k {
+        "HOME" => Some("/home/u".to_string()),
+        "XDG_STATE_HOME" => Some("/x/state".to_string()),
+        _ => None,
+    };
+    let p = LocalPaths::standard(&var);
+    assert_eq!(p.contents, [PathBuf::from("/home/u/.cache/whinchat")]);
+    assert!(p.extra.contains(&"/x/state/whinchat/downloads.json".into()));
+    assert!(p.roots.contains(&"/x/state/whinchat".into()));
+    assert!(p.roots.iter().all(|r| r.ends_with("whinchat")));
+}
+
+#[tokio::test]
+async fn delete_all_that_cannot_sign_out_reports_it_and_keeps_the_files() {
+    let factory = FakeFactory::new(&["p1", "p2"]);
+    let h = start("wipe-partial", &factory);
+    h.ready(&["p1", "p2"]).await;
+    *factory.fake("p1").sign_out_error.lock().unwrap() = Some(ErrorKind::Service);
+    h.send(Command::SetTheme("dark".into()));
+    until_ok("files", || {
+        h.dir.join("gui.json").exists() && h.dir.join("gui-accounts.json").exists()
+    })
+    .await;
+    h.send(Command::DeleteAllLocalData);
+    let s = h
+        .until("reported", |s| !s.error_text.is_empty() && !s.busy)
+        .await;
+    assert!(s.signed_in && s.theme == "dark", "nothing was reset");
+    assert!(h.dir.join("gui.json").exists());
+    assert_eq!(
+        h.account_ids(),
+        ["corp:p1"],
+        "the signed-out account is gone"
+    );
+    assert!(!factory.removed.lock().unwrap().contains(&"p1".to_string()));
+    // The account that stayed runs again.
+    let f = factory.fake("p1");
+    until_ok("restarted", || {
+        f.calls().iter().filter(|c| *c == "events").count() == 2
+    })
+    .await;
+    until_ok("stored", || {
+        read_json(&h.dir.join("gui-accounts.json"))["accounts"]
+            .as_array()
+            .is_some_and(|a| a.len() == 1)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_all_drops_a_sign_in_that_is_under_way() {
+    let factory = FakeFactory::new(&[]);
+    let h = start("wipe-sign-in", &factory);
+    h.send(Command::BeginSignIn {
+        backend: "corp".into(),
+        kind: AccountKind::Work,
+        browser: false,
+        server: String::new(),
+    });
+    h.until("waiting", |s| s.sign_in_state == "waiting").await;
+    let profile = factory.options.lock().unwrap().last().unwrap().0.clone();
+    let f = factory.newest();
+    *f.accounts.lock().unwrap() = Ok(vec![account("late", "Late")]);
+    h.send(Command::DeleteAllLocalData);
+    let s = h
+        .until("idle", |s| s.sign_in_state == "idle" && !s.busy)
+        .await;
+    assert!(!s.signed_in);
+    assert!(f.calls().contains(&"sign_out late".to_string()));
+    assert!(factory.removed.lock().unwrap().contains(&profile));
+    // Whatever the person does with the old prompt now changes nothing.
+    h.send(Command::CompleteSignIn(Some(
+        "https://x.example.invalid/".into(),
+    )));
+    let _ = factory
+        .gates
+        .lock()
+        .unwrap()
+        .pop()
+        .map(|g| g.send(Ok(account("late", "Late"))));
+    h.idle().await;
+    assert!(h.account_ids().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_that_comes_up_during_delete_all_does_not_survive_it() {
+    let factory = FakeFactory::new(&["p1"]);
+    let open = Arc::new(Mutex::new(None));
+    let slot = open.clone();
+    *factory.setup.lock().unwrap() = Some(Box::new(move |f| {
+        *slot.lock().unwrap() = Some(Fake::hold(&f.accounts_gate));
+    }));
+    let h = start("wipe-restore", &factory);
+    until_ok("restoring", || {
+        factory.made().len() == 1 && factory.fake("p1").calls().contains(&"accounts".to_string())
+    })
+    .await;
+    h.send(Command::SetTheme("dark".into()));
+    until_ok("settings", || h.dir.join("gui.json").exists()).await;
+    h.send(Command::DeleteAllLocalData);
+    until_ok("wiped", || !h.dir.join("gui.json").exists()).await;
+    open.lock().unwrap().take().unwrap().send(()).unwrap();
+    let f = factory.fake("p1");
+    until_ok("signed out", || {
+        f.calls().contains(&"sign_out p1-acct".to_string())
+    })
+    .await;
+    until_ok("profile removed", || {
+        factory.removed.lock().unwrap().contains(&"p1".to_string())
+    })
+    .await;
+    h.idle().await;
+    assert!(h.account_ids().is_empty());
+    assert!(
+        !h.dir.join("gui-accounts.json").exists(),
+        "nothing written back"
+    );
 }

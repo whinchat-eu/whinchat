@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -70,9 +72,34 @@ struct Inner {
     /// What the settings file holds; command-line overrides are not part of it.
     saved: Mutex<Settings>,
     tasks: Mutex<Tasks>,
+    /// One at a time per account: starting it, and what it is told (policy,
+    /// privacy). Later changes never overtake earlier ones.
+    gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Held while a file is written, so writes do not overlap.
     io: Mutex<()>,
+    /// Counts the wipes of the local data. A write or a start that began
+    /// before one is dropped, so nothing of the old data comes back.
+    epoch: AtomicU64,
     lang_env: Option<String>,
+}
+
+/// Every path `delete_all` removes: the files of the paths, what the
+/// directories of `contents` hold now, and the stored state of each profile.
+fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBuf> {
+    let mut doomed: Vec<PathBuf> = [&paths.settings, &paths.store, &paths.traffic]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    doomed.extend(paths.extra.iter().cloned());
+    for dir in &paths.contents {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        doomed.extend(entries.map(|e| e.path()));
+    }
+    if let Some(dir) = &paths.profile_dir {
+        doomed.extend(profiles.iter().filter_map(|(b, p)| dir(b, p)));
+    }
+    doomed
 }
 
 /// Counts a running request as `busy` until dropped, also when the task is
@@ -112,8 +139,19 @@ impl Inner {
         lock(&self.instances).get(key).cloned()
     }
 
+    fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::SeqCst)
+    }
+
     fn factory(&self, backend: &str) -> Option<Arc<dyn BackendFactory>> {
         self.factories.iter().find(|f| f.id() == backend).cloned()
+    }
+
+    fn gate(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        lock(&self.gates)
+            .entry(key.to_string())
+            .or_default()
+            .clone()
     }
 
     // ---- files ----
@@ -124,9 +162,12 @@ impl Inner {
         let Some(path) = self.paths.store.clone() else {
             return;
         };
-        let inner = self.clone();
+        let (inner, epoch) = (self.clone(), self.epoch());
         self.rt.spawn_blocking(move || {
             let _io = lock(&inner.io);
+            if inner.epoch() != epoch {
+                return;
+            }
             let data = inner.read(State::store_data);
             if data.save(&path).is_err() {
                 tracing::warn!("the account store could not be written");
@@ -138,9 +179,12 @@ impl Inner {
         let Some(path) = self.paths.traffic.clone() else {
             return;
         };
-        let inner = self.clone();
+        let (inner, epoch) = (self.clone(), self.epoch());
         self.rt.spawn_blocking(move || {
             let _io = lock(&inner.io);
+            if inner.epoch() != epoch {
+                return;
+            }
             if traffic::append(&path, &entry).is_err() {
                 tracing::warn!("the traffic log could not be written");
             }
@@ -151,9 +195,12 @@ impl Inner {
         let Some(path) = self.paths.traffic.clone() else {
             return;
         };
-        let inner = self.clone();
+        let (inner, epoch) = (self.clone(), self.epoch());
         self.rt.spawn_blocking(move || {
             let _io = lock(&inner.io);
+            if inner.epoch() != epoch {
+                return;
+            }
             let text = inner.read(State::traffic_file_text);
             if traffic::rewrite(&path, &text).is_err() {
                 tracing::warn!("the traffic log could not be written");
@@ -168,9 +215,12 @@ impl Inner {
         let Some(path) = self.paths.settings.clone() else {
             return;
         };
-        let inner = self.clone();
+        let (inner, epoch) = (self.clone(), self.epoch());
         self.rt.spawn_blocking(move || {
             let _io = lock(&inner.io);
+            if inner.epoch() != epoch {
+                return;
+            }
             // Hold the lock while writing, so the last write has the last value.
             let saved = lock(&inner.saved);
             if saved.save(&path).is_err() {
@@ -202,6 +252,7 @@ impl Inner {
         let Some(factory) = self.factory(&backend) else {
             return;
         };
+        let epoch = self.epoch();
         let meta = self
             .update(|s| s.take_stored(&backend, &profile))
             .unwrap_or_else(|| AccountMeta::new(&backend, &profile));
@@ -213,7 +264,9 @@ impl Inner {
             Ok(i) => i,
             Err(e) => {
                 self.update(|s| {
-                    s.park_meta(meta);
+                    if self.epoch() == epoch {
+                        s.park_meta(meta);
+                    }
                     s.set_error(e.kind());
                 });
                 return;
@@ -239,11 +292,12 @@ impl Inner {
         restoring: bool,
     ) -> Option<String> {
         let _busy = Busy::new(self);
+        let epoch = self.epoch();
         let accounts = match fresh.instance.accounts().await {
             Ok(a) => a,
             Err(e) => {
                 self.update(|s| {
-                    if restoring {
+                    if restoring && self.epoch() == epoch {
                         s.park_meta(meta);
                     }
                     if e.kind() != ErrorKind::NotSignedIn {
@@ -260,18 +314,28 @@ impl Inner {
             .cloned()
         else {
             if restoring {
-                self.update(|s| s.park_meta(meta));
+                self.update(|s| {
+                    if self.epoch() == epoch {
+                        s.park_meta(meta);
+                    }
+                });
             }
             return None;
         };
         let (caps, sheet) = (fresh.instance.capabilities(), fresh.instance.data_sheet());
         let key = meta.id.clone();
         let added = self.update(|s| {
+            // The local data was deleted while the account came up.
+            if self.epoch() != epoch {
+                return false;
+            }
             s.complete_meta(&mut meta, fresh.server.as_deref(), &account.display_name);
             s.add_slot(meta.clone(), account, caps, sheet)
         });
         if !added {
-            if restoring {
+            if self.epoch() != epoch {
+                self.discard(fresh).await;
+            } else if restoring {
                 self.update(|s| s.park_meta(meta));
             }
             return None;
@@ -285,27 +349,29 @@ impl Inner {
     /// Also the restart after the person changed a policy.
     async fn connect(self: &Arc<Self>, key: &str) {
         let _busy = Busy::new(self);
+        // Policy and privacy are read when it is this start's turn, so the
+        // last change is the last one the backend hears.
+        let gate = self.gate(key);
+        let _turn = gate.lock().await;
         let Some(instance) = self.instance(key) else {
             return;
         };
-        let (Some(account), Some(policy), Some(privacy)) =
-            self.read(|s| (s.account_of(key), s.policy(key), s.privacy(key)))
+        let (Some(account), Some(policy)) = self.read(|s| (s.account_of(key), s.policy(key)))
         else {
             return;
         };
         self.stop_events(key);
-        self.update(|s| s.set_accounts_state(key, AccState::Connecting));
+        self.update(|s| s.begin_connect(key));
         if let Err(e) = instance.set_security_policy(&account, &policy).await {
             self.update(|s| s.account_failed(key, e.kind()));
         }
-        // A backend without privacy settings ignores them.
-        let _ = instance.set_privacy(&account, &privacy).await;
+        self.send_privacy(key).await;
         self.refresh_security(key).await;
-        if self.is_blocked(key) {
+        if self.read(|s| s.is_blocked(key)) {
             return;
         }
         self.reload_conversations(key).await;
-        if self.is_blocked(key) {
+        if self.read(|s| s.is_blocked(key)) {
             return;
         }
         match instance.events(&account).await {
@@ -317,8 +383,19 @@ impl Inner {
         }
     }
 
-    fn is_blocked(&self, key: &str) -> bool {
-        self.read(|s| s.slot(key).is_none_or(|s| s.state == AccState::Blocked))
+    /// Hands the account's privacy settings to its backend; a failure is shown.
+    async fn send_privacy(&self, key: &str) {
+        let (Some(instance), Some(account), Some(privacy)) = (
+            self.instance(key),
+            self.read(|s| s.account_of(key)),
+            self.read(|s| s.privacy(key)),
+        ) else {
+            return;
+        };
+        // A backend without privacy settings ignores them.
+        if let Err(e) = instance.set_privacy(&account, &privacy).await {
+            self.update(|s| s.set_error(e.kind()));
+        }
     }
 
     /// Asks the backend what protects the account's connection and the selected
@@ -388,7 +465,15 @@ impl Inner {
         key: &str,
         mut stream: whinchat_protocol::BoxStream<'static, Event>,
     ) {
-        self.stop_events(key);
+        // Checked under the lock `stop_events` takes: an account that was
+        // removed meanwhile gets no reader that nothing would stop.
+        let mut tasks = lock(&self.tasks);
+        if self.read(|s| s.slot(key).is_none()) {
+            return;
+        }
+        if let Some(old) = tasks.events.remove(key) {
+            old.abort();
+        }
         let inner = self.clone();
         let k = key.to_string();
         let handle = self.spawn(async move {
@@ -397,10 +482,13 @@ impl Inner {
                     // The service shows us as online only once the endpoint is
                     // registered, so read the presence again after
                     // (re)connecting; the protection may have changed too.
-                    inner.update(|s| s.clear_conversation_security(&k));
+                    inner.update(|s| s.clear_security(&k));
                     let again = inner.clone();
                     let k2 = k.clone();
                     inner.spawn(async move {
+                        if again.read(|s| s.is_blocked(&k2)) {
+                            return;
+                        }
                         again.refresh_security(&k2).await;
                         tokio::time::sleep(PRESENCE_SETTLE).await;
                         let (Some(i), Some(a)) =
@@ -421,13 +509,9 @@ impl Inner {
                     inner.append_traffic(entry);
                 }
             }
-            inner.update(|s| {
-                if s.slot(&k).is_some_and(|x| x.state != AccState::Blocked) {
-                    s.set_accounts_state(&k, AccState::Offline);
-                }
-            });
+            inner.update(|s| s.set_accounts_state(&k, AccState::Offline));
         });
-        lock(&self.tasks).events.insert(key.to_string(), handle);
+        tasks.events.insert(key.to_string(), handle);
     }
 
     // ---- commands ----
@@ -441,17 +525,25 @@ impl Inner {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
-            {
+            let shown = {
                 let _busy = Busy::new(&inner);
                 match instance
                     .messages(&job.account, &job.conversation, LIMIT)
                     .await
                 {
                     Ok(list) => {
-                        inner.update(|s| s.set_history(&job.account_key, &job.conversation, &list));
+                        inner.update(|s| s.set_history(&job.account_key, &job.conversation, &list))
                     }
-                    Err(e) => inner.update(|s| s.account_failed(&job.account_key, e.kind())),
+                    Err(e) => {
+                        inner.update(|s| s.account_failed(&job.account_key, e.kind()));
+                        false
+                    }
                 }
+            };
+            // Nothing was shown (the load failed, or another conversation was
+            // selected meanwhile): no read receipt for what nobody saw.
+            if !shown {
+                return;
             }
             // Whether a read receipt goes out is the backend's decision.
             let _ = instance.mark_read(&job.account, &job.conversation).await;
@@ -461,8 +553,8 @@ impl Inner {
         });
     }
 
-    fn send(self: &Arc<Self>, text: &str) {
-        let Some(job) = self.update(|s| s.begin_send(text)) else {
+    fn send(self: &Arc<Self>, account: &str, conversation: &str, text: &str) {
+        let Some(job) = self.update(|s| s.begin_send(account, conversation, text)) else {
             return;
         };
         let inner = self.clone();
@@ -512,15 +604,11 @@ impl Inner {
 
     /// Pushes the account's privacy settings to its backend.
     fn push_privacy(self: &Arc<Self>, key: &str) {
-        let (Some(instance), Some(account), Some(privacy)) = (
-            self.instance(key),
-            self.read(|s| s.account_of(key)),
-            self.read(|s| s.privacy(key)),
-        ) else {
-            return;
-        };
+        let (inner, key) = (self.clone(), key.to_string());
         self.spawn(async move {
-            let _ = instance.set_privacy(&account, &privacy).await;
+            let gate = inner.gate(&key);
+            let _turn = gate.lock().await;
+            inner.send_privacy(&key).await;
         });
     }
 
@@ -671,36 +759,41 @@ impl Inner {
         for a in fresh.instance.accounts().await.unwrap_or_default() {
             let _ = fresh.instance.sign_out(&a.id).await;
         }
+        // A failure is not shown: the profile only holds what was left over.
         self.remove_profile(&fresh.backend, &fresh.profile).await;
     }
 
     /// Removes what a backend stored for a profile (its sign-in, folder,
-    /// files) for good. Never the first account's profile (`""`), and a
-    /// failure is not shown: the profile only holds what was left over.
-    async fn remove_profile(&self, backend: &str, profile: &str) {
+    /// files) for good. Never the first account's profile (`""`). `false`
+    /// when it could not be removed.
+    async fn remove_profile(&self, backend: &str, profile: &str) -> bool {
         let Some(factory) = self.factory(backend) else {
-            return;
+            return true;
         };
         if profile.is_empty() {
-            return;
+            return true;
         }
         let profile = profile.to_string();
-        let _ = self
-            .rt
-            .spawn_blocking(move || factory.remove_profile(&profile))
-            .await;
+        matches!(
+            self.rt
+                .spawn_blocking(move || factory.remove_profile(&profile))
+                .await,
+            Ok(Ok(()))
+        )
+    }
+
+    /// Stops the running sign-in; the instance it built so far is returned.
+    fn stop_sign_in(&self) -> Option<Arc<Fresh>> {
+        let mut tasks = lock(&self.tasks);
+        tasks.prompt = None;
+        if let Some(h) = tasks.sign_in.take() {
+            h.abort();
+        }
+        tasks.fresh.take()
     }
 
     fn cancel_sign_in(self: &Arc<Self>) {
-        let fresh = {
-            let mut tasks = lock(&self.tasks);
-            tasks.prompt = None;
-            if let Some(h) = tasks.sign_in.take() {
-                h.abort();
-            }
-            tasks.fresh.take()
-        };
-        if let Some(fresh) = fresh {
+        if let Some(fresh) = self.stop_sign_in() {
             let inner = self.clone();
             self.spawn(async move { inner.discard(&fresh).await });
         }
@@ -720,15 +813,19 @@ impl Inner {
             let _busy = Busy::new(&inner);
             match instance.sign_out(&account).await {
                 Ok(()) => {
-                    inner.stop_events(&key);
+                    // The slot goes first: a start that is under way finds
+                    // no account and starts no event reader.
                     lock(&inner.instances).remove(&key);
                     inner.update(|s| {
                         s.remove_slot(&key);
                         s.sign_in_reset();
                     });
+                    inner.stop_events(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
-                    inner.remove_profile(&meta.backend, &meta.profile).await;
+                    if !inner.remove_profile(&meta.backend, &meta.profile).await {
+                        inner.update(|s| s.set_error(ErrorKind::Service));
+                    }
                 }
                 Err(e) => inner.update(|s| s.set_error(e.kind())),
             }
@@ -736,58 +833,86 @@ impl Inner {
     }
 
     /// Signs every account out, deletes every local file Whinchat wrote and
-    /// returns to the first-run state.
+    /// returns to the first-run state. Nothing happens when a path is outside
+    /// the roots. An account that cannot be signed out (or a profile that
+    /// cannot be removed) stops it with an error before any file is deleted:
+    /// what is left still belongs to a working account.
     fn delete_all(self: &Arc<Self>) {
         let inner = self.clone();
         self.spawn(async move {
             let _busy = Busy::new(&inner);
-            if let Some(h) = lock(&inner.tasks).sign_in.take() {
-                h.abort();
-            }
             let profiles = inner.read(State::all_profiles);
+            let allowed = {
+                let (paths, profiles) = (inner.paths.clone(), profiles.clone());
+                inner
+                    .rt
+                    .spawn_blocking(move || {
+                        wipe::validate(&paths.roots, &doomed_paths(&paths, &profiles))
+                    })
+                    .await
+            };
+            if !matches!(allowed, Ok(Ok(()))) {
+                return inner.update(|s| s.set_error(ErrorKind::Service));
+            }
+            // A sign-in under way would keep its token and profile, and could
+            // still add its account afterwards.
+            if let Some(fresh) = inner.stop_sign_in() {
+                inner.discard(&fresh).await;
+            }
+            inner.update(State::sign_in_reset);
             let running: Vec<(String, Arc<dyn Backend>)> = lock(&inner.instances)
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
+            let mut failed = Vec::new();
             for (key, instance) in running {
                 inner.stop_events(&key);
-                if let Some(account) = inner.read(|s| s.account_of(&key)) {
-                    let _ = instance.sign_out(&account).await;
+                let Some(account) = inner.read(|s| s.account_of(&key)) else {
+                    continue;
+                };
+                if instance.sign_out(&account).await.is_ok() {
+                    lock(&inner.instances).remove(&key);
+                    inner.update(|s| s.remove_slot(&key));
+                } else {
+                    failed.push(key);
                 }
             }
-            lock(&inner.instances).clear();
+            let mut all_removed = true;
             for (backend, profile) in &profiles {
-                inner.remove_profile(backend, profile).await;
+                if !failed.contains(&store::account_id(backend, profile)) {
+                    all_removed &= inner.remove_profile(backend, profile).await;
+                }
             }
-            let mut doomed: Vec<std::path::PathBuf> = [
-                inner.paths.settings.clone(),
-                inner.paths.store.clone(),
-                inner.paths.traffic.clone(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            doomed.extend(inner.paths.extra.iter().cloned());
-            if let Some(dir) = &inner.paths.profile_dir {
-                doomed.extend(profiles.iter().filter_map(|(b, p)| dir(b, p)));
+            if !failed.is_empty() || !all_removed {
+                for key in failed {
+                    let again = inner.clone();
+                    inner.spawn(async move { again.connect(&key).await });
+                }
+                inner.persist_store();
+                inner.rewrite_traffic();
+                return inner.update(|s| s.set_error(ErrorKind::Service));
             }
-            let roots = inner.paths.roots.clone();
             let io = inner.clone();
-            let wiped = inner
+            let _ = inner
                 .rt
                 .spawn_blocking(move || {
                     let _io = lock(&io.io);
-                    wipe::remove_all(&roots, &doomed)
+                    // Writes and starts that began earlier now drop their work.
+                    io.epoch.fetch_add(1, Ordering::SeqCst);
+                    let wiped =
+                        wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
+                    // Still under the lock: no write sees the old state, and
+                    // none can bring a file back.
+                    let defaults = Settings::defaults(io.lang_env.as_deref());
+                    *lock(&io.saved) = defaults.clone();
+                    io.update(|s| {
+                        s.reset(&defaults);
+                        if wiped.is_err() {
+                            s.set_error(ErrorKind::Service);
+                        }
+                    });
                 })
                 .await;
-            let defaults = Settings::defaults(inner.lang_env.as_deref());
-            *lock(&inner.saved) = defaults.clone();
-            inner.update(|s| {
-                s.reset(&defaults);
-                if !matches!(wiped, Ok(Ok(()))) {
-                    s.set_error(ErrorKind::Service);
-                }
-            });
         });
     }
 
@@ -873,7 +998,11 @@ impl Inner {
                 account,
                 conversation,
             } => self.select(&account, &conversation),
-            Command::Send(text) => self.send(&text),
+            Command::Send {
+                account,
+                conversation,
+                text,
+            } => self.send(&account, &conversation, &text),
             Command::UnlockExternal {
                 account,
                 conversation,
@@ -988,7 +1117,9 @@ impl Core {
             paths,
             saved: Mutex::new(saved),
             tasks: Mutex::new(Tasks::default()),
+            gates: Mutex::new(HashMap::new()),
             io: Mutex::new(()),
+            epoch: AtomicU64::new(0),
             lang_env,
         });
         // Instances of every stored profile and of those the factories list.

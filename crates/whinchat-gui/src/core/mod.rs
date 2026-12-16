@@ -60,7 +60,13 @@ pub enum Command {
         account: String,
         conversation: String,
     },
-    Send(String),
+    /// A message for the conversation the draft was written in; refused when
+    /// that is not the selected one any more.
+    Send {
+        account: String,
+        conversation: String,
+        text: String,
+    },
     UnlockExternal {
         account: String,
         conversation: String,
@@ -155,8 +161,11 @@ pub struct LocalPaths {
     /// The log of outgoing connections (JSON lines).
     pub traffic: Option<PathBuf>,
     /// Further files and directories that `delete_all` removes (chat names,
-    /// caches).
+    /// download history).
     pub extra: Vec<PathBuf>,
+    /// Directories whose entries `delete_all` removes (the cache); the
+    /// directory itself stays, as a root.
+    pub contents: Vec<PathBuf>,
     /// Everything that is deleted lies strictly inside one of these.
     pub roots: Vec<PathBuf>,
     /// The directory of the stored state of a backend instance (`backend`,
@@ -180,29 +189,22 @@ fn whinchat_dir(xdg: Option<&str>, home: Option<&str>, fallback: &str) -> Option
 
 impl LocalPaths {
     /// The places of a normal run, from the environment (`var` reads one
-    /// variable): `gui.json` and its siblings in the config directory; data
-    /// and cache directories are deletable roots too.
+    /// variable): `gui.json` and its siblings in the config directory; the
+    /// data, cache and state directories of Whinchat are deletable roots too.
     pub fn standard(var: &dyn Fn(&str) -> Option<String>) -> Self {
         let home = var("HOME");
-        let dir = |xdg: &str, fallback: &str| {
-            whinchat_dir(var(xdg).as_deref(), home.as_deref(), fallback)
-        };
-        let Some(config) = dir("XDG_CONFIG_HOME", ".config") else {
+        let Some(config) = whinchat_dir(
+            var("XDG_CONFIG_HOME").as_deref(),
+            home.as_deref(),
+            ".config",
+        ) else {
             return Self::default();
         };
-        let others = [
-            dir("XDG_DATA_HOME", ".local/share"),
-            dir("XDG_CACHE_HOME", ".cache"),
-        ];
-        Self::beside(
-            config.join("gui.json"),
-            others.into_iter().flatten().collect(),
-        )
+        Self::beside(config.join("gui.json"), Vec::new()).with_app_dirs(var)
     }
 
     /// The files next to `settings`, which is the default `gui.json` or the
-    /// path of `--settings`. The roots are that directory (and, for the
-    /// default place, Whinchat's data and cache directories).
+    /// path of `--settings`. The roots are that directory and `roots`.
     pub fn beside(settings: PathBuf, roots: Vec<PathBuf>) -> Self {
         let dir = settings
             .parent()
@@ -214,10 +216,33 @@ impl LocalPaths {
             store: Some(dir.join("gui-accounts.json")),
             traffic: Some(dir.join("traffic.jsonl")),
             extra: vec![dir.join("chat-names.json")],
+            contents: Vec::new(),
             settings: Some(settings),
             roots,
             profile_dir: None,
         }
+    }
+
+    /// Adds what the backends keep outside the config directory, found by the
+    /// XDG variables `var` reads: the data directory, the cache (its entries
+    /// go) and the state directory with the download history.
+    #[must_use]
+    pub fn with_app_dirs(mut self, var: &dyn Fn(&str) -> Option<String>) -> Self {
+        let home = var("HOME");
+        let dir = |xdg: &str, fallback: &str| {
+            whinchat_dir(var(xdg).as_deref(), home.as_deref(), fallback)
+        };
+        let (data, cache, state) = (
+            dir("XDG_DATA_HOME", ".local/share"),
+            dir("XDG_CACHE_HOME", ".cache"),
+            dir("XDG_STATE_HOME", ".local/state"),
+        );
+        self.contents.extend(cache.clone());
+        self.extra
+            .extend(state.as_ref().map(|d| d.join("downloads.json")));
+        self.roots
+            .extend([data, cache, state].into_iter().flatten());
+        self
     }
 }
 

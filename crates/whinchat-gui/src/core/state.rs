@@ -416,6 +416,9 @@ impl State {
 
     /// Fills in label, colour and abbreviation that the person has not set.
     pub fn complete_meta(&self, meta: &mut AccountMeta, server: Option<&str>, name: &str) {
+        if meta.server.is_none() {
+            meta.server = server.and_then(store::clean_server);
+        }
         if meta.label.is_empty() {
             meta.label = suggest::label_for(server, name);
         }
@@ -428,8 +431,8 @@ impl State {
         }
     }
 
-    /// An account that runs now. Another slot of the same backend with the
-    /// same account refuses it (`false`).
+    /// An account that runs now. Another slot of the same backend and server
+    /// with the same account refuses it (`false`).
     pub fn add_slot(
         &mut self,
         meta: AccountMeta,
@@ -437,11 +440,11 @@ impl State {
         caps: Capabilities,
         sheet: DataSheet,
     ) -> bool {
-        if self
-            .slots
-            .iter()
-            .any(|s| s.meta.backend == meta.backend && s.account.id == account.id)
-        {
+        if self.slots.iter().any(|s| {
+            s.meta.backend == meta.backend
+                && s.account.id == account.id
+                && s.meta.maybe_same_server(&meta)
+        }) {
             return false;
         }
         if !self.order.contains(&meta.id) {
@@ -492,18 +495,41 @@ impl State {
         }
     }
 
-    pub fn set_accounts_state(&mut self, key: &str, state: AccState) {
+    /// Whether the account is blocked (no slot counts as blocked: nothing
+    /// may be shown for it).
+    pub fn is_blocked(&self, key: &str) -> bool {
+        self.slot(key).is_none_or(|s| s.state == AccState::Blocked)
+    }
+
+    /// A (re)start of the account's connection: the only way out of
+    /// `Blocked` besides a changed policy, which starts here too. What was
+    /// known about its protection is stale.
+    pub fn begin_connect(&mut self, key: &str) {
         if let Some(s) = self.slot_mut(key) {
-            s.state = state;
-            if state == AccState::Blocked {
-                s.conversations.clear();
-                s.security = None;
-                s.conv_security.clear();
-                s.presence = Presence::Unknown;
-            }
+            s.state = AccState::Connecting;
+            s.security = None;
+            s.conv_security.clear();
         }
-        if state == AccState::Blocked && self.selected.as_ref().is_some_and(|s| s.account == key) {
-            self.deselect();
+    }
+
+    /// `Blocked` is sticky: only [`State::begin_connect`] lifts it. Whatever
+    /// is not a working connection knows nothing about the protection.
+    pub fn set_accounts_state(&mut self, key: &str, state: AccState) {
+        let Some(s) = self.slot_mut(key) else { return };
+        if s.state == AccState::Blocked {
+            return;
+        }
+        s.state = state;
+        if state != AccState::Connected {
+            s.security = None;
+            s.conv_security.clear();
+        }
+        if state == AccState::Blocked {
+            s.conversations.clear();
+            s.presence = Presence::Unknown;
+            if self.selected.as_ref().is_some_and(|s| s.account == key) {
+                self.deselect();
+            }
         }
     }
 
@@ -526,6 +552,10 @@ impl State {
     }
 
     pub fn set_conversations(&mut self, key: &str, conversations: Vec<Conversation>) {
+        // A reload that was under way when the account was blocked or removed.
+        if self.is_blocked(key) {
+            return;
+        }
         let selected = self.selected.as_ref().map(|s| s.key.clone());
         let mut counters = Vec::new();
         for c in &conversations {
@@ -567,8 +597,9 @@ impl State {
     }
 
     /// After a reconnect the protection may have changed: forget what is known.
-    pub fn clear_conversation_security(&mut self, key: &str) {
+    pub fn clear_security(&mut self, key: &str) {
         if let Some(s) = self.slot_mut(key) {
+            s.security = None;
             s.conv_security.clear();
         }
     }
@@ -787,9 +818,17 @@ impl State {
 
     // ---- events ----
 
-    /// Applies an event of the account `key`.
+    /// Applies an event of the account `key`. Events of an account that is
+    /// gone are dropped; of a blocked one only its traffic is kept (it did
+    /// happen).
     pub fn apply_event(&mut self, key: &str, event: Event) -> Applied {
         let mut applied = Applied::default();
+        let Some(blocked) = self.slot(key).map(|s| s.state == AccState::Blocked) else {
+            return applied;
+        };
+        if blocked && !matches!(event, Event::Traffic(_)) {
+            return applied;
+        }
         match event {
             Event::Connection(ConnectionState::Connected) => {
                 self.set_accounts_state(key, AccState::Connected);
@@ -879,7 +918,9 @@ impl State {
             self.deselect();
             return None;
         }
-        let slot = self.slot(account)?;
+        let slot = self
+            .slot(account)
+            .filter(|s| s.state != AccState::Blocked)?;
         let conv = slot.conversations.iter().find(|c| c.id.0 == conversation)?;
         let (id, title) = (conv.id.clone(), self.display_title(conv));
         let job = SelectJob {
@@ -906,19 +947,20 @@ impl State {
     }
 
     /// The loaded history of a conversation. Messages that arrived or were
-    /// sent while loading stay, without duplicates.
+    /// sent while loading stay, without duplicates. `false` when the
+    /// conversation is not the selected one any more: nothing was shown.
     pub fn set_history(
         &mut self,
         account: &str,
         conversation: &ConversationId,
         loaded: &[Message],
-    ) {
+    ) -> bool {
         if !self
             .selected
             .as_ref()
             .is_some_and(|s| s.account == account && s.id == *conversation)
         {
-            return;
+            return false;
         }
         let mut merged: Vec<Msg> = loaded.iter().map(Msg::from_message).collect();
         for m in std::mem::take(&mut self.messages) {
@@ -932,6 +974,7 @@ impl State {
             }
         }
         self.messages = merged;
+        true
     }
 
     pub fn unlock_external(&mut self, account: &str, conversation: &str, message: &str) {
@@ -950,16 +993,22 @@ impl State {
 
     // ---- sending ----
 
-    /// Shows a pending message in the selected conversation. `None` for an
-    /// empty text or without a selection.
-    pub fn begin_send(&mut self, text: &str) -> Option<SendJob> {
+    /// Shows a pending message in the conversation the draft was written
+    /// for, which has to be the selected one. `None` for an empty text,
+    /// another selection or a blocked account.
+    pub fn begin_send(&mut self, account: &str, conversation: &str, text: &str) -> Option<SendJob> {
         let text = text.trim();
         if text.is_empty() {
             return None;
         }
-        let sel = self.selected.as_ref()?;
+        let sel = self
+            .selected
+            .as_ref()
+            .filter(|s| s.account == account && s.id.0 == conversation)?;
         let (account_key, conversation) = (sel.account.clone(), sel.id.clone());
-        let slot = self.slot(&account_key)?;
+        let slot = self
+            .slot(&account_key)
+            .filter(|s| s.state != AccState::Blocked)?;
         let (account, sender) = (slot.account.id.clone(), slot.account.display_name.clone());
         self.next_local += 1;
         let local_id = format!("{LOCAL_PREFIX}{}", self.next_local);

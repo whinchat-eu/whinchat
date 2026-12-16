@@ -7,6 +7,8 @@ use serde::Serialize;
 
 pub const LANGUAGES: &[&str] = &["en", "de"];
 pub const THEMES: &[&str] = &["system", "light", "dark"];
+/// The settings file is a few lines; a bigger one is not ours.
+const MAX_FILE: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -64,8 +66,7 @@ impl Settings {
     /// and so does each value that is wrong on its own.
     pub fn load(path: &Path, lang: Option<&str>) -> Self {
         let mut s = Self::defaults(lang);
-        let Some(v) = std::fs::read_to_string(path)
-            .ok()
+        let Some(v) = super::fsutil::read_bounded(path, MAX_FILE)
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         else {
             return s;
@@ -174,5 +175,16 @@ mod tests {
         assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
         std::fs::write(&path, r#"{"theme":"neon"}"#).unwrap();
         assert_eq!(Settings::load(&path, None).theme, "system");
+    }
+
+    #[test]
+    fn a_file_over_the_bound_is_not_read() {
+        let dir = temp_dir("settings-big");
+        let path = dir.join("gui.json");
+        let pad = " ".repeat(usize::try_from(MAX_FILE).unwrap());
+        std::fs::write(&path, format!(r#"{{"theme":"dark"{pad}}}"#)).unwrap();
+        assert_eq!(Settings::load(&path, None).theme, "system");
+        std::fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(Settings::load(&path, None).theme, "dark");
     }
 }
