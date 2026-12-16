@@ -280,12 +280,28 @@ pub fn target_of(requested: &Path) -> Result<PathBuf, AttachError> {
     if name == asked {
         return Ok(dir.join(name));
     }
-    Ok(dir.join(unique_filename(&name, |n| {
+    Ok(target_in(dir, &name))
+}
+
+/// A file name for `name` inside `dir` that no file there has yet (`name` is made safe first).
+/// For a folder the person chose: nothing in it is replaced.
+///
+/// # Errors
+/// [`AttachError::Save`] when `dir` is not a folder.
+pub fn target_in_dir(dir: &Path, name: &str) -> Result<PathBuf, AttachError> {
+    if !dir.is_dir() {
+        return Err(AttachError::Save);
+    }
+    Ok(target_in(dir, &sanitize_filename(name)))
+}
+
+fn target_in(dir: &Path, name: &str) -> PathBuf {
+    dir.join(unique_filename(name, |n| {
         std::fs::read_dir(dir).is_ok_and(|rd| {
             rd.flatten()
                 .any(|e| e.file_name().to_string_lossy().to_lowercase() == n)
         })
-    })))
+    }))
 }
 
 /// Writes a download stream to `target`: in order, at most `limit` bytes, exactly
@@ -576,6 +592,20 @@ mod tests {
         assert_ne!(t, d.join("x_y.txt"));
         assert!(t.starts_with(&d));
         assert!(target_of(&d.join("nodir").join("a")).is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_chosen_folder_gets_a_free_clean_name() {
+        let d = dir("folder");
+        assert_eq!(target_in_dir(&d, "a.txt").unwrap(), d.join("a.txt"));
+        std::fs::write(d.join("a.txt"), b"old").unwrap();
+        let t = target_in_dir(&d, "a.txt").unwrap();
+        assert_ne!(t, d.join("a.txt"));
+        assert_eq!(t.parent(), Some(d.as_path()));
+        let hostile = target_in_dir(&d, "../../up.txt").unwrap();
+        assert_eq!(hostile.parent(), Some(d.as_path()));
+        assert!(target_in_dir(&d.join("none"), "a").is_err());
         let _ = std::fs::remove_dir_all(d);
     }
 }

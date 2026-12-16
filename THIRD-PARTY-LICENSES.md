@@ -118,6 +118,21 @@ The encrypted message cache uses these crates, all permissive licences (checked 
 - `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
   backends use): the data key is kept in the system keyring
 
+## Messages, drafts and emoji
+
+- The encrypted drafts reuse the crates of the message cache above (no new
+  cryptography); `base64` (MIT OR Apache-2.0) turns the preview PNG of the decoder into
+  a `data:` address.
+- The emoji list (`crates/whinchat-gui/qml/Emoji.js`) holds Unicode characters, written
+  out by hand in categories of our own, with search words in English and German that
+  we wrote ourselves. It contains no data from the Unicode Consortium's emoji data
+  files, from CLDR or from another emoji set, so no data licence applies beyond the
+  fact that the characters are defined by the Unicode Standard (Unicode Terms of
+  Use). The glyphs come from the emoji font of the system; none is shipped.
+- Icons added for these functions (paperclip, file, file-image, file-text,
+  file-audio, file-video, download-simple, smiley, arrow-bend-up-left,
+  pencil-simple, trash, dots-three) are unmodified Phosphor Icons (MIT), see below.
+
 ## Sandbox and decoder libraries (Rust crates)
 
 `whinchat-sandbox` and `whinchat-decoder` use these crates (the full list with

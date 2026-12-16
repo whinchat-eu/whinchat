@@ -99,6 +99,33 @@ QtObject {
         return out
     }
 
+    // The addresses of the links in the rich text of a message (the core makes it, see
+    // docs/gui-contract.md), `&amp;` undone. Only http and https addresses come out.
+    function linksOf(html) {
+        const out = []
+        const re = /<a href="([^"<>]*)"/g
+        let m
+        while ((m = re.exec(html || "")) !== null) {
+            const url = m[1].split("&amp;").join("&")
+            if (/^https?:\/\//i.test(url) && out.indexOf(url) < 0)
+                out.push(url)
+        }
+        return out
+    }
+
+    // The links of the rich text in `color`: Qt's text item has no property for it.
+    function linkColored(html, color) {
+        return (html || "").replace(/(<a href="[^"<>]*">)([\s\S]*?)<\/a>/g,
+            (all, open, label) => open + "<font color=\"" + color + "\">" + label + "</font></a>")
+    }
+
+    // The first `n` characters of a text on one line, with an ellipsis when cut.
+    function shortText(text, n) {
+        const t = (text || "").replace(/\s+/g, " ").trim()
+        const chars = Array.from(t)
+        return chars.length > n ? chars.slice(0, n - 1).join("") + "\u2026" : t
+    }
+
     // Copies `items` into a ListModel row by row. Unlike a new array as model,
     // this keeps the delegates and the view's scroll position.
     function sync(model, items) {

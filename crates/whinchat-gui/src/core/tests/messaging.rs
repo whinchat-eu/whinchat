@@ -449,6 +449,30 @@ async fn a_download_happens_only_on_command_and_saves_under_a_safe_name() {
 }
 
 #[tokio::test]
+async fn a_download_to_a_folder_takes_a_free_clean_name() {
+    let h = start_with("msg-folder", &factory_with(caps()), with_staging(None));
+    let _f = open(&h).await;
+    let out = h.dir.join("saved");
+    std::fs::create_dir_all(&out).unwrap();
+    h.send(download("a1", &out));
+    until_ok("first", || transfer_states(&h) == ["done"]).await;
+    h.send(download("a1", &out));
+    until_ok("second", || transfer_states(&h) == ["done", "done"]).await;
+    let names: Vec<String> = std::fs::read_dir(&out)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.contains('/') && !n.starts_with('.')),
+        "{names:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_download_can_be_cancelled_and_leaves_no_partial_file() {
     let h = start_with("msg-cancel", &factory_with(caps()), with_staging(None));
     let f = open(&h).await;

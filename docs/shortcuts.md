@@ -17,10 +17,18 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Enter | Send the message (default) |
 | Shift+Enter | New line (default) |
 | Ctrl+Enter | Send the message; always works. With the setting "Ctrl+Enter sends" Enter breaks the line instead |
+| Ctrl+Up, Ctrl+Down | In the message list: choose the previous or next message (the message cursor). Then Enter or the menu key opens its menu (reply, edit, react, copy, save a file, open a link, delete), R replies, E edits your own message, Delete deletes it (after a question), Esc leaves the cursor |
+| Ctrl+B, Ctrl+I, Ctrl+E | In the composer: bold, italic and code around the selection (or an empty pair to type into) |
+| @ and a name | In the composer: a list of people appears; Up and Down choose, Enter or Tab inserts the name, Esc closes the list |
+| Esc | In the composer while you answer or edit a message: cancel it |
 | Ctrl+Alt+Right | Open the highlighted conversation of the list in the split view (second pane) |
 | Ctrl+Alt+Left | Close the split view |
 | Left, Right | Move the divider of the split view by 5 % (divider focused with Tab) |
 | Shift+F10 or Menu key | Context menu of the focused conversation ("Open in split view") |
+
+The buttons beside the composer (attach a file, emoji) and in the message list can be
+reached with Tab (composer) or through the message menu (list); the emoji picker has a
+search field, arrow keys in the grid, Enter inserts, Esc closes.
 
 New conversation (Ctrl+N) is not offered: the backend contract has no way to
 start a conversation yet.

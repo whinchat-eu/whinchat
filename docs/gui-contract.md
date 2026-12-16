@@ -12,7 +12,7 @@ QML can be written from this file alone; `docs/gui-contract-requests.md` lists w
    reach the UI thread through `CxxQtThread::queue`; the UI thread never blocks.
 3. **QML** (`qml/`): views, theme, icons. `import eu.whinchat.app` gives the
    singletons `App`, `AccountsModel`, `AreasModel`, `ConversationsModel`,
-   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel`, `Notifications` (plus `Theme`, `Util`).
+   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel`, `Notifications`, `Messaging` (plus `Theme`, `Util`).
 
 Everything below is exact: names are case sensitive.
 
@@ -185,6 +185,16 @@ selecting another conversation removes all rows and inserts the new ones.
 unlocked external content of this message; see "External content"), `cached`
 (bool: the row comes from the local cache and has not been confirmed by the
 service in this session; the account is offline).
+
+Roles of the message functions (see "Messages: ..." below): `html` (the text as safe
+rich text, `""` when there is none: show `text`), `plain` (the text without markup,
+for screen readers and copying), `edited`, `deleted` (a tombstone the backend kept:
+show "deleted", no actions), `replyJson` (`{"id","sender","preview"}` of the quoted
+message, `""` for none), `reactionsJson` (`[{"emoji","count","mine"}]`),
+`attachmentsJson` (`[{"id","name","size","mime","kind","thumb"}]`: `name` is already
+cleaned, `size` is -1 when unknown, `kind` is `image|video|audio|document|other`,
+`thumb` says a preview can be fetched), `mentionsJson` (`[{"label","id"}]`, the
+people of the text as the composer keeps them for an edit).
 
 Older history: the model holds the newest page first (50 messages). While
 `currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
@@ -552,6 +562,91 @@ and `transport`/`e2e` are `null`. `tlsVersion`, `keyExchange`, `method` may be
 `null`. `verification`: `notApplicable`, `unverified`, `verified`. Show only
 what is in there; never fill gaps.
 
+## Messages: replies, editing, reactions, files, emoji and drafts
+
+The singleton `Messaging` (`bridge/messaging.rs`) carries everything beyond plain
+text. Like `App` it holds no state of its own: it mirrors `Core::messaging_view` and
+sends the person's actions as `MessageCommand`s. Every function is hidden when the
+backend lacks it; none is disabled with an explanation.
+
+| Property | Meaning |
+|---|---|
+| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
+| `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
+| `thumbsRevision` | grows whenever a preview arrived |
+| `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
+| `draftsStatus` | `stored` (encrypted file), `memory` (no key store: drafts never touch the disk) or `unreadable` (the file did not open; the next save replaces it) |
+
+| Call | Effect |
+|---|---|
+| `sendMessage(accountId, convId, text, replyTo, pickedJson)` | `replyTo` is a message id or `""`; `pickedJson` is `[{"label":"@Name","id"}]`. The core finds each label in the text (word boundary, each place once, at most 100) and makes the character ranges when the message goes out, so the composer never tracks positions. A quote or mention the backend cannot carry is left out, the text still goes. The row appears at once as pending |
+| `editMessage(accountId, convId, messageId, text, pickedJson)` | only an own, confirmed message and only with `edit`; otherwise ignored |
+| `deleteMessage(accountId, convId, messageId)` | only an own, confirmed message and only with `delete`. QML asks first. The row leaves the list when the backend confirmed |
+| `react(accountId, convId, messageId, emoji, add)` | gives or takes back the own reaction; the counters change when the backend confirmed (and again with the event) |
+| `searchPeople(accountId, query)`, `clearPeople()` | mention completion (at most 8, empty query clears) |
+| `sendFile(accountId, convId, path)` | `path` is a path or a `file://` address from `FileDialog`. Refused before anything is read when the size is above `maxAttachmentBytes` (`attach-error-too-big`). Up to 1 MiB the bytes go inline; a bigger file is copied into the account's staging folder first (see below) and the copy is removed afterwards |
+| `downloadAttachment(accountId, convId, messageId, attachmentId, target)` | **only on this call, never by itself.** `target` is a folder (`FolderDialog`: the file keeps its cleaned name and replaces nothing) or a file path (the person chose it in a save dialog). The bytes go to a `.part` file that is renamed when all arrived with the right size; a cancel or an error leaves nothing |
+| `requestThumbnail(...)`, `thumbnailKey(...)`, `thumbnailUrl(key, thumbsRevision)` | the preview of a picture; see below |
+| `cancelTransfer(id)`, `dismissTransfer(id)` | |
+| `saveDraft(accountId, convId, text, pickedJson, replyTo)`, `draftOf(accountId, convId)`, `textForEdit(...)`, `flushDrafts()` | drafts and the text of an own message to edit (`{"text","picked"}`, `""` when it is not editable) |
+
+**Markdown.** The core reads a small Markdown (bold, italic, strike-through, inline
+code, code blocks, quotes, links, bare addresses) from the text of every message, own
+and foreign, and makes `html` from the node tree: text is always escaped, and only
+`b i s tt pre blockquote br a` exist, `a` with a single `href` that is an
+`http`/`https` address (no user info, no blanks, no control or direction marks).
+Raw HTML in a message is shown as text. QML shows `html` in a read-only `TextEdit`
+(`RichText`), colours the links with `Util.linkColored` (the item has no link colour)
+and opens a link **only after a confirmation dialog that shows the real address**
+(`onLinkActivated`, or "Open link" in the message menu, which is also the keyboard
+way). `plain` is for `Accessible.name` and "Copy text". Parser limits: 8000
+characters, nesting 6, addresses 2000 characters; fuzz target `markdown_render`.
+The composer sends the Markdown as typed; Ctrl+B, Ctrl+I and Ctrl+E mark the selection.
+
+**Previews and the decoder.** A picture preview is the only image the program shows
+from an attachment. The core fetches `fetch_thumbnail` (at most 8 MiB, at most three
+at a time), hands the bytes to the decoder process (`whinchat-decoder`, sandboxed,
+the same one that decodes other pictures) and gets a PNG of at most 320 px back; the
+GUI process never decodes the original. `thumbnailUrl` returns a `data:image/png`
+address (`""` while it is not there or when it failed; a failed one is not asked for
+again in the run). Without the decoder program next to the executable there are no
+previews. At most 48 previews or 12 MiB are held; sign-out forgets them. Asking for a
+preview is the only automatic transfer; the file itself is never fetched unasked.
+
+**Staging.** A file above 1 MiB goes to the backend by path, so it has to lie where
+the backend may read it. `CoreConfig::staging` maps (backend, profile) to the folder
+(`whinchat_backend_corp::attachments::staging_path`, `TalkFactory::staging_path`: the
+same folders the backends use as `staging_dir`). A backend in its own sandboxed
+process reads it only when that folder is inside its allowed paths; otherwise the
+backend answers `PermissionDenied` and the person sees `attach-error-off`. Without a
+resolver (the demo, tests) big files fail with `attach-error-no-staging`, small ones
+still go inline.
+
+**Drafts.** One per conversation (`account|conversation`), at most 200 of at most
+64 KiB. They are kept with the same cipher (XChaCha20-Poly1305) and key store as the
+message cache (`docs/cache.md`) in `<data>/drafts.bin`, mode 0600, under a key of its
+own (keyring entry `cache:drafts-v1`); the associated data binds the file's purpose.
+Never plaintext on disk. Written at most every 2 seconds and at shutdown; sign-out
+removes the drafts of the account and "Delete all local data" the file. The composer
+saves 0.6 s after typing and when the conversation changes, loads the draft of the
+conversation it shows, and clears it when the message goes out.
+
+**Emoji.** `qml/Emoji.js` is a built-in list (8 categories, about 430 emoji, search
+words in English and German); nothing is fetched. `EmojiPicker` takes `allowed` (the
+`reactionSet`): then only those show, without search. The code points are Unicode
+characters, the search words are our own (`THIRD-PARTY-LICENSES.md`).
+
+**Keyboard.** The list has a message cursor: Ctrl+Up and Ctrl+Down choose a message,
+Enter or the menu key opens its menu (reply, edit, react, copy, download each file,
+open each link, delete), R replies, E edits, Delete deletes, Esc leaves. The mouse
+way is the right button, a long press, or the "..." button beside the bubble. The
+chips, the download button and the "..." button are not Tab stops (a message list
+would have hundreds); the menu reaches the same functions. `Accessible.name` of a
+message holds sender, time, plain text, "edited", file names and reactions.
+
+The mock for QML tests (`tools/qml-preview/eu/whinchat/app/impl/Messaging.qml`) follows
+this section; `capsOverride` changes what an account offers.
+
 ## External content
 
 Images from other hosts, link previews and GIFs: when `App.loadExternalOnClick`
@@ -693,7 +788,7 @@ supervisor's state per account and the interface shows it:
   Account colours are data (`#rrggbb` from the model); derive text colour for
   badges from their luminance in `Util`.
 - Icons are Phosphor SVGs in `qml/assets/icons/`, tinted by the theme, except `security-*.svg` (the four protection levels): original Whinchat drawings, see `THIRD-PARTY-LICENSES.md`. Shields are reserved for verification.
-- Hide what an account cannot do (`cap*`); never disable with an explanation
+- Hide what an account cannot do (`cap*`, `Messaging.capsJson`); never disable with an explanation
   unless a design says so.
 - The UI never parses ids; it passes them back as received.
 - Lists are only read through the models; there are no JSON lists any more

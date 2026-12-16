@@ -67,6 +67,7 @@ TestCase {
     }
 
     readonly property var wide: ({ w: 1100, h: 700 })
+    readonly property var tall: ({ w: 1100, h: 1000 })
     readonly property var narrow: ({ w: 420, h: 760 })
     readonly property var scenes: [
         { name: "01-wide-light-en", size: wide, theme: "light", lang: "en", run: () => open("corp:alpha", "c1") },
@@ -117,6 +118,13 @@ TestCase {
         { name: "39-area-prompt-light", size: wide, theme: "light", lang: "en", run: () => findIn(o => typeof o.add === "function" && typeof o.rename === "function").add() },
         { name: "40-presence-menu-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:beta", "c4"); win.openPresence() } },
         { name: "41-external-unlocked-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); App.unlockExternal("corp:alpha", "c1", App.history["corp:alpha|c1"][5].id) } },
+        { name: "70-messages-rich-light", size: tall, theme: "light", lang: "en", run: () => open("corp:alpha", "c2") },
+        { name: "71-messages-rich-dark-de", size: tall, theme: "dark", lang: "de", run: () => open("corp:alpha", "c2") },
+        { name: "72-message-menu-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.askReaction === "function"); v.openMenu(v.messageList.itemAtIndex(2), 40, 20) } },
+        { name: "73-emoji-picker-dark", size: wide, theme: "dark", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.askReaction === "function"); v.askReaction(v.messageList.itemAtIndex(2), v.messageList.itemAtIndex(2)) } },
+        { name: "74-reply-bar-light-de", size: wide, theme: "light", lang: "de", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.replyTo === "function"); v.replyTo(v.messageList.itemAtIndex(2)) } },
+        { name: "75-mention-list-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.replyTo === "function"); v.composerItem.input.text = "Hello @Br"; v.composerItem.input.cursorPosition = 9; wait(400) } },
+        { name: "76-transfers-narrow-dark", size: narrow, theme: "dark", lang: "en", run: () => { open("corp:alpha", "c2"); win.chatOpen = true; Messaging.begin(false, "corp:alpha", "c2", "files1", "a2", "build-logs.zip", 3145728); Messaging.update(1, { done: 1200000 }); Messaging.begin(true, "corp:alpha", "c2", "", "", "report.pdf", 5000); Messaging.finish(2, "failed", "The service refused this file.") } },
         { name: "42-empty-lists", size: wide, theme: "light", lang: "en", run: () => { wipeAccounts(); App.convs = []; App.refresh() } }
     ]
 
@@ -126,7 +134,7 @@ TestCase {
                 continue
             setup(s.size, s.theme, s.lang)
             reset()
-            s.run()
+            try { s.run() } catch (e) { console.log("scene failed:", s.name, e) }
             wait(700)
             if (s.after)
                 s.after()

@@ -438,7 +438,13 @@ impl Inner {
         let Some(wanted) = attach::path_of(target) else {
             return fail(self, &AttachError::Save);
         };
-        let target = match attach::target_of(&wanted) {
+        // A folder: the file goes in under its own name, nothing there is replaced.
+        // A file name: the person chose it in a save dialog and agreed to replace it.
+        let target = match if wanted.is_dir() {
+            attach::target_in_dir(&wanted, &name)
+        } else {
+            attach::target_of(&wanted)
+        } {
             Ok(p) => p,
             Err(e) => return fail(self, &e),
         };

@@ -34,6 +34,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family notify-pause- 30m 1h tomorrow off
   family notify-day- 1 2 3 4 5 6 7
   family notify-day-full- 1 2 3 4 5 6 7
+  family emoji-cat- smileys gestures animals food activities travel objects symbols
+  family attach-kind- image document audio video other
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do

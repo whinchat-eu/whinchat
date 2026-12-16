@@ -196,7 +196,17 @@ QtObject {
                 t(4, "Demo Alpha", "This one did not arrive", true, { failed: true }),
                 t(4, "Demo Zeta", "See you at the demo tomorrow", false)
             ],
-            "corp:alpha|c2": [ t(60, "Demo Delta", "The build is green again", false), t(50, "Demo Alpha", "Nice.", true) ],
+            "corp:alpha|c2": [ t(60, "Demo Delta", "The build is green again", false), t(50, "Demo Alpha", "Nice.", true),
+                t(40, "Demo Delta", "**Release notes** are on [the project page](https://example.invalid/notes), see `docs/notes.md`.", false,
+                  { id: "rich1", reactionsJson: JSON.stringify([{ emoji: "\u{1F44D}", count: 2, mine: true }, { emoji: "\u{1F606}", count: 1, mine: false }]) }),
+                t(35, "Demo Alpha", "Thanks, I will read it.", true,
+                  { id: "reply1", replyJson: JSON.stringify({ id: "rich1", sender: "Demo Delta", preview: "Release notes are on the project page" }) }),
+                t(30, "Demo Delta", "The sketch and the logs.", false,
+                  { id: "files1", attachmentsJson: JSON.stringify([
+                      { id: "a1", name: "harbour-sketch.png", size: 48213, mime: "image/png", kind: "image", thumb: true },
+                      { id: "a2", name: "build-logs.zip", size: 3145728, mime: "application/zip", kind: "other", thumb: false }]) }),
+                t(25, "Demo Alpha", "This line was changed.", true, { id: "edited1", edited: true }),
+                t(20, "Demo Delta", "", false, { id: "gone1", deleted: true }) ],
             "corp:alpha|c3": [],
             "corp:beta|c4": [ t(1700, "Demo Eta", "Thanks, that helps a lot", false) ],
             "corp:beta|c5": [ t(5000, "Demo Beta", "Shopping list", true) ],
@@ -288,8 +298,35 @@ QtObject {
         currentLevel = sel ? (sel.level || accountOf(sel.accountId).level) : "unknown"
         stamp++
     }
+    // The rich text the core would make of `text`, simplified: escapes, **b**, *i*, `code`,
+    // [label](url) and bare http(s) addresses.
+    function htmlOf(text) {
+        const esc = t => t.split("&").join("&amp;").split("<").join("&lt;").split(">").join("&gt;").split('"').join("&quot;")
+        let h = esc(text)
+        h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
+        h = h.replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2">$2</a>')
+        h = h.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\*([^*]+)\*/g, "<i>$1</i>").replace(/`([^`]+)`/g, "<tt>$1</tt>")
+        return h.split("\n").join("<br>")
+    }
+    function plainOf(text) {
+        return text.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
+    }
+    // A row with every role of the model of docs/gui-contract.md.
+    function rowOf(m, unlockedNow) {
+        const row = Object.assign({ edited: false, deleted: false, replyJson: "", reactionsJson: "[]",
+                                    attachmentsJson: "[]", mentionsJson: "[]" }, m, { externalUnlocked: unlockedNow })
+        row.html = m.html !== undefined ? m.html : htmlOf(m.text || "")
+        row.plain = plainOf(m.text || "")
+        return row
+    }
     function rowsOf(key) {
-        return (history[key] || []).map(m => Object.assign({}, m, { externalUnlocked: !!unlocked[key + "|" + m.id] }))
+        return (history[key] || []).map(m => rowOf(m, !!unlocked[key + "|" + m.id]))
+    }
+    // Changes the messages of a conversation: `fn` gets a copy of the list and returns the new one.
+    function mutateMessages(accountId, convId, fn) {
+        const key = accountId + "|" + convId
+        history[key] = fn((history[key] || []).slice())
+        showMessages()
     }
     function showMessages() {
         Store.data.messages = rowsOf(currentKey)

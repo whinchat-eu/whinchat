@@ -15,6 +15,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-gui`: message functions and files. Reply with a quote (context menu, bar above the
+  input), edit and delete own messages (delete asks first), reactions (chips with counters, the
+  own highlighted, the picker follows the backend's list), `@` mentions with a list of people
+  from `search_people`, Markdown in the input and in messages (bold, italic, code, quotes,
+  links; the text is always escaped, only a few tags exist, a link opens after a dialog that
+  shows its real address), an emoji picker from a built-in list (categories, search in English
+  and German, no outside source), and a draft per conversation, encrypted with the cipher and
+  the key store of the message cache (no key store: memory only). Attachments: send with a file
+  chooser (the size limit is checked before anything is read; big files go through the
+  backend's staging folder), show name, size and kind, picture previews made by the decoder
+  process (the GUI never decodes the original), save only on click with progress, cancel and a
+  clear error, the file name made safe. Every function is hidden when the backend does not
+  offer it. The message list has a keyboard cursor (Ctrl+Up/Down). New singleton `Messaging`,
+  new roles of `MessagesModel`, new fuzz target `markdown_render`, QML tests and a richer demo
+  backend. See `docs/gui-contract.md` ("Messages: ...") and `docs/shortcuts.md`.
 - `whinchat-gui`: an encrypted message cache per account with offline reading and full-text
   search across all accounts. Append-only segment files with XChaCha20-Poly1305 (associated data
   binds account, segment and sequence), one random data key per account that lives only in the
