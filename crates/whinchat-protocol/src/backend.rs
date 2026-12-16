@@ -1,5 +1,6 @@
 //! The trait a service backend implements.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -152,6 +153,18 @@ pub trait BackendFactory: Send + Sync {
     /// A new instance that stores its state under `profile`. Instances of
     /// different profiles share nothing.
     fn create(&self, profile: &str) -> Result<Arc<dyn Backend>>;
+
+    /// Like [`create`](Self::create), with options the person gave before the
+    /// sign-in (`server`: the address of a self-hosted server). The default
+    /// ignores them.
+    fn create_with(
+        &self,
+        profile: &str,
+        options: &BTreeMap<String, String>,
+    ) -> Result<Arc<dyn Backend>> {
+        let _ = options;
+        self.create(profile)
+    }
 
     /// Profiles that already have stored state, so the interface can pick
     /// them up after a restart.
