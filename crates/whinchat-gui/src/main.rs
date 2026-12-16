@@ -85,6 +85,42 @@ fn profile_dir() -> core::ProfileDir {
     })
 }
 
+/// Where a backend reads the files that go out by path, by (backend, profile): the
+/// folders the backends name themselves, so the interface copies a large file where
+/// the (sandboxed) host may read it.
+fn staging_resolver() -> core::StagingResolver {
+    let talk = TalkFactory::new();
+    Arc::new(move |backend, profile| match backend {
+        "corp" => whinchat_backend_corp::attachments::staging_path(profile),
+        "talk" => talk.staging_path(profile),
+        _ => None,
+    })
+}
+
+/// The decoder process for previews, when it is installed beside this program. In a demo
+/// the backends draw their previews themselves and nothing is decoded.
+fn image_decoder(demo: bool) -> Option<Arc<dyn core::decode::ImageDecoder>> {
+    if demo {
+        return Some(Arc::new(core::decode::Passthrough));
+    }
+    #[cfg(unix)]
+    {
+        let exe = whinchat_ipc::decoder::Decoder::default_exe().filter(|p| p.is_file());
+        if exe.is_none() {
+            eprintln!(
+                "whinchat: whinchat-decoder is missing next to this program, so there are no previews"
+            );
+        }
+        return exe.map(|exe| {
+            Arc::new(core::decode::ProcessDecoder(
+                whinchat_ipc::decoder::Decoder::new(exe),
+            )) as Arc<dyn core::decode::ImageDecoder>
+        });
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// Seconds the local time is ahead of UTC, as Qt knows it.
 fn local_offset() -> i32 {
     cxx_qt_lib::QDateTime::current_date_time().offset_from_utc()
@@ -241,6 +277,8 @@ fn main() {
             tray_dir: tray_dir(options.demo),
             controls,
             demo_process: options.demo.then(|| options.process.clone()).flatten(),
+            staging: (!options.demo).then(staging_resolver),
+            decoder: image_decoder(options.demo),
         },
         Arc::new(bridge::notify_change),
     );

@@ -99,6 +99,16 @@ pub fn staging_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// The staging folder of the profile `profile` (`""` is the first account's),
+/// the same folder [`staging_dir`] makes inside that instance; it need not exist.
+/// `None` for a name that is not a profile's. A front end copies a file there
+/// before it sends it by path.
+pub fn staging_path(profile: &str) -> Option<PathBuf> {
+    crate::config::profile_dir(profile)
+        .ok()
+        .map(|d| d.join("staging"))
+}
+
 fn refused(r: &Refusal) -> Error {
     Error::new(r.error_kind(), r.to_string())
 }

@@ -16,7 +16,7 @@ fn private_options() -> std::fs::OpenOptions {
 }
 
 /// Creates `dir` and its missing parents; the new ones are private (0700).
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]

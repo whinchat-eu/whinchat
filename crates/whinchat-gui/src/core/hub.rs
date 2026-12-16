@@ -20,6 +20,7 @@ use whinchat_protocol::{
     SignInPrompt, option,
 };
 
+mod messaging;
 mod notifications;
 
 use super::backup::{self, Backup, Parsed};
@@ -99,6 +100,8 @@ struct Tasks {
     prompt: Option<(Arc<Fresh>, SignInPrompt)>,
     /// The watcher of each account's process state.
     watchers: HashMap<String, JoinHandle<()>>,
+    /// The running transfers, by id; a cancel aborts the task.
+    transfers: HashMap<u64, JoinHandle<()>>,
 }
 
 struct Inner {
@@ -148,6 +151,14 @@ struct Inner {
     controls: HashMap<String, Control>,
     /// Demo only: the process state the accounts show.
     demo_process: Option<String>,
+    /// The staging folder of a backend, see `CoreConfig::staging`.
+    staging: Option<super::StagingResolver>,
+    /// Turns previews into PNGs (the decoder process); `None` shows none.
+    decoder: Option<Arc<dyn super::decode::ImageDecoder>>,
+    /// At most this many previews are fetched at a time.
+    previews: tokio::sync::Semaphore,
+    /// What the person typed and did not send, sealed on disk.
+    drafts: Arc<super::vault::Drafts>,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -160,7 +171,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .collect();
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
-    doomed.extend(paths.cache_dir.iter().cloned());
+    doomed.extend(paths.cache_dir.iter().chain(&paths.drafts).cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -483,6 +494,7 @@ impl Inner {
         if self.read(|s| s.is_blocked(key)) {
             return;
         }
+        self.refresh_caps(key);
         match instance.events(&account).await {
             Ok(stream) => self.start_events(key, stream),
             Err(e) => self.update(|s| s.account_failed(key, e.kind())),
@@ -613,6 +625,7 @@ impl Inner {
         let handle = self.spawn(async move {
             while let Some(event) = stream.next().await {
                 if matches!(event, Event::Connection(ConnectionState::Connected)) {
+                    inner.refresh_caps(&k);
                     // The service shows us as online only once the endpoint is
                     // registered, so read the presence again after
                     // (re)connecting; the protection may have changed too.
@@ -766,7 +779,8 @@ impl Inner {
     }
 
     fn send(self: &Arc<Self>, account: &str, conversation: &str, text: &str) {
-        let Some(job) = self.update(|s| s.begin_send(account, conversation, text)) else {
+        let Some(job) = self.update(|s| s.begin_send_with(account, conversation, text, None, &[]))
+        else {
             return;
         };
         let inner = self.clone();
@@ -1530,6 +1544,8 @@ impl Inner {
                     });
                     inner.stop_events(&key);
                     inner.cache_remove_account(&key);
+                    inner.drafts.remove_account(&key);
+                    inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
@@ -1616,6 +1632,7 @@ impl Inner {
                         .map(|(b, p)| store::account_id(b, p))
                         .collect();
                     io.cache_wipe_everything(&known);
+                    io.drafts.destroy();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -1831,6 +1848,7 @@ impl Inner {
             | Command::OpenMessage { .. }
             | Command::ClearJump) => self.cache_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
+            Command::Message(c) => self.message_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -1932,6 +1950,8 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let keys = config.key_store.clone();
+        let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
                 super::cache::Config::new(dir.clone(), keys),
@@ -1966,6 +1986,10 @@ impl Core {
             notify,
             controls: config.controls.into_iter().collect(),
             demo_process: config.demo_process,
+            staging: config.staging,
+            decoder: config.decoder,
+            previews: tokio::sync::Semaphore::new(3),
+            drafts,
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2003,6 +2027,7 @@ impl Core {
         Self::prune_periodically(&inner);
         Self::check_updates_periodically(&inner);
         Self::notify_periodically(&inner);
+        inner.flush_drafts_periodically();
         Arc::new(Self { inner })
     }
 
@@ -2047,6 +2072,7 @@ impl Core {
 
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
+        self.inner.drafts.flush();
         if let Some(w) = &self.inner.cache {
             w.flush();
             w.cache.checkpoint();

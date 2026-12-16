@@ -5,9 +5,11 @@
 //! callback fires. Nothing in here depends on Qt; everything is
 //! unit-testable.
 
+mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
+pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;
@@ -161,6 +163,8 @@ pub enum Command {
     ClearJump,
     /// Notification settings, the pause, and what the notifications need from the window.
     Notify(NotifyCommand),
+    /// Message actions, files and drafts, see [`MessageCommand`].
+    Message(MessageCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -168,6 +172,92 @@ pub enum Command {
         account: String,
         conversation: String,
     },
+}
+
+/// A user action on messages, files and drafts. Ids are the ones the models hand out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageCommand {
+    /// A message with a quote and mentions. `picked_json` is the composer's list of
+    /// people (`[{"label","id"}]`), turned into ranges when the message goes out.
+    Send {
+        account: String,
+        conversation: String,
+        text: String,
+        reply_to: String,
+        picked_json: String,
+    },
+    Edit {
+        account: String,
+        conversation: String,
+        message: String,
+        text: String,
+        picked_json: String,
+    },
+    Delete {
+        account: String,
+        conversation: String,
+        message: String,
+    },
+    React {
+        account: String,
+        conversation: String,
+        message: String,
+        emoji: String,
+        add: bool,
+    },
+    SearchPeople {
+        account: String,
+        query: String,
+    },
+    ClearPeople,
+    /// Sends the file at `path` (a path or a `file://` address from a file chooser).
+    SendFile {
+        account: String,
+        conversation: String,
+        path: String,
+    },
+    /// Saves an attachment to `target` (a path or a `file://` address); only on this call.
+    Download {
+        account: String,
+        conversation: String,
+        message: String,
+        attachment: String,
+        target: String,
+    },
+    /// The preview of an image attachment.
+    Thumbnail {
+        account: String,
+        conversation: String,
+        message: String,
+        attachment: String,
+    },
+    CancelTransfer(u64),
+    DismissTransfer(u64),
+    SaveDraft {
+        account: String,
+        conversation: String,
+        text: String,
+        picked_json: String,
+        reply_to: String,
+    },
+    /// Writes the drafts now (the program ends).
+    FlushDrafts,
+}
+
+/// What the `Messaging` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessagingView {
+    /// What each account's backend offers, `{accountId: {...}}`.
+    pub caps_json: String,
+    /// `[{"id","direction","name","total","done","state","error",...}]`.
+    pub transfers_json: String,
+    /// Grows whenever a preview arrived.
+    pub thumbs_revision: i32,
+    /// `[{"id","name","detail"}]` found for `people_query`.
+    pub people_json: String,
+    pub people_query: String,
+    /// `stored`, `memory` or `unreadable`: how the drafts are kept.
+    pub drafts_status: String,
 }
 
 /// A user action of the notifications (see `core::notify`).
@@ -343,6 +433,8 @@ pub struct LocalPaths {
     pub update_state: Option<PathBuf>,
     /// `<data>/whinchat/cache`: the encrypted message cache; `delete_all` removes it.
     pub cache_dir: Option<PathBuf>,
+    /// `<data>/whinchat/drafts.bin`: the encrypted drafts; `delete_all` removes it.
+    pub drafts: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -394,6 +486,7 @@ impl LocalPaths {
             backup: Some(dir.join("settings-backup.json")),
             update_state: Some(dir.join("update-state.json")),
             cache_dir: None,
+            drafts: None,
         }
     }
 
@@ -416,6 +509,7 @@ impl LocalPaths {
             self.backup = Some(d.join("settings-backup.json"));
         }
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
+        self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));
@@ -464,4 +558,13 @@ pub struct CoreConfig {
     pub controls: Vec<(String, process::Control)>,
     /// Demo only: the process state every demo account shows, see `--process`.
     pub demo_process: Option<String>,
+    /// Where a backend reads the files that go out by path: `(backend, profile)` to its
+    /// staging folder. `None`: only files up to 1 MiB can be sent.
+    pub staging: Option<StagingResolver>,
+    /// Turns the preview image of an attachment into a PNG the interface may show;
+    /// `None` shows no previews (the decoder process is missing).
+    pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
 }
+
+/// See [`CoreConfig::staging`].
+pub type StagingResolver = Arc<dyn Fn(&str, &str) -> Option<PathBuf> + Send + Sync>;

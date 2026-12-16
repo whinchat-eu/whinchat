@@ -8,11 +8,13 @@ use serde_json::{Value, json};
 use whinchat_protocol::i18n::Localizer;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Capabilities, ConnectionState, Conversation, ConversationId,
-    ConversationKind, DataSheet, ErrorKind, Event, Message, Presence, PrivacySettings,
-    ProtectionLevel, SecurityInfo, SecurityPolicy, Verification,
+    Account, AccountId, AccountKind, Attachment, Capabilities, ConnectionState, Conversation,
+    ConversationId, ConversationKind, DataSheet, ErrorKind, Event, Mention, Message, MessageId,
+    OutgoingMessage, Presence, PrivacySettings, ProtectionLevel, Reaction, ReplyRef, SecurityInfo,
+    SecurityPolicy, Verification,
 };
 
+use super::markdown;
 use super::notify::Incoming;
 use super::process::ProcView;
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
@@ -89,6 +91,17 @@ pub fn conv_key(account: &str, conversation: &str) -> String {
     format!("{account}|{conversation}")
 }
 
+/// The quote an answer to `m` shows: the sender and the first 200 characters.
+pub fn quote_of(m: &Msg) -> ReplyRef {
+    let plain = markdown::strip(&m.text);
+    let preview: String = plain.chars().take(200).collect();
+    ReplyRef {
+        id: MessageId(m.id.clone()),
+        sender_name: Some(m.sender.clone()).filter(|s| !s.is_empty()),
+        preview: Some(preview).filter(|p| !p.is_empty()),
+    }
+}
+
 /// One line of at most 80 characters for the conversation list.
 fn preview_of(text: &str) -> String {
     let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -112,35 +125,52 @@ pub fn level_name(level: Option<ProtectionLevel>) -> &'static str {
 }
 
 /// A message of the shown history.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Msg {
     pub id: String,
     pub sender: String,
     pub text: String,
+    /// `text` as safe rich text (`markdown.rs`), made once.
+    pub html: String,
     pub sent_at_ms: i64,
     pub from_me: bool,
     pub pending: bool,
     pub failed: bool,
     /// Shown from the cache (the account is not connected), not from the service.
     pub cached: bool,
+    pub edited: bool,
+    /// A tombstone: the message was deleted and has no text.
+    pub deleted: bool,
+    pub reply: Option<ReplyRef>,
+    pub reactions: Vec<Reaction>,
+    pub attachments: Vec<Attachment>,
+    pub mentions: Vec<Mention>,
 }
 
 impl Msg {
-    fn from_message(m: &Message) -> Self {
-        let text = if m.text.is_empty() {
+    pub fn from_message(m: &Message) -> Self {
+        // Names only (a backend without details) are shown as the text; with
+        // details the files are shown as files.
+        let text = if m.text.is_empty() && m.attachment_info.is_empty() {
             m.attachments.join(", ")
         } else {
             m.text.clone()
         };
+        let html = markdown::render(&text, &m.mentions).html;
         Self {
             id: m.id.0.clone(),
             sender: m.sender.name.clone(),
+            html,
             text,
             sent_at_ms: m.sent_at_ms.unwrap_or(0),
             from_me: m.from_me,
-            pending: false,
-            failed: false,
-            cached: false,
+            edited: m.edited,
+            deleted: m.deleted,
+            reply: m.reply_to.clone(),
+            reactions: m.reactions.clone(),
+            attachments: m.attachment_info.clone(),
+            mentions: m.mentions.clone(),
+            ..Self::default()
         }
     }
 
@@ -228,6 +258,18 @@ pub struct SendJob {
     pub account: AccountId,
     pub conversation: ConversationId,
     pub text: String,
+    pub reply_to: Option<MessageId>,
+    pub mentions: Vec<Mention>,
+}
+
+impl SendJob {
+    pub fn outgoing(&self) -> OutgoingMessage {
+        OutgoingMessage {
+            text: self.text.clone(),
+            reply_to: self.reply_to.clone(),
+            mentions: self.mentions.clone(),
+        }
+    }
 }
 
 /// What a selection needs loaded.
@@ -251,13 +293,17 @@ pub struct Applied {
     pub resync: bool,
 }
 
+mod actions;
 mod extras;
 mod notices;
 mod offline;
 mod process;
+mod transfers;
 
 use extras::Extras;
 use process::Procs;
+use transfers::Transfers;
+pub use transfers::{Thumb, file_key};
 
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
@@ -310,6 +356,8 @@ pub struct State {
     extra: Extras,
     cache_ui: offline::CacheUi,
     procs: Procs,
+    /// Files in flight, previews and the people found for a mention.
+    mx: Transfers,
 }
 
 impl State {
@@ -351,6 +399,7 @@ impl State {
             extra: Extras::default(),
             cache_ui: offline::CacheUi::default(),
             procs: Procs::default(),
+            mx: Transfers::default(),
         }
     }
 
@@ -917,6 +966,11 @@ impl State {
                 applied.reload = self.apply_message(key, &m);
             }
             Event::MessageEdited(m) => self.apply_edit(key, &m),
+            Event::ReactionsChanged {
+                conversation,
+                message,
+                reactions,
+            } => self.set_reactions(key, &conversation, &message.0, reactions),
             Event::MessageDeleted {
                 conversation,
                 message,
@@ -1140,11 +1194,35 @@ impl State {
     /// Shows a pending message in the conversation the draft was written
     /// for, which has to be the selected one. `None` for an empty text,
     /// another selection or a blocked account.
+    #[cfg(test)]
     pub fn begin_send(&mut self, account: &str, conversation: &str, text: &str) -> Option<SendJob> {
+        self.begin_send_with(account, conversation, text, None, &[])
+    }
+
+    /// As [`State::begin_send`], with a quote and mentions (ranges in characters of `text`).
+    pub fn begin_send_with(
+        &mut self,
+        account: &str,
+        conversation: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        mentions: &[Mention],
+    ) -> Option<SendJob> {
+        // A trimmed text moves the mentions' ranges by what was cut at the front.
+        let lead = text.chars().take_while(|c| c.is_whitespace()).count();
         let text = text.trim();
         if text.is_empty() {
             return None;
         }
+        let mentions: Vec<Mention> = mentions
+            .iter()
+            .filter(|m| m.start >= lead)
+            .map(|m| Mention {
+                start: m.start - lead,
+                ..m.clone()
+            })
+            .filter(|m| m.start + m.len <= text.chars().count())
+            .collect();
         let is = |s: &Selected| s.account == account && s.id.0 == conversation;
         let in_second = self.second.as_ref().is_some_and(|p| is(&p.sel));
         let sel = if in_second {
@@ -1160,15 +1238,34 @@ impl State {
         self.next_local += 1;
         let local_id = format!("{LOCAL_PREFIX}{}", self.next_local);
         let now = now_ms();
+        let quoted = reply_to.and_then(|id| {
+            let shown = if in_second {
+                self.second.as_ref().map(|p| &p.messages)
+            } else {
+                Some(&self.messages)
+            };
+            shown?
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| quote_of(m))
+                .or_else(|| {
+                    Some(ReplyRef {
+                        id: MessageId(id.to_string()),
+                        ..ReplyRef::default()
+                    })
+                })
+        });
         let msg = Msg {
             id: local_id.clone(),
             sender,
+            html: markdown::render(text, &mentions).html,
             text: text.to_string(),
             sent_at_ms: now,
             from_me: true,
             pending: true,
-            failed: false,
-            cached: false,
+            reply: quoted,
+            mentions: mentions.clone(),
+            ..Msg::default()
         };
         match self.second.as_mut().filter(|_| in_second) {
             Some(p) => p.messages.push(msg),
@@ -1187,6 +1284,8 @@ impl State {
             account,
             conversation,
             text: text.to_string(),
+            reply_to: reply_to.map(|id| MessageId(id.to_string())),
+            mentions,
         })
     }
 
@@ -1383,17 +1482,7 @@ impl State {
         };
         self.messages
             .iter()
-            .map(|m| MsgRow {
-                id: m.id.clone(),
-                sender: m.sender.clone(),
-                text: m.text.clone(),
-                sent_at_ms: m.sent_at_ms,
-                from_me: m.from_me,
-                pending: m.pending,
-                failed: m.failed,
-                external_unlocked: self.unlocked.contains(&(sel.key.clone(), m.id.clone())),
-                cached: m.cached,
-            })
+            .map(|m| self.row_of(&sel.key, m))
             .collect()
     }
 
@@ -1403,18 +1492,26 @@ impl State {
         };
         p.messages
             .iter()
-            .map(|m| MsgRow {
-                id: m.id.clone(),
-                sender: m.sender.clone(),
-                text: m.text.clone(),
-                sent_at_ms: m.sent_at_ms,
-                from_me: m.from_me,
-                pending: m.pending,
-                failed: m.failed,
-                external_unlocked: self.unlocked.contains(&(p.sel.key.clone(), m.id.clone())),
-                cached: m.cached,
-            })
+            .map(|m| self.row_of(&p.sel.key, m))
             .collect()
+    }
+
+    fn row_of(&self, conv_key: &str, m: &Msg) -> MsgRow {
+        let row = MsgRow {
+            id: m.id.clone(),
+            sender: m.sender.clone(),
+            text: m.text.clone(),
+            sent_at_ms: m.sent_at_ms,
+            from_me: m.from_me,
+            pending: m.pending,
+            failed: m.failed,
+            external_unlocked: self
+                .unlocked
+                .contains(&(conv_key.to_string(), m.id.clone())),
+            cached: m.cached,
+            ..MsgRow::default()
+        };
+        actions::fill_row(row, m)
     }
 
     /// What the header of the second pane shows, as JSON for QML; `""` without a second pane.

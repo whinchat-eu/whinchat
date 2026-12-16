@@ -113,7 +113,7 @@ struct Inner {
 /// The drafts of all conversations, by conversation key.
 pub struct Drafts {
     path: Option<PathBuf>,
-    keys: Arc<dyn KeyStore>,
+    keys: Option<Arc<dyn KeyStore>>,
     inner: Mutex<Inner>,
 }
 
@@ -124,14 +124,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Drafts {
     /// Opens the drafts at `path` (`None`: memory only). A file that does not
     /// open leaves the drafts empty and `status` at `Unreadable`.
-    pub fn open(path: Option<PathBuf>, keys: Arc<dyn KeyStore>) -> Self {
+    pub fn open(path: Option<PathBuf>, keys: Option<Arc<dyn KeyStore>>) -> Self {
         let mut inner = Inner {
             drafts: HashMap::new(),
             dirty: false,
             key: None,
             status: Status::Memory,
         };
-        if let Some(p) = &path {
+        if let (Some(p), Some(keys)) = (&path, &keys) {
             match keys.load(KEY_NAME) {
                 Ok(record) => {
                     let key = record.map(|r| r.key);
@@ -228,13 +228,15 @@ impl Drafts {
     /// Writes the drafts when they changed. A failure keeps them in memory
     /// (`Status::Memory`); nothing readable is ever written.
     pub fn flush(&self) {
-        let Some(path) = &self.path else { return };
+        let (Some(path), Some(keys)) = (&self.path, &self.keys) else {
+            return;
+        };
         let mut inner = lock(&self.inner);
         if !inner.dirty {
             return;
         }
         if inner.key.is_none() {
-            match self.keys.load(KEY_NAME) {
+            match keys.load(KEY_NAME) {
                 Ok(Some(r)) => inner.key = Some(r.key),
                 Ok(None) => {
                     let Some(fresh) = DataKey::generate() else {
@@ -245,7 +247,7 @@ impl Drafts {
                         key: fresh.clone(),
                         counter: 0,
                     };
-                    if self.keys.store(KEY_NAME, &record).is_err() {
+                    if keys.store(KEY_NAME, &record).is_err() {
                         inner.status = Status::Memory;
                         return;
                     }
@@ -288,7 +290,9 @@ impl Drafts {
         inner.key = None;
         if let Some(p) = &self.path {
             let _ = std::fs::remove_file(p);
-            let _ = self.keys.delete(KEY_NAME);
+        }
+        if let Some(keys) = &self.keys {
+            let _ = keys.delete(KEY_NAME);
         }
     }
 
@@ -324,7 +328,7 @@ mod tests {
         let d = dir("roundtrip");
         let path = d.join("drafts.bin");
         let keys = Arc::new(MemoryKeyStore::default());
-        let a = Drafts::open(Some(path.clone()), keys.clone());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
         assert_eq!(a.status(), Status::Stored);
         assert!(a.set("acct|c1", draft("secret plan about the demo")));
         a.flush();
@@ -340,7 +344,7 @@ mod tests {
                 0o600
             );
         }
-        let b = Drafts::open(Some(path), keys);
+        let b = Drafts::open(Some(path), Some(keys));
         assert_eq!(b.get("acct|c1").unwrap().text, "secret plan about the demo");
         assert_eq!(b.status(), Status::Stored);
         let _ = std::fs::remove_dir_all(d);
@@ -352,7 +356,7 @@ mod tests {
         let path = d.join("drafts.bin");
         let keys = Arc::new(MemoryKeyStore::default());
         keys.down.store(true, Ordering::SeqCst);
-        let a = Drafts::open(Some(path.clone()), keys.clone());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
         assert_eq!(a.status(), Status::Memory);
         a.set("a|c", draft("kept in memory"));
         a.flush();
@@ -372,7 +376,7 @@ mod tests {
         let d = dir("tamper");
         let path = d.join("drafts.bin");
         let keys = Arc::new(MemoryKeyStore::default());
-        let a = Drafts::open(Some(path.clone()), keys.clone());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
         a.set("a|c", draft("text"));
         a.flush();
         let good = std::fs::read(&path).unwrap();
@@ -380,11 +384,14 @@ mod tests {
         let mut bad = good.clone();
         *bad.last_mut().unwrap() ^= 1;
         std::fs::write(&path, &bad).unwrap();
-        let b = Drafts::open(Some(path.clone()), keys.clone());
+        let b = Drafts::open(Some(path.clone()), Some(keys.clone()));
         assert_eq!((b.status(), b.len()), (Status::Unreadable, 0));
         // Plain JSON where the sealed file should be.
         std::fs::write(&path, br#"{"v":1,"drafts":{"a|c":{"text":"x"}}}"#).unwrap();
-        assert_eq!(Drafts::open(Some(path.clone()), keys.clone()).len(), 0);
+        assert_eq!(
+            Drafts::open(Some(path.clone()), Some(keys.clone())).len(),
+            0
+        );
         // A key that is not the one the file was sealed with.
         std::fs::write(&path, &good).unwrap();
         let other = Arc::new(MemoryKeyStore::default());
@@ -398,14 +405,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            Drafts::open(Some(path.clone()), other).status(),
+            Drafts::open(Some(path.clone()), Some(other)).status(),
             Status::Unreadable
         );
         // The next save replaces the file that did not open.
         b.set("a|d", draft("new"));
         b.flush();
         assert_eq!(b.status(), Status::Stored);
-        assert_eq!(Drafts::open(Some(path), keys).len(), 1);
+        assert_eq!(Drafts::open(Some(path), Some(keys)).len(), 1);
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -414,7 +421,7 @@ mod tests {
         let d = dir("empty");
         let path = d.join("drafts.bin");
         let keys = Arc::new(MemoryKeyStore::default());
-        let a = Drafts::open(Some(path.clone()), keys);
+        let a = Drafts::open(Some(path.clone()), Some(keys));
         a.set("a|c", draft("x"));
         a.flush();
         assert!(path.exists());
@@ -427,7 +434,7 @@ mod tests {
 
     #[test]
     fn the_limits_hold_and_an_account_can_be_forgotten() {
-        let a = Drafts::open(None, Arc::new(MemoryKeyStore::default()));
+        let a = Drafts::open(None, None);
         for i in 0..MAX_DRAFTS + 20 {
             let mut d = draft("x");
             d.at = i64::try_from(i).unwrap();
@@ -449,7 +456,7 @@ mod tests {
         let d = dir("destroy");
         let path = d.join("drafts.bin");
         let keys = Arc::new(MemoryKeyStore::default());
-        let a = Drafts::open(Some(path.clone()), keys.clone());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
         a.set("a|c", draft("x"));
         a.flush();
         assert!(keys.counter(KEY_NAME).is_some() && path.exists());

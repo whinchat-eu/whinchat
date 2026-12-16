@@ -321,6 +321,20 @@ pub struct MsgRow {
     pub external_unlocked: bool,
     /// Shown from the cache while the account is not connected.
     pub cached: bool,
+    /// `text` as safe rich text, see `markdown.rs`.
+    pub html: String,
+    /// `text` without markup, for screen readers and copying.
+    pub plain: String,
+    pub edited: bool,
+    pub deleted: bool,
+    /// `{"id","sender","preview"}` of the quoted message, `""` for none.
+    pub reply_json: String,
+    /// `[{"emoji","count","mine"}]`.
+    pub reactions_json: String,
+    /// `[{"id","name","size","mime","kind","thumb"}]`.
+    pub attachments_json: String,
+    /// `[{"label","id"}]`: the people mentioned, as the composer keeps them for an edit.
+    pub mentions_json: String,
 }
 
 impl Row for MsgRow {
@@ -334,6 +348,14 @@ impl Row for MsgRow {
         "failed",
         "externalUnlocked",
         "cached",
+        "html",
+        "plain",
+        "edited",
+        "deleted",
+        "replyJson",
+        "reactionsJson",
+        "attachmentsJson",
+        "mentionsJson",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -346,6 +368,14 @@ impl Row for MsgRow {
             6 => Cell::Bool(self.failed),
             7 => Cell::Bool(self.external_unlocked),
             8 => Cell::Bool(self.cached),
+            9 => s(&self.html),
+            10 => s(&self.plain),
+            11 => Cell::Bool(self.edited),
+            12 => Cell::Bool(self.deleted),
+            13 => s(&self.reply_json),
+            14 => s(&self.reactions_json),
+            15 => s(&self.attachments_json),
+            16 => s(&self.mentions_json),
             _ => Cell::Str(String::new()),
         }
     }
@@ -550,7 +580,7 @@ mod tests {
         for (roles, cells) in [
             (AccountRow::ROLES.len(), 31),
             (ConvRow::ROLES.len(), 14),
-            (MsgRow::ROLES.len(), 9),
+            (MsgRow::ROLES.len(), 17),
             (TrafficRow::ROLES.len(), 10),
             (SheetRow::ROLES.len(), 6),
             (AreaRow::ROLES.len(), 4),
