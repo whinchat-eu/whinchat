@@ -150,6 +150,10 @@ fn requests() -> Vec<Request> {
             password: Redacted("demo-password".into()),
             kind: AccountKind::Personal,
         },
+        Request::ContinueSignIn {
+            prompt: prompt(),
+            input: whinchat_ipc::wire::Redacted("secret".into()),
+        },
         Request::SignOut { account: a.clone() },
         Request::Conversations {
             account: a.clone(),
@@ -307,6 +311,7 @@ fn request_name(r: &Request) -> &'static str {
         BeginSignIn { .. } => "BeginSignIn",
         CompleteSignIn { .. } => "CompleteSignIn",
         SignInWithPassword { .. } => "SignInWithPassword",
+        ContinueSignIn { .. } => "ContinueSignIn",
         SignOut { .. } => "SignOut",
         Conversations { .. } => "Conversations",
         Messages { .. } => "Messages",
@@ -582,7 +587,7 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        40,
+        41,
         "one Request per Backend and BackendFactory method"
     );
     assert_eq!(distinct(&responses(), response_name), 16);
@@ -616,6 +621,7 @@ fn requests_name_their_account() {
                 | "BeginSignIn"
                 | "CompleteSignIn"
                 | "SignInWithPassword"
+                | "ContinueSignIn"
                 | "FactoryId"
                 | "FactoryCreate"
                 | "FactoryRemoveProfile"

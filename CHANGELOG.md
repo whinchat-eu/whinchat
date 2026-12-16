@@ -39,6 +39,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conversation at the message; offline the cached history is shown and the composer is off. New
   settings page "Message cache". Wiped by sign-out, account removal and "Delete all local data".
   Fuzz target `cache_segment`. See `docs/cache.md` and `docs/gui-contract.md`.
+- Telegram. `whinchat-backend-telegram` (backend id `telegram`) uses TDLib's JSON
+  interface, loaded with `dlopen` at run time (no build dependency; a missing
+  library is a clear `Unsupported`; TDLib is BSL-1.0, see
+  `THIRD-PARTY-LICENSES.md`). Sign-in is stepwise: phone number, code, optional
+  two-step password (new in the trait: `Capabilities::stepwise_sign_in`,
+  `Backend::continue_sign_in`, `SignInOutcome`; new wire request `ContinueSignIn`
+  with a redacted input, `WIRE_VERSION` 4). Conversations, history, sending with
+  quotes and mentions (UTF-16 ranges), edit, delete, reactions, read marks,
+  events and reconnects. API id and hash only from the environment or the
+  keyring (`WHINCHAT_TELEGRAM_API_ID`, `WHINCHAT_TELEGRAM_API_HASH`), never in the
+  repository; without them the backend is "not configured". The TDLib database
+  is encrypted with a key in the keyring. Attachments, people search and the
+  rest are `Unsupported`. Tested against a scripted fake client only; the
+  `dlopen` layer and the sandbox's system call list have not been run against a
+  real TDLib. Fuzz target `telegram_updates`. The Qt front end has no form for
+  the stepwise sign-in yet. See `docs/telegram.md`.
 - Calendar. `whinchat-backend-selfhosted` reads and writes the calendars of a
   Nextcloud server through CalDAV (discovery, time-range queries, own iCalendar
   reader with bounded recurrence expansion, time zones, all-day and cancelled

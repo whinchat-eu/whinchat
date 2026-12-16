@@ -29,6 +29,7 @@ whinchat-plugins = { path = "../crates/whinchat-plugins" }
 # The probe module of plugin_host_api is written in the text format.
 wat = "1"
 whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
+whinchat-backend-telegram = { path = "../crates/whinchat-backend-telegram" }
 
 [profile.release]
 debug = 1
@@ -190,6 +191,13 @@ bench = false
 [[bin]]
 name = "matrix_events"
 path = "fuzz_targets/matrix_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "telegram_updates"
+path = "fuzz_targets/telegram_updates.rs"
 test = false
 doc = false
 bench = false

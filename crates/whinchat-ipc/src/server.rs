@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use whinchat_protocol::{
     Account, AccountId, Backend, BackendFactory, BoxStream, CHUNK_BYTES, Error, ErrorKind, Event,
-    Result,
+    Result, SignInOutcome,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -391,6 +391,15 @@ impl Ctx {
                     Response::Account(a)
                 },
             ),
+            Request::ContinueSignIn { prompt, input } => {
+                answer(b.continue_sign_in(&prompt, &input.0).await, |o| match o {
+                    SignInOutcome::Next(p) => Response::SignInPrompt(p),
+                    SignInOutcome::Done(a) => {
+                        self.binding.learn(Some(&a.id));
+                        Response::Account(a)
+                    }
+                })
+            }
             Request::SignOut { account } => answer(b.sign_out(&account).await, |()| {
                 self.binding.forget(&account);
                 Response::Unit

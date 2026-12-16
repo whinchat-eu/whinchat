@@ -43,6 +43,10 @@ What exists today:
   direct chat. The interface asks for server, user name and password (no
   browser step), and the verification has no dialog in the interface yet (the
   trait methods and events are there).
+- `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
+  TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
+  library; sign-in is stepwise (phone number, code, password). Tested against a
+  fake client only so far: `docs/telegram.md`.
 - `whinchat-cli`: a small command-line client on top of the trait.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with

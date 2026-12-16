@@ -1,0 +1,419 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! [`TelegramBackend`] and [`TelegramFactory`]: the protocol traits for Telegram.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use whinchat_protocol::privacy::feature;
+use whinchat_protocol::{
+    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
+    Conversation, ConversationId, DataCategory, DataFlow, DataSheet, Error, ErrorKind, Event,
+    Mention, Message, MessageId, OutgoingMessage, Presence, PrivacySettings, ReactionAction,
+    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
+};
+
+use crate::core::{Core, Env, Timing};
+use crate::profile;
+use crate::secret::{self, SystemCredentials};
+
+/// The backend id.
+pub const ID: &str = "telegram";
+
+/// Where Telegram's data centers are (the networks Telegram publishes; TDLib
+/// connects to their addresses, no host name is looked up for them) and the
+/// host names TDLib uses besides. A constant, never contacted by this crate's
+/// tests.
+pub const DATA_CENTERS: &[&str] = &[
+    "149.154.160.0/20",
+    "91.108.4.0/22",
+    "91.108.8.0/22",
+    "91.108.12.0/22",
+    "91.108.16.0/22",
+    "91.108.20.0/22",
+    "91.108.56.0/22",
+    "95.161.64.0/20",
+    "185.76.151.0/24",
+    "*.telegram.org",
+    "*.telegram-cdn.org",
+];
+
+/// Hosts TDLib asks for a current address list when no data center answers
+/// (blocked network): public DNS-over-HTTPS and static configuration files of
+/// third parties. TDLib has no switch to turn this off.
+pub const CONFIG_FALLBACK_HOSTS: &[&str] = &[
+    "dns.google",
+    "mozilla.cloudflare-dns.com",
+    "firebaseremoteconfig.googleapis.com",
+    "firestore.googleapis.com",
+    "software-download.microsoft.com",
+];
+
+/// A Telegram account. One instance holds one account.
+pub struct TelegramBackend {
+    core: Arc<Core>,
+}
+
+impl std::fmt::Debug for TelegramBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelegramBackend").finish_non_exhaustive()
+    }
+}
+
+impl Drop for TelegramBackend {
+    fn drop(&mut self) {
+        self.core.shutdown();
+    }
+}
+
+fn system_env(profile: &str) -> Env {
+    Env {
+        td: crate::tdjson::factory(),
+        credentials: Arc::new(SystemCredentials),
+        key_store: secret::database_key_store(profile),
+        root: profile::default_root(),
+        timing: Timing::default(),
+    }
+}
+
+impl TelegramBackend {
+    /// The instance of `profile` (a name of letters, digits, `-` and `_`).
+    pub fn new(profile: &str) -> Result<Self> {
+        Self::with_env(profile, system_env(profile), SecurityPolicy::default())
+    }
+
+    pub(crate) fn with_env(profile: &str, env: Env, policy: SecurityPolicy) -> Result<Self> {
+        let core = Core::new(profile, env)?;
+        core.set_policy(policy);
+        Ok(Self { core })
+    }
+}
+
+impl Backend for TelegramBackend {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        let privacy = self.core.privacy();
+        Capabilities {
+            read_receipts: true,
+            replies: true,
+            mentions: true,
+            reactions: privacy.feature_enabled(feature::REACTIONS),
+            edit_messages: privacy.feature_enabled(feature::EDIT),
+            delete_messages: privacy.feature_enabled(feature::EDIT),
+            stepwise_sign_in: true,
+            // Not offered: attachments (files are not moved yet), people
+            // search, typing, own presence, link previews, calendar, calls.
+            ..Capabilities::default()
+        }
+    }
+
+    fn data_sheet(&self) -> DataSheet {
+        let hosts: Vec<String> = DATA_CENTERS.iter().map(ToString::to_string).collect();
+        let flow = |key: &str, categories: Vec<DataCategory>, optional: bool| DataFlow {
+            feature: key.to_string(),
+            hosts: hosts.clone(),
+            categories,
+            third_party: false,
+            optional,
+        };
+        DataSheet {
+            backend: ID.to_string(),
+            flows: vec![
+                flow(
+                    "sign-in",
+                    vec![DataCategory::Account, DataCategory::Metadata],
+                    false,
+                ),
+                flow(
+                    "messages",
+                    vec![DataCategory::Messages, DataCategory::Contacts],
+                    false,
+                ),
+                flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
+                flow(feature::PRESENCE, vec![DataCategory::Presence], true),
+                flow(feature::REACTIONS, vec![DataCategory::Messages], true),
+                flow(feature::EDIT, vec![DataCategory::Messages], true),
+                DataFlow {
+                    feature: "config-fallback".into(),
+                    hosts: CONFIG_FALLBACK_HOSTS
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                    categories: vec![DataCategory::Metadata],
+                    third_party: true,
+                    optional: false,
+                },
+            ],
+        }
+    }
+
+    fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.accounts().await })
+    }
+
+    fn begin_sign_in(
+        &self,
+        _method: SignInMethod,
+        _kind: AccountKind,
+    ) -> BoxFuture<'_, Result<SignInPrompt>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.begin_sign_in().await })
+    }
+
+    fn complete_sign_in<'a>(
+        &'a self,
+        _prompt: &'a SignInPrompt,
+        _response: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Account>> {
+        Box::pin(async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "Telegram signs in step by step (continue_sign_in)",
+            ))
+        })
+    }
+
+    fn continue_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        input: &'a str,
+    ) -> BoxFuture<'a, Result<SignInOutcome>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.continue_sign_in(prompt, input).await })
+    }
+
+    fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.sign_out(account).await })
+    }
+
+    fn conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.conversations(account, limit).await })
+    }
+
+    fn messages<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.messages(account, conversation, limit).await })
+    }
+
+    fn send_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            let message = OutgoingMessage {
+                text: text.to_string(),
+                ..OutgoingMessage::default()
+            };
+            core.send(account, conversation, &message).await
+        })
+    }
+
+    fn send_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.send(account, conversation, message).await })
+    }
+
+    fn edit_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        text: &'a str,
+        mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            core.edit(account, conversation, message, text, mentions)
+                .await
+        })
+    }
+
+    fn delete_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.delete(account, conversation, message).await })
+    }
+
+    fn react<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        emoji: &'a str,
+        action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            core.react(account, conversation, message, emoji, action)
+                .await
+        })
+    }
+
+    fn mark_read<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.mark_read(account, conversation).await })
+    }
+
+    fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            core.ready(account).await?;
+            Ok(Core::presence())
+        })
+    }
+
+    fn set_presence<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _presence: Option<Presence>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "Telegram's own status cannot be set",
+            ))
+        })
+    }
+
+    fn events<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            let rx = core.events(account).await?;
+            let stream =
+                futures::stream::unfold(
+                    rx,
+                    |mut rx| async move { rx.recv().await.map(|e| (e, rx)) },
+                );
+            Ok(Box::pin(stream) as BoxStream<'static, Event>)
+        })
+    }
+
+    fn security<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: Option<&'a ConversationId>,
+    ) -> BoxFuture<'a, Result<SecurityInfo>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.security(account, conversation) })
+    }
+
+    fn set_privacy<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        settings: &'a PrivacySettings,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.core.set_privacy(settings);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn set_security_policy<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        policy: &'a SecurityPolicy,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.core.set_policy(*policy);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Creates [`TelegramBackend`]s.
+pub struct TelegramFactory {
+    env: Box<dyn Fn(&str) -> Env + Send + Sync>,
+}
+
+impl Default for TelegramFactory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TelegramFactory {
+    pub fn new() -> Self {
+        Self {
+            env: Box::new(system_env),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_env(env: impl Fn(&str) -> Env + Send + Sync + 'static) -> Self {
+        Self { env: Box::new(env) }
+    }
+}
+
+impl BackendFactory for TelegramFactory {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        self.create_with(profile, &BTreeMap::new())
+    }
+
+    fn create_with(
+        &self,
+        profile: &str,
+        options: &BTreeMap<String, String>,
+    ) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(TelegramBackend::with_env(
+            profile,
+            (self.env)(profile),
+            option::policy(options),
+        )?))
+    }
+
+    /// Deletes the database, the marker and the keyring key of `profile`.
+    fn remove_profile(&self, profile: &str) -> Result<()> {
+        if !profile::valid_name(profile) {
+            return Err(Error::new(ErrorKind::InvalidInput, "Not a profile name"));
+        }
+        let env = (self.env)(profile);
+        if let Some(root) = &env.root {
+            profile::remove_profile(root, profile);
+        }
+        env.key_store.delete().map_err(|_| {
+            Error::new(
+                ErrorKind::Service,
+                "The stored key could not be removed from the keyring",
+            )
+        })
+    }
+
+    fn profiles(&self) -> Vec<String> {
+        profile::default_root().map_or_else(Vec::new, |r| profile::list(&r))
+    }
+}

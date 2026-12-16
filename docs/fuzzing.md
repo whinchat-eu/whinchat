@@ -111,6 +111,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `plugin_manifest` | The plugin manifest (validation, consistency of permissions and hosts), the permission file and the answer a GIF plugin returns. |
 | `plugin_host_api` | The plugin host API: the URL check, and `http_get` called from a probe module with attacker chosen pointers, lengths, call counts and provider answers. |
 | `matrix_events` | What the Matrix backend parses itself: events as a homeserver sends them (messages, edits, redactions, reactions, media, mentions, undecryptable events, sync-like objects), applied twice to one timeline (the second time changes nothing), the text helpers (reply fallback, mentions, previews, the content of an edit), the homeserver address, the profile file and the stored sign-in. |
+| `telegram_updates` | The Telegram decoders: the JSON objects TDLib sends (updates, messages, chats, reactions, errors, authorization states, formatted text with mention ranges, which must stay inside the text) and the cleaners for typed phone numbers and codes, with the UTF-16 offset mapping round trip. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 
 ### Not yet covered

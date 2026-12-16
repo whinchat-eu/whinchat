@@ -14,6 +14,7 @@ whinchat-sandbox = { path = "../whinchat-sandbox" }
 whinchat-backend-corp = { path = "../whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted" }
 whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }
+whinchat-backend-telegram = { path = "../whinchat-backend-telegram" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 [dev-dependencies]

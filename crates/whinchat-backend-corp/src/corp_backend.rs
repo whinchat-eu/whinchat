@@ -697,6 +697,7 @@ impl Backend for CorpBackend {
             delete_messages: guard.feature_allowed(feature::EDIT),
             password_sign_in: false,
             device_verification: false,
+            ..Capabilities::default()
         }
     }
 

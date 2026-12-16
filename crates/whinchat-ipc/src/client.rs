@@ -21,8 +21,8 @@ use whinchat_protocol::{
     BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities,
     ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event, Mention,
     Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
-    SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange, VerificationEmoji,
-    VerificationId,
+    SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, TimeRange,
+    VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -988,6 +988,22 @@ impl Backend for RemoteBackend {
         };
         Box::pin(self.shared.unary_as(request, |r| match r {
             Response::Account(a) => Some(a),
+            _ => None,
+        }))
+    }
+
+    fn continue_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        input: &'a str,
+    ) -> BoxFuture<'a, Result<SignInOutcome>> {
+        let request = Request::ContinueSignIn {
+            prompt: prompt.clone(),
+            input: Redacted(input.to_string()),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::SignInPrompt(p) => Some(SignInOutcome::Next(p)),
+            Response::Account(a) => Some(SignInOutcome::Done(a)),
             _ => None,
         }))
     }

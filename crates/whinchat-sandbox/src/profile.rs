@@ -253,10 +253,11 @@ fn own_folders(
         let own = dir.join("profiles").join(&setup.profile);
         private_dir(&own)?;
         rw_dirs.push(own);
-        // Talk and Matrix keep one small file per profile in a shared folder of
-        // their own (`talk`, `matrix`); Matrix's data folder (the SDK's encrypted
-        // store, one folder per profile) is the same name below the data dir.
-        if matches!(setup.backend.as_str(), "talk" | "matrix") {
+        // Talk, Matrix and Telegram keep one small file per profile in a shared
+        // folder of their own (`talk`, `matrix`, `telegram`); Matrix's data folder
+        // (the SDK's encrypted store, one folder per profile) is the same name
+        // below the data dir. Telegram's database lies in the profile's own folder.
+        if matches!(setup.backend.as_str(), "talk" | "matrix" | "telegram") {
             let shared = dir.join(&setup.backend);
             private_dir(&shared)?;
             rw_dirs.push(shared);
@@ -447,6 +448,27 @@ mod tests {
         };
         let p = Profile::for_host(&named, &env).unwrap();
         assert_eq!(p.rw_dirs, [base.join("profiles/mine")]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn telegram_gets_its_profile_folder_and_its_shared_folder_only() {
+        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-tg-{}", std::process::id()));
+        let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
+        let base = tmp.join("whinchat");
+        let setup = |backend: &str| HostSetup {
+            backend: backend.into(),
+            profile: "acct-1".into(),
+            ..HostSetup::default()
+        };
+        let p = Profile::for_host(&setup("telegram"), &env).unwrap();
+        assert_eq!(
+            p.rw_dirs,
+            [base.join("profiles/acct-1"), base.join("telegram")]
+        );
+        // Another backend does not get it.
+        let p = Profile::for_host(&setup("corp"), &env).unwrap();
+        assert_eq!(p.rw_dirs, [base.join("profiles/acct-1")]);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
