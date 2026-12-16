@@ -590,13 +590,23 @@ fn serve(config: &Arc<rustls::ServerConfig>, stream: TcpStream, state: &State) {
             headers,
             body,
         };
+        // (HEAD, 204 and 304 answers have no body: stray bytes would be read as the
+        // start of the next answer on this connection.)
         let reply = if req.method == "HEAD" {
             Reply {
                 body: Vec::new(),
                 ..state.answer(&req)
             }
         } else {
-            state.answer(&req)
+            let r = state.answer(&req);
+            if matches!(r.status, 204 | 304) {
+                Reply {
+                    body: Vec::new(),
+                    ..r
+                }
+            } else {
+                r
+            }
         };
         let mut out = format!(
             "HTTP/1.1 {} {}\r\ncontent-length: {}\r\n",
