@@ -14,6 +14,12 @@ Rectangle {
     property string accountName: App.currentAccountName
     property string accountColor: App.currentAccountColor
     property string accountAbbr: App.currentAccountAbbr
+    // The account's helper process: only while it runs can something be sent. What was
+    // typed stays in the field and goes out once it runs again.
+    property string processState: App.currentProcessState
+    property string processText: App.currentProcessText
+    readonly property bool processOk: processState === "" || processState === "running"
+    readonly property bool usable: active && processOk
     readonly property bool ctrlToSend: App.sendMode === "ctrl-enter"
     readonly property alias input: input
 
@@ -22,23 +28,43 @@ Rectangle {
     }
     function send() {
         const t = input.text.trim()
-        if (t === "" || !active)
+        if (t === "" || !usable)
             return
         App.sendMessage(accountId, convId, t)
         input.clear()
     }
 
     color: Theme.panel
-    implicitHeight: row.implicitHeight + 2 * Theme.s3
+    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height
 
     Rectangle {
         width: parent.width
         height: 1
         color: Theme.line
     }
+    Item {
+        id: hint
+        width: parent.width
+        height: root.processOk ? 0 : hintText.implicitHeight + Theme.s2 * 2
+        visible: !root.processOk
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: hintText.text
+        Txt {
+            id: hintText
+            x: Theme.s3
+            y: Theme.s2
+            width: parent.width - 2 * Theme.s3
+            text: App.tr("process-composer-hint", App.revision) + " " + root.processText
+            color: Theme.warn
+            font.pixelSize: Theme.fontSmall
+        }
+    }
     RowLayout {
         id: row
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.top: hint.bottom
         anchors.margins: Theme.s3
         spacing: Theme.s2
 
@@ -49,6 +75,7 @@ Rectangle {
             implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, Theme.px(140)) + Theme.s2 + 2
             radius: Theme.radiusM
             color: Theme.card
+            opacity: root.processOk ? 1 : 0.6
             border.width: input.activeFocus ? 2 : 1
             border.color: input.activeFocus ? Theme.focus : Theme.outline
 
@@ -81,7 +108,7 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 TextArea {
                     id: input
-                    enabled: root.active
+                    enabled: root.usable
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
                     font.family: Theme.fontFamily
@@ -115,7 +142,7 @@ Rectangle {
         IconButton {
             id: sendButton
             Layout.alignment: Qt.AlignBottom
-            enabled: root.active && input.text.trim() !== ""
+            enabled: root.usable && input.text.trim() !== ""
             glyph: "paper-plane-right"
             tip: App.tr(root.ctrlToSend ? "shortcut-send-ctrl-hint" : "composer-send-hint", App.revision)
             Accessible.name: App.tr("composer-send", App.revision)

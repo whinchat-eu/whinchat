@@ -24,6 +24,7 @@ use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
 
+mod process;
 mod settingsio;
 mod sync;
 mod talk;

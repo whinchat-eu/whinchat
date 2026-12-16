@@ -438,3 +438,25 @@ a11y-motion-on = Reduce
 a11y-motion-off = Allow
 a11y-motion-hint = Reduced: spinners stand still, GIFs stop, nothing slides.
 a11y-region-areas = Areas
+
+## Background program of an account
+process-title = Background program
+process-state-starting = Starting
+process-state-running = Running
+process-state-restarting = Restarting
+process-state-failed = Stopped for good
+process-state-stopped = Stopped
+process-text-starting = The background program of this account is starting.
+process-text-restarting = The background program of this account stopped. Whinchat starts it again in { $seconds } s (attempt { $attempt }).
+process-text-failed = The background program of this account keeps stopping and was switched off. Nothing is sent or received for this account until you restart it.
+process-text-stopped = The background program of this account is stopped.
+process-restarts = Restarted { $count } times since Whinchat started.
+process-tip = Restarts since Whinchat started: { $count }
+process-tip-failed = Restarts since Whinchat started: { $count }. Last reason: { $reason }
+process-sandbox = Sandbox: { $summary }
+process-sandbox-unknown = Sandbox: not reported yet.
+process-restart = Restart
+process-restart-named = Restart the background program of { $name }
+process-composer-hint = What you type stays here and can be sent as soon as the background program of this account runs again.
+process-conv-stale = may be out of date, the background program of the account is not running
+messages-loading-older = Loading older messages…
