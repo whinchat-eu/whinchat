@@ -1,0 +1,397 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! [`TalkBackend`] and [`TalkFactory`]: the protocol traits for Nextcloud Talk.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use whinchat_protocol::privacy::feature;
+use whinchat_protocol::{
+    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
+    Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo, ErrorKind,
+    Event, Message, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy, SignInMethod,
+    SignInPrompt, TransportInfo, Verification,
+};
+
+use crate::client::{Env, Inner, Timing, lock};
+use crate::events;
+use crate::profile;
+use crate::secret::{self, SecretStore};
+use crate::server::Server;
+
+/// The backend id.
+pub const ID: &str = "talk";
+
+/// A Nextcloud Talk account on one server. One instance holds one account;
+/// create one instance per account (see the crate docs for the server
+/// address).
+pub struct TalkBackend {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for TalkBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TalkBackend").finish_non_exhaustive()
+    }
+}
+
+impl Drop for TalkBackend {
+    fn drop(&mut self) {
+        self.inner.stop_stream();
+    }
+}
+
+fn system_env(profile: &str) -> Env {
+    Env {
+        secrets: Arc::from(secret::open(profile)),
+        state_dir: profile::default_dir(),
+        extra_roots: Vec::new(),
+        direct: false,
+        timing: Timing::default(),
+    }
+}
+
+impl TalkBackend {
+    /// The instance of `profile`, on the server it was signed in on (kept
+    /// in the profile file). Without a stored server, [`Backend::begin_sign_in`]
+    /// fails until the instance is made with [`Self::with_server`].
+    pub fn new(profile: &str) -> Result<Self> {
+        Self::build(
+            profile,
+            system_env(profile),
+            None,
+            SecurityPolicy::default(),
+        )
+    }
+
+    /// The instance of `profile` for the Nextcloud server `server` (what the
+    /// person typed: `cloud.example.org`, `https://cloud.example.org/nc`).
+    /// The address is validated against `policy`: `http://` needs
+    /// `allow_unprotected`. A password stored under `profile` for another
+    /// server is not used.
+    pub fn with_server(profile: &str, server: &str, policy: SecurityPolicy) -> Result<Self> {
+        Self::build(profile, system_env(profile), Some(server), policy)
+    }
+
+    pub(crate) fn build(
+        profile: &str,
+        env: Env,
+        server: Option<&str>,
+        policy: SecurityPolicy,
+    ) -> Result<Self> {
+        profile::check_name(profile)?;
+        let server = match server {
+            Some(s) => Some(Server::parse(s, policy)?),
+            None => env
+                .state_dir
+                .as_deref()
+                .and_then(|d| profile::read_server(d, profile)),
+        };
+        let inner = Inner::new(profile, env, server)?;
+        lock(&inner.state).policy = policy;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    /// Whether the app password goes to the system keyring. `false` means
+    /// no keyring works here: the sign-in then lives in memory until the
+    /// process ends.
+    pub fn uses_keyring(&self) -> bool {
+        self.inner.env.secrets.is_keyring()
+    }
+}
+
+impl Backend for TalkBackend {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            attachments: true,
+            read_receipts: true,
+            presence: true,
+            ..Capabilities::default()
+        }
+    }
+
+    fn data_sheet(&self) -> DataSheet {
+        let hosts: Vec<String> = lock(&self.inner.state)
+            .server
+            .iter()
+            .map(Server::host)
+            .collect();
+        let flow = |key: &str, categories: Vec<DataCategory>, optional: bool| DataFlow {
+            feature: key.to_string(),
+            hosts: hosts.clone(),
+            categories,
+            third_party: false,
+            optional,
+        };
+        DataSheet {
+            backend: ID.to_string(),
+            flows: vec![
+                flow("sign-in", vec![DataCategory::Account], false),
+                flow(
+                    "messages",
+                    vec![
+                        DataCategory::Messages,
+                        DataCategory::Contacts,
+                        DataCategory::Files,
+                    ],
+                    false,
+                ),
+                flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
+                flow(feature::PRESENCE, vec![DataCategory::Presence], true),
+            ],
+        }
+    }
+
+    fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
+        Box::pin(async move {
+            Ok(match self.inner.session().await {
+                Ok(s) => vec![Account {
+                    id: AccountId(s.user),
+                    display_name: s.display_name,
+                    kind: s.kind,
+                    active: true,
+                }],
+                Err(e) if e.kind() == ErrorKind::NotSignedIn => Vec::new(),
+                Err(e) => return Err(e),
+            })
+        })
+    }
+
+    fn begin_sign_in(
+        &self,
+        method: SignInMethod,
+        kind: AccountKind,
+    ) -> BoxFuture<'_, Result<SignInPrompt>> {
+        Box::pin(self.inner.begin_sign_in(method, kind))
+    }
+
+    fn complete_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        _response: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Account>> {
+        Box::pin(self.inner.complete_sign_in(prompt))
+    }
+
+    fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.sign_out().await
+        })
+    }
+
+    fn conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.conversations(limit).await
+        })
+    }
+
+    fn messages<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move {
+            let s = self.inner.session_for(account).await?;
+            self.inner.messages(&s, conversation, limit).await
+        })
+    }
+
+    fn send_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.send_message(conversation, text).await
+        })
+    }
+
+    fn mark_read<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.mark_read(conversation).await
+        })
+    }
+
+    fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.presence().await
+        })
+    }
+
+    fn set_presence<'a>(
+        &'a self,
+        account: &'a AccountId,
+        presence: Option<Presence>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.set_presence(presence).await
+        })
+    }
+
+    fn events<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
+        Box::pin(async move {
+            let session = self.inner.session_for(account).await?;
+            let (tx, rx, stop) = self.inner.start_stream();
+            events::spawn(self.inner.clone(), session, tx, stop);
+            let stream =
+                futures::stream::unfold(
+                    rx,
+                    |mut rx| async move { rx.recv().await.map(|e| (e, rx)) },
+                );
+            Ok(Box::pin(stream) as BoxStream<'static, Event>)
+        })
+    }
+
+    fn security<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _conversation: Option<&'a ConversationId>,
+    ) -> BoxFuture<'a, Result<SecurityInfo>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            let server = self.inner.server()?;
+            let probed = lock(&self.inner.state).transport.clone();
+            let secure = server.is_https();
+            let hs = probed.filter(|_| secure);
+            Ok(SecurityInfo {
+                transport: TransportInfo {
+                    secure,
+                    tls_version: hs.as_ref().map(|h| h.version.clone()),
+                    key_exchange: hs
+                        .as_ref()
+                        .map(|h| h.group.clone())
+                        .filter(|g| !g.is_empty()),
+                    post_quantum: hs.as_ref().is_some_and(crate::tls::Handshake::post_quantum),
+                    host: server.host(),
+                },
+                // Talk's standard rooms are readable by the server.
+                end_to_end: EndToEndInfo {
+                    enabled: false,
+                    method: None,
+                    post_quantum: false,
+                    verification: Verification::NotApplicable,
+                },
+            })
+        })
+    }
+
+    fn set_privacy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        settings: &'a PrivacySettings,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            lock(&self.inner.state).privacy = settings.clone();
+            Ok(())
+        })
+    }
+
+    fn set_security_policy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        policy: &'a SecurityPolicy,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            lock(&self.inner.state).policy = *policy;
+            Ok(())
+        })
+    }
+}
+
+/// Creates [`TalkBackend`] instances.
+pub struct TalkFactory {
+    pub(crate) state_dir: Option<PathBuf>,
+    pub(crate) secrets: fn(&str) -> Arc<dyn SecretStore>,
+}
+
+impl Default for TalkFactory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TalkFactory {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            state_dir: profile::default_dir(),
+            secrets: |p| Arc::from(secret::open(p)),
+        }
+    }
+
+    /// A new instance for the person's server address (see
+    /// [`TalkBackend::with_server`]); [`BackendFactory::create`] cannot take
+    /// one.
+    pub fn create_for_server(
+        &self,
+        profile: &str,
+        server: &str,
+        policy: SecurityPolicy,
+    ) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(TalkBackend::build(
+            profile,
+            self.env(profile),
+            Some(server),
+            policy,
+        )?))
+    }
+
+    fn env(&self, profile: &str) -> Env {
+        Env {
+            secrets: (self.secrets)(profile),
+            state_dir: self.state_dir.clone(),
+            extra_roots: Vec::new(),
+            direct: false,
+            timing: Timing::default(),
+        }
+    }
+}
+
+impl BackendFactory for TalkFactory {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(TalkBackend::build(
+            profile,
+            self.env(profile),
+            None,
+            SecurityPolicy::default(),
+        )?))
+    }
+
+    fn profiles(&self) -> Vec<String> {
+        self.state_dir
+            .as_deref()
+            .map_or_else(Vec::new, profile::list)
+    }
+}
