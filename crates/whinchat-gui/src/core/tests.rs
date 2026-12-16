@@ -7,15 +7,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use whinchat_protocol::option;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
     ConnectionState, Conversation, ConversationId, ConversationKind, DataCategory, DataFlow,
-    DataSheet, EndToEndInfo, Error, ErrorKind, Event, Message, MessageId, Presence,
-    PrivacySettings, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt,
-    TrafficRecord, TransportInfo, Verification,
+    DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
+    Person, Presence, PrivacySettings, Reaction, ReactionAction, Result, SecurityInfo,
+    SecurityPolicy, Sender, SignInMethod, SignInPrompt, TrafficRecord, TransportInfo, Verification,
 };
 
 use super::settings::{Settings, temp_dir};
@@ -25,6 +26,7 @@ use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapshot};
 
 mod cache;
+mod messaging;
 mod notify;
 mod process;
 mod settingsio;
@@ -879,6 +881,17 @@ struct Fake {
     privacy: Mutex<Vec<PrivacySettings>>,
     /// Refuses the connection unless the policy allows unprotected ones.
     unprotected: Mutex<bool>,
+    /// What the message functions answer with instead of success.
+    action_error: Mutex<Option<ErrorKind>>,
+    /// People `search_people` knows.
+    people: Mutex<Vec<Person>>,
+    /// Held by the first search until opened.
+    people_gate: Gate<()>,
+    /// The bytes of the attachments by id; every chunk of a download waits `chunk_wait`.
+    files: Mutex<HashMap<String, Vec<u8>>>,
+    chunk_wait: Mutex<Duration>,
+    /// The uploads the backend was given: name, size and whether it came inline.
+    uploads: Mutex<Vec<(String, u64, bool)>>,
 }
 
 impl Fake {
@@ -932,6 +945,12 @@ impl Fake {
             policies: Mutex::new(Vec::new()),
             privacy: Mutex::new(Vec::new()),
             unprotected: Mutex::new(false),
+            action_error: Mutex::new(None),
+            people: Mutex::new(Vec::new()),
+            people_gate: Mutex::new(None),
+            files: Mutex::new(HashMap::new()),
+            chunk_wait: Mutex::new(Duration::ZERO),
+            uploads: Mutex::new(Vec::new()),
         })
     }
 
@@ -1167,6 +1186,179 @@ impl Backend for Fake {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
             }
+        })
+    }
+    fn send_message_with<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        m: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let ranges: Vec<String> = m
+                .mentions
+                .iter()
+                .map(|x| format!("{}+{}={}", x.start, x.len, x.account_or_user_id))
+                .collect();
+            self.log(format!(
+                "send_with {conversation} reply={} mentions={} {}",
+                m.reply_to.as_ref().map_or("-", |r| r.0.as_str()),
+                ranges.join(","),
+                m.text
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn edit_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        text: &'a str,
+        mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!(
+                "edit {conversation} {message} {text} {}",
+                mentions.len()
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn delete_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("delete {conversation} {message}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn react<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        emoji: &'a str,
+        action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("react {conversation} {message} {emoji} {action:?}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn search_people<'a>(
+        &'a self,
+        _: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        Box::pin(async move {
+            self.log(format!("people {query}"));
+            let gate = self.people_gate.lock().unwrap().take();
+            if let Some(g) = gate {
+                let _ = g.await;
+            }
+            let q = query.to_lowercase();
+            Ok(self
+                .people
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.display_name.to_lowercase().contains(&q))
+                .take(limit)
+                .cloned()
+                .collect())
+        })
+    }
+    fn send_attachment<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        upload: &'a whinchat_protocol::AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let inline = matches!(
+                upload.bytes_source,
+                whinchat_protocol::AttachmentSource::Inline(_)
+            );
+            self.log(format!("upload {conversation} {}", upload.name));
+            // A path is read while the call runs, as a real backend does.
+            if let whinchat_protocol::AttachmentSource::Path(p) = &upload.bytes_source
+                && std::fs::metadata(p).ok().map(|m| m.len()) != Some(upload.size)
+            {
+                return Err(Error::new(ErrorKind::NotFound, "x"));
+            }
+            self.uploads
+                .lock()
+                .unwrap()
+                .push((upload.name.clone(), upload.size, inline));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn fetch_attachment<'a>(
+        &'a self,
+        _: &'a AccountId,
+        _: &'a ConversationId,
+        attachment: &'a whinchat_protocol::AttachmentId,
+        _max: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<whinchat_protocol::AttachmentChunk>>>> {
+        Box::pin(async move {
+            self.log(format!("fetch {attachment}"));
+            let bytes = self
+                .files
+                .lock()
+                .unwrap()
+                .get(&attachment.0)
+                .cloned()
+                .ok_or_else(|| Error::new(ErrorKind::NotFound, "x"))?;
+            let wait = *self.chunk_wait.lock().unwrap();
+            let chunks: Vec<_> = bytes
+                .chunks(whinchat_protocol::attachment::CHUNK_BYTES)
+                .scan(0u64, |at, c| {
+                    let r = whinchat_protocol::AttachmentChunk {
+                        offset: *at,
+                        data: c.to_vec(),
+                    };
+                    *at += c.len() as u64;
+                    Some(r)
+                })
+                .collect();
+            let stream = futures::stream::iter(chunks).then(move |c| async move {
+                tokio::time::sleep(wait).await;
+                Ok(c)
+            });
+            Ok(Box::pin(stream) as BoxStream<'static, _>)
+        })
+    }
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a whinchat_protocol::AttachmentId,
+        max: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<whinchat_protocol::AttachmentChunk>>>> {
+        Box::pin(async move {
+            self.log(format!("thumbnail {attachment}"));
+            self.fetch_attachment(account, conversation, attachment, max)
+                .await
         })
     }
     fn mark_read<'a>(

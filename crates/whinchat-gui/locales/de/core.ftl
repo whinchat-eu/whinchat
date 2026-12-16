@@ -25,3 +25,15 @@ presence-unknown = Unbekannt
 
 core-area-suggest-work = Arbeit
 core-area-suggest-private = Privat
+
+## Nachrichten: Reaktionen und Dateiübertragung.
+
+error-reaction-rejected = Der Dienst nimmt diese Reaktion hier nicht an.
+attach-error-too-big = Diese Datei ist { $size } groß, erlaubt sind { $limit }.
+attach-error-not-file = Es lassen sich nur normale Dateien senden.
+attach-error-unreadable = Die Datei konnte nicht gelesen werden.
+attach-error-no-staging = Die Datei ist für diese Einrichtung zu groß, weil das Konto keinen Ordner für große Dateien hat.
+attach-error-save = Die Datei konnte nicht gespeichert werden. Prüfe den freien Platz und den Ordner.
+attach-error-refused-up = Der Dienst hat die Datei abgelehnt. Sie ist vielleicht zu groß oder von einer nicht erlaubten Art.
+attach-error-refused-down = Der Dienst hat die Datei nicht herausgegeben. Sie ist vielleicht zu groß.
+attach-error-off = Dateien sind für dieses Konto abgeschaltet.

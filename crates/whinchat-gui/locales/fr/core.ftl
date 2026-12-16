@@ -28,3 +28,15 @@ presence-unknown = Inconnu
 ## Machine translated: Suggestions d'espaces
 core-area-suggest-work = Travail
 core-area-suggest-private = Privé
+
+## Machine translated: Messages, réactions et transfert de fichiers.
+
+error-reaction-rejected = Le service n'accepte pas cette réaction ici.
+attach-error-too-big = Ce fichier fait { $size } et la limite est de { $limit }.
+attach-error-not-file = Seuls les fichiers ordinaires peuvent être envoyés.
+attach-error-unreadable = Le fichier n'a pas pu être lu.
+attach-error-no-staging = Le fichier est trop gros pour cette configuration, car le compte n'a pas de dossier pour les gros fichiers.
+attach-error-save = Le fichier n'a pas pu être enregistré. Vérifiez l'espace libre et le dossier.
+attach-error-refused-up = Le service a refusé ce fichier. Il est peut-être trop gros ou d'un type non autorisé.
+attach-error-refused-down = Le service n'a pas fourni ce fichier. Il est peut-être trop gros.
+attach-error-off = Les fichiers sont désactivés pour ce compte.

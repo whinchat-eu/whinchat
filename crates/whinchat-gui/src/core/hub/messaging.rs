@@ -177,11 +177,11 @@ impl Inner {
         // What the backend cannot carry is left out, the text still goes.
         let reply = Some(reply_to).filter(|r| !r.is_empty() && t.caps.replies);
         let mentions = if t.caps.mentions {
-            mention::resolve(text.trim(), &mention::parse_picked(picked_json))
+            mention::resolve(text, &mention::parse_picked(picked_json))
         } else {
             Vec::new()
         };
-        // The ranges are of the trimmed text, as `begin_send_with` takes them.
+        // The ranges are of the text as typed; `begin_send_with` moves them for the trimmed one.
         let Some(job) =
             self.update(|s| s.begin_send_with(account, conversation, text, reply, &mentions))
         else {

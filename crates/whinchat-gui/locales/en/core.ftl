@@ -26,3 +26,15 @@ presence-unknown = Unknown
 
 core-area-suggest-work = Work
 core-area-suggest-private = Private
+
+## Messages: reactions and file transfers.
+
+error-reaction-rejected = The service does not accept this reaction here.
+attach-error-too-big = This file is { $size } and the limit is { $limit }.
+attach-error-not-file = Only regular files can be sent.
+attach-error-unreadable = The file could not be read.
+attach-error-no-staging = The file is too big to send in this setup because the account has no folder for large files.
+attach-error-save = The file could not be saved. Check the free space and the folder.
+attach-error-refused-up = The service refused this file. It may be too big or of a type that is not allowed.
+attach-error-refused-down = The service did not hand out this file. It may be too big.
+attach-error-off = Files are switched off for this account.

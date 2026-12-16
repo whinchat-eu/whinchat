@@ -303,7 +303,7 @@ mod transfers;
 use extras::Extras;
 use process::Procs;
 use transfers::Transfers;
-pub use transfers::{Thumb, file_key};
+pub use transfers::file_key;
 
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
