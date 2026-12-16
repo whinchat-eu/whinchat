@@ -3,7 +3,9 @@
 //! A service backend implements [`Backend`]; the interface only ever talks
 //! to this trait and never to a concrete service.
 
+pub mod attachment;
 pub mod backend;
+pub mod calendar;
 pub mod error;
 pub mod event;
 pub mod i18n;
@@ -11,12 +13,18 @@ pub mod model;
 pub mod privacy;
 pub mod security;
 
+pub use attachment::{
+    Attachment, AttachmentChunk, AttachmentKind, AttachmentSource, AttachmentUpload, CHUNK_BYTES,
+    MAX_ATTACHMENT_BYTES, MAX_INLINE_BYTES,
+};
 pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream, option};
+pub use calendar::{BusyStatus, Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{ConnectionState, Event};
 pub use model::{
-    Account, AccountId, AccountKind, Capabilities, Conversation, ConversationId, ConversationKind,
-    Message, MessageId, Presence, Sender, SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
+    ConversationKind, Mention, Message, MessageId, OutgoingMessage, Person, Presence, Reaction,
+    ReactionAction, ReplyRef, Sender, SignInMethod, SignInPrompt,
 };
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
 pub use security::{
@@ -68,6 +76,31 @@ mod wire_tests {
             sent_at_ms: None,
             attachments: vec!["f".into()],
             from_me: false,
+            attachment_info: vec![Attachment {
+                id: AttachmentId("att".into()),
+                name: "f".into(),
+                mime: "image/png".into(),
+                size: Some(12),
+                kind: AttachmentKind::Image,
+                thumbnail_available: true,
+            }],
+            reactions: vec![Reaction {
+                emoji: "+1".into(),
+                count: 2,
+                mine: true,
+            }],
+            edited: true,
+            deleted: false,
+            reply_to: Some(ReplyRef {
+                id: MessageId("q".into()),
+                sender_name: Some("s".into()),
+                preview: None,
+            }),
+            mentions: vec![Mention {
+                start: 0,
+                len: 2,
+                account_or_user_id: AccountId("a".into()),
+            }],
         };
         round_trip(&msg);
         round_trip(&SignInPrompt {
@@ -79,6 +112,68 @@ mod wire_tests {
             needs_response: true,
         });
         round_trip(&Capabilities::default());
+        round_trip(&Capabilities {
+            calendar_read: true,
+            max_attachment_bytes: MAX_ATTACHMENT_BYTES,
+            ..Capabilities::default()
+        });
+        for source in [
+            AttachmentSource::Path("staging/f.bin".into()),
+            AttachmentSource::Inline(vec![0, 1, 255]),
+        ] {
+            round_trip(&AttachmentUpload {
+                name: "f.bin".into(),
+                mime: "application/octet-stream".into(),
+                size: 3,
+                bytes_source: source,
+            });
+        }
+        round_trip(&AttachmentChunk {
+            offset: 65536,
+            data: vec![1, 2, 3],
+        });
+        round_trip(&OutgoingMessage {
+            text: "hi @a".into(),
+            reply_to: Some(MessageId("q".into())),
+            mentions: vec![Mention {
+                start: 3,
+                len: 2,
+                account_or_user_id: AccountId("a".into()),
+            }],
+        });
+        round_trip(&Person {
+            id: AccountId("a".into()),
+            display_name: "Demo".into(),
+            detail: None,
+        });
+        for a in [ReactionAction::Add, ReactionAction::Remove] {
+            round_trip(&a);
+        }
+        let event = CalendarEvent {
+            id: CalendarEventId("e".into()),
+            calendar_id: CalendarId("cal".into()),
+            title: None,
+            start_ms: 1,
+            end_ms: 2,
+            all_day: false,
+            busy_status: BusyStatus::OutOfOffice,
+            organizer: Some("o".into()),
+            location: None,
+            online_meeting_url: Some("https://meet.example.invalid/x".into()),
+            etag: Some("v1".into()),
+            origin_marker: Some("sync:1".into()),
+        };
+        round_trip(&event);
+        round_trip(&Calendar {
+            id: CalendarId("cal".into()),
+            name: "n".into(),
+            writable: true,
+            primary: true,
+        });
+        round_trip(&TimeRange {
+            start_ms: 1,
+            end_ms: 2,
+        });
         round_trip(&Presence::DoNotDisturb);
         round_trip(&SecurityPolicy::default());
         round_trip(&PrivacySettings::default());
@@ -119,7 +214,7 @@ mod wire_tests {
         round_trip(&Error::new(ErrorKind::InsecureConnection, "refused"));
         for e in [
             Event::Connection(ConnectionState::Reconnecting),
-            Event::Message(msg),
+            Event::Message(msg.clone()),
             Event::Presence {
                 account: AccountId("a".into()),
                 presence: Presence::Away,
@@ -137,8 +232,50 @@ mod wire_tests {
                 active: true,
             },
             Event::Traffic(record),
+            Event::MessageEdited(msg.clone()),
+            Event::MessageDeleted {
+                conversation: ConversationId("c".into()),
+                message: MessageId("m".into()),
+            },
+            Event::ReactionsChanged {
+                conversation: ConversationId("c".into()),
+                message: MessageId("m".into()),
+                reactions: msg.reactions.clone(),
+            },
+            Event::CalendarChanged { calendar: None },
+            Event::CalendarChanged {
+                calendar: Some(CalendarId("cal".into())),
+            },
         ] {
             round_trip(&e);
         }
+    }
+
+    /// Data from before the contract grew (no new fields) still reads.
+    #[test]
+    fn old_wire_data_still_reads() {
+        let old = r#"{"id":"m","conversation":"c","sender":{"id":null,"name":"s"},"text":"x","sent_at_ms":null,"attachments":[],"from_me":false}"#;
+        let m: Message = serde_json::from_str(old).expect("old message reads");
+        assert!(m.reactions.is_empty() && !m.edited && !m.deleted && m.reply_to.is_none());
+        let caps: Capabilities = serde_json::from_str(r#"{"calendar":true}"#).unwrap();
+        assert!(caps.calendar && !caps.calendar_read && caps.max_attachment_bytes == 0);
+    }
+
+    #[test]
+    fn new_capability_flags_default_to_false() {
+        let c = Capabilities::default();
+        assert!(
+            !(c.replies
+                || c.mentions
+                || c.people_search
+                || c.edit_messages
+                || c.delete_messages
+                || c.calendar_read
+                || c.calendar_write
+                || c.calendar
+                || c.reactions
+                || c.attachments)
+                && c.max_attachment_bytes == 0
+        );
     }
 }

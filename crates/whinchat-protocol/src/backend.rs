@@ -7,11 +7,14 @@ use std::sync::Arc;
 
 use futures_core::Stream;
 
-use crate::error::Result;
+use crate::attachment::{AttachmentChunk, AttachmentUpload};
+use crate::calendar::{Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
+use crate::error::{Error, ErrorKind, Result};
 use crate::event::Event;
 use crate::model::{
-    Account, AccountId, AccountKind, Capabilities, Conversation, ConversationId, Message, Presence,
-    SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
+    Mention, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction, SignInMethod,
+    SignInPrompt,
 };
 use crate::privacy::{DataSheet, PrivacySettings};
 use crate::security::{SecurityInfo, SecurityPolicy};
@@ -22,6 +25,16 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A boxed stream.
 pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
 
+/// The answer of an optional operation a backend does not offer.
+fn unsupported<'a, T: Send + 'a>(what: &'static str) -> BoxFuture<'a, Result<T>> {
+    Box::pin(async move {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            format!("this backend does not offer: {what}"),
+        ))
+    })
+}
+
 /// Everything an interface needs from a messaging service. An interface
 /// talks to this trait only, so a further backend needs no change there.
 ///
@@ -30,6 +43,12 @@ pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
 /// Every call that concerns an account names it; a call for an account the
 /// instance does not hold fails with `ErrorKind::NotFound`.
 /// Errors never contain credentials or tokens.
+///
+/// The optional operations (attachments, message actions, calendar) all have
+/// a default that fails with `ErrorKind::Unsupported`; a backend overrides
+/// what it does and says so in [`Capabilities`]. An interface checks the
+/// flag first and hides the control, it does not rely on the error. See
+/// `docs/backend-contract.md`.
 ///
 /// Built so that a backend can later run as its own process behind IPC: every
 /// type in a signature is `Serialize + Deserialize`, nothing is shared between
@@ -151,6 +170,167 @@ pub trait Backend: Send + Sync {
         account: &'a AccountId,
         policy: &'a SecurityPolicy,
     ) -> BoxFuture<'a, Result<()>>;
+
+    // --- Optional: attachments (`Capabilities::attachments`) ---
+
+    /// Sends a file into a conversation. Fails with `ErrorKind::InvalidInput`
+    /// when `upload.size` is above `Capabilities::max_attachment_bytes`,
+    /// before any byte is read.
+    fn send_attachment<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _upload: &'a AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("send_attachment")
+    }
+
+    /// Downloads an attachment of `Message::attachment_info` as a stream of
+    /// chunks of at most `CHUNK_BYTES`, in order. The stream fails with
+    /// `ErrorKind::InvalidInput` as soon as the file is known to be, or turns
+    /// out to be, above `max_bytes` or the backend's own limit; the caller
+    /// then discards what it has. `max_bytes` is the caller's limit; the
+    /// effective limit is the smaller of it and
+    /// `Capabilities::max_attachment_bytes`.
+    fn fetch_attachment<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _attachment: &'a AttachmentId,
+        _max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        unsupported("fetch_attachment")
+    }
+
+    /// Like [`fetch_attachment`](Self::fetch_attachment), for the small
+    /// preview image of an attachment with `thumbnail_available`.
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _attachment: &'a AttachmentId,
+        _max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        unsupported("fetch_thumbnail")
+    }
+
+    // --- Optional: message actions ---
+
+    /// Sends a message with a quote and/or mentions. A plain message goes to
+    /// [`send_message`](Self::send_message), so a backend without quotes
+    /// and mentions needs no override; one with them
+    /// (`Capabilities::replies`, `Capabilities::mentions`) overrides this.
+    fn send_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        if message.is_plain() {
+            self.send_message(account, conversation, &message.text)
+        } else {
+            unsupported("send_message_with (quote or mentions)")
+        }
+    }
+
+    /// Replaces the text of an own message (`Capabilities::edit_messages`).
+    /// The result arrives as `Event::MessageEdited` as well.
+    fn edit_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+        _text: &'a str,
+        _mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("edit_message")
+    }
+
+    /// Deletes a message (`Capabilities::delete_messages`).
+    fn delete_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("delete_message")
+    }
+
+    /// Adds or removes the account's own emoji reaction
+    /// (`Capabilities::reactions`).
+    fn react<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+        _emoji: &'a str,
+        _action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("react")
+    }
+
+    /// People matching `query`, best first, at most `limit`, for mention
+    /// completion (`Capabilities::people_search`).
+    fn search_people<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _query: &'a str,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        unsupported("search_people")
+    }
+
+    // --- Optional: calendar (`Capabilities::calendar_read`, `calendar_write`) ---
+
+    /// The calendars of the account.
+    fn list_calendars<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<Calendar>>> {
+        unsupported("list_calendars")
+    }
+
+    /// The events of all calendars of the account that touch `range`,
+    /// ordered by start. Recurring events come expanded into single events.
+    fn list_events<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _range: TimeRange,
+    ) -> BoxFuture<'a, Result<Vec<CalendarEvent>>> {
+        unsupported("list_events")
+    }
+
+    /// Creates `event` (its `id` is empty) in `event.calendar_id` and returns
+    /// it as stored, with `id` and `etag`.
+    fn create_event<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        unsupported("create_event")
+    }
+
+    /// Replaces the event with `event.id`; `event.etag` must be the one last
+    /// seen, else `ErrorKind::Conflict`. Returns the event as stored.
+    fn update_event<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        unsupported("update_event")
+    }
+
+    /// Deletes an event. `etag` as for [`update_event`](Self::update_event);
+    /// `None` deletes whatever version is there.
+    fn delete_event<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _calendar: &'a CalendarId,
+        _event: &'a CalendarEventId,
+        _etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("delete_event")
+    }
 }
 
 /// Keys of the options of [`BackendFactory::create_with`].
@@ -232,8 +412,10 @@ pub trait BackendFactory: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attachment::AttachmentUpload;
+    use crate::calendar::{CalendarEvent, CalendarEventId, CalendarId, TimeRange};
     use crate::error::{Error, ErrorKind};
-    use crate::model::AccountId;
+    use crate::model::{AccountId, AttachmentId, MessageId, OutgoingMessage, ReactionAction};
 
     /// A backend that knows one account and nothing else.
     struct Fake;
@@ -368,5 +550,71 @@ mod tests {
             assert_eq!(option::policy(&options), policy);
         }
         assert_eq!(option::policy(&BTreeMap::new()), SecurityPolicy::default());
+    }
+
+    #[tokio::test]
+    async fn optional_operations_are_unsupported_by_default() {
+        let b = Fake;
+        let a = AccountId("a1".into());
+        let c = ConversationId("c".into());
+        let m = MessageId("m".into());
+        let unsupported = |e: crate::error::Error| e.kind() == ErrorKind::Unsupported;
+        let upload = AttachmentUpload {
+            name: "f".into(),
+            mime: String::new(),
+            size: 0,
+            bytes_source: crate::attachment::AttachmentSource::Inline(Vec::new()),
+        };
+        assert!(unsupported(
+            b.send_attachment(&a, &c, &upload).await.unwrap_err()
+        ));
+        let att = AttachmentId("x".into());
+        assert!(unsupported(
+            b.fetch_attachment(&a, &c, &att, 1).await.err().unwrap()
+        ));
+        assert!(unsupported(
+            b.fetch_thumbnail(&a, &c, &att, 1).await.err().unwrap()
+        ));
+        assert!(unsupported(
+            b.edit_message(&a, &c, &m, "t", &[]).await.unwrap_err()
+        ));
+        assert!(unsupported(b.delete_message(&a, &c, &m).await.unwrap_err()));
+        assert!(unsupported(
+            b.react(&a, &c, &m, "x", ReactionAction::Add)
+                .await
+                .unwrap_err()
+        ));
+        assert!(unsupported(b.search_people(&a, "q", 5).await.unwrap_err()));
+        assert!(unsupported(b.list_calendars(&a).await.unwrap_err()));
+        assert!(unsupported(
+            b.list_events(&a, TimeRange::default()).await.unwrap_err()
+        ));
+        let ev = CalendarEvent::default();
+        assert!(unsupported(b.create_event(&a, &ev).await.unwrap_err()));
+        assert!(unsupported(b.update_event(&a, &ev).await.unwrap_err()));
+        let (cal, id) = (CalendarId::default(), CalendarEventId::default());
+        assert!(unsupported(
+            b.delete_event(&a, &cal, &id, None).await.unwrap_err()
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_plain_outgoing_message_goes_through_send_message() {
+        let b = Fake; // its send_message answers NotFound, so the path is visible
+        let (a, c) = (AccountId("a1".into()), ConversationId("c".into()));
+        let mut msg = OutgoingMessage {
+            text: "hi".into(),
+            ..OutgoingMessage::default()
+        };
+        let kind = |r: Result<()>| r.unwrap_err().kind();
+        assert_eq!(
+            kind(b.send_message_with(&a, &c, &msg).await),
+            ErrorKind::NotFound
+        );
+        msg.reply_to = Some(MessageId("q".into()));
+        assert_eq!(
+            kind(b.send_message_with(&a, &c, &msg).await),
+            ErrorKind::Unsupported
+        );
     }
 }
