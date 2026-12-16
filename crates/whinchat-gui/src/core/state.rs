@@ -153,7 +153,7 @@ struct AccountJson<'a> {
 struct ConversationJson<'a> {
     id: String,
     backend: &'a str,
-    title: &'a str,
+    title: String,
     kind: &'static str,
     preview: &'a str,
     last_activity_ms: i64,
@@ -211,6 +211,15 @@ impl State {
     }
 
     // ---- texts and settings ----
+
+    /// The notes chat has no title of its own; it gets the translated one.
+    fn display_title(&self, c: &whinchat_protocol::Conversation) -> String {
+        if c.kind == ConversationKind::Notes {
+            self.tr("conversation-notes", None)
+        } else {
+            c.title.clone()
+        }
+    }
 
     pub fn tr(&self, key: &str, args_json: Option<&str>) -> String {
         i18n::translate(&self.loc, key, args_json)
@@ -378,7 +387,7 @@ impl State {
             .conversations
             .iter()
             .find(|c| c.id.0 == raw)?;
-        let (id, title) = (conv.id.clone(), conv.title.clone());
+        let (id, title) = (conv.id.clone(), self.display_title(conv));
         self.unread.remove(encoded);
         self.title = title;
         self.messages.clear();
@@ -552,7 +561,7 @@ impl State {
                         unread: self.unread.get(&id).copied().unwrap_or(0),
                         id,
                         backend: &s.backend,
-                        title: &c.title,
+                        title: self.display_title(c),
                         kind: match c.kind {
                             ConversationKind::Group => "group",
                             ConversationKind::Channel => "channel",

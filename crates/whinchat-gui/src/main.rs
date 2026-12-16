@@ -18,7 +18,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--size <w>x<h>]]"
+                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--size <w>x<h>] [--delay <ms>]]"
             );
             std::process::exit(2);
         }
@@ -61,7 +61,8 @@ fn main() {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
             serde_json::json!({
-                "path": path, "open": options.open, "width": width, "height": height
+                "path": path, "open": options.open, "width": width, "height": height,
+                "delay": options.delay.unwrap_or(1500)
             })
             .to_string(),
         );

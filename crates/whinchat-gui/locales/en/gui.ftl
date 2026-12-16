@@ -87,3 +87,5 @@ language-name-de = Deutsch
 theme-system = System
 theme-light = Light
 theme-dark = Dark
+
+conversation-notes = Notes

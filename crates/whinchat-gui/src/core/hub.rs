@@ -59,6 +59,9 @@ impl Drop for Busy {
     }
 }
 
+/// How long the service needs to show a new endpoint as online.
+const PRESENCE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl Inner {
     /// Changes the state, then tells the UI (after the lock is released).
     fn update<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
@@ -127,6 +130,22 @@ impl Inner {
         let inner = self.clone();
         let handle = self.spawn(async move {
             while let Some(event) = stream.next().await {
+                // The service shows us as online only once the endpoint is
+                // registered, so read the presence again after (re)connecting.
+                if matches!(
+                    event,
+                    whinchat_protocol::Event::Connection(
+                        whinchat_protocol::ConnectionState::Connected
+                    )
+                ) {
+                    let again = inner.clone();
+                    inner.spawn(async move {
+                        tokio::time::sleep(PRESENCE_SETTLE).await;
+                        if let Ok(p) = again.backends[idx].presence().await {
+                            again.update(|s| s.set_presence(idx, p));
+                        }
+                    });
+                }
                 if inner.update(|s| s.apply_event(idx, event)) {
                     inner.reload_conversations(idx).await;
                 }

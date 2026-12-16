@@ -153,6 +153,9 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
     }
 }
 
+/// The conversation id of the notes chat.
+const NOTES_ID: &str = "48:notes";
+
 fn presence_from(availability: &str) -> Presence {
     match availability {
         "Available" | "AvailableIdle" => Presence::Available,
@@ -399,6 +402,18 @@ impl Backend for CorpBackend {
                         });
                     }
                 }
+            }
+            // The notes chat (messages to yourself) exists for every account but
+            // may be missing from the list.
+            if !list.iter().any(|c| c.id.0 == NOTES_ID) {
+                list.push(Conversation {
+                    id: ConversationId(NOTES_ID.to_string()),
+                    title: String::new(),
+                    kind: ConversationKind::Notes,
+                    last_activity_ms: None,
+                    preview: None,
+                    muted: false,
+                });
             }
             Ok(list)
         })

@@ -2972,7 +2972,12 @@ pub async fn list_chats_data(client: &TeamsClient, limit: usize) -> Result<Vec<C
             .or_else(|| p.extra.get("version"))?;
         Some((id.to_string(), v.to_string()))
     }));
-    let backrooms = super::chat_sync::meeting_kinds(client, &meeting_ids).await;
+    // Personal accounts have no meeting backrooms and no chat sync service.
+    let backrooms = if meeting_ids.is_empty() || client.is_personal() {
+        Default::default()
+    } else {
+        super::chat_sync::meeting_kinds(client, &meeting_ids).await
+    };
     // Meeting chats' members as the chat sync listed them (Teams names a
     // meeting chat's roster from its sync, for up to 50 members), with
     // their profiles for the names.

@@ -87,3 +87,5 @@ language-name-de = Deutsch
 theme-system = System
 theme-light = Hell
 theme-dark = Dunkel
+
+conversation-notes = Notizen

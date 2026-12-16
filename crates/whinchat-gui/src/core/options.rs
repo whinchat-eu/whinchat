@@ -21,6 +21,8 @@ pub struct Options {
     pub open: Option<usize>,
     /// With `--screenshot`: window size.
     pub size: Option<(u32, u32)>,
+    /// With `--screenshot`: milliseconds to wait before the picture (default 1500).
+    pub delay: Option<u32>,
 }
 
 impl Options {
@@ -64,6 +66,13 @@ impl Options {
                     o.open = Some(
                         v.parse()
                             .map_err(|_| format!("--open: '{v}' is not a number"))?,
+                    );
+                }
+                "--delay" => {
+                    let v = value("milliseconds")?;
+                    o.delay = Some(
+                        v.parse()
+                            .map_err(|_| format!("--delay: '{v}' is not a number"))?,
                     );
                 }
                 "--size" => {

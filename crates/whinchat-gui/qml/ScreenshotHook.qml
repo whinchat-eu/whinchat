@@ -14,7 +14,7 @@ Item {
     }
 
     Timer {
-        interval: 1500
+        interval: hook.spec ? hook.spec.delay : 1500
         running: hook.spec !== null
         onTriggered: {
             hook.window.width = hook.spec.width
