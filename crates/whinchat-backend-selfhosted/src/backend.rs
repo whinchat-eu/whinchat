@@ -11,8 +11,9 @@ use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
     Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo, Error,
-    ErrorKind, Event, Message, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInPrompt, TransportInfo, Verification, option,
+    ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
+    PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
+    SignInPrompt, TransportInfo, Verification, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -110,10 +111,24 @@ impl Backend for TalkBackend {
     }
 
     fn capabilities(&self) -> Capabilities {
+        // The message actions follow what the server's Talk said it can do
+        // (nothing before it was asked) and the person's switches.
+        let talk = self
+            .inner
+            .known_caps()
+            .filter(crate::actions::TalkCaps::talk);
+        let privacy = self.inner.privacy();
+        let offers = |what: &str| talk.as_ref().is_some_and(|c| c.has(what));
         Capabilities {
             attachments: true,
             read_receipts: true,
             presence: true,
+            replies: offers("chat-replies"),
+            mentions: talk.is_some(),
+            people_search: talk.is_some(),
+            reactions: offers("reactions") && privacy.feature_enabled(feature::REACTIONS),
+            edit_messages: offers("edit-messages") && privacy.feature_enabled(feature::EDIT),
+            delete_messages: offers("delete-messages") && privacy.feature_enabled(feature::EDIT),
             ..Capabilities::default()
         }
     }
@@ -146,6 +161,8 @@ impl Backend for TalkBackend {
                 ),
                 flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
+                flow(feature::REACTIONS, vec![DataCategory::Messages], true),
+                flow(feature::EDIT, vec![DataCategory::Messages], true),
             ],
         }
     }
@@ -195,6 +212,10 @@ impl Backend for TalkBackend {
     ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
         Box::pin(async move {
             self.inner.session_for(account).await?;
+            // (What the server's Talk offers is learnt here, so the
+            // interface finds the message actions in `capabilities` once it
+            // has the room list; a failure shows in the list's own request.)
+            let _ = self.inner.talk_caps().await;
             self.inner.conversations(limit).await
         })
     }
@@ -220,6 +241,70 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             self.inner.send_message(conversation, text).await
+        })
+    }
+
+    fn send_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.send_with(conversation, message).await
+        })
+    }
+
+    fn edit_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        text: &'a str,
+        mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.edit(conversation, message, text, mentions).await
+        })
+    }
+
+    fn delete_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.delete(conversation, message).await
+        })
+    }
+
+    fn react<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        emoji: &'a str,
+        action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.react(conversation, message, emoji, action).await
+        })
+    }
+
+    fn search_people<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        Box::pin(async move {
+            let s = self.inner.session_for(account).await?;
+            self.inner.search_people(&s, query, limit).await
         })
     }
 

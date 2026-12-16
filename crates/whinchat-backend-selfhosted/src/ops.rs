@@ -14,12 +14,13 @@ use serde::Deserialize;
 use serde_json::json;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Conversation, ConversationId, DataCategory, Error, ErrorKind, Message, Presence, Result,
+    Conversation, ConversationId, DataCategory, Error, ErrorKind, Event, Message, Presence, Result,
 };
 
 use crate::client::{Inner, Req, Resp, Session};
 use crate::talk::{
-    ChatMessage, Room, conversation_from, message_from, ocs_data, presence_from, status_for,
+    ChatMessage, Room, change_event, conversation_from, message_from, ocs_data, presence_from,
+    status_for,
 };
 
 const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
@@ -229,7 +230,7 @@ impl Inner {
         s: &Session,
         t: &str,
         last_known: i64,
-    ) -> Result<(Vec<Message>, i64)> {
+    ) -> Result<(Vec<Event>, i64)> {
         if !valid_token(t) {
             return Err(Error::new(ErrorKind::NotFound, "No such conversation"));
         }
@@ -250,11 +251,18 @@ impl Inner {
         }
         let all = parse_messages(&r.ok()?)?;
         let newest = all.iter().map(|m| m.id).fold(last_known, i64::max);
-        let shown = all
+        // New messages, and what the system messages say about older ones:
+        // deletions, edits, reactions.
+        let events = all
             .iter()
-            .filter(|m| !m.is_noise())
-            .map(|m| message_from(m, t, &s.user))
+            .filter_map(|m| {
+                if m.is_noise() {
+                    change_event(m, t, &s.user)
+                } else {
+                    Some(Event::Message(message_from(m, t, &s.user)))
+                }
+            })
             .collect();
-        Ok((shown, newest))
+        Ok((events, newest))
     }
 }

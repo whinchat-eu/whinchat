@@ -123,6 +123,7 @@ fn b64(s: &str) -> String {
 }
 
 const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
+const CAPS: &str = "/ocs/v2.php/cloud/capabilities";
 const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
 
 fn rooms_json() -> String {
@@ -802,10 +803,11 @@ async fn security_reports_what_was_negotiated() {
     assert_eq!(info.transport.host, "127.0.0.1");
     b.conversations(&me, 5).await.unwrap();
     b.security(&me, None).await.unwrap();
-    // One handshake-only connection and one for the request; the answer was
-    // kept, and the handshake-only one sent no request.
-    assert_eq!(mock.accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
-    assert_eq!(mock.requests().len(), 1);
+    // One handshake-only connection and two for the requests (the room list
+    // and the capabilities); the answer was kept, and the handshake-only one
+    // sent no request.
+    assert_eq!(mock.accepted.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert_eq!(mock.requests().len(), 2);
     let info = b
         .security(&me, Some(&ConversationId("r1".into())))
         .await
@@ -1084,7 +1086,8 @@ async fn instances_share_nothing() {
         ErrorKind::NotFound
     );
     assert_eq!(c.accounts().await.unwrap()[0].id, idc);
-    assert_eq!((m1.requests().len(), m2.requests().len()), (1, 1));
+    // (The room list and the server's capabilities, once.)
+    assert_eq!((m1.requests().len(), m2.requests().len()), (2, 2));
     // Policy and privacy are per instance too.
     a.set_security_policy(&ida, &SecurityPolicy::default())
         .await
@@ -1210,13 +1213,15 @@ async fn a_server_that_fails_the_handshake_is_not_reached_and_nothing_is_vouched
         let e = b.conversations(&me, 5).await.unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Network);
     }
-    assert_eq!(accepted.load(Ordering::SeqCst), 3);
+    // (The first call also tries the server's capabilities once, which a
+    // failure keeps from repeating for the retry time.)
+    assert_eq!(accepted.load(Ordering::SeqCst), 4);
     // security() makes one handshake-only attempt, and does not repeat a
     // failed one for the retry time.
     let t = b.security(&me, None).await.unwrap().transport;
     assert!(t.secure && t.tls_version.is_none() && t.key_exchange.is_none() && !t.post_quantum);
     b.security(&me, None).await.unwrap();
-    assert_eq!(accepted.load(Ordering::SeqCst), 4);
+    assert_eq!(accepted.load(Ordering::SeqCst), 5);
 }
 
 #[tokio::test]
@@ -1271,7 +1276,7 @@ async fn room_tokens_from_the_server_never_reach_a_path() {
     assert!(
         mock.requests()
             .iter()
-            .all(|r| r.path == ROOMS || r.path == format!("{CHAT}/good1")),
+            .all(|r| r.path == ROOMS || r.path == CAPS || r.path == format!("{CHAT}/good1")),
         "{:?}",
         mock.requests()
     );
