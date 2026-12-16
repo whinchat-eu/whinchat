@@ -5,7 +5,7 @@
 //! source files; they depend on `fsutil` and `ui` (a settings field) and nothing
 //! else of the front end.
 
-#![allow(dead_code, clippy::all, clippy::pedantic)]
+#![allow(dead_code, unexpected_cfgs, clippy::all, clippy::pedantic)]
 
 #[path = "../../crates/whinchat-gui/src/core/fsutil.rs"]
 pub mod fsutil;
@@ -38,6 +38,18 @@ pub mod ui;
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
+
+/// The message cache's segment reader, compiled from its own source files; they depend on
+/// `crate::core::fsutil` (re-exported here) and the protocol crate.
+pub mod core {
+    pub use crate::fsutil;
+}
+#[path = "../../crates/whinchat-gui/src/core/cache/crypto.rs"]
+pub mod crypto;
+#[path = "../../crates/whinchat-gui/src/core/cache/record.rs"]
+pub mod record;
+#[path = "../../crates/whinchat-gui/src/core/cache/segment.rs"]
+pub mod segment;
 
 use std::path::PathBuf;
 

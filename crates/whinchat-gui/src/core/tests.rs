@@ -24,6 +24,7 @@ use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
 
+mod cache;
 mod notify;
 mod process;
 mod settingsio;
@@ -859,6 +860,7 @@ struct Fake {
     policy_gate: Gate<()>,
     accounts_gate: Gate<()>,
     messages_error: Mutex<Option<ErrorKind>>,
+    convs_error: Mutex<Option<ErrorKind>>,
     sign_out_error: Mutex<Option<ErrorKind>>,
     privacy_error: Mutex<Option<ErrorKind>>,
     presence: Mutex<Presence>,
@@ -905,6 +907,7 @@ impl Fake {
             policy_gate: Mutex::new(None),
             accounts_gate: Mutex::new(None),
             messages_error: Mutex::new(None),
+            convs_error: Mutex::new(None),
             sign_out_error: Mutex::new(None),
             privacy_error: Mutex::new(None),
             presence: Mutex::new(Presence::Busy),
@@ -1094,6 +1097,9 @@ impl Backend for Fake {
         Box::pin(async move {
             self.log(format!("conversations {limit}"));
             self.check_policy()?;
+            if let Some(k) = *self.convs_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             Ok(self.convs.lock().unwrap().clone())
         })
     }

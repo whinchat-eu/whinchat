@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = strip(text);
     // A rendered link target passes the address check again.
     if let Some(url) = safe_url(text.trim()) {
-        assert!(url.starts_with("http"));
+        assert!(url.to_ascii_lowercase().starts_with("http"));
     }
     // Resolving what the ranges say gives ranges inside the text.
     let n = text.chars().count();

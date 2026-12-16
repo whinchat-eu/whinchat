@@ -6,6 +6,7 @@
 //! unit-testable.
 
 mod backup;
+pub mod cache;
 mod calendar;
 pub mod demo;
 #[cfg(target_os = "linux")]
@@ -136,6 +137,28 @@ pub enum Command {
     SetCheckUpdates(bool),
     /// Hides the notice of the shown version.
     DismissUpdate,
+    /// The retention of one account's message cache: `off`, `7d`, `30d`, `1y`, `forever`.
+    SetCacheRetention(String, String),
+    /// Deletes the cache of one account.
+    ClearCache(String),
+    /// Deletes the caches of all accounts.
+    ClearAllCaches,
+    /// Reads the cache numbers again (the settings page was opened).
+    RefreshCache,
+    /// The global search; `filters` is JSON, see `docs/gui-contract.md`.
+    Search {
+        query: String,
+        filters: String,
+    },
+    ClearSearch,
+    /// Opens a conversation at one message (from a search hit).
+    OpenMessage {
+        account: String,
+        conversation: String,
+        message: String,
+    },
+    /// The interface scrolled to the message of `jump_message`.
+    ClearJump,
     /// Notification settings, the pause, and what the notifications need from the window.
     Notify(NotifyCommand),
     /// Starts the host process of an account again (after it failed).
@@ -276,6 +299,12 @@ pub struct Snapshot {
     /// JSON of the second pane's conversation, `""` for none.
     pub second: String,
     pub focused_pane: i32,
+    /// `{"query", "building", "total", "hits": [...]}` of the global search, `""` for none.
+    pub search_json: String,
+    /// `{"available", "building", "indexed", "accounts": [...]}` of the message cache.
+    pub cache_json: String,
+    /// The message the interface scrolls to once, `""` for none.
+    pub jump_message: String,
     /// The process of the selected conversation's account, see `AccountsModel.processState`;
     /// `""` without a process.
     pub current_process_state: String,
@@ -312,6 +341,8 @@ pub struct LocalPaths {
     pub backup: Option<PathBuf>,
     /// `update-state.json`: the update check's opt-in, last request and notice.
     pub update_state: Option<PathBuf>,
+    /// `<data>/whinchat/cache`: the encrypted message cache; `delete_all` removes it.
+    pub cache_dir: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -362,6 +393,7 @@ impl LocalPaths {
             profile_dir: None,
             backup: Some(dir.join("settings-backup.json")),
             update_state: Some(dir.join("update-state.json")),
+            cache_dir: None,
         }
     }
 
@@ -383,6 +415,7 @@ impl LocalPaths {
         if let Some(d) = &data {
             self.backup = Some(d.join("settings-backup.json"));
         }
+        self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));
@@ -417,6 +450,9 @@ pub struct CoreConfig {
     pub release_provider: Option<Arc<dyn update::ReleaseProvider>>,
     /// The version the update check compares with; `None` is this program's own.
     pub app_version: Option<String>,
+    /// Where the message cache keeps its keys; `None` has no cache (demo, tests). The
+    /// real one is the OS keyring, tests hand in a fake.
+    pub key_store: Option<Arc<dyn cache::KeyStore>>,
     /// Where notifications go; `None` shows none (tests).
     pub notify_sink: Option<Arc<dyn notify::NotificationSink>>,
     /// The time and the zone of the local time; `None` is the system's time in UTC.
