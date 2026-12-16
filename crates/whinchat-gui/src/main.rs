@@ -18,7 +18,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]"
+                "usage: whinchat [--demo] [--lang en|de] [--theme system|light|dark] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--size <w>x<h>]]"
             );
             std::process::exit(2);
         }
@@ -57,6 +57,15 @@ fn main() {
         Arc::new(bridge::app::notify_change),
     );
     bridge::app::install_core(core);
+    if let Some(path) = &options.screenshot {
+        let (width, height) = options.size.unwrap_or((1040, 680));
+        bridge::app::install_screenshot(
+            serde_json::json!({
+                "path": path, "open": options.open, "width": width, "height": height
+            })
+            .to_string(),
+        );
+    }
 
     let mut app = QGuiApplication::new();
     let mut engine = QQmlApplicationEngine::new();

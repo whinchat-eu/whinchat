@@ -128,4 +128,7 @@ ApplicationWindow {
     SettingsDialog {
         id: settings
     }
+    ScreenshotHook {
+        window: win
+    }
 }

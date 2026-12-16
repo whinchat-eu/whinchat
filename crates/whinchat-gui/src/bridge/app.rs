@@ -31,6 +31,7 @@ pub mod qobject {
         #[qproperty(QString, theme)]
         #[qproperty(i32, revision)]
         #[qproperty(bool, busy)]
+        #[qproperty(QString, screenshot_spec, cxx_name = "screenshotSpec")]
         type App = super::AppRust;
 
         /// Connects the object to the core; call once when the UI is up.
@@ -86,11 +87,18 @@ use whinchat_protocol::AccountKind;
 use crate::core::{Command, Core};
 
 static CORE: OnceLock<Arc<Core>> = OnceLock::new();
+/// JSON of the `--screenshot` test hook (empty in normal runs).
+static SCREENSHOT: OnceLock<String> = OnceLock::new();
 static UI: Mutex<Option<CxxQtThread<qobject::App>>> = Mutex::new(None);
 
 /// Hands the core to the bridge; call before the QML engine loads.
 pub fn install_core(core: Arc<Core>) {
     let _ = CORE.set(core);
+}
+
+/// Hands the test hook's settings to QML; call before the engine loads.
+pub fn install_screenshot(spec_json: String) {
+    let _ = SCREENSHOT.set(spec_json);
 }
 
 /// Called by the core, from any thread, when its state changed.
@@ -119,6 +127,7 @@ pub struct AppRust {
     theme: QString,
     revision: i32,
     busy: bool,
+    screenshot_spec: QString,
 }
 
 fn core() -> Option<&'static Arc<Core>> {
@@ -132,8 +141,10 @@ fn send(command: Command) {
 }
 
 impl qobject::App {
-    pub fn init(self: Pin<&mut Self>) {
+    pub fn init(mut self: Pin<&mut Self>) {
         *UI.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(self.qt_thread());
+        let spec = SCREENSHOT.get().map_or("", String::as_str);
+        self.as_mut().set_screenshot_spec(QString::from(spec));
         self.refresh();
     }
 

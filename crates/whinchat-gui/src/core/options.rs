@@ -15,6 +15,12 @@ pub struct Options {
     pub theme: Option<String>,
     /// Settings file instead of the default.
     pub settings: Option<PathBuf>,
+    /// Test hook: save a picture of the window to this file and quit.
+    pub screenshot: Option<PathBuf>,
+    /// With `--screenshot`: open the n-th conversation first (0 is the first).
+    pub open: Option<usize>,
+    /// With `--screenshot`: window size.
+    pub size: Option<(u32, u32)>,
 }
 
 impl Options {
@@ -52,6 +58,22 @@ impl Options {
                     o.theme = Some(v);
                 }
                 "--settings" => o.settings = Some(PathBuf::from(value("a path")?)),
+                "--screenshot" => o.screenshot = Some(PathBuf::from(value("a path")?)),
+                "--open" => {
+                    let v = value("a number")?;
+                    o.open = Some(
+                        v.parse()
+                            .map_err(|_| format!("--open: '{v}' is not a number"))?,
+                    );
+                }
+                "--size" => {
+                    let v = value("WIDTHxHEIGHT")?;
+                    let size = v
+                        .split_once('x')
+                        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                    o.size =
+                        Some(size.ok_or_else(|| format!("--size: '{v}' is not WIDTHxHEIGHT"))?);
+                }
                 _ => {}
             }
         }

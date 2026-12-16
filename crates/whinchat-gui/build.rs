@@ -35,7 +35,11 @@ fn main() {
     let (qml, assets): (Vec<_>, Vec<_>) = files
         .iter()
         .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .partition(|p| p.ends_with(".qml"));
+        .partition(|p| {
+            std::path::Path::new(p)
+                .extension()
+                .is_some_and(|e| e == "qml")
+        });
     // `Theme` (tokens) and `Util` (helpers) are singletons besides `App`.
     let qml = qml
         .into_iter()
