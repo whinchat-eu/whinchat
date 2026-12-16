@@ -9,10 +9,11 @@ use std::sync::Arc;
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
-    Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo, Error,
-    ErrorKind, Event, Message, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInPrompt, TransportInfo, Verification, option,
+    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Calendar,
+    CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation, ConversationId,
+    DataCategory, DataFlow, DataSheet, EndToEndInfo, Error, ErrorKind, Event, Message, Presence,
+    PrivacySettings, Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
+    TransportInfo, Verification, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -114,6 +115,9 @@ impl Backend for TalkBackend {
             attachments: true,
             read_receipts: true,
             presence: true,
+            calendar: true,
+            calendar_read: true,
+            calendar_write: true,
             ..Capabilities::default()
         }
     }
@@ -146,6 +150,9 @@ impl Backend for TalkBackend {
                 ),
                 flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
+                // CalDAV, on the same host with the same app password.
+                flow(feature::CALENDAR, vec![DataCategory::Calendar], true),
+                flow(feature::CALENDAR_SYNC, vec![DataCategory::Calendar], true),
             ],
         }
     }
@@ -249,6 +256,62 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             self.inner.set_presence(presence).await
+        })
+    }
+
+    fn list_calendars<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<Calendar>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.calendars().await
+        })
+    }
+
+    fn list_events<'a>(
+        &'a self,
+        account: &'a AccountId,
+        range: TimeRange,
+    ) -> BoxFuture<'a, Result<Vec<CalendarEvent>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.events(range).await
+        })
+    }
+
+    fn create_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.create(event).await
+        })
+    }
+
+    fn update_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        event: &'a CalendarEvent,
+    ) -> BoxFuture<'a, Result<CalendarEvent>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.update(event).await
+        })
+    }
+
+    fn delete_event<'a>(
+        &'a self,
+        account: &'a AccountId,
+        calendar: &'a CalendarId,
+        event: &'a CalendarEventId,
+        etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.delete(calendar, event, etag).await
         })
     }
 

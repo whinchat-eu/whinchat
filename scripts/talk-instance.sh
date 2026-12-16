@@ -53,7 +53,7 @@ owned() {
   [ "$("$CONTAINER" "$1" inspect --format "$_f" "$2" 2>/dev/null || true)" = 1 ]
 }
 
-occ() { "$CONTAINER" exec -u www-data "$NAME" php occ "$@"; }
+occ() { "$CONTAINER" exec -u 33 "$NAME" php occ "$@"; }
 
 # api METHOD PATH USER PASSWORD [curl args...]; credentials never appear in argv.
 api() {
@@ -192,13 +192,13 @@ provision() {
     U=$(upper "$u"); eval "pw=\$PW_$U"
     if ! occ user:info "$u" >/dev/null 2>&1; then
       log "creating user $u"
-      OC_PASS=$pw "$CONTAINER" exec -u www-data -e OC_PASS "$NAME" php occ user:add \
+      OC_PASS=$pw "$CONTAINER" exec -u 33 -e OC_PASS "$NAME" php occ user:add \
         --password-from-env --display-name="Demo $u" "$u" >/dev/null
     fi
     occ user:setting "$u" settings email "$u@example.invalid" >/dev/null
     eval "ap=\${APP_$U:-}"
     if [ -z "$ap" ]; then
-      ap=$(OC_PASS=$pw "$CONTAINER" exec -u www-data -e OC_PASS "$NAME" php occ user:auth-tokens:add \
+      ap=$(OC_PASS=$pw "$CONTAINER" exec -u 33 -e OC_PASS "$NAME" php occ user:auth-tokens:add \
         --password-from-env --name "$PREFIX" "$u" | tail -n 1)
       [ -n "$ap" ] || die "no app password for $u"
       eval "APP_$U=\$ap"

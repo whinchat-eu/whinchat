@@ -1488,6 +1488,7 @@ checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -2101,6 +2102,15 @@ dependencies = [
  "serde",
  "thiserror 1.0.69",
  "which",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -3480,7 +3490,9 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "directories",
  "futures",
+ "jiff",
  "keyring-core",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",

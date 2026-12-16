@@ -57,8 +57,11 @@
 //! encrypted: `SecurityInfo` says so.
 
 mod backend;
+mod calendar_caldav;
 mod client;
+mod dav_xml;
 mod events;
+mod ical;
 mod login;
 mod observe;
 mod ops;
@@ -124,6 +127,41 @@ pub mod fuzzing {
                     crate::server::Server::parse(s.as_str(), policy).ok(),
                     Some(s)
                 );
+            }
+        }
+    }
+
+    /// An iCalendar resource: parsed, expanded for two ranges, patched.
+    pub fn ical_parse(data: &[u8]) {
+        let Ok(text) = std::str::from_utf8(data) else {
+            return;
+        };
+        let Ok(root) = crate::ical::parse(text) else {
+            return;
+        };
+        for range in [
+            whinchat_protocol::TimeRange {
+                start_ms: 0,
+                end_ms: 4_102_444_800_000,
+            },
+            whinchat_protocol::TimeRange {
+                start_ms: 1_700_000_000_000,
+                end_ms: 1_700_000_000_000 + 40 * 86_400_000,
+            },
+        ] {
+            let _ = crate::ical::events_in_range(&root, range);
+        }
+        // Writing what was read parses again.
+        let written = crate::ical::write(&root);
+        assert!(crate::ical::parse(&written).is_ok() || written.is_empty());
+        let _ = crate::ical::patch_object(text, &whinchat_protocol::CalendarEvent::default(), 0);
+    }
+
+    /// A WebDAV `multistatus` answer.
+    pub fn caldav_multistatus(data: &[u8]) {
+        if let Ok(list) = crate::dav_xml::multistatus(data) {
+            for r in &list {
+                let _ = (r.text("getetag"), r.text_raw("calendar-data"));
             }
         }
     }
