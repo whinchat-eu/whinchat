@@ -22,6 +22,12 @@ pub mod state {
         format!("{account}|{conversation}")
     }
 }
+/// The Markdown reader and the mention resolver of the composer (`core/markdown.rs`,
+/// `core/mention.rs`): pure functions of text, compiled from their own files.
+#[path = "../../crates/whinchat-gui/src/core/markdown.rs"]
+pub mod markdown;
+#[path = "../../crates/whinchat-gui/src/core/mention.rs"]
+pub mod mention;
 #[path = "../../crates/whinchat-gui/src/core/notify.rs"]
 pub mod notify;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]
@@ -32,8 +38,6 @@ pub mod ui;
 pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
-#[path = "../../crates/whinchat-gui/src/core/ui.rs"]
-pub mod ui;
 
 use std::path::PathBuf;
 

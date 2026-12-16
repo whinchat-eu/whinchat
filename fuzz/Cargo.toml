@@ -158,3 +158,10 @@ path = "fuzz_targets/caldav_multistatus.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "markdown_render"
+path = "fuzz_targets/markdown_render.rs"
+test = false
+doc = false
+bench = false

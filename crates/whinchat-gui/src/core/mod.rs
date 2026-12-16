@@ -13,6 +13,8 @@ pub mod desktop;
 mod fsutil;
 mod hub;
 mod i18n;
+pub mod markdown;
+pub mod mention;
 pub mod notify;
 pub mod options;
 pub mod process;
@@ -30,6 +32,7 @@ mod traffic;
 mod trayicon;
 pub mod ui;
 pub mod update;
+mod vault;
 mod wipe;
 
 use std::path::PathBuf;
