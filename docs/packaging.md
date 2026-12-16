@@ -10,6 +10,8 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | Build the Flatpak (optionally `--install` for the user) | `scripts/flatpak-build.sh` |
 | Arch package with a local tarball, `tar -tf`, namcap | `scripts/pkgbuild-build.sh` |
 | Release: checksum into `PKGBUILD`, regenerate `.SRCINFO` | `scripts/pkgbuild-checksum.sh` |
+| Everything above in one run, with checks (about 30 minutes) | `scripts/package-check.sh` |
+| Replace the placeholder repository URL (one command) | `scripts/set-repository-url.sh URL` |
 
 ## Flatpak (`packaging/flatpak`)
 
@@ -23,7 +25,8 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
   all `libQt6*` of both into one directory and a small `qmake-wrapper` script answers
   `QT_INSTALL_LIBS` with it (`CXXFLAGS=-I/app/include` adds the WebEngine headers). The crates
   `libdbus-sys` (vendored libdbus) and `openssl-sys` (system OpenSSL of the runtime) need
-  nothing else. Only `whinchat-gui` is built; the CLI is not in the Flatpak.
+  nothing else. `whinchat-gui`, `whinchat-host` and `whinchat-decoder` are built and installed (the
+  GUI starts the other two from `/app/bin`); the CLI is not in the Flatpak.
 - Cargo runs offline from `cargo-sources.json` (vendored from `Cargo.lock`).
 
 ### Permissions (`finish-args`)
@@ -36,7 +39,14 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | `--talk-name=org.freedesktop.secrets` | Secret Service (tokens). The crate talks to it directly, so the name is needed. |
 | `--talk-name=org.freedesktop.Notifications` | tested: without it the name is invisible in the sandbox. The app notifies through the portal (`org.freedesktop.portal.Notification`, reachable without any permission) and falls back to this older interface when there is no portal; keep the line for that fallback. |
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon (StatusNotifierItem, through Qt): Qt registers its icon with the watcher. Without the name the tray is not shown and the window closes normally (no crash). Not verified in a running Flatpak (no desktop session on the build machine); if the icon does not appear, the item's own bus name `org.kde.StatusNotifierItem-*` may need `--own-name` as well. |
+| `--env=QTWEBENGINEPROCESS_PATH=/app/bin/QtWebEngineProcess` | where the BaseApp's WebEngine helper is. |
 | `QTWEBENGINE_DISABLE_SANDBOX=1` | Chromium's own sandbox cannot nest in Flatpak; the Flatpak sandbox is the boundary. |
+
+The KDE runtime adds, on its own, `xdg-config/kdeglobals:ro` (theme) and the bus names
+`org.kde.kconfig.notify`, `org.kde.KGlobalSettings` and `com.canonical.AppMenu.Registrar`;
+they are not in the manifest (`flatpak info --show-permissions` shows them).
+`scripts/package-check.sh` fails if the installed app gets any other `filesystems=`,
+`devices=...all`, session or system bus socket, SSH agent, and so on.
 
 The secret portal (`ashpd` is in the dependency tree) needs no permission, but the
 keyring crate uses the Secret Service name directly.
@@ -47,7 +57,8 @@ chosen by the user must come through the document portal.
 ### The app's own sandbox inside Flatpak
 
 Checked on the build machine inside a running Flatpak sandbox (kernel 7.x, Landlock
-ABI 11): `landlock_create_ruleset` works, and a `seccomp(SECCOMP_SET_MODE_FILTER)` filter
+ABI 11; the processes of `whinchat-host` and `whinchat-decoder` apply it to themselves,
+see `docs/sandbox.md`): `landlock_create_ruleset` works, and a `seccomp(SECCOMP_SET_MODE_FILTER)` filter
 installs on top of Flatpak's own filter (filters stack; the stricter result wins).
 Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `keyctl`,
 `perf_event_open`) but not the Landlock calls. Requirements:
@@ -76,25 +87,101 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
   installed. Missing build dependencies make `makepkg` stop; install them yourself.
 - Cargo uses its own `CARGO_HOME` under `$srcdir`; the user's registry stays untouched.
 
-## Verified so far (first pass)
+## Verified (second pass)
 
-- Flatpak builds offline (`scripts/flatpak-build.sh --install`) and the app starts in
-  the sandbox: `flatpak run --env=QT_QPA_PLATFORM=offscreen --filesystem=<scratch>
-  eu.whinchat.Whinchat --demo --screenshot <scratch>/fp.png --delay 1500` (the extra
-  `--filesystem` on the command line only lets the sandbox write the PNG; it is not in
-  the manifest). The sign-in window (Qt WebEngine) renders too.
-- `appstreamcli validate --no-net` and `desktop-file-validate` pass. With network the
-  validator warns that the placeholder URLs (`whinchat.eu/screenshots`, the issue tracker)
-  do not exist yet.
-- Arch: `makepkg` including `check()` (all workspace tests) passes with the real
-  checksum of the local tarball.
+All checks run by `scripts/package-check.sh`, on a CachyOS machine with Plasma, kernel 7.x
+(Landlock ABI 11), 6 build jobs. Scratch data lived on a disk, not on the tmpfs.
+
+- Crate sources: `cargo-sources.json` regenerated from the then current `Cargo.lock`; the
+  committed file was stale (about 3100 lines changed). The script now fails when the file
+  does not match `Cargo.lock`.
+- Flatpak builds offline (KDE 6.11 runtime, `io.qt.qtwebengine.BaseApp//6.11`,
+  `rust-stable//25.08`). Build time (Rust release build of the three programs, Qt link and
+  install): about 6 minutes on a warm download cache (Runtimes, BaseApp and crates already
+  local); the first run adds the downloads (runtimes and BaseApp, a few GB).
+- Sizes: bundle (`flatpak build-bundle`, without the runtimes) 132 MB; installed app
+  458 MB (the BaseApp's Qt WebEngine is most of it); `whinchat` 85 MB, `whinchat-host`
+  77 MB, `whinchat-decoder` 3 MB, all stripped. Arch package 56 MB compressed
+  (`whinchat` 89 MB, `whinchat-host` 79 MB, `whinchat-cli` 22 MB, `whinchat-decoder` 3 MB).
+- The app starts in its own Flatpak sandbox: `flatpak run --env=QT_QPA_PLATFORM=offscreen
+  eu.whinchat.Whinchat --demo --screenshot <png> --delay 1500` writes a correct picture of
+  the demo window (checked by eye).
+- Process isolation inside the Flatpak: `whinchat-host --backend {corp,talk,matrix}
+  --list-profiles` prints `sandbox <backend>: landlock abi 11, files on, tcp on ports [],
+  scope on, seccomp Kill, hardened on` and ends with status 0, so Landlock and seccomp work
+  on top of Flatpak's own filter. A host process built without the GUI in a bare Flatpak
+  (same runtime) gave the same line.
+- Metainfo: `appstreamcli validate --no-net` passes (one pedantic hint: the id has upper
+  case letters, which Flathub accepts for reverse-DNS ids). `desktop-file-validate`
+  passes. With network the validator complains about the placeholder URLs (issue tracker,
+  screenshots): they do not exist yet. `flatpak-builder-lint` is not installed; run it
+  before a Flathub submission.
+- Arch: `makepkg` with the real checksum of the local tarball (`git archive`), `cargo fetch`
+  and `--frozen` build work; the file list has `whinchat`, `whinchat-host`,
+  `whinchat-decoder`, `whinchat-cli`, the desktop file, the metainfo, the icons (8 PNG sizes
+  and the SVG) and `LICENSE`, `THIRD-PARTY-LICENSES.md`, `BRANDING-LICENSE`. Extracted to a
+  scratch folder the binaries have no unresolved libraries (`ldd`), the GUI starts offscreen
+  in the demo and writes its picture, `whinchat-host` reports the same sandbox line and
+  `whinchat-cli --help` works. The package was not installed.
+- Dependencies of the PKGBUILD were checked with `readelf -d`: the first draft listed
+  `openssl` (not linked) and missed `sqlite` (linked dynamically); fixed. `qt6-wayland`
+  is an optional dependency.
+
+### Findings that need a fix outside the packaging
+
+These were found while packaging; they are not changed by the packaging commits.
+
+1. **Release build of `whinchat-gui` fails** at the state of this pass (26a5078): in
+   `crates/whinchat-gui/src/main.rs` the imports of `TalkFactory` and `MatrixFactory` are
+   behind `#[cfg(debug_assertions)]`, but `profile_dir()` and `staging_resolver()` use them
+   in every build (`cannot find type TalkFactory in this scope`). Fix: remove the two
+   `#[cfg(debug_assertions)]` lines above those imports. Until then neither package builds
+   as a real release; the checks above used a release build with
+   `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` (the only difference to a release is that
+   the in-process debug paths are compiled in; the host and decoder sandbox checks do not
+   depend on it).
+2. **`whinchat-decoder` is killed by seccomp (SIGSYS, status 159) in the Flatpak** when it
+   ends: the kernel audit log shows `syscall=131` (`sigaltstack`), which the decoder's
+   system call list (`DECODER` in `crates/whinchat-sandbox/src/syscalls.rs`) does not have
+   (the host list has it). The same binary built with the host's newer Rust ends with
+   status 0 on Arch; the Flatpak uses the Rust of the SDK extension (1.98), whose runtime
+   calls `sigaltstack` on exit. Fix: add `libc::SYS_sigaltstack` to `DECODER` (harmless:
+   it can only set the stack for the signal handler of the process itself). The check
+   `decoder ... ends cleanly` in `package-check.sh` fails until then.
+3. **Tray icon does not appear** in the Flatpak (KDE session, Wayland): the app prints
+   `ERROR: No native Menu implementation available. Qt Labs Platform requires Qt Widgets on
+   this setup.` and no `org.kde.StatusNotifierItem-*` name is registered. The cause is
+   `Platform.Menu` in `qml/Tray.qml`: Qt Labs Platform needs a platform menu from the
+   theme or a `QApplication`; the app is a `QGuiApplication`. The same error appeared with
+   the `kde`, `generic`, `gtk3` and `xdgdesktopportal` platform themes. Not tested on the
+   host outside the Flatpak (no release GUI build of this state), so it may affect Arch too.
+   The `--talk-name=org.kde.StatusNotifierWatcher` line is unchanged; whether
+   `--own-name=org.kde.StatusNotifierItem-*` is needed can only be tested once the menu works.
+4. Without a release profile the binaries are large (`profile.release` has no `lto`, no
+   `codegen-units = 1`, no `panic = abort` and relies on `strip` of the packager). Not a bug;
+   a size option for later.
 
 ## Not done yet
 
 - Real screenshots and URLs in the metainfo, the release source (git tag and commit)
-  in the Flatpak manifest, Flathub submission.
-- `namcap` is not installed on the build machine; run it where available.
-- The app's own Landlock/seccomp sandbox (the notes above are what that code must respect).
-- Notifications (portal, older interface), the tray icon and the launcher badge are written
-  but could not be tried in a desktop session; see `docs/gui-contract.md` ("Notifications").
+  in the Flatpak manifest, Flathub submission. The repository URL is a placeholder in two
+  files (`_repo` in the PKGBUILD, the bug tracker in the metainfo); replace it with
+  `scripts/set-repository-url.sh https://.../whinchat`.
+- `namcap` and `flatpak-builder-lint` are not installed on the build machine
+  (not installed on purpose); run them where available.
+- Notifications through the portal and the launcher badge could not be tried end to end.
 - No `.deb`/`.rpm`, no AppImage, no CI job for the packages.
+
+## Rebuild recipe (about 30 minutes)
+
+```sh
+export WHINCHAT_PKG_WORK=$HOME/whinchat-pkg     # disk, about 25 GB; not a small tmpfs
+git switch <branch> && git status                # the packages are built from HEAD
+scripts/package-check.sh --nocheck               # both packages; --keep leaves the Flatpak installed
+# only one of them:
+scripts/package-check.sh --flatpak-only
+scripts/package-check.sh --arch-only             # with check(): all workspace tests, +10 minutes
+```
+
+If the script says the crate sources were stale, commit the regenerated
+`packaging/flatpak/cargo-sources.json` and run it again. Delete `$WHINCHAT_PKG_WORK` after.

@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# One run that builds both packages from the committed state (HEAD) and checks them.
+#   scripts/package-check.sh [--flatpak-only | --arch-only] [--keep] [--nocheck]
+#     --keep      leave the Flatpak installed (default: uninstall it at the end)
+#     --nocheck   Arch: skip check() (the workspace tests; saves about 10 minutes)
+#     --no-build  only run the checks on what is already built/installed (scratch dir kept)
+# Needs no sudo: the Flatpak goes into the user installation, the Arch package is only
+# built and listed, never installed. Scratch dir: $WHINCHAT_PKG_WORK (default
+# /tmp/whinchat-pkg; put it on a disk with ~25 GB free, not on a small tmpfs).
+# Steps: crate sources fresh? -> metainfo and desktop file valid -> Flatpak build ->
+# permissions are the minimal set -> app starts offscreen -> host and decoder sandbox in
+# the Flatpak -> Arch build -> package has every expected file.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+ID=eu.whinchat.Whinchat
+export WHINCHAT_PKG_WORK=${WHINCHAT_PKG_WORK:-/tmp/whinchat-pkg}
+DO_FLATPAK=1 DO_ARCH=1 KEEP=0 NOCHECK=() BUILD=1
+for a in "$@"; do
+    case $a in
+        --flatpak-only) DO_ARCH=0 ;;
+        --arch-only) DO_FLATPAK=0 ;;
+        --keep) KEEP=1 ;;
+        --nocheck) NOCHECK=(--nocheck) ;;
+        --no-build) BUILD=0 ;;
+        *) echo "usage: $0 [--flatpak-only|--arch-only] [--keep] [--nocheck] [--no-build]" >&2; exit 2 ;;
+    esac
+done
+ok() { printf 'OK    %s\n' "$*"; }
+fail() { printf 'FAIL  %s\n' "$*" >&2; FAILED=1; }
+FAILED=0
+step() { printf '\n== %s\n' "$*"; }
+clean_env() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u DBUS_SESSION_BUS_ADDRESS "$@"; }
+
+step "crate sources are current"
+if [ "$DO_FLATPAK" = 1 ]; then
+    mkdir -p "$WHINCHAT_PKG_WORK"
+    cp packaging/flatpak/cargo-sources.json "$WHINCHAT_PKG_WORK/cargo-sources.before"
+    scripts/flatpak-cargo-sources.sh >/dev/null
+    if cmp -s packaging/flatpak/cargo-sources.json "$WHINCHAT_PKG_WORK/cargo-sources.before"; then
+        ok "cargo-sources.json matches Cargo.lock"
+    else
+        fail "cargo-sources.json was stale and is now regenerated: commit it and rerun (the build uses HEAD)"
+    fi
+fi
+
+step "metainfo and desktop file"
+appstreamcli validate --no-net packaging/flatpak/$ID.metainfo.xml && ok "appstreamcli validate --no-net" || fail "appstreamcli"
+if command -v desktop-file-validate >/dev/null; then
+    desktop-file-validate assets/linux/$ID.desktop && ok "desktop-file-validate" || fail "desktop-file-validate"
+fi
+
+if [ "$DO_FLATPAK" = 1 ]; then
+    step "Flatpak build"
+    start=$SECONDS
+    [ "$BUILD" = 1 ] && scripts/flatpak-build.sh --install
+    echo "build time: $((SECONDS - start)) s"
+
+    step "Flatpak permissions"
+    perms=$(flatpak info --user --show-permissions $ID)
+    echo "$perms"
+    # Nothing wider than docs/packaging.md lists: no files, no all devices, no bus or agent sockets.
+    # (The KDE runtime itself adds xdg-config/kdeglobals:ro for the theme; that one is fine.)
+    if sed 's|xdg-config/kdeglobals:ro;\?||' <<<"$perms" | grep -E '^filesystems=.|^devices=.*all|^sockets=.*(session-bus|system-bus|ssh-auth|pcsc|cups|gpg-agent)|^features=.*(devel|multiarch)' >&2; then
+        fail "permissions wider than the documented set"
+    else
+        ok "no filesystem, no device=all, no bus sockets"
+    fi
+
+    step "Flatpak: files installed"
+    files=$(flatpak run --command=sh $ID -c 'ls /app/bin; ls /app/share/applications /app/share/metainfo /app/share/licenses/'$ID)
+    for f in whinchat whinchat-host whinchat-decoder $ID.desktop $ID.metainfo.xml LICENSE THIRD-PARTY-LICENSES.md; do
+        grep -qx "$f" <<<"$files" && ok "has $f" || fail "missing $f in the Flatpak"
+    done
+
+    # The sandbox checks use scratch XDG folders inside the app, never ~/.var/app data.
+    SCRATCH=$WHINCHAT_PKG_WORK/fp-xdg
+    rm -rf "$SCRATCH"; mkdir -p "$SCRATCH"/{config,data,cache,state}
+    FPRUN=(clean_env flatpak run --filesystem="$SCRATCH"
+        --env=XDG_CONFIG_HOME="$SCRATCH/config" --env=XDG_DATA_HOME="$SCRATCH/data"
+        --env=XDG_CACHE_HOME="$SCRATCH/cache" --env=XDG_STATE_HOME="$SCRATCH/state")
+
+    step "Flatpak: app starts offscreen (demo)"
+    rm -f "$SCRATCH/fp.png"
+    if "${FPRUN[@]}" --env=QT_QPA_PLATFORM=offscreen $ID --demo --screenshot "$SCRATCH/fp.png" --delay 1500 \
+        && [ -s "$SCRATCH/fp.png" ]; then
+        ok "screenshot $(stat -c %s "$SCRATCH/fp.png") bytes"
+    else
+        fail "the GUI did not start in the Flatpak"
+    fi
+
+    step "Flatpak: process isolation (Landlock and seccomp of host and decoder)"
+    for b in corp talk matrix; do
+        out=$("${FPRUN[@]}" --command=whinchat-host $ID --backend "$b" --list-profiles 2>&1) \
+            && grep -q 'landlock abi [0-9]*, files on.*scope on, seccomp Kill' <<<"$out" \
+            && ok "host $b: $out" || fail "host $b sandbox: $out"
+    done
+    # The decoder with an empty input: reports ready and ends with status 0 (a seccomp
+    # kill would show as status 159).
+    if "${FPRUN[@]}" --command=whinchat-decoder $ID </dev/null >"$SCRATCH/decoder.out"; then
+        ok "decoder starts under its sandbox and ends cleanly"
+    else
+        fail "decoder status $? (159 = killed by seccomp)"
+    fi
+
+    if [ "$KEEP" = 0 ]; then
+        flatpak uninstall --user -y $ID >/dev/null && ok "Flatpak uninstalled"
+    fi
+fi
+
+if [ "$DO_ARCH" = 1 ]; then
+    step "Arch package"
+    start=$SECONDS
+    if [ "$BUILD" = 1 ]; then
+        scripts/pkgbuild-build.sh "${NOCHECK[@]}" >"$WHINCHAT_PKG_WORK/arch-build.log" 2>&1 \
+            || { tail -30 "$WHINCHAT_PKG_WORK/arch-build.log" >&2; fail "makepkg failed"; }
+    fi
+    echo "build time: $((SECONDS - start)) s (log: $WHINCHAT_PKG_WORK/arch-build.log)"
+    PKG=$(ls "$WHINCHAT_PKG_WORK"/arch/build/*.pkg.tar.zst 2>/dev/null | grep -v debug | head -1 || true)
+    if [ -n "$PKG" ]; then
+        list=$(pacman -Qlp "$PKG")
+        for f in usr/bin/whinchat usr/bin/whinchat-host usr/bin/whinchat-decoder usr/bin/whinchat-cli \
+            usr/share/applications/$ID.desktop usr/share/metainfo/$ID.metainfo.xml \
+            usr/share/icons/hicolor/scalable/apps/$ID.svg usr/share/icons/hicolor/256x256/apps/$ID.png \
+            usr/share/licenses/whinchat/LICENSE usr/share/licenses/whinchat/THIRD-PARTY-LICENSES.md; do
+            grep -q " /$f\$" <<<"$list" && ok "has /$f" || fail "missing /$f in the package"
+        done
+        LC_ALL=C pacman -Qip "$PKG" | grep -E '^(Name|Version|Installed Size|Depends On)'
+        ls -l "$PKG" | awk '{print "package size: " $5 " bytes"}'
+        if command -v namcap >/dev/null; then namcap "$PKG" || true; else echo "namcap not installed, skipped"; fi
+    fi
+fi
+
+echo
+if [ "$FAILED" = 0 ]; then echo "package-check: all checks passed"; else echo "package-check: FAILURES above" >&2; exit 1; fi
