@@ -1109,8 +1109,11 @@ pub fn recording_seconds(d: &str) -> u64 {
     };
     let hms = rest.split('.').next().unwrap_or_default();
     let parts: Vec<u64> = hms.split(':').map(|x| x.parse().unwrap_or(0)).collect();
-    let s = parts.iter().fold(0u64, |acc, x| acc * 60 + x);
-    days * 86_400 + s
+    // A value from the network may be any number: no overflow.
+    let s = parts
+        .iter()
+        .fold(0u64, |acc, x| acc.saturating_mul(60).saturating_add(*x));
+    days.saturating_mul(86_400).saturating_add(s)
 }
 
 /// The id a recording or transcript message names its call by.
@@ -10637,6 +10640,10 @@ mod paging_and_event_tests {
     fn recap_folds_recordings_into_the_ended_row() {
         assert_eq!(recording_seconds("0:47:40.1234"), 2860);
         assert_eq!(recording_seconds("1:00:01"), 3601);
+        // Fuzzer finding (messages_html crash-96642d4f): many colon parts and a huge
+        // day count overflowed the arithmetic.
+        assert_eq!(recording_seconds(&"1:".repeat(40)), u64::MAX);
+        assert_eq!(recording_seconds("18446744073709551615.0:0:1"), u64::MAX);
         let rec = r#"<URIObject type="Video.2/CallRecording.1" url_thumbnail="https://ams/v1/objects/0-x/views/thumbnail"><RecordingStatus status="Success" code="0"></RecordingStatus><RecordingContent contentTypes="RecordingAndTranscript" timestamp="2026-11-19T04:44:00Z" duration="0:47:40.1" canVideoExpire="True"><item type="onedriveForBusinessVideo" uri="https://x-my.sharepoint.com/rec.mp4" driveId="b!d" driveItemId="01I" /></RecordingContent><Identifiers><Id type="callId" value="c1"/><Id type="AMSDocumentID" value="0-x"/></Identifiers></URIObject>"#;
         let end = "<ended/><callId>c1</callId><meetingDetails><subject>OST TEST</subject><startTime>11/19/2026 04:40:00</startTime><endTime>11/19/2026 05:40:00</endTime></meetingDetails>";
         let raw = vec![
