@@ -233,6 +233,15 @@ pub fn install_default() -> bool {
         .is_some_and(|d| std::ptr::addr_eq(d.kx_groups[0], provider().kx_groups[0]))
 }
 
+/// The DER of the first certificate in `pem` (a root certificate for a
+/// private authority, or a test's); `None` when there is none.
+pub fn pem_to_der(pem: &[u8]) -> Option<Vec<u8>> {
+    use rustls::pki_types::pem::PemObject;
+    CertificateDer::from_pem_slice(pem)
+        .ok()
+        .map(|c| c.as_ref().to_vec())
+}
+
 /// A rustls client configuration for connections made directly (the
 /// WebSocket): [`provider`], TLS 1.2 and 1.3, the system's trust store plus
 /// `extra_roots` (DER; private authorities and tests), no client

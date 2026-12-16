@@ -19,6 +19,7 @@ use crate::client::{Env, Timing, lock};
 use crate::mock::{Mock, Resp, ocs, resp};
 use crate::secret::{MemoryStore, Secret, SecretStore, Stored};
 use crate::server::Server;
+use whinchat_tls::test_server::Offer;
 
 const LAX: SecurityPolicy = SecurityPolicy {
     allow_unprotected: true,
@@ -35,7 +36,6 @@ fn fast() -> Timing {
         backoff_max: Duration::from_millis(40),
         long_poll_secs: 30,
         min_cycle: Duration::from_millis(20),
-        probe_ttl: Duration::from_secs(300),
         probe_retry: Duration::from_secs(300),
     }
 }
@@ -795,14 +795,17 @@ async fn security_reports_what_was_negotiated() {
     let mock = Mock::https();
     mock.on("GET", ROOMS, vec![ocs("[]")]);
     let (b, me, _) = signed_in(&mock);
-    // The first question probes the handshake (once, then it is kept).
+    // No connection yet: the first question makes one that ends after its
+    // handshake (once, then it is kept).
     let info = b.security(&me, None).await.unwrap();
     assert!(info.transport.secure && info.transport.tls_version.is_some());
     assert_eq!(info.transport.host, "127.0.0.1");
     b.conversations(&me, 5).await.unwrap();
     b.security(&me, None).await.unwrap();
-    // One probe connection and one for the request; the answer was kept.
+    // One handshake-only connection and one for the request; the answer was
+    // kept, and the handshake-only one sent no request.
     assert_eq!(mock.accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(mock.requests().len(), 1);
     let info = b
         .security(&me, Some(&ConversationId("r1".into())))
         .await
@@ -834,18 +837,10 @@ async fn an_untrusted_certificate_is_refused() {
     assert!(mock.requests().is_empty());
 }
 
-fn has_ml_kem() -> bool {
-    openssl::version::number() >= 0x3050_0000
-}
-
 #[tokio::test]
 async fn the_hybrid_group_is_offered_and_can_be_required() {
-    if !has_ml_kem() {
-        eprintln!("OpenSSL without ML-KEM; skipped");
-        return;
-    }
     // Only the hybrid is accepted: the handshake succeeds only if it is offered.
-    let mock = Mock::https_with(|b| b.set_groups_list(crate::tls::HYBRID_GROUP).unwrap());
+    let mock = Mock::https_offering(Offer::HybridOnly);
     mock.on("GET", ROOMS, vec![ocs("[]")]);
     let (b, me, _) = signed_in(&mock);
     let strict_pq = SecurityPolicy {
@@ -854,7 +849,10 @@ async fn the_hybrid_group_is_offered_and_can_be_required() {
     };
     b.set_security_policy(&me, &strict_pq).await.unwrap();
     b.conversations(&me, 5).await.unwrap();
+    // The real connection's handshake: no further connection is made.
+    let before = mock.accepted.load(Ordering::SeqCst);
     let t = b.security(&me, None).await.unwrap().transport;
+    assert_eq!(mock.accepted.load(Ordering::SeqCst), before);
     assert_eq!(
         (
             t.tls_version.as_deref(),
@@ -864,20 +862,29 @@ async fn the_hybrid_group_is_offered_and_can_be_required() {
         (Some("TLS 1.3"), Some("X25519MLKEM768"), true)
     );
 
-    // A server without it is refused when the policy requires it.
-    let mock = Mock::https_with(|b| b.set_groups_list("secp384r1").unwrap());
+    // A server without it is refused when the policy requires it, before
+    // the request is written.
+    let mock = Mock::https_offering(Offer::ClassicalOnly);
     mock.on("GET", ROOMS, vec![ocs("[]")]);
     let (b, me, _) = signed_in(&mock);
     b.set_security_policy(&me, &strict_pq).await.unwrap();
     let e = b.conversations(&me, 5).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InsecureConnection);
+    assert!(e.message().contains("post-quantum"), "{e}");
     assert!(mock.requests().is_empty());
+    // security() still says what that server negotiates (a handshake-only
+    // connection is checked against the policy too, so it is refused after
+    // noting its result).
+    let t = b.security(&me, None).await.unwrap().transport;
+    assert!(!t.post_quantum && t.key_exchange.is_some());
+    // Not required: the same server works.
+    b.set_security_policy(&me, &LAX).await.unwrap();
+    b.conversations(&me, 5).await.unwrap();
 }
 
 #[tokio::test]
-async fn tls_1_2_works_and_older_versions_are_refused() {
-    use openssl::ssl::SslVersion;
-    let mock = Mock::https_with(|b| b.set_max_proto_version(Some(SslVersion::TLS1_2)).unwrap());
+async fn tls_1_2_works() {
+    let mock = Mock::https_offering(Offer::Tls12Only);
     mock.on("GET", ROOMS, vec![ocs("[]")]);
     let (b, me, _) = signed_in(&mock);
     b.conversations(&me, 5).await.unwrap();
@@ -890,20 +897,6 @@ async fn tls_1_2_works_and_older_versions_are_refused() {
             .as_deref(),
         Some("TLS 1.2")
     );
-
-    let mock = Mock::https_with(|b| {
-        b.set_cipher_list("DEFAULT:@SECLEVEL=0").unwrap();
-        b.set_security_level(0);
-        b.set_min_proto_version(Some(SslVersion::TLS1)).unwrap();
-        b.set_max_proto_version(Some(SslVersion::TLS1_1)).unwrap();
-    });
-    mock.on("GET", ROOMS, vec![ocs("[]")]);
-    let (b, me, _) = signed_in(&mock);
-    assert_eq!(
-        b.conversations(&me, 5).await.unwrap_err().kind(),
-        ErrorKind::Network
-    );
-    assert!(mock.requests().is_empty());
 }
 
 #[tokio::test]
@@ -1191,7 +1184,7 @@ fn pq() -> SecurityPolicy {
     }
 }
 
-/// A TCP server that takes connections and closes them: every TLS probe fails.
+/// A TCP server that takes connections and closes them: every TLS handshake fails.
 fn deaf_server() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -1206,44 +1199,43 @@ fn deaf_server() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
 }
 
 #[tokio::test]
-async fn a_failed_probe_is_retried_after_the_retry_time_not_kept_for_good() {
-    for (retry_ms, probes) in [(0u64, 3), (60_000, 1)] {
-        let (port, accepted) = deaf_server();
-        let server = format!("https://127.0.0.1:{port}");
-        let secrets = Arc::new(MemoryStore::default());
-        secrets.set(&stored(&server, "alice")).unwrap();
-        let mut e = env(&secrets, None, vec![]);
-        e.timing.probe_retry = Duration::from_millis(retry_ms);
-        let b = TalkBackend::build("p1", e, Some(&server), pq()).unwrap();
-        let me = AccountId("alice".into());
-        for _ in 0..3 {
-            let e = b.conversations(&me, 5).await.unwrap_err();
-            // Refused, and told why: the exchange could not be checked.
-            assert_eq!(e.kind(), ErrorKind::InsecureConnection);
-            assert!(e.message().contains("could not be checked"));
-        }
-        assert_eq!(
-            accepted.load(Ordering::SeqCst),
-            probes,
-            "retry {retry_ms} ms"
-        );
+async fn a_server_that_fails_the_handshake_is_not_reached_and_nothing_is_vouched_for() {
+    let (port, accepted) = deaf_server();
+    let server = format!("https://127.0.0.1:{port}");
+    let secrets = Arc::new(MemoryStore::default());
+    secrets.set(&stored(&server, "alice")).unwrap();
+    let b = TalkBackend::build("p1", env(&secrets, None, vec![]), Some(&server), pq()).unwrap();
+    let me = AccountId("alice".into());
+    for _ in 0..3 {
+        let e = b.conversations(&me, 5).await.unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Network);
     }
+    assert_eq!(accepted.load(Ordering::SeqCst), 3);
+    // security() makes one handshake-only attempt, and does not repeat a
+    // failed one for the retry time.
+    let t = b.security(&me, None).await.unwrap().transport;
+    assert!(t.secure && t.tls_version.is_none() && t.key_exchange.is_none() && !t.post_quantum);
+    b.security(&me, None).await.unwrap();
+    assert_eq!(accepted.load(Ordering::SeqCst), 4);
 }
 
 #[tokio::test]
-async fn a_probe_expires_and_is_made_again() {
-    let mock = Mock::https();
+async fn an_unprotected_server_cannot_meet_a_quantum_safe_policy() {
+    let mock = Mock::http();
     mock.on("GET", ROOMS, vec![ocs("[]")]);
-    let (b, me, _) = signed_in_with(&mock, |t| t.probe_ttl = Duration::ZERO);
-    for _ in 0..3 {
-        b.security(&me, None).await.unwrap();
-    }
-    assert_eq!(mock.accepted.load(Ordering::SeqCst), 3);
-    // Without the PQ requirement a request probes nothing.
-    let (b, me, _) = signed_in_with(&mock, |t| t.probe_ttl = Duration::ZERO);
-    let before = mock.accepted.load(Ordering::SeqCst);
-    b.conversations(&me, 5).await.unwrap();
-    assert_eq!(mock.accepted.load(Ordering::SeqCst), before + 1);
+    let (b, me, _) = signed_in(&mock);
+    b.set_security_policy(
+        &me,
+        &SecurityPolicy {
+            allow_unprotected: true,
+            require_quantum_safe: true,
+        },
+    )
+    .await
+    .unwrap();
+    let e = b.conversations(&me, 5).await.unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InsecureConnection);
+    assert!(mock.requests().is_empty());
 }
 
 #[tokio::test]

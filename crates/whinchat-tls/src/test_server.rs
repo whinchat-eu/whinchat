@@ -58,12 +58,16 @@ impl Authority {
         self.ca_pem.clone()
     }
 
-    fn leaf(&self, host: &str) -> Arc<CertifiedKey> {
+    /// A certificate valid for `names` (DNS names or IP addresses).
+    fn leaf(&self, names: &[&str]) -> Arc<CertifiedKey> {
+        let host = names.join(",");
         let mut issued = self.issued.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(k) = issued.get(host) {
+        if let Some(k) = issued.get(&host) {
             return k.clone();
         }
-        let params = CertificateParams::new(vec![host.to_string()]).unwrap();
+        let params =
+            CertificateParams::new(names.iter().map(ToString::to_string).collect::<Vec<_>>())
+                .unwrap();
         let key = KeyPair::generate().unwrap();
         let cert = params.signed_by(&key, &self.issuer).unwrap();
         let signing = aws_lc_rs::default_provider()
@@ -76,14 +80,18 @@ impl Authority {
             vec![CertificateDer::from(cert.der().to_vec())],
             signing,
         ));
-        issued.insert(host.to_string(), k.clone());
+        issued.insert(host, k.clone());
         k
     }
 }
 
 impl ResolvesServerCert for Authority {
     fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        Some(self.leaf(hello.server_name().unwrap_or("localhost")))
+        // (A client that connects to an address sends no name.)
+        Some(match hello.server_name() {
+            Some(name) => self.leaf(&[name]),
+            None => self.leaf(&["localhost", "127.0.0.1"]),
+        })
     }
 }
 

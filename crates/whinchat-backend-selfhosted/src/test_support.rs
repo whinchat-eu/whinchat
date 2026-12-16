@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use openssl::x509::X509;
 use whinchat_protocol::{
     Backend, BackendFactory, Error, ErrorKind, Result, SecurityPolicy, option,
 };
@@ -43,7 +42,7 @@ pub fn backend(
 ) -> Result<TalkBackend> {
     let roots = ca_pem
         .map(|pem| {
-            X509::from_pem(pem).and_then(|c| c.to_der()).map_err(|_| {
+            whinchat_tls::pem_to_der(pem).ok_or_else(|| {
                 Error::new(
                     ErrorKind::InvalidInput,
                     "The test root is not a PEM certificate",
@@ -105,7 +104,7 @@ impl TestFactory {
     pub fn new(state_dir: PathBuf, ca_pem: Option<&[u8]>) -> Result<Self> {
         let roots = ca_pem
             .map(|pem| {
-                X509::from_pem(pem).and_then(|c| c.to_der()).map_err(|_| {
+                whinchat_tls::pem_to_der(pem).ok_or_else(|| {
                     Error::new(
                         ErrorKind::InvalidInput,
                         "The test root is not a PEM certificate",

@@ -38,18 +38,18 @@
 //! # Security policy and its limit
 //!
 //! `allow_unprotected = false` refuses `http://` servers before anything is
-//! sent. `require_quantum_safe` is checked against a TLS probe: a handshake
-//! of its own with the server (the system's OpenSSL, TLS 1.2 at least,
-//! X25519MLKEM768 offered first with OpenSSL 3.5), kept for five minutes; a
-//! failed probe is retried after 30 seconds and refuses the requests until
-//! then. reqwest's own connections are not inspected (its connector hands
-//! out no TLS session), so a server that changes its key exchange within the
-//! five minutes is only noticed afterwards. The probe is only made when the
-//! policy requires post-quantum or `security()` is asked, and never when
-//! the proxy settings of the environment (`HTTPS_PROXY`, `ALL_PROXY`, minus
-//! `NO_PROXY`) apply to the server: then `require_quantum_safe` refuses
-//! (fail closed) and `security()` leaves version and group unknown. Proxy
-//! settings of the platform (macOS, Windows) are not read.
+//! sent. TLS is rustls (aws-lc-rs, TLS 1.2 at least, X25519MLKEM768 offered
+//! first, the system's trust store; see `whinchat-tls`).
+//! `require_quantum_safe` is checked on the real connection: a connector
+//! layer reads what its TLS handshake negotiated and refuses the connection
+//! before any request is written to it, also when the handshake was not seen
+//! (fail closed). The latest result is what `security()` reports; with no
+//! connection yet it makes one that ends after its handshake, through the
+//! same connector (so also through a proxy: the tunnel carries the origin's
+//! session; a proxy that ends TLS itself is seen as the server), and retries
+//! a failure after 30 seconds. With `allow_unprotected` and an `http://`
+//! server `require_quantum_safe` refuses everything: no TLS, no such key
+//! exchange.
 //!
 //! Not offered: typing indicator, reactions, link previews, calls (Talk
 //! carries typing over signaling, which this backend does not speak), so
@@ -60,12 +60,12 @@ mod backend;
 mod client;
 mod events;
 mod login;
+mod observe;
 mod ops;
 mod profile;
 mod secret;
 mod server;
 mod talk;
-mod tls;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;
