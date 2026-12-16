@@ -317,6 +317,96 @@ composer-writing-as = Du schreibst als { $account }
 presence-menu-tip-account = Deinen Status für { $account } ändern
 presence-menu-tip-all = Deinen Status für alle Konten ändern
 
+## Kalender
+calendar-title = Kalender
+calendar-open = Kalender öffnen
+calendar-view-week = Woche
+calendar-view-agenda = Agenda
+calendar-prev = Voriger Zeitraum
+calendar-next = Nächster Zeitraum
+calendar-today = Heute
+calendar-refresh = Kalender aktualisieren
+calendar-readonly = Nur lesen: Diese Ansicht ändert nie einen Termin. Termine änderst du im Kalender des Dienstes.
+calendar-keys-hint = Links und Rechts wechseln den Zeitraum, Hoch und Runter gehen durch die Termine, T springt zu heute, W und A wechseln die Ansicht, F5 aktualisiert, Escape schließt.
+calendar-list-name = Termine aller Konten
+calendar-none = Keine Termine in diesem Zeitraum.
+calendar-no-accounts = Keines deiner Konten bietet einen Kalender.
+calendar-loading = Kalender werden geladen …
+calendar-accounts = Konten
+calendar-status-ok = zeigt Termine
+calendar-status-loading = lädt
+calendar-status-off = ausgeschaltet
+calendar-status-blocked = gesperrt
+calendar-status-denied = Berechtigung fehlt
+calendar-status-error = nicht lesbar
+calendar-denied = { $account }: Berechtigung fehlt. Eine Administratorin oder ein Administrator der Organisation muss dieser App die Berechtigung { $scope } erteilen. Alles andere am Konto bleibt unberührt.
+calendar-denied-generic = { $account }: Der Dienst verweigert die Anzeige des Kalenders dieses Kontos. Alles andere am Konto bleibt unberührt.
+calendar-error-network = { $account }: Der Dienst war nicht erreichbar. Zuvor gezeigte Termine bleiben sichtbar.
+calendar-error-rate-limited = { $account }: Der Dienst begrenzt gerade die Anfragen. Whinchat versucht es später erneut.
+calendar-error-sign-in = { $account }: Melde dich erneut an, um diesen Kalender zu sehen.
+calendar-error-insecure = { $account }: Die Sicherheitsrichtlinie dieses Kontos erlaubt die Verbindung nicht.
+calendar-error-service = { $account }: Der Dienst hat einen Fehler gemeldet.
+calendar-off-text = { $account }: Der Kalender ist in den Datenschutz-Einstellungen ausgeschaltet.
+calendar-blocked-text = { $account }: Das Konto ist durch seine Sicherheitsrichtlinie gesperrt.
+calendar-all-day = Ganztägig
+calendar-hidden-title = Beschäftigt (Details vom Dienst verborgen)
+calendar-mirrored = Beschäftigt-Block von Whinchat
+calendar-tentative = vorläufig
+calendar-free = frei
+calendar-oof = abwesend
+calendar-elsewhere = arbeitet woanders
+calendar-conflict = Überschneidet sich mit { $accounts }
+calendar-conflict-badge = Überschneidung
+calendar-conflicts-count = { $n ->
+        [one] { $n } Überschneidung zwischen Konten in diesem Zeitraum
+       *[other] { $n } Überschneidungen zwischen Konten in diesem Zeitraum
+    }
+calendar-day-count = { $day }: { $n ->
+        [0] keine Termine
+        [one] { $n } Termin
+       *[other] { $n } Termine
+    }
+calendar-day-overlap = Überschneidung
+calendar-event-name = { $account }: { $title }, { $when }
+calendar-period = { $from } bis { $to }
+calsync-title = Beschäftigt-Blocker
+calsync-intro = Optional. Whinchat kann die Zeiten der Termine dieses Kontos als „Beschäftigt“-Blöcke in den Kalender eines anderen Kontos eintragen, damit dich niemand doppelt bucht. Alles ist aus, bis du es einschaltest. Das Datenblatt dieses Kontos (Schaltfläche unten) nennt die beteiligten Server.
+calsync-explain = Was geschieht: Nur die Zeit wird kopiert (Beginn, Ende, ganztägig), nie Titel, Ort, Personen oder Notizen. Jeder Block ist als von Whinchat erzeugt markiert. Whinchat ändert oder löscht nur Blöcke, die es selbst erzeugt hat, nie deine eigenen Termine, und ein Block wird nie zurückkopiert.
+calsync-pair-title = Nach { $target }
+calsync-busy = Als „Beschäftigt“-Blöcke nach { $target } spiegeln
+calsync-realtime = Die Blöcke automatisch aktuell halten
+calsync-realtime-hint = Legt Blöcke an, verschiebt und löscht sie selbstständig, solange Whinchat läuft, etwa einmal pro Minute. Braucht den Schalter darüber.
+calsync-needs-write = Nicht möglich: Whinchat darf in { $target } keine Termine ändern.
+calsync-needs-write-scope = Nicht möglich: Whinchat darf in { $target } keine Termine ändern. Es fehlt die Berechtigung { $scope }.
+calsync-off = Der Kalender oder sein Abgleich ist in den Datenschutz-Einstellungen eines der beiden Konten ausgeschaltet.
+calsync-dry-run = Vorschau
+calsync-run-now = Jetzt abgleichen
+calsync-dry-result = Würde { $create } Blöcke anlegen, { $update } ändern und { $delete } entfernen. Es wurde nichts geändert.
+calsync-last-result = Letzter Lauf: { $create } angelegt, { $update } geändert, { $delete } entfernt.
+calsync-running = Arbeitet …
+calsync-stop-disabled = Der Abgleich ist für dieses Paar ausgeschaltet.
+calsync-stop-kill = Der Abgleich wurde gestoppt.
+calsync-stop-run-cap = Gestoppt: Die Grenze für Änderungen pro Lauf ist erreicht. Der Rest folgt beim nächsten Lauf.
+calsync-stop-day-cap = Gestoppt: Die Grenze für Änderungen pro Tag ist erreicht.
+calsync-stop-rate-limited = Der Dienst begrenzt die Anfragen. Whinchat wartet und versucht es erneut.
+calsync-stop-backing-off = Der letzte Lauf ist fehlgeschlagen. Whinchat wartet, bevor es erneut versucht.
+calsync-stop-source = Der Kalender dieses Kontos war nicht lesbar.
+calsync-stop-target = Der Kalender des anderen Kontos war nicht lesbar.
+calsync-stop-unwritable = Das andere Konto hat keinen Kalender, in den Whinchat schreiben darf.
+calsync-stop-marker = Der Dienst des anderen Kontos behält die Markierung der Whinchat-Blöcke nicht. Der Abgleich dorthin wurde gestoppt. Schalte ihn aus und wieder ein, um es erneut zu versuchen.
+calsync-stop-off = Der Kalender oder sein Abgleich ist in den Datenschutz-Einstellungen ausgeschaltet.
+calsync-failed = { $n } Änderungen sind fehlgeschlagen.
+calsync-confirm-title = Automatischen Abgleich einschalten?
+calsync-confirm-preview = Das würde jetzt { $create } Blöcke in { $target } anlegen.
+calsync-confirm-wait = Es wird geprüft, was geschehen würde …
+calsync-confirm-yes = Einschalten
+shortcut-group-calendar = Kalender
+shortcut-calendar = Den Kalender aller Konten öffnen (nur lesen)
+shortcut-calendar-period = Voriger oder nächster Zeitraum
+shortcut-calendar-today = Zu heute springen
+shortcut-calendar-view = Wochen- oder Agenda-Ansicht
+shortcut-calendar-refresh = Kalender aktualisieren
+
 ## Status sync
 statussync-title = Status-Abgleich
 statussync-intro = Dein Status (verfügbar, beschäftigt, abwesend, …) kann zwischen deinen Konten übernommen werden. Es wird nichts geteilt, bis du es hier einschaltest. Ein Status, der von einem anderen Konto übernommen wurde, wird nie weitergegeben.

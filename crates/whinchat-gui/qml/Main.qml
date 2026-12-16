@@ -14,7 +14,7 @@ ApplicationWindow {
     // The split view shows two conversations when it is on and the window is wide enough.
     readonly property bool splitActive: App.split && width >= Theme.splitBelow && !showSignIn
     // A dialog is open: the shortcuts of the main window rest.
-    readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible
+    readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -33,6 +33,7 @@ ApplicationWindow {
     Component.onCompleted: {
         App.init()
         Notifications.init()
+        Calendar.init()
         Notifications.windowActive(inUse)
     }
 
@@ -110,6 +111,11 @@ ApplicationWindow {
     function openShortcutHelp() {
         help.open()
     }
+    // The read-only calendar of all accounts that offer one.
+    function openCalendar() {
+        if (Calendar.available)
+            calendarDialog.open()
+    }
     // A conversation chosen in the list opens in the pane the person works in.
     function openConversation(accountId, convId) {
         if (splitActive && App.focusedPane === 1) {
@@ -166,6 +172,7 @@ ApplicationWindow {
     function closePopups() {
         switcher.close()
         help.close()
+        calendarDialog.close()
         settings.closePopups()
         security.close()
         sidebar.closePopups()
@@ -194,6 +201,11 @@ ApplicationWindow {
         sequence: "Ctrl+K"
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: win.openQuickSwitcher()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+K"
+        enabled: !win.showSignIn && !win.modalOpen && Calendar.available
+        onActivated: win.openCalendar()
     }
     Shortcut {
         sequence: "Ctrl+F"
@@ -301,6 +313,7 @@ ApplicationWindow {
                     compact: win.narrow
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.narrow ? Theme.railCompactWidth : Theme.railWidth
+                    onCalendarRequested: win.openCalendar()
                 }
                 Sidebar {
                     id: sidebar
@@ -398,6 +411,9 @@ ApplicationWindow {
     }
     ShortcutHelp {
         id: help
+    }
+    CalendarDialog {
+        id: calendarDialog
     }
     ScreenshotHook {
         window: win

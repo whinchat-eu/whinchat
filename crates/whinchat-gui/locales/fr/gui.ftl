@@ -318,6 +318,96 @@ composer-writing-as = Écrire en tant que { $account }
 presence-menu-tip-account = Modifier votre statut pour { $account }
 presence-menu-tip-all = Modifier votre statut pour tous les comptes
 
+## Machine translated: Calendrier
+calendar-title = Calendrier
+calendar-open = Ouvrir le calendrier
+calendar-view-week = Semaine
+calendar-view-agenda = Agenda
+calendar-prev = Période précédente
+calendar-next = Période suivante
+calendar-today = Aujourd'hui
+calendar-refresh = Actualiser le calendrier
+calendar-readonly = Lecture seule : cette vue ne modifie jamais un rendez-vous. Modifiez les rendez-vous dans le calendrier du service.
+calendar-keys-hint = Gauche et Droite changent de période, Haut et Bas parcourent les rendez-vous, T va à aujourd'hui, W et A changent de vue, F5 actualise, Échap ferme.
+calendar-list-name = Rendez-vous de tous les comptes
+calendar-none = Aucun rendez-vous dans cette période.
+calendar-no-accounts = Aucun de vos comptes ne propose de calendrier.
+calendar-loading = Chargement des calendriers…
+calendar-accounts = Comptes
+calendar-status-ok = affiche des rendez-vous
+calendar-status-loading = chargement
+calendar-status-off = désactivé
+calendar-status-blocked = bloqué
+calendar-status-denied = autorisation manquante
+calendar-status-error = illisible
+calendar-denied = { $account } : autorisation manquante. Un administrateur de l'organisation doit accorder à cette application l'autorisation { $scope }. Le reste du compte n'est pas affecté.
+calendar-denied-generic = { $account } : le service refuse d'afficher le calendrier de ce compte. Le reste du compte n'est pas affecté.
+calendar-error-network = { $account } : le service est injoignable. Les rendez-vous affichés auparavant restent visibles.
+calendar-error-rate-limited = { $account } : le service limite actuellement les requêtes. Whinchat réessaiera plus tard.
+calendar-error-sign-in = { $account } : reconnectez-vous pour voir ce calendrier.
+calendar-error-insecure = { $account } : la politique de sécurité de ce compte n'autorise pas la connexion.
+calendar-error-service = { $account } : le service a signalé une erreur.
+calendar-off-text = { $account } : le calendrier est désactivé dans les paramètres de confidentialité.
+calendar-blocked-text = { $account } : le compte est bloqué par sa politique de sécurité.
+calendar-all-day = Toute la journée
+calendar-hidden-title = Occupé (détails masqués par le service)
+calendar-mirrored = Bloc « Occupé » créé par Whinchat
+calendar-tentative = provisoire
+calendar-free = libre
+calendar-oof = absent du bureau
+calendar-elsewhere = travaille ailleurs
+calendar-conflict = Chevauche { $accounts }
+calendar-conflict-badge = Chevauchement
+calendar-conflicts-count = { $n ->
+        [one] { $n } chevauchement entre comptes dans cette période
+       *[other] { $n } chevauchements entre comptes dans cette période
+    }
+calendar-day-count = { $day } : { $n ->
+        [0] aucun rendez-vous
+        [one] { $n } rendez-vous
+       *[other] { $n } rendez-vous
+    }
+calendar-day-overlap = chevauchement
+calendar-event-name = { $account } : { $title }, { $when }
+calendar-period = du { $from } au { $to }
+calsync-title = Bloqueur « Occupé »
+calsync-intro = Facultatif. Whinchat peut inscrire les horaires des rendez-vous de ce compte sous forme de blocs « Occupé » dans le calendrier d'un autre compte, afin que personne ne vous réserve deux fois. Tout est désactivé tant que vous ne l'activez pas. La fiche de données de ce compte (bouton ci-dessous) indique les serveurs concernés.
+calsync-explain = Ce qui se passe : seul l'horaire est copié (début, fin, journée entière), jamais le titre, le lieu, les personnes ni les notes. Chaque bloc est marqué comme créé par Whinchat. Whinchat ne modifie ou ne supprime que les blocs qu'il a créés lui-même, jamais vos propres rendez-vous, et un bloc n'est jamais recopié en retour.
+calsync-pair-title = Vers { $target }
+calsync-busy = Reproduire sous forme de blocs « Occupé » dans { $target }
+calsync-realtime = Maintenir les blocs à jour automatiquement
+calsync-realtime-hint = Crée, déplace et supprime les blocs de lui-même tant que Whinchat fonctionne, environ une fois par minute. Nécessite l'interrupteur ci-dessus.
+calsync-needs-write = Impossible : Whinchat n'est pas autorisé à modifier les rendez-vous dans { $target }.
+calsync-needs-write-scope = Impossible : Whinchat n'est pas autorisé à modifier les rendez-vous dans { $target }. L'autorisation { $scope } est manquante.
+calsync-off = Le calendrier ou sa reproduction est désactivé dans les paramètres de confidentialité de l'un des deux comptes.
+calsync-dry-run = Aperçu
+calsync-run-now = Reproduire maintenant
+calsync-dry-result = Créerait { $create } blocs, en modifierait { $update } et en supprimerait { $delete }. Rien n'a été modifié.
+calsync-last-result = Dernière exécution : { $create } créés, { $update } modifiés, { $delete } supprimés.
+calsync-running = En cours…
+calsync-stop-disabled = La reproduction est désactivée pour cette paire.
+calsync-stop-kill = La reproduction a été arrêtée.
+calsync-stop-run-cap = Arrêté : la limite de modifications par exécution est atteinte. Le reste suivra à la prochaine exécution.
+calsync-stop-day-cap = Arrêté : la limite de modifications par jour est atteinte.
+calsync-stop-rate-limited = Le service limite les requêtes. Whinchat attend puis réessaie.
+calsync-stop-backing-off = La dernière exécution a échoué. Whinchat attend avant de réessayer.
+calsync-stop-source = Le calendrier de ce compte n'a pas pu être lu.
+calsync-stop-target = Le calendrier de l'autre compte n'a pas pu être lu.
+calsync-stop-unwritable = L'autre compte n'a pas de calendrier dans lequel Whinchat peut écrire.
+calsync-stop-marker = Le service de l'autre compte ne conserve pas le marquage des blocs de Whinchat. La reproduction vers ce compte a été arrêtée. Désactivez-la puis réactivez-la pour réessayer.
+calsync-stop-off = Le calendrier ou sa reproduction est désactivé dans les paramètres de confidentialité.
+calsync-failed = { $n } modifications ont échoué.
+calsync-confirm-title = Activer la reproduction automatique ?
+calsync-confirm-preview = Cela créerait maintenant { $create } blocs dans { $target }.
+calsync-confirm-wait = Vérification de ce qui se passerait…
+calsync-confirm-yes = Activer
+shortcut-group-calendar = Calendrier
+shortcut-calendar = Ouvrir le calendrier de tous les comptes (lecture seule)
+shortcut-calendar-period = Période précédente ou suivante
+shortcut-calendar-today = Aller à aujourd'hui
+shortcut-calendar-view = Vue semaine ou agenda
+shortcut-calendar-refresh = Actualiser le calendrier
+
 ## Machine translated: Synchronisation du statut
 statussync-title = Synchronisation du statut
 statussync-intro = Votre statut (disponible, occupé, absent, …) peut être repris entre vos comptes. Rien n'est partagé tant que vous ne l'activez pas ici. Un statut copié depuis un autre compte n'est jamais transmis à nouveau.
