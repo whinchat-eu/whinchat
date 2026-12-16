@@ -17,10 +17,15 @@
 //! default instance answers, which is the behaviour from before instances
 //! existed.
 //!
-//! shortcut: the values of an instance are leaked when it is dropped (a
-//! static's `Deref` hands out `&'static`); instances are per account and
-//! created a few times per run. Move to `Arc` handles if instances come and
-//! go often.
+//! The values of an instance are owned by it (`Arc`s in its slot table) and
+//! dropped with it; nothing is leaked. A `Scoped` static hands out a
+//! reference through `Deref`, which the type system cannot tie to the
+//! instance, so the reference is valid as long as the instance is alive:
+//! see the safety note at [`Scoped`]'s `Deref`.
+//!
+//! Every static of this crate with interior mutability is a `Scoped` one,
+//! except the few listed, with their reasons, in `static_allowlist.txt`
+//! (a test fails for any other).
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -60,9 +65,9 @@ fn is_device_name(p: &str) -> bool {
 
 /// Which profile an instance works on.
 enum Profile {
-    /// The environment's (`WHINCHAT_PROFILE`), read at each use: the
-    /// process-wide default instance.
-    Env,
+    /// The environment's (`WHINCHAT_PROFILE`), read once when the
+    /// process-wide default instance is made.
+    Env(Option<String>),
     /// A fixed one; `None` is the first account's.
     Named(Option<String>),
 }
@@ -72,7 +77,7 @@ enum Profile {
 pub struct Instance {
     id: u64,
     profile: Profile,
-    slots: Mutex<HashMap<usize, &'static (dyn Any + Send + Sync)>>,
+    slots: Mutex<HashMap<usize, Arc<dyn Any + Send + Sync>>>,
     #[cfg(any(test, feature = "test-support"))]
     test_config: Mutex<Option<Arc<crate::config::Config>>>,
 }
@@ -121,7 +126,15 @@ impl Instance {
     #[must_use]
     pub fn process() -> Arc<Self> {
         static DEFAULT: OnceLock<Arc<Instance>> = OnceLock::new();
-        DEFAULT.get_or_init(|| Instance::make(Profile::Env)).clone()
+        DEFAULT
+            .get_or_init(|| {
+                let env = std::env::var("WHINCHAT_PROFILE")
+                    .ok()
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| valid_profile_name(p));
+                Instance::make(Profile::Env(env))
+            })
+            .clone()
     }
 
     /// The instance running now: the one set by [`scope`], else the
@@ -136,7 +149,7 @@ impl Instance {
     /// Whether this is the process-wide default instance.
     #[must_use]
     pub fn is_default(&self) -> bool {
-        matches!(self.profile, Profile::Env)
+        matches!(self.profile, Profile::Env(_))
     }
 
     /// Which instance this is (a number, for logs and tests).
@@ -149,11 +162,7 @@ impl Instance {
     #[must_use]
     pub fn profile(&self) -> Option<String> {
         match &self.profile {
-            Profile::Env => std::env::var("WHINCHAT_PROFILE")
-                .ok()
-                .map(|p| p.trim().to_string())
-                .filter(|p| valid_profile_name(p)),
-            Profile::Named(p) => p.clone(),
+            Profile::Env(p) | Profile::Named(p) => p.clone(),
         }
     }
 
@@ -164,13 +173,12 @@ impl Instance {
     }
 
     /// The value of `slot` for this instance, made on first use.
-    fn slot<T: Send + Sync + 'static>(&self, slot: &Scoped<T>) -> &'static T {
+    fn slot<T: Send + Sync + 'static>(&self, slot: &Scoped<T>) -> *const T {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        let any: &'static (dyn Any + Send + Sync) = *slots.entry(slot.key()).or_insert_with(|| {
-            let value: &'static T = Box::leak(Box::new((slot.init)()));
-            value
-        });
-        any.downcast_ref::<T>().expect("a slot keeps its type")
+        let any = slots
+            .entry(slot.key())
+            .or_insert_with(|| Arc::new((slot.init)()));
+        std::ptr::from_ref(any.downcast_ref::<T>().expect("a slot keeps its type"))
     }
 
     /// This instance's test configuration (tests: in place of the profile's
@@ -229,10 +237,20 @@ impl<T: Send + Sync + 'static> std::ops::Deref for Scoped<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        CURRENT.with(|c| match &*c.borrow() {
+        let value: *const T = CURRENT.with(|c| match &*c.borrow() {
             Some(i) => i.slot(self),
             None => Instance::process().slot(self),
-        })
+        });
+        // SAFETY: `value` points into an `Arc` that the instance's slot table
+        // keeps (never removed or replaced) until the instance is dropped.
+        // The instance is alive for as long as the code that reached it
+        // runs: the process-wide default is never dropped, and any other
+        // is held by the `Entered` guard of `Instance::run` or by the
+        // `Scope` that polls the future (which drops the future before its
+        // own handle). Code must not keep the reference (or a lock guard
+        // made from it) past that: nothing here does, and the isolation
+        // tests run instances to their drop.
+        unsafe { &*value }
     }
 }
 

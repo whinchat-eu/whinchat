@@ -3,7 +3,7 @@
 //! the core's and tells Qt about the differences (rows inserted, removed,
 //! changed), so views keep their scroll position and selection.
 //!
-//! The bridge below is the same six times; the Rust side is one macro.
+//! The bridge below is the same seven times; the Rust side is one macro.
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -296,6 +296,77 @@ pub mod qobject {
         #[base = QAbstractListModel]
         #[qml_element]
         #[qml_singleton]
+        type SecondMessagesModel = super::SecondMessagesModelRust;
+
+        #[cxx_override]
+        fn data(self: &SecondMessagesModel, index: &QModelIndex, role: i32) -> QVariant;
+        #[cxx_override]
+        #[cxx_name = "roleNames"]
+        fn role_names(self: &SecondMessagesModel) -> QHash_i32_QByteArray;
+        #[cxx_override]
+        #[cxx_name = "rowCount"]
+        fn row_count(self: &SecondMessagesModel, parent: &QModelIndex) -> i32;
+        /// The identity (first role) of a row, for the screenshot hook.
+        #[qinvokable]
+        #[cxx_name = "idAt"]
+        fn id_at(self: &SecondMessagesModel, row: i32) -> QString;
+    }
+
+    unsafe extern "RustQt" {
+        #[inherit]
+        fn index(
+            self: &SecondMessagesModel,
+            row: i32,
+            column: i32,
+            parent: &QModelIndex,
+        ) -> QModelIndex;
+        #[inherit]
+        #[cxx_name = "beginInsertRows"]
+        unsafe fn begin_insert_rows(
+            self: Pin<&mut SecondMessagesModel>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+        #[inherit]
+        #[cxx_name = "endInsertRows"]
+        unsafe fn end_insert_rows(self: Pin<&mut SecondMessagesModel>);
+        #[inherit]
+        #[cxx_name = "beginRemoveRows"]
+        unsafe fn begin_remove_rows(
+            self: Pin<&mut SecondMessagesModel>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+        #[inherit]
+        #[cxx_name = "endRemoveRows"]
+        unsafe fn end_remove_rows(self: Pin<&mut SecondMessagesModel>);
+        #[inherit]
+        #[cxx_name = "beginResetModel"]
+        unsafe fn begin_reset_model(self: Pin<&mut SecondMessagesModel>);
+        #[inherit]
+        #[cxx_name = "endResetModel"]
+        unsafe fn end_reset_model(self: Pin<&mut SecondMessagesModel>);
+        #[inherit]
+        #[qsignal]
+        #[cxx_name = "dataChanged"]
+        unsafe fn data_changed(
+            self: Pin<&mut SecondMessagesModel>,
+            top_left: &QModelIndex,
+            bottom_right: &QModelIndex,
+            roles: &QList_i32,
+        );
+    }
+
+    impl cxx_qt::Threading for SecondMessagesModel {}
+    impl cxx_qt::Initialize for SecondMessagesModel {}
+
+    extern "RustQt" {
+        #[qobject]
+        #[base = QAbstractListModel]
+        #[qml_element]
+        #[qml_singleton]
         type TrafficModel = super::TrafficModelRust;
 
         #[cxx_override]
@@ -554,5 +625,11 @@ list_model!(
     conversation_rows
 );
 list_model!(MessagesModel, MessagesModelRust, MsgRow, message_rows);
+list_model!(
+    SecondMessagesModel,
+    SecondMessagesModelRust,
+    MsgRow,
+    second_message_rows
+);
 list_model!(TrafficModel, TrafficModelRust, TrafficRow, traffic_rows);
 list_model!(DataSheetModel, DataSheetModelRust, SheetRow, sheet_rows);

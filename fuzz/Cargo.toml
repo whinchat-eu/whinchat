@@ -1,0 +1,110 @@
+[package]
+name = "whinchat-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Fuzz targets for the parsers of Whinchat (cargo-fuzz); not part of the workspace"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not a member of the main workspace: `cargo build --workspace` never sees it.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde = { version = "1", features = ["derive"] }
+jiff = "=1.0.3"
+serde_json = "1"
+url = "2"
+whinchat-protocol = { path = "../crates/whinchat-protocol" }
+whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
+whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "html_safe"
+path = "fuzz_targets/html_safe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "messages_html"
+path = "fuzz_targets/messages_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_message"
+path = "fuzz_targets/teams_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "trouter_frame"
+path = "fuzz_targets/trouter_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "guard_target"
+path = "fuzz_targets/guard_target.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "contact_url"
+path = "fuzz_targets/contact_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_serde"
+path = "fuzz_targets/protocol_serde.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_store"
+path = "fuzz_targets/gui_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_traffic"
+path = "fuzz_targets/gui_traffic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_settings"
+path = "fuzz_targets/gui_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "talk_json"
+path = "fuzz_targets/talk_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_utils"
+path = "fuzz_targets/text_utils.rs"
+test = false
+doc = false
+bench = false

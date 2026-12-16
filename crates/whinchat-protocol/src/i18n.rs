@@ -15,6 +15,7 @@ use unic_langid::LanguageIdentifier;
 pub const LOCALES: &[(&str, &str)] = &[
     ("en", include_str!("../locales/en/main.ftl")),
     ("de", include_str!("../locales/de/main.ftl")),
+    ("fr", include_str!("../locales/fr/main.ftl")),
 ];
 
 /// Looks messages up for one language, with English behind it.
@@ -225,6 +226,19 @@ mod tests {
                 "{lang}"
             );
         }
+    }
+
+    #[test]
+    fn french_counts_zero_and_one_as_singular() {
+        let l = Localizer::new("fr");
+        assert_eq!(l.language(), "fr");
+        assert_eq!(l.tr("unknown-user"), "Utilisateur inconnu");
+        assert_eq!(l.tr_args("unread-messages", &count(0)), "0 message non lu");
+        assert_eq!(l.tr_args("unread-messages", &count(1)), "1 message non lu");
+        assert_eq!(
+            l.tr_args("unread-messages", &count(2)),
+            "2 messages non lus"
+        );
     }
 
     #[test]

@@ -10,12 +10,17 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property bool compact: false
+    function focusFirst() {
+        allItem.forceActiveFocus()
+    }
     function closePopups() {
         areaMenu.close()
         dialogs.close()
     }
 
     color: Theme.rail
+    Accessible.role: Accessible.Pane
+    Accessible.name: App.tr("a11y-region-areas", App.revision)
 
     ColumnLayout {
         anchors.fill: parent
@@ -37,6 +42,7 @@ Rectangle {
                 width: parent.width
                 spacing: Theme.s1
                 RailItem {
+                    id: allItem
                     width: parent.width
                     compact: root.compact
                     glyph: "chat-circle-dots"

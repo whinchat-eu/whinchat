@@ -1,0 +1,23 @@
+[package]
+name = "whinchat-host"
+description = "The backend host process: runs one backend for one account behind the IPC wire protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+whinchat-ipc = { path = "../whinchat-ipc" }
+whinchat-backend-corp = { path = "../whinchat-backend-corp" }
+whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted" }
+whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+futures = "0.3"
+
+[lints]
+workspace = true

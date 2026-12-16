@@ -8,11 +8,11 @@ QML can be written from this file alone; `docs/gui-contract-requests.md` lists w
    `BackendFactory` traits only, holds the application state, runs on a tokio
    runtime. Unit-tested without Qt.
 2. **Bridge** (`src/bridge/`, cxx-qt): the QML singleton `App` (scalars and
-   actions) and six list models (QML singletons too). Updates from async tasks
+   actions) and seven list models (QML singletons too). Updates from async tasks
    reach the UI thread through `CxxQtThread::queue`; the UI thread never blocks.
 3. **QML** (`qml/`): views, theme, icons. `import eu.whinchat.app` gives the
    singletons `App`, `AccountsModel`, `AreasModel`, `ConversationsModel`,
-   `MessagesModel`, `TrafficModel`, `DataSheetModel` (plus `Theme`, `Util`).
+   `MessagesModel`, `SecondMessagesModel`, `TrafficModel`, `DataSheetModel` (plus `Theme`, `Util`).
 
 Everything below is exact: names are case sensitive.
 
@@ -31,6 +31,15 @@ Everything below is exact: names are case sensitive.
   Actions take `accountId` and `convId` separately.
 - The **selected conversation** is `(currentAccountId, currentConvId)`. Sending
   goes out as the account of the selected conversation.
+- The **split view** shows a second conversation next to it (`second`,
+  `SecondMessagesModel`; also of another account). Each pane is a *pane*: 0 is
+  the selected conversation, 1 the second one. `focusedPane` is the pane the
+  person works in; only the conversation of that pane counts as read (its unread
+  count is zeroed and the backend's `mark_read` is called), a conversation that
+  is shown in the other pane keeps counting new messages until that pane gets
+  the focus. A conversation is in at most one pane: selecting the second pane's
+  conversation in pane 0 moves it over, and `selectSecond` refuses the one of
+  pane 0.
 
 ## Enums (string values)
 
@@ -56,8 +65,9 @@ are the usual `<name>Changed`.
 | `connection` | string | see enums; the offline/reconnect banner |
 | `busy` | bool | a request is running |
 | `errorText` | string | last error, already translated, `""` when none (clear with `clearError`) |
-| `language` | string | `en`, `de` (change: `setLanguage`) |
-| `theme` | string | `system`, `light`, `dark` (change: `setTheme`) |
+| `language` | string | `en`, `de`, `fr` (change: `setLanguage`) |
+| `theme` | string | `system`, `light`, `dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark` (change: `setTheme`); see `docs/themes.md` |
+| `accent` | string | the person's accent colour as `#rrggbb`, `""` = the theme's own (change: `setAccent`) |
 | `revision` | int | grows when texts change; pass it to `tr` so bindings refresh |
 | `signInState` | string | see enums |
 | `signInUrl` | string | page the person opens |
@@ -82,6 +92,20 @@ are the usual `<name>Changed`.
 | `loadExternalOnClick` | bool | external images, link previews and GIFs load only on click (default true); change: `setLoadExternalOnClick` |
 | `notificationHideContent` | bool | notifications without message text (default false); change: `setNotificationHideContent` |
 | `dataSheetAccount` | string | account whose data sheet `DataSheetModel` holds, `""` when none |
+| `backupJson` | string | state of the settings export and import, see "Settings export and import" below |
+| `placeholdersJson` | string | `[{"id","backend","label","color","abbr","server","area"}]`: accounts from an imported file that wait for a sign-in (`[]` when none) |
+| `checkUpdates` | bool | opt-in of the update check (default false); change: `setCheckUpdates` |
+| `updateVersion`, `updateUrl` | string | a newer version (`0.2.0`) and its release page on GitHub; both `""` when none, when the check is off or when the notice was dismissed |
+| `fontScale` | int | scale of all text and spacing in percent, 80 to 200 (default 100); `setUi("fontScale", n)`. QML binds `Theme.scale` to `fontScale / 100`; every size derives from it (`Theme.px(n)`) |
+| `compact` | bool | compact view (denser rows and messages, smaller avatars); `setUi("compact", ...)` |
+| `showAbbr` | bool | show the account abbreviation next to its colour dot in the list; `setUi("showAbbr", ...)` |
+| `split` | bool | split view on; shown only when the window is wide enough (`Theme.splitBelow`); `setUi("split", ...)` |
+| `splitRatio` | int | share of the width of pane 0 in percent, 25 to 75 (default 50); `setUi("splitRatio", n)` |
+| `sendMode` | string | `enter` (Enter sends, Shift+Enter breaks the line; default) or `ctrl-enter` (Ctrl+Enter sends, Enter breaks the line); Ctrl+Enter sends in both; `setUi("sendMode", ...)` |
+| `reducedMotion` | string | `system` (default), `on`, `off`; `setUi("reducedMotion", ...)` |
+| `motionReduced` | bool | animations are off: `reducedMotion` is `on`, or `system` and the desktop asks for it (KDE `AnimationDurationFactor=0`, GTK `gtk-enable-animations=false`, read at start). QML binds `Theme.reducedMotion` to it |
+| `second` | string | JSON of the conversation in pane 1, `""` for none: `{"key","accountId","convId","title","accountName","accountColor","accountAbbr","accountState","level","capLinkPreviews"}` |
+| `focusedPane` | int | 0 or 1, the pane the person works in |
 | `screenshotSpec` | string | JSON of the `--screenshot` hook, `""` in normal runs (see below) |
 
 ## Models
@@ -113,6 +137,7 @@ of range). They fill lazily when QML first touches them.
 | `allowUnprotected` | bool | the person allowed unprotected connections |
 | `readReceipts`, `typingIndicator` | bool | privacy settings of this account |
 | `capCalendar`, `capCalls`, `capReactions`, `capAttachments`, `capReadReceipts`, `capTypingIndicator`, `capPresence`, `capLinkPreviews` | bool | capabilities |
+| `syncOut`, `syncIn` | bool | status sync: share the status set on this account / follow the status set on others (both default false) |
 
 ### `AreasModel` (order: as created; without "All")
 
@@ -145,6 +170,11 @@ selecting another conversation removes all rows and inserts the new ones.
 `id`, `sender`, `text`, `sentAtMs` (double, 0 = unknown), `fromMe`, `pending`
 (sent, not yet confirmed), `failed`, `externalUnlocked` (bool: the person
 unlocked external content of this message; see "External content").
+
+### `SecondMessagesModel`
+
+The same roles as `MessagesModel`, for the conversation of pane 1 (empty without
+a second pane). The conversation's header data is in `App.second`.
 
 ### `TrafficModel`
 
@@ -203,7 +233,9 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | Call | Effect |
 |---|---|
 | `selectConversation(accountId, convId)` | `convId` `""` deselects. Loads the history, calls `mark_read` at the backend, zeroes the unread locally, fetches the conversation's security info |
-| `sendMessage(accountId, convId, text)` | to that conversation, from its account; ignored when it is not the selected conversation any more (a draft never goes to another one) |
+| `selectSecond(accountId, convId)` | opens a conversation in pane 1 and works in that pane (`focusedPane` 1). `convId` `""` closes pane 1 (pane 0 is worked in again). Refused for an unknown or blocked conversation and for the one of pane 0. Loads the history like `selectConversation`; `mark_read` only while pane 1 is the focused one |
+| `focusPane(n)` | the person works in pane `n` (0, or 1 when a second conversation is open). Its conversation counts as read now: unread zeroed and `mark_read` called when it had unread messages. `selectConversation` focuses pane 0, `selectSecond` pane 1 |
+| `sendMessage(accountId, convId, text)` | to that conversation, from its account; ignored when it is not shown in a pane any more (a draft never goes to another one) |
 | `unlockExternal(accountId, convId, messageId)` | the person clicked "load" for this message (memory only) |
 | `externalContentAllowed(accountId, convId, messageId) -> bool` | `true` when `loadExternalOnClick` is off or the message is unlocked |
 
@@ -218,13 +250,108 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `clearTrafficLog()` | |
 | `deleteAllLocalData()` | signs out every account, deletes every local file Whinchat wrote and returns to the empty first-run state (`signedIn` false). That includes the cache and the download history. A path outside the allowed directories, an account that cannot be signed out or a profile that cannot be removed stops it with an error before any file is deleted. QML confirms first |
 
+### Status sync, settings export and import, updates
+
+| Call | Effect |
+|---|---|
+| `setSyncOut(accountId, on)`, `setSyncIn(accountId, on)` | status sync switches of one account (see "Status sync"); saved in the account store |
+| `exportSettings(path)` | writes the settings file at the absolute `path` (private file); `backupJson` becomes `exported` or `failed` |
+| `previewImport(path)` | reads and checks the file, changes nothing; `backupJson` becomes `preview` (with the items) or `failed` |
+| `applyImport()` | applies the previewed file in one step; keeps the previous state for `undoImport`; `backupJson` becomes `applied` or `failed` |
+| `cancelImport()` | drops the preview |
+| `undoImport()` | takes the last import back (once) |
+| `signInAs(accountId)` | the next sign-in of that placeholder's backend (and server) fills the placeholder (label, colour, area, choices) instead of making a new entry; open the add-account view after it |
+| `removePlaceholder(accountId)` | removes a placeholder; a running account is never touched |
+| `setCheckUpdates(on)` | the opt-in of the update check; `loadDataSheet("app")` and `setFeatureEnabled("app", "updates", on)` do the same from the data sheet |
+| `dismissUpdate()` | hides the notice of the shown version |
+
 ### Misc
 
 | Call | Effect |
 |---|---|
 | `init()` | call once from `Main.qml` (`Component.onCompleted`) |
-| `setLanguage(code)`, `setTheme(name)` | saved in `gui.json` |
+| `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
+| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
+| `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
+| `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
 | `clearError()` | |
+
+## Status sync
+
+Optional transfer of a presence change to other accounts. Per account two
+switches, both off by default (`syncOut` "share my status with other accounts",
+`syncIn` "follow the status of other accounts"; stored in the account store,
+version 2). When the person sets a presence on account A (`setPresence` with an
+account id; `available`, `busy`, `dnd`, `away`, `brb`, `offline` or `auto`), A
+shares and B follows, then B gets the same presence. Accounts whose backend
+cannot set a presence (`capPresence` false) or that are blocked are skipped. A
+change that came from the sync is never passed on (so A to B to A cannot
+happen), presence events of the backend for an account whose presence the core
+set less than 10 s ago are ignored as echoes, and a target takes at most 10
+sync writes per minute. A change for all accounts (`setPresence("", ...)`)
+and a status changed outside Whinchat are never shared. A failed sync write is
+quiet. Show the switches only for accounts with `capPresence`.
+
+## Settings export and import
+
+`exportSettings(path)` writes a JSON file: `"format": "whinchat-settings"`,
+`"version": 1`, `gui` (language, theme, accent and the privacy defaults),
+`areas`, and per account `ref`, `backend`, `server`, `label`, `abbr`, `color`,
+`area`, `allowUnprotected`, `readReceipts`, `typingIndicator`,
+`disabledFeatures`, `syncOut`, `syncIn`. It never holds tokens, passwords,
+keys, caches, messages, the traffic log or profile directories (an allow list
+in the exporter and a test that scans an export). The opt-in of the update
+check is not exported either: nothing that sends data is switched on by a file.
+
+An import reads at most 256 KiB, accepts only `version` 1 (a newer one is
+refused), ignores unknown keys and skips what is broken. Nothing changes until
+`applyImport`. Rules: the GUI settings and the areas of the file replace the
+local ones; accounts are merged (matched by the id they had, else by backend,
+server and label), never removed and never signed out; an account that is not
+there yet becomes a placeholder, signed out and waiting for a sign-in
+(`placeholdersJson`), because no credential ever comes from a file;
+`allowUnprotected` is taken from a file only to switch it off.
+
+`backupJson`:
+
+```json
+{"state": "idle", "error": "", "file": "in.json",
+ "counts": {"added": 2, "changed": 3, "removed": 1}, "policyRefused": 0, "canUndo": false,
+ "items": [{"group": "settings", "name": "theme", "change": "changed", "from": "system", "to": "dark", "fields": ""},
+           {"group": "accounts", "name": "Work", "change": "changed", "from": "", "to": "", "fields": "label,color"}]}
+```
+
+`state`: `idle`, `exported`, `preview`, `applied`, `undone`, `failed` (then
+`error`: `unreadable`, `too-big`, `not-ours`, `too-new`, `no-backup`, `write`;
+text `settings-io-error-<error>`). `group`: `settings` (`name` is the setting
+in kebab case, text `settings-io-key-<name>`), `areas`, `accounts` (`fields`
+is a comma separated list from `new`, `label`, `abbr`, `color`, `area`,
+`privacy`, `policy`, `sync`; text `settings-io-field-<f>`). `change`: `added`,
+`changed`, `removed`. `policyRefused` counts accounts that asked for
+unprotected connections in the file and did not get them. Before an import is
+applied the previous state is written to `settings-backup.json` in the data
+directory (private); it stays until the next import and serves `undoImport`
+once. If it cannot be written, nothing is applied.
+
+## Update check
+
+Off by default. When the person switches it on (`setCheckUpdates`), the core
+asks the GitHub releases API of the project (`api.github.com`, repository
+`UPDATE_REPO` in `core/update.rs`) at most once in 24 hours: one HTTPS GET with
+the User-Agent `whinchat-update-check`, no identifier, no program version. The
+time of the last request is kept in `update-state.json` (a failed request
+counts too), so a restart does not ask again. The answer is only compared
+(semantic versions; a pre-release is below its release; pre-releases are
+offered only to a pre-release); `updateVersion` and `updateUrl` then show a
+notice, and the link opens on click. Nothing is downloaded or installed. A
+failure is quiet; 404 (a private repository, or no releases) means "no
+update". Every request is a line in the traffic log (host `api.github.com`,
+feature `updates`, category `metadata`, account `""`), and the flow is the
+optional third-party flow `updates` of the application's own data sheet
+(`loadDataSheet("app")`; its switch is the opt-in). The repository slug is a
+constant (`chrweiss123/whinchat`, the private repository today); the public
+slug is set there when the project is released. Tests use a mock
+`ReleaseProvider`; the real one is only built by a normal (not demo) start.
 
 ## `securityDetails` JSON
 
@@ -278,7 +405,7 @@ must add:
 - `account-state-<connecting|connected|reconnecting|offline|blocked>`.
 - `feature-<key>` for every data-sheet feature. Keys known now:
   `messages`, `contacts`, `presence`, `files`, `calendar`, `account`,
-  `link-previews`, `gifs`, `external-images`, `read-receipts`, `typing`.
+  `link-previews`, `gifs`, `external-images`, `read-receipts`, `typing`, `updates` (the application's own data sheet).
   A backend may add its own; when `tr` returns the key itself, show the raw
   feature key.
 - `category-<account|messages|contacts|presence|files|calendar|metadata>`.
@@ -308,11 +435,35 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
+| `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 
-The hook order is: resize, `selectArea`, `selectConversation`, open `view`, then
+Command line: `--lang en|de|fr`, `--theme <name>` (the values of `theme`), `--accent <#rrggbb>`
+override the saved language, theme and accent for one run; they are never saved. So do
+`--font-scale <80-200>` (percent, `%` allowed), `--compact` and `--split <n>`.
+
+The hook order is: resize, `selectArea`, `selectConversation`, `selectSecond`, open `view`, then
 save the picture of the window and quit. `ScreenshotHook.qml` implements it.
+
+## Keyboard, accessibility and display
+
+The shortcuts are fixed and listed in `docs/shortcuts.md` (and in the help dialog,
+Ctrl+/ or ?). QML implements them in `Main.qml`; the core only knows `focusPane`.
+Rules for QML:
+
+- Every interactive item has `Accessible.name` (or a `text`), a role and, where
+  useful, a description. Protection levels always show icon and text, the account
+  dot has its label and abbreviation as accessible name and tooltip (and as text
+  with `showAbbr`).
+- Every control shows a focus ring of at least 3:1 in every theme
+  (`tests/tst_contrast.qml`), is at least 32 px high and wide (`Theme.touchMin`),
+  can be reached with Tab, and dialogs keep the focus inside and give it back.
+- Sizes come from `Theme` (`Theme.px(n)`, `Theme.s1..s6`, `Theme.fontX`), never
+  fixed pixel values for text or for boxes that hold text. Compact view: use
+  `Theme.rowHeight`, `Theme.listAvatar`, `Theme.messageGap`, `Theme.bubblePad`.
+- Animations use `Theme.ms(n)` and stop when `Theme.reducedMotion` is true.
 
 ## `--demo`
 
@@ -332,7 +483,8 @@ Events of the demo backends include traffic records, so `TrafficModel` fills.
 ## Rules
 
 - Every visible text comes from `tr`/`trArgs` (Fluent). No literal UI text in QML.
-- Colours, spacing, radii and fonts come from the `Theme` singleton only.
+- Colours, spacing, radii and fonts come from the `Theme` singleton only; its colours
+  come from the theme file (`docs/themes.md`), never from literals in components.
   Account colours are data (`#rrggbb` from the model); derive text colour for
   badges from their luminance in `Util`.
 - Icons are Phosphor SVGs in `qml/assets/icons/`, tinted by the theme, except `security-*.svg` (the four protection levels): original Whinchat drawings, see `THIRD-PARTY-LICENSES.md`. Shields are reserved for verification.

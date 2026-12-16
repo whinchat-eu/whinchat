@@ -28,6 +28,7 @@ pub mod qobject {
         #[qproperty(QString, error_text, cxx_name = "errorText")]
         #[qproperty(QString, language)]
         #[qproperty(QString, theme)]
+        #[qproperty(QString, accent)]
         #[qproperty(i32, revision)]
         #[qproperty(QString, sign_in_state, cxx_name = "signInState")]
         #[qproperty(QString, sign_in_url, cxx_name = "signInUrl")]
@@ -63,12 +64,30 @@ pub mod qobject {
         #[qproperty(bool, load_external_on_click, cxx_name = "loadExternalOnClick")]
         #[qproperty(bool, notification_hide_content, cxx_name = "notificationHideContent")]
         #[qproperty(QString, data_sheet_account, cxx_name = "dataSheetAccount")]
+        #[qproperty(QString, backup_json, cxx_name = "backupJson")]
+        #[qproperty(QString, placeholders_json, cxx_name = "placeholdersJson")]
+        #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
+        #[qproperty(QString, update_version, cxx_name = "updateVersion")]
+        #[qproperty(QString, update_url, cxx_name = "updateUrl")]
+        #[qproperty(i32, font_scale, cxx_name = "fontScale")]
+        #[qproperty(bool, compact)]
+        #[qproperty(bool, show_abbr, cxx_name = "showAbbr")]
+        #[qproperty(bool, split)]
+        #[qproperty(i32, split_ratio, cxx_name = "splitRatio")]
+        #[qproperty(QString, send_mode, cxx_name = "sendMode")]
+        #[qproperty(QString, reduced_motion, cxx_name = "reducedMotion")]
+        #[qproperty(bool, motion_reduced, cxx_name = "motionReduced")]
+        #[qproperty(QString, second)]
+        #[qproperty(i32, focused_pane, cxx_name = "focusedPane")]
         #[qproperty(QString, screenshot_spec, cxx_name = "screenshotSpec")]
         type App = super::AppRust;
         #[qinvokable]
         fn init(self: Pin<&mut App>);
         #[qinvokable]
         fn tr(self: &App, key: &QString, revision: i32) -> QString;
+        #[qinvokable]
+        #[cxx_name = "themeJson"]
+        fn theme_json(self: &App, id: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "trArgs"]
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
@@ -179,8 +198,53 @@ pub mod qobject {
         #[cxx_name = "setTheme"]
         fn set_theme_to(self: &App, name: &QString);
         #[qinvokable]
+        #[cxx_name = "setAccent"]
+        fn set_accent_to(self: &App, color: &QString);
+        #[qinvokable]
+        #[cxx_name = "setUi"]
+        fn set_ui(self: &App, key: &QString, value: &QString);
+        #[qinvokable]
+        #[cxx_name = "selectSecond"]
+        fn select_second(self: &App, account_id: &QString, conv_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "focusPane"]
+        fn focus_pane(self: &App, pane: i32);
+        #[qinvokable]
         #[cxx_name = "clearError"]
         fn clear_error(self: &App);
+        #[qinvokable]
+        #[cxx_name = "setSyncOut"]
+        fn set_sync_out(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setSyncIn"]
+        fn set_sync_in(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "exportSettings"]
+        fn export_settings(self: &App, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "previewImport"]
+        fn preview_import(self: &App, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "applyImport"]
+        fn apply_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "cancelImport"]
+        fn cancel_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "undoImport"]
+        fn undo_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "signInAs"]
+        fn sign_in_as(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "removePlaceholder"]
+        fn remove_placeholder(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "setCheckUpdates"]
+        fn set_check_updates_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "dismissUpdate"]
+        fn dismiss_update(self: &App);
     }
 
     impl cxx_qt::Threading for App {}
@@ -216,6 +280,7 @@ pub struct AppRust {
     error_text: QString,
     language: QString,
     theme: QString,
+    accent: QString,
     revision: i32,
     sign_in_state: QString,
     sign_in_url: QString,
@@ -247,7 +312,22 @@ pub struct AppRust {
     load_external_on_click: bool,
     notification_hide_content: bool,
     data_sheet_account: QString,
+    backup_json: QString,
+    placeholders_json: QString,
+    check_updates: bool,
+    update_version: QString,
+    update_url: QString,
     screenshot_spec: QString,
+    font_scale: i32,
+    compact: bool,
+    show_abbr: bool,
+    split: bool,
+    split_ratio: i32,
+    send_mode: QString,
+    reduced_motion: QString,
+    motion_reduced: bool,
+    second: QString,
+    focused_pane: i32,
 }
 
 fn send(command: Command) {
@@ -286,6 +366,7 @@ impl qobject::App {
         self.as_mut().set_error_text(q(&s.error_text));
         self.as_mut().set_language(q(&s.language));
         self.as_mut().set_theme(q(&s.theme));
+        self.as_mut().set_accent(q(&s.accent));
         self.as_mut().set_revision(s.revision);
         self.as_mut().set_sign_in_state(q(&s.sign_in_state));
         self.as_mut().set_sign_in_url(q(&s.sign_in_url));
@@ -329,11 +410,31 @@ impl qobject::App {
             .set_notification_hide_content(s.notification_hide_content);
         self.as_mut()
             .set_data_sheet_account(q(&s.data_sheet_account));
+        self.as_mut().set_backup_json(q(&s.backup_json));
+        self.as_mut().set_placeholders_json(q(&s.placeholders_json));
+        self.as_mut().set_check_updates(s.check_updates);
+        self.as_mut().set_update_version(q(&s.update_version));
+        self.as_mut().set_update_url(q(&s.update_url));
+        self.as_mut().set_font_scale(s.font_scale);
+        self.as_mut().set_compact(s.compact);
+        self.as_mut().set_show_abbr(s.show_abbr);
+        self.as_mut().set_split(s.split);
+        self.as_mut().set_split_ratio(s.split_ratio);
+        self.as_mut().set_send_mode(q(&s.send_mode));
+        self.as_mut().set_reduced_motion(q(&s.reduced_motion));
+        self.as_mut().set_motion_reduced(s.motion_reduced);
+        self.as_mut().set_second(q(&s.second));
+        self.as_mut().set_focused_pane(s.focused_pane);
     }
 
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
         let text = super::core().map_or_else(|| key.to_string(), |c| c.tr(&key.to_string(), None));
         q(&text)
+    }
+
+    /// The JSON text of a built-in theme; empty for an unknown name.
+    pub fn theme_json(&self, id: &QString) -> QString {
+        q(crate::core::builtin_theme(&id.to_string()).unwrap_or(""))
     }
 
     pub fn tr_args(&self, key: &QString, args_json: &QString, _revision: i32) -> QString {
@@ -414,6 +515,50 @@ impl qobject::App {
 
     pub fn set_typing_indicator(&self, account_id: &QString, on: bool) {
         send(Command::SetTypingIndicator(account_id.to_string(), on));
+    }
+
+    pub fn set_sync_out(&self, account_id: &QString, on: bool) {
+        send(Command::SetSyncOut(account_id.to_string(), on));
+    }
+
+    pub fn set_sync_in(&self, account_id: &QString, on: bool) {
+        send(Command::SetSyncIn(account_id.to_string(), on));
+    }
+
+    pub fn export_settings(&self, path: &QString) {
+        send(Command::ExportSettings(path.to_string()));
+    }
+
+    pub fn preview_import(&self, path: &QString) {
+        send(Command::PreviewImport(path.to_string()));
+    }
+
+    pub fn apply_import(&self) {
+        send(Command::ApplyImport);
+    }
+
+    pub fn cancel_import(&self) {
+        send(Command::CancelImport);
+    }
+
+    pub fn undo_import(&self) {
+        send(Command::UndoImport);
+    }
+
+    pub fn sign_in_as(&self, account_id: &QString) {
+        send(Command::SignInAs(account_id.to_string()));
+    }
+
+    pub fn remove_placeholder(&self, account_id: &QString) {
+        send(Command::RemovePlaceholder(account_id.to_string()));
+    }
+
+    pub fn set_check_updates_to(&self, on: bool) {
+        send(Command::SetCheckUpdates(on));
+    }
+
+    pub fn dismiss_update(&self) {
+        send(Command::DismissUpdate);
     }
 
     pub fn set_presence_to(&self, account_id: &QString, name: &QString) {
@@ -525,6 +670,25 @@ impl qobject::App {
 
     pub fn set_theme_to(&self, name: &QString) {
         send(Command::SetTheme(name.to_string()));
+    }
+
+    pub fn set_accent_to(&self, color: &QString) {
+        send(Command::SetAccent(color.to_string()));
+    }
+
+    pub fn set_ui(&self, key: &QString, value: &QString) {
+        send(Command::SetUi(key.to_string(), value.to_string()));
+    }
+
+    pub fn select_second(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::SelectSecond {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        });
+    }
+
+    pub fn focus_pane(&self, pane: i32) {
+        send(Command::FocusPane(u8::from(pane == 1)));
     }
 
     pub fn clear_error(&self) {

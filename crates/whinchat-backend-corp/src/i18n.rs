@@ -18,6 +18,7 @@
 //! default and the fallback for a message a language lacks. When no message
 //! is found at all, the English source text from the call site is used.
 
+use crate::instance::Scoped;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -211,7 +212,10 @@ struct Active {
     locale: String,
 }
 
-static ACTIVE: RwLock<Option<Active>> = RwLock::new(None);
+/// The language of each backend instance: one account's choice never
+/// reaches another's texts. (`MAP` above and the English fallback below are
+/// immutable tables, shared.)
+static ACTIVE: Scoped<RwLock<Option<Active>>> = Scoped::new(|| RwLock::new(None));
 
 fn localizer_for(locale: &str) -> Localizer {
     Localizer::with_sources(locale, SOURCES)
@@ -479,9 +483,9 @@ mod tests {
 
     #[test]
     fn a_language_without_texts_and_a_message_it_lacks_read_in_english() {
-        let fr = localizer_for("fr-FR");
-        assert_eq!(fr.language(), "en");
-        assert_eq!(tr_in(&fr, "Busy"), "Busy");
+        let it = localizer_for("it-IT");
+        assert_eq!(it.language(), "en");
+        assert_eq!(tr_in(&it, "Busy"), "Busy");
         // Missing in one language only: its English text.
         let l = Localizer::with_sources("de", &[("en", "only-english = English\n")]);
         assert_eq!(l.tr("only-english"), "English");

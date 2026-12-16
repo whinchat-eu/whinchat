@@ -16,15 +16,19 @@ use futures::StreamExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use whinchat_protocol::{
-    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, SignInMethod,
+    Account, Backend, BackendFactory, ConnectionState, ErrorKind, Event, Presence, SignInMethod,
     SignInPrompt, option,
 };
 
+use super::backup::{self, Backup, Parsed};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
-use super::state::{AccState, Init, State, now_ms, presence_from_name};
+use super::state::{AccState, Init, SelectJob, State, now_ms, presence_from_name};
+use super::statussync::{self, Guard, Origin};
 use super::store::{self, AccountMeta, StoreData};
 use super::traffic::{self, TrafficEntry, TrafficLog};
+use super::ui;
+use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
 
@@ -33,6 +37,9 @@ const LIMIT: usize = 50;
 
 /// How long the service needs to show a new endpoint as online.
 const PRESENCE_SETTLE: Duration = Duration::from_secs(2);
+
+/// How often it is looked at whether the update check is due.
+const UPDATE_POLL: Duration = Duration::from_secs(3600);
 
 /// How often the traffic log is cut to 24 hours.
 const PRUNE_EVERY: Duration = Duration::from_secs(600);
@@ -81,6 +88,25 @@ struct Inner {
     /// before one is dropped, so nothing of the old data comes back.
     epoch: AtomicU64,
     lang_env: Option<String>,
+    /// What the status sync remembers of the presences the core set.
+    sync: Mutex<Guard>,
+    /// The origin of the monotonic clock of `sync`.
+    started: std::time::Instant,
+    /// The file the person chose for an import, read and checked, until
+    /// applied or cancelled.
+    pending_import: Mutex<Option<(String, Parsed)>>,
+    /// The state before the last import, for one undo.
+    undo: Mutex<Option<Backup>>,
+    /// The placeholder the running sign-in fills.
+    adopt: Mutex<Option<String>>,
+    /// Asks for the releases; `None` never asks.
+    update_provider: Option<Arc<dyn ReleaseProvider>>,
+    /// What `update-state.json` holds.
+    update_stored: Mutex<Stored>,
+    /// A request is under way.
+    checking: std::sync::atomic::AtomicBool,
+    /// The version of this program.
+    app_version: Version,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -92,6 +118,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .cloned()
         .collect();
     doomed.extend(paths.extra.iter().cloned());
+    doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -501,6 +528,13 @@ impl Inner {
                         }
                     });
                 }
+                // The service's echo of a presence the core set is not news.
+                if matches!(event, Event::Presence { .. })
+                    && let Some(origin) = lock(&inner.sync).recent_origin(&k, inner.mono_ms())
+                {
+                    tracing::debug!("ignored the echo of a presence set by {origin:?}");
+                    continue;
+                }
                 let applied = inner.update(|s| s.apply_event(&k, event));
                 if applied.reload {
                     inner.reload_conversations(&k).await;
@@ -520,6 +554,11 @@ impl Inner {
         let Some(job) = self.update(|s| s.select(account, conversation)) else {
             return;
         };
+        self.load_history(job);
+    }
+
+    /// Loads the history of a conversation that a pane shows now.
+    fn load_history(self: &Arc<Self>, job: SelectJob) {
         let inner = self.clone();
         self.spawn(async move {
             let Some(instance) = inner.instance(&job.account_key) else {
@@ -541,8 +580,9 @@ impl Inner {
                 }
             };
             // Nothing was shown (the load failed, or another conversation was
-            // selected meanwhile): no read receipt for what nobody saw.
-            if !shown {
+            // selected meanwhile): no read receipt for what nobody saw. Nor for a
+            // conversation in the pane the person does not work in.
+            if !shown || !inner.read(|s| s.is_reading(&job.account_key, &job.conversation)) {
                 return;
             }
             // Whether a read receipt goes out is the backend's decision.
@@ -550,6 +590,29 @@ impl Inner {
             inner
                 .refresh_conversation_security(&job.account_key, &job.conversation)
                 .await;
+        });
+    }
+
+    fn select_second(self: &Arc<Self>, account: &str, conversation: &str) {
+        if conversation.is_empty() {
+            self.update(State::close_second);
+            // The first pane's conversation is read now.
+            self.focus_pane(0);
+        } else if let Some(job) = self.update(|s| s.select_second(account, conversation)) {
+            self.load_history(job);
+        }
+    }
+
+    /// The person works in another pane: its conversation counts as read.
+    fn focus_pane(self: &Arc<Self>, pane: u8) {
+        let Some(job) = self.update(|s| s.set_focus(pane)) else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            if let Some(instance) = inner.instance(&job.account_key) {
+                let _ = instance.mark_read(&job.account, &job.conversation).await;
+            }
         });
     }
 
@@ -570,6 +633,54 @@ impl Inner {
         });
     }
 
+    fn mono_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Sets the presence of one account and reads it back. The core notes
+    /// what it set (and where it came from) so the service's echo is ignored.
+    async fn write_presence(
+        self: &Arc<Self>,
+        key: &str,
+        wanted: Option<Presence>,
+        origin: Origin,
+    ) -> Result<(), ErrorKind> {
+        let (Some(instance), Some(acct)) = (self.instance(key), self.read(|s| s.account_of(key)))
+        else {
+            return Err(ErrorKind::NotSignedIn);
+        };
+        lock(&self.sync).note_set(key, origin, self.mono_ms());
+        instance
+            .set_presence(&acct, wanted)
+            .await
+            .map_err(|e| e.kind())?;
+        if let Ok(p) = instance.presence(&acct).await {
+            self.update(|s| s.set_presence(key, p));
+        }
+        lock(&self.sync).note_set(key, origin, self.mono_ms());
+        Ok(())
+    }
+
+    /// Hands a presence the person set on `source` to the accounts that follow
+    /// it (status sync). The writes are marked [`Origin::Sync`]: they are not
+    /// propagated again. A failure is quiet, the person did not ask for it.
+    async fn propagate_presence(self: &Arc<Self>, source: &str, wanted: Option<Presence>) {
+        let peers = self.read(State::sync_peers);
+        for target in statussync::targets(source, Origin::User, &peers) {
+            if !lock(&self.sync).allow_sync_write(&target, self.mono_ms()) {
+                tracing::debug!("status sync: rate limit reached for one account");
+                continue;
+            }
+            if self
+                .write_presence(&target, wanted, Origin::Sync)
+                .await
+                .is_err()
+            {
+                tracing::debug!("status sync: an account could not be set");
+            }
+        }
+    }
+
     fn set_presence(self: &Arc<Self>, account: &str, name: Option<&str>) {
         let wanted = match name {
             Some(n) => match presence_from_name(n) {
@@ -583,23 +694,313 @@ impl Inner {
         } else {
             vec![account.to_string()]
         };
+        // For every account at once there is nothing left to share.
+        let share = !account.is_empty();
         let inner = self.clone();
+        let busy = Busy::new(self);
         self.spawn(async move {
+            let _busy = busy;
             for key in keys {
-                let (Some(instance), Some(acct)) =
-                    (inner.instance(&key), inner.read(|s| s.account_of(&key)))
-                else {
-                    continue;
-                };
-                if let Err(e) = instance.set_presence(&acct, wanted).await {
-                    inner.update(|s| s.set_error(e.kind()));
-                    continue;
-                }
-                if let Ok(p) = instance.presence(&acct).await {
-                    inner.update(|s| s.set_presence(&key, p));
+                match inner.write_presence(&key, wanted, Origin::User).await {
+                    Ok(()) if share => inner.propagate_presence(&key, wanted).await,
+                    Ok(()) => {}
+                    Err(ErrorKind::NotSignedIn) => {}
+                    Err(kind) => inner.update(|s| s.set_error(kind)),
                 }
             }
         });
+    }
+
+    // ---- settings export and import ----
+
+    /// Tells the interface where the export or import stands.
+    fn backup_view(
+        &self,
+        state: &str,
+        error: Option<backup::Error>,
+        file: &str,
+        plan: Option<&backup::Plan>,
+    ) {
+        let can_undo = lock(&self.undo).is_some();
+        let json = backup::view_json(state, error, file, plan, can_undo);
+        self.update(|s| s.set_backup_json(json));
+    }
+
+    /// The last part of a path, for display.
+    fn file_name(path: &str) -> String {
+        std::path::Path::new(path)
+            .file_name()
+            .map_or_else(String::new, |n| {
+                n.to_string_lossy()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(80)
+                    .collect()
+            })
+    }
+
+    fn fresh_placeholder_profile(&self) -> String {
+        loop {
+            let p = format!("ph-{}", store::random_hex(12));
+            if !self.read(|s| s.profile_in_use(&p)) {
+                return p;
+            }
+        }
+    }
+
+    fn import_plan(&self, parsed: &Parsed) -> backup::Plan {
+        let settings = lock(&self.saved).clone();
+        let store = self.read(State::store_data);
+        backup::plan((&settings, &store), parsed, &mut || {
+            self.fresh_placeholder_profile()
+        })
+    }
+
+    fn export_settings(self: &Arc<Self>, path: String) {
+        let inner = self.clone();
+        self.spawn(async move {
+            let name = Self::file_name(&path);
+            let target = PathBuf::from(&path);
+            if !target.is_absolute() {
+                return inner.backup_view("failed", Some(backup::Error::Write), &name, None);
+            }
+            let settings = lock(&inner.saved).clone();
+            let text = backup::export(&settings, &inner.read(State::store_data));
+            let done = inner
+                .rt
+                .spawn_blocking(move || {
+                    super::fsutil::write_private_atomic(&target, text.as_bytes())
+                })
+                .await;
+            match done {
+                Ok(Ok(())) => inner.backup_view("exported", None, &name, None),
+                _ => inner.backup_view("failed", Some(backup::Error::Write), &name, None),
+            }
+        });
+    }
+
+    fn preview_import(self: &Arc<Self>, path: String) {
+        let inner = self.clone();
+        self.spawn(async move {
+            let name = Self::file_name(&path);
+            *lock(&inner.pending_import) = None;
+            let lang = inner.lang_env.clone();
+            let read = inner
+                .rt
+                .spawn_blocking(move || {
+                    backup::read_file(std::path::Path::new(&path))
+                        .and_then(|t| backup::parse(&t, lang.as_deref()))
+                })
+                .await
+                .unwrap_or(Err(backup::Error::Unreadable));
+            match read {
+                Ok(parsed) => {
+                    let plan = inner.import_plan(&parsed);
+                    *lock(&inner.pending_import) = Some((name.clone(), parsed));
+                    inner.backup_view("preview", None, &name, Some(&plan));
+                }
+                Err(e) => inner.backup_view("failed", Some(e), &name, None),
+            }
+        });
+    }
+
+    fn apply_import(self: &Arc<Self>) {
+        let Some((name, parsed)) = lock(&self.pending_import).take() else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            // Worked out again: what the person saw may be a little old.
+            let plan = inner.import_plan(&parsed);
+            let backup = Backup {
+                settings: lock(&inner.saved).clone(),
+                store: inner.read(State::store_data),
+            };
+            match inner
+                .commit(plan.settings.clone(), plan.store.clone(), Some(backup))
+                .await
+            {
+                Ok(()) => inner.backup_view("applied", None, &name, Some(&plan)),
+                Err(e) => inner.backup_view("failed", Some(e), &name, None),
+            }
+        });
+    }
+
+    fn undo_import(self: &Arc<Self>) {
+        let inner = self.clone();
+        self.spawn(async move {
+            let Some(backup) = lock(&inner.undo).clone() else {
+                return inner.backup_view("failed", Some(backup::Error::NoBackup), "", None);
+            };
+            let target = backup.undo_from(&inner.read(State::store_data));
+            match inner.commit(backup.settings.clone(), target, None).await {
+                Ok(()) => {
+                    *lock(&inner.undo) = None;
+                    if let Some(path) = inner.paths.backup.clone() {
+                        let _ = inner
+                            .rt
+                            .spawn_blocking(move || std::fs::remove_file(path))
+                            .await;
+                    }
+                    inner.backup_view("undone", None, "", None);
+                }
+                Err(e) => inner.backup_view("failed", Some(e), "", None),
+            }
+        });
+    }
+
+    /// Makes `settings` and `store` the state, in one step. With a backup:
+    /// that is written first, and nothing changes when it cannot be.
+    async fn commit(
+        self: &Arc<Self>,
+        settings: Settings,
+        store: super::store::StoreData,
+        backup: Option<Backup>,
+    ) -> Result<(), backup::Error> {
+        let epoch = self.epoch();
+        if let Some(b) = backup {
+            if let Some(path) = self.paths.backup.clone() {
+                let text = b.to_text();
+                let written = self
+                    .rt
+                    .spawn_blocking(move || {
+                        super::fsutil::write_private_atomic(&path, text.as_bytes())
+                    })
+                    .await;
+                if !matches!(written, Ok(Ok(()))) {
+                    return Err(backup::Error::Write);
+                }
+            }
+            *lock(&self.undo) = Some(b);
+        }
+        if self.epoch() != epoch {
+            return Err(backup::Error::Write);
+        }
+        let before = self.read(State::store_data);
+        let before_quantum = self.read(|s| s.require_quantum_safe);
+        self.update(|s| s.apply_import(&settings, &store));
+        let quantum = settings.require_quantum_safe;
+        self.save_settings(|f| *f = settings);
+        self.persist_store();
+        // What the backends hear: a changed policy restarts the account, a
+        // changed privacy choice is pushed.
+        let running = self.read(State::keys);
+        let mut restart = Vec::new();
+        for key in running {
+            let (Some(old), Some(new)) = (
+                before.accounts.iter().find(|m| m.id == key),
+                store.accounts.iter().find(|m| m.id == key),
+            ) else {
+                continue;
+            };
+            if old.allow_unprotected != new.allow_unprotected || before_quantum != quantum {
+                restart.push(key);
+            } else if old.read_receipts != new.read_receipts
+                || old.typing_indicator != new.typing_indicator
+                || old.disabled_features != new.disabled_features
+            {
+                self.push_privacy(&key);
+            }
+        }
+        self.policy_changed(restart);
+        Ok(())
+    }
+
+    // ---- the update check ----
+
+    fn save_update_state(self: &Arc<Self>) {
+        let Some(path) = self.paths.update_state.clone() else {
+            return;
+        };
+        let (inner, epoch) = (self.clone(), self.epoch());
+        self.rt.spawn_blocking(move || {
+            let _io = lock(&inner.io);
+            if inner.epoch() != epoch {
+                return;
+            }
+            let stored = lock(&inner.update_stored).clone();
+            if stored.save(&path).is_err() {
+                tracing::warn!("the update state could not be written");
+            }
+        });
+    }
+
+    fn sync_update_view(&self) {
+        let (available, dismissed) = {
+            let st = lock(&self.update_stored);
+            (st.available.clone(), st.dismissed.clone())
+        };
+        self.update(|s| s.set_update_available(available, &dismissed));
+    }
+
+    fn set_check_updates(self: &Arc<Self>, on: bool) {
+        {
+            let mut st = lock(&self.update_stored);
+            st.enabled = on;
+            if !on {
+                st.available = None;
+            }
+        }
+        self.update(|s| s.set_update_enabled(on));
+        self.sync_update_view();
+        self.save_update_state();
+        if on {
+            let inner = self.clone();
+            self.spawn(async move { inner.check_updates().await });
+        }
+    }
+
+    /// Asks for the releases when the check is on and a day has passed since
+    /// the last request. The attempt is counted and stored before the request
+    /// is made; a failure is quiet and waits for the next day.
+    async fn check_updates(self: &Arc<Self>) {
+        let Some(provider) = self.update_provider.clone() else {
+            return;
+        };
+        if self.checking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let now = now_ms();
+        let due = {
+            let mut st = lock(&self.update_stored);
+            let due = st.due(now);
+            if due {
+                st.last_check_ms = now;
+            }
+            due
+        };
+        if due {
+            self.save_update_state();
+            let epoch = self.epoch();
+            let answer = provider.releases(update::UPDATE_REPO).await;
+            let bytes_in = answer.as_ref().map_or(0, String::len);
+            let entry = self.update(|s| {
+                s.push_app_traffic(&whinchat_protocol::TrafficRecord {
+                    time_ms: now,
+                    host: update::API_HOST.into(),
+                    feature: update::FEATURE.into(),
+                    category: whinchat_protocol::DataCategory::Metadata,
+                    bytes_out: 0,
+                    bytes_in: bytes_in as u64,
+                })
+            });
+            self.append_traffic(entry);
+            // Switched off, or the data wiped, while the request was under way.
+            if self.epoch() == epoch && lock(&self.update_stored).enabled {
+                match answer {
+                    Ok(body) => {
+                        let found =
+                            update::newest_above(&self.app_version, &body, update::UPDATE_REPO);
+                        lock(&self.update_stored).available = found;
+                    }
+                    Err(FetchError::NotFound) => lock(&self.update_stored).available = None,
+                    Err(FetchError::Failed) => {}
+                }
+                self.sync_update_view();
+                self.save_update_state();
+            }
+        }
+        self.checking.store(false, Ordering::SeqCst);
     }
 
     /// Pushes the account's privacy settings to its backend.
@@ -729,8 +1130,18 @@ impl Inner {
         }
         match done {
             Ok(_) => {
-                let meta = AccountMeta::new(&fresh.backend, &fresh.profile);
+                let mut meta = AccountMeta::new(&fresh.backend, &fresh.profile);
+                meta.server = fresh.server.as_deref().and_then(store::clean_server);
+                // An imported account that waits for this sign-in lends its
+                // label, colour and choices.
+                let adopted = lock(&self.adopt)
+                    .take()
+                    .filter(|id| self.read(|s| s.adopt_placeholder(id, &mut meta)));
                 if let Some(key) = self.register(fresh, meta, false).await {
+                    if let Some(id) = adopted {
+                        self.update(|s| s.remove_placeholder(&id));
+                        self.persist_store();
+                    }
                     self.update(|s| s.sign_in_done(&key));
                     self.connect(&key).await;
                 } else {
@@ -816,6 +1227,7 @@ impl Inner {
                     // The slot goes first: a start that is under way finds
                     // no account and starts no event reader.
                     lock(&inner.instances).remove(&key);
+                    lock(&inner.sync).forget(&key);
                     inner.update(|s| {
                         s.remove_slot(&key);
                         s.sign_in_reset();
@@ -985,6 +1397,14 @@ impl Inner {
                 }
             }
             Command::SetPresence { account, name } => self.set_presence(&account, name.as_deref()),
+            Command::SetSyncOut(key, on) => {
+                let c = self.update(|s| s.set_sync_out(&key, on));
+                stored(self, c);
+            }
+            Command::SetSyncIn(key, on) => {
+                let c = self.update(|s| s.set_sync_in(&key, on));
+                stored(self, c);
+            }
             Command::RenameArea(id, name) => {
                 let c = self.update(|s| s.rename_area(&id, &name));
                 stored(self, c);
@@ -1009,6 +1429,15 @@ impl Inner {
                 message,
             } => self.update(|s| s.unlock_external(&account, &conversation, &message)),
             Command::LoadDataSheet(key) => self.update(|s| s.set_sheet_account(&key)),
+            Command::SetFeatureEnabled {
+                account,
+                feature,
+                enabled,
+            } if account == super::state::APP_SHEET => {
+                if feature == update::FEATURE {
+                    self.set_check_updates(enabled);
+                }
+            }
             Command::SetFeatureEnabled {
                 account,
                 feature,
@@ -1051,7 +1480,48 @@ impl Inner {
                     self.save_settings(|f| f.theme = name);
                 }
             }
+            Command::SetAccent(color) => {
+                if let Some(color) = settings::normalize_accent(&color) {
+                    self.update(|s| s.set_accent(&color));
+                    self.save_settings(|f| f.accent = color);
+                }
+            }
+            Command::SetUi(key, value) => {
+                if self.update(|s| s.set_ui(&key, &value)) {
+                    // Only this choice goes to the file, not a command-line override.
+                    self.save_settings(|f| _ = f.ui.set(&key, &value));
+                }
+            }
+            Command::SelectSecond {
+                account,
+                conversation,
+            } => self.select_second(&account, &conversation),
+            Command::FocusPane(n) => self.focus_pane(n),
             Command::ClearError => self.update(State::clear_error),
+            Command::ExportSettings(path) => self.export_settings(path),
+            Command::PreviewImport(path) => self.preview_import(path),
+            Command::ApplyImport => self.apply_import(),
+            Command::CancelImport => {
+                *lock(&self.pending_import) = None;
+                self.backup_view("idle", None, "", None);
+            }
+            Command::UndoImport => self.undo_import(),
+            Command::SignInAs(id) => {
+                let exists = self.read(|s| s.placeholders_json().contains(&format!("\"{id}\"")));
+                *lock(&self.adopt) = exists.then_some(id);
+            }
+            Command::RemovePlaceholder(id) => {
+                let c = self.update(|s| s.remove_placeholder(&id));
+                stored(self, c);
+            }
+            Command::SetCheckUpdates(on) => self.set_check_updates(on),
+            Command::DismissUpdate => {
+                lock(&self.update_stored).dismissed = self
+                    .read(|s| s.update_notice().map(|a| a.version.clone()))
+                    .unwrap_or_default();
+                self.sync_update_view();
+                self.save_update_state();
+            }
         }
     }
 }
@@ -1085,6 +1555,23 @@ impl Core {
             .theme_override
             .filter(|t| settings::valid_theme(t))
             .unwrap_or_else(|| saved.theme.clone());
+        let accent = config
+            .accent_override
+            .and_then(|a| settings::normalize_accent(&a))
+            .unwrap_or_else(|| saved.accent.clone());
+        // What is shown: the saved display choices, the desktop's wish for motion, and the
+        // command-line overrides of this run.
+        let mut ui = saved.ui.clone();
+        ui.system_reduced_motion = ui::system_reduces_motion(&|n| std::env::var(n).ok());
+        if let Some(n) = config.font_scale_override {
+            ui.font_scale = ui::clamp_scale(i64::from(n));
+        }
+        ui.compact = config.compact_override.unwrap_or(ui.compact);
+        ui.split = config.split_override.unwrap_or(ui.split);
+        let shown = Settings {
+            ui,
+            ..saved.clone()
+        };
         let stored = config.initial_store.unwrap_or_else(|| {
             paths
                 .store
@@ -1103,11 +1590,27 @@ impl Core {
         let state = State::new(Init {
             backends,
             store: stored,
-            settings: &saved,
+            settings: &shown,
             language: &language,
             theme: &theme,
+            accent: &accent,
             traffic: log,
         });
+        let stored_update = paths
+            .update_state
+            .as_deref()
+            .map_or_else(Stored::default, Stored::load);
+        let backup = paths
+            .backup
+            .as_deref()
+            .and_then(|p| super::fsutil::read_bounded(p, backup::MAX_BYTES * 2))
+            .and_then(|t| Backup::from_text(&t, lang_env.as_deref()));
+        let app_version = config
+            .app_version
+            .as_deref()
+            .and_then(Version::parse)
+            .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
+            .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -1121,7 +1624,21 @@ impl Core {
             io: Mutex::new(()),
             epoch: AtomicU64::new(0),
             lang_env,
+            sync: Mutex::new(Guard::default()),
+            started: std::time::Instant::now(),
+            pending_import: Mutex::new(None),
+            undo: Mutex::new(backup),
+            adopt: Mutex::new(None),
+            update_provider: config.release_provider,
+            update_stored: Mutex::new(stored_update.clone()),
+            checking: std::sync::atomic::AtomicBool::new(false),
+            app_version,
         });
+        inner.update(|s| {
+            s.set_update_enabled(stored_update.enabled);
+            s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
+        });
+        inner.backup_view("idle", None, "", None);
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
             let backend = factory.id().to_string();
@@ -1138,6 +1655,7 @@ impl Core {
         }
         inner.rewrite_traffic();
         Self::prune_periodically(&inner);
+        Self::check_updates_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -1150,6 +1668,20 @@ impl Core {
                 if inner.update(|s| s.prune_traffic(now_ms())) {
                     inner.rewrite_traffic();
                 }
+            }
+        });
+    }
+
+    /// Asks for a new version at the start and then every hour whether a
+    /// day has passed since the last request (the rule is in `check_updates`).
+    fn check_updates_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                let Some(inner) = weak.upgrade() else { return };
+                inner.check_updates().await;
+                drop(inner);
+                tokio::time::sleep(UPDATE_POLL).await;
             }
         });
     }
@@ -1177,6 +1709,10 @@ impl Core {
 
     pub fn message_rows(&self) -> Vec<MsgRow> {
         self.inner.read(State::message_rows)
+    }
+
+    pub fn second_message_rows(&self) -> Vec<MsgRow> {
+        self.inner.read(State::second_message_rows)
     }
 
     pub fn traffic_rows(&self) -> Vec<TrafficRow> {

@@ -10,6 +10,9 @@ Rectangle {
     signal chosen(string accountId, string convId)
     signal settingsRequested
     signal accountsRequested(string accountId)
+    signal splitRequested(string accountId, string convId)
+
+    readonly property alias conversationList: list
 
     function focusSearch() {
         search.forceActiveFocus()
@@ -33,7 +36,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: Theme.s2
             Brand {
-                size: 36
+                size: Theme.px(36)
                 night: true
                 small: true
             }
@@ -78,6 +81,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             onChosen: (accountId, convId) => root.chosen(accountId, convId)
+            onSplitRequested: (accountId, convId) => root.splitRequested(accountId, convId)
         }
         Rectangle {
             color: Theme.sidebarLine
@@ -89,7 +93,7 @@ Rectangle {
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
             Layout.fillWidth: true
-            implicitHeight: 48
+            implicitHeight: Theme.px(48)
             Accessible.name: App.tr("accounts-title", App.revision)
             onClicked: root.accountsRequested("")
             background: Rectangle {
@@ -109,7 +113,7 @@ Rectangle {
                             accountColor: model.color
                             abbr: model.abbr
                             label: model.label
-                            size: 22
+                            size: Theme.px(22)
                             showAbbr: true
                             night: true
                             tip: false
@@ -127,7 +131,7 @@ Rectangle {
                 Icon {
                     name: "caret-left"
                     rotation: 180
-                    size: 14
+                    size: Theme.px(14)
                     color: Theme.sidebarMuted
                 }
             }

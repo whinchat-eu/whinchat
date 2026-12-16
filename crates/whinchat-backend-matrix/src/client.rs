@@ -20,11 +20,12 @@ use whinchat_protocol::{
 };
 
 use crate::decode::Timeline;
+use crate::observe::{ObserveLayer, Refused, refused};
 use crate::profile;
 use crate::secret::{Secret, SecretStore, Stored};
 use crate::server::Server;
-use crate::tls::{self, Handshake};
 use crate::verify::Verifications;
+use whinchat_tls::Handshake;
 
 const USER_AGENT: &str = concat!("Whinchat/", env!("CARGO_PKG_VERSION"));
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -40,9 +41,7 @@ pub struct Timing {
     /// First and largest wait after a failed sync.
     pub backoff_min: Duration,
     pub backoff_max: Duration,
-    /// How long a TLS probe is valid, and how long a failed one is not
-    /// repeated.
-    pub probe_ttl: Duration,
+    /// How long a failed handshake-only connection is not repeated.
     pub probe_retry: Duration,
 }
 
@@ -52,7 +51,6 @@ impl Default for Timing {
             sync_timeout: Duration::from_secs(30),
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
-            probe_ttl: Duration::from_mins(5),
             probe_retry: Duration::from_secs(30),
         }
     }
@@ -88,8 +86,10 @@ pub struct State {
     pub session: Option<Session>,
     /// The keyring was read.
     pub loaded: bool,
-    /// The last TLS probe: when, and what it negotiated (`None`: it failed).
-    pub probe: Option<(Instant, Option<Handshake>)>,
+    /// What the latest connection to a host and port negotiated.
+    pub handshake: Option<((String, u16), Handshake)>,
+    /// When a handshake-only connection last failed.
+    pub handshake_failed: Option<Instant>,
     /// The keyring refused the sign-in: it lives in memory only.
     pub memory_only: bool,
     /// The first sync of this process is done.
@@ -108,15 +108,6 @@ struct TrafficSink {
     backlog: VecDeque<TrafficRecord>,
 }
 
-/// What a probe of the TLS handshake found.
-pub enum Transport {
-    Known(Handshake),
-    /// Not https, or the probe failed.
-    Unknown,
-    /// A proxy is configured: nothing was probed.
-    ViaProxy,
-}
-
 /// A started event stream.
 pub struct NewStream {
     pub generation: u64,
@@ -129,7 +120,9 @@ pub struct Inner {
     pub profile: String,
     pub env: Env,
     pub http: reqwest::Client,
-    pub state: Mutex<State>,
+    /// Like `http`, but every connection ends after its TLS handshake.
+    handshake_http: reqwest::Client,
+    pub state: Arc<Mutex<State>>,
     /// The SDK client, built once from the stored or the new sign-in.
     pub client: OnceCell<Client>,
     /// Serialises the first sync when no event stream runs.
@@ -155,6 +148,9 @@ pub fn now_ms() -> i64 {
 /// A failure without the address, the user or any detail that could hold an
 /// identifier.
 pub fn map_err(e: &matrix_sdk::Error) -> Error {
+    if let Some(r) = refused_by_policy(e) {
+        return r;
+    }
     match e {
         matrix_sdk::Error::Http(h) => map_http(h),
         _ => map_kind(e.client_api_error_kind(), false),
@@ -163,10 +159,25 @@ pub fn map_err(e: &matrix_sdk::Error) -> Error {
 
 /// Like [`map_err`], for an error of a plain request.
 pub fn map_http(e: &matrix_sdk::HttpError) -> Error {
+    if let Some(r) = refused_by_policy(e) {
+        return r;
+    }
     map_kind(
         e.client_api_error_kind(),
         matches!(e, matrix_sdk::HttpError::Reqwest(_)),
     )
+}
+
+/// The error of a connection the policy refused after its TLS handshake, found
+/// anywhere in the chain of `e`.
+fn refused_by_policy(e: &(dyn std::error::Error + 'static)) -> Option<Error> {
+    refused(e).map(|r| {
+        let kind = match r {
+            Refused::NotQuantumSafe | Refused::Unseen => ErrorKind::InsecureConnection,
+            Refused::HandshakeOnly => ErrorKind::Network,
+        };
+        Error::new(kind, r.to_string())
+    })
 }
 
 fn map_kind(kind: Option<&matrix_sdk::ruma::api::error::ErrorKind>, network: bool) -> Error {
@@ -195,6 +206,9 @@ fn map_kind(kind: Option<&matrix_sdk::ruma::api::error::ErrorKind>, network: boo
 }
 
 fn build_error(e: &ClientBuildError) -> Error {
+    if let Some(r) = refused_by_policy(e) {
+        return r;
+    }
     match e {
         ClientBuildError::Http(_) => {
             Error::new(ErrorKind::Network, "The server could not be reached")
@@ -205,46 +219,57 @@ fn build_error(e: &ClientBuildError) -> Error {
 
 impl Inner {
     pub fn new(profile: &str, env: Env, server: Option<Server>) -> Result<Self> {
-        let mut b = reqwest::Client::builder()
-            .tls_version_min(reqwest::tls::Version::TLS_1_2)
-            .connect_timeout(CONNECT_TIMEOUT)
-            // A redirect could carry the token to another host.
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(USER_AGENT);
-        if env.direct {
-            b = b.no_proxy();
-        }
-        for der in &env.extra_roots {
-            let cert = reqwest::Certificate::from_der(der).map_err(|_| {
-                Error::new(ErrorKind::InvalidInput, "A root certificate is invalid")
-            })?;
-            b = b.add_root_certificate(cert);
-        }
-        let http = b
-            .build()
-            .map_err(|_| Error::new(ErrorKind::Service, "The HTTP client could not be set up"))?;
+        let state = Arc::new(Mutex::new(State {
+            server,
+            // Until the interface says otherwise: the restrictive settings.
+            policy: SecurityPolicy::default(),
+            privacy: PrivacySettings {
+                read_receipts: false,
+                typing_indicator: false,
+                disabled_features: ["presence".to_string()].into(),
+            },
+            session: None,
+            loaded: false,
+            handshake: None,
+            handshake_failed: None,
+            memory_only: false,
+            synced: false,
+            activity: HashMap::new(),
+            unread: HashMap::new(),
+            typing: HashMap::new(),
+        }));
+        // (reqwest builds its TLS from the process default: ours, which
+        // reports each handshake to the layer. Without it nothing is seen
+        // and a policy that needs the key exchange refuses.)
+        whinchat_tls::install_default();
+        let client = |layer: ObserveLayer| -> Result<reqwest::Client> {
+            let mut b = reqwest::Client::builder()
+                .tls_version_min(reqwest::tls::Version::TLS_1_2)
+                .connect_timeout(CONNECT_TIMEOUT)
+                // A redirect could carry the token to another host.
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(USER_AGENT)
+                .connector_layer(layer);
+            if env.direct {
+                b = b.no_proxy();
+            }
+            for der in &env.extra_roots {
+                let cert = reqwest::Certificate::from_der(der).map_err(|_| {
+                    Error::new(ErrorKind::InvalidInput, "A root certificate is invalid")
+                })?;
+                b = b.add_root_certificate(cert);
+            }
+            b.build()
+                .map_err(|_| Error::new(ErrorKind::Service, "The HTTP client could not be set up"))
+        };
+        let http = client(ObserveLayer::new(state.clone()))?;
+        let handshake_http = client(ObserveLayer::handshake_only(state.clone()))?;
         Ok(Self {
             profile: profile.to_string(),
             env,
             http,
-            state: Mutex::new(State {
-                server,
-                // Until the interface says otherwise: the restrictive settings.
-                policy: SecurityPolicy::default(),
-                privacy: PrivacySettings {
-                    read_receipts: false,
-                    typing_indicator: false,
-                    disabled_features: ["presence".to_string()].into(),
-                },
-                session: None,
-                loaded: false,
-                probe: None,
-                memory_only: false,
-                synced: false,
-                activity: HashMap::new(),
-                unread: HashMap::new(),
-                typing: HashMap::new(),
-            }),
+            handshake_http,
+            state,
             client: OnceCell::new(),
             first_sync: tokio::sync::Mutex::new(()),
             timeline: Mutex::new(Timeline::new()),
@@ -522,74 +547,73 @@ impl Inner {
         }
     }
 
-    /// Whether the system proxy settings send requests to `server` through
-    /// a proxy; the probe never connects around a proxy.
-    fn proxy_applies(&self, server: &Server) -> bool {
-        !self.env.direct && tls::proxy_applies(&|k| std::env::var(k).ok(), &server.host())
-    }
-
-    /// What the TLS handshake with the server negotiates: probed on a
-    /// connection of its own, kept for `probe_ttl`; a failed probe is not
-    /// repeated for `probe_retry`. Never probes through or around a proxy.
-    pub async fn transport(&self, server: &Server) -> Transport {
+    /// What the latest connection to `server` negotiated. Without one yet
+    /// (no request has gone there), a connection is made that ends once its
+    /// TLS handshake is done, through the same connector (proxy settings,
+    /// trust store and policy included) and before any request is written;
+    /// its result is kept like a real connection's. A failed attempt is not
+    /// repeated for `probe_retry`. `None` for a server without TLS, or when
+    /// no handshake could be made.
+    pub async fn handshake(&self, server: &Server) -> Option<Handshake> {
         if !server.is_https() {
-            return Transport::Unknown;
+            return None;
         }
-        if self.proxy_applies(server) {
-            return Transport::ViaProxy;
-        }
-        let cached = lock(&self.state).probe.clone();
-        if let Some((at, hs)) = cached {
-            let t = &self.env.timing;
-            let ttl = if hs.is_some() {
-                t.probe_ttl
-            } else {
-                t.probe_retry
-            };
-            if at.elapsed() < ttl {
-                return hs.map_or(Transport::Unknown, Transport::Known);
+        let key = (
+            server.host().trim_matches(['[', ']']).to_ascii_lowercase(),
+            server.port(),
+        );
+        let latest = |st: &State| {
+            st.handshake
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, h)| h.clone())
+        };
+        {
+            let st = lock(&self.state);
+            if let Some(h) = latest(&st) {
+                return Some(h);
+            }
+            let wait = self.env.timing.probe_retry;
+            if st.handshake_failed.is_some_and(|at| at.elapsed() < wait) {
+                return None;
             }
         }
-        let host = server.host().trim_matches(['[', ']']).to_string();
-        let hs = tls::probe(&host, server.port(), &self.env.extra_roots)
-            .await
-            .ok();
-        lock(&self.state).probe = Some((Instant::now(), hs.clone()));
+        // The request never goes out: the layer ends the connection first.
+        let _ = self
+            .handshake_http
+            .head(server.as_str())
+            .timeout(CONNECT_TIMEOUT * 2)
+            .send()
+            .await;
         self.record("messages", DataCategory::Metadata, 0, 0);
-        hs.map_or(Transport::Unknown, Transport::Known)
+        let mut st = lock(&self.state);
+        let found = latest(&st);
+        st.handshake_failed = found.is_none().then(Instant::now);
+        found
     }
 
-    /// Checks the connection against the policy. `http://` needs
-    /// `allow_unprotected`; the post-quantum requirement is checked against
-    /// [`Self::transport`], a probe of the same host at most `probe_ttl` old
-    /// (the SDK's own connections hand out no TLS session to read).
+    /// Checks the connection against the policy before a request: `http://`
+    /// needs `allow_unprotected` (and can never meet a post-quantum
+    /// requirement). For https the post-quantum requirement is checked by
+    /// [`ObserveLayer`] on the connection itself, after its TLS handshake and
+    /// before the request is written to it.
     pub async fn check_transport(&self, server: &Server, policy: SecurityPolicy) -> Result<()> {
-        if !server.is_https() {
-            return if policy.allow_unprotected {
-                Ok(())
-            } else {
-                Err(Error::new(
-                    ErrorKind::InsecureConnection,
-                    "The server uses http://; the security policy requires https://",
-                ))
-            };
-        }
-        if !policy.require_quantum_safe {
+        if server.is_https() {
             return Ok(());
         }
-        let why = match self.transport(server).await {
-            Transport::Known(h) if h.post_quantum() => return Ok(()),
-            Transport::Known(_) => {
-                "The connection to the server does not use post-quantum key exchange"
-            }
-            Transport::ViaProxy => {
-                "A proxy is configured; post-quantum key exchange cannot be checked through it"
-            }
-            Transport::Unknown => {
-                "The key exchange with the server could not be checked; try again later"
-            }
-        };
-        Err(Error::new(ErrorKind::InsecureConnection, why))
+        if !policy.allow_unprotected {
+            Err(Error::new(
+                ErrorKind::InsecureConnection,
+                "The server uses http://; the security policy requires https://",
+            ))
+        } else if policy.require_quantum_safe {
+            Err(Error::new(
+                ErrorKind::InsecureConnection,
+                "The connection to the server does not use post-quantum key exchange",
+            ))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -610,3 +634,6 @@ impl Inner {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

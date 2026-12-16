@@ -32,8 +32,8 @@ ColumnLayout {
                 id: swatch
                 required property string modelData
                 readonly property bool on: root.current.toLowerCase() === modelData.toLowerCase()
-                implicitWidth: 36
-                implicitHeight: 36
+                implicitWidth: Theme.px(36)
+                implicitHeight: Theme.px(36)
                 hoverEnabled: true
                 focusPolicy: Qt.StrongFocus
                 Accessible.role: Accessible.RadioButton
@@ -54,7 +54,7 @@ ColumnLayout {
                         visible: swatch.on
                         anchors.centerIn: parent
                         name: "check"
-                        size: 18
+                        size: Theme.px(18)
                         color: Util.isLight(swatch.modelData) ? Theme.accentText : Theme.avatarText
                     }
                 }
@@ -66,7 +66,7 @@ ColumnLayout {
         Layout.fillWidth: true
         AccountDot {
             accountColor: Util.normalizeHex(hexField.text) !== "" ? Util.normalizeHex(hexField.text) : root.current
-            size: 28
+            size: Theme.px(28)
             tip: false
             Accessible.ignored: true
         }
@@ -75,7 +75,7 @@ ColumnLayout {
             maximumLength: 7
             placeholderText: Theme.accountPalette[0]
             Accessible.name: App.tr("account-color-hex", App.revision)
-            Layout.preferredWidth: 140
+            Layout.preferredWidth: Theme.px(140)
             font.family: Theme.fontFamily
             Binding on text {
                 value: root.current

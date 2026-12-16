@@ -6,12 +6,12 @@
 mod backend;
 mod client;
 mod decode;
+mod observe;
 mod ops;
 mod profile;
 mod secret;
 mod server;
 mod sync;
-mod tls;
 mod verify;
 
 #[cfg(feature = "test-support")]

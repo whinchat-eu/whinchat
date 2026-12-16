@@ -1,6 +1,6 @@
 #!/bin/sh
-# Checks the GUI texts: every key used in QML exists in both gui.ftl files and
-# both files define the same keys. Keys of the core (core.ftl) are skipped.
+# Checks the GUI texts: every key used in QML exists in every gui.ftl (en, de, fr) and
+# all files define the same keys; fr must say it is machine translated. Keys of the core (core.ftl) are skipped.
 cd "$(dirname "$0")/../crates/whinchat-gui" || exit 2
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
 # Keys: the first literal of tr()/trArgs(), plus hyphenated literals on tr lines (ternaries);
@@ -16,22 +16,36 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family level- unprotected-hint encrypted-hint e2e-hint quantum-hint unknown-hint
   family account-state- connecting connected reconnecting offline blocked
   family category- account messages contacts presence files calendar metadata
-  family feature- messages contacts presence files calendar account link-previews gifs external-images read-receipts typing
+  family feature- messages contacts presence files calendar account link-previews gifs external-images read-receipts typing updates
   family backend- corp corp-hint talk talk-hint
   family security-verification- not-applicable unverified verified unknown
-  family settings-page- general accounts areas security privacy connections
+  family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
+  family settings-page- general accounts areas security privacy backup connections
+  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content font-scale compact show-abbr split split-ratio send-mode reduced-motion
+  family settings-io-field- new label abbr color area privacy policy sync
+  family settings-io-error- unreadable too-big not-ours too-new no-backup write
+  family settings-io-change- added changed removed
+  family settings-io-group- settings areas accounts
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
-for l in en de; do
+for l in en de fr; do
   grep -oE '^[a-z][a-z0-9-]*' locales/$l/gui.ftl | sort > "$tmp/$l"
   [ "$(sort "$tmp/$l" | uniq -d | wc -l)" -eq 0 ] || { echo "duplicate keys in $l:"; sort "$tmp/$l" | uniq -d; exit 1; }
 done
 status=0
-for l in en de; do
+for l in en de fr; do
   missing=$(comm -23 "$tmp/used" "$tmp/$l")
   [ -z "$missing" ] || { echo "used in QML, missing in $l/gui.ftl:"; echo "$missing"; status=1; }
 done
-diff=$(diff "$tmp/en" "$tmp/de") || { echo "en and de differ:"; echo "$diff"; status=1; }
+for l in de fr; do
+  diff=$(diff "$tmp/en" "$tmp/$l") || { echo "en and $l differ:"; echo "$diff"; status=1; }
+done
+# Machine translations say so at the top of every file and in every group heading.
+for f in locales/fr/gui.ftl locales/fr/core.ftl; do
+  head -1 "$f" | grep -q '^# Machine translated' || { echo "$f: first line must say 'Machine translated'"; status=1; }
+  bad=$(grep '^## ' "$f" | grep -v '^## Machine translated' || true)
+  [ -z "$bad" ] || { echo "$f: group headings without 'Machine translated':"; echo "$bad"; status=1; }
+done
 unused=$(comm -13 "$tmp/used" "$tmp/en")
 [ -z "$unused" ] || { echo "defined but unused (warning):"; echo "$unused"; }
 # No literal UI text: Text/Label items must not assign a quoted string to text:.

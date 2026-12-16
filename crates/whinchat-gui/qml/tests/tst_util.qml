@@ -5,6 +5,8 @@ import "../"
 
 TestCase {
     name: "Util"
+    // Main.qml hands the theme file over; tests of colours do it themselves.
+    function initTestCase() { Theme.themeText = App.themeJson(Theme.themeId) }
     function test_times() {
         compare(Util.shortTime(0), "")
         compare(Util.clockTime(0), "")

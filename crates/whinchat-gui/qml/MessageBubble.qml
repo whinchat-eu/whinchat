@@ -13,9 +13,13 @@ Column {
     required property bool failed
     required property bool externalUnlocked
     property var prev: null
+    // The conversation of the pane the message is in.
+    property string accountId: App.currentAccountId
+    property string convId: App.currentConvId
+    property bool linkPreviews: App.currentCapLinkPreviews
     readonly property bool showDay: sentAtMs > 0 && (!prev || !Util.sameDay(prev.sentAtMs, sentAtMs))
     readonly property bool showSender: !fromMe && (!prev || prev.fromMe || prev.sender !== sender || !Util.sameDay(prev.sentAtMs, sentAtMs))
-    readonly property var externals: Util.externalUrls(text).filter(e => e.kind !== "link" || App.currentCapLinkPreviews)
+    readonly property var externals: Util.externalUrls(text).filter(e => e.kind !== "link" || root.linkPreviews)
     readonly property bool mine: fromMe
     readonly property int extWidth: Math.min(320, Theme.bubbleMax, root.width - 2 * Theme.s4 - 2 * Theme.s3)
     readonly property color fg: mine ? Theme.bubbleOwnText : Theme.bubbleOtherText
@@ -30,30 +34,30 @@ Column {
 
     DaySeparator {
         visible: root.showDay
-        height: visible ? 36 : 0
+        height: visible ? Theme.px(Theme.compact ? 28 : 36) : 0
         width: root.width
         ms: root.sentAtMs
     }
     Item {
         width: root.width
-        height: bubble.height + (root.showSender ? Theme.s2 : 0)
+        height: bubble.height + (root.showSender ? Theme.bubblePad : 0)
 
         Rectangle {
             id: bubble
-            y: root.showSender ? Theme.s2 : 0
+            y: root.showSender ? Theme.bubblePad : 0
             x: root.mine ? root.width - width - Theme.s4 : Theme.s4
             width: Math.max(body.width, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
                              root.externals.length > 0 ? root.extWidth : 0) + 2 * Theme.s3
-            height: content.implicitHeight + 2 * Theme.s2 + 2
+            height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
-            border.width: root.mine || Theme.dark ? 0 : 1
+            border.width: root.mine || (Theme.dark && !Theme.highContrast) ? 0 : 1
             border.color: Theme.line
 
             Column {
                 id: content
                 x: Theme.s3
-                y: Theme.s2
+                y: Theme.bubblePad
                 spacing: 2
                 Txt {
                     id: senderText
@@ -88,6 +92,8 @@ Column {
                         required property var modelData
                         width: root.extWidth
                         url: modelData.url
+                        accountId: root.accountId
+                        convId: root.convId
                         kind: modelData.kind
                         messageId: root.model ? String(root.model.id) : ""
                         unlocked: root.externalUnlocked
@@ -103,7 +109,7 @@ Column {
                     Icon {
                         visible: root.failed || root.pending
                         name: root.failed ? "warning-circle" : "clock"
-                        size: 14
+                        size: Theme.px(14)
                         color: root.failed && !root.mine ? Theme.danger : root.fgMuted
                         anchors.verticalCenter: parent.verticalCenter
                     }

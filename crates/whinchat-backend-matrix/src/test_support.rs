@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use rustls_pki_types::{CertificateDer, pem::PemObject};
 use whinchat_protocol::{
     Backend, BackendFactory, Error, ErrorKind, Result, SecurityPolicy, option,
 };
@@ -51,14 +50,12 @@ impl SecretStore for KeyringStandIn {
 fn roots(ca_pem: Option<&[u8]>) -> Result<Vec<Vec<u8>>> {
     ca_pem
         .map(|pem| {
-            CertificateDer::from_pem_slice(pem)
-                .map(|c| c.to_vec())
-                .map_err(|_| {
-                    Error::new(
-                        ErrorKind::InvalidInput,
-                        "The test root is not a PEM certificate",
-                    )
-                })
+            whinchat_tls::pem_to_der(pem).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidInput,
+                    "The test root is not a PEM certificate",
+                )
+            })
         })
         .transpose()
         .map(|r| r.into_iter().collect())

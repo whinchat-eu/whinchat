@@ -32,7 +32,7 @@ use whinchat_protocol::{
     SecurityInfo, TransportInfo, Verification,
 };
 
-use crate::client::{Inner, Session, Transport, lock, map_err, map_http};
+use crate::client::{Inner, Session, lock, map_err, map_http};
 use crate::decode::{Change, Ctx, Decoded, decode, edit_content, preview_of};
 use crate::secret::Secret;
 
@@ -809,10 +809,8 @@ impl Inner {
         conversation: Option<&ConversationId>,
     ) -> Result<SecurityInfo> {
         let server = self.server()?;
-        let hs = match self.transport(&server).await {
-            Transport::Known(h) => Some(h),
-            _ => None,
-        };
+        // The latest real connection's handshake (or one made now).
+        let hs = self.handshake(&server).await;
         let end_to_end = match conversation {
             None => EndToEndInfo {
                 enabled: false,
@@ -847,7 +845,9 @@ impl Inner {
                     .as_ref()
                     .map(|h| h.group.clone())
                     .filter(|g| !g.is_empty()),
-                post_quantum: hs.as_ref().is_some_and(crate::tls::Handshake::post_quantum),
+                post_quantum: hs
+                    .as_ref()
+                    .is_some_and(whinchat_tls::Handshake::post_quantum),
                 host: server.host(),
             },
             end_to_end,

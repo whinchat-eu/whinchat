@@ -3,11 +3,11 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// The settings: general, accounts, areas, security, privacy and the connection log.
+// The settings: general, accounts, areas, security, privacy, backup and the connection log.
 // A list of pages on the left (a row of buttons above on narrow windows).
 Popup {
     id: root
-    readonly property var pages: ["general", "accounts", "areas", "security", "privacy", "connections"]
+    readonly property var pages: ["general", "accounts", "areas", "security", "privacy", "backup", "connections"]
     property string page: "general"
     readonly property bool compact: width < 640
     signal addAccountRequested
@@ -119,6 +119,7 @@ Popup {
                 SettingsPrivacy {
                     id: privacyPage
                 }
+                SettingsBackup {}
                 TrafficLog {}
             }
         }

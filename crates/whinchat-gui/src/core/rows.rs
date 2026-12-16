@@ -147,6 +147,10 @@ pub struct AccountRow {
     pub allow_unprotected: bool,
     pub read_receipts: bool,
     pub typing_indicator: bool,
+    /// Share this account's status with the accounts that follow.
+    pub sync_out: bool,
+    /// Follow the status set on accounts that share.
+    pub sync_in: bool,
     /// calendar, calls, reactions, attachments, readReceipts, typingIndicator,
     /// presence, linkPreviews
     pub caps: [bool; 8],
@@ -178,6 +182,8 @@ impl Row for AccountRow {
         "capTypingIndicator",
         "capPresence",
         "capLinkPreviews",
+        "syncOut",
+        "syncIn",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -198,6 +204,8 @@ impl Row for AccountRow {
             14 => Cell::Bool(self.read_receipts),
             15 => Cell::Bool(self.typing_indicator),
             r @ 16..=23 => Cell::Bool(self.caps[r - 16]),
+            24 => Cell::Bool(self.sync_out),
+            25 => Cell::Bool(self.sync_in),
             _ => Cell::Str(String::new()),
         }
     }
@@ -512,7 +520,7 @@ mod tests {
             "9"
         );
         for (roles, cells) in [
-            (AccountRow::ROLES.len(), 24),
+            (AccountRow::ROLES.len(), 26),
             (ConvRow::ROLES.len(), 13),
             (MsgRow::ROLES.len(), 8),
             (TrafficRow::ROLES.len(), 10),

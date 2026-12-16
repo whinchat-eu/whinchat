@@ -89,6 +89,23 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## TLS libraries (Rust crates)
+
+TLS and certificate checking use these crates, all permissive licences that are
+compatible with GPL-3.0-or-later (the full list with licences is checked by
+`cargo deny check` against `deny.toml`):
+
+- `rustls` (Apache-2.0 OR ISC OR MIT), `rustls-webpki` (ISC),
+  `rustls-pki-types` (MIT OR Apache-2.0), `tokio-rustls` (MIT OR Apache-2.0)
+- `rustls-platform-verifier` (MIT OR Apache-2.0) and `rustls-native-certs`
+  (Apache-2.0 OR ISC OR MIT): the system's trust store
+- `aws-lc-rs` (ISC AND (Apache-2.0 OR ISC)) with `aws-lc-sys` (ISC AND
+  (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND ...): the
+  cryptography (AWS-LC, derived from BoringSSL), including ML-KEM
+- `webpki-root-certs` (CDLA-Permissive-2.0, the Mozilla root list, in the tree
+  for platforms without a system store; not compiled on Linux)
+- for tests only: `rcgen` (MIT OR Apache-2.0)
+
 ## matrix-rust-sdk and the Matrix test instance
 
 `whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and

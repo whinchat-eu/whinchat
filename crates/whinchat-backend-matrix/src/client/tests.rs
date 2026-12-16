@@ -1,0 +1,150 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The transport checks against local TLS servers with their own authority.
+
+use std::sync::Arc;
+
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+use whinchat_protocol::{ErrorKind, SecurityPolicy};
+use whinchat_tls::test_server::{Authority, Offer, server_config};
+
+use super::*;
+use crate::secret::MemoryStore;
+
+const PQ: SecurityPolicy = SecurityPolicy {
+    allow_unprotected: false,
+    require_quantum_safe: true,
+};
+
+/// A TLS server on 127.0.0.1 that reads what the client sends and counts the
+/// connections; returns its address, the authority's root and the counter.
+async fn serve(offer: Offer) -> (String, Vec<u8>, Arc<std::sync::atomic::AtomicUsize>) {
+    let authority = Authority::new();
+    let acceptor = TlsAcceptor::from(server_config(&authority, offer));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = accepted.clone();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(mut tls) = acceptor.accept(tcp).await {
+                    let mut buf = [0u8; 64];
+                    let _ = tls.read(&mut buf).await;
+                }
+            });
+        }
+    });
+    (
+        format!("https://127.0.0.1:{port}"),
+        authority.ca_der(),
+        accepted,
+    )
+}
+
+fn inner(url: &str, roots: Vec<Vec<u8>>, policy: SecurityPolicy) -> Inner {
+    let env = Env {
+        secrets: Arc::new(MemoryStore::default()),
+        state_dir: None,
+        data_dir: None,
+        extra_roots: roots,
+        direct: true,
+        timing: Timing::default(),
+    };
+    let server = Server::parse(url, SecurityPolicy::default()).unwrap();
+    let i = Inner::new("p", env, Some(server)).unwrap();
+    lock(&i.state).policy = policy;
+    i
+}
+
+#[tokio::test]
+async fn the_handshake_is_read_from_a_connection_that_sends_nothing() {
+    let (url, ca, accepted) = serve(Offer::HybridOnly).await;
+    let i = inner(&url, vec![ca], SecurityPolicy::default());
+    let server = i.server().unwrap();
+    let hs = i.handshake(&server).await.unwrap();
+    assert_eq!(
+        (hs.version.as_str(), hs.group.as_str()),
+        ("TLS 1.3", "X25519MLKEM768")
+    );
+    assert!(hs.post_quantum());
+    // Kept: asking again makes no connection.
+    i.handshake(&server).await.unwrap();
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_classical_server_is_reported_and_refused_when_post_quantum_is_required() {
+    let (url, ca, _) = serve(Offer::ClassicalOnly).await;
+    let i = inner(&url, vec![ca.clone()], SecurityPolicy::default());
+    let hs = i.handshake(&i.server().unwrap()).await.unwrap();
+    assert!(!hs.post_quantum() && hs.version == "TLS 1.3");
+    // The same server with the requirement: refused on the connection, before
+    // anything is written to it.
+    let strict = inner(&url, vec![ca], PQ);
+    let e = strict.http.get(&url).send().await.unwrap_err();
+    assert_eq!(refused(&e), Some(&Refused::NotQuantumSafe));
+    // The first handshake was still noted, so security() can say what it is.
+    let hs = strict.handshake(&strict.server().unwrap()).await.unwrap();
+    assert!(!hs.post_quantum());
+}
+
+#[tokio::test]
+async fn the_hybrid_meets_the_requirement() {
+    let (url, ca, _) = serve(Offer::Everything).await;
+    let i = inner(&url, vec![ca], PQ);
+    // The server closes after reading; the request itself fails, but not by
+    // the policy.
+    let e = i.http.get(&url).send().await.unwrap_err();
+    assert!(refused(&e).is_none(), "{e}");
+}
+
+#[tokio::test]
+async fn an_untrusted_certificate_gives_no_handshake_and_a_failure_is_not_repeated_at_once() {
+    let (url, _ca, accepted) = serve(Offer::Everything).await;
+    let i = inner(&url, vec![], SecurityPolicy::default());
+    let server = i.server().unwrap();
+    assert!(i.handshake(&server).await.is_none());
+    let seen = accepted.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(i.handshake(&server).await.is_none());
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), seen);
+}
+
+#[tokio::test]
+async fn plain_http_needs_the_policy_and_never_meets_post_quantum() {
+    let http = Server::parse(
+        "http://127.0.0.1:1",
+        SecurityPolicy {
+            allow_unprotected: true,
+            ..SecurityPolicy::default()
+        },
+    )
+    .unwrap();
+    let i = inner("https://127.0.0.1:1", vec![], SecurityPolicy::default());
+    let lax = SecurityPolicy {
+        allow_unprotected: true,
+        require_quantum_safe: false,
+    };
+    let both = SecurityPolicy {
+        allow_unprotected: true,
+        require_quantum_safe: true,
+    };
+    assert_eq!(
+        i.check_transport(&http, SecurityPolicy::default())
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InsecureConnection
+    );
+    assert!(i.check_transport(&http, lax).await.is_ok());
+    assert_eq!(
+        i.check_transport(&http, both).await.unwrap_err().kind(),
+        ErrorKind::InsecureConnection
+    );
+    assert!(i.handshake(&http).await.is_none());
+}

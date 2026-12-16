@@ -12,7 +12,7 @@ Button {
     property bool compact: false
     signal contextRequested
 
-    implicitHeight: compact ? 52 : 74
+    implicitHeight: Theme.px(compact ? 52 : 74)
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Keys.onReturnPressed: if (enabled) clicked()
@@ -51,8 +51,8 @@ Button {
         spacing: 2
         Item {
             id: tile
-            width: 40
-            height: 40
+            width: Theme.px(40)
+            height: Theme.px(40)
             anchors.horizontalCenter: parent.horizontalCenter
             Rectangle {
                 anchors.fill: parent
@@ -79,7 +79,7 @@ Button {
                 visible: root.unread > 0
                 x: parent.width - width + 6
                 y: -6
-                height: 18
+                height: Theme.px(18)
                 width: Math.max(18, badge.implicitWidth + Theme.s2)
                 radius: height / 2
                 color: Theme.accent
@@ -91,7 +91,7 @@ Button {
                     text: root.unread > 99 ? "99+" : String(root.unread)
                     color: Theme.accentText
                     font.bold: true
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.px(11)
                     wrapMode: Text.NoWrap
                 }
             }

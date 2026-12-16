@@ -6,37 +6,36 @@
 //!
 //! A [`Guard`] holds the inputs of one account's network layer: the data
 //! sheet, the person's [`SecurityPolicy`] and [`PrivacySettings`], the
-//! traffic log and a short-lived cache of TLS handshakes. The net layer
+//! traffic log and the latest TLS handshake of each host. The net layer
 //! ([`crate::net::GuardLayer`], the WebSocket connect) asks it before every
 //! new connection; the backend asks it for [`SecurityInfo`].
 //!
 //! # Where the TLS facts come from
 //!
-//! The crate's TLS is the system's OpenSSL through native-tls (reqwest and
-//! tokio-tungstenite), which hides the session of a connection. So the
-//! version and the key-exchange group are read by [`crate::tls::probe_at`]:
-//! one handshake of its own per host (no request data goes over it), made
-//! with the same minimum version, trust store and defaults as the real
-//! connections, and cached for [`PROBE_TTL`]. Its result is what the
-//! backend reports, and what `require_quantum_safe` is checked against
-//! before the real connection is opened.
+//! From the real connections. The crate's TLS is rustls (see
+//! [`whinchat_tls`]); the connector layer ([`crate::net::GuardLayer`]) runs
+//! each new connection inside [`whinchat_tls::observed`] and gets the
+//! version and key-exchange group that connection's handshake settled on,
+//! before hyper writes anything to it. [`Guard::connected`] refuses it there
+//! when the policy asks for a post-quantum key exchange and the group is not
+//! one (or was not seen: fail closed), and keeps the result as the latest
+//! for that host and port. The WebSocket does the same with the handshake it
+//! made itself. Through an HTTP proxy the tunnel carries the TLS session to
+//! the origin, so what is observed is the origin's handshake. A proxy that
+//! intercepts TLS ends the session itself: the client then negotiates with
+//! the proxy and reports that (the certificate must still chain to a root
+//! the system trusts, so the administrator installed the proxy's CA); the
+//! report cannot tell the two apart. shortcut: the issuer of the
+//! certificate is not compared with the expected one; do it when an
+//! interception needs to be named.
 //!
-//! What that does not prove: the probe is a handshake of its own, not the
-//! real connection's. It resolves the host itself (the real connection may
-//! be given another address by DNS), asks without ALPN, and goes straight
-//! to the host. Behind a proxy (`HTTPS_PROXY`, `ALL_PROXY`) the real
-//! connection is a tunnel or an intercepted one, and the probe says nothing
-//! about it: then the key exchange is reported as unknown and
-//! `require_quantum_safe` refuses, instead of vouching for a connection that
-//! was not looked at. A proxy set only in the system's settings (not the
-//! environment) is not seen. shortcut: pinning the real connector to the
-//! hybrid group needs a TLS connector of our own under reqwest, which
-//! native-tls does not allow; move to one if the probe's gaps matter.
+//! [`Guard::security_info`] reports the latest handshakes of the account's
+//! hosts. A host without one (no request has gone there yet) gets a
+//! handshake-only connection through the same connector, kept as its latest.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
@@ -48,14 +47,8 @@ use whinchat_protocol::{
 
 use crate::datasheet::{self, flow_of};
 use crate::instance::Scoped;
-use crate::tls::{self, Handshake};
 use crate::traffic::TrafficLog;
-
-/// How long a handshake result is reused.
-pub const PROBE_TTL: Duration = Duration::from_secs(300);
-/// How long a failed probe is remembered (so a down host isn't probed per
-/// request).
-const FAILED_TTL: Duration = Duration::from_secs(30);
+use whinchat_tls::Handshake;
 
 /// Why a connection was refused. Names the host at most, never an address
 /// with a path or query.
@@ -66,8 +59,8 @@ pub enum Refusal {
     /// The policy asks for a post-quantum key exchange and the host does
     /// not negotiate one.
     NotQuantumSafe(String),
-    /// The policy asks for a post-quantum key exchange and it could not be
-    /// found out.
+    /// The policy asks for a post-quantum key exchange and the connection's
+    /// handshake was not seen.
     KeyExchangeUnknown(String),
     /// The host is not in the data sheet.
     NotInSheet(String),
@@ -110,11 +103,6 @@ impl Refusal {
     }
 }
 
-type Probed = (Instant, Result<Handshake, String>);
-
-/// Held while a host is probed.
-type ProbeTurn = Arc<tokio::sync::Mutex<()>>;
-
 struct Shared {
     sheet: DataSheet,
     /// Refuse hosts that are not in the sheet. Always on, except for the
@@ -131,19 +119,20 @@ struct Shared {
     /// reconnect: a new policy, or presence switched on or off.
     socket_rules: watch::Sender<u64>,
     traffic: TrafficLog,
-    probes: Mutex<HashMap<(String, u16), Probed>>,
-    /// One probe per host at a time: connections that open together ask
-    /// once, the others wait for its answer.
-    probing: Mutex<HashMap<(String, u16), ProbeTurn>>,
-    /// A test's say on whether a proxy is in use (the environment decides
-    /// otherwise, in the builds that are not tests).
-    #[cfg(test)]
-    proxied: std::sync::atomic::AtomicBool,
+    /// What the latest real connection to each host and port negotiated.
+    latest: Mutex<HashMap<(String, u16), Handshake>>,
     /// The host of the push socket last connected to.
     socket_host: Mutex<Option<(String, u16)>>,
-    /// Certificates a test trusts for its local server's handshakes.
+    /// Connections opened (TCP and TLS) by this account's clients that
+    /// count them ([`crate::net::ConnectionLog`]).
+    connections: AtomicU64,
+    /// Requests this account sent through [`crate::net::TimedSend`].
+    requests: AtomicU64,
+    /// This account's open connections that wait for their closing record.
+    watching: Mutex<crate::net::Watching>,
+    /// Certificates (DER) a test trusts for its local server.
     #[cfg(test)]
-    roots: Mutex<Vec<openssl::x509::X509>>,
+    roots: Mutex<Vec<Vec<u8>>>,
 }
 
 /// The network rules and records of one account. A clone shares them.
@@ -208,22 +197,49 @@ impl Guard {
             generation: AtomicU64::new(0),
             socket_rules: watch::channel(0).0,
             traffic,
-            probes: Mutex::new(HashMap::new()),
-            probing: Mutex::new(HashMap::new()),
-            #[cfg(test)]
-            proxied: std::sync::atomic::AtomicBool::new(false),
+            latest: Mutex::new(HashMap::new()),
             socket_host: Mutex::new(None),
+            connections: AtomicU64::new(0),
+            requests: AtomicU64::new(0),
+            watching: Mutex::new(crate::net::Watching::default()),
             #[cfg(test)]
             roots: Mutex::new(Vec::new()),
         }))
     }
 
     /// The guard of the current instance (see [`crate::instance`]): each
-    /// instance has its own policy, privacy settings, traffic log and probe
-    /// cache.
+    /// instance has its own policy, privacy settings, traffic log and
+    /// connection facts.
     #[must_use]
     pub fn current() -> Guard {
         GUARD.clone()
+    }
+
+    /// How many connections this account's counted clients have opened so
+    /// far.
+    #[must_use]
+    pub fn connections(&self) -> u64 {
+        self.0.connections.load(Ordering::Relaxed)
+    }
+
+    /// Counts a new connection; its number.
+    pub(crate) fn count_connection(&self) -> u64 {
+        self.0.connections.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Counts a request sent with timing logs on; its number.
+    pub(crate) fn count_request(&self) -> u64 {
+        self.0.requests.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Requests counted so far (tests).
+    #[cfg(test)]
+    pub(crate) fn requests(&self) -> u64 {
+        self.0.requests.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn watching(&self) -> &Mutex<crate::net::Watching> {
+        &self.0.watching
     }
 
     #[must_use]
@@ -354,120 +370,128 @@ impl Guard {
         Ok(())
     }
 
-    /// [`Self::check_target`], then the key exchange when the policy needs
-    /// a post-quantum one: the host is probed (cached) and a connection is
-    /// refused unless it negotiates one, before any request data is sent.
-    pub async fn check_connect(&self, scheme: &str, host: &str, port: u16) -> Result<(), Refusal> {
+    /// [`Self::check_target`], then the part of the post-quantum requirement
+    /// that needs no connection: without TLS there is no such key exchange.
+    /// What the TLS handshake negotiated is checked by [`Self::connected`],
+    /// once it exists.
+    pub fn check_connect(&self, scheme: &str, host: &str) -> Result<(), Refusal> {
         self.check_target(scheme, host)?;
-        if !self.policy().require_quantum_safe {
+        if self.policy().require_quantum_safe && !is_secure(scheme) {
+            tracing::warn!(target: crate::net::TARGET, host, "connection refused: no TLS, so no post-quantum key exchange");
+            return Err(Refusal::NotQuantumSafe(host.into()));
+        }
+        Ok(())
+    }
+
+    /// A connection to `host:port` is open and its TLS handshake finished
+    /// (`seen`: what it negotiated, `None` when that was not seen), but no
+    /// request data has gone over it. Refuses it when the policy asks for a
+    /// post-quantum key exchange and it has none (or it is not known:
+    /// fail closed); otherwise keeps `seen` as the latest result for the
+    /// host and port. Connections without TLS are not asked about.
+    pub fn connected(
+        &self,
+        scheme: &str,
+        host: &str,
+        port: u16,
+        seen: Option<Handshake>,
+    ) -> Result<(), Refusal> {
+        if !is_secure(scheme) {
             return Ok(());
         }
-        let refused = if is_secure(scheme) {
-            // (A proxied connection is not the one the probe would look at.)
-            if self.behind_proxy() {
-                tracing::warn!(target: crate::net::TARGET, host, "connection refused: a proxy hides its key exchange");
-                return Err(Refusal::KeyExchangeUnknown(host.into()));
+        let required = self.policy().require_quantum_safe;
+        let refused = match seen {
+            Some(hs) => {
+                let pq = hs.post_quantum();
+                self.0
+                    .latest
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert((host.to_ascii_lowercase(), port), hs);
+                (required && !pq).then(|| Refusal::NotQuantumSafe(host.into()))
             }
-            match self.handshake(host, port).await {
-                Ok(h) if h.post_quantum() => return Ok(()),
-                Ok(_) => Refusal::NotQuantumSafe(host.into()),
-                Err(_) => Refusal::KeyExchangeUnknown(host.into()),
-            }
-        } else {
-            Refusal::NotQuantumSafe(host.into())
+            None => required.then(|| Refusal::KeyExchangeUnknown(host.into())),
         };
-        tracing::warn!(target: crate::net::TARGET, host, "connection refused: {refused}");
-        Err(refused)
+        match refused {
+            Some(r) => {
+                tracing::warn!(target: crate::net::TARGET, host, "connection refused: {r}");
+                Err(r)
+            }
+            None => Ok(()),
+        }
     }
 
-    /// What `host:port` negotiates, from one handshake of its own, cached
-    /// for [`PROBE_TTL`].
-    pub async fn handshake(&self, host: &str, port: u16) -> Result<Handshake, String> {
-        let key = (host.to_ascii_lowercase(), port);
-        if let Some(r) = self.probed(&key) {
-            return r;
-        }
-        let turn = self
-            .0
-            .probing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.clone())
-            .or_default()
-            .clone();
-        let _turn = turn.lock().await;
-        // (Another connection's probe may have finished while this waited.)
-        if let Some(r) = self.probed(&key) {
-            return r;
-        }
-        // The probe is a connection like the others: the host may come from
-        // the service's own settings, so it is checked first, and the
-        // attempt is logged.
-        self.check_target("https", &key.0)
-            .map_err(|r| r.to_string())?;
-        let connector = self.connector().map_err(|e| format!("{e:#}"))?;
-        let (h, p) = key.clone();
-        let result = tokio::task::spawn_blocking(move || tls::probe_at(&h, p, &connector))
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r.map_err(|e| format!("{e:#}")));
-        self.record(&key.0, 0, 0);
+    /// What the latest connection to `host:port` negotiated.
+    #[must_use]
+    pub fn latest_handshake(&self, host: &str, port: u16) -> Option<Handshake> {
         self.0
-            .probes
+            .latest
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(key, (Instant::now(), result.clone()));
-        result
+            .get(&(host.to_ascii_lowercase(), port))
+            .cloned()
     }
 
-    /// The answer of an earlier probe of `key`, while it holds.
-    fn probed(&self, key: &(String, u16)) -> Option<Result<Handshake, String>> {
-        let probes = self.0.probes.lock().unwrap_or_else(PoisonError::into_inner);
-        let (at, r) = probes.get(key)?;
-        let ttl = if r.is_ok() { PROBE_TTL } else { FAILED_TTL };
-        (at.elapsed() < ttl).then(|| r.clone())
+    /// The latest handshake of `host:port`, or, when there is none yet, one
+    /// made now: a connection through the same connector (proxy, trust
+    /// store and guard included) that ends once its TLS handshake is done,
+    /// before any request is written.
+    async fn handshake(&self, host: &str, port: u16) -> Result<Handshake, String> {
+        if let Some(h) = self.latest_handshake(host, port) {
+            return Ok(h);
+        }
+        let client = self.handshake_client()?;
+        let target = if host.contains(':') {
+            format!("https://[{host}]:{port}/")
+        } else {
+            format!("https://{host}:{port}/")
+        };
+        // The layer refuses the connection once it has seen the handshake, so
+        // the request itself never goes out and always fails.
+        let _ = client.head(target).send().await;
+        self.latest_handshake(host, port)
+            .ok_or_else(|| format!("{host}: no TLS handshake could be made"))
     }
 
-    /// Whether the connections go through a proxy, as the environment says.
+    /// Roots a test trusts besides the system's (none in a real build).
     #[cfg_attr(not(test), allow(clippy::unused_self))]
-    fn behind_proxy(&self) -> bool {
+    pub(crate) fn extra_roots(&self) -> Vec<Vec<u8>> {
         #[cfg(test)]
         {
-            self.0.proxied.load(Ordering::SeqCst)
+            self.0
+                .roots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
         }
         #[cfg(not(test))]
         {
-            proxy_in_environment(|k| std::env::var(k).ok())
+            Vec::new()
         }
     }
 
-    /// Makes the guard believe a proxy is (not) in use. Test builds only.
-    #[cfg(test)]
-    pub(crate) fn proxied_for_tests(&self, on: bool) {
-        self.0.proxied.store(on, Ordering::SeqCst);
-    }
-
-    #[cfg_attr(not(test), allow(clippy::unused_self))]
-    fn connector(&self) -> anyhow::Result<openssl::ssl::SslConnector> {
-        #[cfg(test)]
-        {
-            let roots = self.0.roots.lock().unwrap_or_else(PoisonError::into_inner);
-            if !roots.is_empty() {
-                return tls::connector_trusting(&roots);
-            }
+    fn handshake_client(&self) -> Result<reqwest::Client, String> {
+        let mut b = crate::auth::token_hosts::shared_builder_with(
+            crate::net::GuardLayer::handshake_only(self.clone()),
+        )
+        .timeout(std::time::Duration::from_secs(20));
+        for der in self.extra_roots() {
+            b = b.add_root_certificate(
+                reqwest::Certificate::from_der(&der).map_err(|e| e.to_string())?,
+            );
         }
-        tls::connector()
+        b.build().map_err(|e| e.to_string())
     }
 
-    /// Trusts `cert` for this guard's handshakes (a test's local server).
-    /// Test builds only.
+    /// Trusts the certificate `der` for this guard's handshake-only
+    /// connections (a test's local server). Test builds only.
     #[cfg(test)]
-    pub(crate) fn trust_for_tests(&self, cert: openssl::x509::X509) {
+    pub(crate) fn trust_for_tests(&self, der: Vec<u8>) {
         self.0
             .roots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(cert);
+            .push(der);
     }
 
     /// Notes the push socket's host and port: it carries received messages.
@@ -523,20 +547,6 @@ impl Guard {
             post_quantum: false,
             verification: Verification::NotApplicable,
         };
-        if self.behind_proxy() {
-            // Nothing is claimed about a connection the probe can't see.
-            let host = hosts.first().map(|(h, _)| h.to_ascii_lowercase());
-            return Ok(SecurityInfo {
-                transport: TransportInfo {
-                    secure: true,
-                    tls_version: None,
-                    key_exchange: None,
-                    post_quantum: false,
-                    host: host.ok_or("no host carries messages")?,
-                },
-                end_to_end,
-            });
-        }
         let mut seen: Vec<(String, u16)> = Vec::new();
         for (h, p) in hosts {
             let key = (h.to_ascii_lowercase(), *p);
@@ -558,13 +568,6 @@ impl Guard {
     }
 }
 
-/// Whether the environment names a proxy for https (`get` reads a variable).
-fn proxy_in_environment(get: impl Fn(&str) -> Option<String>) -> bool {
-    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-        .into_iter()
-        .any(|k| get(k).is_some_and(|v| !v.trim().is_empty()))
-}
-
 fn is_secure(scheme: &str) -> bool {
     scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("wss")
 }
@@ -575,7 +578,7 @@ fn weakest(list: Vec<(String, Handshake)>) -> Option<TransportInfo> {
     let rank = |h: &Handshake| {
         let v: f32 = h
             .version
-            .strip_prefix("TLSv")
+            .strip_prefix("TLS ")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0.0);
         ((v * 10.0) as u32, h.post_quantum())
@@ -583,7 +586,7 @@ fn weakest(list: Vec<(String, Handshake)>) -> Option<TransportInfo> {
     let (host, h) = list.into_iter().min_by_key(|(_, h)| rank(h))?;
     Some(TransportInfo {
         secure: true,
-        tls_version: Some(h.version_label()),
+        tls_version: Some(h.version.clone()),
         key_exchange: (!h.group.is_empty()).then(|| h.group.clone()),
         post_quantum: h.post_quantum(),
         host,

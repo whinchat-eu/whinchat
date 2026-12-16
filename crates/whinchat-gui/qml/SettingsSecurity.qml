@@ -76,7 +76,7 @@ SettingsPage {
             SecurityIcon {
                 level: legend.modelData
                 interactive: false
-                size: 24
+                size: Theme.px(24)
                 Layout.alignment: Qt.AlignTop
             }
             ColumnLayout {

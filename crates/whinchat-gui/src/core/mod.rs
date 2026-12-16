@@ -5,19 +5,25 @@
 //! callback fires. Nothing in here depends on Qt; everything is
 //! unit-testable.
 
+mod backup;
 pub mod demo;
 mod fsutil;
 mod hub;
 mod i18n;
 pub mod options;
 pub mod rows;
+pub use themes::builtin as builtin_theme;
 mod settings;
 mod state;
+mod statussync;
 mod store;
 mod suggest;
 #[cfg(test)]
 mod tests;
+mod themes;
 mod traffic;
+pub mod ui;
+pub mod update;
 mod wipe;
 
 use std::path::PathBuf;
@@ -53,6 +59,11 @@ pub enum Command {
         account: String,
         name: Option<String>,
     },
+    /// Status sync: share the presence set on this account with the accounts
+    /// that follow (default off).
+    SetSyncOut(String, bool),
+    /// Status sync: follow the presence set on accounts that share (default off).
+    SetSyncIn(String, bool),
     RenameArea(String, String),
     DeleteArea(String),
     SelectArea(String),
@@ -85,7 +96,37 @@ pub enum Command {
     SetNotificationHideContent(bool),
     SetLanguage(String),
     SetTheme(String),
+    /// `#rrggbb`, or empty for the theme's own accent.
+    SetAccent(String),
+    /// One display or input choice by name and value, see [`ui::Ui::set`].
+    SetUi(String, String),
+    /// A conversation in the second pane of the split view; an empty `conversation` closes it.
+    SelectSecond {
+        account: String,
+        conversation: String,
+    },
+    /// The pane the person works in: 0 first, 1 second. Only its conversation counts as read.
+    FocusPane(u8),
     ClearError,
+    /// Settings export: writes the file at this absolute path.
+    ExportSettings(String),
+    /// Settings import, step 1: reads the file and shows what would change.
+    PreviewImport(String),
+    /// Settings import, step 2: applies what the preview showed.
+    ApplyImport,
+    /// Drops the preview; nothing changes.
+    CancelImport,
+    /// Takes the last import back.
+    UndoImport,
+    /// The next sign-in of this backend fills the placeholder (an imported
+    /// account) instead of making a new entry.
+    SignInAs(String),
+    /// Removes a placeholder of an imported account.
+    RemovePlaceholder(String),
+    /// The opt-in of the update check (default off).
+    SetCheckUpdates(bool),
+    /// Hides the notice of the shown version.
+    DismissUpdate,
 }
 
 /// A backend the person can add an account of.
@@ -123,6 +164,7 @@ pub struct Snapshot {
     pub error_text: String,
     pub language: String,
     pub theme: String,
+    pub accent: String,
     pub revision: i32,
     pub sign_in_state: String,
     pub sign_in_url: String,
@@ -149,6 +191,28 @@ pub struct Snapshot {
     pub load_external_on_click: bool,
     pub notification_hide_content: bool,
     pub data_sheet_account: String,
+    /// `{"state", "error", "items", ...}` of the settings export and import,
+    /// see `docs/gui-contract.md`.
+    pub backup_json: String,
+    /// `[{"id", "backend", "label", ...}]`: imported accounts that wait for a sign-in.
+    pub placeholders_json: String,
+    pub check_updates: bool,
+    /// The newer version, `""` for none (or dismissed).
+    pub update_version: String,
+    /// The release page of `update_version`.
+    pub update_url: String,
+    pub font_scale: i32,
+    pub compact: bool,
+    pub show_abbr: bool,
+    pub split: bool,
+    pub split_ratio: i32,
+    pub send_mode: String,
+    pub reduced_motion: String,
+    /// Animations are off, by choice or by the desktop.
+    pub motion_reduced: bool,
+    /// JSON of the second pane's conversation, `""` for none.
+    pub second: String,
+    pub focused_pane: i32,
 }
 
 /// Where Whinchat keeps local files. `None` means: not stored at all.
@@ -172,6 +236,10 @@ pub struct LocalPaths {
     /// `profile`), deleted by `delete_all`; `None` when it has none. Backends
     /// sign out and remove their own sign-in; this removes what is left.
     pub profile_dir: Option<ProfileDir>,
+    /// `settings-backup.json`: the state before the last import, for one undo.
+    pub backup: Option<PathBuf>,
+    /// `update-state.json`: the update check's opt-in, last request and notice.
+    pub update_state: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -220,6 +288,8 @@ impl LocalPaths {
             settings: Some(settings),
             roots,
             profile_dir: None,
+            backup: Some(dir.join("settings-backup.json")),
+            update_state: Some(dir.join("update-state.json")),
         }
     }
 
@@ -237,6 +307,10 @@ impl LocalPaths {
             dir("XDG_CACHE_HOME", ".cache"),
             dir("XDG_STATE_HOME", ".local/state"),
         );
+        // The backup of the last import is data, not configuration.
+        if let Some(d) = &data {
+            self.backup = Some(d.join("settings-backup.json"));
+        }
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));
@@ -252,10 +326,23 @@ pub struct CoreConfig {
     /// The backends the person can add accounts of; one line per backend.
     pub factories: Vec<Arc<dyn BackendFactory>>,
     pub paths: LocalPaths,
-    /// Language (`en`, `de`) for this run only; never saved.
+    /// Language (`en`, `de`, `fr`) for this run only; never saved.
     pub language_override: Option<String>,
-    /// Theme (`system`, `light`, `dark`) for this run only; never saved.
+    /// Theme (see `settings::THEMES`) for this run only; never saved.
     pub theme_override: Option<String>,
+    /// Accent (`#rrggbb`, or empty for the theme's own) for this run only; never saved.
+    pub accent_override: Option<String>,
+    /// Font scale in percent for this run only; never saved.
+    pub font_scale_override: Option<u16>,
+    /// Compact view on or off for this run only; never saved.
+    pub compact_override: Option<bool>,
+    /// Split view on or off for this run only; never saved.
+    pub split_override: Option<bool>,
     /// Stored accounts and areas instead of reading the store (demo).
     pub initial_store: Option<StoreData>,
+    /// Asks for the latest releases when the person switched the update
+    /// check on; `None` never asks (demo, tests).
+    pub release_provider: Option<Arc<dyn update::ReleaseProvider>>,
+    /// The version the update check compares with; `None` is this program's own.
+    pub app_version: Option<String>,
 }

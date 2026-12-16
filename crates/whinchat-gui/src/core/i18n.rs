@@ -8,6 +8,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("en", include_str!("../../locales/en/gui.ftl")),
     ("de", include_str!("../../locales/de/core.ftl")),
     ("de", include_str!("../../locales/de/gui.ftl")),
+    ("fr", include_str!("../../locales/fr/core.ftl")),
+    ("fr", include_str!("../../locales/fr/gui.ftl")),
 ];
 
 pub fn localizer(language: &str) -> Localizer {
@@ -47,16 +49,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_languages_load_and_answer() {
-        let en = localizer("en");
-        let de = localizer("de");
-        assert_eq!(de.language(), "de");
+    fn all_languages_load_and_answer() {
+        let (en, de, fr) = (localizer("en"), localizer("de"), localizer("fr"));
+        assert_eq!((de.language(), fr.language()), ("de", "fr"));
         assert_eq!(translate(&en, "presence-dnd", None), "Do not disturb");
         assert_eq!(translate(&de, "presence-dnd", None), "Nicht stören");
+        assert_eq!(translate(&fr, "presence-dnd", None), "Ne pas déranger");
     }
 
     #[test]
-    fn every_error_and_presence_key_exists_in_both_languages() {
+    fn every_error_and_presence_key_exists_in_every_language() {
         let keys = [
             "generic",
             "not-signed-in",
@@ -86,13 +88,57 @@ mod tests {
                 "unknown",
             ]
             .map(|k| format!("presence-{k}")),
-        );
-        let (en, de) = (localizer("en"), localizer("de"));
-        for k in keys {
-            assert!(en.lookup(&k, None).is_some(), "en {k}");
-            assert!(de.lookup(&k, None).is_some(), "de {k}");
-            if k != "presence-offline" {
-                assert_ne!(en.tr(&k), de.tr(&k), "{k} is translated");
+        )
+        .chain(["core-area-suggest-work", "core-area-suggest-private"].map(String::from));
+        let en = localizer("en");
+        for lang in ["de", "fr"] {
+            let loc = localizer(lang);
+            for k in keys.clone() {
+                assert!(en.lookup(&k, None).is_some(), "en {k}");
+                assert!(loc.lookup(&k, None).is_some(), "{lang} {k}");
+                if k != "presence-offline" {
+                    assert_ne!(en.tr(&k), loc.tr(&k), "{lang} {k} is translated");
+                }
+            }
+        }
+    }
+
+    /// The `$variables` of every message, per language: a translation that drops or
+    /// renames one would show a broken text.
+    #[test]
+    fn translations_use_the_variables_of_the_source() {
+        fn vars(src: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+            let mut out = std::collections::BTreeMap::<String, Vec<String>>::new();
+            let mut key = String::new();
+            for line in src.lines().filter(|l| !l.starts_with('#')) {
+                if let Some((k, _)) = line.split_once(" =").filter(|(k, _)| !k.starts_with(' ')) {
+                    key = k.to_string();
+                    out.entry(key.clone()).or_default();
+                }
+                let mut rest = line;
+                while let Some(i) = rest.find('$') {
+                    let name: String = rest[i + 1..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
+                    out.entry(key.clone()).or_default().push(name);
+                    rest = &rest[i + 1..];
+                }
+            }
+            for v in out.values_mut() {
+                v.sort();
+                v.dedup();
+            }
+            out
+        }
+        for file in ["core", "gui"] {
+            let read = |l: &str| {
+                let p = format!("{}/locales/{l}/{file}.ftl", env!("CARGO_MANIFEST_DIR"));
+                vars(&std::fs::read_to_string(p).unwrap())
+            };
+            let en = read("en");
+            for lang in ["de", "fr"] {
+                assert_eq!(read(lang), en, "{lang}/{file}.ftl differs from en");
             }
         }
     }
@@ -107,6 +153,28 @@ mod tests {
         ] {
             let t = de.tr(k);
             assert!(!t.contains("Sie ") && !t.contains("Ihre"), "{t}");
+        }
+    }
+
+    #[test]
+    fn french_texts_use_vous_and_mark_the_machine_translation() {
+        let fr = localizer("fr");
+        for k in [
+            "error-session-expired",
+            "error-network",
+            "error-permission-denied",
+        ] {
+            let t = fr.tr(k);
+            assert!(!t.contains(" tu ") && !t.contains("Ton "), "{t}");
+        }
+        for f in ["core", "gui"] {
+            let p = format!("{}/locales/fr/{f}.ftl", env!("CARGO_MANIFEST_DIR"));
+            let text = std::fs::read_to_string(p).unwrap();
+            assert!(text.starts_with("# Machine translated"), "{f}");
+            // Every group heading says so, too.
+            for h in text.lines().filter(|l| l.starts_with("## ")) {
+                assert!(h.starts_with("## Machine translated"), "{h}");
+            }
         }
     }
 
