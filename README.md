@@ -41,13 +41,24 @@ What exists today:
   keyring and the SDK's encrypted store. Limits: no single sign-on (SSO/OIDC),
   no key backup or recovery key, verification of a person needs an existing
   direct chat. The interface asks for server, user name and password (no
-  browser step), and the verification has no dialog in the interface yet (the
-  trait methods and events are there).
+  browser step). The interface has a dialog to verify your own devices; verifying
+  other people has no entry point yet.
 - `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
   TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
   library; sign-in is stepwise (phone number, code, password). Tested against a
   fake client only so far: `docs/telegram.md`.
 - `whinchat-cli`: a small command-line client on top of the trait.
+- Each account runs in its own backend process (`whinchat-host`) under Landlock and
+  seccomp; images are decoded by `whinchat-decoder` with no network and no files
+  (`docs/ipc.md`, `docs/sandbox.md`). TLS is rustls with a post-quantum hybrid
+  key exchange (`docs/tls.md`).
+- Messages: replies with quotes, edit, delete, reactions, mentions, Markdown, emoji,
+  encrypted drafts, attachments (download only on click). An encrypted local cache
+  with full-text search across accounts (`docs/cache.md`), notifications with a tray
+  icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+- Experimental and off by default: a shared read-only calendar view with an optional
+  Busy blocker and real-time sync between accounts (`docs/calendar.md`), a
+  WebAssembly plugin core without an interface (`docs/plugins.md`).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English
@@ -101,7 +112,7 @@ What exists today:
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits: no attachments, reactions or calls yet. Nextcloud Talk has no
+Known limits: no calls yet; the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
 typing indicator, reactions, link previews or calls, and its rooms are not
 end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
