@@ -22,7 +22,7 @@ use super::settings::{Settings, temp_dir};
 use super::state::{AccState, Init, State, conv_key, presence_from_name, presence_name};
 use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
-use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
+use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapshot};
 
 mod cache;
 mod notify;
@@ -814,7 +814,7 @@ fn the_fresh_state_has_the_contracts_defaults() {
     );
     assert_eq!(
         snap.backends_json,
-        r#"[{"id":"corp","kinds":["work","personal"],"needsServer":false}]"#
+        r#"[{"id":"corp","kinds":["work","personal"],"needsPassword":false,"needsServer":false}]"#
     );
     assert_eq!(snap.all_unread, 0);
 }
@@ -869,6 +869,8 @@ struct Fake {
     prompt: Mutex<SignInPrompt>,
     begin_error: Mutex<Option<ErrorKind>>,
     complete_gate: Gate<std::result::Result<Account, ErrorKind>>,
+    /// The (user, password) pairs `sign_in_with_password` was given.
+    passwords: Mutex<Vec<(String, String)>>,
     caps: Mutex<Capabilities>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
@@ -923,6 +925,7 @@ impl Fake {
             }),
             begin_error: Mutex::new(None),
             complete_gate: Mutex::new(None),
+            passwords: Mutex::new(Vec::new()),
             caps: Mutex::new(all_caps()),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
@@ -1079,6 +1082,30 @@ impl Backend for Fake {
             }
         })
     }
+    fn sign_in_with_password<'a>(
+        &'a self,
+        user: &'a str,
+        password: &'a str,
+        _kind: AccountKind,
+    ) -> BoxFuture<'a, Result<Account>> {
+        Box::pin(async move {
+            // (The call log never holds the password.)
+            self.log(format!("password sign-in {user}"));
+            self.passwords
+                .lock()
+                .unwrap()
+                .push((user.into(), password.into()));
+            let rx = self.complete_gate.lock().unwrap().take().expect("scripted");
+            match rx.await {
+                Ok(Ok(account)) => {
+                    *self.accounts.lock().unwrap() = Ok(vec![account.clone()]);
+                    Ok(account)
+                }
+                Ok(Err(k)) => Err(Error::new(k, "x")),
+                Err(_) => Err(Error::new(ErrorKind::Service, "gone")),
+            }
+        })
+    }
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("sign_out {account}"));
@@ -1199,6 +1226,8 @@ struct FakeFactory {
     gates: Mutex<Vec<oneshot::Sender<std::result::Result<Account, ErrorKind>>>>,
     /// Applied to every new instance before it is used.
     setup: Mutex<Option<Setup>>,
+    /// The backend id the factory answers to (`corp` unless a test needs another).
+    id: &'static str,
 }
 
 impl FakeFactory {
@@ -1211,7 +1240,16 @@ impl FakeFactory {
             removed: Mutex::new(Vec::new()),
             gates: Mutex::new(Vec::new()),
             setup: Mutex::new(None),
+            id: "corp",
         })
+    }
+
+    /// A factory that answers to `id`, for a backend the interface treats
+    /// differently (for example `matrix`, which signs in with a password).
+    fn with_id(listed: &[&str], id: &'static str) -> Arc<Self> {
+        let mut f = Arc::try_unwrap(Self::new(listed)).unwrap_or_else(|_| unreachable!());
+        f.id = id;
+        Arc::new(f)
     }
 
     fn fake(&self, profile: &str) -> Arc<Fake> {
@@ -1258,7 +1296,7 @@ impl FakeFactory {
 
 impl BackendFactory for FakeFactory {
     fn id(&self) -> &'static str {
-        "corp"
+        self.id
     }
     fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
         let signed_in = self.signed_in.lock().unwrap().contains(profile);
@@ -2172,6 +2210,9 @@ async fn a_sign_in_that_needs_a_server_asks_for_one() {
     h.until("waiting", |s| s.sign_in_state == "waiting").await;
     assert!(factory.options.lock().unwrap()[0].1.is_empty());
     assert!(BackendInfo::of("talk").needs_server && BackendInfo::of("talk").kinds.is_empty());
+    let m = BackendInfo::of("matrix");
+    assert!(m.needs_server && m.needs_password && m.kinds.is_empty());
+    assert!(!BackendInfo::of("talk").needs_password && !BackendInfo::of("corp").needs_password);
 }
 
 #[tokio::test]
@@ -3061,4 +3102,106 @@ async fn an_account_that_comes_up_during_delete_all_does_not_survive_it() {
         !h.dir.join("gui-accounts.json").exists(),
         "nothing written back"
     );
+}
+
+#[tokio::test]
+async fn a_password_sign_in_hands_the_password_over_once_and_keeps_nothing() {
+    let factory = FakeFactory::with_id(&[], "matrix");
+    let h = start("password-sign-in", &factory);
+    let info = h.core.snapshot().backends_json;
+    assert!(info.contains(r#""id":"matrix""#) && info.contains(r#""needsPassword":true"#));
+    let cmd = Command::BeginPasswordSignIn {
+        backend: "matrix".into(),
+        server: " matrix.example.invalid ".into(),
+        user: " demo ".into(),
+        password: Password("Demo Secret 1".into()),
+    };
+    // The command never prints the password.
+    assert!(!format!("{cmd:?}").contains("Demo Secret 1"));
+    h.send(cmd);
+    until_ok("the call", || !factory.made().is_empty()).await;
+    let f = factory.newest();
+    until_ok("the password", || !f.passwords.lock().unwrap().is_empty()).await;
+    assert_eq!(
+        *f.passwords.lock().unwrap(),
+        [("demo".to_string(), "Demo Secret 1".to_string())]
+    );
+    // The server address went through the options, trimmed.
+    assert_eq!(
+        factory.options.lock().unwrap()[0]
+            .1
+            .get("server")
+            .map(String::as_str),
+        Some("matrix.example.invalid")
+    );
+    factory.finish_sign_in(Ok(account("a1", "Demo Delta")));
+    let s = h.until("done", |s| s.sign_in_state == "done").await;
+    // Nothing the interface can read holds the password.
+    let all = format!("{s:?} {:?}", h.core.accounts_rows());
+    assert!(!all.contains("Demo Secret 1"), "{all}");
+    assert!(f.calls().iter().all(|c| !c.contains("Demo Secret 1")));
+    let stored = std::fs::read_dir(&h.dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect::<String>();
+    assert!(
+        !stored.contains("Demo Secret 1"),
+        "no file holds the password"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_password_sign_in_shows_the_error_and_leaves_no_profile() {
+    let factory = FakeFactory::with_id(&[], "matrix");
+    let h = start("password-sign-in-failed", &factory);
+    h.send(Command::BeginPasswordSignIn {
+        backend: "matrix".into(),
+        server: "matrix.example.invalid".into(),
+        user: "demo".into(),
+        password: Password("wrong".into()),
+    });
+    until_ok("the call", || !factory.made().is_empty()).await;
+    factory.finish_sign_in(Err(ErrorKind::PermissionDenied));
+    let s = h.until("failed", |s| s.sign_in_state == "failed").await;
+    assert!(!s.error_text.is_empty());
+    until_ok("profile removed", || {
+        !factory.removed.lock().unwrap().is_empty()
+    })
+    .await;
+    assert!(h.account_ids().is_empty());
+}
+
+#[tokio::test]
+async fn a_password_sign_in_needs_a_backend_that_asks_for_one_and_all_three_fields() {
+    let factory = FakeFactory::with_id(&[], "matrix");
+    let h = start("password-sign-in-refused", &factory);
+    let attempt = |server: &str, user: &str, pw: &str| Command::BeginPasswordSignIn {
+        backend: "matrix".into(),
+        server: server.into(),
+        user: user.into(),
+        password: Password(pw.into()),
+    };
+    for c in [
+        attempt("", "demo", "x"),
+        attempt("s.example.invalid", " ", "x"),
+        attempt("s.example.invalid", "demo", ""),
+    ] {
+        h.send(c);
+        h.until("refused", |s| s.sign_in_state == "failed").await;
+        h.send(Command::CancelSignIn);
+        h.until("idle", |s| s.sign_in_state == "idle").await;
+    }
+    assert!(factory.made().is_empty(), "no instance was made");
+    // A backend that signs in another way is refused outright.
+    let corp = FakeFactory::new(&[]);
+    let h = start("password-sign-in-corp", &corp);
+    h.send(Command::BeginPasswordSignIn {
+        backend: "corp".into(),
+        server: String::new(),
+        user: "demo".into(),
+        password: Password("x".into()),
+    });
+    h.until("refused", |s| s.sign_in_state == "failed").await;
+    assert!(corp.made().is_empty());
 }

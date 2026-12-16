@@ -1320,23 +1320,20 @@ impl Inner {
 
     // ---- sign-in ----
 
-    fn begin_sign_in(
-        self: &Arc<Self>,
-        backend: &str,
-        kind: whinchat_protocol::AccountKind,
-        browser: bool,
-        server: &str,
-    ) {
+    /// The instance of a new account's sign-in: validated against what the
+    /// backend needs, created under a fresh profile with the global policy.
+    /// `None` after the failure has been shown.
+    fn fresh_instance(self: &Arc<Self>, backend: &str, server: &str) -> Option<Arc<Fresh>> {
         self.cancel_sign_in();
         let info = self.read(|s| s.backend_info(backend).cloned());
         let (Some(factory), Some(info)) = (self.factory(backend), info) else {
             self.update(|s| s.sign_in_failed(ErrorKind::Unsupported));
-            return;
+            return None;
         };
         let server = server.trim();
         if info.needs_server && server.is_empty() {
             self.update(|s| s.sign_in_failed(ErrorKind::InvalidInput));
-            return;
+            return None;
         }
         let profile = loop {
             let p = format!("acct-{}", store::random_hex(12));
@@ -1353,7 +1350,10 @@ impl Inner {
         option::set_policy(&mut options, &self.read(|s| s.policy_for(false)));
         let instance = match factory.create_with(&profile, &options) {
             Ok(i) => i,
-            Err(e) => return self.update(|s| s.sign_in_failed(e.kind())),
+            Err(e) => {
+                self.update(|s| s.sign_in_failed(e.kind()));
+                return None;
+            }
         };
         let fresh = Arc::new(Fresh {
             backend: backend.to_string(),
@@ -1363,6 +1363,19 @@ impl Inner {
         });
         lock(&self.tasks).fresh = Some(fresh.clone());
         self.update(|s| s.sign_in_started(backend));
+        Some(fresh)
+    }
+
+    fn begin_sign_in(
+        self: &Arc<Self>,
+        backend: &str,
+        kind: whinchat_protocol::AccountKind,
+        browser: bool,
+        server: &str,
+    ) {
+        let Some(fresh) = self.fresh_instance(backend, server) else {
+            return;
+        };
         let inner = self.clone();
         let handle = self.spawn(async move {
             let method = if browser {
@@ -1385,6 +1398,50 @@ impl Inner {
             }
             inner.update(|s| s.sign_in_prompt(false, &prompt.url, prompt.user_code.as_deref()));
             let done = fresh.instance.complete_sign_in(&prompt, None).await;
+            inner.finish_sign_in(&fresh, done).await;
+        });
+        lock(&self.tasks).sign_in = Some(handle);
+    }
+
+    /// A backend that signs in with a user name and a password (Matrix): the
+    /// password goes to the backend once, in this call, and is dropped with it;
+    /// it is neither kept in the state nor printed.
+    fn begin_password_sign_in(
+        self: &Arc<Self>,
+        backend: &str,
+        server: &str,
+        user: String,
+        password: super::Password,
+    ) {
+        let needs = self.read(|s| s.backend_info(backend).is_some_and(|b| b.needs_password));
+        let user = user.trim().to_string();
+        if !needs || user.is_empty() || password.0.is_empty() {
+            self.cancel_sign_in();
+            let kind = if needs {
+                ErrorKind::InvalidInput
+            } else {
+                ErrorKind::Unsupported
+            };
+            self.update(|s| s.sign_in_failed(kind));
+            return;
+        }
+        let Some(fresh) = self.fresh_instance(backend, server) else {
+            return;
+        };
+        let inner = self.clone();
+        let handle = self.spawn(async move {
+            let done = {
+                let _busy = Busy::new(&inner);
+                fresh
+                    .instance
+                    .sign_in_with_password(
+                        &user,
+                        &password.0,
+                        whinchat_protocol::AccountKind::Personal,
+                    )
+                    .await
+            };
+            drop(password);
             inner.finish_sign_in(&fresh, done).await;
         });
         lock(&self.tasks).sign_in = Some(handle);
@@ -1662,6 +1719,12 @@ impl Inner {
                 browser,
                 server,
             } => self.begin_sign_in(&backend, kind, browser, &server),
+            Command::BeginPasswordSignIn {
+                backend,
+                server,
+                user,
+                password,
+            } => self.begin_password_sign_in(&backend, &server, user, password),
             Command::CompleteSignIn(address) => self.complete_sign_in(address),
             Command::CancelSignIn => self.cancel_sign_in(),
             Command::SignOut(key) => self.sign_out(&key),

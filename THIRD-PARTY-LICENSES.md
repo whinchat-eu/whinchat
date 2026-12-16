@@ -157,6 +157,18 @@ GPL-3.0, and the LLVM exception only widens it:
   (MIT)
 - for tests only: `wat` and `wast` (Apache-2.0 WITH LLVM-exception OR
   Apache-2.0 OR MIT)
+## matrix-rust-sdk and the Matrix test instance
+
+`whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and
+vodozemac), licensed Apache-2.0, as an ordinary crates.io dependency, with
+rustls (no OpenSSL). Its other dependencies are checked by `cargo deny check`
+(`deny.toml`); the Mozilla CA list in `webpki-root-certs` is under
+CDLA-Permissive-2.0, a permissive data licence. Source:
+https://github.com/matrix-org/matrix-rust-sdk
+
+The integration tests run Synapse (AGPL-3.0, image `matrixdotorg/synapse`) in a
+container on the developer's machine. It is a test fixture: it is not linked,
+copied or shipped.
 
 ## Phosphor Icons
 

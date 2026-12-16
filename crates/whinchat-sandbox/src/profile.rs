@@ -253,12 +253,13 @@ fn own_folders(
         let own = dir.join("profiles").join(&setup.profile);
         private_dir(&own)?;
         rw_dirs.push(own);
-        // Talk keeps one small file per profile in a shared folder, and its
-        // sign-in files are the only thing in it.
-        if setup.backend == "talk" {
-            let talk = dir.join("talk");
-            private_dir(&talk)?;
-            rw_dirs.push(talk);
+        // Talk and Matrix keep one small file per profile in a shared folder of
+        // their own (`talk`, `matrix`); Matrix's data folder (the SDK's encrypted
+        // store, one folder per profile) is the same name below the data dir.
+        if matches!(setup.backend.as_str(), "talk" | "matrix") {
+            let shared = dir.join(&setup.backend);
+            private_dir(&shared)?;
+            rw_dirs.push(shared);
         }
         return Ok(());
     }

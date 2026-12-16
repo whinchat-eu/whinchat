@@ -28,6 +28,7 @@ whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
 whinchat-plugins = { path = "../crates/whinchat-plugins" }
 # The probe module of plugin_host_api is written in the text format.
 wat = "1"
+whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
 
 [profile.release]
 debug = 1
@@ -182,6 +183,8 @@ bench = false
 [[bin]]
 name = "plugin_host_api"
 path = "fuzz_targets/plugin_host_api.rs"
+name = "matrix_events"
+path = "fuzz_targets/matrix_events.rs"
 test = false
 doc = false
 bench = false

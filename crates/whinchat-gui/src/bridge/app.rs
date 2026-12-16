@@ -108,6 +108,15 @@ pub mod qobject {
             server: &QString,
         );
         #[qinvokable]
+        #[cxx_name = "beginPasswordSignIn"]
+        fn begin_password_sign_in(
+            self: &App,
+            backend: &QString,
+            server: &QString,
+            user: &QString,
+            password: &QString,
+        );
+        #[qinvokable]
         #[cxx_name = "completeSignIn"]
         fn complete_sign_in(self: &App, address: &QString);
         #[qinvokable]
@@ -511,6 +520,21 @@ impl qobject::App {
             kind: kind_of(kind),
             browser,
             server: server.to_string(),
+        });
+    }
+
+    pub fn begin_password_sign_in(
+        &self,
+        backend: &QString,
+        server: &QString,
+        user: &QString,
+        password: &QString,
+    ) {
+        send(Command::BeginPasswordSignIn {
+            backend: backend.to_string(),
+            server: server.to_string(),
+            user: user.to_string(),
+            password: crate::core::Password(password.to_string()),
         });
     }
 

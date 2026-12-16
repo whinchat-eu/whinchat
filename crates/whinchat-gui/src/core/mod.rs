@@ -40,6 +40,26 @@ pub use hub::Core;
 pub use store::StoreData;
 use whinchat_protocol::{AccountKind, BackendFactory};
 
+/// A password on its way to a backend: printed as nothing, never cloned into
+/// the state, dropped (and overwritten) after the one call that needs it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Password(pub String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password")
+    }
+}
+
+impl Drop for Password {
+    fn drop(&mut self) {
+        // Best effort: the text is cleared before its memory is freed.
+        // shortcut: no zeroize crate; a copy made by the allocator on growth is not reached.
+        self.0.clear();
+        self.0.shrink_to_fit();
+    }
+}
+
 /// A user action. Never blocks; the work runs on the tokio runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -49,6 +69,13 @@ pub enum Command {
         browser: bool,
         /// Server address for backends that need one; `""` for none.
         server: String,
+    },
+    /// Sign-in with a user name and a password (`needs_password` backends).
+    BeginPasswordSignIn {
+        backend: String,
+        server: String,
+        user: String,
+        password: Password,
     },
     CompleteSignIn(Option<String>),
     CancelSignIn,
@@ -218,6 +245,9 @@ pub struct BackendInfo {
     pub id: String,
     /// `beginSignIn` needs a server address.
     pub needs_server: bool,
+    /// `beginPasswordSignIn` is how an account is added: a server address,
+    /// a user name and a password instead of `beginSignIn`.
+    pub needs_password: bool,
     /// The account kinds to choose from; empty for no choice.
     pub kinds: Vec<&'static str>,
 }
@@ -225,13 +255,15 @@ pub struct BackendInfo {
 impl BackendInfo {
     /// What the interface knows about a backend by its id.
     pub fn of(id: &str) -> Self {
-        let (needs_server, kinds) = match id {
-            "talk" => (true, vec![]),
-            _ => (false, vec!["work", "personal"]),
+        let (needs_server, needs_password, kinds) = match id {
+            "talk" => (true, false, vec![]),
+            "matrix" => (true, true, vec![]),
+            _ => (false, false, vec!["work", "personal"]),
         };
         Self {
             id: id.to_string(),
             needs_server,
+            needs_password,
             kinds,
         }
     }

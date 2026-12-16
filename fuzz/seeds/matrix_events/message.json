@@ -1,0 +1,1 @@
+{"type":"m.room.message","event_id":"$m1:example.invalid","sender":"@b:example.invalid","origin_server_ts":1700000000000,"content":{"msgtype":"m.text","body":"> <@a:example.invalid> hi\n\nHello @a:example.invalid","m.mentions":{"user_ids":["@a:example.invalid"]},"m.relates_to":{"m.in_reply_to":{"event_id":"$m0:example.invalid"}}}}

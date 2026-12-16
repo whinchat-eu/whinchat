@@ -18,7 +18,7 @@ use whinchat_protocol::{
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
     ConversationId, DataSheet, Error, Event, MAX_INLINE_BYTES, Mention, Message, MessageId,
     OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
+    SecurityPolicy, SignInMethod, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -26,7 +26,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 2;
+pub const WIRE_VERSION: u32 = 3;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -117,6 +117,18 @@ pub enum Welcome {
     },
 }
 
+/// A secret on its way to the backend (a password): never printed by `Debug`,
+/// so a log of requests cannot leak it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Redacted(pub String);
+
+impl fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Redacted")
+    }
+}
+
 /// A call. One variant per method of `Backend` and `BackendFactory`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum Request {
@@ -132,6 +144,12 @@ pub enum Request {
     CompleteSignIn {
         prompt: SignInPrompt,
         response: Option<String>,
+    },
+    /// Password sign-in (`Backend::sign_in_with_password`).
+    SignInWithPassword {
+        user: String,
+        password: Redacted,
+        kind: AccountKind,
     },
     SignOut {
         account: AccountId,
@@ -222,6 +240,27 @@ pub enum Request {
         query: String,
         limit: u64,
     },
+    StartVerification {
+        account: AccountId,
+        with: AccountId,
+    },
+    AcceptVerification {
+        account: AccountId,
+        verification: VerificationId,
+    },
+    VerificationEmojis {
+        account: AccountId,
+        verification: VerificationId,
+    },
+    ConfirmVerification {
+        account: AccountId,
+        verification: VerificationId,
+        matches: bool,
+    },
+    CancelVerification {
+        account: AccountId,
+        verification: VerificationId,
+    },
     ListCalendars {
         account: AccountId,
     },
@@ -283,6 +322,11 @@ impl Request {
             | DeleteMessage { account, .. }
             | React { account, .. }
             | SearchPeople { account, .. }
+            | StartVerification { account, .. }
+            | AcceptVerification { account, .. }
+            | VerificationEmojis { account, .. }
+            | ConfirmVerification { account, .. }
+            | CancelVerification { account, .. }
             | ListCalendars { account }
             | ListEvents { account, .. }
             | CreateEvent { account, .. }
@@ -294,6 +338,7 @@ impl Request {
             | Accounts
             | BeginSignIn { .. }
             | CompleteSignIn { .. }
+            | SignInWithPassword { .. }
             | FactoryId
             | FactoryCreate { .. }
             | FactoryRemoveProfile { .. }
@@ -317,6 +362,7 @@ pub enum Response {
     Account(Account),
     Presence(Presence),
     Security(SecurityInfo),
+    VerificationEmojis(Vec<VerificationEmoji>),
     Calendars(Vec<Calendar>),
     CalendarEvent(CalendarEvent),
     /// A chunked list is complete; `total` items came in the data frames.

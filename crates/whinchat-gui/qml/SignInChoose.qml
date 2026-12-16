@@ -5,10 +5,12 @@ import eu.whinchat.app
 
 // First steps: pick the service (Microsoft Teams, Nextcloud Talk, ...), then the kind of
 // account (Teams: work or personal, with a device code as an option) or the server
-// address (Nextcloud Talk). `picked` carries everything App.beginSignIn needs.
+// address (Nextcloud Talk) or the server, user name and password (Matrix). `picked` carries
+// everything App.beginSignIn needs, `passwordPicked` what App.beginPasswordSignIn needs.
 ColumnLayout {
     id: root
     signal picked(string backend, string kind, bool browser, string server)
+    signal passwordPicked(string backend, string server, string user, string password)
 
     readonly property var backends: Util.parse(App.backendsJson)
     property string chosen: ""
@@ -142,9 +144,15 @@ ColumnLayout {
             verticalAlignment: Text.AlignVCenter
         }
     }
+    // 2c. the server, user name and password (Matrix)
+    SignInPassword {
+        visible: root.current !== null && root.current.needsPassword === true
+        Layout.fillWidth: true
+        onSubmitted: (server, user, password) => root.passwordPicked(root.chosen, server, user, password)
+    }
     // 2b. the server address (Nextcloud Talk)
     ColumnLayout {
-        visible: root.current !== null && root.current.needsServer
+        visible: root.current !== null && root.current.needsServer && root.current.needsPassword !== true
         spacing: Theme.s2
         Layout.fillWidth: true
         Txt {

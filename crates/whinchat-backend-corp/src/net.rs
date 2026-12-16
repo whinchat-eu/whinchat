@@ -749,7 +749,8 @@ mod tests {
         let ms = std::time::Duration::from_millis(1);
         let json = br#"{"videoBackgroundImages":[{"id":"a","src":"/a.jpg"}]}"#.repeat(20);
         let gz = gzip(&json);
-        let client = reqwest::Client::new();
+        // The app's clients do not decompress (`no_gzip`), whatever else the build turns on.
+        let client = reqwest::Client::builder().no_gzip().build().unwrap();
         // Said to be gzip (Teams' CDN, whatever was asked): inflated.
         let url = serve(
             "HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\nconnection: close",
