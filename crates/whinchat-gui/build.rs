@@ -63,6 +63,7 @@ fn main() {
         .cpp_file("cpp/webview_init.cpp")
         .files([
             "src/bridge/app.rs",
+            "src/bridge/calendar.rs",
             "src/bridge/models.rs",
             "src/bridge/messaging.rs",
             "src/bridge/notifications.rs",

@@ -295,6 +295,11 @@ fn main() {
         },
         Arc::new(bridge::notify_change),
     );
+    // The real-time calendar mirroring runs by itself only in a real run, and only for
+    // pairs the person switched on.
+    if !options.demo {
+        core.start_calendar_scheduler();
+    }
     bridge::install_core(core.clone());
     if let Some(path) = &options.screenshot {
         let (width, height) = options.size.unwrap_or((1040, 680));

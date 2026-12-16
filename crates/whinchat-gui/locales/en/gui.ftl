@@ -355,6 +355,96 @@ composer-writing-as = Writing as { $account }
 presence-menu-tip-account = Change your status for { $account }
 presence-menu-tip-all = Change your status for all accounts
 
+## Calendar
+calendar-title = Calendar
+calendar-open = Open the calendar
+calendar-view-week = Week
+calendar-view-agenda = Agenda
+calendar-prev = Previous period
+calendar-next = Next period
+calendar-today = Today
+calendar-refresh = Refresh the calendar
+calendar-readonly = Read only: this view never changes an appointment. Change appointments in the calendar of the service.
+calendar-keys-hint = Left and Right change the period, Up and Down move through the appointments, T goes to today, W and A switch the view, F5 refreshes, Escape closes.
+calendar-list-name = Appointments of all accounts
+calendar-none = No appointments in this period.
+calendar-no-accounts = None of your accounts offers a calendar.
+calendar-loading = Loading the calendars…
+calendar-accounts = Accounts
+calendar-status-ok = shows appointments
+calendar-status-loading = loading
+calendar-status-off = switched off
+calendar-status-blocked = blocked
+calendar-status-denied = permission missing
+calendar-status-error = could not be read
+calendar-denied = { $account }: permission missing. An administrator of the organization has to grant this app the permission { $scope }. Nothing else of the account is affected.
+calendar-denied-generic = { $account }: the service refuses to show the calendar of this account. Nothing else of the account is affected.
+calendar-error-network = { $account }: the service could not be reached. Appointments shown before stay visible.
+calendar-error-rate-limited = { $account }: the service limits requests right now. Whinchat tries again later.
+calendar-error-sign-in = { $account }: sign in again to see this calendar.
+calendar-error-insecure = { $account }: the security policy of this account does not allow the connection.
+calendar-error-service = { $account }: the service reported an error.
+calendar-off-text = { $account }: the calendar is switched off in the privacy settings.
+calendar-blocked-text = { $account }: the account is blocked by its security policy.
+calendar-all-day = All day
+calendar-hidden-title = Busy (details hidden by the service)
+calendar-mirrored = Busy block made by Whinchat
+calendar-tentative = tentative
+calendar-free = free
+calendar-oof = out of office
+calendar-elsewhere = working elsewhere
+calendar-conflict = Overlaps with { $accounts }
+calendar-conflict-badge = Overlap
+calendar-conflicts-count = { $n ->
+        [one] { $n } overlap between accounts in this period
+       *[other] { $n } overlaps between accounts in this period
+    }
+calendar-day-count = { $day }: { $n ->
+        [0] no appointments
+        [one] { $n } appointment
+       *[other] { $n } appointments
+    }
+calendar-day-overlap = overlap
+calendar-event-name = { $account }: { $title }, { $when }
+calendar-period = { $from } to { $to }
+calsync-title = Busy blocker
+calsync-intro = Optional. Whinchat can enter the time of the appointments of this account as "Busy" blocks into the calendar of another account, so that nobody books you twice. Everything is off until you switch it on. The data sheet of this account (button below) lists the servers involved.
+calsync-explain = What happens: only the time is copied (start, end, whole day), never title, place, people or notes. Each block is marked as made by Whinchat. Whinchat only changes or deletes blocks it made itself, never your own appointments, and a block is never copied back.
+calsync-pair-title = To { $target }
+calsync-busy = Mirror as "Busy" blocks into { $target }
+calsync-realtime = Keep the blocks up to date automatically
+calsync-realtime-hint = Creates, moves and deletes blocks by itself while Whinchat runs, about once a minute. Needs the switch above.
+calsync-needs-write = Not possible: Whinchat may not change appointments in { $target }.
+calsync-needs-write-scope = Not possible: Whinchat may not change appointments in { $target }. The permission { $scope } is missing.
+calsync-off = The calendar or its mirroring is switched off in the privacy settings of one of the two accounts.
+calsync-dry-run = Preview
+calsync-run-now = Mirror now
+calsync-dry-result = Would create { $create } blocks, change { $update } and remove { $delete }. Nothing was changed.
+calsync-last-result = Last run: created { $create }, changed { $update }, removed { $delete }.
+calsync-running = Working…
+calsync-stop-disabled = Mirroring is switched off for this pair.
+calsync-stop-kill = Mirroring was stopped.
+calsync-stop-run-cap = Stopped: the limit of changes per run was reached. The rest follows on the next run.
+calsync-stop-day-cap = Stopped: the limit of changes per day was reached.
+calsync-stop-rate-limited = The service limits requests. Whinchat waits and tries again.
+calsync-stop-backing-off = The last run failed. Whinchat waits before it tries again.
+calsync-stop-source = The calendar of this account could not be read.
+calsync-stop-target = The calendar of the other account could not be read.
+calsync-stop-unwritable = The other account has no calendar Whinchat may write to.
+calsync-stop-marker = The service of the other account does not keep the mark of Whinchat's blocks. Mirroring to it was stopped. Switch it off and on again to try again.
+calsync-stop-off = The calendar or its mirroring is switched off in the privacy settings.
+calsync-failed = { $n } changes failed.
+calsync-confirm-title = Switch on automatic mirroring?
+calsync-confirm-preview = Right now this would create { $create } blocks in { $target }.
+calsync-confirm-wait = Checking what would happen…
+calsync-confirm-yes = Switch on
+shortcut-group-calendar = Calendar
+shortcut-calendar = Open the calendar of all accounts (read only)
+shortcut-calendar-period = Previous or next period
+shortcut-calendar-today = Go to today
+shortcut-calendar-view = Week or agenda view
+shortcut-calendar-refresh = Refresh the calendar
+
 ## Status sync
 statussync-title = Status sync
 statussync-intro = Your status (available, busy, away, …) can follow between your accounts. Nothing is shared until you switch it on here. A status that was copied from another account is never passed on again.

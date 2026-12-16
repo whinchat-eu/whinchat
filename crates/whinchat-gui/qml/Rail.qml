@@ -10,6 +10,8 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property bool compact: false
+    // The calendar button was used (it is there when an account offers a calendar).
+    signal calendarRequested
     function focusFirst() {
         allItem.forceActiveFocus()
     }
@@ -78,6 +80,14 @@ Rectangle {
             night: true
             Layout.alignment: Qt.AlignHCenter
             onClicked: dialogs.add()
+        }
+        IconButton {
+            visible: Calendar.available
+            glyph: "calendar-blank"
+            tip: App.tr("calendar-open", App.revision)
+            night: true
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: root.calendarRequested()
         }
         // The pause of the notifications; lit while it lasts.
         IconButton {

@@ -9,6 +9,8 @@
 //!   account and the source event, never the source's details.
 //! - [`sync`]: the mirroring. A pure planner over what both calendars hold, and
 //!   a runner that applies the plan through [`access::CalendarAccess`].
+//! - [`view`]: the JSON the interface shows (agenda, conflicts, the settings of
+//!   each pair).
 //!
 //! # Mirroring and privacy
 //!
@@ -22,13 +24,14 @@
 //! # Nothing runs by itself
 //!
 //! Every switch is off by default ([`crate::core::store::CalendarPair`]), the
-//! engine refuses a run unless the pair's switch is on, and nothing in the
-//! application starts a run yet. The settings export never carries these
-//! switches. Writes are capped per run and per day, a kill switch stops
+//! engine refuses a run unless the pair's switch is on, and the scheduler of the
+//! real-time mirroring is only started by a real run (never by a demo run or a
+//! test). The settings export never carries these switches, and an import
+//! cannot switch them on. Writes are capped per run and per day, a kill switch stops
 //! everything, and a dry run reports without writing.
 
-// The interface (QML) comes after this module; until it calls the engine the
-// items are only used by the tests.
+// Some building blocks (reading the day counter, the kill switch) are only used by
+// the tests; the hub (`core::hub::calendar`) uses the rest.
 #![allow(dead_code)]
 
 pub mod access;
@@ -37,8 +40,9 @@ pub mod conflicts;
 pub mod marker;
 pub mod settings;
 pub mod sync;
+pub mod view;
 
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;

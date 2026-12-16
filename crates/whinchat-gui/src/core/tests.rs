@@ -27,6 +27,7 @@ use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapshot};
 
 mod cache;
+mod calendar;
 mod messaging;
 mod notify;
 mod process;
@@ -110,6 +111,8 @@ fn sheet() -> DataSheet {
             flow("messages", false, false),
             flow(feature::GIFS, true, true),
             flow(feature::READ_RECEIPTS, true, false),
+            flow(feature::CALENDAR, true, false),
+            flow(feature::CALENDAR_SYNC, true, false),
         ],
     }
 }
@@ -615,7 +618,8 @@ fn the_data_sheet_reflects_the_privacy_settings_and_only_optional_features_toggl
     let (mut s, a, _) = two_accounts();
     s.set_sheet_account(&a);
     let rows = s.sheet_rows();
-    assert_eq!(rows.len(), 3);
+    // messages, gifs, read receipts, calendar, calendar mirroring
+    assert_eq!(rows.len(), 5);
     assert_eq!(rows[0].hosts, "messages.example.invalid, b.example.invalid");
     assert_eq!(rows[0].categories, "messages,metadata");
     assert!(rows[1].third_party && rows[1].optional && rows[1].enabled);
@@ -900,6 +904,8 @@ struct Fake {
     chunk_wait: Mutex<Duration>,
     /// The uploads the backend was given: name, size and whether it came inline.
     uploads: Mutex<Vec<(String, u64, bool)>>,
+    /// The account's calendar (tests/calendar.rs); the capabilities say whether it is offered.
+    cal: Arc<super::calendar::fake::Fake>,
 }
 
 impl Fake {
@@ -962,6 +968,7 @@ impl Fake {
             files: Mutex::new(HashMap::new()),
             chunk_wait: Mutex::new(Duration::ZERO),
             uploads: Mutex::new(Vec::new()),
+            cal: Arc::new(super::calendar::fake::Fake::new()),
         })
     }
 
@@ -1032,6 +1039,42 @@ impl Backend for Fake {
     }
     fn data_sheet(&self) -> DataSheet {
         sheet()
+    }
+    fn list_calendars<'a>(
+        &'a self,
+        _: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::Calendar>>> {
+        super::calendar::access::CalendarAccess::list_calendars(&*self.cal)
+    }
+    fn list_events<'a>(
+        &'a self,
+        _: &'a AccountId,
+        range: whinchat_protocol::TimeRange,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::CalendarEvent>>> {
+        super::calendar::access::CalendarAccess::list_events(&*self.cal, range)
+    }
+    fn create_event<'a>(
+        &'a self,
+        _: &'a AccountId,
+        event: &'a whinchat_protocol::CalendarEvent,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CalendarEvent>> {
+        super::calendar::access::CalendarAccess::create_event(&*self.cal, event)
+    }
+    fn update_event<'a>(
+        &'a self,
+        _: &'a AccountId,
+        event: &'a whinchat_protocol::CalendarEvent,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CalendarEvent>> {
+        super::calendar::access::CalendarAccess::update_event(&*self.cal, event)
+    }
+    fn delete_event<'a>(
+        &'a self,
+        _: &'a AccountId,
+        calendar: &'a whinchat_protocol::CalendarId,
+        event: &'a whinchat_protocol::CalendarEventId,
+        etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        super::calendar::access::CalendarAccess::delete_event(&*self.cal, calendar, event, etag)
     }
     fn security<'a>(
         &'a self,
@@ -2097,7 +2140,7 @@ async fn privacy_settings_are_pushed_per_account_and_saved() {
     let rows = h.core.sheet_rows();
     assert_eq!(
         rows.iter().map(|r| r.enabled).collect::<Vec<_>>(),
-        [true, false, false]
+        [true, false, false, true, true]
     );
     until_ok("store", || {
         let a = &read_json(&h.dir.join("gui-accounts.json"))["accounts"][0];

@@ -26,6 +26,12 @@ AppDialog {
             { keys: "Enter", text: App.tr("shortcut-send", App.revision) },
             { keys: "Shift+Enter", text: App.tr("shortcut-newline", App.revision) },
             { keys: "Ctrl+Enter", text: App.tr("shortcut-send-ctrl", App.revision) } ] },
+        { head: App.tr("shortcut-group-calendar", App.revision), items: [
+            { keys: "Ctrl+Shift+K", text: App.tr("shortcut-calendar", App.revision) },
+            { keys: "Left / Right", text: App.tr("shortcut-calendar-period", App.revision) },
+            { keys: "T", text: App.tr("shortcut-calendar-today", App.revision) },
+            { keys: "W / A", text: App.tr("shortcut-calendar-view", App.revision) },
+            { keys: "F5", text: App.tr("shortcut-calendar-refresh", App.revision) } ] },
         { head: App.tr("shortcut-group-split", App.revision), items: [
             { keys: "Ctrl+Alt+Right", text: App.tr("shortcut-split-open", App.revision) },
             { keys: "Ctrl+Alt+Left", text: App.tr("shortcut-split-close", App.revision) },

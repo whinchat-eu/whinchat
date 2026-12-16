@@ -21,6 +21,7 @@ SettingsPage {
         allow.close()
         signOut.close()
         security.close()
+        calendar.closePopups()
     }
 
     title: model.label
@@ -157,6 +158,13 @@ SettingsPage {
 
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line; visible: root.model.capPresence }
     StatusSyncCard {
+        model: root.model
+        Layout.fillWidth: true
+    }
+
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line; visible: root.model.capCalendar }
+    CalendarSyncCard {
+        id: calendar
         model: root.model
         Layout.fillWidth: true
     }

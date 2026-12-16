@@ -37,6 +37,10 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family notify-day-full- 1 2 3 4 5 6 7
   family emoji-cat- smileys gestures animals food activities travel objects symbols
   family attach-kind- image document audio video other
+  family calendar-status- ok loading off blocked denied error
+  family calendar-error- network rate-limited sign-in insecure service
+  family calendar- tentative free oof elsewhere
+  family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do
