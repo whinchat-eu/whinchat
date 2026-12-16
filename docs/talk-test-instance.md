@@ -1,0 +1,78 @@
+# Local Nextcloud Talk test instance
+
+`scripts/talk-instance.sh` runs a throw-away Nextcloud with the Talk app (spreed)
+on this machine for integration tests. Nothing here is real data.
+
+```
+scripts/talk-instance.sh up          # pull, start, install, seed (idempotent, ~40 s first time)
+scripts/talk-instance.sh env         # print the env file path
+scripts/talk-instance.sh status|logs
+scripts/talk-instance.sh unthrottle  # reset brute-force counters for 127.0.0.1
+scripts/talk-instance.sh down        # remove container, volume, state dir
+```
+
+Variables: `CONTAINER=podman|docker` (default podman), `TALK_PORT` (default 8443),
+`TALK_STATE_DIR` (default `target/talk-instance`), `TALK_BRUTEFORCE=on|off`,
+`NEXTCLOUD_IMAGE`, `TALK_USERS` (default `alice bob`).
+
+## What it creates
+
+- One container `whinchat-talk-test-nc` (official `nextcloud:34.0.7-apache`, pinned
+  tag, digest printed by `up`), volume `whinchat-talk-test-data`, both labelled
+  `whinchat-talk-test=1`; `down` refuses to touch anything without the label.
+- Host networking, Apache listens on **127.0.0.1:$TALK_PORT only** (TLS). Host
+  networking is used because rootless podman bridge/pasta networking needs
+  `/dev/net/tun`, which is not always usable; no network object is created.
+- SQLite, Talk installed from the Nextcloud app store (not bundled in the image;
+  needs internet on first `up`). Talk 24.0.9 on Nextcloud 34.0.7 at time of writing.
+- Self-signed CA + `localhost`/`127.0.0.1` server certificate (14 days) in
+  `target/talk-instance/certs/`. Not installed anywhere; tests must trust only `ca.crt`.
+- Users `alice`, `bob` (e-mail `<user>@example.invalid`), random passwords and one
+  app password each; the admin password is random and not stored.
+- Rooms owned by alice: "Demo Group" (alice, bob; 3 messages), "Demo Public"
+  (public, 1 message), one-to-one with bob. Talk also adds its own default rooms.
+
+## Env file
+
+`target/talk-instance/talk.env`, mode 600, gitignored via `/target`:
+`WHINCHAT_TALK_URL` (`https://localhost:8443`), `WHINCHAT_TALK_CA`,
+`WHINCHAT_TALK_USERS`, and per user `WHINCHAT_TALK_<USER>_USER|_PASSWORD|_APP_PASSWORD`.
+Never log the values. `up` reuses the passwords on re-runs.
+
+## Verified facts for the client
+
+All with `curl --cacert $WHINCHAT_TALK_CA https://localhost:8443/...`:
+
+| Call | Result |
+| --- | --- |
+| `GET /status.php` | `{"installed":true,...,"version":"34.0.7.2"}`; works without auth, any Host |
+| `POST /index.php/login/v2` | 200 JSON `{"poll":{"token","endpoint"},"login"}`; endpoint `https://localhost:8443/login/v2/poll`, login URL `https://localhost:8443/login/v2/flow/<token>` (correct scheme/host thanks to `overwrite*`). `POST /login/v2/poll` with `token=` answers 404 until the user grants in a browser (the grant step itself was not automated here) |
+| `GET /ocs/v2.php/cloud/capabilities` | 200; `capabilities.spreed.version` = `24.0.9`; `features` has `chat-v2`, `chat-unread`, `edit-messages`, `delete-messages`, `typing-privacy`, `reactions`, `threads`, ...; `config.chat.max-length` 32000; `user_status.enabled` true |
+| `GET /ocs/v2.php/apps/spreed/api/v4/room` | 200, list of rooms (`token`, `displayName`, `type` 1 one-to-one / 2 group / 3 public / 4 changelog / 6 note-to-self, `lastMessage`) |
+| `POST /ocs/v2.php/apps/spreed/api/v1/chat/{token}` (`message=`) | 201, `ocs.data.id` |
+| `GET .../api/v1/chat/{token}?lookIntoFuture=0&limit=N` | newest first; `X-Chat-Last-Given` = **oldest** id returned |
+| `GET .../api/v1/chat/{token}?lookIntoFuture=1&timeout=20&lastKnownMessageId=ID` | blocks until a newer message, then 200 with it (+ `X-Chat-Last-Given`); with no news after `timeout` it returns 304 without body. Use the **newest** known id as `ID` (take it from a `lookIntoFuture=0&limit=1` call); an older id returns the backlog at once |
+| `GET /ocs/v2.php/apps/user_status/api/v1/user_status` | 200; `[]` data until a status is set |
+| `PUT .../user_status/api/v1/user_status/status` (`statusType=dnd`) | 200; then `GET .../user_status/api/v1/statuses/{user}` shows it |
+
+Auth: HTTP basic with user and **app password** (also works with the account
+password for the OCS calls above).
+
+## Quirks
+
+- Every OCS call needs `OCS-APIRequest: true`, otherwise **412**. Add
+  `Accept: application/json` (default is XML).
+- Use `/ocs/v2.php/...`, it returns real HTTP status codes (`v1.php` wraps them in the body).
+- `overwritehost=localhost:8443` and `overwriteprotocol=https` are set, so the
+  `Host` header is ignored; `trusted_domains` holds `localhost:PORT` and
+  `127.0.0.1:PORT`. Both names are in the certificate SAN, other names fail TLS.
+  The URL changes if `TALK_PORT` changes, so re-create the instance (`down`, `up`).
+- Brute-force protection is on. After about 10 failed logins from 127.0.0.1 every
+  request, even with valid credentials, gets **429** (delay grows up to 25 s).
+  Do not test bad credentials in a loop; keep it to one or two. Recover with
+  `talk-instance.sh unthrottle`, or start with `TALK_BRUTEFORCE=off`.
+- Talk's own limits (message length 32000) apply; no HPB/signaling server is set
+  up, so calls are out of scope, chat and long polling work.
+- The cert expires after 14 days; `down` and `up` regenerates it.
+- Image tag is pinned in the script; bump `NEXTCLOUD_IMAGE` deliberately. Spreed
+  is fetched unpinned from the app store, so its version may move.
