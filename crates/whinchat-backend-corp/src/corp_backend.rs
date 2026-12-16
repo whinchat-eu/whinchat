@@ -49,7 +49,14 @@ pub struct CorpBackend {
     instance: Arc<Instance>,
     pending: Mutex<HashMap<u64, Pending>>,
     next_prompt: AtomicU64,
-    listening: AtomicBool,
+    /// The push loop running for this backend (its number), if any. A loop
+    /// that ends by itself (its sign-in ended) clears it, if it is still
+    /// the one noted.
+    listening: Arc<Mutex<Option<u64>>>,
+    next_loop: AtomicU64,
+    /// An event stream was asked for: the push loop is wanted whenever a
+    /// sign-in exists.
+    streaming: AtomicBool,
     stop: Mutex<watch::Sender<bool>>,
 }
 
@@ -83,7 +90,9 @@ impl CorpBackend {
             instance,
             pending: Mutex::new(HashMap::new()),
             next_prompt: AtomicU64::new(1),
-            listening: AtomicBool::new(false),
+            listening: Arc::new(Mutex::new(None)),
+            next_loop: AtomicU64::new(1),
+            streaming: AtomicBool::new(false),
             stop: Mutex::new(watch::channel(false).0),
         }
     }
@@ -394,13 +403,28 @@ impl CorpBackend {
         let mut stop = self.stop_sender();
         let _ = stop.send(true);
         *stop = watch::channel(false).0;
-        self.listening.store(false, Ordering::SeqCst);
+        *self
+            .listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        self.streaming.store(false, Ordering::SeqCst);
     }
 
+    /// Starts the push loop unless one runs. It ends by itself when its
+    /// sign-in does ([`trouter::listen`]), and then a later
+    /// [`Self::restart_after_sign_in`] can start the next.
     fn start_listening(&self) {
-        if self.listening.swap(true, Ordering::SeqCst) {
+        let mut running = self
+            .listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if running.is_some() {
             return;
         }
+        let id = self.next_loop.fetch_add(1, Ordering::Relaxed);
+        *running = Some(id);
+        drop(running);
+        let listening = self.listening.clone();
         let stop = self.stop_sender().subscribe();
         instance::spawn(async move {
             let shutdown = move || {
@@ -419,7 +443,29 @@ impl CorpBackend {
                     crate::redact::scrub_secrets(&format!("{e:#}"))
                 );
             }
+            // (Only this loop's own mark: a newer loop's stays.)
+            let mut running = listening.lock().unwrap_or_else(PoisonError::into_inner);
+            if *running == Some(id) {
+                *running = None;
+            }
         });
+    }
+
+    /// Whether a push loop runs for this backend.
+    #[cfg(test)]
+    pub(crate) fn push_loop_running(&self) -> bool {
+        self.listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// A sign-in finished: an event stream that was opened before gets its
+    /// push loop again if the earlier one ended with the earlier sign-in.
+    pub(crate) fn restart_after_sign_in(&self) {
+        if self.streaming.load(Ordering::SeqCst) {
+            self.start_listening();
+        }
     }
 }
 
@@ -614,6 +660,7 @@ impl Backend for CorpBackend {
                         .map_err(|e| map_sign_in_error(&e))?;
                 }
             }
+            self.restart_after_sign_in();
             self.active_account().await?.ok_or_else(not_signed_in)
         })
     }
@@ -778,6 +825,7 @@ impl Backend for CorpBackend {
             let rx = event_hub::subscribe();
             let stop = self.stop_sender().subscribe();
             let traffic = traffic_stream(&Guard::current(), self.stop_sender().subscribe());
+            self.streaming.store(true, Ordering::SeqCst);
             self.start_listening();
             // (the stream is polled by its reader's task: it runs in this
             // backend's instance too)
@@ -941,11 +989,11 @@ mod tests {
     #[test]
     fn signing_out_stops_the_push_channel_and_allows_a_new_one() {
         let b = CorpBackend::new();
-        b.listening.store(true, Ordering::SeqCst);
+        *b.listening.lock().unwrap() = Some(1);
         let old = b.stop_sender().subscribe();
         b.stop_listening();
         assert!(*old.borrow());
-        assert!(!b.listening.load(Ordering::SeqCst));
+        assert!(b.listening.lock().unwrap().is_none());
         // The next listener gets a channel that isn't stopped.
         assert!(!*b.stop_sender().subscribe().borrow());
     }

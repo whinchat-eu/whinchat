@@ -368,6 +368,37 @@ async fn the_push_loop_ends_when_a_new_sign_in_replaces_its_session() {
         .unwrap();
 }
 
+/// A push loop that ended by itself with its sign-in leaves the backend
+/// free to start the next one; a sign-in that finishes while an event
+/// stream is open does.
+#[tokio::test]
+async fn the_push_loop_starts_again_after_a_new_sign_in() {
+    let _server = MockServer::start();
+    let (a, ida, _b, _) = two();
+    let _stream = a.events(&ida).await.unwrap();
+    assert!(a.push_loop_running());
+    // The sign-in ends (not through this backend): the loop ends by itself.
+    a.instance().run(|| auth::sign_out().unwrap());
+    for _ in 0..100 {
+        if !a.push_loop_running() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!a.push_loop_running(), "the loop is still noted as running");
+    // A new sign-in: the open stream gets its loop again, once.
+    a.instance()
+        .run(|| test_config::set(Some(account_config("a", OID_A, TENANT_A))));
+    a.restart_after_sign_in();
+    assert!(a.push_loop_running());
+    a.restart_after_sign_in();
+    assert!(a.push_loop_running());
+    // Without an open stream nothing starts.
+    let c = CorpBackend::with_profile("corp-quiet").unwrap();
+    c.restart_after_sign_in();
+    assert!(!c.push_loop_running());
+}
+
 #[tokio::test]
 async fn the_push_loop_does_not_start_without_a_sign_in() {
     let _server = MockServer::start();
