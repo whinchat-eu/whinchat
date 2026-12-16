@@ -654,7 +654,9 @@ mod tests {
         )
         .await;
         let r = client.get(&url).send().await.unwrap();
-        assert!(is_gzip_encoded(&r));
+        // Another crate of the build may turn reqwest's `gzip` feature on; the client
+        // has then inflated the body already and dropped the header.
+        assert!(is_gzip_encoded(&r) || r.headers().get("content-length").is_none());
         assert_eq!(read_capped_decoded(r, 4096).await.unwrap(), json);
         // Inflating past the cap is refused.
         let r = client.get(&url).send().await.unwrap();
