@@ -31,5 +31,14 @@ apple-native-keyring-store = "1"
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"
 
+[features]
+# Hooks for the integration tests against a local test instance (a trusted
+# test root certificate, no keyring); never in a release.
+test-support = []
+
+[[test]]
+name = "integration"
+required-features = ["test-support"]
+
 [lints]
 workspace = true

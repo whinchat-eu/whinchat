@@ -51,6 +51,9 @@ mod server;
 mod talk;
 mod tls;
 
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
 #[cfg(test)]
 mod mock;
 #[cfg(test)]

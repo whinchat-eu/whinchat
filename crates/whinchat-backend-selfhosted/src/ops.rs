@@ -171,9 +171,17 @@ impl Inner {
         let r = self
             .send(Req::get(STATUS, feature::PRESENCE, DataCategory::Presence))
             .await?;
-        // The status app may be switched off on the server.
+        // A person who never set a status gets an OCS 404 ("No status for the
+        // current user"): the automatic state, which Talk calls online. Any
+        // other 404 (the status app is switched off) says nothing.
         if r.status == 404 {
-            return Ok(Presence::Unknown);
+            let ocs_404 = serde_json::from_slice::<serde_json::Value>(&r.body)
+                .is_ok_and(|v| v.pointer("/ocs/meta/statuscode").is_some());
+            return Ok(if ocs_404 {
+                Presence::Available
+            } else {
+                Presence::Unknown
+            });
         }
         Ok(presence_from(&ocs_data::<Status>(&r.ok()?.body)?.status))
     }

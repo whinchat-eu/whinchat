@@ -107,12 +107,12 @@ pub fn probe(host: &str, port: u16, extra_roots: &[Vec<u8>]) -> Result<Handshake
             .map_err(|e| e.to_string())?;
     }
     let connector = b.build();
-    let addr = (host, port)
+    // "localhost" may resolve to ::1 first while the server listens on IPv4.
+    let tcp = (host, port)
         .to_socket_addrs()
         .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("no address")?;
-    let tcp = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).map_err(|e| e.to_string())?;
+        .find_map(|a| TcpStream::connect_timeout(&a, PROBE_TIMEOUT).ok())
+        .ok_or("no address could be reached")?;
     tcp.set_read_timeout(Some(PROBE_TIMEOUT)).ok();
     tcp.set_write_timeout(Some(PROBE_TIMEOUT)).ok();
     let tls = connector

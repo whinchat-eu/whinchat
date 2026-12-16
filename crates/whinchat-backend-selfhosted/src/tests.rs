@@ -513,15 +513,22 @@ async fn presence_reads_and_sets_the_status() {
         "GET",
         st,
         vec![
-            ocs(r#"{"status":"dnd"}"#),
+            ocs(r#"{"userId":"alice","message":null,"icon":null,"clearAt":null,"status":"dnd","statusIsUserDefined":true}"#),
             ocs(r#"{"status":"away"}"#),
-            resp(404, "{}"),
+            // As the server answers a person without a status.
+            resp(
+                404,
+                r#"{"ocs":{"meta":{"status":"failure","statuscode":404,"message":"No status for the current user"},"data":[]}}"#,
+            ),
+            // The status app is off: not an OCS answer.
+            resp(404, "<html>not found</html>"),
         ],
     );
     mock.on("PUT", &format!("{st}/status"), vec![ocs("[]")]);
     let (b, me, _) = signed_in(&mock);
     assert_eq!(b.presence(&me).await.unwrap(), Presence::DoNotDisturb);
     assert_eq!(b.presence(&me).await.unwrap(), Presence::Away);
+    assert_eq!(b.presence(&me).await.unwrap(), Presence::Available);
     assert_eq!(b.presence(&me).await.unwrap(), Presence::Unknown);
 
     for (p, want) in [
