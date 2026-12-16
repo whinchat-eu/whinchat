@@ -2435,6 +2435,10 @@ fn typing_body() -> serde_json::Value {
 /// Tell the chat's other members you are typing (Teams clients send this
 /// every few seconds while the compose box changes).
 pub async fn send_typing(client: &TeamsClient, chat_id: &str) -> Result<()> {
+    // (The person turned typing indicators off: nothing is sent.)
+    if !crate::security::Guard::global().sends_typing() {
+        return Ok(());
+    }
     let base = client.chat_service_url();
     let url = format!(
         "{}/v1/users/ME/conversations/{}/messages",

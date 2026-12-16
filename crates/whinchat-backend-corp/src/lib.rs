@@ -31,6 +31,7 @@ pub mod text;
 pub mod tls;
 pub mod traffic;
 pub mod trouter;
+pub mod unread;
 
 /// A developer-only environment variable: the protocol research aids that
 /// write traffic to disk or redirect requests. Read only in builds with the
