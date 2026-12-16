@@ -1,0 +1,2 @@
+<p>a &amp; b <b>x</b></p>"[]"plain text
+second line
