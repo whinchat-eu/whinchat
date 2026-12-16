@@ -50,6 +50,33 @@ Runtimes and the SDK extension are installed from flathub on first use
   permission to send, but the shell must listen for it.
 - The generated tray icon (unread number) is a small PNG under `$XDG_RUNTIME_DIR/whinchat`.
 
+## Sandbox of the host and the decoder
+
+`whinchat-host` and `whinchat-decoder` put Landlock and seccomp on themselves
+(`docs/sandbox.md`). This sits inside the Flatpak sandbox, not instead of it: the
+packaging stage measured that Landlock (ABI 11 on the test machine) and seccomp
+filters stack on top of Flatpak's own, so the self-applied sandbox works in the
+Flatpak and needs no helper, no user namespace and no extra permission. If a
+runtime ever lacks Landlock, the host exits with status 3 and the supervisor shows
+the account as failed; there is no silent fallback.
+
+What the manifest needs once the interface starts the processes (the manifest does
+not install them yet; the interface does not use them yet):
+
+- Install `whinchat-host` and `whinchat-decoder` next to `/app/bin/whinchat`
+  (`Decoder::default_exe` and the factory look for them beside the running binary).
+- Paths the profile names are read from the environment of the process: the session
+  bus socket from `DBUS_SESSION_BUS_ADDRESS` (inside the Flatpak a proxy socket below
+  `/run/user/<uid>`), the data folders from `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_CACHE_HOME` and `XDG_STATE_HOME` (below `~/.var/app/eu.whinchat.Whinchat`),
+  the runtime folder from `XDG_RUNTIME_DIR`. The CA store is `/etc/ssl` and
+  `/etc/ca-certificates` (provided by the runtime).
+- `--talk-name=org.freedesktop.secrets` stays: the Secret Service is the one bus name
+  the hosts use. Note that the proxy filters bus names, but the sandbox cannot tell
+  which secret a host asks for (`docs/sandbox.md`, threat model).
+- Attachments chosen by the user must be copied into the data folder (a portal gives
+  a file the host may not read directly), or the folder is passed with `--allow-rw`.
+
 ## Release
 
 Replace the `type: dir` source in the manifest by `type: git` with `url`, `tag` and

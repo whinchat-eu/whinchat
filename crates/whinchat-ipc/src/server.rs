@@ -14,6 +14,7 @@ use whinchat_protocol::{
     Account, AccountId, Backend, BackendFactory, BoxStream, CHUNK_BYTES, Error, ErrorKind, Event,
     Result,
 };
+use whinchat_sandbox::SandboxReport;
 
 use crate::wire::{
     ATTACHMENT_WINDOW, CHUNK_ITEMS, Data, EVENT_WINDOW, Frame, Hello, MAX_FRAME_BYTES,
@@ -42,6 +43,8 @@ pub struct ServeOptions {
     pub hello_timeout: Duration,
     /// The most requests in flight at once.
     pub max_in_flight: usize,
+    /// What this process's sandbox enforces; sent in `Welcome`.
+    pub sandbox: SandboxReport,
 }
 
 impl Default for ServeOptions {
@@ -54,6 +57,7 @@ impl Default for ServeOptions {
             resync_after: Duration::from_secs(30),
             hello_timeout: Duration::from_secs(10),
             max_in_flight: 256,
+            sandbox: SandboxReport::default(),
         }
     }
 }
@@ -111,6 +115,7 @@ where
             profile: hello.profile.clone(),
             capabilities: backend.capabilities(),
             data_sheet: backend.data_sheet(),
+            sandbox: opts.sandbox.clone(),
         },
         Err(reason) => Welcome::Rejected {
             wire_version: WIRE_VERSION,

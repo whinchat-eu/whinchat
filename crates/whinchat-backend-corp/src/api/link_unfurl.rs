@@ -179,13 +179,24 @@ fn label_matches(pat: &[u8], s: &[u8]) -> bool {
     next[0]
 }
 
+/// The compiled path patterns of each instance (they come from the
+/// account's own link apps).
+static PATTERNS: Scoped<std::sync::Mutex<std::collections::HashMap<String, Option<regex::Regex>>>> =
+    Scoped::new(Default::default);
+
+/// How many patterns the current instance has compiled (tests).
+#[cfg(test)]
+pub(crate) fn pattern_cache_len() -> usize {
+    PATTERNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
+}
+
 /// A path pattern's regex, compiled once (None: Teams' pattern isn't a
 /// valid regex, so it never matches).
-fn path_pattern(d: &str) -> Option<regex::Regex> {
-    static CACHE: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<String, Option<regex::Regex>>>,
-    > = std::sync::LazyLock::new(Default::default);
-    let mut cache = CACHE
+pub(crate) fn path_pattern(d: &str) -> Option<regex::Regex> {
+    let mut cache = PATTERNS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(re) = cache.get(d) {
