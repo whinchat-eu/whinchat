@@ -408,9 +408,6 @@ async fn the_event_stream_ends_when_the_app_password_is_rejected() {
 async fn transport_security_and_policy() {
     let i = instance!();
     let (a, me) = i.alice();
-    // Before any request: https is known, nothing is negotiated yet.
-    let before = a.security(&me, None).await.unwrap();
-    assert!(before.transport.secure && before.transport.tls_version.is_none());
     a.conversations(&me, 1).await.unwrap();
     let t = a.security(&me, None).await.unwrap().transport;
     eprintln!(

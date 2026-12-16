@@ -120,3 +120,77 @@ pub fn probe(host: &str, port: u16, extra_roots: &[Vec<u8>]) -> Result<Handshake
         .map_err(|e| format!("TLS handshake failed: {e}"))?;
     Ok(negotiated(tls.ssl()))
 }
+
+/// Whether the proxy settings in `get` (environment lookups) send requests
+/// to the https server `host` through a proxy: `HTTPS_PROXY` or
+/// `ALL_PROXY` (either case) is set and `NO_PROXY` does not name the host.
+/// A `NO_PROXY` entry that is not a host name or domain (a CIDR range) is
+/// not understood, so the proxy then counts as applying. Platform proxy
+/// settings (macOS, Windows) are not read here.
+pub fn proxy_applies(get: &dyn Fn(&str) -> Option<String>, host: &str) -> bool {
+    let set = |k: &str| get(k).is_some_and(|v| !v.trim().is_empty());
+    if !["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .into_iter()
+        .any(set)
+    {
+        return false;
+    }
+    let host = host.to_ascii_lowercase();
+    let no_proxy = get("NO_PROXY")
+        .or_else(|| get("no_proxy"))
+        .unwrap_or_default();
+    !no_proxy
+        .split(',')
+        .map(|e| e.trim().to_ascii_lowercase())
+        .any(|e| {
+            let e = e.trim_start_matches("*.").trim_start_matches('.');
+            e == "*" || (!e.is_empty() && (host == e || host.ends_with(&format!(".{e}"))))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::proxy_applies;
+    use std::collections::HashMap;
+
+    fn applies(env: &[(&str, &str)], host: &str) -> bool {
+        let m: HashMap<String, String> = env
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        proxy_applies(&|k| m.get(k).cloned(), host)
+    }
+
+    #[test]
+    fn a_proxy_applies_unless_no_proxy_names_the_host() {
+        assert!(!applies(&[], "cloud.example.invalid"));
+        assert!(!applies(&[("HTTPS_PROXY", "  ")], "cloud.example.invalid"));
+        assert!(applies(
+            &[("https_proxy", "http://p.invalid:3128")],
+            "cloud.example.invalid"
+        ));
+        assert!(applies(
+            &[("ALL_PROXY", "socks5://p.invalid:9050")],
+            "cloud.example.invalid"
+        ));
+        let p = ("HTTPS_PROXY", "http://p.invalid:3128");
+        assert!(!applies(
+            &[p, ("NO_PROXY", "example.invalid")],
+            "cloud.example.invalid"
+        ));
+        assert!(!applies(
+            &[p, ("no_proxy", "a.invalid, .example.invalid")],
+            "cloud.example.invalid"
+        ));
+        assert!(!applies(&[p, ("NO_PROXY", "*")], "cloud.example.invalid"));
+        assert!(applies(
+            &[p, ("NO_PROXY", "other.invalid")],
+            "cloud.example.invalid"
+        ));
+        assert!(applies(
+            &[p, ("NO_PROXY", "ple.invalid")],
+            "cloud.example.invalid"
+        ));
+        assert!(applies(&[p, ("NO_PROXY", "10.0.0.0/8")], "10.1.2.3"));
+    }
+}

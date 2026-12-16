@@ -30,14 +30,19 @@ const MAX_HISTORY: usize = 200;
 /// Talk's limit for one message.
 const MAX_TEXT: usize = 32_000;
 
-/// The room token of a conversation, checked so it cannot change the path.
-pub fn token(c: &ConversationId) -> Result<&str> {
-    let t = c.0.as_str();
-    if !t.is_empty()
+/// Whether `t` can be a room token: it goes into a path, so nothing else.
+/// Applies to tokens from the server as well as to the caller's.
+pub fn valid_token(t: &str) -> bool {
+    !t.is_empty()
+        && t.len() <= 64
         && t.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        Ok(t)
+}
+
+/// The room token of a conversation, checked so it cannot change the path.
+pub fn token(c: &ConversationId) -> Result<&str> {
+    if valid_token(&c.0) {
+        Ok(&c.0)
     } else {
         Err(Error::new(ErrorKind::NotFound, "No such conversation"))
     }
@@ -65,7 +70,10 @@ impl Inner {
             .send(Req::get(ROOMS, "messages", DataCategory::Messages))
             .await?
             .ok()?;
-        ocs_data(&r.body)
+        let mut rooms: Vec<Room> = ocs_data(&r.body)?;
+        // A token from the server goes into request paths later.
+        rooms.retain(|r| valid_token(&r.token));
+        Ok(rooms)
     }
 
     pub async fn conversations(&self, limit: usize) -> Result<Vec<Conversation>> {
@@ -222,6 +230,9 @@ impl Inner {
         t: &str,
         last_known: i64,
     ) -> Result<(Vec<Message>, i64)> {
+        if !valid_token(t) {
+            return Err(Error::new(ErrorKind::NotFound, "No such conversation"));
+        }
         let secs = self.env.timing.long_poll_secs;
         let r = self
             .send(

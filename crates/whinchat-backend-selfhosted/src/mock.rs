@@ -90,6 +90,8 @@ pub struct Mock {
     routes: Arc<Mutex<Vec<Route>>>,
     requests: Arc<Mutex<Vec<Req>>>,
     done: Arc<AtomicBool>,
+    /// Every accepted connection, also those that sent no request (a TLS probe).
+    pub accepted: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 fn identity() -> (openssl::x509::X509, PKey<openssl::pkey::Private>) {
@@ -214,6 +216,8 @@ impl Mock {
         let routes = Arc::new(Mutex::new(Vec::<Route>::new()));
         let requests = Arc::new(Mutex::new(Vec::<Req>::new()));
         let done = Arc::new(AtomicBool::new(false));
+        let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let acc = accepted.clone();
         let (r, q, d) = (routes.clone(), requests.clone(), done.clone());
         std::thread::spawn(move || {
             for conn in listener.incoming() {
@@ -221,6 +225,7 @@ impl Mock {
                     return;
                 }
                 let Ok(tcp) = conn else { continue };
+                acc.fetch_add(1, Ordering::SeqCst);
                 let (r, q, tls) = (r.clone(), q.clone(), tls.clone());
                 std::thread::spawn(move || match tls {
                     Some(acceptor) => {
@@ -239,6 +244,7 @@ impl Mock {
             routes,
             requests,
             done,
+            accepted,
         }
     }
 

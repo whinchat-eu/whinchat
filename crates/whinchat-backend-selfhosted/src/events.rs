@@ -19,9 +19,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Notify, mpsc, watch};
+use tokio::task::JoinHandle;
 use whinchat_protocol::{ConnectionState, ConversationId, Error, ErrorKind, Event};
 
-use crate::client::{Inner, Session};
+use crate::client::{Inner, NewStream, Session};
 use crate::talk::last_message;
 
 /// Rooms with a long poll of their own.
@@ -36,6 +37,7 @@ const DOWN: u8 = 2;
 struct Shared {
     inner: Arc<Inner>,
     session: Session,
+    generation: u64,
     tx: mpsc::UnboundedSender<Event>,
     stop: watch::Receiver<bool>,
     state: Arc<AtomicU8>,
@@ -57,29 +59,38 @@ impl Shared {
         }
     }
 
-    /// Sleeps; `true` when the stream was stopped meanwhile.
-    async fn pause(&self, d: Duration) -> bool {
+    /// Resolves when the stream is stopped or nobody reads it any more.
+    async fn ended(&self) {
         let mut stop = self.stop.clone();
         tokio::select! {
-            () = tokio::time::sleep(d) => *stop.borrow(),
-            () = stopped(&mut stop) => true,
+            () = stopped(&mut stop) => {}
+            () = self.tx.closed() => {}
         }
     }
 
-    fn stopped(&self) -> bool {
-        *self.stop.borrow()
+    fn is_over(&self) -> bool {
+        *self.stop.borrow() || self.tx.is_closed()
+    }
+
+    /// Sleeps; `true` when the stream ended meanwhile.
+    async fn pause(&self, d: Duration) -> bool {
+        tokio::select! {
+            () = tokio::time::sleep(d) => self.is_over(),
+            () = self.ended() => true,
+        }
     }
 
     /// What to do with a failed request: `true` to give up on the stream.
+    /// A rejected sign-in ends this stream only, not a newer one.
     async fn failed(&self, e: &Error, backoff: &mut Duration) -> bool {
         if e.needs_sign_in() {
-            self.inner.stop_stream();
+            self.inner.stop_stream_of(self.generation);
             return true;
         }
         self.down();
-        let stopped = self.pause(*backoff).await;
+        let over = self.pause(*backoff).await;
         *backoff = (*backoff * 2).min(self.inner.env.timing.backoff_max);
-        stopped
+        over
     }
 }
 
@@ -91,30 +102,44 @@ async fn stopped(rx: &mut watch::Receiver<bool>) {
     }
 }
 
-/// Starts the tasks of a stream.
+/// The room tasks of a stream; they end with it (also when the hub task is
+/// cancelled).
+#[derive(Default)]
+struct Watchers(HashMap<String, JoinHandle<()>>);
+
+impl Drop for Watchers {
+    fn drop(&mut self) {
+        for h in self.0.values() {
+            h.abort();
+        }
+    }
+}
+
+/// Starts the tasks of a stream and returns its events.
 pub fn spawn(
     inner: Arc<Inner>,
     session: Session,
-    tx: mpsc::UnboundedSender<Event>,
-    stop: watch::Receiver<bool>,
-) {
+    stream: NewStream,
+) -> mpsc::UnboundedReceiver<Event> {
     let shared = Shared {
         inner,
         session,
-        tx,
-        stop,
+        generation: stream.generation,
+        tx: stream.tx,
+        stop: stream.stop,
         state: Arc::new(AtomicU8::new(UNKNOWN)),
         wake: Arc::new(Notify::new()),
     };
     tokio::spawn(hub(shared));
+    stream.rx
 }
 
 async fn hub(sh: Shared) {
     let t = sh.inner.env.timing.clone();
     let mut backoff = t.backoff_min;
     let mut unread: HashMap<String, u32> = HashMap::new();
-    let mut watching: HashSet<String> = HashSet::new();
-    while !sh.stopped() {
+    let mut watchers = Watchers::default();
+    while !sh.is_over() {
         match sh.inner.rooms().await {
             Ok(mut rooms) => {
                 sh.up();
@@ -130,38 +155,55 @@ async fn hub(sh: Shared) {
                     }
                 }
                 rooms.sort_by_key(|r| std::cmp::Reverse(r.last_activity));
-                for r in rooms.iter().take(WATCHED_ROOMS) {
-                    if watching.insert(r.token.clone()) {
+                rooms.truncate(WATCHED_ROOMS);
+                // Tasks that ended (room gone) are forgotten, rooms that left
+                // the top are stopped, new ones started. A room that comes back
+                // starts after its newest message; the unread count covers
+                // what it missed.
+                watchers.0.retain(|_, h| !h.is_finished());
+                let top: HashSet<&str> = rooms.iter().map(|r| r.token.as_str()).collect();
+                watchers.0.retain(|tok, h| {
+                    let keep = top.contains(tok.as_str());
+                    if !keep {
+                        h.abort();
+                    }
+                    keep
+                });
+                for r in &rooms {
+                    if !watchers.0.contains_key(&r.token) {
                         let last = last_message(r).map_or(0, |m| m.id);
-                        tokio::spawn(watch_room(sh.clone(), r.token.clone(), last));
+                        let h = tokio::spawn(watch_room(sh.clone(), r.token.clone(), last));
+                        watchers.0.insert(r.token.clone(), h);
                     }
                 }
             }
             Err(e) => {
                 if sh.failed(&e, &mut backoff).await {
-                    return;
+                    break;
                 }
                 continue;
             }
         }
-        let mut stop = sh.stop.clone();
         tokio::select! {
             () = sh.wake.notified() => {}
             () = tokio::time::sleep(t.refresh) => {}
-            () = stopped(&mut stop) => return,
+            () = sh.ended() => break,
         }
+    }
+    // Nobody reads the stream any more: let go of the traffic sink too.
+    if !*sh.stop.borrow() {
+        sh.inner.stop_stream_of(sh.generation);
     }
 }
 
 async fn watch_room(sh: Shared, token: String, mut last: i64) {
     let t = sh.inner.env.timing.clone();
     let mut backoff = t.backoff_min;
-    while !sh.stopped() {
+    while !sh.is_over() {
         let started = Instant::now();
-        let mut stop = sh.stop.clone();
         let res = tokio::select! {
             r = sh.inner.poll_room(&sh.session, &token, last) => r,
-            () = stopped(&mut stop) => return,
+            () = sh.ended() => return,
         };
         match res {
             Ok((messages, newest)) => {

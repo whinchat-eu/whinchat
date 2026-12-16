@@ -27,7 +27,7 @@ pub const ID: &str = "talk";
 /// create one instance per account (see the crate docs for the server
 /// address).
 pub struct TalkBackend {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 impl std::fmt::Debug for TalkBackend {
@@ -99,7 +99,7 @@ impl TalkBackend {
     /// no keyring works here: the sign-in then lives in memory until the
     /// process ends.
     pub fn uses_keyring(&self) -> bool {
-        self.inner.env.secrets.is_keyring()
+        self.inner.env.secrets.is_keyring() && !lock(&self.inner.state).memory_only
     }
 }
 
@@ -257,8 +257,8 @@ impl Backend for TalkBackend {
     ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
         Box::pin(async move {
             let session = self.inner.session_for(account).await?;
-            let (tx, rx, stop) = self.inner.start_stream();
-            events::spawn(self.inner.clone(), session, tx, stop);
+            let stream = self.inner.start_stream();
+            let rx = events::spawn(self.inner.clone(), session, stream);
             let stream =
                 futures::stream::unfold(
                     rx,
@@ -276,9 +276,12 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             let server = self.inner.server()?;
-            let probed = lock(&self.inner.state).transport.clone();
+            // Probes (at most every few minutes), unless a proxy is configured.
+            let hs = match self.inner.transport(&server).await {
+                crate::client::Transport::Known(h) => Some(h),
+                _ => None,
+            };
             let secure = server.is_https();
-            let hs = probed.filter(|_| secure);
             Ok(SecurityInfo {
                 transport: TransportInfo {
                     secure,

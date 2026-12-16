@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::Method;
 use serde_json::Value;
@@ -48,6 +48,10 @@ pub struct Timing {
     pub long_poll_secs: u32,
     /// A long poll that returns sooner than this waits for the rest.
     pub min_cycle: Duration,
+    /// How long a TLS probe is valid, and how long a failed one is not
+    /// repeated.
+    pub probe_ttl: Duration,
+    pub probe_retry: Duration,
 }
 
 impl Default for Timing {
@@ -60,6 +64,8 @@ impl Default for Timing {
             backoff_max: Duration::from_secs(60),
             long_poll_secs: 30,
             min_cycle: Duration::from_millis(250),
+            probe_ttl: Duration::from_mins(5),
+            probe_retry: Duration::from_secs(30),
         }
     }
 }
@@ -92,10 +98,10 @@ pub struct State {
     pub session: Option<Session>,
     /// The keyring was read.
     pub loaded: bool,
-    /// The negotiated TLS parameters, once probed (`probed`); `None` when
-    /// the probe failed.
-    pub transport: Option<Handshake>,
-    pub probed: bool,
+    /// The last TLS probe: when, and what it negotiated (`None`: it failed).
+    pub probe: Option<(Instant, Option<Handshake>)>,
+    /// The keyring refused the sign-in: it lives in memory only.
+    pub memory_only: bool,
 }
 
 #[derive(Default)]
@@ -216,14 +222,32 @@ pub fn status_error(status: u16) -> Error {
     )
 }
 
+/// What a probe of the TLS handshake found.
+pub enum Transport {
+    Known(Handshake),
+    /// Not https, or the probe failed.
+    Unknown,
+    /// A proxy is configured: nothing was probed.
+    ViaProxy,
+}
+
+/// A started event stream.
+pub struct NewStream {
+    pub generation: u64,
+    pub tx: mpsc::UnboundedSender<Event>,
+    pub rx: mpsc::UnboundedReceiver<Event>,
+    pub stop: watch::Receiver<bool>,
+}
+
 pub struct Inner {
     pub profile: String,
     pub env: Env,
     http: reqwest::Client,
     pub state: Mutex<State>,
     traffic: Mutex<TrafficSink>,
-    /// The running event stream's stop switch.
-    stream_stop: Mutex<Option<watch::Sender<bool>>>,
+    /// The running event stream: its generation and stop switch.
+    stream: Mutex<Option<(u64, watch::Sender<bool>)>>,
+    next_stream: std::sync::atomic::AtomicU64,
     pub pending: Mutex<std::collections::HashMap<u64, crate::login::Pending>>,
     pub next_prompt: std::sync::atomic::AtomicU64,
 }
@@ -268,11 +292,12 @@ impl Inner {
                 privacy: PrivacySettings::default(),
                 session: None,
                 loaded: false,
-                transport: None,
-                probed: false,
+                probe: None,
+                memory_only: false,
             }),
             traffic: Mutex::new(TrafficSink::default()),
-            stream_stop: Mutex::new(None),
+            stream: Mutex::new(None),
+            next_stream: std::sync::atomic::AtomicU64::new(1),
             pending: Mutex::new(std::collections::HashMap::new()),
             next_prompt: std::sync::atomic::AtomicU64::new(1),
         })
@@ -353,12 +378,19 @@ impl Inner {
     }
 
     /// Hands a traffic record to the event stream, or keeps it until one starts.
-    fn record(&self, server: &Server, r: &Req, bytes_out: u64, bytes_in: u64) {
+    fn record(
+        &self,
+        server: &Server,
+        feature: &str,
+        category: DataCategory,
+        bytes_out: u64,
+        bytes_in: u64,
+    ) {
         let rec = TrafficRecord {
             time_ms: now_ms(),
             host: server.host(),
-            feature: r.feature.to_string(),
-            category: r.category,
+            feature: feature.to_string(),
+            category,
             bytes_out,
             bytes_in,
         };
@@ -376,17 +408,14 @@ impl Inner {
     }
 
     /// Starts a new event stream: the old one stops, the backlog of traffic
-    /// records goes to the new one. Returns the sender and the stop switch.
-    pub fn start_stream(
-        &self,
-    ) -> (
-        mpsc::UnboundedSender<Event>,
-        mpsc::UnboundedReceiver<Event>,
-        watch::Receiver<bool>,
-    ) {
+    /// records goes to the new one.
+    pub fn start_stream(&self) -> NewStream {
         let (tx, rx) = mpsc::unbounded_channel();
-        let (stop_tx, stop_rx) = watch::channel(false);
-        if let Some(old) = lock(&self.stream_stop).replace(stop_tx) {
+        let (stop_tx, stop) = watch::channel(false);
+        let generation = self
+            .next_stream
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some((_, old)) = lock(&self.stream).replace((generation, stop_tx)) {
             let _ = old.send(true);
         }
         let mut sink = lock(&self.traffic);
@@ -394,25 +423,81 @@ impl Inner {
             let _ = tx.send(Event::Traffic(rec));
         }
         sink.tx = Some(tx.clone());
-        (tx, rx, stop_rx)
+        NewStream {
+            generation,
+            tx,
+            rx,
+            stop,
+        }
     }
 
     /// Ends the event stream, if one runs.
     pub fn stop_stream(&self) {
-        if let Some(s) = lock(&self.stream_stop).take() {
+        if let Some((_, s)) = lock(&self.stream).take() {
             let _ = s.send(true);
         }
         lock(&self.traffic).tx = None;
     }
 
-    /// Checks the connection against the policy, probing the TLS handshake
-    /// once per instance.
-    async fn check_transport(
-        &self,
-        server: &Server,
-        policy: SecurityPolicy,
-        r: &Req,
-    ) -> Result<()> {
+    /// Ends the stream of `generation`, unless a newer one replaced it
+    /// meanwhile (that one is not touched).
+    pub fn stop_stream_of(&self, generation: u64) {
+        let mut cur = lock(&self.stream);
+        if cur.as_ref().is_some_and(|(g, _)| *g == generation)
+            && let Some((_, s)) = cur.take()
+        {
+            let _ = s.send(true);
+            lock(&self.traffic).tx = None;
+        }
+    }
+
+    /// Whether the system proxy settings send requests to `server` through
+    /// a proxy (the environment's `HTTPS_PROXY` and `NO_PROXY`; reqwest reads
+    /// the same). The probe never connects around a proxy.
+    fn proxy_applies(&self, server: &Server) -> bool {
+        !self.env.direct && tls::proxy_applies(&|k| std::env::var(k).ok(), &server.host())
+    }
+
+    /// What the TLS handshake with the server negotiates. Probed on a
+    /// connection of its own (so it is not the connection of a request),
+    /// kept for `probe_ttl`; a failed probe is not repeated for
+    /// `probe_retry`. Never probes through or around a proxy.
+    pub async fn transport(&self, server: &Server) -> Transport {
+        if !server.is_https() {
+            return Transport::Unknown;
+        }
+        if self.proxy_applies(server) {
+            return Transport::ViaProxy;
+        }
+        let cached = lock(&self.state).probe.clone();
+        if let Some((at, hs)) = cached {
+            let t = &self.env.timing;
+            let ttl = if hs.is_some() {
+                t.probe_ttl
+            } else {
+                t.probe_retry
+            };
+            if at.elapsed() < ttl {
+                return hs.map_or(Transport::Unknown, Transport::Known);
+            }
+        }
+        let host = server.host().trim_matches(['[', ']']).to_string();
+        let (port, roots) = (server.port(), self.env.extra_roots.clone());
+        let hs = tokio::task::spawn_blocking(move || tls::probe(&host, port, &roots))
+            .await
+            .ok()
+            .and_then(std::result::Result::ok);
+        lock(&self.state).probe = Some((Instant::now(), hs.clone()));
+        self.record(server, "messages", DataCategory::Metadata, 0, 0);
+        hs.map_or(Transport::Unknown, Transport::Known)
+    }
+
+    /// Checks the connection against the policy. The post-quantum
+    /// requirement is checked against [`Self::transport`]: a probe of the
+    /// same host that is at most `probe_ttl` old, not the connection
+    /// reqwest opens for the request (its connector hands out no TLS
+    /// session to read).
+    async fn check_transport(&self, server: &Server, policy: SecurityPolicy) -> Result<()> {
         if !server.is_https() {
             return if policy.allow_unprotected {
                 Ok(())
@@ -423,34 +508,22 @@ impl Inner {
                 ))
             };
         }
-        let (probed, cached) = {
-            let st = lock(&self.state);
-            (st.probed, st.transport.clone())
-        };
-        let hs = if probed {
-            cached
-        } else {
-            let host = server.host().trim_matches(['[', ']']).to_string();
-            let (port, roots) = (server.port(), self.env.extra_roots.clone());
-            let hs = tokio::task::spawn_blocking(move || tls::probe(&host, port, &roots))
-                .await
-                .ok()
-                .and_then(std::result::Result::ok);
-            {
-                let mut st = lock(&self.state);
-                st.transport.clone_from(&hs);
-                st.probed = true;
-            }
-            self.record(server, r, 0, 0);
-            hs
-        };
-        if policy.require_quantum_safe && !hs.as_ref().is_some_and(Handshake::post_quantum) {
-            return Err(Error::new(
-                ErrorKind::InsecureConnection,
-                "The connection to the server does not use post-quantum key exchange",
-            ));
+        if !policy.require_quantum_safe {
+            return Ok(());
         }
-        Ok(())
+        let why = match self.transport(server).await {
+            Transport::Known(h) if h.post_quantum() => return Ok(()),
+            Transport::Known(_) => {
+                "The connection to the server does not use post-quantum key exchange"
+            }
+            Transport::ViaProxy => {
+                "A proxy is configured; post-quantum key exchange cannot be checked through it"
+            }
+            Transport::Unknown => {
+                "The key exchange with the server could not be checked; try again later"
+            }
+        };
+        Err(Error::new(ErrorKind::InsecureConnection, why))
     }
 
     /// Sends a request and returns the answer, whatever its status.
@@ -480,7 +553,7 @@ impl Inner {
             }
             None => server.endpoint(&r.path),
         };
-        self.check_transport(&server, policy, &r).await?;
+        self.check_transport(&server, policy).await?;
 
         let mut req = self
             .http
@@ -509,7 +582,8 @@ impl Inner {
         let result = read(req).await;
         self.record(
             &server,
-            &r,
+            r.feature,
+            r.category,
             bytes_out,
             result.as_ref().map_or(0, |x| x.body.len() as u64),
         );
