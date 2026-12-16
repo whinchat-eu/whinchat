@@ -61,6 +61,13 @@ pub struct CorpBackend {
     /// sign-in exists.
     streaming: AtomicBool,
     stop: Mutex<watch::Sender<bool>>,
+    /// The unread events of the one task that counts the pushed messages
+    /// (see [`Self::unread_events`]); none until a stream is asked for and
+    /// again after a sign-out.
+    unread: Mutex<Option<broadcast::Sender<Event>>>,
+    /// The traffic ring went to an event stream already (see
+    /// [`traffic_stream`]).
+    traffic_replayed: AtomicBool,
 }
 
 impl Default for CorpBackend {
@@ -95,6 +102,8 @@ impl CorpBackend {
             next_prompt: AtomicU64::new(1),
             streaming: AtomicBool::new(false),
             stop: Mutex::new(watch::channel(false).0),
+            unread: Mutex::new(None),
+            traffic_replayed: AtomicBool::new(false),
         }
     }
 
@@ -422,12 +431,50 @@ impl CorpBackend {
         let mut stop = self.stop_sender();
         let _ = stop.send(true);
         *stop = watch::channel(false).0;
+        drop(stop);
+        // (The counting task ends with the old stop signal.)
+        *self.unread.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self
             .instance
             .run(|| &*LISTENING)
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
         self.streaming.store(false, Ordering::SeqCst);
+    }
+
+    /// The unread events of this backend's pushed messages. Each pushed
+    /// message must count once, however many event streams are open (every
+    /// `events` call makes one), so one task per sign-in evaluates the
+    /// pushes against the instance's tracker and the streams only pass its
+    /// events on.
+    fn unread_events(&self, me: Option<String>) -> broadcast::Receiver<Event> {
+        let mut slot = self.unread.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tx) = &*slot {
+            return tx.subscribe();
+        }
+        let (tx, out) = broadcast::channel(256);
+        *slot = Some(tx.clone());
+        drop(slot);
+        let (mut hub, mut stop) = (event_hub::subscribe(), self.stop_sender().subscribe());
+        let tracker = UnreadTracker::current();
+        instance::spawn(async move {
+            loop {
+                tokio::select! {
+                    r = hub.recv() => match r {
+                        Ok(raw) if matches!(raw.kind, EventKind::Chat) => {
+                            for e in unread::events_from_push(&raw.json, me.as_deref(), &tracker) {
+                                // (No stream open: nobody to tell.)
+                                let _ = tx.send(e);
+                            }
+                        }
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    },
+                    _ = stop.wait_for(|s| *s) => return,
+                }
+            }
+        });
+        out
     }
 
     /// Starts the push loop unless one runs. It ends by itself when its
@@ -844,12 +891,17 @@ impl Backend for CorpBackend {
             let personal = client.is_personal();
             let rx = event_hub::subscribe();
             let stop = self.stop_sender().subscribe();
-            let traffic = traffic_stream(&Guard::current(), self.stop_sender().subscribe());
+            let unread = self.unread_events(me.clone());
+            let traffic = traffic_stream(
+                &Guard::current(),
+                self.stop_sender().subscribe(),
+                !self.traffic_replayed.swap(true, Ordering::SeqCst),
+            );
             self.streaming.store(true, Ordering::SeqCst);
             self.start_listening();
             // (the stream is polled by its reader's task: it runs in this
             // backend's instance too)
-            let events = event_stream(rx, stop, me, personal, UnreadTracker::current());
+            let events = event_stream(rx, unread, stop, me, personal);
             let merged: BoxStream<'static, Event> =
                 Box::pin(futures::stream::select(events, traffic));
             let stream: BoxStream<'static, Event> =
@@ -859,9 +911,15 @@ impl Backend for CorpBackend {
     }
 }
 
-/// The outgoing connections logged so far, then the ones that follow, as
+/// The outgoing connections logged so far (only when `replay`: the first
+/// stream of a backend, so a later `events` call doesn't hand an interface
+/// that kept the records the same ones again), then the ones that follow, as
 /// events; ends on the stop signal like [`event_stream`].
-fn traffic_stream(guard: &Guard, stop: watch::Receiver<bool>) -> BoxStream<'static, Event> {
+fn traffic_stream(
+    guard: &Guard,
+    stop: watch::Receiver<bool>,
+    replay: bool,
+) -> BoxStream<'static, Event> {
     use futures::StreamExt;
     let (recent, rx) = guard.traffic().subscribe();
     let live = futures::stream::unfold(rx, |mut rx| async move {
@@ -878,43 +936,48 @@ fn traffic_stream(guard: &Guard, stop: watch::Receiver<bool>) -> BoxStream<'stat
         let _ = stop.wait_for(|s| *s).await;
     };
     Box::pin(
-        futures::stream::iter(recent.into_iter().map(Event::Traffic))
-            .chain(live)
-            .take_until(stopped),
+        futures::stream::iter(
+            recent
+                .into_iter()
+                .filter(move |_| replay)
+                .map(Event::Traffic),
+        )
+        .chain(live)
+        .take_until(stopped),
     )
 }
 
-/// The backend's events from the hub's. The hub outlives the backend, so
-/// the stream ends on the stop signal (sign-out or drop) instead.
+/// The backend's events from the hub's, and the unread events `unread`
+/// brings (computed once per backend, not here: each stream would count
+/// every message again). The hub outlives the backend, so the stream ends on
+/// the stop signal (sign-out or drop) instead.
 fn event_stream(
     rx: broadcast::Receiver<event_hub::Event>,
+    unread: broadcast::Receiver<Event>,
     stop: watch::Receiver<bool>,
     me: Option<String>,
     personal: bool,
-    unread: UnreadTracker,
 ) -> BoxStream<'static, Event> {
     Box::pin(futures::stream::unfold(
-        (rx, VecDeque::<Event>::new(), me, stop),
-        move |(mut rx, mut queue, me, mut stop)| {
-            let unread = unread.clone();
-            async move {
-                loop {
-                    if let Some(e) = queue.pop_front() {
-                        return Some((e, (rx, queue, me, stop)));
-                    }
-                    tokio::select! {
-                        r = rx.recv() => match r {
-                            Ok(raw) => {
-                                queue.extend(events_from(&raw, me.as_deref(), personal));
-                                if matches!(raw.kind, EventKind::Chat) {
-                                    queue.extend(unread::events_from_push(&raw.json, me.as_deref(), &unread));
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Lagged(_)) => {}
-                            Err(broadcast::error::RecvError::Closed) => return None,
-                        },
-                        _ = stop.wait_for(|s| *s) => return None,
-                    }
+        (rx, unread, VecDeque::<Event>::new(), me, stop),
+        move |(mut rx, mut unread, mut queue, me, mut stop)| async move {
+            loop {
+                if let Some(e) = queue.pop_front() {
+                    return Some((e, (rx, unread, queue, me, stop)));
+                }
+                tokio::select! {
+                    r = rx.recv() => match r {
+                        Ok(raw) => queue.extend(events_from(&raw, me.as_deref(), personal)),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                    r = unread.recv() => match r {
+                        Ok(e) => queue.push_back(e),
+                        // (The counts are absolute: the next one makes up.)
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                    _ = stop.wait_for(|s| *s) => return None,
                 }
             }
         },
@@ -1049,19 +1112,19 @@ mod tests {
         let b = CorpBackend::new();
         let mut s = event_stream(
             event_hub::subscribe(),
+            broadcast::channel(1).1,
             b.stop_sender().subscribe(),
             None,
             false,
-            UnreadTracker::new(),
         );
         b.stop_listening();
         assert!(s.next().await.is_none());
         let mut s = event_stream(
             event_hub::subscribe(),
+            broadcast::channel(1).1,
             b.stop_sender().subscribe(),
             None,
             false,
-            UnreadTracker::new(),
         );
         drop(b);
         assert!(s.next().await.is_none());
@@ -1217,7 +1280,7 @@ mod tests {
         let b = backend();
         let guard = b.guard();
         guard.record("login.microsoftonline.com", 0, 0);
-        let mut s = traffic_stream(&guard, b.stop_sender().subscribe());
+        let mut s = traffic_stream(&guard, b.stop_sender().subscribe(), true);
         let Some(Event::Traffic(old)) = s.next().await else {
             panic!("the recent record first");
         };
@@ -1232,6 +1295,61 @@ mod tests {
         assert_eq!(live.feature, "contacts");
         b.stop_listening();
         assert!(s.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_traffic_ring_is_replayed_only_to_the_stream_that_asks_for_it() {
+        use futures::StreamExt;
+        let b = backend();
+        let guard = b.guard();
+        guard.record("login.microsoftonline.com", 0, 0);
+        let mut first = traffic_stream(&guard, b.stop_sender().subscribe(), true);
+        let mut later = traffic_stream(&guard, b.stop_sender().subscribe(), false);
+        assert!(matches!(first.next().await, Some(Event::Traffic(_))));
+        guard.record("graph.microsoft.com", 0, 0);
+        let Some(Event::Traffic(r)) = later.next().await else {
+            panic!("only the live record");
+        };
+        assert_eq!(r.feature, "contacts");
+    }
+
+    /// The pushes of a chat service: one message of someone else.
+    fn pushed_message(from: &str) -> String {
+        format!(
+            r#"{{"resourceType":"NewMessage","resource":{{"id":"1","messagetype":"Text","content":"hello","from":"https://x/v1/users/ME/contacts/{from}","originalarrivaltime":"2026-12-04T20:00:00.000Z","conversationLink":"https://x/v1/users/ME/conversations/19:a@thread.v2"}}}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn a_pushed_message_counts_once_however_many_streams_are_open() {
+        let b = backend();
+        let me = Some("8:orgid:me".to_string());
+        let (mut one, mut two) = b
+            .instance()
+            .run(|| (b.unread_events(me.clone()), b.unread_events(me)));
+        b.instance().run(|| {
+            event_hub::publish(EventKind::Chat, pushed_message("8:orgid:them"));
+            event_hub::publish(EventKind::Chat, pushed_message("8:orgid:me"));
+        });
+        let counted = |c| Event::Unread {
+            conversation: ConversationId("19:a@thread.v2".into()),
+            count: c,
+        };
+        for rx in [&mut one, &mut two] {
+            assert_eq!(rx.recv().await.unwrap(), counted(1));
+            assert!(rx.try_recv().is_err(), "nothing for the own message");
+        }
+        assert_eq!(unread(&b).get("19:a@thread.v2"), 1);
+        // A sign-out ends the counting; the next sign-in counts afresh.
+        b.stop_listening();
+        assert!(matches!(
+            one.recv().await,
+            Err(broadcast::error::RecvError::Closed)
+        ));
+        let mut again = b.instance().run(|| b.unread_events(None));
+        b.instance()
+            .run(|| event_hub::publish(EventKind::Chat, pushed_message("8:orgid:them")));
+        assert_eq!(again.recv().await.unwrap(), counted(2));
     }
 
     #[test]
