@@ -161,6 +161,16 @@ impl TeamsClient {
         Ok(Self { http, config })
     }
 
+    /// A client over the stored sign-in as it is: no token is renewed and
+    /// nothing is sent, so it serves what is read from the stored
+    /// configuration only (the regional hosts).
+    pub(crate) fn from_stored() -> Result<Self> {
+        Ok(Self {
+            http: token_hosts::http_client(),
+            config: Config::shared()?,
+        })
+    }
+
     /// A client over `config` as it is (no refresh), through this thread's
     /// test server ([`crate::test_support::MockServer`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -1015,6 +1025,7 @@ impl TeamsClient {
 /// a host's gate stays closed until then, and each further 429 in a row
 /// lengthens it. Any other reply opens it.
 pub mod chat_gate {
+    use crate::instance::Scoped;
     use std::collections::HashMap;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -1024,7 +1035,7 @@ pub mod chat_gate {
         refusals: u32,
     }
 
-    static GATES: Mutex<Option<HashMap<String, Gate>>> = Mutex::new(None);
+    static GATES: Scoped<Mutex<Option<HashMap<String, Gate>>>> = Scoped::new(|| Mutex::new(None));
 
     /// A wait this short is waited out rather than refused.
     const WAIT_OUT: Duration = Duration::from_secs(2);
@@ -1047,6 +1058,19 @@ pub mod chat_gate {
             return format!("{k}@{addr}");
         }
         k
+    }
+
+    /// A test's server starts with open gates: its address (an ephemeral
+    /// port) may be one an earlier test's server had, whose 429 is still
+    /// held here.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn forget_test_server(addr: std::net::SocketAddr) {
+        let mut gates = GATES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(m) = gates.as_mut() {
+            m.retain(|k, _| !k.ends_with(&format!("@{addr}")));
+        }
     }
 
     /// Teams' backoff after the `n`th 429 in a row that named no wait

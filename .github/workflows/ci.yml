@@ -29,6 +29,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --locked
+      # The `test-support` feature turns off the data sheet requirement and
+      # lets a mock service be reached on loopback: no shipped binary may have it.
+      - name: Check that the test-only mock services are not compiled in
+        run: |
+          for bin in target/debug/whinchat target/debug/whinchat-cli; do
+            test -f "$bin"
+            if grep -aq WHINCHAT_MOCK_SERVICES "$bin"; then
+              echo "$bin contains the test-support mock services"
+              exit 1
+            fi
+          done
       - run: cargo test --workspace --locked
 
   lint:
@@ -44,6 +55,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: tools/check-gui-texts.sh
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  gui-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y qt6-declarative-dev-tools qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window
+      - run: tools/run-gui-tests.sh
 
   audit:
     runs-on: ubuntu-latest

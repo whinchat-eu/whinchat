@@ -3,16 +3,43 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// First step: pick the kind of account (signing in inside the app, or with a device code).
+// First steps: pick the service (Microsoft Teams, Nextcloud Talk, ...), then the kind of
+// account (Teams: work or personal, with a device code as an option) or the server
+// address (Nextcloud Talk). `picked` carries everything App.beginSignIn needs.
 ColumnLayout {
     id: root
-    signal picked(string kind, bool browser)
+    signal picked(string backend, string kind, bool browser, string server)
+
+    readonly property var backends: Util.parse(App.backendsJson)
+    property string chosen: ""
+    readonly property var current: backends.find(b => b.id === chosen) || null
+
+    // Pick the only service at once; with several, the person chooses.
+    function reset() {
+        chosen = backends.length === 1 ? backends[0].id : ""
+    }
+    function choose(id) {
+        chosen = id
+        const b = current
+        if (b && !b.needsServer && b.kinds.length === 0)
+            picked(b.id, "", true, "")
+    }
+    // A backend without its own text is shown by its id.
+    function backendName(id) {
+        const t = App.tr("backend-" + id, App.revision)
+        return t === "backend-" + id ? id : t
+    }
+    function submitServer() {
+        if (server.text.trim() !== "")
+            picked(chosen, "", true, server.text.trim())
+    }
+    onBackendsChanged: reset()
+    Component.onCompleted: reset()
 
     spacing: Theme.s3
 
-    component KindCard: Button {
+    component ChooseCard: Button {
         id: card
-        property string kind
         property string glyph
         property string title
         property string hint
@@ -21,6 +48,8 @@ ColumnLayout {
         implicitHeight: 76
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
         Accessible.name: title + ". " + hint
         background: Rectangle {
             radius: Theme.radiusL
@@ -32,7 +61,7 @@ ColumnLayout {
             spacing: Theme.s4
             Avatar {
                 glyph: card.glyph
-                name: card.kind
+                name: card.title
                 size: 44
                 Layout.leftMargin: Theme.s2
             }
@@ -60,22 +89,35 @@ ColumnLayout {
         }
     }
 
-    KindCard {
-        kind: "personal"
-        onClicked: root.picked(kind, !deviceBox.checked)
+    // 1. the service
+    Repeater {
+        model: root.current === null ? root.backends : []
+        delegate: ChooseCard {
+            required property var modelData
+            glyph: modelData.id === "corp" ? "users-three" : "chat-circle-dots"
+            title: root.backendName(modelData.id)
+            hint: App.tr("backend-" + modelData.id + "-hint", App.revision)
+            onClicked: root.choose(modelData.id)
+        }
+    }
+    // 2a. the kind of account (Teams)
+    ChooseCard {
+        visible: root.current !== null && !root.current.needsServer && root.current.kinds.indexOf("personal") >= 0
+        onClicked: root.picked(root.chosen, "personal", !deviceBox.checked, "")
         glyph: "house"
         title: App.tr("sign-in-kind-personal", App.revision)
         hint: App.tr("sign-in-kind-personal-hint", App.revision)
     }
-    KindCard {
-        kind: "work"
-        onClicked: root.picked(kind, !deviceBox.checked)
+    ChooseCard {
+        visible: root.current !== null && !root.current.needsServer && root.current.kinds.indexOf("work") >= 0
+        onClicked: root.picked(root.chosen, "work", !deviceBox.checked, "")
         glyph: "briefcase"
         title: App.tr("sign-in-kind-work", App.revision)
         hint: App.tr("sign-in-kind-work-hint", App.revision)
     }
     CheckBox {
         id: deviceBox
+        visible: root.current !== null && !root.current.needsServer && root.current.kinds.length > 0
         text: App.tr("sign-in-use-device-code", App.revision)
         Layout.topMargin: Theme.s2
         indicator: Rectangle {
@@ -99,5 +141,46 @@ ColumnLayout {
             leftPadding: 22 + Theme.s2
             verticalAlignment: Text.AlignVCenter
         }
+    }
+    // 2b. the server address (Nextcloud Talk)
+    ColumnLayout {
+        visible: root.current !== null && root.current.needsServer
+        spacing: Theme.s2
+        Layout.fillWidth: true
+        Txt {
+            text: App.tr("sign-in-server-label", App.revision)
+            font.bold: true
+            Layout.fillWidth: true
+        }
+        InputField {
+            id: server
+            glyph: "link"
+            placeholderText: App.tr("sign-in-server-placeholder", App.revision)
+            Accessible.name: App.tr("sign-in-server-label", App.revision)
+            inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+            Layout.fillWidth: true
+            onAccepted: root.submitServer()
+        }
+        Txt {
+            text: App.tr("sign-in-server-hint", App.revision)
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+        }
+        AppButton {
+            kind: "primary"
+            text: App.tr("sign-in-continue", App.revision)
+            enabled: server.text.trim() !== ""
+            Layout.topMargin: Theme.s2
+            onClicked: root.submitServer()
+        }
+    }
+    AppButton {
+        visible: root.current !== null && root.backends.length > 1
+        kind: "ghost"
+        glyph: "caret-left"
+        text: App.tr("sign-in-other-service", App.revision)
+        Layout.alignment: Qt.AlignHCenter
+        onClicked: root.chosen = ""
     }
 }

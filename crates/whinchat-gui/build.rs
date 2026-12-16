@@ -11,6 +11,11 @@ fn collect(dir: &Path, ext: &[&str], out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
+        // `qml/tests` holds the QML unit tests (tools/run-gui-tests.sh); they must
+        // not end up in the app's module or resources.
+        if p == Path::new("qml/tests") {
+            continue;
+        }
         if p.is_dir() {
             collect(&p, ext, out);
         } else if p
@@ -33,6 +38,10 @@ fn main() {
         &["qml", "js", "svg", "ttf", "otf", "png"],
         &mut files,
     );
+    assert!(
+        !files.iter().any(|p| p.starts_with("qml/tests")),
+        "QML tests must not be bundled"
+    );
     let (qml, assets): (Vec<_>, Vec<_>) = files
         .iter()
         .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -52,6 +61,6 @@ fn main() {
         .qt_module("WebEngineQuick")
         .include_dir("cpp")
         .cpp_file("cpp/webview_init.cpp")
-        .files(["src/bridge/app.rs"])
+        .files(["src/bridge/app.rs", "src/bridge/models.rs"])
         .build();
 }

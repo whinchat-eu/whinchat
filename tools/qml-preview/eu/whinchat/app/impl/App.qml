@@ -1,43 +1,84 @@
 pragma Singleton
 import QtQuick
 import "Ftl.js" as Ftl
+import "Store.js" as Store
 
 // (in impl/ so the module directory does not import its own singletons: no cycle)
-// Mock of the `App` singleton from docs/gui-contract.md, with invented data.
+// Mock of the `App` singleton from docs/gui-contract.md, with invented data. The
+// list models live in the sibling singletons and read their rows from Store.js.
 // Texts come from the real locales/<lang>/gui.ftl (needs QML_XHR_ALLOW_FILE_READ=1,
-// run.sh sets it); presence-* names stand in for the core's own texts.
+// run.sh sets it); presence-* and core-* names stand in for the core's own texts.
 QtObject {
     id: root
 
+    // --- scalars of the contract
     property bool signedIn: true
-    property string accountsJson: "[]"
-    property string conversationsJson: "[]"
-    property string messagesJson: "[]"
-    property string currentConversation: ""
-    property string currentTitle: ""
-    property string presence: "available"
     property string connection: "connected"
-    property string signInState: "idle"
-    property string signInUrl: ""
-    property string signInCode: ""
+    property bool busy: false
     property string errorText: ""
     property string language: "en"
     property string theme: "system"
     property int revision: 0
-    property bool busy: false
+    property string signInState: "idle"
+    property string signInUrl: ""
+    property string signInCode: ""
+    property string signInBackend: ""
+    property string lastAddedAccount: ""
+    readonly property string backendsJson: JSON.stringify([
+        { id: "corp", needsServer: false, kinds: ["work", "personal"] },
+        { id: "talk", needsServer: true, kinds: [] }])
+    property string currentArea: ""
+    property int allUnread: 0
+    property string currentKey: ""
+    property string currentAccountId: ""
+    property string currentConvId: ""
+    property string currentTitle: ""
+    property bool requireQuantumSafe: false
+    property bool loadExternalOnClick: true
+    property bool notificationHideContent: false
+    property string dataSheetAccount: ""
+    property string screenshotSpec: ""
 
+    // --- derived from the selected conversation's account
+    property int stamp: 0   // bumped by refresh(): accounts are changed in place
+    readonly property var cur: { stamp; const a = accountOf(currentAccountId); return a ? Object.assign({}, a) : null }
+    readonly property string currentAccountName: cur ? cur.label : ""
+    readonly property string currentAccountColor: cur ? cur.color : ""
+    readonly property string currentAccountAbbr: cur ? cur.abbr : ""
+    readonly property string currentAccountState: cur ? cur.state : ""
+    property string currentLevel: "unknown"
+    readonly property bool currentCapCalendar: cur ? cur.capCalendar : false
+    readonly property bool currentCapCalls: cur ? cur.capCalls : false
+    readonly property bool currentCapReactions: cur ? cur.capReactions : false
+    readonly property bool currentCapAttachments: cur ? cur.capAttachments : false
+    readonly property bool currentCapReadReceipts: cur ? cur.capReadReceipts : false
+    readonly property bool currentCapTypingIndicator: cur ? cur.capTypingIndicator : false
+    readonly property bool currentCapPresence: cur ? cur.capPresence : false
+    readonly property bool currentCapLinkPreviews: cur ? cur.capLinkPreviews : false
+    readonly property string presence: { stamp; return cur ? cur.presence : (accounts.length > 0 ? accounts[0].presence : "unknown") }
+
+    // --- mock state
     property var texts: ({})
     property var accounts: []
-    property var conversations: []
+    property var areas: []
+    property var convs: []
     property var history: ({})
+    property var unlocked: ({})
+    property var sheets: ({})
+    property var traffic: []
+    property int nextId: 1
 
     readonly property var core: ({
         en: { "presence-available": "Available", "presence-busy": "Busy", "presence-dnd": "Do not disturb",
               "presence-away": "Away", "presence-brb": "Be right back", "presence-offline": "Offline",
-              "presence-unknown": "Unknown" },
+              "presence-unknown": "Unknown",
+              "error-insecure-connection": "The connection is not protected, so it was not made.",
+              "core-area-suggest-work": "Work", "core-area-suggest-private": "Private" },
         de: { "presence-available": "Verfügbar", "presence-busy": "Beschäftigt", "presence-dnd": "Bitte nicht stören",
               "presence-away": "Abwesend", "presence-brb": "Bin gleich zurück", "presence-offline": "Offline",
-              "presence-unknown": "Unbekannt" }
+              "presence-unknown": "Unbekannt",
+              "error-insecure-connection": "Die Verbindung ist nicht geschützt und wurde deshalb nicht aufgebaut.",
+              "core-area-suggest-work": "Arbeit", "core-area-suggest-private": "Privat" }
     })
 
     function load(lang) {
@@ -52,104 +93,339 @@ QtObject {
     function trArgs(key, argsJson, rev) { return Ftl.format(texts, key, JSON.parse(argsJson)) }
 
     function minutesAgo(m) { return Date.now() - m * 60000 }
+    function accountOf(id) { return accounts.find(a => a.accountId === id) || null }
 
+    // --- demo data
+    function account(id, backend, name, kind, area, color, abbr, level, extra) {
+        return Object.assign({
+            accountId: id, backend: backend, name: name, label: name, color: color, abbr: abbr, areaId: area,
+            kind: kind, state: "connected", errorText: "", presence: "available", level: level, unread: 0,
+            allowUnprotected: false, readReceipts: true, typingIndicator: true,
+            capCalendar: true, capCalls: true, capReactions: true, capAttachments: true, capReadReceipts: true,
+            capTypingIndicator: true, capPresence: true, capLinkPreviews: true
+        }, extra || {})
+    }
+    function conv(acc, id, title, kind, preview, ago, unread, muted, level) {
+        return { accountId: acc, convId: id, key: acc + "|" + id, title: title, kind: kind, preview: preview,
+                 lastActivityMs: minutesAgo(ago), unread: unread, muted: muted, level: level || "" }
+    }
     function seed() {
         accounts = [
-            { id: "a1", backend: "demo", name: "Demo Alpha", kind: "work", active: true, presence: "available" },
-            { id: "a2", backend: "demo", name: "Demo Beta", kind: "personal", active: false, presence: "away" }
+            account("corp:alpha", "corp", "Demo Alpha", "work", "w", "#3A6593", "DA", "quantum", { presence: "available" }),
+            account("corp:beta", "corp", "Demo Beta", "personal", "p", "#C2570C", "DB", "encrypted", { presence: "away" }),
+            account("talk:gamma", "talk", "Demo Gamma", "personal", "p", "#1E7D4F", "DG", "unprotected",
+                    { allowUnprotected: true, capCalendar: false, capCalls: false, capReactions: false,
+                      capLinkPreviews: false, presence: "busy" }),
+            account("talk:delta", "talk", "Demo Delta", "personal", "", "#8A3B9E", "DD", "unprotected",
+                    { state: "blocked", errorText: tr("error-insecure-connection"), capCalendar: false, capCalls: false })
         ]
-        conversations = [
-            { id: "c1", backend: "demo", title: "Demo Gamma", kind: "direct", preview: "See you at the demo tomorrow",
-              lastActivityMs: minutesAgo(4), unread: 2, muted: false },
-            { id: "c2", backend: "demo", title: "Team Delta", kind: "group", preview: "Delta: The build is green again",
-              lastActivityMs: minutesAgo(50), unread: 0, muted: false },
-            { id: "c3", backend: "demo", title: "general (Demo Org)", kind: "channel", preview: "Epsilon: Lunch at noon?",
-              lastActivityMs: minutesAgo(200), unread: 14, muted: true },
-            { id: "c4", backend: "demo", title: "Demo Zeta", kind: "direct", preview: "Thanks, that helps a lot",
-              lastActivityMs: minutesAgo(1700), unread: 120, muted: false },
-            { id: "c5", backend: "demo", title: "Notes", kind: "notes", preview: "Shopping list",
-              lastActivityMs: minutesAgo(5000), unread: 0, muted: false },
-            { id: "c6", backend: "demo", title: "Demo Eta with a rather long conversation title that must be cut",
-              kind: "direct", preview: "A very long preview line that will not fit into the list row of the sidebar",
-              lastActivityMs: minutesAgo(20000), unread: 0, muted: false }
+        areas = [
+            { areaId: "w", name: tr("core-area-suggest-work"), unread: 0, accountCount: 1 },
+            { areaId: "p", name: tr("core-area-suggest-private"), unread: 0, accountCount: 2 }
+        ]
+        convs = [
+            conv("corp:alpha", "c1", "Demo Zeta", "direct", "See you at the demo tomorrow", 4, 2, false, "quantum"),
+            conv("corp:alpha", "c2", "Team Delta", "group", "Delta: The build is green again", 50, 0, false, "e2e"),
+            conv("corp:alpha", "c3", "general (Demo Org)", "channel", "Epsilon: Lunch at noon?", 200, 14, true),
+            conv("corp:beta", "c4", "Demo Eta", "direct", "Thanks, that helps a lot", 30, 120, false),
+            conv("corp:beta", "c5", tr("conversation-notes"), "notes", "Shopping list", 5000, 0, false),
+            conv("talk:gamma", "c6", "Demo Theta with a rather long conversation title that must be cut",
+                 "direct", "A very long preview line that will not fit into the list row of the sidebar", 20000, 0, false),
+            conv("talk:gamma", "c7", "Garden club", "group", "Iota: Who brings the cake?", 90, 3, false)
         ]
         const t = (m, sender, text, mine, extra) => Object.assign(
             { id: "m" + m + sender.length + text.length, sender: sender, text: text, sentAtMs: minutesAgo(m), fromMe: mine,
-              pending: false, failed: false }, extra || {})
+              pending: false, failed: false, externalUnlocked: false }, extra || {})
         history = {
-            "c1": [
-                t(1500, "Demo Gamma", "Hello! Did you see the new layout?", false),
+            "corp:alpha|c1": [
+                t(1500, "Demo Zeta", "Hello! Did you see the new layout?", false),
                 t(1490, "Demo Alpha", "Yes, it looks calm and clear.", true),
-                t(20, "Demo Gamma", "Good. A longer message follows so that the bubble has to wrap onto several lines and we can check the maximum width of a bubble on wide screens.", false),
-                t(19, "Demo Gamma", "One more.", false),
+                t(20, "Demo Zeta", "Good. A longer message follows so that the bubble has to wrap onto several lines and we can check the maximum width of a bubble on wide screens.", false),
+                t(19, "Demo Zeta", "One more.", false),
                 t(10, "Demo Alpha", "Great, thanks!", true),
+                t(8, "Demo Zeta", "A picture from the demo: https://images.example.invalid/demo/layout.png", false),
+                t(6, "Demo Zeta", "And the page: https://news.example.invalid/articles/launch", false),
                 t(5, "Demo Alpha", "Sending this right now", true, { pending: true }),
                 t(4, "Demo Alpha", "This one did not arrive", true, { failed: true }),
-                t(4, "Demo Gamma", "See you at the demo tomorrow", false)
+                t(4, "Demo Zeta", "See you at the demo tomorrow", false)
             ],
-            "c2": [ t(60, "Demo Delta", "The build is green again", false), t(50, "Demo Alpha", "Nice.", true) ],
-            "c3": [],
-            "c4": [ t(1700, "Demo Zeta", "Thanks, that helps a lot", false) ],
-            "c5": [ t(5000, "Demo Alpha", "Shopping list", true) ],
-            "c6": []
+            "corp:alpha|c2": [ t(60, "Demo Delta", "The build is green again", false), t(50, "Demo Alpha", "Nice.", true) ],
+            "corp:alpha|c3": [],
+            "corp:beta|c4": [ t(1700, "Demo Eta", "Thanks, that helps a lot", false) ],
+            "corp:beta|c5": [ t(5000, "Demo Beta", "Shopping list", true) ],
+            "corp:beta|c6": [],
+            "talk:gamma|c7": [ t(90, "Demo Iota", "Who brings the cake?", false) ]
         }
-        publish()
+        const tf = (m, acc, host, feature, cat, out, inn) => ({ seq: nextId++, timeMs: minutesAgo(m), host: host,
+            feature: feature, category: cat, bytesOut: out, bytesIn: inn, accountId: acc,
+            accountLabel: accountOf(acc).label, accountColor: accountOf(acc).color })
+        traffic = [
+            tf(1, "corp:alpha", "chat.example.invalid", "messages", "messages", 1400, 52000),
+            tf(3, "corp:alpha", "presence.example.invalid", "presence", "presence", 380, 1200),
+            tf(7, "corp:beta", "chat.example.invalid", "messages", "messages", 900, 8200),
+            tf(12, "talk:gamma", "cloud.example.invalid", "link-previews", "metadata", 450, 31000),
+            tf(30, "corp:alpha", "files.example.invalid", "files", "files", 120, 2400000),
+            tf(95, "corp:alpha", "calendar.example.invalid", "calendar", "calendar", 200, 14000),
+            tf(300, "corp:beta", "contacts.example.invalid", "contacts", "contacts", 150, 6800),
+            tf(1300, "talk:gamma", "gifs.example.invalid", "gifs", "metadata", 250, 540000)
+        ].sort((a, b) => b.timeMs - a.timeMs)
+        sheets = {}
+        for (const a of accounts)
+            sheets[a.accountId] = sheetFor(a)
+        currentArea = ""
+        currentKey = ""
+        currentAccountId = ""
+        currentConvId = ""
+        currentTitle = ""
+        currentLevel = "unknown"
+        unlocked = {}
+        lastAddedAccount = ""
+        refresh()
     }
-    function publish() {
-        accountsJson = JSON.stringify(accounts)
-        conversationsJson = JSON.stringify(conversations)
+    function sheetFor(a) {
+        const row = (feature, hosts, cats, third, optional, enabled) => ({ feature: feature, hosts: hosts,
+            categories: cats, thirdParty: third, optional: optional, enabled: enabled })
+        const host = a.backend === "corp" ? "chat.example.invalid" : "cloud.example.invalid"
+        const rows = [
+            row("account", host, "account", false, false, true),
+            row("messages", host + ", media.example.invalid", "messages,metadata", false, false, true),
+            row("contacts", host, "contacts", false, false, true),
+            row("presence", host, "presence", false, true, a.capPresence),
+            row("files", "files.example.invalid", "files", false, false, true),
+            row("link-previews", "preview.example.invalid", "metadata", true, true, a.capLinkPreviews),
+            row("gifs", "gifs.example.invalid", "metadata", true, true, true)
+        ]
+        if (a.capCalendar)
+            rows.splice(4, 0, row("calendar", "calendar.example.invalid", "calendar", false, false, true))
+        return rows
+    }
+
+    // Recomputes every list and total from the accounts, areas and conversations.
+    function refresh() {
+        for (const a of accounts)
+            a.unread = convs.filter(c => c.accountId === a.accountId && !c.muted).reduce((n, c) => n + c.unread, 0)
+        for (const ar of areas) {
+            const ids = accounts.filter(a => a.areaId === ar.areaId)
+            ar.accountCount = ids.length
+            ar.unread = ids.reduce((n, a) => n + a.unread, 0)
+        }
+        allUnread = accounts.reduce((n, a) => n + a.unread, 0)
         signedIn = accounts.length > 0
+        Store.data.accounts = accounts.map(a => Object.assign({}, a))
+        Store.data.areas = areas.map(a => Object.assign({}, a))
+        const shown = convs.filter(c => {
+            const a = accountOf(c.accountId)
+            return a && a.state !== "blocked" && (currentArea === "" || a.areaId === currentArea)
+        }).sort((x, y) => y.lastActivityMs - x.lastActivityMs).map(c => {
+            const a = accountOf(c.accountId)
+            return Object.assign({}, c, { accountColor: a.color, accountAbbr: a.abbr, accountName: a.label,
+                                          level: c.level || a.level })
+        })
+        Store.data.conversations = shown
+        Store.data.traffic = traffic
+        Store.publish("accounts")
+        Store.publish("areas")
+        Store.publish("conversations")
+        Store.publish("traffic")
+        const sel = convs.find(c => c.key === currentKey)
+        currentLevel = sel ? (sel.level || accountOf(sel.accountId).level) : "unknown"
+        stamp++
+    }
+    function showMessages() {
+        Store.data.messages = (history[currentKey] || []).map(m => Object.assign({}, m, { externalUnlocked: !!unlocked[currentKey + "|" + m.id] }))
+        Store.publish("messages")
     }
 
     function init() {
         load(language)
         seed()
     }
-    function beginSignIn(kind, browser) {
-        signInUrl = "https://example.invalid/device-login"
+
+    // --- sign-in and accounts
+    function beginSignIn(backendId, kind, browser, server) {
+        signInBackend = backendId
+        signInUrl = backendId === "talk" ? "https://" + (server || "cloud.example.invalid") + "/index.php/login/v2/flow/demo"
+                                         : "https://example.invalid/device-login"
         signInCode = browser ? "" : "K7QX-2MPD"
         signInState = browser ? "browser" : "waiting"
     }
     function completeSignIn(address) {
+        const id = "corp:new" + nextId++
+        accounts = accounts.concat([account(id, signInBackend || "corp", "Demo New", "personal", "", pickColor(accounts.length), "DN",
+                                             "encrypted")])
+        lastAddedAccount = id
+        signInBackend = ""
         signInState = "done"
-        if (accounts.length === 0) {
-            accounts = [{ id: "a1", backend: "demo", name: "Demo Alpha", kind: "work", active: true, presence: "available" }]
-            publish()
-        }
+        refresh()
         signInState = "idle"
     }
-    function cancelSignIn() { signInState = "idle" }
-    function signOut(id) {
-        accounts = accounts.filter(a => a.id !== id)
-        publish()
+    function pickColor(i) { return ["#3A6593", "#1E7D4F", "#C2570C", "#8A3B9E", "#B3261E"][i % 5] }
+    function cancelSignIn() { signInBackend = ""; signInState = "idle" }
+    function signOut(accountId) {
+        accounts = accounts.filter(a => a.accountId !== accountId)
+        convs = convs.filter(c => c.accountId !== accountId)
+        if (currentAccountId === accountId)
+            selectConversation("", "")
+        refresh()
     }
-    function selectConversation(id) {
-        const c = conversations.find(x => x.id === id)
-        currentConversation = id
-        currentTitle = c ? c.title : ""
-        messagesJson = JSON.stringify(history[id] || [])
-        if (c) {
-            c.unread = 0
-            publish()
+    function mutate(accountId, props) {
+        const a = accountOf(accountId)
+        if (a) {
+            Object.assign(a, props)
+            refresh()
         }
     }
-    function sendMessage(text) {
-        const list = (history[currentConversation] || []).slice()
-        list.push({ id: "n" + list.length, sender: "Demo Alpha", text: text, sentAtMs: Date.now(), fromMe: true,
-                    pending: true, failed: false })
-        history[currentConversation] = list
-        messagesJson = JSON.stringify(list)
+    function renameAccount(accountId, label) { label = label.trim().slice(0, 64); if (label !== "") mutate(accountId, { label: label }) }
+    function setAccountColor(accountId, color) { if (/^#[0-9a-fA-F]{6}$/.test(color)) mutate(accountId, { color: color.toLowerCase() }) }
+    function setAccountAbbr(accountId, abbr) { abbr = abbr.trim().slice(0, 3).toUpperCase(); if (abbr !== "") mutate(accountId, { abbr: abbr }) }
+    function setAccountArea(accountId, areaId) { mutate(accountId, { areaId: areaId }) }
+    function setAllowUnprotected(accountId, allowed) {
+        mutate(accountId, allowed ? { allowUnprotected: true, state: "connected", errorText: "" } : { allowUnprotected: false })
+    }
+    function setReadReceipts(accountId, on) { mutate(accountId, { readReceipts: on }) }
+    function setTypingIndicator(accountId, on) { mutate(accountId, { typingIndicator: on }) }
+    function setPresence(accountId, name) {
+        const p = name === "auto" ? "available" : name
+        for (const a of accounts)
+            if (accountId === "" || a.accountId === accountId)
+                a.presence = p
+        refresh()
+    }
+
+    // --- areas
+    function createArea(name) {
+        name = name.trim().slice(0, 48)
+        if (name === "")
+            return ""
+        const id = "area" + nextId++
+        areas = areas.concat([{ areaId: id, name: name, unread: 0, accountCount: 0 }])
+        refresh()
+        return id
+    }
+    function renameArea(areaId, name) {
+        name = name.trim().slice(0, 48)
+        const ar = areas.find(x => x.areaId === areaId)
+        if (ar && name !== "") {
+            ar.name = name
+            refresh()
+        }
+    }
+    function deleteArea(areaId) {
+        areas = areas.filter(x => x.areaId !== areaId)
+        for (const a of accounts)
+            if (a.areaId === areaId)
+                a.areaId = ""
+        if (currentArea === areaId)
+            currentArea = ""
+        refresh()
+    }
+    function selectArea(areaId) { currentArea = areaId; refresh() }
+
+    // --- conversations
+    function selectConversation(accountId, convId) {
+        const c = convs.find(x => x.accountId === accountId && x.convId === convId)
+        currentKey = c ? c.key : ""
+        currentAccountId = c ? accountId : ""
+        currentConvId = c ? convId : ""
+        currentTitle = c ? c.title : ""
+        if (c)
+            c.unread = 0
+        refresh()
+        showMessages()
+    }
+    function sendMessage(accountId, convId, text) {
+        // Like the real App: a draft only goes to the conversation it was written for.
+        if (accountId !== currentAccountId || convId !== currentConvId)
+            return
+        const list = (history[currentKey] || []).slice()
+        list.push({ id: "n" + list.length, sender: currentAccountName, text: text, sentAtMs: Date.now(), fromMe: true,
+                    pending: true, failed: false, externalUnlocked: false })
+        history[currentKey] = list
+        showMessages()
         settle.restart()
     }
     property Timer settle: Timer {
         interval: 900
         onTriggered: {
-            const list = (root.history[root.currentConversation] || []).map(m => Object.assign({}, m, { pending: false }))
-            root.history[root.currentConversation] = list
-            root.messagesJson = JSON.stringify(list)
+            root.history[root.currentKey] = (root.history[root.currentKey] || []).map(m => Object.assign({}, m, { pending: false }))
+            root.showMessages()
         }
     }
-    function setPresence(name) { presence = name === "auto" ? "available" : name }
+    function unlockExternal(accountId, convId, messageId) {
+        unlocked[accountId + "|" + convId + "|" + messageId] = true
+        showMessages()
+    }
+    function externalContentAllowed(accountId, convId, messageId) {
+        return !loadExternalOnClick || !!unlocked[accountId + "|" + convId + "|" + messageId]
+    }
+
+    // --- security and privacy
+    function securityDetails(accountId, convId) {
+        const a = accountOf(accountId)
+        if (!a)
+            return "{}"
+        const c = convs.find(x => x.accountId === accountId && x.convId === convId)
+        const level = c && c.level ? c.level : a.level
+        const policy = { allowUnprotected: a.allowUnprotected, requireQuantumSafe: requireQuantumSafe }
+        const base = { accountId: accountId, convId: convId, level: level, known: true, policy: policy }
+        const host = a.backend === "corp" ? "chat.example.invalid" : "cloud.example.invalid"
+        if (a.accountId === "talk:delta")
+            return JSON.stringify(Object.assign(base, { level: "unknown", known: false, transport: null, e2e: null }))
+        switch (level) {
+        case "quantum":
+            return JSON.stringify(Object.assign(base, {
+                transport: { secure: true, tlsVersion: "TLS 1.3", keyExchange: "X25519MLKEM768", postQuantum: true, host: host },
+                e2e: { enabled: true, method: "MLS with a post-quantum cipher suite", postQuantum: true, verification: "verified" } }))
+        case "e2e":
+            return JSON.stringify(Object.assign(base, {
+                transport: { secure: true, tlsVersion: "TLS 1.3", keyExchange: "X25519", postQuantum: false, host: host },
+                e2e: { enabled: true, method: null, postQuantum: false, verification: "unverified" } }))
+        case "encrypted":
+            return JSON.stringify(Object.assign(base, {
+                transport: { secure: true, tlsVersion: "TLS 1.3", keyExchange: "X25519MLKEM768", postQuantum: true, host: host },
+                e2e: { enabled: false, method: null, postQuantum: false, verification: "notApplicable" } }))
+        default:
+            return JSON.stringify(Object.assign(base, {
+                transport: { secure: false, tlsVersion: null, keyExchange: null, postQuantum: false, host: host },
+                e2e: { enabled: false, method: null, postQuantum: false, verification: "notApplicable" } }))
+        }
+    }
+    function setRequireQuantumSafe(on) { requireQuantumSafe = on }
+    function setLoadExternalOnClick(on) { loadExternalOnClick = on; showMessages() }
+    function setNotificationHideContent(on) { notificationHideContent = on }
+    function loadDataSheet(accountId) {
+        dataSheetAccount = accountId
+        Store.data.datasheet = (sheets[accountId] || []).map(r => Object.assign({}, r))
+        Store.publish("datasheet")
+    }
+    function setFeatureEnabled(accountId, feature, enabled) {
+        const r = (sheets[accountId] || []).find(x => x.feature === feature)
+        if (r && r.optional) {
+            r.enabled = enabled
+            loadDataSheet(accountId)
+        }
+    }
+    function clearTrafficLog() { traffic = []; refresh() }
+    function deleteAllLocalData() {
+        accounts = []
+        areas = []
+        convs = []
+        selectConversation("", "")
+        refresh()
+    }
+
+    // --- helpers for tests and screenshots (not part of the contract)
+    // Replaces the merged conversation list with these rows (already merged, newest first).
+    function setConversations(rows) {
+        Store.data.conversations = rows
+        Store.publish("conversations")
+    }
+    function setMessages(rows) {
+        Store.data.messages = rows
+        Store.publish("messages")
+    }
+
+    // --- misc
     function setLanguage(code) { language = code; load(code); revision++ }
     function setTheme(name) { theme = name }
     function clearError() { errorText = "" }

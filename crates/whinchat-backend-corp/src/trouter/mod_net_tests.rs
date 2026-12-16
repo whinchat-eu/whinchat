@@ -643,6 +643,69 @@ async fn a_work_session_registers_reports_activity_and_handles_pushes() {
     assert!(better_together_endpoint().is_none());
 }
 
+/// A session that is up when the person switches presence off ends, so the
+/// next one is made under the new rules; changes that don't concern a
+/// socket leave it alone.
+#[tokio::test]
+async fn a_session_ends_when_the_rules_of_its_socket_change() {
+    let _endpoints = ENDPOINTS.lock().await;
+    let server = MockServer::start();
+    let instance = crate::instance::Instance::new(Some("rules-change")).unwrap();
+    instance.run(|| server.sign_in());
+    trouter(
+        &server,
+        session::WORK_HOST,
+        WORK_SOCKET,
+        WORK_SURL,
+        Some(REGISTRAR),
+        "SID1",
+    );
+    server.json("POST", REGISTRAR, 201, json!({}));
+    server.json(
+        "POST",
+        "https://login.microsoftonline.com/",
+        200,
+        json!({"access_token": "test-presence", "expires_in": 3600}),
+    );
+    server.json(
+        "PUT",
+        "https://presence.teams.microsoft.com/v1/me/endpoints/",
+        200,
+        json!({}),
+    );
+    let (tx, mut up) = tokio::sync::mpsc::unbounded_channel::<()>();
+    ws_server(&server, move |_, mut ws| {
+        let tx = tx.clone();
+        async move {
+            ws.send(Message::text("1::")).await.unwrap();
+            let _ = next_text(&mut ws).await;
+            let _ = tx.send(());
+            while let Some(Ok(_)) = ws.next().await {}
+        }
+    })
+    .await;
+    crate::instance::scope(instance, async {
+        let session = crate::instance::spawn(async { connect_and_run_inner(QUIET, &never).await });
+        up.recv().await.unwrap();
+        let guard = crate::security::Guard::current();
+        // A GIF switch is not the socket's business.
+        let mut p = guard.privacy();
+        p.disabled_features.insert("gifs".into());
+        guard.set_privacy(p.clone());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!session.is_finished());
+        p.disabled_features.insert("presence".into());
+        guard.set_privacy(p);
+        let ended = tokio::time::timeout(Duration::from_secs(10), session)
+            .await
+            .expect("the session ends")
+            .unwrap();
+        let err = ended_with(ended);
+        assert!(format!("{err:#}").contains("rules changed"), "{err:#}");
+    })
+    .await;
+}
+
 /// A personal account runs its chat socket at the Skype Trouter and a
 /// calling socket at Teams', each registered at its own registrar, until
 /// shutdown. A first frame that isn't the handshake doesn't stop either.

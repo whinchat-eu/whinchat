@@ -104,3 +104,28 @@ async fn a_gif_is_fetched_once_without_credentials_and_kept() {
     });
     assert!(fun_media_file(&other, &dir.0).await.is_err());
 }
+
+#[tokio::test]
+async fn a_switched_off_gif_service_is_not_asked_even_over_a_kept_connection() {
+    let server = MockServer::start();
+    let instance = crate::instance::Instance::new(Some("gifs-off")).unwrap();
+    instance.run(|| server.sign_in());
+    let dir = TempDir::new();
+    let url = format!(
+        "https://media1.giphy.com/media/{}/giphy.gif",
+        uuid::Uuid::new_v4()
+    );
+    server.on("GET", "https://media1.giphy.com/", |_| {
+        Reply::bytes(200, "image/gif", b"GIF89a\x01\x00\x01\x00body".to_vec())
+    });
+    crate::instance::scope(instance, async {
+        crate::security::Guard::current().set_privacy(whinchat_protocol::PrivacySettings {
+            disabled_features: ["gifs".to_string()].into(),
+            ..Default::default()
+        });
+        let e = fun_media_file(&url, &dir.0).await.unwrap_err();
+        assert!(e.to_string().contains("switched off"), "{e}");
+    })
+    .await;
+    assert!(server.requests_to("https://media1.giphy.com/").is_empty());
+}

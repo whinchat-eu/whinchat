@@ -3,11 +3,25 @@
 # both files define the same keys. Keys of the core (core.ftl) are skipped.
 cd "$(dirname "$0")/../crates/whinchat-gui" || exit 2
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
-# Keys: the first literal of tr()/trArgs(), plus hyphenated literals on tr lines (ternaries).
+# Keys: the first literal of tr()/trArgs(), plus hyphenated literals on tr lines (ternaries);
+# a literal ending in "-" is a prefix of a run-time key and is listed in `family` below.
 {
-  grep -rhoE 'tr(Args)?\("[a-z0-9-]+"' qml | sed -E 's/.*\("//; s/"$//'
-  grep -rh 'App\.tr' qml | grep -oE '"[a-z][a-z0-9]*(-[a-z0-9]+)+"' | tr -d '"'
-} | grep -vE '^(presence-(available|busy|dnd|away|brb|offline|unknown)|error-)' | sort -u > "$tmp/used"
+  grep -rhoE --exclude-dir=tests 'tr(Args)?\("[a-z0-9-]+"' qml | sed -E 's/.*\("//; s/"$//'
+  grep -rh --exclude-dir=tests 'App\.tr' qml | grep -oE '"[a-z][a-z0-9]*(-[a-z0-9]+)+"' | tr -d '"'
+} | grep -vE '^(presence-(available|busy|dnd|away|brb|offline|unknown)|error-|core-)|-$' | sort -u > "$tmp/used"
+# Keys built at run time (a prefix plus a value): every member of the family counts as used.
+family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
+{
+  family level- unprotected encrypted e2e quantum unknown
+  family level- unprotected-hint encrypted-hint e2e-hint quantum-hint unknown-hint
+  family account-state- connecting connected reconnecting offline blocked
+  family category- account messages contacts presence files calendar metadata
+  family feature- messages contacts presence files calendar account link-previews gifs external-images read-receipts typing
+  family backend- corp corp-hint talk talk-hint
+  family security-verification- not-applicable unverified verified unknown
+  family settings-page- general accounts areas security privacy connections
+} >> "$tmp/used"
+sort -u "$tmp/used" -o "$tmp/used"
 for l in en de; do
   grep -oE '^[a-z][a-z0-9-]*' locales/$l/gui.ftl | sort > "$tmp/$l"
   [ "$(sort "$tmp/$l" | uniq -d | wc -l)" -eq 0 ] || { echo "duplicate keys in $l:"; sort "$tmp/$l" | uniq -d; exit 1; }
@@ -21,7 +35,7 @@ diff=$(diff "$tmp/en" "$tmp/de") || { echo "en and de differ:"; echo "$diff"; st
 unused=$(comm -13 "$tmp/used" "$tmp/en")
 [ -z "$unused" ] || { echo "defined but unused (warning):"; echo "$unused"; }
 # No literal UI text: Text/Label items must not assign a quoted string to text:.
-lit=$(grep -rnE '^\s*(text|title|placeholderText|label|hint):\s*"[^"]*[A-Za-z]' qml || true)
+lit=$(grep -rnE --exclude-dir=tests '^\s*(text|title|placeholderText|label|hint):\s*"[^"]*[A-Za-z]' qml || true)
 [ -z "$lit" ] || { echo "literal texts in QML:"; echo "$lit"; status=1; }
 [ $status -eq 0 ] && echo "gui texts ok: $(wc -l < "$tmp/used") keys used, $(wc -l < "$tmp/en") defined"
 exit $status

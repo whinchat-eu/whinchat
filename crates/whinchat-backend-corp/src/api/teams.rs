@@ -3,6 +3,7 @@
 
 //! Microsoft Graph API: joined teams and channels
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
@@ -441,9 +442,10 @@ pub fn list_teams_from(v: &serde_json::Value) -> Vec<ListTeam> {
 /// The channels the teams list last read: channel thread → (team name,
 /// channel name). Activity names a channel's place from it, as Teams does
 /// from its own store, rather than reading the thread (TASK-0728).
-static LISTED_CHANNELS: std::sync::RwLock<
-    Option<std::collections::HashMap<String, (String, String)>>,
-> = std::sync::RwLock::new(None);
+#[allow(clippy::type_complexity)]
+static LISTED_CHANNELS: Scoped<
+    std::sync::RwLock<Option<std::collections::HashMap<String, (String, String)>>>,
+> = Scoped::new(|| std::sync::RwLock::new(None));
 
 /// Forget the channels and tags read (signing out or in: they are the
 /// account's).
@@ -639,7 +641,8 @@ pub fn team_tags_from(v: &serde_json::Value) -> Vec<TeamTag> {
 
 /// The ids of the tags you are in, from every team whose tags were read
 /// (Teams' `currentUserTagIds`: a mention of one of them mentions you).
-static MY_TAGS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+static MY_TAGS: Scoped<std::sync::RwLock<Vec<String>>> =
+    Scoped::new(|| std::sync::RwLock::new(Vec::new()));
 
 /// Whether `id` is a tag you are in (as far as the tags read so far say).
 pub fn is_my_tag(id: &str) -> bool {

@@ -4,6 +4,7 @@
 //! Messages as the Teams clients show them: formatted text, reactions,
 //! edits and deletions, and call events in the timeline.
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 
 use super::client::TeamsClient;
@@ -2461,9 +2462,15 @@ pub fn meeting_policy_text(value: &str) -> String {
 /// People's display names by MRI, learnt from messages, events and Graph
 /// and kept for the session (Teams resolves names from its person store).
 fn names() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
-    use std::sync::{Mutex, OnceLock};
-    static NAMES: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
-    NAMES.get_or_init(Default::default)
+    use std::sync::Mutex;
+    static NAMES: Scoped<Mutex<std::collections::HashMap<String, String>>> =
+        Scoped::new(Default::default);
+    &NAMES
+}
+
+/// Forget every name kept.
+pub(crate) fn forget_names() {
+    names().lock().unwrap().clear();
 }
 
 /// A person's display name if already known.
@@ -6247,9 +6254,10 @@ pub fn one_on_one_members(chat_id: &str) -> Option<Vec<String>> {
 }
 
 fn rosters() -> &'static std::sync::Mutex<std::collections::HashMap<String, usize>> {
-    use std::sync::{Mutex, OnceLock};
-    static ROSTERS: OnceLock<Mutex<std::collections::HashMap<String, usize>>> = OnceLock::new();
-    ROSTERS.get_or_init(Default::default)
+    use std::sync::Mutex;
+    static ROSTERS: Scoped<Mutex<std::collections::HashMap<String, usize>>> =
+        Scoped::new(Default::default);
+    &ROSTERS
 }
 
 /// How many members a chat had when its read horizons were last read.
@@ -6458,8 +6466,8 @@ pub async fn conversation_state(
 /// own horizon until it opens a chat, so another device reading the chat
 /// meanwhile doesn't take its "Last read" line away (Teams desktop 26334,
 /// 278429 `y` / 982756 `_`; TASK-0770).
-static KNOWN_READ: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> =
-    std::sync::Mutex::new(None);
+static KNOWN_READ: Scoped<std::sync::Mutex<Option<std::collections::HashMap<String, u64>>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Forget the read positions (signing out or in: they are the account's).
 pub(crate) fn forget_read_positions() {

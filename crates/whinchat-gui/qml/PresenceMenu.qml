@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import eu.whinchat.app
 
-// Shows the own presence and lets the user pick another one (or "auto").
+// Shows the own presence of the selected conversation's account (all accounts when none is
+// selected) and lets the user pick another one (or "auto").
 Button {
     id: root
     property bool night: false
@@ -17,9 +18,13 @@ Button {
     implicitWidth: row.implicitWidth + 2 * Theme.s3
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
-    Accessible.name: App.tr("presence-menu-tip", App.revision) + ": " + label(App.presence)
-    ToolTip.text: App.tr("presence-menu-tip", App.revision)
-    ToolTip.visible: hovered
+    readonly property bool forAccount: App.currentAccountId !== ""
+    readonly property string tip: forAccount
+        ? App.trArgs("presence-menu-tip-account", JSON.stringify({ account: App.currentAccountName }), App.revision)
+        : App.tr("presence-menu-tip-all", App.revision)
+    Accessible.name: tip + ": " + label(App.presence)
+    ToolTip.text: tip
+    ToolTip.visible: hovered || visualFocus
     ToolTip.delay: 600
     function openMenu() {
         menu.popup(0, height + Theme.s1)
@@ -40,6 +45,16 @@ Button {
     contentItem: Row {
         id: row
         spacing: Theme.s2
+        AccountDot {
+            visible: root.forAccount
+            accountColor: App.currentAccountColor
+            abbr: App.currentAccountAbbr
+            label: App.currentAccountName
+            size: 12
+            night: root.night
+            tip: false
+            anchors.verticalCenter: parent.verticalCenter
+        }
         PresenceDot {
             presence: App.presence
             size: 16
@@ -75,7 +90,7 @@ Button {
                 id: item
                 required property string modelData
                 implicitHeight: Theme.control
-                onTriggered: App.setPresence(modelData)
+                onTriggered: App.setPresence(App.currentAccountId, modelData)
                 Accessible.name: root.label(modelData)
                 contentItem: Row {
                     spacing: Theme.s3

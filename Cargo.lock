@@ -3002,6 +3002,8 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac 0.13.0",
  "html5ever",
+ "http",
+ "hyper-util",
  "icu_list",
  "icu_locale_core",
  "jiff",
@@ -3028,6 +3030,27 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "whinchat-protocol",
+ "windows-native-keyring-store",
+]
+
+[[package]]
+name = "whinchat-backend-selfhosted"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "dbus-secret-service-keyring-store",
+ "directories",
+ "foreign-types",
+ "futures",
+ "keyring-core",
+ "openssl",
+ "openssl-sys",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
  "whinchat-protocol",
  "windows-native-keyring-store",
 ]
@@ -3062,6 +3085,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "whinchat-backend-corp",
+ "whinchat-backend-selfhosted",
  "whinchat-protocol",
 ]
 
@@ -3071,6 +3095,8 @@ version = "0.1.0"
 dependencies = [
  "fluent-bundle",
  "futures-core",
+ "serde",
+ "serde_json",
  "tokio",
  "unic-langid",
 ]

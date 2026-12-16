@@ -8,7 +8,7 @@
 //! eisbaw/ost#10 and eisbaw/ost#89. This version uses a broadcast channel,
 //! so each subscriber is woken per event instead of polling a queue.
 
-use std::sync::OnceLock;
+use crate::instance::Scoped;
 
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -52,9 +52,10 @@ pub struct Event {
 /// Events buffered per slow subscriber before the oldest are dropped.
 const CAPACITY: usize = 1024;
 
+/// The current instance's hub: another instance's events never reach it.
 fn sender() -> &'static broadcast::Sender<Event> {
-    static TX: OnceLock<broadcast::Sender<Event>> = OnceLock::new();
-    TX.get_or_init(|| broadcast::channel(CAPACITY).0)
+    static TX: Scoped<broadcast::Sender<Event>> = Scoped::new(|| broadcast::channel(CAPACITY).0);
+    &TX
 }
 
 /// Publish one event. Never blocks; with no subscribers it is dropped.
@@ -120,7 +121,7 @@ fn unread_conversation_ids_in(events: &[Value], me: &str) -> Vec<String> {
 
 /// The events of a chat-service push: a single event or an
 /// `eventMessages` batch (none when it isn't JSON).
-fn chat_events(json: &str) -> Vec<Value> {
+pub(crate) fn chat_events(json: &str) -> Vec<Value> {
     let Ok(mut v) = serde_json::from_str::<Value>(json) else {
         return Vec::new();
     };
@@ -325,7 +326,7 @@ pub fn typing_events(json: &str) -> Vec<Typing> {
 /// Someone read the chat (`ThreadActivity/MemberConsumptionHorizonUpdate`,
 /// how Teams free pushes a read receipt): it changes the Seen marks, not
 /// what is unread.
-fn is_read_horizon(ev: &serde_json::Value) -> bool {
+pub(crate) fn is_read_horizon(ev: &serde_json::Value) -> bool {
     ev.pointer("/resource/messagetype")
         .and_then(|t| t.as_str())
         .is_some_and(|t| t.eq_ignore_ascii_case("ThreadActivity/MemberConsumptionHorizonUpdate"))
@@ -370,7 +371,7 @@ fn is_control(ev: &serde_json::Value) -> bool {
 
 /// The conversation an event is about (chats "19:…", "48:…" streams and
 /// one-on-ones "8:…" only).
-fn event_conversation_id(ev: &serde_json::Value) -> Option<String> {
+pub(crate) fn event_conversation_id(ev: &serde_json::Value) -> Option<String> {
     let resource = ev.get("resource");
     // Messages link to …/conversations/<id>; thread changes (members,
     // read horizons) to …/threads/<id>.

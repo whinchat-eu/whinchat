@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// What went wrong, in terms an interface can act on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
     /// No account is signed in; the interface should offer to sign in.
@@ -26,6 +26,9 @@ pub enum ErrorKind {
     PermissionDenied,
     /// The request itself was wrong, for example an empty message.
     InvalidInput,
+    /// The account's security policy refuses this connection (no TLS, or
+    /// not post-quantum while that is required).
+    InsecureConnection,
     /// This backend does not offer the operation.
     Unsupported,
     /// Anything else the service reported.
@@ -34,7 +37,7 @@ pub enum ErrorKind {
 
 /// An error from a backend. The message is meant for people and never holds
 /// credentials or tokens.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     kind: ErrorKind,
     message: String,

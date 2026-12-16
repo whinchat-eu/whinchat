@@ -13,8 +13,8 @@
 //! Everything else (card images, link previews and other third-party
 //! addresses) is fetched without credentials, or not at all.
 
+use crate::instance::Scoped;
 use anyhow::{Result, bail};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Which token a request carries.
@@ -297,24 +297,56 @@ pub(crate) fn shared_builder() -> reqwest::ClientBuilder {
         .connect_timeout(CONNECT_TIMEOUT)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connector_layer(crate::net::ConnectionLog)
+        // (The outermost layer: it decides before anything is connected.)
+        .connector_layer(crate::net::GuardLayer::for_current_instance())
 }
 
-/// The token clients' settings: https only, and [`redirect_policy`].
+/// A shared client of an instance that is built again when the guard's rules
+/// changed ([`crate::security::Guard::generation`]): its kept connections
+/// were checked under the old policy and privacy settings and would bypass
+/// the new ones. A holder of an older clone keeps the old connections until
+/// it drops it, so long-lived tasks ask again for their client.
+#[derive(Default)]
+struct Rebuilt(std::sync::Mutex<Option<(u64, reqwest::Client)>>);
+
+impl Rebuilt {
+    fn get(&self, build: impl FnOnce() -> reqwest::Client) -> reqwest::Client {
+        let generation = crate::security::Guard::current().generation();
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*slot {
+            Some((g, c)) if *g == generation => c.clone(),
+            _ => {
+                let c = build();
+                *slot = Some((generation, c.clone()));
+                c
+            }
+        }
+    }
+}
+
+/// The token clients' settings: [`redirect_policy`], and https only: the
+/// guard layer of [`shared_builder`] refuses a connection without TLS
+/// (also after a redirect) unless the account's security policy allows
+/// unprotected connections, which a request with a token never does (see
+/// [`allowed`]).
 fn token_builder() -> reqwest::ClientBuilder {
-    shared_builder()
-        .https_only(true)
-        .redirect(redirect_policy())
+    shared_builder().redirect(redirect_policy())
 }
 
 /// The HTTP client every Teams, Graph and middle-tier request goes through,
-/// and any other request that carries a token. It only speaks https: a
-/// request (or a redirect) to an http:// address fails before anything is
-/// sent, so no token, mail address or directory id can leave in cleartext
-/// even if a caller builds a URL from a server-provided endpoint without
-/// checking its scheme. Local helpers that serve <http://127.0.0.1> (live
+/// and any other request that carries a token. It only speaks https unless
+/// the security policy says otherwise (it doesn't by default): a request (or
+/// a redirect) to an http:// address fails before anything is sent, so no
+/// token, mail address or directory id can leave in cleartext even if a
+/// caller builds a URL from a server-provided endpoint without checking its
+/// scheme. Local helpers that serve <http://127.0.0.1> (live
 /// streaming, the diagnostics viewer) build their own clients.
 ///
-/// One client for the whole process (a clone shares it): its connections
+/// One client for each instance (a clone shares it; an instance's guard
+/// and connections are its own): its connections
 /// and TLS sessions are kept and reused, so a request to a host asked
 /// before needs no new handshake. A server that goes quiet for
 /// [`READ_TIMEOUT`] fails the request; uploads use [`transfer_client`].
@@ -323,15 +355,13 @@ pub fn http_client() -> reqwest::Client {
     if let Some(c) = test_route::client(token_builder().read_timeout(READ_TIMEOUT)) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            token_builder()
-                .read_timeout(READ_TIMEOUT)
-                .build()
-                .expect("the https-only Teams HTTP client")
-        })
-        .clone()
+    static CLIENT: Scoped<Rebuilt> = Scoped::new(Rebuilt::default);
+    CLIENT.get(|| {
+        token_builder()
+            .read_timeout(READ_TIMEOUT)
+            .build()
+            .expect("the https-only Teams HTTP client")
+    })
 }
 
 /// [`http_client`] without its read timeout, for requests that send or
@@ -343,14 +373,12 @@ pub fn transfer_client() -> reqwest::Client {
     if let Some(c) = test_route::client(token_builder()) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            token_builder()
-                .build()
-                .expect("the https-only Teams transfer client")
-        })
-        .clone()
+    static CLIENT: Scoped<Rebuilt> = Scoped::new(Rebuilt::default);
+    CLIENT.get(|| {
+        token_builder()
+            .build()
+            .expect("the https-only Teams transfer client")
+    })
 }
 
 /// A shared client for requests that carry no token (public pictures and
@@ -361,10 +389,8 @@ pub fn plain_client() -> reqwest::Client {
     if let Some(c) = test_route::client(plain_builder()) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| plain_builder().build().expect("the plain HTTP client"))
-        .clone()
+    static CLIENT: Scoped<Rebuilt> = Scoped::new(Rebuilt::default);
+    CLIENT.get(|| plain_builder().build().expect("the plain HTTP client"))
 }
 
 /// [`plain_client`]'s settings: up to ten redirects, never from https to
@@ -394,15 +420,13 @@ pub fn https_plain_client() -> reqwest::Client {
     if let Some(c) = test_route::client(plain_builder().https_only(true)) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            plain_builder()
-                .https_only(true)
-                .build()
-                .expect("the https-only plain HTTP client")
-        })
-        .clone()
+    static CLIENT: Scoped<Rebuilt> = Scoped::new(Rebuilt::default);
+    CLIENT.get(|| {
+        plain_builder()
+            .https_only(true)
+            .build()
+            .expect("the https-only plain HTTP client")
+    })
 }
 
 /// Whether a redirect to a `scheme` address may be followed: a chain that
@@ -439,9 +463,12 @@ pub(crate) mod test_route {
     /// "Integration coverage"): `WHINCHAT_MOCK_SERVICES` (a loopback address)
     /// and `WHINCHAT_MOCK_SERVICES_CA` (the file with its authority's PEM), read
     /// once. Compiled into `test-support` builds only, which no release
-    /// has (CI checks the release package for these names); like a test's
-    /// own server, every host resolves to it and only its authority is
-    /// trusted.
+    /// has: nothing in the workspace enables the feature, and CI checks that
+    /// the binaries it builds do not contain the variable's name. Like a
+    /// test's own server, every host resolves to it and only its authority is
+    /// trusted. The feature also turns off the data sheet requirement of
+    /// [`crate::security::Guard`], so it must never be switched on for a build
+    /// that is shipped.
     #[cfg(feature = "test-support")]
     #[cfg_attr(ost_coverage, coverage(off))]
     fn process_route() -> Option<(SocketAddr, reqwest::Certificate)> {
@@ -496,6 +523,30 @@ pub(crate) mod test_route {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_shared_client_is_built_again_only_when_the_rules_changed() {
+        let instance = crate::instance::Instance::new(Some("rebuilt")).unwrap();
+        instance.run(|| {
+            let (slot, mut built) = (Rebuilt::default(), 0);
+            let mut get = || {
+                slot.get(|| {
+                    built += 1;
+                    reqwest::Client::new()
+                })
+            };
+            let _ = (get(), get());
+            let guard = crate::security::Guard::current();
+            guard.set_policy(guard.policy());
+            let _ = get();
+            guard.set_policy(whinchat_protocol::SecurityPolicy {
+                require_quantum_safe: true,
+                ..Default::default()
+            });
+            let _ = (get(), get());
+            assert_eq!(built, 2);
+        });
+    }
+
     #[tokio::test]
     async fn the_teams_client_refuses_plain_http() {
         // Refused by the client itself: nothing is resolved or sent.
@@ -504,7 +555,11 @@ mod tests {
             .send()
             .await
             .expect_err("an http:// request must fail");
-        assert!(err.is_builder(), "refused before sending, got {err}");
+        assert!(
+            std::error::Error::source(&err)
+                .is_some_and(|s| format!("{s:?}").contains("Unprotected")),
+            "refused by the guard before connecting, got {err:?}"
+        );
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! What a backend reports on its own.
 
-use crate::model::{AccountId, Message, Presence};
+use crate::model::{AccountId, ConversationId, Message, Presence, Sender};
+use crate::privacy::TrafficRecord;
 
 /// State of the live connection to the service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConnectionState {
     /// Connected; messages sent in the meantime are replayed.
@@ -13,7 +14,7 @@ pub enum ConnectionState {
 }
 
 /// An event from the live connection.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
     Connection(ConnectionState),
@@ -24,4 +25,18 @@ pub enum Event {
         account: AccountId,
         presence: Presence,
     },
+    /// The unread count of a conversation changed (read elsewhere, or new
+    /// messages); `count` is the new total.
+    Unread {
+        conversation: ConversationId,
+        count: u32,
+    },
+    /// Someone starts or stops typing in a conversation.
+    Typing {
+        conversation: ConversationId,
+        sender: Sender,
+        active: bool,
+    },
+    /// The backend opened an outgoing connection (for the local log).
+    Traffic(TrafficRecord),
 }

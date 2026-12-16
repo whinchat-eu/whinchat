@@ -4,7 +4,6 @@
 //! Configuration and credential storage
 
 use anyhow::{Context, Result};
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,6 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::auth::{StoredToken, TokenStore};
 use crate::identity::{AccountIdentity, tenant_id_from_jwt};
+use crate::instance::Scoped;
+pub use crate::instance::valid_profile_name;
 
 /// Application configuration
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -125,19 +126,11 @@ const KEYRING_ACCOUNT: &str = "teams-tokens";
 
 /// A second account's profile (`WHINCHAT_PROFILE=name`): its own config folder
 /// and keyring entry, so two accounts can be signed in side by side.
+///
+/// The profile of the running [`crate::instance::Instance`]: a backend made
+/// for a profile works on that one; otherwise it is `WHINCHAT_PROFILE`.
 pub fn profile() -> Option<String> {
-    std::env::var("WHINCHAT_PROFILE")
-        .ok()
-        .map(|p| p.trim().to_string())
-        .filter(|p| valid_profile_name(p))
-}
-
-/// A profile's name: letters, digits, `-` and `_` only (it names a folder
-/// and files, so never a path).
-fn valid_profile_name(p: &str) -> bool {
-    !p.is_empty()
-        && p.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    crate::instance::Instance::current().profile()
 }
 
 /// The keyring account the tokens live under ("teams-tokens", or
@@ -312,9 +305,11 @@ impl SecretStore for keyring_core::Entry {
 
 /// Tokens kept in memory only (no keyring, no opt-in), by keyring account
 /// (one per profile), so every `Config::load` in this run finds them.
-static MEMORY: std::sync::Mutex<Vec<(String, Secrets)>> = std::sync::Mutex::new(Vec::new());
+static MEMORY: Scoped<std::sync::Mutex<Vec<(String, Secrets)>>> =
+    Scoped::new(|| std::sync::Mutex::new(Vec::new()));
 /// Where the last load or save kept the tokens.
-static STORAGE: std::sync::Mutex<Option<TokenStorage>> = std::sync::Mutex::new(None);
+static STORAGE: Scoped<std::sync::Mutex<Option<TokenStorage>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 fn memory_get(account: &str) -> Option<Secrets> {
     MEMORY
@@ -395,7 +390,7 @@ struct ConfigCache {
     reads: AtomicU64,
 }
 
-static CACHE: ConfigCache = ConfigCache::new();
+static CACHE: Scoped<ConfigCache> = Scoped::new(ConfigCache::new);
 
 /// A test's own configuration, in place of the user's file and keyring
 /// ([`crate::test_support::MockServer::sign_in`]): [`Config::shared`]
@@ -406,40 +401,93 @@ static CACHE: ConfigCache = ConfigCache::new();
 #[cfg_attr(ost_coverage, coverage(off))]
 pub(crate) mod test_config {
     use super::Config;
+    use crate::instance::Instance;
     use std::cell::RefCell;
-    use std::sync::Arc;
+    use std::sync::{Arc, PoisonError};
 
+    // The process-wide default instance keeps its test configuration per
+    // thread (tests run side by side); an instance of its own keeps one.
     thread_local! {
         static CONFIG: RefCell<Option<Arc<Config>>> = const { RefCell::new(None) };
     }
 
+    fn own(instance: &Instance) -> std::sync::MutexGuard<'_, Option<Arc<Config>>> {
+        instance
+            .test_config()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn get() -> Option<Arc<Config>> {
-        CONFIG.with(|c| c.borrow().clone())
+        let instance = Instance::current();
+        if instance.is_default() {
+            CONFIG.with(|c| c.borrow().clone())
+        } else {
+            own(&instance).clone()
+        }
     }
 
     /// Whether this thread's process-wide caches (minted tokens, Loop's,
     /// the account's) are kept apart from other threads': always in the
     /// engine's own tests, and with `test-support` only while a test
-    /// signed this thread in (no test server: as in a release).
+    /// signed this thread in (no test server: as in a release). Never for an
+    /// instance of its own: its caches are its own anyway.
     pub(crate) fn isolated() -> bool {
-        cfg!(test) || get().is_some()
+        Instance::current().is_default() && (cfg!(test) || get().is_some())
+    }
+
+    /// A `test-support` build that is not the engine's own tests (those
+    /// get a folder of their own, `base_dir`) uses the profile's folder
+    /// only for the mock services' runs, which keep their own (the
+    /// environment names them): anything else fails closed, so no run
+    /// reaches the user's profile or writes beside it.
+    #[cfg(all(feature = "test-support", not(test)))]
+    pub(crate) fn refuse_the_profile() -> anyhow::Result<()> {
+        let mock = std::env::var_os("WHINCHAT_MOCK_SERVICES").is_some();
+        anyhow::ensure!(
+            profile_folder_allowed(false, mock),
+            "No test sign-in is installed; the stored profile is not used in test builds"
+        );
+        Ok(())
+    }
+
+    /// Whether a `test-support` build may use the profile's folder.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn profile_folder_allowed(own_tests: bool, mock_services: bool) -> bool {
+        own_tests || mock_services
     }
 
     pub(crate) fn set(config: Option<Config>) {
-        CONFIG.with(|c| *c.borrow_mut() = config.map(Arc::new));
+        let config = config.map(Arc::new);
+        let instance = Instance::current();
+        if instance.is_default() {
+            CONFIG.with(|c| *c.borrow_mut() = config);
+        } else {
+            *own(&instance) = config;
+        }
     }
 
     /// Replaces this thread's test configuration with `config`; false when
     /// there is none (a real save).
     pub(crate) fn replace(config: &Config) -> bool {
-        CONFIG.with(|c| {
-            let mut c = c.borrow_mut();
+        let instance = Instance::current();
+        if instance.is_default() {
+            CONFIG.with(|c| {
+                let mut c = c.borrow_mut();
+                let on = c.is_some();
+                if on {
+                    *c = Some(Arc::new(config.clone()));
+                }
+                on
+            })
+        } else {
+            let mut c = own(&instance);
             let on = c.is_some();
             if on {
                 *c = Some(Arc::new(config.clone()));
             }
             on
-        })
+        }
     }
 }
 
@@ -603,9 +651,7 @@ impl Config {
 
     /// Get config directory path
     pub fn config_dir() -> Result<PathBuf> {
-        let proj_dirs = ProjectDirs::from("", "", "whinchat")
-            .context("Could not determine config directory")?;
-        let base = proj_dirs.config_dir().to_path_buf();
+        let base = base_dir()?;
         Ok(match profile() {
             Some(p) => base.join("profiles").join(p),
             None => base,
@@ -991,10 +1037,17 @@ impl TokenStore for Config {
 
     fn clear_tokens(&mut self) {
         // With WHINCHAT_NO_KEYRING=1 the keyring is only touched when this
-        // profile's tokens are there (another run moved them).
-        if let Some(entry) = keyring_entry(|| {
-            self.tokens_in_keyring || Self::config_path().is_ok_and(|p| on_disk_in_keyring(&p))
-        }) && let Err(e) = entry.delete()
+        // profile's tokens are there (another run moved them). A test's own
+        // configuration never is in the keyring.
+        #[cfg(any(test, feature = "test-support"))]
+        let test_config = test_config::get().is_some();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let test_config = false;
+        if !test_config
+            && let Some(entry) = keyring_entry(|| {
+                self.tokens_in_keyring || Self::config_path().is_ok_and(|p| on_disk_in_keyring(&p))
+            })
+            && let Err(e) = entry.delete()
         {
             tracing::warn!("Could not remove tokens from the keyring: {e}");
         }
@@ -1116,10 +1169,34 @@ pub fn other_personal_account<'a>(list: &'a [Account], me: &str) -> Option<&'a A
     })
 }
 
+/// The folder the device's profiles live in (the first account's config is
+/// directly in it, the others' under `profiles/`). In the engine's own
+/// tests it is a folder of their own under the temporary directory, never
+/// the user's; in a `test-support` build it is refused unless the mock
+/// services' run names it ([`test_config::refuse_the_profile`]): no test
+/// can read or write a real profile, or any file under its folder.
+#[cfg(not(test))]
+fn base_dir() -> Result<PathBuf> {
+    #[cfg(feature = "test-support")]
+    test_config::refuse_the_profile()?;
+    Ok(directories::ProjectDirs::from("", "", "whinchat")
+        .context("Could not determine config directory")?
+        .config_dir()
+        .to_path_buf())
+}
+
+#[cfg(test)]
+fn base_dir() -> Result<PathBuf> {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let dir = DIR.get_or_init(|| {
+        std::env::temp_dir().join(format!("whinchat-test-config-{}", std::process::id()))
+    });
+    fs::create_dir_all(dir)?;
+    Ok(dir.clone())
+}
+
 fn accounts_path() -> Result<PathBuf> {
-    let proj_dirs =
-        ProjectDirs::from("", "", "whinchat").context("Could not determine config directory")?;
-    Ok(proj_dirs.config_dir().join("accounts.json"))
+    Ok(base_dir()?.join("accounts.json"))
 }
 
 /// Every account signed in on this device, the first one first.
@@ -1176,13 +1253,38 @@ pub fn new_profile_name(list: &[Account], taken: &[String]) -> String {
 /// profile being removed: signing out leaves an empty entry behind).
 pub fn delete_profile_secrets() {
     // (with WHINCHAT_NO_KEYRING=1, only when another run put the tokens there)
-    if let Some(entry) =
-        keyring_entry(|| Config::config_path().is_ok_and(|p| on_disk_in_keyring(&p)))
+    delete_secrets_from(
+        keyring_entry(|| Config::config_path().is_ok_and(|p| on_disk_in_keyring(&p))),
+        &keyring_account(),
+    );
+}
+
+fn delete_secrets_from(entry: Option<Box<dyn SecretStore>>, account: &str) {
+    if let Some(entry) = entry
         && let Err(e) = entry.delete()
     {
         tracing::warn!("Could not remove the keyring entry: {e}");
     }
-    memory_set(&keyring_account(), None);
+    memory_set(account, None);
+}
+
+/// Removes everything stored for an added account's `profile` for good:
+/// its keyring entry and its config folder (what a failed or cancelled
+/// sign-in leaves, and what a removed account leaves after its sign-out).
+/// Never the first account's profile (`""`): `Err` for that and for a
+/// name that is not a profile's. Nothing stored is no error.
+pub fn remove_profile(profile: &str) -> Result<()> {
+    anyhow::ensure!(valid_profile_name(profile), "Not a profile name");
+    let dir = profile_dir(profile)?;
+    crate::instance::Instance::new(Some(profile))?.run(delete_profile_secrets);
+    remove_dir_if_there(&dir)
+}
+
+fn remove_dir_if_there(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 /// A profile's config folder ("" is the first account's). A name that
@@ -1193,15 +1295,38 @@ pub fn profile_dir(profile: &str) -> Result<PathBuf> {
         profile.is_empty() || valid_profile_name(profile),
         "Not a profile name"
     );
-    let base = ProjectDirs::from("", "", "whinchat")
-        .context("Could not determine config directory")?
-        .config_dir()
-        .to_path_buf();
+    let base = base_dir()?;
     Ok(if profile.is_empty() {
         base
     } else {
         base.join("profiles").join(profile)
     })
+}
+
+/// The profiles that have a config folder: "" (the first account's) when
+/// it has a config file, and each folder under `profiles/` with a valid
+/// name, sorted.
+pub fn existing_profiles() -> Vec<String> {
+    let Ok(base) = profile_dir("") else {
+        return Vec::new();
+    };
+    profiles_in(&base)
+}
+
+pub(crate) fn profiles_in(base: &Path) -> Vec<String> {
+    let mut found: Vec<String> = fs::read_dir(base.join("profiles"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| valid_profile_name(name))
+        .collect();
+    found.sort();
+    if base.join("config.toml").is_file() {
+        found.insert(0, String::new());
+    }
+    found
 }
 
 /// What each account's window last published for Teams' "Activity in
@@ -1215,6 +1340,11 @@ pub fn hub_summary(profile: &str) -> Option<serde_json::Value> {
 /// The desktop's chat list as last shown, kept for its next start
 /// (`chat-list.json` in this profile's config folder; TASK-0491).
 pub fn kept_chat_list_path() -> Option<PathBuf> {
+    // (a test's own configuration has no folder)
+    #[cfg(any(test, feature = "test-support"))]
+    if test_config::get().is_some() {
+        return None;
+    }
     Config::config_dir().ok().map(|d| d.join("chat-list.json"))
 }
 
@@ -1252,9 +1382,7 @@ pub fn write_hub_summary(json: &str) -> Result<()> {
 pub const MAX_PINNED_ORGS: usize = 2;
 
 fn hub_pins_path() -> Result<PathBuf> {
-    let proj_dirs =
-        ProjectDirs::from("", "", "whinchat").context("Could not determine config directory")?;
-    Ok(proj_dirs.config_dir().join("hub-pins.json"))
+    Ok(base_dir()?.join("hub-pins.json"))
 }
 
 /// The orgs pinned to the app bar from "Activity in other accounts and
@@ -1294,8 +1422,9 @@ pub fn set_hub_pin(upn: &str, on: bool) -> Result<()> {
 
 /// The profile folders that already exist.
 pub fn profile_folders() -> Vec<String> {
-    ProjectDirs::from("", "", "whinchat")
-        .and_then(|d| fs::read_dir(d.config_dir().join("profiles")).ok())
+    base_dir()
+        .ok()
+        .and_then(|d| fs::read_dir(d.join("profiles")).ok())
         .into_iter()
         .flatten()
         .flatten()
@@ -2147,6 +2276,59 @@ mod storage_tests {
             .save_to(&fresh, Some(&other), false, &account)
             .unwrap();
         assert!(other.value.borrow().is_none());
+    }
+
+    /// A test that never signed in (no test configuration) reads and writes
+    /// a folder of the test run's own: the user's profile is out of reach.
+    #[test]
+    fn a_test_without_a_sign_in_cannot_reach_the_users_profile() {
+        let real = directories::ProjectDirs::from("", "", "whinchat")
+            .map(|d| d.config_dir().to_path_buf());
+        for dir in [
+            Config::config_dir().unwrap(),
+            profile_dir("").unwrap(),
+            profile_dir("other").unwrap(),
+            accounts_path().unwrap(),
+            hub_pins_path().unwrap(),
+        ] {
+            assert!(
+                dir.starts_with(std::env::temp_dir()),
+                "outside the test folder: {dir:?}"
+            );
+            assert!(real.as_ref().is_none_or(|r| !dir.starts_with(r)), "{dir:?}");
+        }
+        assert!(test_config::get().is_none(), "no sign-in is installed");
+        let c = Config::shared().unwrap();
+        assert!(c.get_refresh_token().is_none() && c.identity().is_none());
+    }
+
+    #[test]
+    fn a_test_support_build_uses_the_profile_folder_only_for_mock_services() {
+        assert!(!test_config::profile_folder_allowed(false, false));
+        assert!(test_config::profile_folder_allowed(false, true));
+        assert!(test_config::profile_folder_allowed(true, false));
+    }
+
+    #[test]
+    fn removing_a_profile_deletes_its_secrets_and_folder_and_refuses_the_first() {
+        let account = "teams-tokens:removed-test";
+        memory_set(account, Some(signed_in().secrets()));
+        assert!(memory_get(account).is_some());
+        let store = FakeStore::new(true);
+        store.set("{}").unwrap();
+        delete_secrets_from(Some(Box::new(store)), account);
+        assert!(memory_get(account).is_none());
+
+        let folder = dir("removed").parent().unwrap().to_path_buf();
+        fs::write(folder.join("config.toml"), "x").unwrap();
+        remove_dir_if_there(&folder).unwrap();
+        assert!(!folder.exists());
+        remove_dir_if_there(&folder).unwrap();
+
+        // Never the first account's, nothing outside the profiles folder.
+        for bad in ["", "..", "../x", "a/b"] {
+            assert!(remove_profile(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

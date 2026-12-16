@@ -1,69 +1,261 @@
 //! The Qt-free core: application state and the work with the backends.
 //!
 //! The bridge calls [`Core::dispatch`] for user actions and reads a
-//! [`Snapshot`] whenever the `on_change` callback fires. Nothing in here
-//! depends on Qt; everything is unit-testable.
+//! [`Snapshot`] and the rows of the list models whenever the `on_change`
+//! callback fires. Nothing in here depends on Qt; everything is
+//! unit-testable.
 
 pub mod demo;
+mod fsutil;
 mod hub;
 mod i18n;
-mod ids;
 pub mod options;
+pub mod rows;
 mod settings;
 mod state;
+mod store;
+mod suggest;
 #[cfg(test)]
 mod tests;
+mod traffic;
+mod wipe;
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 pub use hub::Core;
-use whinchat_protocol::AccountKind;
+pub use store::StoreData;
+use whinchat_protocol::{AccountKind, BackendFactory};
 
 /// A user action. Never blocks; the work runs on the tokio runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     BeginSignIn {
+        backend: String,
         kind: AccountKind,
         browser: bool,
+        /// Server address for backends that need one; `""` for none.
+        server: String,
     },
     CompleteSignIn(Option<String>),
     CancelSignIn,
     SignOut(String),
-    Select(String),
-    Send(String),
-    /// `None` hands the status back to the service (`auto`).
-    SetPresence(Option<String>),
+    RenameAccount(String, String),
+    SetAccountColor(String, String),
+    SetAccountAbbr(String, String),
+    SetAccountArea(String, String),
+    SetAllowUnprotected(String, bool),
+    SetReadReceipts(String, bool),
+    SetTypingIndicator(String, bool),
+    /// `account` `""` is every account; `name` `None` hands the status back
+    /// to the service (`auto`).
+    SetPresence {
+        account: String,
+        name: Option<String>,
+    },
+    RenameArea(String, String),
+    DeleteArea(String),
+    SelectArea(String),
+    Select {
+        account: String,
+        conversation: String,
+    },
+    /// A message for the conversation the draft was written in; refused when
+    /// that is not the selected one any more.
+    Send {
+        account: String,
+        conversation: String,
+        text: String,
+    },
+    UnlockExternal {
+        account: String,
+        conversation: String,
+        message: String,
+    },
+    LoadDataSheet(String),
+    SetFeatureEnabled {
+        account: String,
+        feature: String,
+        enabled: bool,
+    },
+    ClearTraffic,
+    DeleteAllLocalData,
+    SetRequireQuantumSafe(bool),
+    SetLoadExternalOnClick(bool),
+    SetNotificationHideContent(bool),
     SetLanguage(String),
     SetTheme(String),
     ClearError,
 }
 
-/// Everything the UI shows, as the strings of `docs/gui-contract.md`.
+/// A backend the person can add an account of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendInfo {
+    pub id: String,
+    /// `beginSignIn` needs a server address.
+    pub needs_server: bool,
+    /// The account kinds to choose from; empty for no choice.
+    pub kinds: Vec<&'static str>,
+}
+
+impl BackendInfo {
+    /// What the interface knows about a backend by its id.
+    pub fn of(id: &str) -> Self {
+        let (needs_server, kinds) = match id {
+            "talk" => (true, vec![]),
+            _ => (false, vec!["work", "personal"]),
+        };
+        Self {
+            id: id.to_string(),
+            needs_server,
+            kinds,
+        }
+    }
+}
+
+/// Everything the scalar properties of `App` show, as the strings and values
+/// of `docs/gui-contract.md`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub signed_in: bool,
-    pub accounts_json: String,
-    pub conversations_json: String,
-    pub messages_json: String,
-    pub current_conversation: String,
-    pub current_title: String,
-    pub presence: String,
     pub connection: String,
-    pub sign_in_state: String,
-    pub sign_in_url: String,
-    pub sign_in_code: String,
+    pub busy: bool,
     pub error_text: String,
     pub language: String,
     pub theme: String,
     pub revision: i32,
-    pub busy: bool,
+    pub sign_in_state: String,
+    pub sign_in_url: String,
+    pub sign_in_code: String,
+    pub sign_in_backend: String,
+    pub last_added_account: String,
+    pub backends_json: String,
+    pub current_area: String,
+    pub all_unread: u32,
+    pub current_key: String,
+    pub current_account_id: String,
+    pub current_conv_id: String,
+    pub current_title: String,
+    pub current_account_name: String,
+    pub current_account_color: String,
+    pub current_account_abbr: String,
+    pub current_account_state: String,
+    pub current_level: String,
+    /// calendar, calls, reactions, attachments, readReceipts, typingIndicator,
+    /// presence, linkPreviews
+    pub current_caps: [bool; 8],
+    pub presence: String,
+    pub require_quantum_safe: bool,
+    pub load_external_on_click: bool,
+    pub notification_hide_content: bool,
+    pub data_sheet_account: String,
 }
 
-/// Where the settings (language, theme) live. No secrets in there.
-#[derive(Debug, Clone, Default)]
-pub struct SettingsStore {
-    /// The settings file; `None` is `$XDG_CONFIG_HOME/whinchat/gui.json`.
-    pub path: Option<std::path::PathBuf>,
+/// Where Whinchat keeps local files. `None` means: not stored at all.
+#[derive(Clone, Default)]
+pub struct LocalPaths {
+    /// `gui.json`: language, theme, global privacy switches.
+    pub settings: Option<PathBuf>,
+    /// The account store (accounts, areas, per-account choices).
+    pub store: Option<PathBuf>,
+    /// The log of outgoing connections (JSON lines).
+    pub traffic: Option<PathBuf>,
+    /// Further files and directories that `delete_all` removes (chat names,
+    /// download history).
+    pub extra: Vec<PathBuf>,
+    /// Directories whose entries `delete_all` removes (the cache); the
+    /// directory itself stays, as a root.
+    pub contents: Vec<PathBuf>,
+    /// Everything that is deleted lies strictly inside one of these.
+    pub roots: Vec<PathBuf>,
+    /// The directory of the stored state of a backend instance (`backend`,
+    /// `profile`), deleted by `delete_all`; `None` when it has none. Backends
+    /// sign out and remove their own sign-in; this removes what is left.
+    pub profile_dir: Option<ProfileDir>,
+}
+
+/// See [`LocalPaths::profile_dir`].
+pub type ProfileDir = Arc<dyn Fn(&str, &str) -> Option<PathBuf> + Send + Sync>;
+
+/// `<base>/whinchat`: `xdg` when it is an absolute path, else `<home>/<fallback>`.
+fn whinchat_dir(xdg: Option<&str>, home: Option<&str>, fallback: &str) -> Option<PathBuf> {
+    let base = match (xdg, home) {
+        (Some(x), _) if std::path::Path::new(x).is_absolute() => PathBuf::from(x),
+        (_, Some(h)) if !h.is_empty() => PathBuf::from(h).join(fallback),
+        _ => return None,
+    };
+    Some(base.join("whinchat"))
+}
+
+impl LocalPaths {
+    /// The places of a normal run, from the environment (`var` reads one
+    /// variable): `gui.json` and its siblings in the config directory; the
+    /// data, cache and state directories of Whinchat are deletable roots too.
+    pub fn standard(var: &dyn Fn(&str) -> Option<String>) -> Self {
+        let home = var("HOME");
+        let Some(config) = whinchat_dir(
+            var("XDG_CONFIG_HOME").as_deref(),
+            home.as_deref(),
+            ".config",
+        ) else {
+            return Self::default();
+        };
+        Self::beside(config.join("gui.json"), Vec::new()).with_app_dirs(var)
+    }
+
+    /// The files next to `settings`, which is the default `gui.json` or the
+    /// path of `--settings`. The roots are that directory and `roots`.
+    pub fn beside(settings: PathBuf, roots: Vec<PathBuf>) -> Self {
+        let dir = settings
+            .parent()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let mut roots = roots;
+        roots.push(dir.clone());
+        Self {
+            // Not `accounts.json`: the corporate backend keeps its own list there.
+            store: Some(dir.join("gui-accounts.json")),
+            traffic: Some(dir.join("traffic.jsonl")),
+            extra: vec![dir.join("chat-names.json")],
+            contents: Vec::new(),
+            settings: Some(settings),
+            roots,
+            profile_dir: None,
+        }
+    }
+
+    /// Adds what the backends keep outside the config directory, found by the
+    /// XDG variables `var` reads: the data directory, the cache (its entries
+    /// go) and the state directory with the download history.
+    #[must_use]
+    pub fn with_app_dirs(mut self, var: &dyn Fn(&str) -> Option<String>) -> Self {
+        let home = var("HOME");
+        let dir = |xdg: &str, fallback: &str| {
+            whinchat_dir(var(xdg).as_deref(), home.as_deref(), fallback)
+        };
+        let (data, cache, state) = (
+            dir("XDG_DATA_HOME", ".local/share"),
+            dir("XDG_CACHE_HOME", ".cache"),
+            dir("XDG_STATE_HOME", ".local/state"),
+        );
+        self.contents.extend(cache.clone());
+        self.extra
+            .extend(state.as_ref().map(|d| d.join("downloads.json")));
+        self.roots
+            .extend([data, cache, state].into_iter().flatten());
+        self
+    }
+}
+
+/// How the core starts.
+#[derive(Clone, Default)]
+pub struct CoreConfig {
+    /// The backends the person can add accounts of; one line per backend.
+    pub factories: Vec<Arc<dyn BackendFactory>>,
+    pub paths: LocalPaths,
     /// Language (`en`, `de`) for this run only; never saved.
     pub language_override: Option<String>,
     /// Theme (`system`, `light`, `dark`) for this run only; never saved.
     pub theme_override: Option<String>,
+    /// Stored accounts and areas instead of reading the store (demo).
+    pub initial_store: Option<StoreData>,
 }

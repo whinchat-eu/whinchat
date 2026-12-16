@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
@@ -7,12 +8,15 @@ Rectangle {
     id: root
     property bool canGoBack: false
     property string kind: "personal"
+    property string backend: ""
     signal closed
 
     readonly property string step: App.signInState
     // The browser step runs in a window of the app; pasting an address stays as the fallback.
     property bool manualAddress: false
     readonly property bool inWindow: step === "browser" && !manualAddress
+    // Nextcloud Talk: the service decides when the person is done; nothing is pasted back.
+    readonly property bool loginFlow: (Util.parse(App.backendsJson).find(b => b.id === App.signInBackend) || { needsServer: false }).needsServer
     readonly property bool idle: step !== "waiting" && step !== "browser" && step !== "failed"
 
     color: Theme.canvas
@@ -49,7 +53,7 @@ Rectangle {
             AppButton {
                 kind: "ghost"
                 glyph: "link"
-                text: App.tr("sign-in-address-instead", App.revision)
+                text: App.tr(root.loginFlow ? "sign-in-browser-instead" : "sign-in-address-instead", App.revision)
                 onClicked: root.manualAddress = true
             }
             AppButton {
@@ -107,19 +111,47 @@ Rectangle {
             SignInChoose {
                 visible: root.idle
                 Layout.fillWidth: true
-                onPicked: (kind, browser) => {
+                onPicked: (backend, kind, browser, server) => {
+                    root.backend = backend
                     root.kind = kind
-                    App.beginSignIn(kind, browser)
+                    App.beginSignIn(backend, kind, browser, server)
                 }
             }
             SignInCode {
                 visible: root.step === "waiting"
                 Layout.fillWidth: true
-                onBrowserRequested: App.beginSignIn(root.kind, true)
+                onBrowserRequested: App.beginSignIn(root.backend, root.kind, true, "")
             }
             SignInBrowser {
-                visible: root.step === "browser" && root.manualAddress
+                visible: root.step === "browser" && root.manualAddress && !root.loginFlow
                 Layout.fillWidth: true
+            }
+            ColumnLayout {
+                visible: root.step === "browser" && root.manualAddress && root.loginFlow
+                spacing: Theme.s4
+                Layout.fillWidth: true
+                Txt {
+                    text: App.tr("sign-in-login-flow-intro", App.revision)
+                    Layout.fillWidth: true
+                }
+                LinkBox {
+                    url: App.signInUrl
+                    Layout.fillWidth: true
+                }
+                RowLayout {
+                    spacing: Theme.s2
+                    BusyIndicator {
+                        implicitWidth: 24
+                        implicitHeight: 24
+                        running: parent.visible
+                        palette.dark: Theme.accent
+                    }
+                    Txt {
+                        text: App.tr("sign-in-code-waiting", App.revision)
+                        color: Theme.muted
+                        Layout.fillWidth: true
+                    }
+                }
             }
             ColumnLayout {
                 visible: root.step === "failed"

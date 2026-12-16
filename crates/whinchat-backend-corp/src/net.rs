@@ -9,8 +9,10 @@
 //! by its method, host and the first segments of its path (no query), a
 //! token mint by its scope.
 
+use crate::instance::Scoped;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Instant;
@@ -19,9 +21,9 @@ use std::time::Instant;
 pub const TARGET: &str = "ost_net";
 
 /// Connections opened (TCP and TLS) by the clients that count them.
-static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+static CONNECTIONS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
 /// Requests sent through [`TimedSend`].
-static REQUESTS: AtomicU64 = AtomicU64::new(0);
+static REQUESTS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
 
 /// How many connections the counted clients have opened so far.
 pub fn connections() -> u64 {
@@ -111,6 +113,258 @@ where
                 );
             }
             r
+        })
+    }
+}
+
+/// The connector layer that holds every new connection to the
+/// [`Guard`](crate::security::Guard) of the instance it was made for: a
+/// connection without TLS (unless the policy allows it), to a host that is
+/// not in the data sheet, to a host of a feature that is switched off, or
+/// without the post-quantum key exchange the policy asks for is refused with
+/// a [`Refusal`](crate::security::Refusal) before it is opened. Any other is
+/// logged as [`TrafficRecord`](whinchat_protocol::TrafficRecord)s: one when
+/// it opens (0 bytes) and one when it closes, with the bytes it carried
+/// (see [`crate::tcp_stats`] for where the counts come from). This is the
+/// one place HTTP connections are decided and logged (the WebSocket's is
+/// [`crate::trouter::websocket::connect_with_timeout`], which asks the same
+/// guard).
+///
+/// The guard is resolved when a connection is made, from the instance the
+/// layer was made for, not from the task that happens to run it: hyper
+/// finishes some connections on tasks of its own, which carry no instance.
+#[derive(Clone)]
+pub struct GuardLayer(Source);
+
+/// Where a layer finds its guard.
+#[derive(Clone)]
+enum Source {
+    Guard(crate::security::Guard),
+    Instance(std::sync::Weak<crate::instance::Instance>),
+}
+
+impl Source {
+    /// The guard now; `None` when the instance is gone (nothing is
+    /// connected then).
+    fn guard(&self) -> Option<crate::security::Guard> {
+        match self {
+            Self::Guard(g) => Some(g.clone()),
+            Self::Instance(i) => i.upgrade().map(|i| i.run(crate::security::Guard::current)),
+        }
+    }
+}
+
+impl GuardLayer {
+    /// A layer that asks `guard` (tests).
+    #[must_use]
+    pub fn fixed(guard: crate::security::Guard) -> Self {
+        Self(Source::Guard(guard))
+    }
+
+    /// A layer that asks the guard of the current instance (see
+    /// [`crate::instance`]), whichever task connects.
+    #[must_use]
+    pub fn for_current_instance() -> Self {
+        Self(Source::Instance(std::sync::Arc::downgrade(
+            &crate::instance::Instance::current(),
+        )))
+    }
+}
+
+impl<S> tower_layer::Layer<S> for GuardLayer {
+    type Service = GuardService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        GuardService {
+            inner,
+            source: self.0.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct GuardService<S> {
+    inner: S,
+    source: Source,
+}
+
+/// How often the open connections' counters are read for their closing
+/// records.
+#[cfg(not(test))]
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+#[cfg(test)]
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// A connection that waits for its closing record.
+struct Watched {
+    guard: crate::security::Guard,
+    host: String,
+    local: std::net::SocketAddr,
+    remote: std::net::SocketAddr,
+    /// The counts at the last look (sent, received).
+    last: (u64, u64),
+}
+
+#[derive(Default)]
+struct Watching {
+    list: Vec<Watched>,
+    /// A watcher thread is running.
+    running: bool,
+}
+
+static WATCHING: std::sync::Mutex<Watching> = std::sync::Mutex::new(Watching {
+    list: Vec::new(),
+    running: false,
+});
+
+/// Logs the opening of the connection `local` to `remote` (0 bytes) and,
+/// when the kernel says it is over, its closing with the bytes it last
+/// counted. One thread looks at all open connections together every
+/// [`WATCH_EVERY`] (one pass over the process's descriptors, off the async
+/// runtime), so the cost does not grow with the number of connections times
+/// the number of descriptors. A connection that lives less than one round
+/// closes with the counts of its last look, which may be 0.
+pub(crate) fn watch_until_closed(
+    guard: crate::security::Guard,
+    host: String,
+    local: std::net::SocketAddr,
+    remote: std::net::SocketAddr,
+) {
+    guard.record(&host, 0, 0);
+    let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+    w.list.push(Watched {
+        guard,
+        host,
+        local,
+        remote,
+        last: (0, 0),
+    });
+    if !w.running {
+        w.running = std::thread::Builder::new()
+            .name("whinchat-connection-watch".into())
+            .spawn(watch_loop)
+            .is_ok();
+    }
+}
+
+fn watch_loop() {
+    loop {
+        std::thread::sleep(WATCH_EVERY);
+        let wanted: Vec<_> = {
+            let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+            if w.list.is_empty() {
+                w.running = false;
+                return;
+            }
+            w.list.iter().map(|c| (c.local, c.remote)).collect()
+        };
+        let counts = crate::tcp_stats::bytes_of(&wanted);
+        let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        // (Connections are only added meanwhile, at the end: the first ones
+        // are the ones that were looked at.)
+        let mut done = Vec::new();
+        for (c, b) in w.list.iter_mut().zip(counts) {
+            match b {
+                Some(b) => {
+                    c.last = (b.sent, b.received);
+                    if !b.established {
+                        done.push((c.local, c.remote));
+                    }
+                }
+                None => done.push((c.local, c.remote)),
+            }
+        }
+        let (closed, open): (Vec<_>, Vec<_>) = std::mem::take(&mut w.list)
+            .into_iter()
+            .partition(|c| done.contains(&(c.local, c.remote)));
+        w.list = open;
+        drop(w);
+        for c in closed {
+            c.guard.record(&c.host, c.last.0, c.last.1);
+        }
+    }
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// The scheme, host and port a connector request names. reqwest's request
+/// type for connector layers can't be named or read, only printed
+/// (`Unnameable(https://host:443/)`). The text is split strictly (prefix,
+/// then everything up to the last parenthesis), parsed as a URI, and a host
+/// with anything but letters, digits, `.` and `-` (or an IPv6 literal) is
+/// not connected to: `)` is a valid URI host character, and a lenient cut
+/// there would check one host while the connector dials another.
+fn target_of(printed: &str) -> Option<(String, String, u16)> {
+    let inner = printed.strip_prefix("Unnameable(")?.strip_suffix(')')?;
+    let uri: http::Uri = inner.parse().ok()?;
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let host = uri.host()?.to_ascii_lowercase();
+    let literal = host.starts_with('[') && host.ends_with(']');
+    let plain = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+    if !(plain
+        || literal
+            && host[1..host.len() - 1]
+                .parse::<std::net::Ipv6Addr>()
+                .is_ok())
+    {
+        return None;
+    }
+    let port = match (uri.port_u16(), scheme.as_str()) {
+        (Some(p), _) => p,
+        (None, "http" | "ws") => 80,
+        (None, "https" | "wss") => 443,
+        _ => return None,
+    };
+    // `url` and `http` name an IPv6 host with its brackets; hosts are checked
+    // and dialled without them.
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    Some((scheme, host, port))
+}
+
+impl<S, R> tower_service::Service<R> for GuardService<S>
+where
+    S: tower_service::Service<R, Error = BoxError> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+    S::Response: hyper_util::client::legacy::connect::Connection + Send + 'static,
+    R: std::fmt::Debug + Send + 'static,
+{
+    type Response = S::Response;
+    type Error = BoxError;
+    type Future = Pin<Box<dyn Future<Output = Result<S::Response, BoxError>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: R) -> Self::Future {
+        let target = target_of(&format!("{req:?}"));
+        let source = self.source.clone();
+        // (The service that was polled ready is the one that is called.)
+        let spare = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, spare);
+        Box::pin(async move {
+            let (Some((scheme, host, port)), Some(guard)) = (target, source.guard()) else {
+                return Err(crate::security::Refusal::Unreadable.into());
+            };
+            guard.check_connect(&scheme, &host, port).await?;
+            let conn = inner.call(req).await?;
+            let mut extras = http::Extensions::new();
+            use hyper_util::client::legacy::connect::Connection as _;
+            conn.connected().get_extras(&mut extras);
+            match extras.get::<hyper_util::client::legacy::connect::HttpInfo>() {
+                Some(info) => {
+                    watch_until_closed(guard, host, info.local_addr(), info.remote_addr());
+                }
+                // (No addresses to look the connection up by: only its opening.)
+                None => guard.record(&host, 0, 0),
+            }
+            Ok(conn)
         })
     }
 }
@@ -511,6 +765,53 @@ mod tests {
                 .resolve("localhost".parse().unwrap())
                 .await
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn a_connector_target_is_read_from_its_printed_form() {
+        let t = |s: &str| target_of(s);
+        assert_eq!(
+            t("Unnameable(https://Host.Example:8443/)"),
+            Some(("https".into(), "host.example".into(), 8443))
+        );
+        assert_eq!(
+            t("Unnameable(http://h.example/)"),
+            Some(("http".into(), "h.example".into(), 80))
+        );
+        assert_eq!(
+            t("Unnameable(https://h.example)"),
+            Some(("https".into(), "h.example".into(), 443))
+        );
+        assert_eq!(
+            t("Unnameable(https://[::1]:8443/x)"),
+            Some(("https".into(), "::1".into(), 8443))
+        );
+        // The printed form is required, not just any address.
+        assert_eq!(t("https://h.example"), None);
+        // Anything that isn't an address is not connected to.
+        assert_eq!(t("Unnameable(nothing)"), None);
+        assert_eq!(t("Unnameable(https:///)"), None);
+        assert_eq!(t(""), None);
+    }
+
+    #[test]
+    fn a_parenthesis_in_the_host_is_not_a_cut_point() {
+        let t = |s: &str| target_of(s);
+        // The connector would dial `teams.microsoft.com)evil.example` on 4443.
+        assert_eq!(
+            t("Unnameable(http://teams.microsoft.com)evil.example:4443/x)"),
+            None
+        );
+        assert_eq!(t("Unnameable(https://a.example)b.example/)"), None);
+        for bad in ["a_b.example", "a b.example", "a\"b.example", "a;b.example"] {
+            assert_eq!(t(&format!("Unnameable(https://{bad}/)")), None, "{bad}");
+        }
+        assert_eq!(t("Unnameable(https://[zz::1]/)"), None);
+        // Userinfo is not part of the host that is dialled.
+        assert_eq!(
+            t("Unnameable(https://user@h.example/)"),
+            Some(("https".into(), "h.example".into(), 443))
         );
     }
 

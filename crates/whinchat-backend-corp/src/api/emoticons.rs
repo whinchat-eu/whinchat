@@ -9,6 +9,7 @@
 //! - metadata: `{statics}/evergreen-assets/personal-expressions/v1/metadata/{emoticonAssetVersion}/{locale}.json`;
 //! - image: `{base}/{id}/default/{size}[_anim]_f[_s{tone+1}].png?v={etag}`.
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -568,7 +569,8 @@ pub fn kept_remote_image(url: &str, cache_dir: &Path, svg: bool) -> Option<PathB
 /// [`FUN_MEDIA_PARALLEL`] at a time, and the folder stays within
 /// [`FUN_MEDIA_DISK_CAP`] (the oldest files go first).
 pub async fn fun_media_file(url: &str, cache_dir: &Path) -> Result<PathBuf> {
-    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(FUN_MEDIA_PARALLEL);
+    static SLOTS: Scoped<tokio::sync::Semaphore> =
+        Scoped::new(|| tokio::sync::Semaphore::const_new(FUN_MEDIA_PARALLEL));
     anyhow::ensure!(fun_media_host(url), "Not a GIF or sticker address");
     let folder = fun_media_folder();
     let base = picture_base(cache_dir, &folder, url);
@@ -579,6 +581,13 @@ pub async fn fun_media_file(url: &str, cache_dir: &Path) -> Result<PathBuf> {
     if let Some(p) = kept_picture(&base, false) {
         return Ok(p);
     }
+    // (A kept connection to the GIF host was checked when it was opened, so
+    // the switch is asked here too.)
+    anyhow::ensure!(
+        crate::security::Guard::current()
+            .feature_allowed(whinchat_protocol::privacy::feature::GIFS),
+        "GIFs are switched off"
+    );
     // GIFs on screen keep their files: QMovie opens the file again each
     // time a GIF starts over (Codex on #275).
     let keep: std::collections::HashSet<std::ffi::OsString> = pinned_fun_media()
@@ -650,7 +659,8 @@ impl std::fmt::Display for FunMediaNoRoom {
 impl std::error::Error for FunMediaNoRoom {}
 
 /// A GIF or sticker is waiting for room (see [`FunMediaNoRoom`]).
-static FUN_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FUN_WAITING: Scoped<std::sync::atomic::AtomicBool> =
+    Scoped::new(|| std::sync::atomic::AtomicBool::new(false));
 
 /// Whether a GIF or sticker was waiting for room (and no longer counts as
 /// waiting): the caller asks for the pictures again.
@@ -660,7 +670,8 @@ pub fn take_fun_media_waiting() -> bool {
 
 /// GIFs and stickers on screen, by address, with how many places show
 /// each: their files are never deleted to make room.
-static FUN_PINNED: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
+static FUN_PINNED: Scoped<std::sync::Mutex<Option<HashMap<String, usize>>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// A message's GIF or sticker starts (`on`) or stops showing somewhere.
 pub fn pin_fun_media(url: &str, on: bool) {
@@ -935,7 +946,7 @@ async fn fetch_capped_at(
 
 /// A client for third-party pictures: no cookies or credentials, TLS 1.2
 /// or later, public addresses only (also after a redirect), and no
-/// redirect to plain http. One for the process, so its connections are
+/// redirect to plain http. One for each instance, so its connections are
 /// kept (TASK-0458).
 fn anonymous_client() -> Result<reqwest::Client> {
     // A test's server answers this thread's requests, as it does the
@@ -944,20 +955,18 @@ fn anonymous_client() -> Result<reqwest::Client> {
     if let Some(c) = crate::auth::token_hosts::test_route::client(anonymous_builder()) {
         return Ok(c);
     }
-    static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| anonymous_builder().build().ok())
-        .clone()
-        .context("No client for pictures")
+    static CLIENT: Scoped<Option<reqwest::Client>> =
+        Scoped::new(|| anonymous_builder().build().ok());
+    CLIENT.clone().context("No client for pictures")
 }
 
 /// [`anonymous_client`]'s settings: public addresses only (by name and as
 /// resolved), up to ten redirects that stay on public https addresses.
 fn anonymous_builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .tls_version_min(reqwest::tls::Version::TLS_1_2)
+    // (The shared settings, with the guard that refuses hosts outside the
+    // data sheet: a third-party address is not fetched.)
+    crate::auth::token_hosts::shared_builder()
         .dns_resolver(std::sync::Arc::new(crate::net::PublicDns))
-        .connect_timeout(crate::auth::token_hosts::CONNECT_TIMEOUT)
         .read_timeout(crate::auth::token_hosts::READ_TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|a| {
             if a.previous().len() >= 10 {

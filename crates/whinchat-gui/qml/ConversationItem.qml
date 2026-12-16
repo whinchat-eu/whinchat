@@ -1,17 +1,30 @@
 import QtQuick
 import eu.whinchat.app
 
-// One row of the conversation list. `c` is an entry of conversationsJson.
+// One row of the shared conversation list; the roles are those of ConversationsModel.
 Rectangle {
     id: root
-    required property var c
+    required property string key
+    required property string accountId
+    required property string convId
+    required property string title
+    required property string kind
+    required property string preview
+    required property double lastActivityMs
+    required property int unread
+    required property bool muted
+    required property string accountColor
+    required property string accountAbbr
+    required property string accountName
+    required property string level
     property bool selected: false
     property bool focused: false
+    property bool showAccount: true
     signal activated
 
-    readonly property bool unread: c.unread > 0
-    readonly property string kindIcon: c.kind === "group" ? "users-three"
-        : c.kind === "channel" ? "hash" : c.kind === "notes" ? "notebook" : ""
+    readonly property bool hasUnread: unread > 0
+    readonly property string kindIcon: kind === "group" ? "users-three"
+        : kind === "channel" ? "hash" : kind === "notes" ? "notebook" : ""
 
     height: 68
     radius: Theme.radiusM
@@ -20,8 +33,10 @@ Rectangle {
     border.color: Theme.sidebarFocus
 
     Accessible.role: Accessible.ListItem
-    Accessible.name: c.title + (unread ? ", " + App.trArgs("unread-count", JSON.stringify({ n: c.unread }), App.revision) : "")
-        + (c.muted ? ", " + App.tr("conversation-muted", App.revision) : "")
+    Accessible.name: title + (showAccount ? ", " + accountName : "")
+        + (level !== "unknown" ? ", " + App.tr("level-" + level, App.revision) : "")
+        + (hasUnread ? ", " + App.trArgs("unread-count", JSON.stringify({ n: unread }), App.revision) : "")
+        + (muted ? ", " + App.tr("conversation-muted", App.revision) : "")
     Accessible.selected: selected
     Accessible.onPressAction: root.activated()
 
@@ -34,7 +49,7 @@ Rectangle {
         spacing: Theme.s3
 
         Avatar {
-            name: root.c.title
+            name: root.title
             glyph: root.kindIcon
             size: 44
             anchors.verticalCenter: parent.verticalCenter
@@ -46,21 +61,32 @@ Rectangle {
 
             Item {
                 width: parent.width
-                height: title.implicitHeight
+                height: titleText.implicitHeight
+                AccountDot {
+                    id: dot
+                    visible: root.showAccount
+                    accountColor: root.accountColor
+                    abbr: root.accountAbbr
+                    label: root.accountName
+                    size: 12
+                    night: true
+                    anchors.verticalCenter: parent.verticalCenter
+                }
                 Txt {
-                    id: title
-                    text: root.c.title
+                    id: titleText
+                    x: dot.visible ? dot.width + Theme.s2 : 0
+                    text: root.title
                     color: Theme.sidebarText
-                    font.bold: root.unread
+                    font.bold: root.hasUnread
                     elide: Text.ElideRight
                     wrapMode: Text.NoWrap
-                    width: parent.width - stamp.implicitWidth - Theme.s2
+                    width: parent.width - x - stamp.implicitWidth - Theme.s2
                 }
                 Txt {
                     id: stamp
                     anchors.right: parent.right
-                    anchors.verticalCenter: title.verticalCenter
-                    text: Util.shortTime(root.c.lastActivityMs)
+                    anchors.verticalCenter: titleText.verticalCenter
+                    text: Util.shortTime(root.lastActivityMs)
                     color: Theme.sidebarMuted
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.NoWrap
@@ -68,10 +94,11 @@ Rectangle {
             }
             Item {
                 width: parent.width
-                height: previewText.implicitHeight
+                height: Math.max(previewText.implicitHeight, 20)
                 Txt {
                     id: previewText
-                    text: root.c.preview
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.preview
                     color: Theme.sidebarMuted
                     elide: Text.ElideRight
                     wrapMode: Text.NoWrap
@@ -80,27 +107,37 @@ Rectangle {
                 Row {
                     id: marks
                     anchors.right: parent.right
-                    anchors.verticalCenter: previewText.verticalCenter
+                    anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.s1
+                    SecurityIcon {
+                        visible: root.level !== "unknown"
+                        level: root.level
+                        size: 16
+                        night: true
+                        interactive: false
+                        anchors.verticalCenter: parent.verticalCenter
+                        Accessible.ignored: true
+                    }
                     Icon {
-                        visible: root.c.muted
+                        visible: root.muted
                         name: "bell-slash"
                         size: 16
                         color: Theme.sidebarMuted
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Rectangle {
-                        visible: root.unread
+                        visible: root.hasUnread
                         height: 20
                         width: Math.max(20, badge.implicitWidth + Theme.s2)
                         radius: height / 2
+                        anchors.verticalCenter: parent.verticalCenter
                         // Muted conversations count quietly, others in orange.
-                        color: root.c.muted ? Theme.sidebarLine : Theme.accent
+                        color: root.muted ? Theme.sidebarLine : Theme.accent
                         Txt {
                             id: badge
                             anchors.centerIn: parent
-                            text: root.c.unread > 99 ? "99+" : String(root.c.unread)
-                            color: root.c.muted ? Theme.sidebarText : Theme.accentText
+                            text: root.unread > 99 ? "99+" : String(root.unread)
+                            color: root.muted ? Theme.sidebarText : Theme.accentText
                             font.bold: true
                             font.pixelSize: Theme.fontSmall
                             wrapMode: Text.NoWrap

@@ -26,6 +26,13 @@ use anyhow::Result;
 /// [`super::StoredToken::is_expired`] counts).
 pub const RENEW_BEFORE: Duration = Duration::from_secs(300);
 
+/// Most keys kept at once. A key is a scope (and, for an embedded app's
+/// token, the app and its claims) of one account, so a handful is normal;
+/// the bound stops a long run or a stream of odd requests from growing the
+/// cache for ever. An entry also ends when its token expires: see
+/// [`prune`].
+pub const MAX_ENTRIES: usize = 64;
+
 struct Entry<T> {
     value: T,
     until: Instant,
@@ -54,11 +61,21 @@ impl<T: Clone> TokenCache<T> {
             .slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slots
-            .get_or_insert_with(HashMap::new)
-            .entry(key.to_string())
-            .or_default()
-            .clone()
+        let map = slots.get_or_insert_with(HashMap::new);
+        if !map.contains_key(key) {
+            prune(map, MAX_ENTRIES - 1);
+        }
+        map.entry(key.to_string()).or_default().clone()
+    }
+
+    /// How many keys are kept (tests).
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map_or(0, HashMap::len)
     }
 
     /// The kept token for `key` with the seconds it has left, or a new one
@@ -134,6 +151,36 @@ impl<T: Clone> TokenCache<T> {
         }
         map.retain(|k, _| k.contains(MARK) && !k.contains(&mine));
         true
+    }
+}
+
+/// Drops the slots that hold no usable token (expired, never minted, or
+/// failed) and, if more than `room` remain, those that expire first. A slot
+/// in use (a mint waiting on it) stays: its caller holds it.
+fn prune<T>(map: &mut HashMap<String, Slot<T>>, room: usize) {
+    let now = Instant::now();
+    // `until` of each idle slot (None: holds no live token).
+    let mut idle: Vec<(String, Option<Instant>)> = Vec::new();
+    for (k, s) in map.iter() {
+        if Arc::strong_count(s) > 1 {
+            continue;
+        }
+        let until = s
+            .try_lock()
+            .ok()
+            .and_then(|e| e.as_ref().map(|e| e.until))
+            .filter(|u| *u > now);
+        idle.push((k.clone(), until));
+    }
+    for (k, _) in idle.iter().filter(|(_, u)| u.is_none()) {
+        map.remove(k);
+    }
+    if map.len() > room {
+        let mut live: Vec<_> = idle.into_iter().filter(|(_, u)| u.is_some()).collect();
+        live.sort_by_key(|(_, u)| *u);
+        for (k, _) in live.into_iter().take(map.len() - room) {
+            map.remove(&k);
+        }
     }
 }
 
@@ -247,6 +294,69 @@ mod tests {
             .unwrap();
         assert_eq!(t, "token-1");
         assert!(left.is_some_and(|l| l <= crate::auth::tokens::MAX_LIFETIME_SECS));
+    }
+
+    #[tokio::test]
+    async fn the_cache_holds_a_bounded_number_of_keys() {
+        let cache = TokenCache::new();
+        let calls = AtomicUsize::new(0);
+        // More keys than fit, each with a token: the oldest go, the
+        // newest stay (and are reused).
+        for n in 0..MAX_ENTRIES * 3 {
+            let lifetime = 1000 + n as u64;
+            cache
+                .get(&format!("k{n}"), false, || minter(&calls, Some(lifetime)))
+                .await
+                .unwrap();
+            assert!(cache.len() <= MAX_ENTRIES, "{} keys", cache.len());
+        }
+        assert_eq!(cache.len(), MAX_ENTRIES);
+        let before = calls.load(Ordering::SeqCst);
+        let last = format!("k{}", MAX_ENTRIES * 3 - 1);
+        cache
+            .get(&last, false, || minter(&calls, Some(3600)))
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), before, "the newest was kept");
+        // Keys whose mint failed or gave no lifetime hold nothing: they
+        // never push out a token.
+        let cache = TokenCache::new();
+        for n in 0..MAX_ENTRIES * 3 {
+            cache
+                .get(&format!("k{n}"), false, || minter(&calls, None))
+                .await
+                .unwrap();
+            let _ = cache
+                .get(&format!("e{n}"), false, || async {
+                    Err::<(String, Option<u64>), _>(anyhow::anyhow!("refused"))
+                })
+                .await;
+        }
+        assert!(cache.len() <= MAX_ENTRIES);
+    }
+
+    #[tokio::test]
+    async fn an_expired_key_is_dropped_when_the_cache_is_full() {
+        let cache = TokenCache::new();
+        let calls = AtomicUsize::new(0);
+        for n in 0..MAX_ENTRIES - 1 {
+            cache
+                .get(&format!("k{n}"), false, || minter(&calls, Some(1)))
+                .await
+                .unwrap();
+        }
+        assert_eq!(cache.len(), MAX_ENTRIES - 1);
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        // Room is made from what has expired, not from live tokens.
+        cache
+            .get("fresh", false, || minter(&calls, Some(3600)))
+            .await
+            .unwrap();
+        cache
+            .get("fresh2", false, || minter(&calls, Some(3600)))
+            .await
+            .unwrap();
+        assert_eq!(cache.len(), 2);
     }
 
     #[tokio::test]

@@ -3,6 +3,7 @@
 
 //! Presence API for Microsoft Teams
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
@@ -213,7 +214,15 @@ struct Target {
 }
 
 impl Target {
+    /// Where the presence requests go, unless the person switched presence
+    /// off: every request to the presence service (the push loop's
+    /// publishes, heartbeats and subscriptions included) starts here, so a
+    /// switch applies to a socket that is already up. The sheet can't do it
+    /// for a personal account: `teams.live.com` also carries its messages.
     async fn current() -> Result<Self> {
+        if !presence_allowed() {
+            bail!("Presence is switched off");
+        }
         let personal = crate::config::Config::load()
             .is_ok_and(|c| crate::auth::is_personal_flow(c.auth_flow.as_deref()));
         if personal {
@@ -400,16 +409,15 @@ pub struct EndpointState {
 }
 
 fn state() -> &'static tokio::sync::watch::Sender<EndpointState> {
-    static S: std::sync::OnceLock<tokio::sync::watch::Sender<EndpointState>> =
-        std::sync::OnceLock::new();
-    S.get_or_init(|| {
+    static S: Scoped<tokio::sync::watch::Sender<EndpointState>> = Scoped::new(|| {
         tokio::sync::watch::channel(EndpointState {
             epid: None,
             locked: false,
             call: CallState::NotInCall,
         })
         .0
-    })
+    });
+    &S
 }
 
 /// Watch this endpoint's presence state (the Trouter loop sends
@@ -419,9 +427,8 @@ pub fn changes() -> tokio::sync::watch::Receiver<EndpointState> {
 }
 
 fn last_success() -> &'static std::sync::Mutex<Option<std::time::Instant>> {
-    static T: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
-        std::sync::OnceLock::new();
-    T.get_or_init(Default::default)
+    static T: Scoped<std::sync::Mutex<Option<std::time::Instant>>> = Scoped::new(Default::default);
+    &T
 }
 
 /// The machine was locked or unlocked (logind), as Teams' host reports it.
@@ -450,6 +457,9 @@ pub async fn set_call_state(http: &reqwest::Client, call: CallState) {
     let (Some(epid), true) = (epid, changed) else {
         return;
     };
+    if !presence_allowed() {
+        return;
+    }
     let (availability, activity) = match call {
         CallState::InCall => ("Busy", "InACall"),
         CallState::Presenting => ("DoNotDisturb", "Presenting"),
@@ -471,16 +481,15 @@ pub async fn set_call_state(http: &reqwest::Client, call: CallState) {
 /// people tagged Notify when available (Teams' `PresenceSyncStrategy`
 /// follows both), lowercase MRIs.
 fn followed() -> &'static std::sync::Mutex<Vec<String>> {
-    static F: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
-    F.get_or_init(Default::default)
+    static F: Scoped<std::sync::Mutex<Vec<String>>> = Scoped::new(Default::default);
+    &F
 }
 
 /// The connected socket's push address (`<surl>unifiedPresenceService`)
 /// and endpoint id, while a socket is up.
 fn push_target() -> &'static std::sync::Mutex<Option<(String, String)>> {
-    static T: std::sync::OnceLock<std::sync::Mutex<Option<(String, String)>>> =
-        std::sync::OnceLock::new();
-    T.get_or_init(Default::default)
+    static T: Scoped<std::sync::Mutex<Option<(String, String)>>> = Scoped::new(Default::default);
+    &T
 }
 
 /// Where the presence service pushes to a socket at `surl`: Teams'
@@ -549,12 +558,17 @@ async fn subscribe(http: &reqwest::Client, epid: &str, body: &serde_json::Value)
 /// (`follow`) waits for the socket's first, purging, subscription, so the
 /// service never purges what it just added.
 fn subscriptions_turn() -> &'static tokio::sync::Mutex<()> {
-    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static TURN: Scoped<tokio::sync::Mutex<()>> = Scoped::new(|| tokio::sync::Mutex::const_new(()));
     &TURN
 }
 
 /// Tries of the first subscription, and the waits between them.
 const SUBSCRIBE_RETRIES: [u64; 2] = [5, 15];
+
+/// Whether the person lets presence go to the service.
+pub fn presence_allowed() -> bool {
+    crate::security::Guard::current().feature_allowed(whinchat_protocol::privacy::feature::PRESENCE)
+}
 
 /// A socket is up at `surl` as `epid`: pushes go there from now on (set
 /// before the subscription runs beside it, so the socket's end always
@@ -567,6 +581,10 @@ pub fn pushes_started(surl: &str, epid: &str) {
 }
 
 pub async fn subscribe_pushes(http: &reqwest::Client, surl: &str, epid: &str, me: Option<&str>) {
+    // (Switched off: no subscription, and no retries of one.)
+    if !presence_allowed() {
+        return;
+    }
     let _turn = subscriptions_turn().lock().await;
     let uri = push_uri(surl);
     let target = Some((uri.clone(), epid.to_string()));
@@ -644,7 +662,12 @@ pub async fn follow(http: &reqwest::Client, mris: Vec<String>) {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = mris.clone();
     };
-    let (Some((uri, epid)), false) = (target, add.is_empty() && remove.is_empty()) else {
+    // (Switched off: the list is kept for the next subscription, nothing is sent.)
+    let (Some((uri, epid)), false, true) = (
+        target,
+        add.is_empty() && remove.is_empty(),
+        presence_allowed(),
+    ) else {
         // (No socket: the next one subscribes the whole list.)
         commit();
         return;
@@ -730,6 +753,9 @@ async fn put_endpoint(
 pub async fn publish_endpoint(http: &reqwest::Client, epid: &str) -> Result<()> {
     let new_epid = state().borrow().epid.as_deref() != Some(epid);
     state().send_modify(|s| s.epid = Some(epid.to_string()));
+    if !presence_allowed() {
+        return Ok(());
+    }
     let recent = last_success()
         .lock()
         .unwrap()
@@ -760,6 +786,9 @@ pub async fn publish_endpoint(http: &reqwest::Client, epid: &str) -> Result<()> 
 /// A state change (unlock): publish the current pair at once, as Teams'
 /// debounced state-change publish does; nothing while locked.
 pub async fn publish_state(http: &reqwest::Client) -> Result<()> {
+    if !presence_allowed() {
+        return Ok(());
+    }
     let s = state().borrow().clone();
     let (Some(epid), Some((availability, activity))) = (s.epid.clone(), endpoint_pair(&s)) else {
         return Ok(());
@@ -775,6 +804,9 @@ pub async fn publish_state(http: &reqwest::Client) -> Result<()> {
 /// Teams' hourly heartbeat: POST v1/me/reportmyactivity/ {endpointId,
 /// isActive}, isActive = the machine is unlocked (skipped while locked).
 pub async fn heartbeat(http: &reqwest::Client) -> Result<()> {
+    if !presence_allowed() {
+        return Ok(());
+    }
     let s = state().borrow().clone();
     let Some(epid) = s.epid.filter(|_| !s.locked) else {
         return Ok(());

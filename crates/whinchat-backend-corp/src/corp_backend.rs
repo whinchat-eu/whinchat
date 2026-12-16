@@ -3,28 +3,40 @@
 
 //! [`CorpBackend`]: the [`whinchat_protocol::Backend`] of this crate.
 //!
-//! The code of this crate keeps its sign-in, configuration and push channel
-//! in per-process state (the profile named by `WHINCHAT_PROFILE`), so one
-//! `CorpBackend` works with one account at a time.
+//! Each `CorpBackend` owns an [`Instance`]: its profile (the storage folder
+//! of its stored sign-in), token caches, other caches, event hub and push
+//! channel. Several run side by side in one process, each with one account,
+//! and share nothing. [`CorpBackend::new`] is the process-wide default
+//! instance (the profile `WHINCHAT_PROFILE` names), which the command line's
+//! direct calls into this crate use too; [`CorpBackend::with_profile`] and
+//! [`CorpFactory`] make instances of their own.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{broadcast, watch};
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, ConnectionState, Conversation,
-    ConversationId, ConversationKind, Error, ErrorKind, Event, Message, MessageId, Presence,
-    Result, Sender, SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
+    ConnectionState, Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind,
+    Event, Message, MessageId, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy,
+    Sender, SignInMethod, SignInPrompt,
 };
+
+use whinchat_protocol::privacy::feature;
 
 use crate::api::chat::{self, ChatInfo, MessageInfo};
 use crate::api::client::{HttpError, TeamsClient};
 use crate::api::presence::{self, UserPresence};
 use crate::auth::spa::BrowserSignIn;
 use crate::auth::{self, PendingSignIn};
+use crate::config::Config;
 use crate::event_hub::{self, EventKind};
+use crate::instance::{self, Instance, Scoped};
+use crate::security::{Guard, Refusal};
 use crate::trouter::{self, ListenOptions};
+use crate::unread::{self, UnreadTracker};
 
 /// The sign-in that `begin_sign_in` started and `complete_sign_in` finishes.
 enum Pending {
@@ -32,12 +44,30 @@ enum Pending {
     Browser(BrowserSignIn),
 }
 
+/// The push loop running for an instance (its number), if any: one for a
+/// profile, whichever backends are made on it. A loop that ends by itself
+/// (its sign-in ended) clears it, if it is still the one noted.
+static LISTENING: Scoped<Mutex<Option<u64>>> = Scoped::new(|| Mutex::new(None));
+
+/// The numbers of push loops.
+static NEXT_LOOP: AtomicU64 = AtomicU64::new(1);
+
 /// The backend for the corporate messaging service.
 pub struct CorpBackend {
+    instance: Arc<Instance>,
     pending: Mutex<HashMap<u64, Pending>>,
     next_prompt: AtomicU64,
-    listening: AtomicBool,
+    /// An event stream was asked for: the push loop is wanted whenever a
+    /// sign-in exists.
+    streaming: AtomicBool,
     stop: Mutex<watch::Sender<bool>>,
+    /// The unread events of the one task that counts the pushed messages
+    /// (see [`Self::unread_events`]); none until a stream is asked for and
+    /// again after a sign-out.
+    unread: Mutex<Option<broadcast::Sender<Event>>>,
+    /// The traffic ring went to an event stream already (see
+    /// [`traffic_stream`]).
+    traffic_replayed: AtomicBool,
 }
 
 impl Default for CorpBackend {
@@ -47,14 +77,94 @@ impl Default for CorpBackend {
 }
 
 impl CorpBackend {
+    /// The process-wide default instance: the profile `WHINCHAT_PROFILE`
+    /// names (the first account's when unset). All of these share their
+    /// state; the command line's direct calls into this crate use it too.
     #[must_use]
     pub fn new() -> Self {
+        Self::on(Instance::process())
+    }
+
+    /// A backend of its own for `profile` (empty: the first account's): its
+    /// stored sign-in, caches and push channel are its own. Fails for a name
+    /// that is not a profile name (letters, digits, `-` and `_`, at most
+    /// [`instance::MAX_PROFILE_LEN`] long).
+    pub fn with_profile(profile: &str) -> Result<Self> {
+        let instance = Instance::new(Some(profile))
+            .map_err(|e| Error::new(ErrorKind::InvalidInput, e.to_string()))?;
+        Ok(Self::on(instance))
+    }
+
+    fn on(instance: Arc<Instance>) -> Self {
         Self {
+            instance,
             pending: Mutex::new(HashMap::new()),
             next_prompt: AtomicU64::new(1),
-            listening: AtomicBool::new(false),
+            streaming: AtomicBool::new(false),
             stop: Mutex::new(watch::channel(false).0),
+            unread: Mutex::new(None),
+            traffic_replayed: AtomicBool::new(false),
         }
+    }
+
+    /// The instance's network rules and records (policy, privacy settings,
+    /// data sheet, traffic log).
+    fn guard(&self) -> Guard {
+        self.instance.run(Guard::current)
+    }
+
+    /// The instance this backend owns (tests).
+    #[cfg(test)]
+    pub(crate) fn instance(&self) -> &Arc<Instance> {
+        &self.instance
+    }
+
+    /// `future`, run with this backend's instance as the current one.
+    fn scoped<'a, T: Send + 'a>(
+        &self,
+        future: impl Future<Output = T> + Send + 'a,
+    ) -> BoxFuture<'a, T> {
+        Box::pin(instance::scope(self.instance.clone(), future))
+    }
+
+    /// Fails with `NotFound` unless `account` is the one this instance
+    /// holds (its stored sign-in's identity, also after the tokens ended).
+    /// Runs in the instance's scope.
+    fn holds(account: &AccountId) -> Result<()> {
+        let config = Config::shared().map_err(|e| map_error(&e))?;
+        let held = config.self_mri().into_iter().chain(config.object_id());
+        if held.into_iter().any(|h| h.eq_ignore_ascii_case(&account.0)) {
+            return Ok(());
+        }
+        Err(Error::new(
+            ErrorKind::NotFound,
+            "This backend does not hold that account",
+        ))
+    }
+}
+
+/// Makes [`CorpBackend`]s, one per profile.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CorpFactory;
+
+impl BackendFactory for CorpFactory {
+    fn id(&self) -> &'static str {
+        "corp"
+    }
+
+    fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(CorpBackend::with_profile(profile)?))
+    }
+
+    fn remove_profile(&self, profile: &str) -> Result<()> {
+        if !instance::valid_profile_name(profile) {
+            return Err(Error::new(ErrorKind::InvalidInput, "Not a profile name"));
+        }
+        crate::config::remove_profile(profile).map_err(|e| map_error(&e))
+    }
+
+    fn profiles(&self) -> Vec<String> {
+        crate::config::existing_profiles()
     }
 }
 
@@ -62,12 +172,28 @@ impl Drop for CorpBackend {
     fn drop(&mut self) {
         // Ends the push channel and with it the event streams.
         let _ = self.stop_sender().send(true);
+        // An instance's values are never freed (see `crate::instance`), so
+        // what it holds of the account goes now: its tokens, the kept
+        // config (with its tokens), the names and rosters. (The default
+        // instance serves the whole process and is left as it is.)
+        if !self.instance.is_default() {
+            self.instance.run(|| {
+                auth::oauth::forget_session_tokens();
+                crate::config::invalidate_cache();
+                crate::api::messages::forget_names();
+            });
+        }
     }
 }
 
 /// An error for people: classified, and without anything secret in it.
 fn map_error(e: &anyhow::Error) -> Error {
-    let kind = if let Some(h) = e.downcast_ref::<HttpError>() {
+    // A connection the account's security policy, its privacy settings or the
+    // data sheet refused (also when reqwest wrapped the refusal).
+    let refusal = e.chain().find_map(|c| c.downcast_ref::<Refusal>());
+    let kind = if let Some(r) = refusal {
+        r.error_kind()
+    } else if let Some(h) = e.downcast_ref::<HttpError>() {
         match h.status {
             401 => ErrorKind::SessionExpired,
             403 => ErrorKind::PermissionDenied,
@@ -87,9 +213,10 @@ fn map_error(e: &anyhow::Error) -> Error {
     };
     // Only the status line of an HTTP error: its body and address can hold
     // identifiers and are not for display.
-    let text = match e.downcast_ref::<HttpError>() {
-        Some(h) => format!("The service answered with HTTP status {}", h.status),
-        None => crate::redact::scrub_secrets(&format!("{e:#}")),
+    let text = match (refusal, e.downcast_ref::<HttpError>()) {
+        (Some(r), _) => r.to_string(),
+        (None, Some(h)) => format!("The service answered with HTTP status {}", h.status),
+        (None, None) => crate::redact::scrub_secrets(&format!("{e:#}")),
     };
     Error::new(kind, text)
 }
@@ -123,7 +250,7 @@ fn sender_of(name: &str, mri: &str) -> Sender {
     }
 }
 
-fn conversation_from(c: ChatInfo) -> Conversation {
+fn conversation_from(c: ChatInfo, unread: u32) -> Conversation {
     let kind = if c.id == "48:notes" {
         ConversationKind::Notes
     } else if c.is_group {
@@ -138,7 +265,51 @@ fn conversation_from(c: ChatInfo) -> Conversation {
         last_activity_ms: (c.activity_ms > 0).then_some(c.activity_ms),
         preview: c.last_message_preview,
         muted: c.muted,
+        unread,
     }
+}
+
+/// How many chats at most get their messages read to count the unread
+/// ones; the other unread chats show 1 (the list only says "unread").
+const COUNTED_CHATS: usize = 12;
+/// How many of a chat's latest messages are read for that.
+const COUNTED_MESSAGES: usize = 30;
+
+/// The unread count of each unread chat in `chats`: the messages of others
+/// after the read horizon ([`unread::count_after`]), for the first
+/// [`COUNTED_CHATS`] of them; 1 for the rest (and when the messages can't
+/// be read).
+async fn unread_counts(
+    client: &TeamsClient,
+    chats: &[ChatInfo],
+    tracker: &UnreadTracker,
+) -> HashMap<String, u32> {
+    let me = client.self_mri();
+    // (What `mark_read` read without telling the server counts as read: a
+    // chat with nothing newer is not unread, one with newer messages counts
+    // only those.)
+    let read_here = |c: &ChatInfo| tracker.read_until_of(&c.id);
+    let unread: Vec<&ChatInfo> = chats
+        .iter()
+        .filter(|c| c.unread && read_here(c).is_none_or(|t| c.activity_ms > t))
+        .collect();
+    let counted = futures::future::join_all(unread.iter().take(COUNTED_CHATS).map(|c| async {
+        let list = chat::read_messages_data(client, &c.id, COUNTED_MESSAGES)
+            .await
+            .ok()?;
+        let list: Vec<(String, Option<i64>)> = list
+            .into_iter()
+            .map(|m| (m.sender_mri, iso_to_ms(&m.timestamp)))
+            .collect();
+        let horizon = c.horizon_ms.max(read_here(c).unwrap_or(0));
+        Some(unread::count_after(&list, horizon, me.as_deref()))
+    }))
+    .await;
+    unread
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.clone(), counted.get(i).copied().flatten().unwrap_or(1)))
+        .collect()
 }
 
 fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>) -> Message {
@@ -151,6 +322,23 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         sent_at_ms: iso_to_ms(&m.timestamp),
         attachments: m.files,
     }
+}
+
+/// The time of the newest message of `conversation` as the service gives it,
+/// else now: what a conversation was read up to, when the server is not told.
+/// shortcut: only text messages are looked at, so a card newer than the last
+/// text counts as unread again; the chat list would need to be asked for it.
+async fn latest_message_ms(conversation: &str) -> i64 {
+    let latest = async {
+        let client = client().await.ok()?;
+        let list = chat::read_messages_data(&client, conversation, 1)
+            .await
+            .ok()?;
+        list.iter().filter_map(|m| iso_to_ms(&m.timestamp)).max()
+    };
+    latest
+        .await
+        .unwrap_or_else(|| jiff::Timestamp::now().as_millisecond())
 }
 
 /// The conversation id of the notes chat.
@@ -204,6 +392,16 @@ fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool) -> Vec<Ev
                     attachments: Vec::new(),
                 })
             })
+            .chain(
+                event_hub::typing_events(&e.json)
+                    .into_iter()
+                    .filter(|t| !is_me(&t.sender_mri, me))
+                    .map(|t| Event::Typing {
+                        conversation: ConversationId(t.conversation_id),
+                        sender: sender_of(&t.sender_name, &t.sender_mri),
+                        active: !t.stopped,
+                    }),
+            )
             .collect(),
         EventKind::Presence => presence::parse_push(&e.json, personal)
             .into_iter()
@@ -262,15 +460,74 @@ impl CorpBackend {
         let mut stop = self.stop_sender();
         let _ = stop.send(true);
         *stop = watch::channel(false).0;
-        self.listening.store(false, Ordering::SeqCst);
+        drop(stop);
+        // (The counting task ends with the old stop signal.)
+        *self.unread.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.instance.run(UnreadTracker::current).forget_read();
+        *self
+            .instance
+            .run(|| &*LISTENING)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        self.streaming.store(false, Ordering::SeqCst);
     }
 
+    /// The unread events of this backend's pushed messages. Each pushed
+    /// message must count once, however many event streams are open (every
+    /// `events` call makes one), so one task per sign-in evaluates the
+    /// pushes against the instance's tracker and the streams only pass its
+    /// events on.
+    fn unread_events(&self, me: Option<String>) -> broadcast::Receiver<Event> {
+        let mut slot = self.unread.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tx) = &*slot {
+            return tx.subscribe();
+        }
+        let (tx, out) = broadcast::channel(256);
+        *slot = Some(tx.clone());
+        drop(slot);
+        let (mut hub, mut stop) = (event_hub::subscribe(), self.stop_sender().subscribe());
+        let tracker = UnreadTracker::current();
+        instance::spawn(async move {
+            loop {
+                tokio::select! {
+                    r = hub.recv() => match r {
+                        Ok(raw) if matches!(raw.kind, EventKind::Chat) => {
+                            for e in unread::events_from_push(&raw.json, me.as_deref(), &tracker) {
+                                // (No stream open: nobody to tell.)
+                                let _ = tx.send(e);
+                            }
+                        }
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    },
+                    _ = stop.wait_for(|s| *s) => return,
+                }
+            }
+        });
+        out
+    }
+
+    /// Hands `event` to the open event streams, if there are any.
+    fn tell_unread(&self, event: Event) {
+        if let Some(tx) = &*self.unread.lock().unwrap_or_else(PoisonError::into_inner) {
+            let _ = tx.send(event);
+        }
+    }
+
+    /// Starts the push loop unless one runs. It ends by itself when its
+    /// sign-in does ([`trouter::listen`]), and then a later
+    /// [`Self::restart_after_sign_in`] can start the next.
     fn start_listening(&self) {
-        if self.listening.swap(true, Ordering::SeqCst) {
+        let listening: &'static Mutex<Option<u64>> = self.instance.run(|| &*LISTENING);
+        let mut running = listening.lock().unwrap_or_else(PoisonError::into_inner);
+        if running.is_some() {
             return;
         }
+        let id = NEXT_LOOP.fetch_add(1, Ordering::Relaxed);
+        *running = Some(id);
+        drop(running);
         let stop = self.stop_sender().subscribe();
-        tokio::spawn(async move {
+        instance::spawn(async move {
             let shutdown = move || {
                 let mut stop = stop.clone();
                 async move {
@@ -287,7 +544,30 @@ impl CorpBackend {
                     crate::redact::scrub_secrets(&format!("{e:#}"))
                 );
             }
+            // (Only this loop's own mark: a newer loop's stays.)
+            let mut running = listening.lock().unwrap_or_else(PoisonError::into_inner);
+            if *running == Some(id) {
+                *running = None;
+            }
         });
+    }
+
+    /// Whether a push loop runs for this backend.
+    #[cfg(test)]
+    pub(crate) fn push_loop_running(&self) -> bool {
+        self.instance
+            .run(|| &*LISTENING)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// A sign-in finished: an event stream that was opened before gets its
+    /// push loop again if the earlier one ended with the earlier sign-in.
+    pub(crate) fn restart_after_sign_in(&self) {
+        if self.streaming.load(Ordering::SeqCst) {
+            self.start_listening();
+        }
     }
 }
 
@@ -296,8 +576,117 @@ impl Backend for CorpBackend {
         "corp"
     }
 
+    fn capabilities(&self) -> Capabilities {
+        // What the backend does through this trait: chat, attachments by
+        // name, read markers (sent unless the person turned them off),
+        // typing (received, and sent where the interface asks), presence
+        // and link previews (Microsoft's preview service). The crate has
+        // calendar, call and reaction code that the trait doesn't offer.
+        Capabilities {
+            calendar: false,
+            calls: false,
+            reactions: false,
+            attachments: true,
+            read_receipts: true,
+            typing_indicator: true,
+            presence: true,
+            link_previews: true,
+        }
+    }
+
+    fn data_sheet(&self) -> DataSheet {
+        self.guard().sheet().clone()
+    }
+
+    fn security<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _conversation: Option<&'a ConversationId>,
+    ) -> BoxFuture<'a, Result<SecurityInfo>> {
+        // (Every conversation travels over the same connections.) The
+        // handshakes are read from the hosts that carry messages: the chat
+        // service, and the push socket once one was opened.
+        self.scoped(async move {
+            Self::holds(account)?;
+            if !auth::has_credentials() {
+                return Err(not_signed_in());
+            }
+            let client = TeamsClient::from_stored().map_err(|e| map_error(&e))?;
+            let chat = url::Url::parse(&client.chat_service_url())
+                .ok()
+                .and_then(|u| Some((u.host_str()?.to_string(), u.port_or_known_default()?)))
+                .ok_or_else(|| Error::new(ErrorKind::Service, "No chat service address"))?;
+            let guard = Guard::current();
+            let hosts: Vec<(String, u16)> =
+                std::iter::once(chat).chain(guard.socket_host()).collect();
+            guard
+                .security_info(&hosts)
+                .await
+                .map_err(|e| Error::new(ErrorKind::Network, crate::redact::scrub_secrets(&e)))
+        })
+    }
+
+    fn set_security_policy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        policy: &'a SecurityPolicy,
+    ) -> BoxFuture<'a, Result<()>> {
+        // (The policy decides every new connection. A change makes the
+        // shared clients start new ones and the push socket reconnect, see
+        // [`Guard::set_policy`]; a client someone still holds keeps its old
+        // connections until it is dropped.)
+        self.scoped(async move {
+            Self::holds(account)?;
+            Guard::current().set_policy(*policy);
+            Ok(())
+        })
+    }
+
+    fn set_privacy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        settings: &'a PrivacySettings,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
+            Self::holds(account)?;
+            Guard::current().set_privacy(settings.clone());
+            Ok(())
+        })
+    }
+
+    fn mark_read<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
+            Self::holds(account)?;
+            // The read marker is what other people see as a read receipt, so
+            // it is not sent when the person turned receipts off; the count
+            // here drops either way, and stays down when the list is read
+            // again (the server's read position did not move).
+            if Guard::current().sends_read_receipts() {
+                let client = client().await?;
+                crate::api::messages::mark_chat_read_to_latest(&client, &conversation.0)
+                    .await
+                    .map_err(|e| map_error(&e))?;
+            } else {
+                let until = latest_message_ms(&conversation.0).await;
+                UnreadTracker::current().read_until(&conversation.0, until);
+            }
+            UnreadTracker::current().clear(&conversation.0);
+            // (The server's own push of the moved horizon finds the count
+            // cleared already and says nothing.)
+            self.tell_unread(Event::Unread {
+                conversation: conversation.clone(),
+                count: 0,
+            });
+            Ok(())
+        })
+    }
+
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
-        Box::pin(async move { Ok(self.active_account().await?.into_iter().collect()) })
+        self.scoped(async move { Ok(self.active_account().await?.into_iter().collect()) })
     }
 
     fn begin_sign_in(
@@ -305,7 +694,7 @@ impl Backend for CorpBackend {
         method: SignInMethod,
         kind: AccountKind,
     ) -> BoxFuture<'_, Result<SignInPrompt>> {
-        Box::pin(async move {
+        self.scoped(async move {
             let id = self.next_prompt.fetch_add(1, Ordering::Relaxed);
             let personal = kind == AccountKind::Personal;
             let (prompt, pending) = match method {
@@ -362,7 +751,7 @@ impl Backend for CorpBackend {
         prompt: &'a SignInPrompt,
         response: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Account>> {
-        Box::pin(async move {
+        self.scoped(async move {
             let pending = self.take_pending(prompt.id).ok_or_else(|| {
                 Error::new(ErrorKind::InvalidInput, "This sign-in is not pending")
             })?;
@@ -385,19 +774,26 @@ impl Backend for CorpBackend {
                         .map_err(|e| map_sign_in_error(&e))?;
                 }
             }
+            self.restart_after_sign_in();
             self.active_account().await?.ok_or_else(not_signed_in)
         })
     }
 
-    fn sign_out(&self) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move {
+    fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
+            Self::holds(account)?;
             self.stop_listening();
             auth::sign_out().map_err(|e| map_error(&e))
         })
     }
 
-    fn conversations(&self, limit: usize) -> BoxFuture<'_, Result<Vec<Conversation>>> {
-        Box::pin(async move {
+    fn conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        self.scoped(async move {
+            Self::holds(account)?;
             let client = client().await?;
             let me = crate::api::me::whoami_data(&client)
                 .await
@@ -405,9 +801,14 @@ impl Backend for CorpBackend {
             let chats = chat::list_chats_data(&client, limit)
                 .await
                 .map_err(|e| map_error(&e))?;
-            let mut list: Vec<Conversation> = chat::listed_chats(chats, &me)
+            let chats = chat::listed_chats(chats, &me);
+            let counts = unread_counts(&client, &chats, &UnreadTracker::current()).await;
+            let mut list: Vec<Conversation> = chats
                 .into_iter()
-                .map(conversation_from)
+                .map(|c| {
+                    let n = counts.get(&c.id).copied().unwrap_or(0);
+                    conversation_from(c, n)
+                })
                 .collect();
             // Channels of the teams the account belongs to (work accounts).
             if !client.is_personal()
@@ -422,6 +823,7 @@ impl Backend for CorpBackend {
                             last_activity_ms: None,
                             preview: None,
                             muted: false,
+                            unread: 0,
                         });
                     }
                 }
@@ -436,18 +838,26 @@ impl Backend for CorpBackend {
                     last_activity_ms: None,
                     preview: None,
                     muted: false,
+                    unread: 0,
                 });
             }
+            UnreadTracker::current().replace_all(
+                list.iter()
+                    .map(|c| (c.id.0.clone(), c.unread))
+                    .collect::<Vec<_>>(),
+            );
             Ok(list)
         })
     }
 
     fn messages<'a>(
         &'a self,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
-        Box::pin(async move {
+        self.scoped(async move {
+            Self::holds(account)?;
             let client = client().await?;
             let me = client.self_mri();
             let list = chat::read_messages_data(&client, &conversation.0, limit)
@@ -462,13 +872,15 @@ impl Backend for CorpBackend {
 
     fn send_message<'a>(
         &'a self,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
         text: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
+        self.scoped(async move {
             if text.trim().is_empty() {
                 return Err(Error::new(ErrorKind::InvalidInput, "The message is empty"));
             }
+            Self::holds(account)?;
             let client = client().await?;
             chat::send_message_with_client(&client, &conversation.0, text)
                 .await
@@ -476,8 +888,13 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn presence(&self) -> BoxFuture<'_, Result<Presence>> {
-        Box::pin(async move {
+    fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
+        self.scoped(async move {
+            Self::holds(account)?;
+            // (Switched off: the presence service is not asked.)
+            if !Guard::current().feature_allowed(feature::PRESENCE) {
+                return Ok(Presence::Unknown);
+            }
             let client = client().await?;
             let mri = client.self_mri().ok_or_else(not_signed_in)?;
             let list = presence::get_presences(client.http(), &[mri])
@@ -489,9 +906,20 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn set_presence(&self, presence: Option<Presence>) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move {
+    fn set_presence<'a>(
+        &'a self,
+        account: &'a AccountId,
+        presence: Option<Presence>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
             let name = presence.map(presence_name).transpose()?;
+            Self::holds(account)?;
+            if !Guard::current().feature_allowed(feature::PRESENCE) {
+                return Err(Error::new(
+                    ErrorKind::PermissionDenied,
+                    "Presence is switched off",
+                ));
+            }
             let client = client().await?;
             presence::force_availability(client.http(), name)
                 .await
@@ -499,37 +927,100 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn events(&self) -> BoxFuture<'_, Result<BoxStream<'static, Event>>> {
-        Box::pin(async move {
+    fn events<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
+        self.scoped(async move {
+            Self::holds(account)?;
             let client = client().await?;
             let me = client.self_mri();
             let personal = client.is_personal();
             let rx = event_hub::subscribe();
             let stop = self.stop_sender().subscribe();
+            let unread = self.unread_events(me.clone());
+            let traffic = traffic_stream(
+                &Guard::current(),
+                self.stop_sender().subscribe(),
+                !self.traffic_replayed.swap(true, Ordering::SeqCst),
+            );
+            self.streaming.store(true, Ordering::SeqCst);
             self.start_listening();
-            Ok(event_stream(rx, stop, me, personal))
+            // (the stream is polled by its reader's task: it runs in this
+            // backend's instance too)
+            let events = event_stream(rx, unread, stop, me, personal);
+            let merged: BoxStream<'static, Event> =
+                Box::pin(futures::stream::select(events, traffic));
+            let stream: BoxStream<'static, Event> =
+                Box::pin(instance::scope(self.instance.clone(), merged));
+            Ok(stream)
         })
     }
 }
 
-/// The backend's events from the hub's. The hub outlives the backend, so
-/// the stream ends on the stop signal (sign-out or drop) instead.
+/// The outgoing connections logged so far (only when `replay`: the first
+/// stream of a backend, so a later `events` call doesn't hand an interface
+/// that kept the records the same ones again), then the ones that follow, as
+/// events; ends on the stop signal like [`event_stream`].
+fn traffic_stream(
+    guard: &Guard,
+    stop: watch::Receiver<bool>,
+    replay: bool,
+) -> BoxStream<'static, Event> {
+    use futures::StreamExt;
+    let (recent, rx) = guard.traffic().subscribe();
+    let live = futures::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(r) => return Some((Event::Traffic(r), rx)),
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+    let mut stop = stop;
+    let stopped = async move {
+        let _ = stop.wait_for(|s| *s).await;
+    };
+    Box::pin(
+        futures::stream::iter(
+            recent
+                .into_iter()
+                .filter(move |_| replay)
+                .map(Event::Traffic),
+        )
+        .chain(live)
+        .take_until(stopped),
+    )
+}
+
+/// The backend's events from the hub's, and the unread events `unread`
+/// brings (computed once per backend, not here: each stream would count
+/// every message again). The hub outlives the backend, so the stream ends on
+/// the stop signal (sign-out or drop) instead.
 fn event_stream(
     rx: broadcast::Receiver<event_hub::Event>,
+    unread: broadcast::Receiver<Event>,
     stop: watch::Receiver<bool>,
     me: Option<String>,
     personal: bool,
 ) -> BoxStream<'static, Event> {
     Box::pin(futures::stream::unfold(
-        (rx, VecDeque::<Event>::new(), me, stop),
-        move |(mut rx, mut queue, me, mut stop)| async move {
+        (rx, unread, VecDeque::<Event>::new(), me, stop),
+        move |(mut rx, mut unread, mut queue, me, mut stop)| async move {
             loop {
                 if let Some(e) = queue.pop_front() {
-                    return Some((e, (rx, queue, me, stop)));
+                    return Some((e, (rx, unread, queue, me, stop)));
                 }
                 tokio::select! {
                     r = rx.recv() => match r {
                         Ok(raw) => queue.extend(events_from(&raw, me.as_deref(), personal)),
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                    r = unread.recv() => match r {
+                        Ok(e) => queue.push_back(e),
+                        // (The counts are absolute: the next one makes up.)
                         Err(broadcast::error::RecvError::Lagged(_)) => {}
                         Err(broadcast::error::RecvError::Closed) => return None,
                     },
@@ -628,11 +1119,11 @@ mod tests {
     #[test]
     fn signing_out_stops_the_push_channel_and_allows_a_new_one() {
         let b = CorpBackend::new();
-        b.listening.store(true, Ordering::SeqCst);
+        *b.instance().run(|| &*LISTENING).lock().unwrap() = Some(1);
         let old = b.stop_sender().subscribe();
         b.stop_listening();
         assert!(*old.borrow());
-        assert!(!b.listening.load(Ordering::SeqCst));
+        assert!(!b.push_loop_running());
         // The next listener gets a channel that isn't stopped.
         assert!(!*b.stop_sender().subscribe().borrow());
     }
@@ -668,6 +1159,7 @@ mod tests {
         let b = CorpBackend::new();
         let mut s = event_stream(
             event_hub::subscribe(),
+            broadcast::channel(1).1,
             b.stop_sender().subscribe(),
             None,
             false,
@@ -676,6 +1168,7 @@ mod tests {
         assert!(s.next().await.is_none());
         let mut s = event_stream(
             event_hub::subscribe(),
+            broadcast::channel(1).1,
             b.stop_sender().subscribe(),
             None,
             false,
@@ -684,14 +1177,318 @@ mod tests {
         assert!(s.next().await.is_none());
     }
 
+    /// A backend of an instance of its own (so tests don't share settings
+    /// or unread counts), signed in to the test configuration.
+    fn backend() -> CorpBackend {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let b = CorpBackend::with_profile(&format!("unit-{}", N.fetch_add(1, Ordering::Relaxed)))
+            .unwrap();
+        b.instance().run(|| {
+            crate::config::test_config::set(Some(crate::test_support::signed_in_config()));
+        });
+        b
+    }
+
+    /// The account [`backend`] holds.
+    fn me() -> AccountId {
+        AccountId(crate::test_support::ME_OID.into())
+    }
+
+    /// The backend's unread counts.
+    fn unread(b: &CorpBackend) -> UnreadTracker {
+        b.instance().run(UnreadTracker::current)
+    }
+
+    #[test]
+    fn the_capabilities_are_what_the_trait_offers() {
+        let c = backend().capabilities();
+        assert!(c.attachments && c.read_receipts && c.typing_indicator);
+        assert!(c.presence && c.link_previews);
+        assert!(!c.calendar && !c.calls && !c.reactions);
+        let sheet = backend().data_sheet();
+        assert_eq!(sheet, crate::datasheet::corp_sheet());
+        assert_eq!(sheet.backend, "corp");
+    }
+
+    #[test]
+    fn a_refused_connection_is_told_as_such_even_inside_other_errors() {
+        let e = anyhow::Error::new(Refusal::NotQuantumSafe("h.example".into())).context("Sending");
+        let m = map_error(&e);
+        assert_eq!(m.kind(), ErrorKind::InsecureConnection);
+        assert!(m.message().contains("h.example"));
+        let e = anyhow::Error::new(Refusal::Unprotected("h.example".into()));
+        assert_eq!(map_error(&e).kind(), ErrorKind::InsecureConnection);
+    }
+
+    #[tokio::test]
+    async fn privacy_and_policy_reach_the_guard() {
+        let b = backend();
+        let me = me();
+        let privacy = PrivacySettings {
+            read_receipts: false,
+            typing_indicator: false,
+            disabled_features: ["gifs".to_string()].into(),
+        };
+        b.set_privacy(&me, &privacy).await.unwrap();
+        let guard = b.guard();
+        assert_eq!(guard.privacy(), privacy);
+        assert!(!guard.sends_read_receipts() && !guard.sends_typing());
+        let policy = SecurityPolicy {
+            allow_unprotected: true,
+            require_quantum_safe: true,
+        };
+        b.set_security_policy(&me, &policy).await.unwrap();
+        assert_eq!(b.guard().policy(), policy);
+    }
+
+    /// Marking read goes to the test server only (the thread is signed in
+    /// to it, so no stored sign-in is read and nothing leaves the machine).
+    #[tokio::test]
+    async fn the_read_marker_goes_out_only_with_receipts_on_and_the_count_drops_either_way() {
+        use crate::test_support::MockServer;
+        let server = MockServer::start();
+        let conv =
+            "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19%3Aa%40thread.v2";
+        server.json(
+            "GET",
+            &format!("{conv}?view"),
+            200,
+            serde_json::json!({ "lastMessage": { "id": "1760", "clientmessageid": "cm_9" } }),
+        );
+        server.json("PUT", conv, 200, serde_json::json!({}));
+        let marks = || {
+            server
+                .requests()
+                .into_iter()
+                .filter(|r| r.method == "PUT" && r.url.contains("name=consumptionhorizon"))
+                .count()
+        };
+        let b = backend();
+        let me = me();
+        let c = ConversationId("19:a@thread.v2".into());
+        let unread = unread(&b);
+        unread.replace_all([(c.0.clone(), 4)]);
+        b.mark_read(&me, &c).await.unwrap();
+        assert_eq!((marks(), unread.get(&c.0)), (1, 0));
+        unread.replace_all([(c.0.clone(), 2)]);
+        let off = PrivacySettings {
+            read_receipts: false,
+            ..PrivacySettings::default()
+        };
+        b.set_privacy(&me, &off).await.unwrap();
+        b.mark_read(&me, &c).await.unwrap();
+        assert_eq!((marks(), unread.get(&c.0)), (1, 0), "no second marker");
+    }
+
+    /// With receipts off the server's read position stays where it was, so
+    /// the list read again must not make the read messages unread again.
+    #[tokio::test]
+    async fn what_was_read_without_a_receipt_stays_read_in_the_next_list() {
+        use crate::test_support::{MockServer, Reply};
+        let server = MockServer::start();
+        let conv =
+            "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19%3Aa%40thread.v2";
+        let message = |id: &str, at: &str| {
+            serde_json::json!({"id": id, "messagetype": "Text", "content": id,
+                "imdisplayname": "Demo Person", "from": "https://x/contacts/8:orgid:them",
+                "originalarrivaltime": at})
+        };
+        let page = Arc::new(Mutex::new(vec![
+            message("1", "2026-12-04T20:00:00.000Z"),
+            message("2", "2026-12-04T20:05:00.000Z"),
+        ]));
+        let served = page.clone();
+        server.on("GET", &format!("{conv}/messages"), move |_| {
+            let mut newest_first = served.lock().unwrap().clone();
+            newest_first.reverse();
+            Reply::json(200, serde_json::json!({ "messages": newest_first }))
+        });
+        let b = backend();
+        let me = me();
+        let c = ConversationId("19:a@thread.v2".into());
+        let off = PrivacySettings {
+            read_receipts: false,
+            ..PrivacySettings::default()
+        };
+        b.set_privacy(&me, &off).await.unwrap();
+        let mut told = b.instance().run(|| b.unread_events(None));
+        b.mark_read(&me, &c).await.unwrap();
+        assert_eq!(
+            told.recv().await.unwrap(),
+            Event::Unread {
+                conversation: c.clone(),
+                count: 0
+            }
+        );
+        let tracker = unread(&b);
+        assert_eq!(
+            tracker.read_until_of(&c.0),
+            iso_to_ms("2026-12-04T20:05:00.000Z")
+        );
+        let chat = |activity: &str| ChatInfo {
+            id: c.0.clone(),
+            unread: true,
+            activity_ms: iso_to_ms(activity).unwrap(),
+            ..ChatInfo::default()
+        };
+        let counts = |chat: ChatInfo| {
+            let (b, tracker) = (&b, tracker.clone());
+            instance::scope(b.instance().clone(), async move {
+                let client = client().await.unwrap();
+                unread_counts(&client, &[chat], &tracker).await
+            })
+        };
+        // Nothing newer: not unread, though the server still says so.
+        assert!(counts(chat("2026-12-04T20:05:00.000Z")).await.is_empty());
+        // One message more: only that one counts.
+        page.lock()
+            .unwrap()
+            .push(message("3", "2026-12-04T20:10:00.000Z"));
+        let counted = counts(chat("2026-12-04T20:10:00.000Z")).await;
+        assert_eq!(counted.get(&c.0), Some(&1));
+        // A sign-out forgets it.
+        b.stop_listening();
+        assert_eq!(tracker.read_until_of(&c.0), None);
+    }
+
+    #[test]
+    fn pushed_typing_becomes_a_typing_event_and_own_typing_does_not() {
+        let typing = |from: &str, kind: &str| event_hub::Event {
+            kind: EventKind::Chat,
+            json: format!(
+                r#"{{"resourceType":"NewMessage","resource":{{"messagetype":"{kind}","imdisplayname":"Demo Person","from":"https://x/v1/users/ME/contacts/{from}","conversationLink":"https://x/v1/users/ME/conversations/19:a@thread.v2"}}}}"#
+            ),
+        };
+        let started = events_from(
+            &typing("8:orgid:them", "Control/Typing"),
+            Some("8:orgid:me"),
+            false,
+        );
+        let [
+            Event::Typing {
+                conversation,
+                sender,
+                active,
+            },
+        ] = &started[..]
+        else {
+            panic!("one typing event expected");
+        };
+        assert_eq!(conversation.0, "19:a@thread.v2");
+        assert_eq!(sender.name, "Demo Person");
+        assert!(*active);
+        let stopped = events_from(&typing("8:orgid:them", "Control/ClearTyping"), None, false);
+        assert!(matches!(
+            &stopped[..],
+            [Event::Typing { active: false, .. }]
+        ));
+        assert!(
+            events_from(
+                &typing("8:orgid:me", "Control/Typing"),
+                Some("8:orgid:me"),
+                false
+            )
+            .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_traffic_log_reaches_the_event_stream_and_ends_on_stop() {
+        use futures::StreamExt;
+        let b = backend();
+        let guard = b.guard();
+        guard.record("login.microsoftonline.com", 0, 0);
+        let mut s = traffic_stream(&guard, b.stop_sender().subscribe(), true);
+        let Some(Event::Traffic(old)) = s.next().await else {
+            panic!("the recent record first");
+        };
+        assert_eq!(
+            (old.host.as_str(), old.feature.as_str()),
+            ("login.microsoftonline.com", "account")
+        );
+        guard.record("graph.microsoft.com", 0, 0);
+        let Some(Event::Traffic(live)) = s.next().await else {
+            panic!("then the live one");
+        };
+        assert_eq!(live.feature, "contacts");
+        b.stop_listening();
+        assert!(s.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_traffic_ring_is_replayed_only_to_the_stream_that_asks_for_it() {
+        use futures::StreamExt;
+        let b = backend();
+        let guard = b.guard();
+        guard.record("login.microsoftonline.com", 0, 0);
+        let mut first = traffic_stream(&guard, b.stop_sender().subscribe(), true);
+        let mut later = traffic_stream(&guard, b.stop_sender().subscribe(), false);
+        assert!(matches!(first.next().await, Some(Event::Traffic(_))));
+        guard.record("graph.microsoft.com", 0, 0);
+        let Some(Event::Traffic(r)) = later.next().await else {
+            panic!("only the live record");
+        };
+        assert_eq!(r.feature, "contacts");
+    }
+
+    /// The pushes of a chat service: one message of someone else.
+    fn pushed_message(from: &str) -> String {
+        format!(
+            r#"{{"resourceType":"NewMessage","resource":{{"id":"1","messagetype":"Text","content":"hello","from":"https://x/v1/users/ME/contacts/{from}","originalarrivaltime":"2026-12-04T20:00:00.000Z","conversationLink":"https://x/v1/users/ME/conversations/19:a@thread.v2"}}}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn a_pushed_message_counts_once_however_many_streams_are_open() {
+        let b = backend();
+        let me = Some("8:orgid:me".to_string());
+        let (mut one, mut two) = b
+            .instance()
+            .run(|| (b.unread_events(me.clone()), b.unread_events(me)));
+        b.instance().run(|| {
+            event_hub::publish(EventKind::Chat, pushed_message("8:orgid:them"));
+            event_hub::publish(EventKind::Chat, pushed_message("8:orgid:me"));
+        });
+        let counted = |c| Event::Unread {
+            conversation: ConversationId("19:a@thread.v2".into()),
+            count: c,
+        };
+        for rx in [&mut one, &mut two] {
+            assert_eq!(rx.recv().await.unwrap(), counted(1));
+            assert!(rx.try_recv().is_err(), "nothing for the own message");
+        }
+        assert_eq!(unread(&b).get("19:a@thread.v2"), 1);
+        // A sign-out ends the counting; the next sign-in counts afresh.
+        b.stop_listening();
+        assert!(matches!(
+            one.recv().await,
+            Err(broadcast::error::RecvError::Closed)
+        ));
+        let mut again = b.instance().run(|| b.unread_events(None));
+        b.instance()
+            .run(|| event_hub::publish(EventKind::Chat, pushed_message("8:orgid:them")));
+        assert_eq!(again.recv().await.unwrap(), counted(2));
+    }
+
+    #[test]
+    fn a_conversation_carries_its_unread_count() {
+        let c = ChatInfo {
+            id: "19:a@thread.v2".into(),
+            is_group: true,
+            ..ChatInfo::default()
+        };
+        assert_eq!(conversation_from(c, 3).unread, 3);
+    }
+
     #[tokio::test]
     async fn without_a_sign_in_the_operations_say_so() {
         // (the test configuration holds no credentials)
         let b = CorpBackend::new();
         let c = ConversationId("c".into());
+        let me = AccountId("me".into());
         assert_eq!(b.id(), "corp");
         assert_eq!(
-            b.send_message(&c, " ").await.unwrap_err().kind(),
+            b.send_message(&me, &c, " ").await.unwrap_err().kind(),
             ErrorKind::InvalidInput
         );
     }

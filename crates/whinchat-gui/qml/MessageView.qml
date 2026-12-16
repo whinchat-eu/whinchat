@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQml.Models
 import eu.whinchat.app
 
 // Header, history and composer of the selected conversation.
@@ -8,33 +9,37 @@ Rectangle {
     id: root
     property bool narrow: false
     signal backRequested
+    signal securityRequested(string accountId, string convId, string subject)
 
-    readonly property bool hasConversation: App.currentConversation !== ""
-    readonly property var items: prepare(Util.parse(App.messagesJson))
+    readonly property bool hasConversation: App.currentKey !== ""
+    // Counted from the model's own signals: ListView.count does not announce a change that
+    // evens out within one event (all rows removed, the new ones inserted).
+    property int rows: 0
 
-    // Adds the flags the delegate needs: day change and sender change.
-    function prepare(list) {
-        return list.map((m, i) => {
-            const prev = i > 0 ? list[i - 1] : null
-            return Object.assign({}, m, {
-                showDay: m.sentAtMs > 0 && (!prev || !Util.sameDay(prev.sentAtMs, m.sentAtMs)),
-                showSender: !m.fromMe && (!prev || prev.fromMe || prev.sender !== m.sender
-                    || !Util.sameDay(prev.sentAtMs, m.sentAtMs))
-            })
-        })
+    Component.onCompleted: rows = MessagesModel.rowCount()
+    Connections {
+        target: MessagesModel
+        function onRowsInserted() { root.rows = MessagesModel.rowCount() }
+        function onRowsRemoved() { root.rows = MessagesModel.rowCount() }
+        function onModelReset() { root.rows = MessagesModel.rowCount() }
     }
 
     function focusInput() {
         composer.focusInput()
     }
+    // The row above `i`, for the day separator and the sender name.
+    function previous(i) {
+        return i > 0 && i <= lookup.items.count ? lookup.items.get(i - 1).model : null
+    }
 
     color: Theme.canvas
     onHasConversationChanged: if (hasConversation && !narrow) focusInput()
-    onItemsChanged: Util.sync(rows, items)
-    Component.onCompleted: Util.sync(rows, items)
 
-    ListModel {
-        id: rows
+    // Reads rows of MessagesModel by index; the view itself uses the model directly.
+    DelegateModel {
+        id: lookup
+        model: MessagesModel
+        delegate: Item {}
     }
 
     ColumnLayout {
@@ -43,7 +48,7 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 64
+            implicitHeight: 68
             color: Theme.panel
             RowLayout {
                 anchors.fill: parent
@@ -56,16 +61,45 @@ Rectangle {
                     tip: App.tr("messages-back", App.revision)
                     onClicked: root.backRequested()
                 }
-                Txt {
+                ColumnLayout {
                     visible: root.hasConversation
-                    text: App.currentTitle
-                    font.bold: true
-                    font.pixelSize: Theme.fontLarge
-                    elide: Text.ElideRight
-                    wrapMode: Text.NoWrap
+                    spacing: 0
                     Layout.fillWidth: true
                     Layout.leftMargin: root.narrow ? 0 : Theme.s2
-                    Accessible.role: Accessible.Heading
+                    Txt {
+                        text: App.currentTitle
+                        font.bold: true
+                        font.pixelSize: Theme.fontLarge
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                        Layout.fillWidth: true
+                        Accessible.role: Accessible.Heading
+                    }
+                    RowLayout {
+                        spacing: Theme.s2
+                        Layout.fillWidth: true
+                        AccountDot {
+                            accountColor: App.currentAccountColor
+                            abbr: App.currentAccountAbbr
+                            label: App.currentAccountName
+                            size: 12
+                        }
+                        Txt {
+                            text: App.currentAccountName + (App.currentAccountState !== "connected"
+                                ? " · " + App.tr("account-state-" + App.currentAccountState, App.revision) : "")
+                            color: Theme.muted
+                            font.pixelSize: Theme.fontSmall
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+                SecurityIcon {
+                    visible: root.hasConversation
+                    level: App.currentLevel
+                    showLabel: !root.narrow
+                    onClicked: root.securityRequested(App.currentAccountId, App.currentConvId, App.currentTitle)
                 }
                 Item {
                     visible: !root.hasConversation
@@ -99,9 +133,9 @@ Rectangle {
                 property bool follow: true
 
                 anchors.fill: parent
-                visible: root.hasConversation && root.items.length > 0
+                visible: root.hasConversation && root.rows > 0
                 clip: true
-                model: rows
+                model: MessagesModel
                 spacing: 3
                 topMargin: Theme.s3
                 bottomMargin: Theme.s3
@@ -122,15 +156,15 @@ Rectangle {
                 }
                 Connections {
                     target: App
-                    function onCurrentConversationChanged() {
+                    function onCurrentKeyChanged() {
                         list.follow = true
                         Qt.callLater(list.toEnd)
                     }
                 }
                 delegate: MessageBubble {
-                    required property var modelData
+                    required property int index
                     width: ListView.view.width
-                    m: modelData
+                    prev: root.previous(index)
                 }
             }
             EmptyState {

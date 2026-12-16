@@ -3,6 +3,7 @@
 
 //! Trouter registrar — registers our endpoint with the Teams notification service
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 
 /// Registration entry: appId, templateKey, path suffix, context
@@ -73,7 +74,7 @@ const APPLICATION_TYPE: &str = "TFL";
 /// It is kept across runs (the profile's `calling-endpoint-id`), as Teams
 /// keeps its own: paired phones know the PC by it.
 pub fn calling_registration_id() -> &'static str {
-    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    static ID: Scoped<std::sync::OnceLock<String>> = Scoped::new(std::sync::OnceLock::new);
     ID.get_or_init(|| {
         // A second client of the same profile on one machine (the emulated
         // phone) names its own.
@@ -87,13 +88,14 @@ pub fn calling_registration_id() -> &'static str {
 /// Where the calling registration id is kept: the profile's
 /// `calling-endpoint-id`.
 fn calling_id_path() -> Option<std::path::PathBuf> {
-    // Tests never read or write the user's profile (the desktop's tests
-    // either, while one has signed its thread in).
+    // Tests never read or write the user's profile (nor does a build with
+    // `test-support` while a test config stands in for it; without one,
+    // the config folder itself is refused there).
     if cfg!(test) {
         return None;
     }
     #[cfg(feature = "test-support")]
-    if crate::config::test_config::isolated() {
+    if crate::config::test_config::get().is_some() {
         return None;
     }
     crate::config::Config::config_dir()

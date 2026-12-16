@@ -45,21 +45,34 @@ ApplicationWindow {
     Binding { target: Theme; property: "mode"; value: App.theme }
     Binding { target: Util; property: "language"; value: App.language || "en" }
 
-    function openSettings() {
-        settings.open()
+    // Opens the settings on a page ("general", "accounts", "areas", "security", "privacy",
+    // "connections"); `accountId` selects an account page or, for privacy, its data sheet.
+    function openSettings(page, accountId) {
+        settings.openPage(page || "general", accountId || "")
     }
-    function openAccounts() {
-        sidebar.openAccounts()
+    function openSecurity(accountId, convId, subject) {
+        security.show(accountId, convId, subject)
+    }
+    function openAddAccount() {
+        settings.close()
+        addingAccount = true
     }
     function openPresence() {
         sidebar.openPresence()
     }
     function closePopups() {
-        settings.close()
+        settings.closePopups()
+        security.close()
         sidebar.closePopups()
+        rail.closePopups()
     }
 
-    onSignInStateChanged: if (signInState === "done") addingAccount = false
+    onSignInStateChanged: if (signInState === "done") {
+        addingAccount = false
+        // The core suggested label, colour, abbreviation and area: show them for adjusting.
+        if (App.lastAddedAccount !== "")
+            Qt.callLater(() => win.openSettings("accounts", App.lastAddedAccount))
+    }
 
     Shortcut {
         sequence: "Escape"
@@ -68,7 +81,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+,"
-        onActivated: win.openSettings()
+        onActivated: win.openSettings("general")
     }
     Shortcut {
         sequence: "Ctrl+K"
@@ -102,18 +115,25 @@ ApplicationWindow {
                 visible: !win.showSignIn
                 spacing: 0
 
+                Rail {
+                    id: rail
+                    visible: !win.narrow || !win.chatOpen
+                    compact: win.narrow
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: win.narrow ? Theme.railCompactWidth : Theme.railWidth
+                }
                 Sidebar {
                     id: sidebar
                     visible: !win.narrow || !win.chatOpen
                     Layout.fillHeight: true
                     Layout.fillWidth: win.narrow
                     Layout.preferredWidth: Theme.sidebarWidth
-                    onChosen: id => {
-                        App.selectConversation(id)
+                    onChosen: (accountId, convId) => {
+                        App.selectConversation(accountId, convId)
                         win.chatOpen = true
                     }
-                    onSettingsRequested: win.openSettings()
-                    onAddAccountRequested: win.addingAccount = true
+                    onSettingsRequested: win.openSettings("general")
+                    onAccountsRequested: id => win.openSettings("accounts", id)
                 }
                 MessageView {
                     visible: !win.narrow || win.chatOpen
@@ -121,12 +141,17 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     onBackRequested: win.chatOpen = false
+                    onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                 }
             }
         }
     }
     SettingsDialog {
         id: settings
+        onAddAccountRequested: win.openAddAccount()
+    }
+    SecurityDialog {
+        id: security
     }
     ScreenshotHook {
         window: win
