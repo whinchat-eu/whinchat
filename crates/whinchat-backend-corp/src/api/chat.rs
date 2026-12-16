@@ -946,6 +946,25 @@ fn save_kept_names(path: &std::path::Path, me: &str, chats: &[(String, String)])
     }
 }
 
+/// Forget what the chat code kept of the account in memory, process-wide
+/// (signing out or in: the chat list's one-on-one and backroom sets, the
+/// rosters, and the names built from them are the account's).
+pub(crate) fn forget_account_state() {
+    use std::sync::PoisonError;
+    *ONE_ON_ONE_THREADS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    *BACKROOMS.write().unwrap_or_else(PoisonError::into_inner) = None;
+    *TITLE_MEMBERS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *TITLE_PROFILES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    *KNOWN_MEMBERS.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *ROSTER_VERSIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 /// Remove the kept chat names (signing out).
 pub fn forget_kept_names() {
     if let Some(p) = kept_names_path() {

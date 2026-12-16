@@ -106,6 +106,27 @@ pub enum Request {
     },
 }
 
+const MAX_SCOPE_LEN: usize = 2048;
+const MAX_CLAIMS_LEN: usize = 8192;
+const MAX_ORIGIN_LEN: usize = 255;
+
+/// An app's client id is a GUID (`8-4-4-4-12` hex digits).
+fn is_guid(s: &str) -> bool {
+    s.len() == 36
+        && s.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// Printable ASCII and spaces only (no control characters), at most `max` long.
+fn is_plain(s: &str, max: usize) -> bool {
+    s.len() <= max && s.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+}
+
 impl Request {
     pub fn parse(request: &str) -> Self {
         let v: Value = serde_json::from_str(request).unwrap_or(Value::Null);
@@ -131,7 +152,15 @@ impl Request {
                 if client_id.is_empty() || scope.is_empty() {
                     return Self::MissingParameters { request_id };
                 }
+                // The page controls these strings: only the shapes Azure AD
+                // knows get as far as a token request, a log line or a cache key.
+                if !is_guid(&client_id) || !is_plain(&scope, MAX_SCOPE_LEN) {
+                    return Self::Invalid { request_id };
+                }
                 let claims = Some(s("claims")).filter(|c| !c.is_empty());
+                if claims.as_ref().is_some_and(|c| c.len() > MAX_CLAIMS_LEN) {
+                    return Self::Invalid { request_id };
+                }
                 let force_refresh = p
                     .get("forceRefresh")
                     .and_then(Value::as_bool)
@@ -257,6 +286,27 @@ fn cache_key(client_id: &str, origin: &str, scope: &str, claims: Option<&str>) -
     )
 }
 
+/// The most tokens kept: the app picks the keys.
+const MAX_CACHED: usize = 64;
+
+/// Keep `entry`; first drop the expired ones, then (still full) the one
+/// that expires first.
+fn remember(map: &mut HashMap<String, Cached>, key: String, entry: Cached) {
+    if map.len() >= MAX_CACHED && !map.contains_key(&key) {
+        let now = Instant::now();
+        map.retain(|_, e| e.until > now);
+        if map.len() >= MAX_CACHED
+            && let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, e)| e.until)
+                .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(key, entry);
+}
+
 /// Forget every brokered token (sign-out, a new sign-in).
 pub fn clear() {
     CLEARED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -303,7 +353,10 @@ pub async fn execute(request: &str, origin: &str, trusted: bool, may_mint: bool)
             claims,
             force_refresh,
         } => {
-            if !origin.starts_with("https://") {
+            if !origin.starts_with("https://")
+                || origin.contains(' ')
+                || !is_plain(origin, MAX_ORIGIN_LEN)
+            {
                 return contract_error(&request_id, "Missing parameters.");
             }
             if !may_mint {
@@ -349,7 +402,8 @@ pub async fn execute(request: &str, origin: &str, trusted: bool, may_mint: bool)
                         if let Ok(mut c) = CACHE.lock()
                             && CLEARED.load(std::sync::atomic::Ordering::SeqCst) == generation
                         {
-                            c.get_or_insert_with(HashMap::new).insert(
+                            remember(
+                                c.get_or_insert_with(HashMap::new),
                                 key,
                                 Cached {
                                     access_token: t.access_token.clone(),
@@ -420,7 +474,7 @@ mod tests {
         assert!(matches!(
             Request::parse(&req(
                 "GetTokenPopup",
-                json!({ "clientId": "x", "scope": "s" })
+                json!({ "clientId": "00000000-0000-4000-8000-000000000046", "scope": "s" })
             )),
             Request::Token { .. }
         ));
@@ -522,7 +576,7 @@ mod tests {
         // Refused before any token is asked for (no network here).
         let v = untrusted(req(
             "GetToken",
-            json!({ "clientId": "x", "scope": "api://x/.default" }),
+            json!({ "clientId": "00000000-0000-4000-8000-000000000046", "scope": "api://x/.default" }),
         ))
         .await;
         assert_eq!(v["success"], false);
@@ -532,7 +586,7 @@ mod tests {
         // The popup form is a token request too.
         let v = untrusted(req(
             "GetTokenPopup",
-            json!({ "clientId": "x", "scope": "api://x/.default" }),
+            json!({ "clientId": "00000000-0000-4000-8000-000000000046", "scope": "api://x/.default" }),
         ))
         .await;
         assert_eq!(v["error"]["description"], "The origin is not trusted.");
@@ -540,6 +594,55 @@ mod tests {
         let v = untrusted(req("GetInitContext", Value::Null)).await;
         assert_eq!(v["success"], true);
         assert!(v["initContext"].get("accountContext").is_none());
+    }
+
+    #[test]
+    fn odd_client_ids_scopes_and_origins_are_refused() {
+        let guid = "00000000-0000-4000-8000-000000000046";
+        let bad = |params: Value| {
+            matches!(
+                Request::parse(&req("GetToken", params)),
+                Request::Invalid { .. }
+            )
+        };
+        assert!(bad(json!({ "clientId": "x", "scope": "s" })));
+        assert!(bad(
+            json!({ "clientId": format!("{guid}\nFORGED"), "scope": "s" })
+        ));
+        assert!(bad(json!({ "clientId": guid, "scope": "s\r\nt" })));
+        assert!(bad(
+            json!({ "clientId": guid, "scope": "s".repeat(MAX_SCOPE_LEN + 1) })
+        ));
+        assert!(bad(
+            json!({ "clientId": guid, "scope": "s", "claims": "c".repeat(MAX_CLAIMS_LEN + 1) })
+        ));
+        assert!(!bad(json!({ "clientId": guid, "scope": "a b/.default" })));
+        let refused = |origin: String| async move {
+            let r = req("GetToken", json!({ "clientId": guid, "scope": "s" }));
+            serde_json::from_str::<Value>(&execute(&r, &origin, true, true).await).unwrap()
+        };
+        let long = format!("https://{}", "a".repeat(MAX_ORIGIN_LEN));
+        for o in [long, "https://a.example\nb".into(), "https://a b".into()] {
+            let v = futures::executor::block_on(refused(o));
+            assert_eq!(v["error"]["description"], "Missing parameters.");
+        }
+    }
+
+    #[test]
+    fn the_token_cache_is_capped() {
+        let entry = |secs| Cached {
+            access_token: "a".into(),
+            id_token: "i".into(),
+            until: Instant::now() + Duration::from_secs(secs),
+        };
+        let mut map = HashMap::new();
+        for i in 0..MAX_CACHED + 10 {
+            remember(&mut map, format!("k{i}"), entry(1000 + i as u64));
+        }
+        assert_eq!(map.len(), MAX_CACHED);
+        // The ones that expire first went.
+        assert!(!map.contains_key("k0"));
+        assert!(map.contains_key(&format!("k{}", MAX_CACHED + 9)));
     }
 
     #[test]

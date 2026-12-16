@@ -224,11 +224,16 @@ fn communities_list(s: &SyncState) -> Vec<Community> {
     list
 }
 
+/// Counts the forgets: a sync that began before one is the old account's
+/// and keeps nothing.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 static STATE: std::sync::Mutex<Option<SyncState>> = std::sync::Mutex::new(None);
 
 /// Forget what the syncs kept (signing out or in: the chats, their
 /// members and the delta token are the account's).
 pub(crate) fn forget() {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *STATE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -408,8 +413,13 @@ pub(crate) async fn meeting_kinds(
         return with_state(pick);
     };
     let delta = token.is_some();
+    let started = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     let answer = sync(client, token.as_deref()).await;
     with_state(|s| {
+        // Forgotten meanwhile (signed out or in): the old account's answer.
+        if GENERATION.load(std::sync::atomic::Ordering::SeqCst) != started {
+            return HashMap::new();
+        }
         let now = Instant::now();
         match answer {
             Ok(v) => {
@@ -490,8 +500,13 @@ pub async fn engage_communities(client: &TeamsClient) -> Result<Vec<Community>> 
         return Ok(with_state(|s| communities_list(s)));
     };
     let delta = token.is_some();
+    let started = GENERATION.load(std::sync::atomic::Ordering::SeqCst);
     let answer = sync(client, token.as_deref()).await;
     with_state(|s| {
+        // Forgotten meanwhile (signed out or in): the old account's answer.
+        if GENERATION.load(std::sync::atomic::Ordering::SeqCst) != started {
+            return Ok(Vec::new());
+        }
         let now = Instant::now();
         match answer {
             Ok(v) => {

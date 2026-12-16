@@ -445,6 +445,17 @@ static LISTED_CHANNELS: std::sync::RwLock<
     Option<std::collections::HashMap<String, (String, String)>>,
 > = std::sync::RwLock::new(None);
 
+/// Forget the channels and tags read (signing out or in: they are the
+/// account's).
+pub(crate) fn forget_account_lists() {
+    if let Ok(mut m) = LISTED_CHANNELS.write() {
+        *m = None;
+    }
+    if let Ok(mut t) = MY_TAGS.write() {
+        t.clear();
+    }
+}
+
 /// A channel's team and name as the teams list last read them.
 pub fn listed_channel(thread_id: &str) -> Option<(String, String)> {
     LISTED_CHANNELS

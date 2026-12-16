@@ -171,6 +171,14 @@ pub fn setting(namespace: &str, key: &str) -> Option<serde_json::Value> {
         .and_then(|v| setting_in(v, namespace, key))
 }
 
+/// Forget the settings (signing out or in: they are the account's or its
+/// tenant's), so [`loaded`] is false until the next account's load.
+pub(crate) fn forget_settings() {
+    if let Ok(mut s) = SETTINGS.write() {
+        *s = None;
+    }
+}
+
 /// Whether any settings have loaded yet (the cached reply or ECS').
 pub fn loaded() -> bool {
     SETTINGS.read().is_ok_and(|s| s.is_some())

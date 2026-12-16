@@ -974,10 +974,11 @@ async fn handle_frame(
             .filter(|s| s.starts_with('{'));
 
         if let Some(json_str) = json_str {
-            let is_call = text.contains("NGCallManagerWin");
+            let target = socket_target(json_str);
+            let is_call = target.as_deref() == Some("NGCallManagerWin");
             let prefix = if is_call {
                 "[CALL]"
-            } else if text.contains("SkypeSpacesWeb") {
+            } else if target.as_deref() == Some("SkypeSpacesWeb") {
                 "[CALL-INFO]"
             } else {
                 "[MSG]"
@@ -1166,6 +1167,13 @@ fn decode_body(body: String, gzip_header: bool) -> (Option<String>, Option<serde
         }
         None => (None, None),
     }
+}
+
+/// The app a `5:` event frame is addressed to: its top-level `to` field.
+/// Not a search of the text, which holds message content a peer wrote.
+fn socket_target(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v.get("to")?.as_str().map(str::to_string)
 }
 
 /// Every JSON parse of pushed text goes through here (tests count them).

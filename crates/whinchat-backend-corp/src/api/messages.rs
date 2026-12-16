@@ -6461,6 +6461,13 @@ pub async fn conversation_state(
 static KNOWN_READ: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> =
     std::sync::Mutex::new(None);
 
+/// Forget the read positions (signing out or in: they are the account's).
+pub(crate) fn forget_read_positions() {
+    *KNOWN_READ
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 /// Note a read position for `chat_id` (kept only if it's later than the
 /// one known).
 pub fn remember_read_position(chat_id: &str, position: u64) {

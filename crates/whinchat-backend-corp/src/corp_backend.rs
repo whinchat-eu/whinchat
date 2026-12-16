@@ -37,7 +37,7 @@ pub struct CorpBackend {
     pending: Mutex<HashMap<u64, Pending>>,
     next_prompt: AtomicU64,
     listening: AtomicBool,
-    stop: watch::Sender<bool>,
+    stop: Mutex<watch::Sender<bool>>,
 }
 
 impl Default for CorpBackend {
@@ -53,7 +53,7 @@ impl CorpBackend {
             pending: Mutex::new(HashMap::new()),
             next_prompt: AtomicU64::new(1),
             listening: AtomicBool::new(false),
-            stop: watch::channel(false).0,
+            stop: Mutex::new(watch::channel(false).0),
         }
     }
 }
@@ -61,7 +61,7 @@ impl CorpBackend {
 impl Drop for CorpBackend {
     fn drop(&mut self) {
         // Ends the push channel and with it the event streams.
-        let _ = self.stop.send(true);
+        let _ = self.stop_sender().send(true);
     }
 }
 
@@ -245,11 +245,25 @@ impl CorpBackend {
             .remove(&id)
     }
 
+    fn stop_sender(&self) -> std::sync::MutexGuard<'_, watch::Sender<bool>> {
+        self.stop.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// End the push channel of the account signed out: a sign-in after it
+    /// starts a new one (the old one would keep delivering the old
+    /// account's events).
+    fn stop_listening(&self) {
+        let mut stop = self.stop_sender();
+        let _ = stop.send(true);
+        *stop = watch::channel(false).0;
+        self.listening.store(false, Ordering::SeqCst);
+    }
+
     fn start_listening(&self) {
         if self.listening.swap(true, Ordering::SeqCst) {
             return;
         }
-        let stop = self.stop.subscribe();
+        let stop = self.stop_sender().subscribe();
         tokio::spawn(async move {
             let shutdown = move || {
                 let mut stop = stop.clone();
@@ -370,7 +384,10 @@ impl Backend for CorpBackend {
     }
 
     fn sign_out(&self) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move { auth::sign_out().map_err(|e| map_error(&e)) })
+        Box::pin(async move {
+            self.stop_listening();
+            auth::sign_out().map_err(|e| map_error(&e))
+        })
     }
 
     fn conversations(&self, limit: usize) -> BoxFuture<'_, Result<Vec<Conversation>>> {
@@ -569,6 +586,18 @@ mod tests {
             events_from(&ev, None, false),
             vec![Event::Connection(ConnectionState::Reconnecting)]
         );
+    }
+
+    #[test]
+    fn signing_out_stops_the_push_channel_and_allows_a_new_one() {
+        let b = CorpBackend::new();
+        b.listening.store(true, Ordering::SeqCst);
+        let old = b.stop_sender().subscribe();
+        b.stop_listening();
+        assert!(*old.borrow());
+        assert!(!b.listening.load(Ordering::SeqCst));
+        // The next listener gets a channel that isn't stopped.
+        assert!(!*b.stop_sender().subscribe().borrow());
     }
 
     #[tokio::test]

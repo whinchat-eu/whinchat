@@ -747,7 +747,8 @@ pub async fn save_unique_stream(
     name: &str,
 ) -> Result<PathBuf> {
     let (file, target) = create_unique(dir, name)?;
-    super::disk_cache::stream_into(src, file, &target).await?;
+    super::disk_cache::stream_into(src, file, &target, super::disk_cache::MAX_DOWNLOAD_BYTES)
+        .await?;
     super::downloads::record(&target);
     Ok(target)
 }

@@ -128,8 +128,8 @@ pub fn domains_match(url: &str, domains: &[String]) -> bool {
     {
         return true;
     }
-    // Teams turns `*` into `(.*)` and leaves the rest as a pattern
-    // (compiled once per pattern).
+    // Teams turns `*` into `(.*)`; here the rest is escaped and the match
+    // is anchored at the host (compiled once per pattern).
     paths
         .iter()
         .any(|d| path_pattern(d).is_some_and(|re| re.is_match(url)))
@@ -195,7 +195,16 @@ fn path_pattern(d: &str) -> Option<regex::Regex> {
     if cache.len() >= 4096 {
         cache.clear();
     }
-    let re = regex::Regex::new(&d.replace('*', "(.*)")).ok();
+    // (Escaped, so a domain string can't be a regex that matches every link;
+    // a `*` in the host stays inside it.)
+    let (host, path) = d.split_once('/').unwrap_or((d, ""));
+    let stars = |s: &str, any: &str| regex::escape(s).replace("\\*", any);
+    let re = regex::Regex::new(&format!(
+        "^https://(?i:{})/{}",
+        stars(host, "[^/]*"),
+        stars(path, ".*")
+    ))
+    .ok();
     cache.insert(d.to_string(), re.clone());
     re
 }
@@ -578,9 +587,23 @@ pub async fn app_for(client: &TeamsClient, url: &str) -> Result<Option<LinkApp>>
 /// Forget your apps so the next link asks again (after Show Preview
 /// installs one).
 pub fn forget_entitlements() {
+    // (A fetch in flight is another account's after this: it keeps nothing.)
+    ENTITLEMENTS_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *ENTITLEMENTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// Forget the link-app index, in memory and on disk (signing out or in:
+/// the catalog is the account's), so the next link builds it again.
+pub fn forget_index() {
+    INDEX_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    *INDEX
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    if let Some(f) = INDEX_FILE.get() {
+        let _ = std::fs::remove_file(f);
+    }
 }
 
 /// The catalog's apps that unfurl links, trimmed to what matching needs
@@ -590,6 +613,10 @@ static INDEX: std::sync::RwLock<Option<std::sync::Arc<Vec<Value>>>> = std::sync:
 static INDEX_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 static ENTITLEMENTS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
     std::sync::Mutex::new(None);
+/// Counts the forgets, so a fetch that began before one doesn't keep its
+/// answer after it.
+static ENTITLEMENTS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INDEX_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn index() -> Option<std::sync::Arc<Vec<Value>>> {
     INDEX.read().ok()?.clone()
@@ -604,12 +631,18 @@ async fn entitlements(client: &TeamsClient) -> std::collections::HashMap<String,
     {
         return e;
     }
+    let gen_ = ENTITLEMENTS_GEN.load(std::sync::atomic::Ordering::SeqCst);
     let e = super::app_details::entitlements(client)
         .await
         .unwrap_or_default();
-    *ENTITLEMENTS
+    let mut kept = ENTITLEMENTS
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e.clone());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if ENTITLEMENTS_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen_ {
+        // Forgotten while the fetch ran: not for the next account.
+        return std::collections::HashMap::new();
+    }
+    *kept = Some(e.clone());
     e
 }
 
@@ -633,10 +666,11 @@ pub fn index_from(catalog: &[Value]) -> Vec<Value> {
 
 async fn build_index(client: &TeamsClient, file: Option<&std::path::Path>) -> Result<()> {
     // Page by page: the whole catalog isn't kept for this (TASK-0575).
+    let gen_ = INDEX_GEN.load(std::sync::atomic::Ordering::SeqCst);
     let mut apps = Vec::new();
     super::app_details::catalog_pages::<Value>(client, |defs| apps.extend(index_from(&defs)))
         .await?;
-    if let Some(f) = file {
+    if let Some(f) = file.filter(|_| INDEX_GEN.load(std::sync::atomic::Ordering::SeqCst) == gen_) {
         // (Owner-only: the cache folder 0700, the index 0600.)
         if let Some(dir) = f.parent() {
             let _ = crate::private_fs::create_private_dir(dir);
@@ -644,9 +678,13 @@ async fn build_index(client: &TeamsClient, file: Option<&std::path::Path>) -> Re
         let _ = crate::private_fs::write_private(f, &serde_json::to_vec(&apps)?);
     }
     tracing::info!("app link index: {} apps", apps.len());
-    *INDEX
+    let mut kept = INDEX
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::sync::Arc::new(apps));
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // (Forgotten while the catalog was read: it isn't the next account's.)
+    if INDEX_GEN.load(std::sync::atomic::Ordering::SeqCst) == gen_ {
+        *kept = Some(std::sync::Arc::new(apps));
+    }
     Ok(())
 }
 
@@ -918,6 +956,36 @@ mod tests {
                 "{u}"
             );
         }
+    }
+
+    #[test]
+    fn a_path_domain_is_not_a_regex() {
+        let d = |v: &str| vec![v.to_string()];
+        // Metacharacters match themselves only.
+        assert!(!domains_match("https://other.test/a", &d("x.y|/")));
+        assert!(!domains_match("https://other.test/a", &d("(.*).test/")));
+        assert!(!domains_match("https://other.test/a", &d("x.test/")));
+        // Anchored at the host: the pattern in a query or path of another host.
+        assert!(!domains_match(
+            "https://other.test/?u=a.test/items/1",
+            &d("a.test/items/*")
+        ));
+        assert!(!domains_match(
+            "https://xa.test/items/1",
+            &d("a.test/items/*")
+        ));
+        assert!(domains_match(
+            "https://A.test/items/1",
+            &d("a.test/items/*")
+        ));
+        assert!(!domains_match(
+            "https://a.test/items/1",
+            &d("*.test/items/*")
+        ));
+        assert!(domains_match(
+            "https://b.a.test/items/1",
+            &d("*.a.test/items/*")
+        ));
     }
 
     #[test]

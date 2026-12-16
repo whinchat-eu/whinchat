@@ -511,12 +511,20 @@ fn str_at(t: &serde_json::Value, p: &str) -> String {
         .to_string()
 }
 
+type Facts = (AppFlags, String, String);
+static APP_FACTS: Mutex<Option<HashMap<String, Facts>>> = Mutex::new(None);
+
+/// Forget the app definitions read (signing out or in).
+pub(crate) fn forget_app_facts() {
+    if let Ok(mut c) = APP_FACTS.lock() {
+        *c = None;
+    }
+}
+
 /// What a tab needs from its app's definition: its menu flags and its
 /// icon (largeImageUrl, https only). Cached.
 pub(crate) async fn app_facts(client: &TeamsClient, app_id: &str) -> (AppFlags, String, String) {
-    type Facts = (AppFlags, String, String);
-    static CACHE: Mutex<Option<HashMap<String, Facts>>> = Mutex::new(None);
-    if let Some(v) = CACHE
+    if let Some(v) = APP_FACTS
         .lock()
         .ok()
         .and_then(|c| c.as_ref()?.get(app_id).cloned())
@@ -559,7 +567,7 @@ pub(crate) async fn app_facts(client: &TeamsClient, app_id: &str) -> (AppFlags, 
     let Some(v) = v else {
         return (AppFlags::default(), String::new(), String::new());
     };
-    if let Ok(mut c) = CACHE.lock() {
+    if let Ok(mut c) = APP_FACTS.lock() {
         c.get_or_insert_with(HashMap::new)
             .insert(app_id.to_string(), v.clone());
     }

@@ -542,6 +542,25 @@ pub async fn photo(
     Ok((!bytes.is_empty()).then(|| bytes.to_vec()))
 }
 
+type TflProfiles = std::collections::HashMap<String, (std::time::Instant, serde_json::Value)>;
+type TflInviters =
+    std::collections::HashMap<String, (std::time::Instant, Option<serde_json::Value>)>;
+/// Teams free profiles by MRI ([`tfl_profiles`]).
+static TFL_PROFILES: std::sync::Mutex<Option<TflProfiles>> = std::sync::Mutex::new(None);
+/// Teams free inviters by person and chat ([`tfl_inviter`]).
+static TFL_INVITERS: std::sync::Mutex<Option<TflInviters>> = std::sync::Mutex::new(None);
+
+/// Forget the Teams free profiles and inviters read (signing out or in:
+/// they are the account's).
+pub(crate) fn forget_tfl_profiles() {
+    *TFL_PROFILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    *TFL_INVITERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
 /// The picture cookie kept by [`picture_cookie`], with when it came.
 static PICTURE_COOKIE: std::sync::Mutex<Option<(String, std::time::Instant)>> =
     std::sync::Mutex::new(None);
@@ -926,15 +945,12 @@ pub fn with_listed_email(mut p: serde_json::Value) -> serde_json::Value {
 /// when they share it). Remembered for an hour, so every chat, roster and
 /// name lookup doesn't ask again.
 pub async fn tfl_profiles(client: &TeamsClient, mris: &[String]) -> Result<Vec<serde_json::Value>> {
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    type Cache = std::collections::HashMap<String, (Instant, serde_json::Value)>;
-    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     const TTL: Duration = Duration::from_secs(3600);
     let mut out = Vec::new();
     let mut want = Vec::new();
     {
-        let cache = CACHE
+        let cache = TFL_PROFILES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for m in mris {
@@ -974,7 +990,7 @@ pub async fn tfl_profiles(client: &TeamsClient, mris: &[String]) -> Result<Vec<s
         .flatten()
         .filter_map(tfl_profile_record)
         .collect();
-    let mut cache = CACHE
+    let mut cache = TFL_PROFILES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cache = cache.get_or_insert_with(Default::default);
@@ -998,15 +1014,12 @@ pub async fn tfl_inviter(
     mri: &str,
     thread: &str,
 ) -> Option<serde_json::Value> {
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    type Cache = std::collections::HashMap<String, (Instant, Option<serde_json::Value>)>;
-    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     if !crate::identity::is_consumer_mri(mri) || !thread.starts_with("19:") {
         return None;
     }
     let key = format!("{}|{thread}", mri.to_ascii_lowercase());
-    if let Some((_, v)) = CACHE
+    if let Some((_, v)) = TFL_INVITERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
@@ -1053,7 +1066,7 @@ pub async fn tfl_inviter(
             tracing::debug!("Teams free inviter: {e:#}");
             None
         });
-    CACHE
+    TFL_INVITERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get_or_insert_with(Default::default)

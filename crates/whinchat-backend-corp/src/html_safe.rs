@@ -36,6 +36,10 @@ use html5ever::tokenizer::{
 pub const MAX_DEPTH: usize = 64;
 /// How deep tables may nest.
 pub const MAX_TABLE_DEPTH: usize = 8;
+/// How many grid slots the table cells of one text may take together
+/// (`colspan` times `rowspan` for each cell); further cells are left out
+/// (their text stays).
+const MAX_TABLE_CELLS: usize = 10_000;
 /// The longest `data:` picture kept (bytes of its address).
 const MAX_DATA_IMAGE: usize = 8 * 1024 * 1024;
 
@@ -303,6 +307,8 @@ struct State {
     out: String,
     /// The tags written and not yet closed.
     open: Vec<&'static str>,
+    /// The grid slots the cells written so far take.
+    cells: usize,
     skip: Option<Skip>,
 }
 
@@ -366,6 +372,19 @@ impl Sanitizer {
                 && st.open.iter().filter(|t| **t == "table").count() >= MAX_TABLE_DEPTH)
         {
             return;
+        }
+        if matches!(name, "td" | "th") {
+            let span = |n: &str| {
+                attr(n)
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .filter(|n| (1..=1000).contains(n))
+                    .unwrap_or(1)
+            };
+            let slots = span("colspan") * span("rowspan");
+            if st.cells + slots > MAX_TABLE_CELLS {
+                return;
+            }
+            st.cells += slots;
         }
         let mut attrs = String::new();
         if name == "a" {
@@ -968,6 +987,18 @@ mod tests {
         assert_eq!(out.matches("<div>").count(), MAX_DEPTH);
         let tables = "<table><tr><td>".repeat(50);
         assert_eq!(clean(&tables).matches("<table>").count(), MAX_TABLE_DEPTH);
+    }
+
+    /// Table cells share a cap on their grid slots, so crafted spans
+    /// can't make a layout allocate a huge grid.
+    #[test]
+    fn table_grid_is_capped() {
+        let big = "<table><tr><td colspan=1000 rowspan=1000>x</td></tr></table>";
+        assert_eq!(clean(big), "<table><tr>x</tr></table>");
+        let many = "<table><tr>".to_string() + &"<td>x</td>".repeat(MAX_TABLE_CELLS + 5);
+        assert_eq!(clean(&many).matches("<td>").count(), MAX_TABLE_CELLS);
+        let spans = "<td colspan=100 rowspan=100>x</td>".repeat(3);
+        assert_eq!(clean(&spans).matches("<td ").count(), 1);
     }
 
     #[test]

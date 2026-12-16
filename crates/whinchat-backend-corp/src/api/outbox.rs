@@ -581,6 +581,21 @@ fn location_id(resp: &reqwest::Response) -> Option<String> {
 
 /// POST the message, retrying as Teams' transport does.
 pub async fn post(o: &Outgoing) -> PostResult {
+    post_in(o, crate::auth::oauth::session()).await
+}
+
+/// [`post`] for the sign-in session `started` (taken when the send began):
+/// once another session is current (signed out, or in as someone else),
+/// nothing more goes out, so the message never leaves under the next
+/// account's token.
+async fn post_in(o: &Outgoing, started: u64) -> PostResult {
+    let signed_out = || PostResult::Failed {
+        status: None,
+        body: "signed out".into(),
+    };
+    if crate::auth::oauth::session() != started {
+        return signed_out();
+    }
     let Ok(mut client) = TeamsClient::new().await else {
         return PostResult::Failed {
             status: None,
@@ -646,6 +661,9 @@ pub async fn post(o: &Outgoing) -> PostResult {
     let mut attempt = 0;
     let mut created = false;
     loop {
+        if crate::auth::oauth::session() != started {
+            return signed_out();
+        }
         let url = format!(
             "{}/v1/users/ME/conversations/{}/messages",
             client.chat_service_url(),
@@ -710,6 +728,9 @@ pub async fn post(o: &Outgoing) -> PostResult {
             return PostResult::Failed { status, body: text };
         };
         tokio::time::sleep(wait).await;
+        if crate::auth::oauth::session() != started {
+            return signed_out();
+        }
         if status == Some(401) {
             // The chat service refused the token: the one retry 401 gets
             // goes with a renewed one. TeamsClient::new alone renews only

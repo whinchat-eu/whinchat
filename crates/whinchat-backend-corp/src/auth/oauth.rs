@@ -97,7 +97,9 @@ fn forget_session_tokens() {
 
 /// What the API kept of the account in memory, process-wide: Teams free's
 /// picture cookie, the licence details, the chat syncs' state and your
-/// apps for link previews (they'd be another account's after a sign-in).
+/// apps for link previews, the chat code's rosters, one-on-one and
+/// backroom sets, read marks, the channels, tags and ECS settings (they'd
+/// be another account's after a sign-in).
 pub(crate) fn forget_account_caches() {
     // Tests sign in and out on many threads at once, and these caches
     // aren't per thread: only a test that asks for it clears them.
@@ -109,6 +111,13 @@ pub(crate) fn forget_account_caches() {
     crate::api::ecs::forget_fetched_license();
     crate::api::chat_sync::forget();
     crate::api::link_unfurl::forget_entitlements();
+    crate::api::link_unfurl::forget_index();
+    crate::api::chat::forget_account_state();
+    crate::api::messages::forget_read_positions();
+    crate::api::teams::forget_account_lists();
+    crate::api::directory::forget_tfl_profiles();
+    crate::api::tabs::forget_app_facts();
+    crate::api::ecs::forget_settings();
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1443,6 +1452,22 @@ mod device_sign_in_failure_tests {
 #[cfg_attr(ost_coverage, coverage(off))]
 mod logout_tests {
     use super::*;
+
+    #[test]
+    fn the_chat_codes_account_caches_can_be_forgotten() {
+        // (Not through forget_account_caches: that would clear the chat
+        // syncs' state under the tests running beside this one.)
+        crate::api::messages::remember_read_position("19:forget-test@thread.v2", 7);
+        assert_eq!(
+            crate::api::messages::known_read_position("19:forget-test@thread.v2"),
+            Some(7)
+        );
+        crate::api::messages::forget_read_positions();
+        assert_eq!(
+            crate::api::messages::known_read_position("19:forget-test@thread.v2"),
+            None
+        );
+    }
 
     /// A command-line logout removes the desktop's files of this account
     /// only: its timelines and state files, not another profile's.
