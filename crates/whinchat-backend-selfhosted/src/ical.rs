@@ -681,7 +681,7 @@ fn parse_rrule(v: &str) -> Option<Rrule> {
                 have_freq = true;
             }
             "INTERVAL" => {
-                r.interval = val.parse::<i64>().ok().filter(|n| (1..=1000).contains(n))?
+                r.interval = val.parse::<i64>().ok().filter(|n| (1..=1000).contains(n))?;
             }
             "COUNT" => r.count = Some(val.parse::<usize>().ok().filter(|n| *n >= 1)?),
             "UNTIL" => {
@@ -763,7 +763,7 @@ fn month_days(r: &Rrule, y: i64, m: i64, start_dom: i64) -> Vec<i64> {
             match ord {
                 None => out.extend(days_of_w),
                 Some(n) if n > 0 => {
-                    out.extend(days_of_w.get(usize::try_from(n - 1).unwrap_or(0)).copied())
+                    out.extend(days_of_w.get(usize::try_from(n - 1).unwrap_or(0)).copied());
                 }
                 Some(n) => {
                     let from_end = usize::try_from(-n).unwrap_or(0);
@@ -983,15 +983,15 @@ fn busy_status(c: &Component) -> BusyStatus {
 fn organizer_of(c: &Component) -> Option<String> {
     let p = c.prop("ORGANIZER")?;
     let name = p.param("CN").map(str::trim).filter(|n| !n.is_empty());
-    let name = name.map(ToString::to_string).or_else(|| {
+
+    name.map(ToString::to_string).or_else(|| {
         let v = p.value.trim();
         let v = v
             .strip_prefix("mailto:")
             .or_else(|| v.strip_prefix("MAILTO:"))
             .unwrap_or(v);
         (!v.is_empty()).then(|| v.to_string())
-    });
-    name
+    })
 }
 
 fn meeting_url(c: &Component) -> Option<String> {
@@ -1042,10 +1042,7 @@ pub fn events_in_range(root: &Component, range: TimeRange) -> Vec<Instance> {
     let events: Vec<(Vevent<'_>, String)> = comps
         .into_iter()
         .filter_map(|c| {
-            let uid = c
-                .prop("UID")
-                .map(|p| p.value.trim().to_string())
-                .unwrap_or_default();
+            let uid = c.prop("UID").map_or_default(|p| p.value.trim().to_string());
             vevent(c, &vtz).map(|v| (v, uid))
         })
         .collect();

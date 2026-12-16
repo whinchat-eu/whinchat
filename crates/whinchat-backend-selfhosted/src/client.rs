@@ -136,7 +136,7 @@ pub struct Req {
     timeout: Duration,
     /// Request headers beyond the standard ones (the calendar's `Depth`, `If-Match`).
     headers: Vec<(&'static str, String)>,
-    /// A raw body with its content type (WebDAV XML, iCalendar).
+    /// A raw body with its content type (`WebDAV` XML, iCalendar).
     raw: Option<(Vec<u8>, &'static str)>,
     /// An `Accept` other than JSON.
     accept: Option<&'static str>,
@@ -160,7 +160,7 @@ impl Req {
             accept: None,
         }
     }
-    /// A WebDAV method (`PROPFIND`, `REPORT`, ...).
+    /// A `WebDAV` method (`PROPFIND`, `REPORT`, ...).
     pub fn dav(
         method: &'static str,
         path: &str,

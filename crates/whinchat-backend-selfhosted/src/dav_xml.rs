@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the Whinchat contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The XML of WebDAV and CalDAV: reading a `multistatus` answer, and writing
+//! The XML of `WebDAV` and `CalDAV`: reading a `multistatus` answer, and writing
 //! the few requests this backend sends.
 //!
 //! The answer is untrusted. The reader refuses a document type declaration
@@ -246,8 +246,7 @@ pub fn multistatus(xml: &[u8]) -> Result<Vec<DavResponse>, XmlError> {
         let mut resp = DavResponse {
             href: r
                 .child("href")
-                .map(|h| h.text.trim().to_string())
-                .unwrap_or_default(),
+                .map_or_default(|h| h.text.trim().to_string()),
             status: r.child("status").and_then(|s| status_code(s.text.trim())),
             props: Vec::new(),
         };
@@ -314,4 +313,93 @@ pub fn calendar_query(start: &str, end: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?><c:calendar-query {NS}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="{start}" end="{end}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(body: &str) -> String {
+        format!(
+            r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{body}</d:multistatus>"#
+        )
+    }
+
+    #[test]
+    fn a_multistatus_reads_into_responses() {
+        let x = ms(r"<d:response><d:href>/a/</d:href>
+               <d:propstat><d:prop><d:displayname>Work &amp; Home &#65;</d:displayname><c:calendar-data><![CDATA[BEGIN:X <&>]]></c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+               <d:propstat><d:prop><d:getetag/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>
+               <d:response><d:href>/gone</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>");
+        let r = multistatus(x.as_bytes()).unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].href, "/a/");
+        assert_eq!(r[0].text("displayname"), Some("Work & Home A"));
+        assert_eq!(r[0].text_raw("calendar-data"), Some("BEGIN:X <&>"));
+        assert!(
+            r[0].prop("getetag").is_none(),
+            "a 404 property is not there"
+        );
+        assert_eq!(r[1].status, Some(404));
+        assert!(r[1].props.is_empty());
+    }
+
+    #[test]
+    fn a_doctype_and_foreign_entities_are_refused() {
+        let doc = r#"<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e "boom">]><d:multistatus xmlns:d="DAV:"/>"#;
+        assert_eq!(multistatus(doc.as_bytes()).unwrap_err(), XmlError::Doctype);
+        // An entity reference without a DOCTYPE is not defined: refused.
+        let x = ms("<d:response><d:href>&e;</d:href></d:response>");
+        assert_eq!(multistatus(x.as_bytes()).unwrap_err(), XmlError::Entity);
+        let x = ms("<d:response><d:href>&#0;</d:href></d:response>");
+        assert!(multistatus(x.as_bytes()).is_err());
+        let x = ms("<d:response><d:href>&#xD800;</d:href></d:response>");
+        assert!(multistatus(x.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn size_depth_and_count_are_bounded() {
+        assert_eq!(
+            parse_tree(&vec![b' '; MAX_XML + 1]).unwrap_err(),
+            XmlError::TooLarge
+        );
+        let deep = format!(
+            "{}{}",
+            "<a>".repeat(MAX_DEPTH + 2),
+            "</a>".repeat(MAX_DEPTH + 2)
+        );
+        assert_eq!(parse_tree(deep.as_bytes()).unwrap_err(), XmlError::TooDeep);
+        let many = format!("<a>{}</a>", "<b/>".repeat(MAX_NODES + 1));
+        assert_eq!(
+            parse_tree(many.as_bytes()).unwrap_err(),
+            XmlError::TooManyNodes
+        );
+        let attrs: String = (0..40).map(|i| format!(" a{i}=\"1\"")).collect();
+        assert!(parse_tree(format!("<a{attrs}/>").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn malformed_documents_are_errors() {
+        for bad in [
+            "", "   ", "<a>", "<a></b>", "</a>", "<a/><b/>", "not xml", "<a x=1/>", "\u{0}",
+        ] {
+            assert!(parse_tree(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            parse_tree(&[0xff, 0xfe, b'<']).unwrap_err(),
+            XmlError::NotUtf8
+        );
+        // Another root than multistatus.
+        assert!(multistatus(b"<a/>").is_err());
+    }
+
+    #[test]
+    fn requests_escape_what_they_carry() {
+        let q = calendar_query("20261216T000000Z", "\"><x/>");
+        assert!(q.contains("&quot;&gt;&lt;x/&gt;"));
+        assert!(parse_tree(q.as_bytes()).is_ok());
+        for body in [propfind_principal(), propfind_home(), propfind_calendars()] {
+            assert!(parse_tree(body.as_bytes()).is_ok());
+        }
+    }
 }

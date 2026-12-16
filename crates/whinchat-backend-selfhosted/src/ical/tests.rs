@@ -477,7 +477,7 @@ fn a_new_object_reads_back_and_is_folded() {
     let v = all(&text, WIDE);
     assert_eq!(v.len(), 1);
     let e = &v[0].event;
-    assert_eq!(e.title, ev.title.as_ref().map(|t| t.replace('\n', "\n")));
+    assert_eq!(e.title, ev.title.clone());
     assert_eq!((e.start_ms, e.end_ms), (ev.start_ms, ev.end_ms));
     assert_eq!(e.busy_status, BusyStatus::Tentative);
     assert_eq!(e.location, ev.location);
@@ -566,7 +566,7 @@ fn nothing_panics_on_scrambled_input() {
     let mut seed = 0x1234_5678_u64;
     for _ in 0..3000 {
         let mut b = bytes.to_vec();
-        for _ in 0..(1 + seed % 6) {
+        for _ in 0..=(seed % 6) {
             seed = seed
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);

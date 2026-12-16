@@ -154,6 +154,8 @@ async fn wait_for(s: &mut BoxStream<'static, Event>, mut f: impl FnMut(&Event) -
     .expect("event did not arrive in time")
 }
 
+mod calendar;
+
 // ---------------------------------------------------------------- sign-in
 
 fn flow(mock: &Mock, poll: Vec<Resp>) {

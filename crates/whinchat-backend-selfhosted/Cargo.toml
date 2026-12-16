@@ -42,6 +42,10 @@ test-support = ["whinchat-tls/test-server"]
 name = "integration"
 required-features = ["test-support"]
 
+[[test]]
+name = "calendar_integration"
+required-features = ["test-support"]
+
 [lints]
 workspace = true
 

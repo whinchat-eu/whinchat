@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright the Whinchat contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Calendars of a Nextcloud server through CalDAV (RFC 4791), with the same
+//! Calendars of a Nextcloud server through `CalDAV` (RFC 4791), with the same
 //! app password as Talk and on the same host.
 //!
 //! - Discovery: `PROPFIND` of `/remote.php/dav/` for the user's principal,

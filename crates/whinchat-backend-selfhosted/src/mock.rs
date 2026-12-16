@@ -45,6 +45,8 @@ pub struct Resp {
     pub status: u16,
     pub body: String,
     pub delay: Duration,
+    /// Headers beyond the content type and length (`ETag`).
+    pub headers: Vec<(String, String)>,
 }
 
 pub fn resp(status: u16, body: &str) -> Resp {
@@ -52,6 +54,7 @@ pub fn resp(status: u16, body: &str) -> Resp {
         status,
         body: body.to_string(),
         delay: Duration::ZERO,
+        headers: Vec::new(),
     }
 }
 
@@ -64,6 +67,11 @@ pub fn ocs(data: &str) -> Resp {
 }
 
 impl Resp {
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
     pub fn delayed(mut self, d: Duration) -> Self {
         self.delay = d;
         self
@@ -147,8 +155,13 @@ fn handle(mut s: impl Read + Write, routes: &Mutex<Vec<Route>>, log: &Mutex<Vec<
     } else {
         &answer.body
     };
+    let extra: String = answer
+        .headers
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}\r\n"))
+        .collect();
     let text = format!(
-        "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {} X\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
         answer.status,
         body.len()
     );
