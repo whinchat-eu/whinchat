@@ -2,12 +2,13 @@
 
 mod bridge;
 mod core;
-mod corp;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
+use whinchat_backend_corp::CorpFactory;
+use whinchat_backend_selfhosted::TalkFactory;
 use whinchat_protocol::BackendFactory;
 
 use crate::core::demo::DemoFactory;
@@ -16,7 +17,20 @@ use crate::core::{CoreConfig, LocalPaths};
 
 /// The real backends. A further backend is one more line here.
 fn registry() -> Vec<Arc<dyn BackendFactory>> {
-    vec![Arc::new(corp::CorpFactory)]
+    vec![Arc::new(CorpFactory), Arc::new(TalkFactory::new())]
+}
+
+/// Where each backend keeps what is stored for a profile, for
+/// `deleteAllLocalData`: the config folder of a corporate profile, the
+/// profile file of a Talk profile. The first account's profile (`""`) is the
+/// backend's own config folder: signing out empties it, nothing removes it.
+fn profile_dir() -> core::ProfileDir {
+    let talk = TalkFactory::new();
+    Arc::new(move |backend, profile| match backend {
+        "corp" if !profile.is_empty() => whinchat_backend_corp::config::profile_dir(profile).ok(),
+        "talk" => talk.profile_file(profile),
+        _ => None,
+    })
 }
 
 fn local_paths(options: &Options) -> LocalPaths {
@@ -32,12 +46,14 @@ fn local_paths(options: &Options) -> LocalPaths {
             ..LocalPaths::default()
         };
     }
-    match &options.settings {
+    let mut paths = match &options.settings {
         // Another settings file: its directory is the only place Whinchat
         // writes to and deletes from.
         Some(path) => LocalPaths::beside(path.clone(), Vec::new()),
         None => LocalPaths::standard(&|name| std::env::var(name).ok()),
-    }
+    };
+    paths.profile_dir = Some(profile_dir());
+    paths
 }
 
 fn main() {
@@ -101,5 +117,27 @@ fn main() {
     }
     if let Some(app) = app.as_mut() {
         std::process::exit(app.exec());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_profile_folders_are_the_backends_own_and_never_the_first_accounts() {
+        let dir = profile_dir();
+        assert!(dir("corp", "").is_none());
+        assert!(dir("corp", "../x").is_none());
+        assert!(dir("corp", "acct-1").is_some_and(|p| p.ends_with("profiles/acct-1")));
+        assert!(dir("talk", "acct-1").is_some_and(|p| p.ends_with("talk/acct-1.json")));
+        assert!(dir("talk", "../x").is_none() && dir("talk", "").is_none());
+        assert!(dir("other", "acct-1").is_none());
+    }
+
+    #[test]
+    fn both_backends_are_registered() {
+        let ids: Vec<_> = registry().iter().map(|f| f.id()).collect();
+        assert_eq!(ids, ["corp", "talk"]);
     }
 }

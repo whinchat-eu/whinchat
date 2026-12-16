@@ -32,6 +32,8 @@ pub struct AccountMeta {
     pub id: String,
     pub backend: String,
     /// Names the backend instance's storage; generated, never user input.
+    /// Empty for a sign-in from before the interface had accounts: the
+    /// backend's first one.
     pub profile: String,
     /// The person's name for the account; empty until suggested.
     pub label: String,
@@ -80,6 +82,12 @@ pub fn valid_name(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A profile name: [`valid_name`], or empty for the first account of a
+/// backend (an existing sign-in from before the interface had accounts).
+pub fn valid_profile(s: &str) -> bool {
+    s.is_empty() || valid_name(s)
 }
 
 /// `#rrggbb` in lower case, or `None`.
@@ -146,7 +154,7 @@ impl AccountMeta {
     fn from_json(v: &Value, areas: &[Area]) -> Option<Self> {
         let backend = v.get("backend")?.as_str()?;
         let profile = v.get("profile")?.as_str()?;
-        if !valid_name(backend) || !valid_name(profile) {
+        if !valid_name(backend) || !valid_profile(profile) {
             return None;
         }
         let text = |k: &str| v.get(k).and_then(Value::as_str);
@@ -265,7 +273,7 @@ mod tests {
     #[test]
     fn save_then_load_round_trips_and_the_file_is_private() {
         let dir = temp_dir("store-roundtrip");
-        let path = dir.join("accounts.json");
+        let path = dir.join("gui-accounts.json");
         sample().save(&path).unwrap();
         assert_eq!(StoreData::load(&path), sample());
         #[cfg(unix)]
@@ -279,7 +287,7 @@ mod tests {
     #[test]
     fn missing_big_or_broken_files_give_an_empty_store() {
         let dir = temp_dir("store-broken");
-        let path = dir.join("accounts.json");
+        let path = dir.join("gui-accounts.json");
         assert_eq!(StoreData::load(&path), StoreData::default());
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(StoreData::load(&path), StoreData::default());
@@ -359,6 +367,8 @@ mod tests {
                 && !valid_name("a/b")
                 && !valid_name("")
                 && !valid_name("a b")
+                && valid_profile("")
+                && !valid_profile("a/b")
         );
     }
 }

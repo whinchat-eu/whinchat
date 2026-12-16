@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-backend-corp = { path = "../whinchat-backend-corp" }
+whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }

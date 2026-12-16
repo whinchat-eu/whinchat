@@ -210,7 +210,8 @@ impl LocalPaths {
         let mut roots = roots;
         roots.push(dir.clone());
         Self {
-            store: Some(dir.join("accounts.json")),
+            // Not `accounts.json`: the corporate backend keeps its own list there.
+            store: Some(dir.join("gui-accounts.json")),
             traffic: Some(dir.join("traffic.jsonl")),
             extra: vec![dir.join("chat-names.json")],
             settings: Some(settings),
