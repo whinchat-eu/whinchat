@@ -2,7 +2,7 @@
 
 The Qt Quick front end (`crates/whinchat-gui`) is split in three layers. This
 file is the binding interface between the last two: the Rust bridge and the QML.
-QML can be written from this file alone.
+QML can be written from this file alone; `docs/gui-contract-requests.md` lists what the first QML implementation found missing.
 
 1. **Core** (`src/core/`, no Qt): talks to backends through the `Backend` /
    `BackendFactory` traits only, holds the application state, runs on a tokio
@@ -64,7 +64,7 @@ are the usual `<name>Changed`.
 | `signInCode` | string | device code to type there (empty for the browser flow) |
 | `signInBackend` | string | backend id of the running sign-in, `""` when idle |
 | `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
-| `backendsJson` | string | `[{"id":"corp","needsServer":false,"kinds":["work","personal"]}]` backends that can be added; `needsServer` means `beginSignIn` needs a server address; `kinds` empty means no choice |
+| `backendsJson` | string | `[{"id":"corp","needsServer":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"kinds":[]}]` backends that can be added; `needsServer` means `beginSignIn` needs a server address; `kinds` empty means no choice |
 | `currentArea` | string | selected area id, `""` = All |
 | `allUnread` | int | unread of all accounts |
 | `currentKey` | string | key of the selected conversation, `""` when none |
@@ -292,7 +292,7 @@ must add:
   connections, load external content only on click, notifications without
   content, delete all local data + confirmation), external content placeholder
   and "load" button, add-account dialog (backend, kind, server address).
-  Names are the QML agent's choice; `tools/check-gui-texts.sh` must skip `core-`.
+  The QML sets the names (see `qml/` and `locales/*/gui.ftl`); `tools/check-gui-texts.sh` must skip `core-`.
 
 ## `--screenshot` hook
 
@@ -335,7 +335,7 @@ Events of the demo backends include traffic records, so `TrafficModel` fills.
 - Colours, spacing, radii and fonts come from the `Theme` singleton only.
   Account colours are data (`#rrggbb` from the model); derive text colour for
   badges from their luminance in `Util`.
-- Icons are Phosphor SVGs in `qml/assets/icons/`, tinted by the theme.
+- Icons are Phosphor SVGs in `qml/assets/icons/`, tinted by the theme, except `security-*.svg` (the four protection levels): original Whinchat drawings, see `THIRD-PARTY-LICENSES.md`. Shields are reserved for verification.
 - Hide what an account cannot do (`cap*`); never disable with an explanation
   unless a design says so.
 - The UI never parses ids; it passes them back as received.
