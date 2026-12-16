@@ -42,7 +42,7 @@ where
     let request = request.into_client_request()?;
     // The account's guard decides like it does for the HTTP clients (TLS,
     // data sheet, key exchange) and logs the connection.
-    let guard = crate::security::Guard::global();
+    let guard = crate::security::Guard::current();
     let uri = request.uri();
     let (scheme, host) = (
         uri.scheme_str().unwrap_or_default().to_string(),

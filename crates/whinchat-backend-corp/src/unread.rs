@@ -18,15 +18,25 @@ use std::sync::{Arc, Mutex, PoisonError};
 use whinchat_protocol::{ConversationId, Event};
 
 use crate::event_hub;
+use crate::instance::Scoped;
 
 /// The unread count per conversation, as far as known. A clone shares it.
 #[derive(Clone, Default)]
 pub struct UnreadTracker(Arc<Mutex<HashMap<String, u32>>>);
 
+/// The tracker of each instance.
+static TRACKER: Scoped<UnreadTracker> = Scoped::new(UnreadTracker::new);
+
 impl UnreadTracker {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The current instance's tracker (see [`crate::instance`]).
+    #[must_use]
+    pub fn current() -> Self {
+        TRACKER.clone()
     }
 
     fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, u32>> {

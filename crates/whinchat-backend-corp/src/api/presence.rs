@@ -3,6 +3,7 @@
 
 //! Presence API for Microsoft Teams
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
@@ -400,16 +401,15 @@ pub struct EndpointState {
 }
 
 fn state() -> &'static tokio::sync::watch::Sender<EndpointState> {
-    static S: std::sync::OnceLock<tokio::sync::watch::Sender<EndpointState>> =
-        std::sync::OnceLock::new();
-    S.get_or_init(|| {
+    static S: Scoped<tokio::sync::watch::Sender<EndpointState>> = Scoped::new(|| {
         tokio::sync::watch::channel(EndpointState {
             epid: None,
             locked: false,
             call: CallState::NotInCall,
         })
         .0
-    })
+    });
+    &S
 }
 
 /// Watch this endpoint's presence state (the Trouter loop sends
@@ -419,9 +419,8 @@ pub fn changes() -> tokio::sync::watch::Receiver<EndpointState> {
 }
 
 fn last_success() -> &'static std::sync::Mutex<Option<std::time::Instant>> {
-    static T: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
-        std::sync::OnceLock::new();
-    T.get_or_init(Default::default)
+    static T: Scoped<std::sync::Mutex<Option<std::time::Instant>>> = Scoped::new(Default::default);
+    &T
 }
 
 /// The machine was locked or unlocked (logind), as Teams' host reports it.
@@ -471,16 +470,15 @@ pub async fn set_call_state(http: &reqwest::Client, call: CallState) {
 /// people tagged Notify when available (Teams' `PresenceSyncStrategy`
 /// follows both), lowercase MRIs.
 fn followed() -> &'static std::sync::Mutex<Vec<String>> {
-    static F: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
-    F.get_or_init(Default::default)
+    static F: Scoped<std::sync::Mutex<Vec<String>>> = Scoped::new(Default::default);
+    &F
 }
 
 /// The connected socket's push address (`<surl>unifiedPresenceService`)
 /// and endpoint id, while a socket is up.
 fn push_target() -> &'static std::sync::Mutex<Option<(String, String)>> {
-    static T: std::sync::OnceLock<std::sync::Mutex<Option<(String, String)>>> =
-        std::sync::OnceLock::new();
-    T.get_or_init(Default::default)
+    static T: Scoped<std::sync::Mutex<Option<(String, String)>>> = Scoped::new(Default::default);
+    &T
 }
 
 /// Where the presence service pushes to a socket at `surl`: Teams'
@@ -549,7 +547,7 @@ async fn subscribe(http: &reqwest::Client, epid: &str, body: &serde_json::Value)
 /// (`follow`) waits for the socket's first, purging, subscription, so the
 /// service never purges what it just added.
 fn subscriptions_turn() -> &'static tokio::sync::Mutex<()> {
-    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static TURN: Scoped<tokio::sync::Mutex<()>> = Scoped::new(|| tokio::sync::Mutex::const_new(()));
     &TURN
 }
 

@@ -8,7 +8,7 @@
 //! eisbaw/ost#10 and eisbaw/ost#89. This version uses a broadcast channel,
 //! so each subscriber is woken per event instead of polling a queue.
 
-use std::sync::OnceLock;
+use crate::instance::Scoped;
 
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -52,9 +52,10 @@ pub struct Event {
 /// Events buffered per slow subscriber before the oldest are dropped.
 const CAPACITY: usize = 1024;
 
+/// The current instance's hub: another instance's events never reach it.
 fn sender() -> &'static broadcast::Sender<Event> {
-    static TX: OnceLock<broadcast::Sender<Event>> = OnceLock::new();
-    TX.get_or_init(|| broadcast::channel(CAPACITY).0)
+    static TX: Scoped<broadcast::Sender<Event>> = Scoped::new(|| broadcast::channel(CAPACITY).0);
+    &TX
 }
 
 /// Publish one event. Never blocks; with no subscribers it is dropped.

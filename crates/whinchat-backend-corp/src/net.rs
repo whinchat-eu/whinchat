@@ -9,6 +9,7 @@
 //! by its method, host and the first segments of its path (no query), a
 //! token mint by its scope.
 
+use crate::instance::Scoped;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,9 +20,9 @@ use std::time::Instant;
 pub const TARGET: &str = "ost_net";
 
 /// Connections opened (TCP and TLS) by the clients that count them.
-static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+static CONNECTIONS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
 /// Requests sent through [`TimedSend`].
-static REQUESTS: AtomicU64 = AtomicU64::new(0);
+static REQUESTS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
 
 /// How many connections the counted clients have opened so far.
 pub fn connections() -> u64 {
@@ -115,21 +116,59 @@ where
     }
 }
 
-/// The connector layer that holds every new connection to the account's
-/// [`Guard`](crate::security::Guard): a connection without TLS (unless the
-/// policy allows it), to a host that is not in the data sheet, to a host of
-/// a feature that is switched off, or without the post-quantum key exchange
-/// the policy asks for is refused with a [`Refusal`](crate::security::Refusal)
-/// before it is opened; any other is logged as a
-/// [`TrafficRecord`](whinchat_protocol::TrafficRecord). This is the one
-/// place HTTP connections are decided and logged (the WebSocket's is
+/// The connector layer that holds every new connection to the
+/// [`Guard`](crate::security::Guard) of the instance it was made for: a
+/// connection without TLS (unless the policy allows it), to a host that is
+/// not in the data sheet, to a host of a feature that is switched off, or
+/// without the post-quantum key exchange the policy asks for is refused with
+/// a [`Refusal`](crate::security::Refusal) before it is opened. Any other is
+/// logged as [`TrafficRecord`](whinchat_protocol::TrafficRecord)s: one when
+/// it opens (0 bytes) and one when it closes, with the bytes it carried
+/// (see [`crate::tcp_stats`] for where the counts come from). This is the
+/// one place HTTP connections are decided and logged (the WebSocket's is
 /// [`crate::trouter::websocket::connect_with_timeout`], which asks the same
 /// guard).
 ///
-/// The record's byte counts are 0: reqwest hands the connection on as an
-/// opaque type that can't be wrapped to count its bytes.
+/// The guard is resolved when a connection is made, from the instance the
+/// layer was made for, not from the task that happens to run it: hyper
+/// finishes some connections on tasks of its own, which carry no instance.
 #[derive(Clone)]
-pub struct GuardLayer(pub crate::security::Guard);
+pub struct GuardLayer(Source);
+
+/// Where a layer finds its guard.
+#[derive(Clone)]
+enum Source {
+    Guard(crate::security::Guard),
+    Instance(std::sync::Weak<crate::instance::Instance>),
+}
+
+impl Source {
+    /// The guard now; `None` when the instance is gone (nothing is
+    /// connected then).
+    fn guard(&self) -> Option<crate::security::Guard> {
+        match self {
+            Self::Guard(g) => Some(g.clone()),
+            Self::Instance(i) => i.upgrade().map(|i| i.run(crate::security::Guard::current)),
+        }
+    }
+}
+
+impl GuardLayer {
+    /// A layer that asks `guard` (tests).
+    #[must_use]
+    pub fn fixed(guard: crate::security::Guard) -> Self {
+        Self(Source::Guard(guard))
+    }
+
+    /// A layer that asks the guard of the current instance (see
+    /// [`crate::instance`]), whichever task connects.
+    #[must_use]
+    pub fn for_current_instance() -> Self {
+        Self(Source::Instance(std::sync::Arc::downgrade(
+            &crate::instance::Instance::current(),
+        )))
+    }
+}
 
 impl<S> tower_layer::Layer<S> for GuardLayer {
     type Service = GuardService<S>;
@@ -137,7 +176,7 @@ impl<S> tower_layer::Layer<S> for GuardLayer {
     fn layer(&self, inner: S) -> Self::Service {
         GuardService {
             inner,
-            guard: self.0.clone(),
+            source: self.0.clone(),
         }
     }
 }
@@ -145,7 +184,39 @@ impl<S> tower_layer::Layer<S> for GuardLayer {
 #[derive(Clone)]
 pub struct GuardService<S> {
     inner: S,
+    source: Source,
+}
+
+/// How often a connection's counters are read for its closing record.
+#[cfg(not(test))]
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+#[cfg(test)]
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Logs the closing record of the connection `local` to `remote` when the
+/// kernel says it is over, with the bytes it last counted.
+fn watch_until_closed(
     guard: crate::security::Guard,
+    host: String,
+    local: std::net::SocketAddr,
+    remote: std::net::SocketAddr,
+) {
+    tokio::spawn(async move {
+        let mut last = (0, 0);
+        loop {
+            tokio::time::sleep(WATCH_EVERY).await;
+            match crate::tcp_stats::bytes(local, remote) {
+                Some(b) => {
+                    last = (b.sent, b.received);
+                    if !b.established {
+                        break;
+                    }
+                }
+                None => break,
+            }
+        }
+        guard.record(&host, last.0, last.1);
+    });
 }
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -177,7 +248,7 @@ impl<S, R> tower_service::Service<R> for GuardService<S>
 where
     S: tower_service::Service<R, Error = BoxError> + Clone + Send + 'static,
     S::Future: Send + 'static,
-    S::Response: Send + 'static,
+    S::Response: hyper_util::client::legacy::connect::Connection + Send + 'static,
     R: std::fmt::Debug + Send + 'static,
 {
     type Response = S::Response;
@@ -190,20 +261,24 @@ where
 
     fn call(&mut self, req: R) -> Self::Future {
         let target = target_of(&format!("{req:?}"));
-        let guard = self.guard.clone();
+        let source = self.source.clone();
         // (The service that was polled ready is the one that is called.)
         let spare = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, spare);
         Box::pin(async move {
-            let Some((scheme, host, port)) = target else {
+            let (Some((scheme, host, port)), Some(guard)) = (target, source.guard()) else {
                 return Err(crate::security::Refusal::Unreadable.into());
             };
             guard.check_connect(&scheme, &host, port).await?;
-            let r = inner.call(req).await;
-            if r.is_ok() {
-                guard.record(&host, 0, 0);
+            let conn = inner.call(req).await?;
+            guard.record(&host, 0, 0);
+            let mut extras = http::Extensions::new();
+            use hyper_util::client::legacy::connect::Connection as _;
+            conn.connected().get_extras(&mut extras);
+            if let Some(info) = extras.get::<hyper_util::client::legacy::connect::HttpInfo>() {
+                watch_until_closed(guard, host, info.local_addr(), info.remote_addr());
             }
-            r
+            Ok(conn)
         })
     }
 }

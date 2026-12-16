@@ -14,6 +14,7 @@
 //! - Copy link: Teams' channel deep link;
 //! - Get email address: the middle tier's `beta/channels/{id}/email`.
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result, bail};
 
 use super::client::TeamsClient;
@@ -1147,7 +1148,7 @@ pub async fn channel_people(
     use std::collections::HashMap;
     use std::sync::Mutex;
     type Entry = (std::time::Instant, Vec<(String, String)>);
-    static CACHE: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
+    static CACHE: Scoped<Mutex<Option<HashMap<String, Entry>>>> = Scoped::new(|| Mutex::new(None));
     if let Some((at, v)) = CACHE
         .lock()
         .ok()
@@ -2472,7 +2473,7 @@ pub async fn mention_channels(
     use std::collections::HashMap;
     use std::sync::Mutex;
     type Entry = (std::time::Instant, serde_json::Value);
-    static CACHE: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
+    static CACHE: Scoped<Mutex<Option<HashMap<String, Entry>>>> = Scoped::new(|| Mutex::new(None));
     anyhow::ensure!(
         team_thread.starts_with("19:")
             && (team_thread.ends_with("@thread.tacv2") || team_thread.ends_with("@thread.skype")),

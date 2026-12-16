@@ -13,8 +13,8 @@
 //! Everything else (card images, link previews and other third-party
 //! addresses) is fetched without credentials, or not at all.
 
+use crate::instance::Scoped;
 use anyhow::{Result, bail};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Which token a request carries.
@@ -298,9 +298,7 @@ pub(crate) fn shared_builder() -> reqwest::ClientBuilder {
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connector_layer(crate::net::ConnectionLog)
         // (The outermost layer: it decides before anything is connected.)
-        .connector_layer(crate::net::GuardLayer(
-            crate::security::Guard::global().clone(),
-        ))
+        .connector_layer(crate::net::GuardLayer::for_current_instance())
 }
 
 /// The token clients' settings: [`redirect_policy`], and https only: the
@@ -321,7 +319,8 @@ fn token_builder() -> reqwest::ClientBuilder {
 /// scheme. Local helpers that serve <http://127.0.0.1> (live
 /// streaming, the diagnostics viewer) build their own clients.
 ///
-/// One client for the whole process (a clone shares it): its connections
+/// One client for each instance (a clone shares it; an instance's guard
+/// and connections are its own): its connections
 /// and TLS sessions are kept and reused, so a request to a host asked
 /// before needs no new handshake. A server that goes quiet for
 /// [`READ_TIMEOUT`] fails the request; uploads use [`transfer_client`].
@@ -330,15 +329,13 @@ pub fn http_client() -> reqwest::Client {
     if let Some(c) = test_route::client(token_builder().read_timeout(READ_TIMEOUT)) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            token_builder()
-                .read_timeout(READ_TIMEOUT)
-                .build()
-                .expect("the https-only Teams HTTP client")
-        })
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> = Scoped::new(|| {
+        token_builder()
+            .read_timeout(READ_TIMEOUT)
+            .build()
+            .expect("the https-only Teams HTTP client")
+    });
+    CLIENT.clone()
 }
 
 /// [`http_client`] without its read timeout, for requests that send or
@@ -350,14 +347,12 @@ pub fn transfer_client() -> reqwest::Client {
     if let Some(c) = test_route::client(token_builder()) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            token_builder()
-                .build()
-                .expect("the https-only Teams transfer client")
-        })
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> = Scoped::new(|| {
+        token_builder()
+            .build()
+            .expect("the https-only Teams transfer client")
+    });
+    CLIENT.clone()
 }
 
 /// A shared client for requests that carry no token (public pictures and
@@ -368,10 +363,9 @@ pub fn plain_client() -> reqwest::Client {
     if let Some(c) = test_route::client(plain_builder()) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| plain_builder().build().expect("the plain HTTP client"))
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> =
+        Scoped::new(|| plain_builder().build().expect("the plain HTTP client"));
+    CLIENT.clone()
 }
 
 /// [`plain_client`]'s settings: up to ten redirects, never from https to
@@ -401,15 +395,13 @@ pub fn https_plain_client() -> reqwest::Client {
     if let Some(c) = test_route::client(plain_builder().https_only(true)) {
         return c;
     }
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            plain_builder()
-                .https_only(true)
-                .build()
-                .expect("the https-only plain HTTP client")
-        })
-        .clone()
+    static CLIENT: Scoped<reqwest::Client> = Scoped::new(|| {
+        plain_builder()
+            .https_only(true)
+            .build()
+            .expect("the https-only plain HTTP client")
+    });
+    CLIENT.clone()
 }
 
 /// Whether a redirect to a `scheme` address may be followed: a chain that

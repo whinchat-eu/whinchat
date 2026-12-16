@@ -109,7 +109,7 @@ fn client(g: &Guard, server: &Server) -> reqwest::Client {
         )
         .resolve(HOST, SocketAddr::from(([127, 0, 0, 1], server.port)))
         .no_proxy()
-        .connector_layer(GuardLayer(g.clone()))
+        .connector_layer(GuardLayer::fixed(g.clone()))
         .build()
         .unwrap()
 }
@@ -241,6 +241,38 @@ async fn a_listed_host_is_connected_and_logged_without_its_address() {
     // A second request goes over the kept connection: no new record.
     assert_eq!(get(&c, server.port).await.unwrap(), "ok");
     assert_eq!(g.traffic().recent().len(), 1);
+}
+
+/// The closing record carries what the connection carried.
+#[tokio::test]
+async fn a_closed_connection_logs_its_bytes() {
+    let server = serve(|_| ());
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let c = client(&g, &server);
+    assert_eq!(get(&c, server.port).await.unwrap(), "ok");
+    // (the watcher reads the counts every few milliseconds in tests)
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    let open = g.traffic().recent();
+    assert_eq!(open.len(), 1);
+    assert_eq!((open[0].bytes_out, open[0].bytes_in), (0, 0));
+    drop(c);
+    let mut log = g.traffic().recent();
+    for _ in 0..100 {
+        if log.len() > 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        log = g.traffic().recent();
+    }
+    assert_eq!(log.len(), 2, "one record at open, one at close");
+    let closing = &log[1];
+    assert_eq!(
+        (closing.host.as_str(), closing.feature.as_str()),
+        (HOST, "messages")
+    );
+    // The request and the answer, TLS records and handshake included.
+    assert!(closing.bytes_out > 100, "sent {}", closing.bytes_out);
+    assert!(closing.bytes_in > 100, "received {}", closing.bytes_in);
 }
 
 #[tokio::test]

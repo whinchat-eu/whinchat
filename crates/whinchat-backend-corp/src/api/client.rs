@@ -1025,6 +1025,7 @@ impl TeamsClient {
 /// a host's gate stays closed until then, and each further 429 in a row
 /// lengthens it. Any other reply opens it.
 pub mod chat_gate {
+    use crate::instance::Scoped;
     use std::collections::HashMap;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -1034,7 +1035,7 @@ pub mod chat_gate {
         refusals: u32,
     }
 
-    static GATES: Mutex<Option<HashMap<String, Gate>>> = Mutex::new(None);
+    static GATES: Scoped<Mutex<Option<HashMap<String, Gate>>>> = Scoped::new(|| Mutex::new(None));
 
     /// A wait this short is waited out rather than refused.
     const WAIT_OUT: Duration = Duration::from_secs(2);

@@ -139,7 +139,7 @@ pub async fn fetch(client: &TeamsClient, url: &str) -> Result<Option<UrlPreview>
     // (An optional connected experience the organization's policy or the
     // person may turn off; neither is asked then.)
     if excluded(url)
-        || !crate::security::Guard::global()
+        || !crate::security::Guard::current()
             .feature_allowed(whinchat_protocol::privacy::feature::LINK_PREVIEWS)
     {
         return Ok(None);

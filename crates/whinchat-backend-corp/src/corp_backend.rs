@@ -3,20 +3,25 @@
 
 //! [`CorpBackend`]: the [`whinchat_protocol::Backend`] of this crate.
 //!
-//! The code of this crate keeps its sign-in, configuration and push channel
-//! in per-process state (the profile named by `WHINCHAT_PROFILE`), so one
-//! `CorpBackend` works with one account at a time.
+//! Each `CorpBackend` owns an [`Instance`]: its profile (the storage folder
+//! of its stored sign-in), token caches, other caches, event hub and push
+//! channel. Several run side by side in one process, each with one account,
+//! and share nothing. [`CorpBackend::new`] is the process-wide default
+//! instance (the profile `WHINCHAT_PROFILE` names), which the command line's
+//! direct calls into this crate use too; [`CorpBackend::with_profile`] and
+//! [`CorpFactory`] make instances of their own.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{broadcast, watch};
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BoxFuture, BoxStream, Capabilities, ConnectionState,
-    Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Message,
-    MessageId, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy, Sender,
-    SignInMethod, SignInPrompt,
+    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
+    ConnectionState, Conversation, ConversationId, ConversationKind, DataSheet, Error, ErrorKind,
+    Event, Message, MessageId, Presence, PrivacySettings, Result, SecurityInfo, SecurityPolicy,
+    Sender, SignInMethod, SignInPrompt,
 };
 
 use whinchat_protocol::privacy::feature;
@@ -26,7 +31,9 @@ use crate::api::client::{HttpError, TeamsClient};
 use crate::api::presence::{self, UserPresence};
 use crate::auth::spa::BrowserSignIn;
 use crate::auth::{self, PendingSignIn};
+use crate::config::Config;
 use crate::event_hub::{self, EventKind};
+use crate::instance::{self, Instance};
 use crate::security::{Guard, Refusal};
 use crate::trouter::{self, ListenOptions};
 use crate::unread::{self, UnreadTracker};
@@ -39,14 +46,11 @@ enum Pending {
 
 /// The backend for the corporate messaging service.
 pub struct CorpBackend {
+    instance: Arc<Instance>,
     pending: Mutex<HashMap<u64, Pending>>,
     next_prompt: AtomicU64,
     listening: AtomicBool,
     stop: Mutex<watch::Sender<bool>>,
-    /// The network rules and records of the account (the process-wide
-    /// guard, until each instance holds its own).
-    guard: Guard,
-    unread: UnreadTracker,
 }
 
 impl Default for CorpBackend {
@@ -56,20 +60,85 @@ impl Default for CorpBackend {
 }
 
 impl CorpBackend {
+    /// The process-wide default instance: the profile `WHINCHAT_PROFILE`
+    /// names (the first account's when unset). All of these share their
+    /// state; the command line's direct calls into this crate use it too.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_guard(Guard::global().clone())
+        Self::on(Instance::process())
     }
 
-    fn with_guard(guard: Guard) -> Self {
+    /// A backend of its own for `profile` (empty: the first account's): its
+    /// stored sign-in, caches and push channel are its own. Fails for a name
+    /// that is not a profile name (letters, digits, `-` and `_`, at most
+    /// [`instance::MAX_PROFILE_LEN`] long).
+    pub fn with_profile(profile: &str) -> Result<Self> {
+        let instance = Instance::new(Some(profile))
+            .map_err(|e| Error::new(ErrorKind::InvalidInput, e.to_string()))?;
+        Ok(Self::on(instance))
+    }
+
+    fn on(instance: Arc<Instance>) -> Self {
         Self {
+            instance,
             pending: Mutex::new(HashMap::new()),
             next_prompt: AtomicU64::new(1),
             listening: AtomicBool::new(false),
             stop: Mutex::new(watch::channel(false).0),
-            guard,
-            unread: UnreadTracker::new(),
         }
+    }
+
+    /// The instance's network rules and records (policy, privacy settings,
+    /// data sheet, traffic log).
+    fn guard(&self) -> Guard {
+        self.instance.run(Guard::current)
+    }
+
+    /// The instance this backend owns (tests).
+    #[cfg(test)]
+    pub(crate) fn instance(&self) -> &Arc<Instance> {
+        &self.instance
+    }
+
+    /// `future`, run with this backend's instance as the current one.
+    fn scoped<'a, T: Send + 'a>(
+        &self,
+        future: impl Future<Output = T> + Send + 'a,
+    ) -> BoxFuture<'a, T> {
+        Box::pin(instance::scope(self.instance.clone(), future))
+    }
+
+    /// Fails with `NotFound` unless `account` is the one this instance
+    /// holds (its stored sign-in's identity, also after the tokens ended).
+    /// Runs in the instance's scope.
+    fn holds(account: &AccountId) -> Result<()> {
+        let config = Config::shared().map_err(|e| map_error(&e))?;
+        let held = config.self_mri().into_iter().chain(config.object_id());
+        if held.into_iter().any(|h| h.eq_ignore_ascii_case(&account.0)) {
+            return Ok(());
+        }
+        Err(Error::new(
+            ErrorKind::NotFound,
+            "This backend does not hold that account",
+        ))
+    }
+}
+
+/// Makes [`CorpBackend`]s, one per profile.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CorpFactory;
+
+impl BackendFactory for CorpFactory {
+    fn id(&self) -> &'static str {
+        "corp"
+    }
+
+    fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        Ok(Arc::new(CorpBackend::with_profile(profile)?))
+    }
+
+    fn profiles(&self) -> Vec<String> {
+        crate::config::existing_profiles()
     }
 }
 
@@ -333,7 +402,7 @@ impl CorpBackend {
             return;
         }
         let stop = self.stop_sender().subscribe();
-        tokio::spawn(async move {
+        instance::spawn(async move {
             let shutdown = move || {
                 let mut stop = stop.clone();
                 async move {
@@ -378,18 +447,19 @@ impl Backend for CorpBackend {
     }
 
     fn data_sheet(&self) -> DataSheet {
-        self.guard.sheet().clone()
+        self.guard().sheet().clone()
     }
 
     fn security<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         _conversation: Option<&'a ConversationId>,
     ) -> BoxFuture<'a, Result<SecurityInfo>> {
         // (Every conversation travels over the same connections.) The
         // handshakes are read from the hosts that carry messages: the chat
         // service, and the push socket once one was opened.
-        Box::pin(async move {
+        self.scoped(async move {
+            Self::holds(account)?;
             if !auth::has_credentials() {
                 return Err(not_signed_in());
             }
@@ -398,10 +468,10 @@ impl Backend for CorpBackend {
                 .ok()
                 .and_then(|u| Some((u.host_str()?.to_string(), u.port_or_known_default()?)))
                 .ok_or_else(|| Error::new(ErrorKind::Service, "No chat service address"))?;
-            let hosts: Vec<(String, u16)> = std::iter::once(chat)
-                .chain(self.guard.socket_host())
-                .collect();
-            self.guard
+            let guard = Guard::current();
+            let hosts: Vec<(String, u16)> =
+                std::iter::once(chat).chain(guard.socket_host()).collect();
+            guard
                 .security_info(&hosts)
                 .await
                 .map_err(|e| Error::new(ErrorKind::Network, crate::redact::scrub_secrets(&e)))
@@ -410,46 +480,53 @@ impl Backend for CorpBackend {
 
     fn set_security_policy<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         policy: &'a SecurityPolicy,
     ) -> BoxFuture<'a, Result<()>> {
         // (Connections that are open keep serving until they close: the
         // policy decides every new connection.)
-        self.guard.set_policy(*policy);
-        Box::pin(async { Ok(()) })
+        self.scoped(async move {
+            Self::holds(account)?;
+            Guard::current().set_policy(*policy);
+            Ok(())
+        })
     }
 
     fn set_privacy<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         settings: &'a PrivacySettings,
     ) -> BoxFuture<'a, Result<()>> {
-        self.guard.set_privacy(settings.clone());
-        Box::pin(async { Ok(()) })
+        self.scoped(async move {
+            Self::holds(account)?;
+            Guard::current().set_privacy(settings.clone());
+            Ok(())
+        })
     }
 
     fn mark_read<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
+        self.scoped(async move {
+            Self::holds(account)?;
             // The read marker is what other people see as a read receipt, so
             // it is not sent when the person turned receipts off; the count
             // here drops either way.
-            if self.guard.sends_read_receipts() {
+            if Guard::current().sends_read_receipts() {
                 let client = client().await?;
                 crate::api::messages::mark_chat_read_to_latest(&client, &conversation.0)
                     .await
                     .map_err(|e| map_error(&e))?;
             }
-            self.unread.clear(&conversation.0);
+            UnreadTracker::current().clear(&conversation.0);
             Ok(())
         })
     }
 
     fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>>> {
-        Box::pin(async move { Ok(self.active_account().await?.into_iter().collect()) })
+        self.scoped(async move { Ok(self.active_account().await?.into_iter().collect()) })
     }
 
     fn begin_sign_in(
@@ -457,7 +534,7 @@ impl Backend for CorpBackend {
         method: SignInMethod,
         kind: AccountKind,
     ) -> BoxFuture<'_, Result<SignInPrompt>> {
-        Box::pin(async move {
+        self.scoped(async move {
             let id = self.next_prompt.fetch_add(1, Ordering::Relaxed);
             let personal = kind == AccountKind::Personal;
             let (prompt, pending) = match method {
@@ -514,7 +591,7 @@ impl Backend for CorpBackend {
         prompt: &'a SignInPrompt,
         response: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Account>> {
-        Box::pin(async move {
+        self.scoped(async move {
             let pending = self.take_pending(prompt.id).ok_or_else(|| {
                 Error::new(ErrorKind::InvalidInput, "This sign-in is not pending")
             })?;
@@ -541,8 +618,9 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn sign_out<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
+    fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
+            Self::holds(account)?;
             self.stop_listening();
             auth::sign_out().map_err(|e| map_error(&e))
         })
@@ -550,10 +628,11 @@ impl Backend for CorpBackend {
 
     fn conversations<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
-        Box::pin(async move {
+        self.scoped(async move {
+            Self::holds(account)?;
             let client = client().await?;
             let me = crate::api::me::whoami_data(&client)
                 .await
@@ -601,7 +680,7 @@ impl Backend for CorpBackend {
                     unread: 0,
                 });
             }
-            self.unread.replace_all(
+            UnreadTracker::current().replace_all(
                 list.iter()
                     .map(|c| (c.id.0.clone(), c.unread))
                     .collect::<Vec<_>>(),
@@ -612,11 +691,12 @@ impl Backend for CorpBackend {
 
     fn messages<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
-        Box::pin(async move {
+        self.scoped(async move {
+            Self::holds(account)?;
             let client = client().await?;
             let me = client.self_mri();
             let list = chat::read_messages_data(&client, &conversation.0, limit)
@@ -631,14 +711,15 @@ impl Backend for CorpBackend {
 
     fn send_message<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
         text: &'a str,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
+        self.scoped(async move {
             if text.trim().is_empty() {
                 return Err(Error::new(ErrorKind::InvalidInput, "The message is empty"));
             }
+            Self::holds(account)?;
             let client = client().await?;
             chat::send_message_with_client(&client, &conversation.0, text)
                 .await
@@ -646,10 +727,11 @@ impl Backend for CorpBackend {
         })
     }
 
-    fn presence<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
-        Box::pin(async move {
+    fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
+        self.scoped(async move {
+            Self::holds(account)?;
             // (Switched off: the presence service is not asked.)
-            if !self.guard.feature_allowed(feature::PRESENCE) {
+            if !Guard::current().feature_allowed(feature::PRESENCE) {
                 return Ok(Presence::Unknown);
             }
             let client = client().await?;
@@ -665,12 +747,13 @@ impl Backend for CorpBackend {
 
     fn set_presence<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         presence: Option<Presence>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
+        self.scoped(async move {
             let name = presence.map(presence_name).transpose()?;
-            if !self.guard.feature_allowed(feature::PRESENCE) {
+            Self::holds(account)?;
+            if !Guard::current().feature_allowed(feature::PRESENCE) {
                 return Err(Error::new(
                     ErrorKind::PermissionDenied,
                     "Presence is switched off",
@@ -685,20 +768,25 @@ impl Backend for CorpBackend {
 
     fn events<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
     ) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
-        Box::pin(async move {
+        self.scoped(async move {
+            Self::holds(account)?;
             let client = client().await?;
             let me = client.self_mri();
             let personal = client.is_personal();
             let rx = event_hub::subscribe();
             let stop = self.stop_sender().subscribe();
-            let traffic = traffic_stream(&self.guard, self.stop_sender().subscribe());
+            let traffic = traffic_stream(&Guard::current(), self.stop_sender().subscribe());
             self.start_listening();
-            let events = event_stream(rx, stop, me, personal, self.unread.clone());
+            // (the stream is polled by its reader's task: it runs in this
+            // backend's instance too)
+            let events = event_stream(rx, stop, me, personal, UnreadTracker::current());
             let merged: BoxStream<'static, Event> =
                 Box::pin(futures::stream::select(events, traffic));
-            Ok(merged)
+            let stream: BoxStream<'static, Event> =
+                Box::pin(instance::scope(self.instance.clone(), merged));
+            Ok(stream)
         })
     }
 }
@@ -911,12 +999,26 @@ mod tests {
         assert!(s.next().await.is_none());
     }
 
-    /// A backend with a guard of its own, so tests don't share settings.
+    /// A backend of an instance of its own (so tests don't share settings
+    /// or unread counts), signed in to the test configuration.
     fn backend() -> CorpBackend {
-        CorpBackend::with_guard(Guard::new(
-            crate::datasheet::corp_sheet(),
-            crate::traffic::TrafficLog::new(),
-        ))
+        static N: AtomicU64 = AtomicU64::new(0);
+        let b = CorpBackend::with_profile(&format!("unit-{}", N.fetch_add(1, Ordering::Relaxed)))
+            .unwrap();
+        b.instance().run(|| {
+            crate::config::test_config::set(Some(crate::test_support::signed_in_config()));
+        });
+        b
+    }
+
+    /// The account [`backend`] holds.
+    fn me() -> AccountId {
+        AccountId(crate::test_support::ME_OID.into())
+    }
+
+    /// The backend's unread counts.
+    fn unread(b: &CorpBackend) -> UnreadTracker {
+        b.instance().run(UnreadTracker::current)
     }
 
     #[test]
@@ -943,21 +1045,22 @@ mod tests {
     #[tokio::test]
     async fn privacy_and_policy_reach_the_guard() {
         let b = backend();
-        let me = AccountId("me".into());
+        let me = me();
         let privacy = PrivacySettings {
             read_receipts: false,
             typing_indicator: false,
             disabled_features: ["gifs".to_string()].into(),
         };
         b.set_privacy(&me, &privacy).await.unwrap();
-        assert_eq!(b.guard.privacy(), privacy);
-        assert!(!b.guard.sends_read_receipts() && !b.guard.sends_typing());
+        let guard = b.guard();
+        assert_eq!(guard.privacy(), privacy);
+        assert!(!guard.sends_read_receipts() && !guard.sends_typing());
         let policy = SecurityPolicy {
             allow_unprotected: true,
             require_quantum_safe: true,
         };
         b.set_security_policy(&me, &policy).await.unwrap();
-        assert_eq!(b.guard.policy(), policy);
+        assert_eq!(b.guard().policy(), policy);
     }
 
     /// Marking read goes to the test server only (the thread is signed in
@@ -966,7 +1069,6 @@ mod tests {
     async fn the_read_marker_goes_out_only_with_receipts_on_and_the_count_drops_either_way() {
         use crate::test_support::MockServer;
         let server = MockServer::start();
-        let _client = server.sign_in();
         let conv =
             "https://amer.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19%3Aa%40thread.v2";
         server.json(
@@ -984,19 +1086,20 @@ mod tests {
                 .count()
         };
         let b = backend();
-        let me = AccountId("me".into());
+        let me = me();
         let c = ConversationId("19:a@thread.v2".into());
-        b.unread.replace_all([(c.0.clone(), 4)]);
+        let unread = unread(&b);
+        unread.replace_all([(c.0.clone(), 4)]);
         b.mark_read(&me, &c).await.unwrap();
-        assert_eq!((marks(), b.unread.get(&c.0)), (1, 0));
-        b.unread.replace_all([(c.0.clone(), 2)]);
+        assert_eq!((marks(), unread.get(&c.0)), (1, 0));
+        unread.replace_all([(c.0.clone(), 2)]);
         let off = PrivacySettings {
             read_receipts: false,
             ..PrivacySettings::default()
         };
         b.set_privacy(&me, &off).await.unwrap();
         b.mark_read(&me, &c).await.unwrap();
-        assert_eq!((marks(), b.unread.get(&c.0)), (1, 0), "no second marker");
+        assert_eq!((marks(), unread.get(&c.0)), (1, 0), "no second marker");
     }
 
     #[test]
@@ -1044,8 +1147,9 @@ mod tests {
     async fn the_traffic_log_reaches_the_event_stream_and_ends_on_stop() {
         use futures::StreamExt;
         let b = backend();
-        b.guard.record("login.microsoftonline.com", 0, 0);
-        let mut s = traffic_stream(&b.guard, b.stop_sender().subscribe());
+        let guard = b.guard();
+        guard.record("login.microsoftonline.com", 0, 0);
+        let mut s = traffic_stream(&guard, b.stop_sender().subscribe());
         let Some(Event::Traffic(old)) = s.next().await else {
             panic!("the recent record first");
         };
@@ -1053,7 +1157,7 @@ mod tests {
             (old.host.as_str(), old.feature.as_str()),
             ("login.microsoftonline.com", "account")
         );
-        b.guard.record("graph.microsoft.com", 0, 0);
+        guard.record("graph.microsoft.com", 0, 0);
         let Some(Event::Traffic(live)) = s.next().await else {
             panic!("then the live one");
         };

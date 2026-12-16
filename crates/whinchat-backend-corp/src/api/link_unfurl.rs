@@ -28,6 +28,7 @@
 //!   content}`; the body ends with an `inline-compose-card` span naming it;
 //!   `properties.links` carries the preview turned off.
 
+use crate::instance::Scoped;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -571,7 +572,8 @@ pub async fn app_for(client: &TeamsClient, url: &str) -> Result<Option<LinkApp>>
         a
     } else {
         // Links unfurled at the same time share one build.
-        static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        static BUILDING: Scoped<tokio::sync::Mutex<()>> =
+            Scoped::new(|| tokio::sync::Mutex::const_new(()));
         let _one = BUILDING.lock().await;
         if index().is_none() {
             build_index(client, INDEX_FILE.get().map(std::path::PathBuf::as_path)).await?;
@@ -609,14 +611,18 @@ pub fn forget_index() {
 /// The catalog's apps that unfurl links, trimmed to what matching needs
 /// (Teams keeps its app definitions cached; the whole catalog takes the app
 /// minutes to page through, so the index is kept on disk).
-static INDEX: std::sync::RwLock<Option<std::sync::Arc<Vec<Value>>>> = std::sync::RwLock::new(None);
-static INDEX_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-static ENTITLEMENTS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
+static INDEX: Scoped<std::sync::RwLock<Option<std::sync::Arc<Vec<Value>>>>> =
+    Scoped::new(|| std::sync::RwLock::new(None));
+static INDEX_FILE: Scoped<std::sync::OnceLock<std::path::PathBuf>> =
+    Scoped::new(std::sync::OnceLock::new);
+static ENTITLEMENTS: Scoped<std::sync::Mutex<Option<std::collections::HashMap<String, String>>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 /// Counts the forgets, so a fetch that began before one doesn't keep its
 /// answer after it.
-static ENTITLEMENTS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static INDEX_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ENTITLEMENTS_GEN: Scoped<std::sync::atomic::AtomicU64> =
+    Scoped::new(|| std::sync::atomic::AtomicU64::new(0));
+static INDEX_GEN: Scoped<std::sync::atomic::AtomicU64> =
+    Scoped::new(|| std::sync::atomic::AtomicU64::new(0));
 
 fn index() -> Option<std::sync::Arc<Vec<Value>>> {
     INDEX.read().ok()?.clone()

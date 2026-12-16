@@ -31,6 +31,7 @@
 //!   connected) with Disconnect: Teams' unpairDevice sends the phone
 //!   `unpair` and forgets it.
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
@@ -564,7 +565,8 @@ pub fn response_details(
 
 // ---- What the desktop's Trouter socket answers at once ----
 
-static PAIRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static PAIRED: Scoped<std::sync::Mutex<Vec<String>>> =
+    Scoped::new(|| std::sync::Mutex::new(Vec::new()));
 
 /// The paired phones' endpoint ids, for the socket's acknowledgements.
 pub fn set_paired_ids(ids: Vec<String>) {

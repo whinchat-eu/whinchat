@@ -22,7 +22,7 @@
 //! before the real connection is opened.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use whinchat_protocol::privacy::feature;
@@ -32,6 +32,7 @@ use whinchat_protocol::{
 };
 
 use crate::datasheet::{self, flow_of};
+use crate::instance::Scoped;
 use crate::tls::{self, Handshake};
 use crate::traffic::TrafficLog;
 
@@ -117,6 +118,14 @@ struct Shared {
 #[derive(Clone)]
 pub struct Guard(Arc<Shared>);
 
+/// The guard of each instance. Test builds talk to made-up hosts that a
+/// local server answers, so they don't enforce the sheet here; the tests of
+/// this module do, on guards of their own.
+static GUARD: Scoped<Guard> = Scoped::new(|| {
+    let enforce = !cfg!(any(test, feature = "test-support"));
+    Guard::with_enforcement(datasheet::corp_sheet(), TrafficLog::new(), enforce)
+});
+
 impl Guard {
     /// A guard for `sheet`, logging to `traffic`, with the default policy
     /// (TLS only) and privacy settings (everything on).
@@ -139,18 +148,12 @@ impl Guard {
         }))
     }
 
-    /// The guard of the process, for the clients every account shares until
-    /// each instance holds its own.
+    /// The guard of the current instance (see [`crate::instance`]): each
+    /// instance has its own policy, privacy settings, traffic log and probe
+    /// cache.
     #[must_use]
-    pub fn global() -> &'static Guard {
-        static GLOBAL: OnceLock<Guard> = OnceLock::new();
-        GLOBAL.get_or_init(|| {
-            // Test builds talk to made-up hosts that a local server answers;
-            // the sheet is enforced in every other build, and by the tests
-            // of this module on guards of their own.
-            let enforce = !cfg!(any(test, feature = "test-support"));
-            Guard::with_enforcement(datasheet::corp_sheet(), TrafficLog::new(), enforce)
-        })
+    pub fn current() -> Guard {
+        GUARD.clone()
     }
 
     #[must_use]

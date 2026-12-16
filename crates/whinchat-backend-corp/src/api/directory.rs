@@ -3,6 +3,7 @@
 
 //! People search and 1:1 chat ids.
 
+use crate::instance::Scoped;
 use anyhow::{Context, Result};
 
 use super::client::TeamsClient;
@@ -546,9 +547,11 @@ type TflProfiles = std::collections::HashMap<String, (std::time::Instant, serde_
 type TflInviters =
     std::collections::HashMap<String, (std::time::Instant, Option<serde_json::Value>)>;
 /// Teams free profiles by MRI ([`tfl_profiles`]).
-static TFL_PROFILES: std::sync::Mutex<Option<TflProfiles>> = std::sync::Mutex::new(None);
+static TFL_PROFILES: Scoped<std::sync::Mutex<Option<TflProfiles>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 /// Teams free inviters by person and chat ([`tfl_inviter`]).
-static TFL_INVITERS: std::sync::Mutex<Option<TflInviters>> = std::sync::Mutex::new(None);
+static TFL_INVITERS: Scoped<std::sync::Mutex<Option<TflInviters>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Forget the Teams free profiles and inviters read (signing out or in:
 /// they are the account's).
@@ -562,8 +565,8 @@ pub(crate) fn forget_tfl_profiles() {
 }
 
 /// The picture cookie kept by [`picture_cookie`], with when it came.
-static PICTURE_COOKIE: std::sync::Mutex<Option<(String, std::time::Instant)>> =
-    std::sync::Mutex::new(None);
+static PICTURE_COOKIE: Scoped<std::sync::Mutex<Option<(String, std::time::Instant)>>> =
+    Scoped::new(|| std::sync::Mutex::new(None));
 
 /// Forget the picture cookie (signing out or in: it is the account's).
 pub(crate) fn forget_picture_cookie() {

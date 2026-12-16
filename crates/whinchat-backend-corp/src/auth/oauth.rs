@@ -4,6 +4,7 @@
 //! Sign-in (device code, or Teams on the web's browser sign-in) and the
 //! Skype token exchange.
 
+use crate::instance::Scoped;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
@@ -72,11 +73,18 @@ pub async fn access_token_for(scope: &str) -> Result<String> {
 }
 
 /// Tokens minted by [`access_token_expiring`], kept until they near expiry.
-static MINTED: super::token_cache::TokenCache<String> = super::token_cache::TokenCache::new();
+static MINTED: Scoped<super::token_cache::TokenCache<String>> =
+    Scoped::new(super::token_cache::TokenCache::new);
 
 /// Tokens minted by [`brokered_tokens`] (the access and `OpenID` tokens).
-static BROKERED: super::token_cache::TokenCache<(String, Option<String>)> =
-    super::token_cache::TokenCache::new();
+static BROKERED: Scoped<super::token_cache::TokenCache<(String, Option<String>)>> =
+    Scoped::new(super::token_cache::TokenCache::new);
+
+/// How many brokered tokens' keys are kept (tests).
+#[cfg(test)]
+pub(crate) fn brokered_cached() -> usize {
+    BROKERED.len()
+}
 
 /// Forget every token minted from the stored sign-in (sign-out, a new
 /// sign-in).
@@ -298,11 +306,12 @@ fn renewal_due(ends: Option<u64>, now: u64) -> bool {
 /// One token refresh or sign-in at a time in this process: a personal
 /// account's refresh token rotates with each use, and two refreshes racing
 /// would each keep a different one.
-static REFRESHING: Refreshes = Refreshes::new();
+static REFRESHING: Scoped<Refreshes> = Scoped::new(Refreshes::new);
 
 /// The stored sign-in was signed out because Azure AD refused its refresh
 /// token (not by the user): [`take_sign_in_refused`].
-static SIGN_IN_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SIGN_IN_REFUSED: Scoped<std::sync::atomic::AtomicBool> =
+    Scoped::new(|| std::sync::atomic::AtomicBool::new(false));
 
 /// Whether the stored sign-in ended because its refresh token was refused
 /// since this was last asked (the app then tries a silent sign-in in the
@@ -416,7 +425,7 @@ impl Session {
     }
 }
 
-static SESSION: Session = Session::new();
+static SESSION: Scoped<Session> = Scoped::new(Session::new);
 
 /// Which of a personal account's tokens to renew.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
