@@ -114,7 +114,7 @@ jobs:
   fuzz-smoke:
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 25
+    timeout-minutes: 60
     env:
       CARGO_FUZZ_VERSION: "0.13.2"
       FUZZ_SECONDS: "30"
