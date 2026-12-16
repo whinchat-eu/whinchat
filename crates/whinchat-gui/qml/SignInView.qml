@@ -28,6 +28,13 @@ Rectangle {
             Layout.fillWidth: true
             Layout.margins: Theme.s3
             spacing: Theme.s3
+            AppButton {
+                kind: "ghost"
+                glyph: "caret-left"
+                text: App.tr("sign-in-back", App.revision)
+                // Back in the page's history; at the first page back to the choice.
+                onClicked: web.item && web.item.canGoBack ? web.item.goBack() : App.cancelSignIn()
+            }
             Brand {
                 size: 32
             }

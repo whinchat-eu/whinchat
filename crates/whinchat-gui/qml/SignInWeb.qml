@@ -14,6 +14,11 @@ Item {
         "https://teams.cloud.microsoft/v2/authv2"
     ]
     readonly property bool loading: view.loading
+    readonly property bool canGoBack: view.canGoBack
+
+    function goBack() {
+        view.goBack()
+    }
 
     function isReturnAddress(address) {
         for (const prefix of returnAddresses) {
@@ -41,5 +46,11 @@ Item {
                 App.completeSignIn(address)
             }
         }
+        onWebAuthUxRequested: request => keyDialog.request = request
+    }
+
+    WebAuthnDialog {
+        id: keyDialog
+        anchors.fill: parent
     }
 }
