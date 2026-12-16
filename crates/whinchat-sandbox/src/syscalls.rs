@@ -36,6 +36,8 @@ const DECODER: &[i64] = &[
     libc::SYS_madvise,
     libc::SYS_brk,
     libc::SYS_rt_sigprocmask,
+    // The Rust runtime removes its alternate signal stack on exit (seen in the Flatpak).
+    libc::SYS_sigaltstack,
     libc::SYS_getrandom,
     libc::SYS_exit,
     libc::SYS_exit_group,

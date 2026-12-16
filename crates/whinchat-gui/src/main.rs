@@ -9,9 +9,9 @@ use std::sync::Arc;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 #[cfg(debug_assertions)]
 use whinchat_backend_corp::CorpFactory;
-#[cfg(debug_assertions)]
+// The staging folders are asked of the backends' factories, also in a release build
+// (the factories are linked, but no backend is started in this process).
 use whinchat_backend_matrix::MatrixFactory;
-#[cfg(debug_assertions)]
 use whinchat_backend_selfhosted::TalkFactory;
 #[cfg(debug_assertions)]
 use whinchat_backend_telegram::TelegramFactory;
@@ -174,6 +174,7 @@ fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
         };
     }
     let env = |name: &str| std::env::var(name).ok();
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut paths = match &options.settings {
         // Another settings file: its directory is the only place Whinchat
         // writes to and deletes from; `isolate_environment` moved the

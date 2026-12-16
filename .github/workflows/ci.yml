@@ -69,6 +69,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: tools/check-gui-texts.sh
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Code behind `cfg(debug_assertions)` hides release-only breakage from the line above.
+      - run: cargo clippy -p whinchat-gui --release --locked -- -D warnings
 
   gui-tests:
     runs-on: ubuntu-latest
