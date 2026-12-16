@@ -436,3 +436,52 @@ async fn the_endpoint_is_published_kept_alive_and_removed_as_teams_does() {
     assert_eq!(sent[0].header("x-ms-client-caller"), Some("sign-out"));
     assert_eq!(sent[0].header("x-ms-endpoint-id"), Some(epid.as_str()));
 }
+
+/// Switching presence off stops every request to the presence service, also
+/// those of a push loop that is already running; a lookup, a status, a
+/// heartbeat and a subscription all stay local.
+#[tokio::test]
+async fn switched_off_presence_sends_nothing_to_the_presence_service() {
+    let server = MockServer::start();
+    mint(&server);
+    server.json("PUT", UPS, 200, json!({}));
+    server.json("POST", UPS, 200, json!({}));
+    server.json("DELETE", UPS, 200, json!({}));
+    let instance = crate::instance::Instance::new(Some("presence-off")).unwrap();
+    instance.run(|| server.sign_in());
+    crate::instance::scope(instance.clone(), async {
+        let epid = uuid::Uuid::new_v4().to_string();
+        let mris = vec!["8:orgid:demo-user".to_string()];
+        set_machine_locked(false);
+        // On: the endpoint is published.
+        publish_endpoint(&http(), &epid).await.unwrap();
+        assert_eq!(server.requests_to(UPS).len(), 1);
+
+        crate::security::Guard::current().set_privacy(whinchat_protocol::PrivacySettings {
+            disabled_features: [whinchat_protocol::privacy::feature::PRESENCE.to_string()].into(),
+            ..Default::default()
+        });
+        let sent = server.requests_to(UPS).len();
+        publish_endpoint(&http(), &uuid::Uuid::new_v4().to_string())
+            .await
+            .unwrap();
+        publish_state(&http()).await.unwrap();
+        heartbeat(&http()).await.unwrap();
+        set_call_state(&http(), CallState::InCall).await;
+        pushes_started("https://trouter.example.invalid/v4/f/abc/", &epid);
+        subscribe_pushes(
+            &http(),
+            "https://trouter.example.invalid/v4/f/abc/",
+            &epid,
+            Some("8:orgid:demo-me"),
+        )
+        .await;
+        follow(&http(), mris.clone()).await;
+        assert!(get_presences(&http(), &mris).await.is_err());
+        assert!(force_availability(&http(), Some("Busy")).await.is_err());
+        assert_eq!(server.requests_to(UPS).len(), sent, "nothing was sent");
+
+        pushes_stopped();
+    })
+    .await;
+}

@@ -1605,6 +1605,10 @@ async fn report_activity(
     msg_id: &mut u32,
     cv_n: &mut u32,
 ) -> Option<(u32, Instant)> {
+    // The report keeps chat pushes flowing, so it is sent whatever the
+    // presence switch says; with presence off it says `active` always and
+    // does not tell the service when the machine is locked.
+    let locked = locked && crate::api::presence::presence_allowed();
     *msg_id += 1;
     *cv_n += 1;
     let activity = serde_json::json!({
