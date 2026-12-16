@@ -25,6 +25,7 @@ pub mod rows;
 pub use themes::builtin as builtin_theme;
 mod settings;
 mod state;
+pub use state::file_key;
 mod statussync;
 mod store;
 mod suggest;

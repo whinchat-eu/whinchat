@@ -208,13 +208,6 @@ impl Drafts {
         true
     }
 
-    pub fn remove(&self, key: &str) -> bool {
-        let mut inner = lock(&self.inner);
-        let had = inner.drafts.remove(key).is_some();
-        inner.dirty |= had;
-        had
-    }
-
     /// Removes the drafts of the conversations of an account (keys
     /// `<account>|<conversation>`).
     pub fn remove_account(&self, account: &str) {
@@ -296,6 +289,7 @@ impl Drafts {
         }
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         lock(&self.inner).drafts.len()
     }

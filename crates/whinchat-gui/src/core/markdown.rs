@@ -568,6 +568,7 @@ pub fn strip(text: &str) -> String {
 }
 
 /// `Err` names the first thing in `html` that the contract does not allow.
+#[allow(dead_code)] // used by the tests and the fuzz target
 pub fn check_tags(html: &str) -> Result<(), String> {
     const ALLOWED: [&str; 8] = ["b", "i", "s", "tt", "pre", "blockquote", "br", "a"];
     let mut rest = html;

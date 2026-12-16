@@ -99,6 +99,8 @@ impl Drop for Staged {
 #[derive(Debug)]
 pub struct Prepared {
     pub upload: AttachmentUpload,
+    /// Held for its `Drop`: the staged copy goes when this does.
+    #[allow(dead_code)]
     pub staged: Option<Staged>,
 }
 
@@ -143,8 +145,7 @@ pub fn prepare_upload(
     let name = sanitize_filename(
         &path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
     );
     let mime = mime_of(&name).to_string();
     let mut file = std::fs::File::open(path).map_err(|_| AttachError::Unreadable)?;
@@ -274,8 +275,7 @@ pub fn target_of(requested: &Path) -> Result<PathBuf, AttachError> {
         .ok_or(AttachError::Save)?;
     let asked = requested
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     let name = sanitize_filename(&asked);
     if name == asked {
         return Ok(dir.join(name));

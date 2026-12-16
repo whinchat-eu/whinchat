@@ -119,11 +119,11 @@ fn image_decoder(demo: bool) -> Option<Arc<dyn core::decode::ImageDecoder>> {
                 "whinchat: whinchat-decoder is missing next to this program, so there are no previews"
             );
         }
-        return exe.map(|exe| {
+        exe.map(|exe| {
             Arc::new(core::decode::ProcessDecoder(
                 whinchat_ipc::decoder::Decoder::new(exe),
             )) as Arc<dyn core::decode::ImageDecoder>
-        });
+        })
     }
     #[cfg(not(unix))]
     None

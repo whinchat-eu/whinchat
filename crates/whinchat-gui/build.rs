@@ -64,6 +64,7 @@ fn main() {
         .files([
             "src/bridge/app.rs",
             "src/bridge/models.rs",
+            "src/bridge/messaging.rs",
             "src/bridge/notifications.rs",
         ])
         .build();

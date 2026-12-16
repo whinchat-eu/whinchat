@@ -1247,7 +1247,7 @@ impl State {
             shown?
                 .iter()
                 .find(|m| m.id == id)
-                .map(|m| quote_of(m))
+                .map(quote_of)
                 .or_else(|| {
                     Some(ReplyRef {
                         id: MessageId(id.to_string()),

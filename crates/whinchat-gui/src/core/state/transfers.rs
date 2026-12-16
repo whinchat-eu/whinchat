@@ -252,12 +252,11 @@ impl State {
             let Some(old) = self.mx.order.pop_front() else {
                 break;
             };
-            if old != key {
-                self.mx.thumbs.remove(&old);
-            } else {
+            if old == key {
                 self.mx.order.push_back(old);
                 break;
             }
+            self.mx.thumbs.remove(&old);
         }
         self.mx.thumbs_revision += 1;
     }
@@ -267,10 +266,6 @@ impl State {
             Some(Thumb::Ready(u)) => u.clone(),
             _ => String::new(),
         }
-    }
-
-    pub fn thumb_state(&self, key: &str) -> Option<Thumb> {
-        self.mx.thumbs.get(key).cloned()
     }
 
     /// Previews of a conversation are forgotten (the account was removed).

@@ -241,7 +241,7 @@ impl Inner {
                 .await
             {
                 Ok(()) => {
-                    inner.update(|s| s.edit_local(&key, &t.conversation, &id.0, &text, &mentions))
+                    inner.update(|s| s.edit_local(&key, &t.conversation, &id.0, &text, &mentions));
                 }
                 Err(e) => inner.update(|s| s.set_error(e.kind())),
             }
@@ -355,8 +355,7 @@ impl Inner {
         let name = whinchat_protocol::sanitize_filename(
             &path
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         );
         let id = self.update(|s| s.begin_upload(account, conversation, &name, 0));
         let limit = t.caps.max_attachment_bytes.min(MAX_ATTACHMENT_BYTES);
