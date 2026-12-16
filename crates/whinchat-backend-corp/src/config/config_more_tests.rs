@@ -106,11 +106,14 @@ fn the_debug_print_hides_every_token_and_the_service_details() {
 
 #[test]
 fn profile_names_are_plain_words() {
-    for ok in ["test2", "spa-test", "ROOM_1"] {
+    for ok in ["test2", "spa-test", "room_1", "console", "com10", "com0"] {
         assert!(valid_profile_name(ok), "{ok}");
         assert!(profile_dir(ok).unwrap().ends_with(format!("profiles/{ok}")));
     }
-    for bad in ["", "..", "a/b", "a b", "ü", "x.y"] {
+    for bad in [
+        "", "..", "a/b", "a b", "ü", "x.y", "Foo", "ROOM_1", "con", "nul", "aux", "prn", "com1",
+        "com9", "lpt1", "lpt9",
+    ] {
         assert!(!valid_profile_name(bad), "{bad:?}");
     }
     assert!(profile_dir("../escape").is_err());

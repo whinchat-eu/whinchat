@@ -34,15 +34,28 @@ use std::task::{Context, Poll};
 /// The longest profile name accepted.
 pub const MAX_PROFILE_LEN: usize = 64;
 
-/// A profile's name: letters, digits, `-` and `_` only, at most
-/// [`MAX_PROFILE_LEN`] long (it names a folder, a keyring entry and files,
-/// so never a path).
+/// A profile's name: lower-case letters, digits, `-` and `_` only, at most
+/// [`MAX_PROFILE_LEN`] long, and not a name Windows reserves for devices
+/// (it names a folder, a keyring entry and files, so never a path). Upper
+/// case is refused: file systems that ignore case (macOS, Windows) would
+/// give `Foo` and `foo` one folder but two keyring entries.
 #[must_use]
 pub fn valid_profile_name(p: &str) -> bool {
     !p.is_empty()
         && p.len() <= MAX_PROFILE_LEN
         && p.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && !is_device_name(p)
+}
+
+/// `CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9` and `LPT1`..`LPT9`: names
+/// Windows reserves, whatever their case (names here are lower case).
+fn is_device_name(p: &str) -> bool {
+    matches!(p, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|d| {
+            p.strip_prefix(d)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+        })
 }
 
 /// Which profile an instance works on.

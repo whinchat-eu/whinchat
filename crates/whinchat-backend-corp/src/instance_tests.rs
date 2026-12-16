@@ -86,7 +86,20 @@ async fn next(s: &mut whinchat_protocol::BoxStream<'static, Event>) -> Option<Ev
 
 #[test]
 fn profile_names_are_checked_where_a_backend_is_made() {
-    for bad in ["..", "a/b", "a\\b", "../x", ".", "a b", &"x".repeat(65)] {
+    for bad in [
+        "..",
+        "a/b",
+        "a\\b",
+        "../x",
+        ".",
+        "a b",
+        "Foo",
+        "CON",
+        "nul",
+        "com1",
+        "lpt9",
+        &"x".repeat(65),
+    ] {
         let e = CorpBackend::with_profile(bad).err().unwrap();
         assert_eq!(e.kind(), ErrorKind::InvalidInput, "{bad:?}");
         assert_eq!(
@@ -423,7 +436,9 @@ fn profiles_are_listed_from_the_folders_that_exist() {
     let base = std::env::temp_dir().join(format!("whinchat-profiles-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     assert!(crate::config::profiles_in(&base).is_empty());
-    for d in ["account3", "account2", "bad name", "x..y", ".hidden"] {
+    for d in [
+        "account3", "account2", "bad name", "x..y", ".hidden", "Upper", "con", "com3",
+    ] {
         std::fs::create_dir_all(base.join("profiles").join(d)).unwrap();
     }
     std::fs::write(base.join("profiles").join("a-file"), "").unwrap();
