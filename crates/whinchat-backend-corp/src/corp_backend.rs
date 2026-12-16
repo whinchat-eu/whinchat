@@ -33,7 +33,7 @@ use crate::auth::spa::BrowserSignIn;
 use crate::auth::{self, PendingSignIn};
 use crate::config::Config;
 use crate::event_hub::{self, EventKind};
-use crate::instance::{self, Instance};
+use crate::instance::{self, Instance, Scoped};
 use crate::security::{Guard, Refusal};
 use crate::trouter::{self, ListenOptions};
 use crate::unread::{self, UnreadTracker};
@@ -44,16 +44,19 @@ enum Pending {
     Browser(BrowserSignIn),
 }
 
+/// The push loop running for an instance (its number), if any: one for a
+/// profile, whichever backends are made on it. A loop that ends by itself
+/// (its sign-in ended) clears it, if it is still the one noted.
+static LISTENING: Scoped<Mutex<Option<u64>>> = Scoped::new(|| Mutex::new(None));
+
+/// The numbers of push loops.
+static NEXT_LOOP: AtomicU64 = AtomicU64::new(1);
+
 /// The backend for the corporate messaging service.
 pub struct CorpBackend {
     instance: Arc<Instance>,
     pending: Mutex<HashMap<u64, Pending>>,
     next_prompt: AtomicU64,
-    /// The push loop running for this backend (its number), if any. A loop
-    /// that ends by itself (its sign-in ended) clears it, if it is still
-    /// the one noted.
-    listening: Arc<Mutex<Option<u64>>>,
-    next_loop: AtomicU64,
     /// An event stream was asked for: the push loop is wanted whenever a
     /// sign-in exists.
     streaming: AtomicBool,
@@ -90,8 +93,6 @@ impl CorpBackend {
             instance,
             pending: Mutex::new(HashMap::new()),
             next_prompt: AtomicU64::new(1),
-            listening: Arc::new(Mutex::new(None)),
-            next_loop: AtomicU64::new(1),
             streaming: AtomicBool::new(false),
             stop: Mutex::new(watch::channel(false).0),
         }
@@ -404,7 +405,8 @@ impl CorpBackend {
         let _ = stop.send(true);
         *stop = watch::channel(false).0;
         *self
-            .listening
+            .instance
+            .run(|| &*LISTENING)
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
         self.streaming.store(false, Ordering::SeqCst);
@@ -414,17 +416,14 @@ impl CorpBackend {
     /// sign-in does ([`trouter::listen`]), and then a later
     /// [`Self::restart_after_sign_in`] can start the next.
     fn start_listening(&self) {
-        let mut running = self
-            .listening
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let listening: &'static Mutex<Option<u64>> = self.instance.run(|| &*LISTENING);
+        let mut running = listening.lock().unwrap_or_else(PoisonError::into_inner);
         if running.is_some() {
             return;
         }
-        let id = self.next_loop.fetch_add(1, Ordering::Relaxed);
+        let id = NEXT_LOOP.fetch_add(1, Ordering::Relaxed);
         *running = Some(id);
         drop(running);
-        let listening = self.listening.clone();
         let stop = self.stop_sender().subscribe();
         instance::spawn(async move {
             let shutdown = move || {
@@ -454,7 +453,8 @@ impl CorpBackend {
     /// Whether a push loop runs for this backend.
     #[cfg(test)]
     pub(crate) fn push_loop_running(&self) -> bool {
-        self.listening
+        self.instance
+            .run(|| &*LISTENING)
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_some()
@@ -989,11 +989,11 @@ mod tests {
     #[test]
     fn signing_out_stops_the_push_channel_and_allows_a_new_one() {
         let b = CorpBackend::new();
-        *b.listening.lock().unwrap() = Some(1);
+        *b.instance().run(|| &*LISTENING).lock().unwrap() = Some(1);
         let old = b.stop_sender().subscribe();
         b.stop_listening();
         assert!(*old.borrow());
-        assert!(b.listening.lock().unwrap().is_none());
+        assert!(!b.push_loop_running());
         // The next listener gets a channel that isn't stopped.
         assert!(!*b.stop_sender().subscribe().borrow());
     }

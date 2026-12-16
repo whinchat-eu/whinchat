@@ -43,7 +43,11 @@ const TENANT_B: &str = "bbbbbbbb-2222-2222-2222-222222222222";
 
 /// A backend of its own profile, signed in with `config`; its account id.
 fn backend(profile: &str, config: Config) -> (CorpBackend, AccountId) {
-    let b = CorpBackend::with_profile(profile).unwrap();
+    // (A profile has one instance: each test names its own, so tests side
+    // by side keep to their own configuration.)
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let b = CorpBackend::with_profile(&format!("{profile}-{n}")).unwrap();
     let id = AccountId(config.self_mri().unwrap());
     b.instance().run(|| test_config::set(Some(config)));
     (b, id)
@@ -443,4 +447,23 @@ fn the_default_instance_is_not_a_backend_of_its_own() {
             .is_default()
     );
     assert_eq!(CorpBackend::new().instance().id(), d.id());
+}
+
+/// A profile has one instance while it lives: a second backend made for it
+/// shares its refresh lock, caches and push loop, not a copy of them.
+#[test]
+fn a_profile_has_one_instance_while_it_lives() {
+    let first = Instance::new(Some("one-instance")).unwrap();
+    let second = CorpBackend::with_profile("one-instance").unwrap();
+    assert_eq!(first.id(), second.instance().id());
+    let other = Instance::new(Some("another-instance")).unwrap();
+    assert_ne!(first.id(), other.id());
+    // The default profile is the process's instance, however it is asked for.
+    let process = Instance::process();
+    let named = process.profile().unwrap_or_default();
+    assert_eq!(Instance::new(Some(&named)).unwrap().id(), process.id());
+    // Once nothing holds it, the profile gets a new one.
+    let old = first.id();
+    drop((first, second));
+    assert_ne!(Instance::new(Some("one-instance")).unwrap().id(), old);
 }

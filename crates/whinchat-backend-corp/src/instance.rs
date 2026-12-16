@@ -24,11 +24,11 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::task::{Context, Poll};
 
 /// The longest profile name accepted.
@@ -77,17 +77,31 @@ impl Instance {
         })
     }
 
-    /// A new instance of its own for `profile` (`None` or empty: the first
-    /// account's). `Err` for a name that is not a profile name.
+    /// The instance of `profile` (`None` or empty: the first account's):
+    /// the process-wide default instance when that is the profile it runs,
+    /// else the one already made for it while it lives, else a new one. A
+    /// profile has one instance, so its refresh lock, token caches and push
+    /// loop are not doubled (refresh tokens of personal accounts rotate on
+    /// use: two sets of them would spend each other's). `Err` for a name
+    /// that is not a profile name.
     pub fn new(profile: Option<&str>) -> anyhow::Result<Arc<Self>> {
-        let profile = match profile {
-            None | Some("") => None,
-            Some(p) => {
-                anyhow::ensure!(valid_profile_name(p), "Not a profile name");
-                Some(p.to_string())
-            }
-        };
-        Ok(Self::make(Profile::Named(profile)))
+        static MADE: Mutex<BTreeMap<String, Weak<Instance>>> = Mutex::new(BTreeMap::new());
+        let name = profile.unwrap_or_default();
+        if !name.is_empty() {
+            anyhow::ensure!(valid_profile_name(name), "Not a profile name");
+        }
+        let process = Self::process();
+        if process.profile().unwrap_or_default() == name {
+            return Ok(process);
+        }
+        let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        made.retain(|_, i| i.strong_count() > 0);
+        if let Some(i) = made.get(name).and_then(Weak::upgrade) {
+            return Ok(i);
+        }
+        let i = Self::make(Profile::Named((!name.is_empty()).then(|| name.to_string())));
+        made.insert(name.to_string(), Arc::downgrade(&i));
+        Ok(i)
     }
 
     /// The process-wide default instance: the profile of the environment.
