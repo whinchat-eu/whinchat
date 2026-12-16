@@ -1,7 +1,7 @@
 //! Builds the cxx-qt bridge and registers every file under `qml/` in the QML
-//! module `eu.whinchat.app` (QML files) and in the resource system (assets).
+//! module `eu.whinchat.app` (`.qml`) and in the resource system (svg, fonts).
 
-use cxx_qt_build::{CxxQtBuilder, QmlModule};
+use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 use std::path::{Path, PathBuf};
 
 fn collect(dir: &Path, ext: &[&str], out: &mut Vec<PathBuf>) {
@@ -26,17 +26,22 @@ fn collect(dir: &Path, ext: &[&str], out: &mut Vec<PathBuf>) {
 fn main() {
     println!("cargo:rerun-if-changed=qml");
     println!("cargo:rerun-if-changed=src/bridge");
-    let mut qml = Vec::new();
+    let mut files = Vec::new();
     collect(
         Path::new("qml"),
-        &["qml", "svg", "ttf", "otf", "png"],
-        &mut qml,
+        &["qml", "js", "svg", "ttf", "otf", "png"],
+        &mut files,
     );
-    let qml: Vec<String> = qml
+    let (qml, assets): (Vec<_>, Vec<_>) = files
         .iter()
         .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .collect();
+        .partition(|p| p.ends_with(".qml"));
+    // `Theme` (tokens) and `Util` (helpers) are singletons besides `App`.
+    let qml = qml
+        .into_iter()
+        .map(|p| QmlFile::from(&p).singleton(p == "qml/Theme.qml" || p == "qml/Util.qml"));
     CxxQtBuilder::new_qml_module(QmlModule::new("eu.whinchat.app").qml_files(qml))
+        .qrc_resources(assets)
         .qt_module("Quick")
         .qt_module("QuickControls2")
         .files(["src/bridge/app.rs"])
