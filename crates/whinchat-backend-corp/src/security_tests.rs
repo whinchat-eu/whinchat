@@ -158,6 +158,34 @@ async fn a_handshake_reports_what_the_server_picked_and_is_cached() {
 }
 
 #[tokio::test]
+async fn a_probe_is_checked_like_a_connection_and_logged() {
+    let server = serve(tls12_only);
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    // A host the sheet does not list (the service's settings named it) is
+    // not connected to, and nothing is logged for it.
+    let e = g.handshake("other.example.invalid", 443).await.unwrap_err();
+    assert!(e.contains("not a host of the data sheet"), "{e}");
+    assert!(g.traffic().recent().is_empty());
+    // A switched-off feature's host neither.
+    let off = guard(sheet("gifs", true, &[HOST]), &server);
+    off.set_privacy(PrivacySettings {
+        disabled_features: ["gifs".to_string()].into(),
+        ..PrivacySettings::default()
+    });
+    assert!(off.handshake(HOST, server.port).await.is_err());
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
+    // A listed one is probed once and logged once, the cached answer not again.
+    g.handshake(HOST, server.port).await.unwrap();
+    g.handshake(HOST, server.port).await.unwrap();
+    let log = g.traffic().recent();
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        (log[0].host.as_str(), log[0].feature.as_str()),
+        (HOST, "messages")
+    );
+}
+
+#[tokio::test]
 async fn connections_that_open_together_share_one_probe() {
     let server = serve(tls12_only);
     let g = guard(sheet("messages", false, &[HOST]), &server);
@@ -437,7 +465,8 @@ async fn post_quantum_key_exchange_is_checked_before_any_request_data() {
     // was never opened.
     assert_eq!(classical.requests.load(Ordering::SeqCst), 0);
     assert_eq!(classical.handshakes.load(Ordering::SeqCst), 1);
-    assert!(g.traffic().recent().is_empty());
+    // (Only the probe is in the log.)
+    assert_eq!(g.traffic().recent().len(), 1);
     // Not required: the same host works.
     g.set_policy(SecurityPolicy::default());
     assert_eq!(

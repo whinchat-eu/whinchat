@@ -400,12 +400,18 @@ impl Guard {
         if let Some(r) = self.probed(&key) {
             return r;
         }
+        // The probe is a connection like the others: the host may come from
+        // the service's own settings, so it is checked first, and the
+        // attempt is logged.
+        self.check_target("https", &key.0)
+            .map_err(|r| r.to_string())?;
         let connector = self.connector().map_err(|e| format!("{e:#}"))?;
         let (h, p) = key.clone();
         let result = tokio::task::spawn_blocking(move || tls::probe_at(&h, p, &connector))
             .await
             .map_err(|e| e.to_string())
             .and_then(|r| r.map_err(|e| format!("{e:#}")));
+        self.record(&key.0, 0, 0);
         self.0
             .probes
             .lock()
