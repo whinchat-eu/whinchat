@@ -132,7 +132,10 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'a, Result<SecurityInfo>>;
 
     /// Applies the person's privacy settings to the account. Takes effect
-    /// for the next request; the default ignores them.
+    /// for the next request; the default ignores them. Until they arrive a
+    /// backend assumes the restrictive ones (no read receipts, no typing
+    /// indicators, nothing sent to a third party), so an interface sends
+    /// them before the first request that could carry such data.
     fn set_privacy<'a>(
         &'a self,
         _account: &'a AccountId,

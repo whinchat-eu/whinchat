@@ -452,6 +452,26 @@ fn privacy_switches_decide_what_is_sent() {
 }
 
 #[test]
+fn a_new_instance_sends_nothing_optional_until_the_person_is_heard() {
+    let g = instance_guard(true);
+    assert!(!g.sends_read_receipts() && !g.sends_typing());
+    for f in [
+        feature::GIFS,
+        feature::LINK_PREVIEWS,
+        feature::EXTERNAL_IMAGES,
+    ] {
+        assert!(!g.feature_allowed(f), "{f}");
+    }
+    assert!(g.feature_allowed(feature::PRESENCE));
+    assert!(g.check_target("https", "media.giphy.com").is_err());
+    // The person's settings replace them whole.
+    g.set_privacy(PrivacySettings::default());
+    assert!(g.sends_read_receipts() && g.sends_typing() && g.feature_allowed(feature::GIFS));
+    // Test builds start open, for the tests that don't set anything.
+    assert!(instance_guard(false).sends_typing());
+}
+
+#[test]
 fn changed_rules_are_counted_and_only_some_reach_a_socket() {
     let g = Guard::new(sheet("messages", false, &[HOST]), TrafficLog::new());
     let (mut socket, start) = (g.socket_rules(), g.generation());

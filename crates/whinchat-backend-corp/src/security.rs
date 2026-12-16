@@ -129,12 +129,45 @@ struct Shared {
 pub struct Guard(Arc<Shared>);
 
 /// The guard of each instance. Test builds talk to made-up hosts that a
-/// local server answers, so they don't enforce the sheet here; the tests of
-/// this module do, on guards of their own.
-static GUARD: Scoped<Guard> = Scoped::new(|| {
-    let enforce = !cfg!(any(test, feature = "test-support"));
-    Guard::with_enforcement(datasheet::corp_sheet(), TrafficLog::new(), enforce)
-});
+/// local server answers, so they don't enforce the sheet here and start with
+/// everything allowed; the tests of this module do enforce, on guards of
+/// their own.
+static GUARD: Scoped<Guard> =
+    Scoped::new(|| instance_guard(!cfg!(any(test, feature = "test-support"))));
+
+/// The guard of a new instance. A real one (`enforce`) starts with the
+/// restrictive privacy settings of [`until_told`]: the person's choices come
+/// with `set_privacy` and are not known before, so nothing they may have
+/// switched off goes out in the meantime.
+fn instance_guard(enforce: bool) -> Guard {
+    let guard = Guard::with_enforcement(datasheet::corp_sheet(), TrafficLog::new(), enforce);
+    if enforce {
+        *guard
+            .0
+            .privacy
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = until_told();
+    }
+    guard
+}
+
+/// The privacy settings of an instance whose person has not been heard yet:
+/// no read receipts, no typing indicators, and the features that send
+/// content to a service the chat provider does not run (link previews, GIFs,
+/// external pictures) off. Presence stays on, as signing in shows it too.
+fn until_told() -> PrivacySettings {
+    PrivacySettings {
+        read_receipts: false,
+        typing_indicator: false,
+        disabled_features: [
+            feature::LINK_PREVIEWS,
+            feature::GIFS,
+            feature::EXTERNAL_IMAGES,
+        ]
+        .map(String::from)
+        .into(),
+    }
+}
 
 impl Guard {
     /// A guard for `sheet`, logging to `traffic`, with the default policy
