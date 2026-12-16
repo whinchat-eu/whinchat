@@ -19,6 +19,16 @@ pub mod test_support;
 
 pub use backend::{ID, MatrixBackend, MatrixFactory};
 
+/// The port of the homeserver a profile was signed in on, read from its
+/// profile file. The host's sandbox allows TCP to this port (Landlock filters
+/// ports, not hosts) when the interface did not pass the server as an option.
+#[must_use]
+pub fn stored_server_port(profile: &str) -> Option<u16> {
+    profile::check_name(profile).ok()?;
+    let dir = profile::default_dir()?;
+    profile::read_server(&dir, profile).map(|s| s.port())
+}
+
 /// The decoders of what a homeserver sends and of the files that name it, for
 /// the fuzzers in `fuzz/` only (`cfg(fuzzing)`, set by cargo-fuzz; never in a
 /// normal build).

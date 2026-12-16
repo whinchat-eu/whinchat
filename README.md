@@ -112,8 +112,9 @@ similar).
 scripts/dev.sh build     # build the workspace
 scripts/dev.sh test      # run the tests
 scripts/dev.sh check     # fmt, clippy, cargo audit, cargo deny, gitleaks
-scripts/dev.sh install   # install whinchat and whinchat-cli to ~/.local/bin,
-                         # the desktop entry and the icons under ~/.local/share
+scripts/dev.sh install   # install whinchat, whinchat-host and whinchat-cli to
+                         # ~/.local/bin, the desktop entry and the icons under
+                         # ~/.local/share
 scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 ```
 
@@ -123,6 +124,17 @@ After `scripts/dev.sh install` Whinchat is in the application menu, or run
 `whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,
 `dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark`),
 `--accent <#rrggbb>`, `--settings <file>`. Themes: `docs/themes.md`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
+
+Every account runs in its own process, `whinchat-host`, which the interface starts
+and watches (`docs/ipc.md`); the interface holds no sign-in or token. Install
+`whinchat-host` in the same directory as `whinchat` (`scripts/dev.sh install`, the
+packages and `cargo build` do): it is looked for there and never through `PATH`.
+Debug builds only: `WHINCHAT_HOST=<absolute path>` names it when it is somewhere
+else (for `cargo run -p whinchat-gui` without a workspace build), and `--in-process`
+(or `WHINCHAT_IN_PROCESS=1`) keeps the backends in the interface process for
+debugging. `whinchat --demo` always uses synthetic backends inside the process;
+`--demo --process starting|running|restarting|failed|stopped|mixed` shows the
+process states.
 
 The QML unit tests run headless with `tools/run-gui-tests.sh` (needs Qt 6's
 `qmltestrunner`; extra options such as `-input <file>` go to the runner).

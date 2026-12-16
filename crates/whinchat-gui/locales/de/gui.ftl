@@ -446,3 +446,25 @@ a11y-motion-on = Reduzieren
 a11y-motion-off = Zulassen
 a11y-motion-hint = Reduziert: Ladeanzeigen stehen still, GIFs halten an, nichts gleitet.
 a11y-region-areas = Bereiche
+
+## Hintergrundprogramm eines Kontos
+process-title = Hintergrundprogramm
+process-state-starting = Startet
+process-state-running = Läuft
+process-state-restarting = Startet neu
+process-state-failed = Dauerhaft gestoppt
+process-state-stopped = Gestoppt
+process-text-starting = Das Hintergrundprogramm dieses Kontos startet.
+process-text-restarting = Das Hintergrundprogramm dieses Kontos wurde beendet. Whinchat startet es in { $seconds } s neu (Versuch { $attempt }).
+process-text-failed = Das Hintergrundprogramm dieses Kontos wird immer wieder beendet und wurde abgeschaltet. Für dieses Konto wird nichts gesendet oder empfangen, bis du es neu startest.
+process-text-stopped = Das Hintergrundprogramm dieses Kontos ist gestoppt.
+process-restarts = Seit dem Start von Whinchat { $count }-mal neu gestartet.
+process-tip = Neustarts seit dem Start von Whinchat: { $count }
+process-tip-failed = Neustarts seit dem Start von Whinchat: { $count }. Letzter Grund: { $reason }
+process-sandbox = Sandbox: { $summary }
+process-sandbox-unknown = Sandbox: noch nicht gemeldet.
+process-restart = Neu starten
+process-restart-named = Hintergrundprogramm von { $name } neu starten
+process-composer-hint = Was du tippst, bleibt hier stehen und kann gesendet werden, sobald das Hintergrundprogramm dieses Kontos wieder läuft.
+process-conv-stale = möglicherweise veraltet, das Hintergrundprogramm des Kontos läuft nicht
+messages-loading-older = Ältere Nachrichten werden geladen…

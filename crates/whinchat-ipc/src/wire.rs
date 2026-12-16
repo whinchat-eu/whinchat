@@ -20,12 +20,13 @@ use whinchat_protocol::{
     OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, SecurityInfo,
     SecurityPolicy, SignInMethod, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
 };
+use whinchat_sandbox::SandboxReport;
 
 /// Version of the wire format. A peer with another version is refused in the
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 2;
+pub const WIRE_VERSION: u32 = 3;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -107,6 +108,8 @@ pub enum Welcome {
         /// Snapshot for the synchronous trait methods.
         capabilities: Capabilities,
         data_sheet: DataSheet,
+        /// What the host's sandbox enforces (version 2).
+        sandbox: SandboxReport,
     },
     Rejected {
         wire_version: u32,

@@ -104,8 +104,12 @@ are the usual `<name>Changed`.
 | `sendMode` | string | `enter` (Enter sends, Shift+Enter breaks the line; default) or `ctrl-enter` (Ctrl+Enter sends, Enter breaks the line); Ctrl+Enter sends in both; `setUi("sendMode", ...)` |
 | `reducedMotion` | string | `system` (default), `on`, `off`; `setUi("reducedMotion", ...)` |
 | `motionReduced` | bool | animations are off: `reducedMotion` is `on`, or `system` and the desktop asks for it (KDE `AnimationDurationFactor=0`, GTK `gtk-enable-animations=false`, read at start). QML binds `Theme.reducedMotion` to it |
-| `second` | string | JSON of the conversation in pane 1, `""` for none: `{"key","accountId","convId","title","accountName","accountColor","accountAbbr","accountState","level","capLinkPreviews"}` |
+| `second` | string | JSON of the conversation in pane 1, `""` for none: `{"key","accountId","convId","title","accountName","accountColor","accountAbbr","accountState","level","capLinkPreviews","processState","processText","hasOlder","loadingOlder"}` |
 | `focusedPane` | int | 0 or 1, the pane the person works in |
+| `currentProcessState` | string | the background process of the selected conversation's account, as `AccountsModel.processState`; `""` without a process |
+| `currentProcessText` | string | the plain-language message about that process, `""` while it runs |
+| `currentHasOlder` | bool | older messages of the selected conversation can be loaded (`loadOlder`) |
+| `currentLoadingOlder` | bool | older messages are being loaded |
 | `screenshotSpec` | string | JSON of the `--screenshot` hook, `""` in normal runs (see below) |
 
 ## Models
@@ -138,6 +142,11 @@ of range). They fill lazily when QML first touches them.
 | `readReceipts`, `typingIndicator` | bool | privacy settings of this account |
 | `capCalendar`, `capCalls`, `capReactions`, `capAttachments`, `capReadReceipts`, `capTypingIndicator`, `capPresence`, `capLinkPreviews` | bool | capabilities |
 | `syncOut`, `syncIn` | bool | status sync: share the status set on this account / follow the status set on others (both default false) |
+| `processState` | string | the account's background process (each account runs in its own `whinchat-host` process, `docs/ipc.md`): `starting`, `running`, `restarting`, `failed`, `stopped`; `""` when the backend runs inside the app (demo, `--in-process`) |
+| `processText` | string | translated, plain-language message about the process; `""` while it runs (for `restarting` it names the seconds until the next try and the attempt, for `failed` that the account sends and receives nothing until a restart) |
+| `processTip` | string | translated tooltip: restarts since the app started, and for `failed` the supervisor's reason |
+| `processRestarts` | int | restarts since the app started |
+| `sandboxSummary` | string | what the host reported about its sandbox (one line); `""` for nothing known. **Placeholder:** the host's `Hello` does not carry the sandbox state yet, so this is always empty until the sandbox stage is wired (`State::set_sandbox` is the hook; the account settings then show it under "Sandbox") |
 
 ### `AreasModel` (order: as created; without "All")
 
@@ -160,6 +169,7 @@ newest first. Blocked accounts contribute nothing.
 | `muted` | bool | |
 | `accountColor`, `accountAbbr`, `accountName` | string | colour, abbreviation and label of its account (show the badge only when more than one account exists) |
 | `level` | string | protection level (conversation data when fetched, else account data) |
+| `stale` | bool | the account's background process does not run, so the row may be out of date: it stays in the list, dimmed and with a restart icon |
 
 ### `MessagesModel`
 
@@ -170,6 +180,14 @@ selecting another conversation removes all rows and inserts the new ones.
 `id`, `sender`, `text`, `sentAtMs` (double, 0 = unknown), `fromMe`, `pending`
 (sent, not yet confirmed), `failed`, `externalUnlocked` (bool: the person
 unlocked external content of this message; see "External content").
+
+Older history: the model holds the newest page first (50 messages). While
+`currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
+top, QML calls `loadOlder(accountId, convId)`; the next older messages arrive as row
+inserts at index 0 (in chunks of up to 100, the first chunk shown before the rest
+arrived) and `currentLoadingOlder` is true meanwhile. The list keeps the row the
+person looks at in place (`MessageView.qml`). `hasOlder` turns false when the backend
+returned fewer messages than asked for. At most 10 000 messages are held per pane.
 
 ### `SecondMessagesModel`
 
@@ -219,6 +237,13 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setAllowUnprotected(accountId, allowed)` | QML shows the warning dialog first; then the connection is retried |
 | `setReadReceipts(accountId, on)`, `setTypingIndicator(accountId, on)` | privacy per account |
 | `setPresence(accountId, name)` | own presence; `accountId` `""` = all accounts |
+
+### Background processes and older messages
+
+| Call | Effect |
+|---|---|
+| `restartProcess(accountId)` | starts the account's background process again now (the button of the account settings after `failed`); ignored without a process |
+| `loadOlder(accountId, convId)` | loads the next older messages of a conversation that is shown in a pane; ignored while one step runs, when nothing older exists, or at 10 000 messages |
 
 ### Areas
 
@@ -436,10 +461,11 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`; the hook opens it (`--view name`) |
-| `view` | `""` (main window), `settings`, `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
+
+With `--demo` the option `--process starting|running|restarting|failed|stopped|mixed` makes the demo accounts show a background process in that state (`mixed`: the accounts take turns as running, restarting and failed), for screenshots of the states.
 
 Command line: `--lang en|de|fr`, `--theme <name>` (the values of `theme`), `--accent <#rrggbb>`
 override the saved language, theme and accent for one run; they are never saved. So do
@@ -480,6 +506,31 @@ Without `--demo`, `--settings <file>` keeps everything of the run beside that fi
 | Demo Gamma (personal) | Private | `unprotected` (allowed) | no calendar, no calls |
 
 Events of the demo backends include traffic records, so `TrafficModel` fills.
+
+The demo has no background processes (the accounts run inside the app); `--process`
+only shows the states.
+
+## Background processes
+
+In a normal run every account runs in its own `whinchat-host` process (`docs/ipc.md`);
+the interface process holds no sign-in, token or keyring access. The core follows the
+supervisor's state per account and the interface shows it:
+
+- Account list and account settings: `AccountsModel.processState` and friends. A
+  process that is not running shows its plain-language `processText` in the row (with
+  an icon) instead of the usual line, and the settings page (`ProcessSection.qml`, at
+  the top of the page) names the state, the restarts, the sandbox and offers
+  "Restart" while `failed` or `stopped`.
+- Conversation list: the rows of such an account stay, dimmed and marked (`stale`).
+- Composer (`Composer.processState`): disabled with a hint until the process runs; the
+  typed text stays in the field and nothing is sent or cleared. A message that was sent
+  just before the process died, or while it restarts, is shown as pending and goes out
+  when the process runs (up to 30 s); when the process stays down it is marked as
+  failed, never dropped.
+- When the connection comes back after a loss (a restart of the process, a reconnect)
+  the core fetches the conversations and the open histories again: unread counters are
+  the backend's again and no message appears twice.
+- Texts: the `process-*` keys of `gui.ftl` (and `messages-loading-older`).
 
 ## Rules
 

@@ -34,6 +34,9 @@ Rectangle {
     // Counted from the model's own signals: ListView.count does not announce a change that
     // evens out within one event (all rows removed, the new ones inserted).
     property int rows: 0
+    // Older history can be loaded by scrolling up, and is being loaded.
+    readonly property bool hasOlder: second ? (info ? info.hasOlder === true : false) : App.currentHasOlder
+    readonly property bool loadingOlder: second ? (info ? info.loadingOlder === true : false) : App.currentLoadingOlder
     readonly property alias messageList: list
     readonly property alias composerItem: composer
 
@@ -44,6 +47,14 @@ Rectangle {
         function onRowsRemoved() { root.rows = root.msgModel.rowCount() }
         function onModelReset() { root.rows = root.msgModel.rowCount() }
     }
+
+    // Reaching the top (or a list too short to scroll) loads the next older chunk.
+    function requestOlder() {
+        if (hasOlder && !loadingOlder && hasConversation && (list.atYBeginning || list.contentHeight < list.height))
+            App.loadOlder(accountId, convId)
+    }
+    onHasOlderChanged: Qt.callLater(requestOlder)
+    onLoadingOlderChanged: if (!loadingOlder) Qt.callLater(requestOlder)
 
     function focusInput() {
         composer.focusInput()
@@ -203,6 +214,31 @@ Rectangle {
                     radius: Theme.radiusS
                 }
 
+                // Older messages arrive above the first row: the row the person looks at stays where it is.
+                property int keepIndex: -1
+                property real keepOffset: 0
+                Connections {
+                    target: root.msgModel
+                    function onRowsAboutToBeInserted(parent, first, last) {
+                        if (first !== 0 || list.count === 0 || list.follow)
+                            return
+                        const i = list.indexAt(list.width / 2, list.contentY + 1)
+                        const item = list.itemAtIndex(i)
+                        list.keepIndex = item ? i : -1
+                        list.keepOffset = item ? list.contentY - item.y : 0
+                    }
+                    function onRowsInserted(parent, first, last) {
+                        if (first !== 0 || list.keepIndex < 0)
+                            return
+                        const i = list.keepIndex + (last - first + 1)
+                        const offset = list.keepOffset
+                        list.keepIndex = -1
+                        list.positionViewAtIndex(i, ListView.Beginning)
+                        list.contentY += offset
+                    }
+                }
+                onAtYBeginningChanged: if (atYBeginning) root.requestOlder()
+
                 // Stick to the newest message unless the user scrolled up.
                 onContentYChanged: follow = atYEnd
                 onContentHeightChanged: if (follow) Qt.callLater(toEnd)
@@ -229,6 +265,30 @@ Rectangle {
                     linkPreviews: root.linkPreviews
                 }
             }
+            // Shown while older messages come in.
+            Rectangle {
+                visible: root.loadingOlder
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: Theme.s2
+                z: 2
+                radius: height / 2
+                color: Theme.card
+                border.width: 1
+                border.color: Theme.line
+                width: olderText.implicitWidth + 2 * Theme.s3
+                height: olderText.implicitHeight + Theme.s2
+                Accessible.role: Accessible.StaticText
+                Accessible.name: olderText.text
+                Txt {
+                    id: olderText
+                    anchors.centerIn: parent
+                    text: App.tr("messages-loading-older", App.revision)
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSmall
+                    wrapMode: Text.NoWrap
+                }
+            }
             EmptyState {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 2 * Theme.s5, 360)
@@ -249,6 +309,8 @@ Rectangle {
             accountName: root.accountName
             accountColor: root.accountColor
             accountAbbr: root.accountAbbr
+            processState: root.second ? (root.info ? root.info.processState : "") : App.currentProcessState
+            processText: root.second ? (root.info ? root.info.processText : "") : App.currentProcessText
         }
     }
 }

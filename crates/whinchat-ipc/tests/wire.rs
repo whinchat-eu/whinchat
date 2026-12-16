@@ -505,6 +505,12 @@ fn frames() -> Vec<Frame> {
             profile: "p".into(),
             capabilities: Capabilities::default(),
             data_sheet: sheet(),
+            sandbox: whinchat_sandbox::SandboxReport {
+                profile: "b".into(),
+                landlock_abi: 9,
+                net_ports: vec![443, 8443],
+                ..Default::default()
+            },
         }),
         Frame::Welcome(Welcome::Rejected {
             wire_version: 9,

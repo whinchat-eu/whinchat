@@ -21,6 +21,7 @@ use whinchat_protocol::{
 };
 
 use super::backup::{self, Backup, Parsed};
+use super::process::{Control, Phase};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
 use super::state::{AccState, Init, SelectJob, State, now_ms, presence_from_name};
@@ -35,6 +36,9 @@ use super::{BackendInfo, Command, CoreConfig, LocalPaths, Snapshot};
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
 
+/// How long a message waits for the account's process to run before it is marked as failed.
+const PROCESS_WAIT: Duration = Duration::from_secs(30);
+
 /// How long the service needs to show a new endpoint as online.
 const PRESENCE_SETTLE: Duration = Duration::from_secs(2);
 
@@ -46,6 +50,26 @@ const PRUNE_EVERY: Duration = Duration::from_secs(600);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The process state a demo run shows for the `index`-th account (`--process`).
+fn demo_phase(mode: &str, index: usize) -> Option<Phase> {
+    let phase = |m: &str| match m {
+        "starting" => Phase::Starting,
+        "restarting" => Phase::Restarting {
+            attempt: 2,
+            next_in_secs: 4,
+        },
+        "failed" => Phase::Failed {
+            reason: "too many restarts".into(),
+        },
+        "stopped" => Phase::Stopped,
+        _ => Phase::Running,
+    };
+    Some(match mode {
+        "mixed" => phase(["running", "restarting", "failed"][index % 3]),
+        m => phase(m),
+    })
 }
 
 /// A sign-in that is under way: its instance exists, its account does not.
@@ -66,6 +90,8 @@ struct Tasks {
     fresh: Option<Arc<Fresh>>,
     /// The browser sign-in that waits for the address.
     prompt: Option<(Arc<Fresh>, SignInPrompt)>,
+    /// The watcher of each account's process state.
+    watchers: HashMap<String, JoinHandle<()>>,
 }
 
 struct Inner {
@@ -107,6 +133,10 @@ struct Inner {
     checking: std::sync::atomic::AtomicBool,
     /// The version of this program.
     app_version: Version,
+    /// The supervisors of the backends that run in their own processes, by backend id.
+    controls: HashMap<String, Control>,
+    /// Demo only: the process state the accounts show.
+    demo_process: Option<String>,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -305,9 +335,44 @@ impl Inner {
             server: None,
             instance,
         };
-        if let Some(key) = self.register(&fresh, meta, true).await {
-            self.connect(&key).await;
+        loop {
+            if let Some(key) = self.register(&fresh, meta.clone(), true).await {
+                self.connect(&key).await;
+                return;
+            }
+            // The process was not up yet (or restarted): once it runs, try again.
+            // register has parked the stored data; take it back first.
+            if !self.wait_for_start(&fresh.backend, &fresh.profile).await {
+                return;
+            }
+            self.update(|s| s.take_stored(&fresh.backend, &fresh.profile));
         }
+    }
+
+    /// `true` when the process of the profile was starting or restarting and runs
+    /// now; `false` when it runs already (the failure had another reason), failed,
+    /// stopped, did not come up in a minute, or the profile has no process.
+    async fn wait_for_start(&self, backend: &str, profile: &str) -> bool {
+        let Some(mut rx) = self
+            .controls
+            .get(backend)
+            .and_then(|c| c.process_state(profile))
+        else {
+            return false;
+        };
+        let waiting = |st: &whinchat_ipc::ProcessState| {
+            matches!(
+                st,
+                whinchat_ipc::ProcessState::Starting
+                    | whinchat_ipc::ProcessState::Restarting { .. }
+            )
+        };
+        if !waiting(&rx.borrow()) {
+            return false;
+        }
+        let up =
+            tokio::time::timeout(Duration::from_secs(60), rx.wait_for(|st| !waiting(st))).await;
+        matches!(up, Ok(Ok(st)) if *st == whinchat_ipc::ProcessState::Running)
     }
 
     /// Reads the account of a new instance and adds it to the state. `None`
@@ -368,6 +433,7 @@ impl Inner {
             return None;
         }
         lock(&self.instances).insert(key.clone(), fresh.instance.clone());
+        self.watch_process(&key, &fresh.backend, &fresh.profile);
         self.persist_store();
         Some(key)
     }
@@ -469,15 +535,31 @@ impl Inner {
         }
     }
 
+    /// Loads the account's conversations. They arrive in chunks; when there is
+    /// no list yet, each chunk is shown as it arrives, else the list is replaced
+    /// once it is whole (nothing flickers away and back).
     async fn reload_conversations(&self, key: &str) {
         let (Some(instance), Some(account)) =
             (self.instance(key), self.read(|s| s.account_of(key)))
         else {
             return;
         };
-        match instance.conversations(&account, LIMIT).await {
-            Ok(list) => self.update(|s| s.set_conversations(key, list)),
-            Err(e) => self.update(|s| s.account_failed(key, e.kind())),
+        let progressive = self.read(|s| s.conversation_count(key)) == 0;
+        let mut chunks = instance.conversations_stream(&account, LIMIT);
+        let mut all = Vec::new();
+        while let Some(chunk) = chunks.next().await {
+            match chunk {
+                Ok(list) => {
+                    all.extend(list);
+                    if progressive {
+                        self.update(|s| s.set_conversations(key, all.clone()));
+                    }
+                }
+                Err(e) => return self.update(|s| s.account_failed(key, e.kind())),
+            }
+        }
+        if !progressive || all.is_empty() {
+            self.update(|s| s.set_conversations(key, all));
         }
     }
 
@@ -539,6 +621,9 @@ impl Inner {
                 if applied.reload {
                     inner.reload_conversations(&k).await;
                 }
+                if applied.resync {
+                    inner.resync(&k).await;
+                }
                 if let Some(entry) = applied.traffic {
                     inner.append_traffic(entry);
                 }
@@ -566,15 +651,26 @@ impl Inner {
             };
             let shown = {
                 let _busy = Busy::new(&inner);
-                match instance
-                    .messages(&job.account, &job.conversation, LIMIT)
-                    .await
-                {
-                    Ok(list) => {
-                        inner.update(|s| s.set_history(&job.account_key, &job.conversation, &list))
+                let mut chunks = instance.messages_stream(&job.account, &job.conversation, LIMIT);
+                let mut list = Vec::new();
+                let mut failed = None;
+                while let Some(chunk) = chunks.next().await {
+                    match chunk {
+                        Ok(c) => list.extend(c),
+                        Err(e) => {
+                            failed = Some(e.kind());
+                            break;
+                        }
                     }
-                    Err(e) => {
-                        inner.update(|s| s.account_failed(&job.account_key, e.kind()));
+                }
+                match failed {
+                    None => inner.update(|s| {
+                        let shown = s.set_history(&job.account_key, &job.conversation, &list);
+                        s.older_loaded(&job.account_key, &job.conversation, LIMIT, list.len());
+                        shown
+                    }),
+                    Some(kind) => {
+                        inner.update(|s| s.account_failed(&job.account_key, kind));
                         false
                     }
                 }
@@ -625,11 +721,156 @@ impl Inner {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
-            let result = instance
-                .send_message(&job.account, &job.conversation, &job.text)
-                .await
-                .map_err(|e| e.kind());
+            // A message for an account whose process restarts waits for it (it is
+            // shown as pending); it is never dropped, at worst it is marked as failed.
+            let result = match inner.wait_for_process(&job.account_key).await {
+                Ok(()) => instance
+                    .send_message(&job.account, &job.conversation, &job.text)
+                    .await
+                    .map_err(|e| e.kind()),
+                Err(kind) => Err(kind),
+            };
             inner.update(|s| s.finish_send(&job.local_id, result));
+        });
+    }
+
+    // ---- the processes of the accounts ----
+
+    /// Follows the state of the account's process until the account goes.
+    fn watch_process(self: &Arc<Self>, key: &str, backend: &str, profile: &str) {
+        if let Some(mode) = self.demo_process.as_deref() {
+            let index = self.read(|s| s.keys().iter().position(|k| k == key).unwrap_or(0));
+            // A demo shows the count of restarts that goes with the state.
+            let phase = demo_phase(mode, index);
+            let runs = match phase {
+                Some(Phase::Restarting { .. }) => 2,
+                Some(Phase::Failed { .. }) => 8,
+                _ => 0,
+            };
+            for attempt in 1..=runs {
+                self.update(|s| {
+                    s.set_process(
+                        key,
+                        Some(Phase::Restarting {
+                            attempt,
+                            next_in_secs: 1,
+                        }),
+                    );
+                });
+            }
+            self.update(|s| s.set_process(key, phase));
+            return;
+        }
+        let Some(control) = self.controls.get(backend).cloned() else {
+            return;
+        };
+        let Some(mut rx) = control.process_state(profile) else {
+            return;
+        };
+        let (inner, k) = (self.clone(), key.to_string());
+        let handle = self.spawn(async move {
+            loop {
+                let phase = Phase::of(&rx.borrow_and_update());
+                inner.update(|s| s.set_process(&k, Some(phase)));
+                if rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        if let Some(old) = lock(&self.tasks).watchers.insert(key.to_string(), handle) {
+            old.abort();
+        }
+    }
+
+    fn stop_watch(&self, key: &str) {
+        if let Some(h) = lock(&self.tasks).watchers.remove(key) {
+            h.abort();
+        }
+    }
+
+    /// The control and the profile of an account's process, `None` without one.
+    fn control_of(&self, key: &str) -> Option<(Control, String)> {
+        let (backend, profile) = self.read(|s| {
+            s.slot(key)
+                .map(|s| (s.meta.backend.clone(), s.meta.profile.clone()))
+        })?;
+        Some((self.controls.get(&backend)?.clone(), profile))
+    }
+
+    /// Waits (a bounded time) until the account's process runs. Without a process
+    /// it returns at once; a process that failed or was stopped does not recover
+    /// by waiting, so that is an error at once.
+    async fn wait_for_process(&self, key: &str) -> Result<(), ErrorKind> {
+        let Some((control, profile)) = self.control_of(key) else {
+            return Ok(());
+        };
+        let Some(mut rx) = control.process_state(&profile) else {
+            return Ok(());
+        };
+        let ready = tokio::time::timeout(
+            PROCESS_WAIT,
+            rx.wait_for(|st| {
+                !matches!(
+                    st,
+                    whinchat_ipc::ProcessState::Starting
+                        | whinchat_ipc::ProcessState::Restarting { .. }
+                )
+            }),
+        )
+        .await;
+        match ready {
+            Ok(Ok(st)) if *st == whinchat_ipc::ProcessState::Running => Ok(()),
+            _ => Err(ErrorKind::Network),
+        }
+    }
+
+    /// Starts the process of an account again.
+    fn restart_process(&self, key: &str) {
+        if let Some((control, profile)) = self.control_of(key) {
+            control.restart(&profile);
+        }
+    }
+
+    /// The connection of an account came back after a loss: what was missed
+    /// (conversations, unread counters, the open histories) is fetched again.
+    async fn resync(self: &Arc<Self>, key: &str) {
+        self.reload_conversations(key).await;
+        for job in self.read(|s| s.history_jobs(key)) {
+            self.load_history(job);
+        }
+    }
+
+    // ---- older messages ----
+
+    /// The upward scroll reached the top: asks for the messages held and one
+    /// step more. The unknown ones of each chunk are shown as the chunk arrives.
+    fn load_older(self: &Arc<Self>, account: &str, conversation: &str) {
+        let Some(job) = self.update(|s| s.begin_older(account, conversation)) else {
+            return;
+        };
+        let inner = self.clone();
+        self.spawn(async move {
+            let Some(instance) = inner.instance(&job.account_key) else {
+                return;
+            };
+            let limit = job.limit();
+            let mut chunks = instance.messages_stream(&job.account, &job.conversation, limit);
+            let mut window = Vec::new();
+            while let Some(chunk) = chunks.next().await {
+                match chunk {
+                    Ok(c) => {
+                        inner.update(|s| s.prepend_older(&job, &c));
+                        window.extend(c);
+                    }
+                    Err(e) => {
+                        return inner.update(|s| {
+                            s.older_failed(&job);
+                            s.account_failed(&job.account_key, e.kind());
+                        });
+                    }
+                }
+            }
+            inner.update(|s| s.finish_older(&job, &window));
         });
     }
 
@@ -1290,6 +1531,7 @@ impl Inner {
                         s.sign_in_reset();
                     });
                     inner.stop_events(&key);
+                    inner.stop_watch(&key);
                     inner.persist_store();
                     inner.rewrite_traffic();
                     if !inner.remove_profile(&meta.backend, &meta.profile).await {
@@ -1341,6 +1583,7 @@ impl Inner {
                 };
                 if instance.sign_out(&account).await.is_ok() {
                     lock(&inner.instances).remove(&key);
+                    inner.stop_watch(&key);
                     inner.update(|s| s.remove_slot(&key));
                 } else {
                     failed.push(key);
@@ -1577,6 +1820,11 @@ impl Inner {
                 let c = self.update(|s| s.remove_placeholder(&id));
                 stored(self, c);
             }
+            Command::RestartProcess(key) => self.restart_process(&key),
+            Command::LoadOlder {
+                account,
+                conversation,
+            } => self.load_older(&account, &conversation),
             Command::SetCheckUpdates(on) => self.set_check_updates(on),
             Command::DismissUpdate => {
                 lock(&self.update_stored).dismissed = self
@@ -1696,6 +1944,8 @@ impl Core {
             update_stored: Mutex::new(stored_update.clone()),
             checking: std::sync::atomic::AtomicBool::new(false),
             app_version,
+            controls: config.controls.into_iter().collect(),
+            demo_process: config.demo_process,
         });
         inner.update(|s| {
             s.set_update_enabled(stored_update.enabled);

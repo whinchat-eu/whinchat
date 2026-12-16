@@ -26,6 +26,29 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A boxed stream.
 pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
 
+/// A stream of one value: the default of the chunked list methods.
+struct OneChunk<'a, T>(Option<BoxFuture<'a, T>>);
+
+impl<T> Stream for OneChunk<'_, T> {
+    type Item = T;
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<T>> {
+        let Some(fut) = self.0.as_mut() else {
+            return std::task::Poll::Ready(None);
+        };
+        match fut.as_mut().poll(cx) {
+            std::task::Poll::Ready(v) => {
+                self.0 = None;
+                std::task::Poll::Ready(Some(v))
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
 /// The answer of an optional operation a backend does not offer.
 fn unsupported<'a, T: Send + 'a>(what: &'static str) -> BoxFuture<'a, Result<T>> {
     Box::pin(async move {
@@ -103,6 +126,29 @@ pub trait Backend: Send + Sync {
         conversation: &'a ConversationId,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Message>>>;
+
+    /// [`conversations`](Self::conversations) as a stream of chunks, so an
+    /// interface can show the first chunk before the rest has arrived. The
+    /// chunks in order are the list. The default is one chunk; a backend
+    /// that is far away (a separate process) delivers several.
+    fn conversations_stream<'a>(
+        &'a self,
+        account: &'a AccountId,
+        limit: usize,
+    ) -> BoxStream<'a, Result<Vec<Conversation>>> {
+        Box::pin(OneChunk(Some(self.conversations(account, limit))))
+    }
+
+    /// [`messages`](Self::messages) as a stream of chunks, oldest first as
+    /// the list is: the first chunk holds the oldest messages of the window.
+    fn messages_stream<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        limit: usize,
+    ) -> BoxStream<'a, Result<Vec<Message>>> {
+        Box::pin(OneChunk(Some(self.messages(account, conversation, limit))))
+    }
 
     /// Sends a plain-text message.
     fn send_message<'a>(

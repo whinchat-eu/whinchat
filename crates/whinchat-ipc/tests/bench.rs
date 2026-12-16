@@ -1,6 +1,9 @@
 //! Microbenchmark of the IPC layer. Prints numbers; asserts nothing.
 //!
 //! cargo test -p whinchat-ipc --release --test bench -- --ignored --nocapture
+//!
+//! With `BENCH_SECCOMP=1` the process first puts the host's system call
+//! filter on itself (the same list as `whinchat-host`), to measure its cost.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +24,11 @@ fn pct(sorted: &[Duration], p: f64) -> Duration {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "benchmark: run by hand with --release"]
 async fn ipc_numbers() {
+    if std::env::var_os("BENCH_SECCOMP").is_some() {
+        whinchat_sandbox::apply_seccomp_only(&whinchat_sandbox::SyscallSet::Host("talk".into()))
+            .unwrap();
+        println!("(system call filter of the host is on)");
+    }
     let acct = AccountId(FAKE_ACCOUNT.into());
     let conv = ConversationId("c0".into());
     let backend = Arc::new(FakeBackend {

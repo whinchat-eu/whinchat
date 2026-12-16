@@ -5,9 +5,13 @@ interface process holds no tokens and no sign-in state; the host process holds
 them and talks to the service. Between the two there is one socket pair per
 account and the wire protocol of the crate `whinchat-ipc`.
 
-This page describes the first half: the layer itself. The interface does not
-use it yet (a later stage wires it in), and the sandbox of the host (Landlock,
-seccomp) is a later stage as well; the hook for it exists.
+This page describes the layer itself. The interface does not use it yet (a later
+stage wires it in). The host puts a sandbox on itself (Landlock, seccomp); that is
+described in `docs/sandbox.md`, with the decoder process for images and link
+previews.
+The interface (`whinchat-gui`) runs every account in such a process; see
+"The interface" below. The sandbox of the host (Landlock, seccomp) is a later
+stage; the hook for it exists.
 
 ## Parts
 
@@ -77,9 +81,15 @@ own process group leader and is killed when the supervisor drops it
 ### Sandbox hook
 
 `Sandbox::apply(&self, &mut tokio::process::Command)` runs just before the
-spawn. The default (`NoSandbox`) does nothing. A later stage implements Landlock
-and seccomp here, either with `unsafe { cmd.pre_exec(..) }` (runs in the child
-after the descriptor handling) or by changing the command.
+spawn. The default is `HostSandbox`: in the child, between `fork` and `exec`, it
+sets `PR_SET_PDEATHSIG(SIGKILL)` (and checks that the supervisor is still there)
+and `RLIMIT_CORE=0`. `NoSandbox` does nothing (tests). The sandbox proper
+(Landlock, seccomp, limits) is applied by `whinchat-host` to itself at the start of
+`main`, because that works the same in a Flatpak and needs no helper; the report
+travels in `Welcome`. `ProcessBackendFactory::with_allowed_rw(path)` passes
+`--allow-rw <path>` to hosts (an extra read-write file or folder; see
+`docs/sandbox.md`). The environment allow-list of the host also passes
+`WHINCHAT_SANDBOX` (read only in developer builds).
 
 ## Wire format
 
@@ -94,7 +104,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   (`MAX_FRAME_BYTES`) ends the connection.
 - The codec is `postcard` (MIT or Apache-2.0): compact and deterministic. It is
   not self-describing, so every change of a wire type, including a type of
-  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 2; version 2 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
+  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 3; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
   refuses a peer with another version instead of misreading it.
 - Decoders are total: hostile input gives a `WireError`, never a panic, and
   memory is bounded by the frame limit (a claimed list length is not trusted:
@@ -112,7 +122,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
 | Frame | From | Meaning |
 |---|---|---|
 | `Hello { wire_version, backend, profile, account }` | client | first frame |
-| `Welcome::Accepted { .., capabilities, data_sheet }` / `Rejected { reason }` | server | answer; the snapshot serves the synchronous trait methods |
+| `Welcome::Accepted { .., capabilities, data_sheet, sandbox }` / `Rejected { reason }` | server | answer; the snapshot serves the synchronous trait methods |
 | `Request { id, request }` | client | one call; `Request` has one variant per method of `Backend` and `BackendFactory` |
 | `Response { id, response }` | server | the final answer of a call (`Response::Err` carries the backend's `Error` with its kind) |
 | `Data { id, data }` | server | a chunk of a list, a chunk of an attachment or an event |
@@ -255,6 +265,65 @@ need any of it.
   killed as well.
 - All times are in `SupervisorConfig`; the tests use milliseconds.
 
+## The interface
+
+`whinchat-gui` builds one `ProcessBackendFactory` per backend id from one table
+(`BACKENDS` in `crates/whinchat-gui/src/main.rs`: `corp`, `talk`; a further backend is one
+more entry there and one in the host's `registry`) and gives them to the core as
+ordinary `BackendFactory` values, plus a `ProcessControl` per backend for the
+states. The interface process creates no backend of its own: it holds no token, no
+refresh token and opens no keyring. Everything that touches a credential runs in the host.
+
+- **Finding the host.** `whinchat-host` next to the running executable
+  (`std::env::current_exe()` directory), never through `PATH`. Debug builds also take
+  an absolute `WHINCHAT_HOST` when there is none beside the executable. A missing host
+  shows as a service error and a message on standard error; no account starts.
+  Installation puts it next to `whinchat` (`scripts/dev.sh install`, the Arch package,
+  the Flatpak: `/usr/bin` and `/app/bin`).
+- **Debugging.** `--in-process` (or `WHINCHAT_IN_PROCESS=1`) keeps the backends in the
+  interface process, as before the isolation. It exists in debug builds only; a release
+  build cannot create a backend in its own process (the in-process code is compiled out
+  of the table). `--demo` uses synthetic backends inside the process.
+- **Sign-in.** The host performs it. Nothing new is needed on the wire: the existing
+  calls carry the flows. `begin_sign_in` returns a `SignInPrompt`: for the device-code
+  flow the address and the user code to show (the host waits in `complete_sign_in`
+  until the person is done); for the browser flow the address of the login page and
+  `needs_response`. The interface opens that address in its sign-in window (Qt WebEngine
+  without storage, so no cookie or token stays on disk) and, when the page ends on the
+  return address, hands that address to `complete_sign_in(prompt, Some(address))`. The
+  host keeps the secrets of the exchange (the PKCE verifier), exchanges the one-time
+  code from the address for tokens and stores them in its own keyring entry. The
+  interface sees the login page and the one-time return address, which a person could
+  also paste; it never sees a token. A prompt for a window of the interface is thus a
+  `SignInPrompt` the host returns and an address the interface returns; no frame was
+  added for it.
+- **Supervision.** The core follows `process_state(profile)` of each account's process
+  and shows it (`docs/gui-contract.md`, "Background processes"): `AccountsModel` roles
+  `processState`, `processText`, `processTip`, `processRestarts`, a mark on the
+  conversations of the account, a composer that waits with a hint, a "Restart" button
+  after `Failed`. `Hello` does not carry the sandbox state yet; the role
+  `sandboxSummary` stays empty until the sandbox stage fills it.
+- **After a restart.** `RemoteBackend` reopens the event stream on the new process and
+  signals `Reconnecting`, then `Connected`. The core treats that as a resync: it fetches
+  the conversation list and the open histories again. Unread counters then are the
+  backend's, and history is merged by message id, so nothing is shown twice. Messages
+  that arrived while the process was down are in the backend's history, not in the
+  event stream, which is why the histories are fetched again.
+- **Lists.** The core reads `conversations` and `messages` through
+  `Backend::conversations_stream` and `messages_stream` (default methods of the trait
+  that deliver one chunk; `RemoteBackend` delivers the wire's chunks). The newest page of
+  messages (50) is shown as soon as it arrives. Scrolling up asks for the held messages
+  plus 100 more (`loadOlder`); the unknown messages of the first chunk are shown at once,
+  and the whole window is merged when it is complete. The window is the newest N
+  messages, so one step transfers N messages again; at the usual depth of a few hundred
+  that is small. A backend that caps the window (a server-side limit) ends the scroll
+  at its cap.
+- **Sign-out and delete all local data.** Both end the account's process and remove
+  its profile through the host's one-shot `--remove-profile` (`BackendFactory::remove_profile`
+  stops the process first). In process mode the interface knows no paths inside a
+  backend's profile and removes none; the host removes what it stored (keyring entry,
+  profile folder or file).
+
 ## Threat model
 
 The host process is the untrusted side: it holds the tokens (keyring entries,
@@ -273,10 +342,9 @@ or crashing host cannot do more than its own account can:
   stream, and the interface does not crash or grow without bound.
 - One process, one account, one profile: the wire refuses calls for another
   account, and the host creates only its own profile. This is a rule of the
-  protocol, not yet a barrier: until the sandbox exists, a compromised host can
-  still read the files of the user it runs as. The sandbox stage (Landlock to
-  the profile's folders, seccomp) is what makes the rule hold against a
-  hostile host.
+  protocol; the sandbox (`docs/sandbox.md`: Landlock to the profile's folders,
+  seccomp) is what makes it hold against a hostile host. The interface can read
+  what the host applied (`SandboxReport` in `Welcome`).
 - The socket is an inherited descriptor, not a path, so no other process can
   connect to it. The environment, standard streams and log of the host are
   restricted as above.
@@ -284,8 +352,9 @@ or crashing host cannot do more than its own account can:
   allows for its account, but gets no tokens either; the host rejects other
   accounts, other profiles, malformed and oversized frames.
 - Not covered: denial of service by a host that answers slowly (calls wait for
-  it, the heartbeat catches a host that does not answer at all), core dumps and
-  memory inspection of the host by the same user (sandbox stage).
+  it, the heartbeat catches a host that does not answer at all), what the sandbox
+  does not cover (any host on the allowed ports, the shared Secret Service; see
+  `docs/sandbox.md`).
 
 ## Measured values
 
@@ -302,6 +371,7 @@ process; `RemoteBackend` and `serve` run on different tasks.
 | start of the test host (`ipc-fake-host`): spawn to first response | median 0.54 ms, max 1.7 ms; RSS 3.6 MiB |
 | start of `whinchat-host --backend corp`: spawn to first response (signed out) | median 1.5 ms, max 1.7 ms; RSS 10 MiB |
 | start of `whinchat-host --backend talk`: spawn to first response (signed out) | median 6.9 ms, max 10.8 ms; RSS 16 MiB |
+| GUI hub over the real process path (`ipc-fake-host`, 5000-message conversation) | sign-in to first conversations 6.6 ms; opening the conversation to the first 50 rows 6.2 ms; first older chunk 5.3 ms; all 5000 rows after 50 `loadOlder` steps 0.48 s |
 
 Notes: the first chunk of a list is measured from the call, so it includes the
 time the (fake) backend needs to build the whole `Vec`: the trait returns a
@@ -375,3 +445,10 @@ for each instance) and by 0.3 MiB after.
 - `crates/whinchat-host/tests/host.rs`: the real `whinchat-host` runs `corp` and
   `talk` in their own process with isolated storage; `--data-dir`; bad
   arguments.
+- `crates/whinchat-gui/src/core/tests/process.rs`: the core of the interface with
+  `ProcessBackendFactory` and `ipc-fake-host` (built by the test when it is missing): a
+  crash shows `Restarting`, recovers, events resume, no message twice, unread counters
+  stay the backend's; `Failed` and the restart; sign-in through the wire (device code and
+  browser); sign-out and delete-all stop the process and have the host remove the
+  profile; 5000 messages in chunks. The fake accepts magic message texts (`crash`,
+  `peer:<conversation>:<text>`); `FAKE_LIST_SIZE` sets its list sizes.

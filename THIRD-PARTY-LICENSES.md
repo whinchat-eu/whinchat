@@ -106,6 +106,25 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## Sandbox and decoder libraries (Rust crates)
+
+`whinchat-sandbox` and `whinchat-decoder` use these crates (the full list with
+licences is checked by `cargo deny check` against `deny.toml`). All are
+permissive and compatible with GPL-3.0-or-later; where a crate offers a choice,
+the permissive alternative named here is the one used:
+
+- `landlock` (MIT OR Apache-2.0): the Landlock system calls
+- `seccompiler` (Apache-2.0 OR BSD-3-Clause): the seccomp filter compiler
+- `image` (MIT OR Apache-2.0) with `png` (MIT OR Apache-2.0), `gif` (MIT OR
+  Apache-2.0), `image-webp` (MIT OR Apache-2.0), `zune-jpeg` (MIT OR Apache-2.0
+  OR Zlib), and their helpers (`fdeflate`, `flate2`, `miniz_oxide`,
+  `moxcms` (BSD-3-Clause OR Apache-2.0), `pxfm` (BSD-3-Clause OR Apache-2.0),
+  `bytemuck`, `byteorder-lite`, `color_quant`, `simd-adler32`): image decoding
+  in the decoder process only
+- `html5ever` (MIT OR Apache-2.0) with `markup5ever` and its helpers: the HTML
+  tokenizer for link previews, in the decoder process only
+- `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
+
 ## matrix-rust-sdk and the Matrix test instance
 
 `whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and

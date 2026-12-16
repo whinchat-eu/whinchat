@@ -10,6 +10,17 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
+    // The one-shot forms of the factory: nothing is listed; a removal leaves a
+    // marker file when `FAKE_REMOVED_MARKER` names one (a test can see it ran).
+    if args.iter().any(|a| a == "--list-profiles") {
+        return;
+    }
+    if args.iter().any(|a| a == "--remove-profile") {
+        if let Ok(marker) = std::env::var("FAKE_REMOVED_MARKER") {
+            let _ = std::fs::write(marker, value("--profile").unwrap_or_default());
+        }
+        return;
+    }
     let fd: i32 = value("--fd")
         .and_then(|v| v.parse().ok())
         .expect("--fd <n> is required");
@@ -41,7 +52,16 @@ fn main() {
                 profile: Some(profile),
                 ..Default::default()
             };
-            let backend = std::sync::Arc::new(whinchat_ipc::testing::FakeBackend::default());
+            // `FAKE_LIST_SIZE`: how many conversations and messages the fake has
+            // (the supervisor's environment allowlist is widened by the test).
+            let mut fake = whinchat_ipc::testing::FakeBackend::default();
+            if let Some(n) = std::env::var("FAKE_LIST_SIZE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                fake.list_size = n;
+            }
+            let backend = std::sync::Arc::new(fake);
             let _ = whinchat_ipc::serve_with(backend, stream, opts).await;
         });
     }
