@@ -1,0 +1,406 @@
+# Sandbox
+
+Every backend host (`whinchat-host`) and the decoder (`whinchat-decoder`) put a
+sandbox on themselves before they touch anything untrusted. The code is the
+crate `whinchat-sandbox`; the layer around it is described in `docs/ipc.md`.
+
+The sandbox is Linux only. On other systems nothing is applied and the report
+(below) says so. Everything here was built and measured on Linux 7.x
+(Landlock ABI 11) on x86-64; aarch64 is covered by the code (the call lists have
+their x86-only entries behind `cfg`) but was not run.
+
+## What is applied
+
+The process applies it to itself, right after it has read its arguments and
+before it builds its async runtime or opens the first connection:
+
+1. `PR_SET_NO_NEW_PRIVS`, `PR_SET_DUMPABLE=0` (nobody else can read its memory,
+   environment or descriptors through `/proc`), `RLIMIT_CORE=0`,
+   `RLIMIT_NOFILE` (hosts 4096, decoder 16, soft and hard), `RLIMIT_AS` soft
+   (hosts 16 GiB, decoder 2 GiB; the filter does not let the process raise it),
+   `PR_SET_PDEATHSIG(SIGKILL)` (the supervisor also sets it between `fork` and
+   `exec`, so the window before the host's own call is closed).
+2. Landlock, with the best ABI the kernel has:
+   - files: read-write only below the account's own folders; read-only for the
+     system files a TLS client and the C library's resolver need; `/dev/null`
+     read-write, `/dev/urandom` read;
+   - TCP: `connect` only to the ports below, no `bind` at all (ABI 4);
+   - unix sockets: connecting only to the session bus socket of
+     `DBUS_SESSION_BUS_ADDRESS` (and the local resolver's socket) (ABI 9);
+   - scopes: no abstract unix socket and no signal outside the process (ABI 6;
+     the abstract-socket scope stays open when the session bus itself has an
+     abstract address, which a file rule cannot name).
+3. seccomp-bpf, an allow-list of system calls per profile; every other call
+   ends the process (`SECCOMP_RET_KILL_PROCESS`, the parent sees `SIGSYS`).
+4. The environment is reduced to what the process needs (`XDG_*`, `HOME`,
+   `DBUS_SESSION_BUS_ADDRESS`, locale, proxy variables, `WHINCHAT_*`).
+
+Landlock and seccomp are one-way: there is no call that takes them off, and
+the filter does not allow the calls that would loosen them (`setrlimit`,
+`prctl` options other than reading the dumpable flag and naming a thread,
+`unshare`, `ptrace`, `bpf`, ...).
+
+### Fail closed
+
+If the kernel gives no Landlock enforcement (no Landlock, not enabled, nothing
+enforced) or seccomp cannot be installed, `Profile::apply` returns an error and
+the host exits with status 3 before it creates the backend; the supervisor then
+treats it as a crash and ends in `Failed` after the usual restarts. A partial
+Landlock (an older ABI) is accepted for the parts it cannot do and says so in
+the report (`net_rules`, `scoped` false): the file rules are required, the
+network and scope rules are what the ABI allows.
+
+The one switch is `WHINCHAT_SANDBOX=off` (nothing applied) or `=log` (seccomp
+only logs the calls that are not on the list; used to derive the lists). It is
+read in debug builds and in release builds built with the feature `developer`
+of `whinchat-sandbox`; an ordinary release build does not read it at all (a
+unit test checks this). The host prints the report on start, with
+`DEVELOPER OVERRIDE ACTIVE` when a switch weakened it, and sends the same
+state in `Welcome` (below).
+
+### The report
+
+`SandboxReport` (in `whinchat-sandbox`, sent in `Welcome::Accepted::sandbox`, wire
+version 2): profile name, Landlock ABI of the kernel, `fs_rules`, `net_rules`
+and `net_ports`, `scoped`, `seccomp` (`Off`, `Log`, `Kill`), `hardened`,
+`developer_override`. `RemoteBackend::sandbox_report()` and
+`ProcessControl::sandbox_report(profile)` give it to the interface; the host's
+first log line is `SandboxReport::summary()`. The interface does not show it yet.
+
+## Profiles
+
+| Profile | Files read-write | Files read-only | TCP connect | Calls |
+|---|---|---|---|---|
+| `corp`, `talk` (and `matrix`, `telegram` until they have code: they take the common host list) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
+| `decoder` | none | none | none, no bind | 12 |
+
+The ports are ports, not hosts: Landlock cannot filter by host (see the next
+section). 53 is there for the resolver's TCP fallback. A new backend gets its
+line in `whinchat_sandbox::syscalls` (`host_extras`) and, if it needs more
+folders, in `Profile::for_host`.
+
+### The account's own folders
+
+Folders are `<XDG_CONFIG_HOME|DATA|CACHE|STATE|RUNTIME>/whinchat`, created with
+mode 0700 before the rule is made (a Landlock rule needs an existing path).
+
+- A named profile (`--profile p`) gets `<folder>/profiles/p` in each of them.
+  Talk additionally gets `<folder>/talk`, where all Talk profiles keep their
+  small sign-in file (so one Talk host can read the server and user name of the
+  other Talk accounts; the passwords are in the keyring).
+- The first account (empty profile name) keeps its files in `<folder>` itself,
+  which also holds `profiles/` with every other account. Landlock rules add up
+  and cannot leave a subfolder out, so this host does **not** get `<folder>`:
+  it gets each entry that exists in it at start, except `profiles`, plus the
+  files and folders the supervisor adds with `--allow-rw <path>`
+  (`ProcessBackendFactory::with_allowed_rw`). It cannot read or write
+  `profiles/<other>/` (test `an_account_cannot_reach_the_folders_of_the_others`).
+  The price: a new top-level entry cannot be created by that host (it would
+  need write rights on `<folder>`). The supervisor must create or list such
+  entries first. Give the first account its own `--data-dir` if that is not
+  acceptable; whoever wires the interface decides (open point, see the end).
+- `--data-dir` moves all of this below one directory for all hosts of a
+  factory; it is not a per-account isolation by itself.
+
+An upload by path (`AttachmentSource::Path`) must lie inside the account's
+folders (staging below the data folder, as the trait already requires); a file
+anywhere else in the user's home is not readable by the host. Larger files need
+the interface to copy them into the staging folder, or to pass the folder
+with `--allow-rw`.
+
+## Network policy
+
+Landlock restricts the ports a process may connect to; it cannot name hosts.
+The data sheet (`Backend::data_sheet()`) lists hosts, so the host list is
+enforced where it always was: inside the process, in the connector layer of the
+guard, which refuses a host that is not on the sheet before a socket is made.
+What the sandbox adds is the floor under it: a compromised host that bypasses
+the guard can still reach any host on port 443 and the other ports above, but not
+SSH, SMTP, databases, or a service on a loopback port it picked itself.
+
+**Not done: an own network namespace for the host.** A stricter mode (the child
+in `CLONE_NEWUSER|CLONE_NEWNET`, with sockets passed in from the supervisor) was
+evaluated and left out:
+
+- An empty network namespace has no interface. Connected sockets would have to
+  come from the supervisor, which then does the connecting, DNS and TLS
+  preparation for the host: the guard and its connector layer would move into the
+  supervisor, a redesign of every backend's HTTP stack, not a flag. The
+  alternative is a user-space network helper (`slirp4netns`, `pasta`), an extra
+  program and dependency per platform.
+- Unprivileged user namespaces are switched off or restricted on several
+  distributions (a sysctl on Debian-family kernels, AppArmor on Ubuntu 24.04
+  and later) and are not available inside a Flatpak sandbox, where the rest of
+  this sandbox works. A mode that exists only on some systems is a mode that
+  nobody tests.
+- Creating a user namespace gives the child a root-like identity inside it for
+  the kernel to parse (`unshare`, `setns`, `clone` namespace flags) before the
+  filter exists: more kernel attack surface in the window in front of the
+  filter, which is the opposite of the goal.
+
+The decoder does not need any of it: it has no network at all (no TCP rule, and
+the filter does not know `socket`).
+
+## System call lists
+
+The lists are in `crates/whinchat-sandbox/src/syscalls.rs`. They are derived, not
+guessed: `strace` is not on every machine, so `examples/syscall-trace.rs` (a
+`ptrace` tracer, about 100 lines) records the calls a process makes after it
+announced its sandbox in log mode:
+
+```
+WHINCHAT_SANDBOX=log cargo run -p whinchat-sandbox --example syscall-trace -- <command>
+TRACE_ALL=1 ...        # also processes that never announce (code that does not call apply)
+TRACE_BACKEND=decoder  # which list the `*` marks refer to
+```
+
+It was run on the real `whinchat-host` for both backends (start, serve, stop),
+on the mock-server tests of both backends (TLS, HTTP, WebSocket, file cache,
+retries; about 500 tests), on a name lookup, on a Secret Service round trip and
+on the decoder with every request type. The result lists 85 distinct calls for
+the hosts; the allow-list adds the sibling calls that another libc or kernel
+picks for the same job (`open` and `openat`, `stat` and `statx`, `poll` and
+`ppoll`), and removes what only the test servers used (`bind`, `listen`,
+`accept4` stay off; `bind` is on for the local end of datagram and netlink sockets,
+and Landlock refuses a TCP bind).
+
+Calls with arguments:
+
+- `socket`: only `AF_UNIX`, `AF_INET`, `AF_INET6`, and `AF_NETLINK` with the route
+  protocol (the C library asks for the interface list while it resolves names).
+  `AF_PACKET`, raw, Bluetooth, vsock, key and the other netlink protocols end the
+  process. `socketpair`: `AF_UNIX` only.
+- `clone`: only with `CLONE_THREAD` (threads; no fork, no new namespaces).
+  `clone3` answers `ENOSYS` (a second filter), and glibc falls back to `clone`.
+- `prctl`: thread name, anonymous mapping name, reading the dumpable and
+  no-new-privs flags. `ioctl`: `FIONBIO`, `FIOCLEX`, `FIONCLEX`, `FIONREAD`,
+  `TCGETS`. `prlimit64`: reading only.
+- `fgetxattr` and `fsetxattr` are there because systemd's `nss-resolve` plugin
+  probes extended attributes on its socket; found by the name lookup test.
+
+Not on any list (so they end the process): `execve`, `execveat`, `fork`,
+`vfork`, `ptrace`, `mount`, `umount2`, `pivot_root`, `chroot`, `bpf`,
+`io_uring_*`, `keyctl`, `add_key`, `request_key`, `personality`,
+`process_vm_readv/writev`, `userfaultfd`, `kexec_*`, module and swap calls,
+`unshare`, `setns`, `perf_event_open`, `setrlimit`, `kill`, `listen`, `accept`,
+the `set*id` family. A unit test checks the list of these against both lists.
+
+The decoder's list is 12 calls: `read`, `write`, `mmap`, `munmap`, `mremap`,
+`mprotect`, `madvise`, `brk`, `rt_sigprocmask`, `getrandom`, `exit`, `exit_group`.
+
+The lists depend on the C library and the Rust standard library. A new glibc
+that uses a call nobody has seen ends the host with `SIGSYS` (the supervisor
+logs "the host ended: signal: 31 (SIGSYS)"). To find it, run the failing case
+under the tracer in log mode and add the call (the tracer marks it with `*`).
+
+## The decoder process
+
+`whinchat-decoder` decodes what the network sends and the interface should not
+parse: images, link-preview pages and attachment headers. The interface's side is
+`whinchat_ipc::decoder::Decoder`:
+
+```rust
+let decoder = Decoder::new(Decoder::default_exe().unwrap());
+let image = decoder.decode_image(&bytes, 256).await?;     // DecodedImage: a PNG of at most 256 x 256
+let page = decoder.link_preview(&html).await?;              // title, description, site name, picture address
+let file = decoder.check_attachment(name, mime, &head, size).await?;
+```
+
+- The process has no network, no file and cannot start anything (profile above).
+  It reads framed requests on stdin and answers on stdout (`u32` big-endian
+  length, `postcard` value; requests up to 32 MiB plus 64 KiB, answers up to
+  32 MiB; total decoders with `decode_request_frame` and `decode_response_frame`
+  as the fuzz entry points). Its first frame (`Ready`) carries its sandbox report;
+  a process that cannot sandbox itself ends and the call fails with `Unavailable`.
+- Images: PNG, JPEG, GIF (first frame), WebP, by the bytes and not by the claimed
+  type. Limits: input 32 MiB, each side at most 16 384 pixels, at most 64 million
+  pixels (checked from the header before a pixel is allocated), the image
+  crate's `Limits` (`max_alloc` 512 MiB), `RLIMIT_AS` 2 GiB. The answer is
+  an RGBA PNG without any other data (EXIF and the rest are dropped, the camera
+  rotation is applied first), scaled down to `max_dim` (1 to 4096), never up.
+- Link previews: html5ever's tokenizer (as in the Teams backend's sanitiser,
+  which is not reused because it depends on the Teams backend and would drag it
+  into the decoder). Title, description, site name and picture address from
+  `<title>` and `og:`/`twitter:` meta tags in the head; markup in scripts,
+  styles and comments is no tag; the strings are plain text without control or
+  direction characters, collapsed spaces and length limits; the picture address
+  is `https` only, without credentials, not `localhost`, not a private,
+  link-local or loopback address, at most 2048 bytes. Nothing is fetched.
+- Attachments: type from the first bytes (the magic numbers of the common
+  formats; text; unknown is `application/octet-stream`) compared with the claimed
+  type (harmless refinements agree: `text/markdown` for text, the Office types
+  for ZIP); `executable` for programs, scripts, installers, HTML and SVG (by bytes
+  or by extension); a file name without folders, control or direction characters
+  and at most 128 bytes; the size against `MAX_ATTACHMENT_BYTES`.
+- The handle gives each request 10 s (`with_timeout`). On a timeout or a crash
+  (including `SIGSYS`, an out-of-memory kill, a wrong id or garbage on the pipe)
+  it kills the process and the next call starts a new one; the failed call returns
+  `Timeout` or `Crashed`. Requests are served one after the other.
+
+## Escape tests
+
+`crates/whinchat-sandbox/tests/escape.rs` starts the helper `sandbox-probe` (a
+test binary, not installed), which applies a profile to itself and then makes one
+attempt. Each test also runs the attempt without the sandbox where that tells
+the sandbox's doing from a missing file or privilege.
+
+| Attempt | Result inside the sandbox |
+|---|---|
+| read `~/.ssh/<key>`, `/etc/passwd`, `/etc/shadow`, a file outside the folders, `/proc/1/environ`, list `/` | `EACCES` (control: readable) |
+| write outside the data folder (other XDG folders, `/etc`, `/usr`), create a folder | `EACCES`; inside its own folders it works |
+| TCP connect to a port that is not allowed (a listener is there) | `EACCES`; to the allowed port it works; `bind`/`listen` of TCP `EACCES` |
+| `execve("/bin/sh")` | killed (`SIGSYS`); control: the shell runs |
+| `fork` (the first step of a fork bomb) | killed; control: works |
+| `ptrace` of the parent, `mount`, `io_uring_setup`, `bpf`, `keyctl`, `personality`, `process_vm_readv`, `userfaultfd`, `kexec_load`, `unshare(CLONE_NEWUSER)`, raising `RLIMIT_NOFILE` | killed; control: the kernel's own refusal, no signal |
+| `socket(AF_PACKET)`, vsock, Bluetooth, key sockets, netlink other than route | killed |
+| open `/proc/<parent>/fd/N`, `/proc/<parent>/mem`, `/proc/<parent>/environ` | `EACCES` (control for the descriptor: works) |
+| signal to the parent, connect to an abstract unix socket of the parent | `EPERM` (control: works) |
+| connect to a unix socket that is not the session bus | `EACCES`; the session bus socket works (ABI 9) |
+| `abort` and a segmentation fault | the signal, no core file; `dumpable=0 core=0/0 nofile=4096 nnp=1` |
+| name lookup (`localhost`, a name that does not exist) | works (not a kill) |
+| the first account reads or writes `profiles/<other>/`, lists `profiles/` | `EACCES` |
+| a named account reads another's folder or the base folder's files | `EACCES` |
+| decoder: any `socket`, any file open | killed; with Landlock alone (the decoder's rules and the host's call list): `EACCES` for files, TCP connect and bind, other unix sockets |
+
+`crates/whinchat-host/tests/keyring.rs` runs a real Secret Service round trip
+(set, get, delete of a throw-away secret) inside the talk host's sandbox against
+a private D-Bus session with `gnome-keyring-daemon`; it never touches the user's
+keyring. The tests run the host and the decoder under the sandbox
+(`each_host_sandboxes_itself_and_says_so`, `the_decoder_runs_in_its_sandbox`
+read `NoNewPrivs` and `Seccomp` from `/proc`).
+
+Without Landlock or seccomp (or the tools for the keyring test) the tests print
+`SKIPPED <test>: <what is missing>` and return, and the host and decoder tests run
+their process with `WHINCHAT_SANDBOX=off` and a `NOTE`. With
+`WHINCHAT_REQUIRE_SANDBOX=1` a missing sandbox fails them instead; use it in a
+CI job whose runner is known to have Landlock (GitHub's ubuntu runners have a
+kernel that offers it, but the job should say so rather than assume it).
+
+## Measurements
+
+Release build, 16-core desktop, Linux 7.x, other work running in parallel: read as
+orders of magnitude. Medians of 10 starts or thousands of calls.
+
+| Value | Without | With |
+|---|---|---|
+| start of `whinchat-host --backend corp`, spawn to first response | 1.3 ms | 1.9 to 2.1 ms |
+| start of `whinchat-host --backend talk` | 4.0 to 4.9 ms | 5.4 ms |
+| start of `whinchat-decoder`, spawn to first answer | 2.5 ms | 2.4 ms |
+| IPC ping round trip (socket pair in one process, host call filter on) | 9.2 to 9.4 us | 9.4 to 9.6 us |
+| IPC small call (`presence`) | 10.1 to 10.5 us | 10.2 to 10.9 us |
+| list of 5000 messages, all chunks | 4.4 to 4.9 ms | 4.6 to 5.0 ms |
+
+The sandbox costs about 0.6 ms (corp) to 0.5 ms (talk) at start (reading the
+folder entries, building the rules and two filters) and nothing measurable per
+call: the filter is a short program per system call and a message crosses the
+socket in a handful of them. The seccomp row measures the filter only (the bench
+process installs the host's call list on itself; Landlock does not touch sockets
+that already exist).
+
+Memory (`VmRSS` after the first response, idle): `whinchat-host` corp 8.5 MiB,
+talk 9.8 MiB (with and without the sandbox, the same within 0.1 MiB);
+`whinchat-decoder` 4.2 MiB idle, 16 to 18 MiB peak (`VmHWM`) after decoding 2
+megapixel images.
+
+Decode throughput of the decoder for a 2.0 megapixel (1732 x 1155) picture to a
+256 px thumbnail, including the pipe transfer: PNG (2.2 MiB) 19 to 27 ms (75 to
+105 MP/s), JPEG (112 KiB) 8 ms (about 245 MP/s).
+
+Reproduce:
+
+```
+cargo test -p whinchat-ipc --release --test bench -- --ignored --nocapture
+BENCH_SECCOMP=1 cargo test -p whinchat-ipc --release --test bench -- --ignored --nocapture
+cargo test -p whinchat-host --release --features whinchat-sandbox/developer --test host -- --ignored --nocapture
+BENCH_NO_SANDBOX=1 cargo test -p whinchat-host --release --features whinchat-sandbox/developer --test host -- --ignored --nocapture
+cargo test -p whinchat-decoder --release --features whinchat-sandbox/developer --test decoder -- --ignored --nocapture
+```
+
+(`BENCH_SECCOMP` ends the bench in its last part, which starts a process; the
+numbers above are printed before that.)
+
+## Threat model
+
+Assumption: the host (or the decoder) runs code that an attacker influences: a
+parser bug triggered by a server's answer, a malicious attachment, a bad
+dependency. The attacker has the process's rights as the user, but should get no
+further than the account.
+
+Protected:
+
+- Files: no read or write outside the account's folders and the listed system
+  files: no `~/.ssh`, browser profiles, documents, other accounts (named profiles
+  and the first account), no `/etc/passwd`. No core dump, no `/proc` access to the
+  process (not dumpable), no access to the supervisor's descriptors or memory.
+- Processes: no new program (`execve`), no fork, no `ptrace`, no signal to other
+  processes, no namespaces, no `io_uring`, `bpf`, mount, module loading; no
+  change of the limits; the process dies with its supervisor.
+- Network: TCP only to the listed ports, no listening socket, no raw or packet
+  socket, no unix socket except the session bus (ABI 9) and no abstract socket of
+  other processes (ABI 6). The decoder has none of it.
+- Content: the interface sees decoded images only as a PNG that the decoder wrote,
+  link previews as short plain strings, and bounded sizes everywhere.
+
+Not protected, said plainly:
+
+- Any host on the allowed ports. A compromised host can connect to every server on
+  443 (and 53, the proxy ports, the server's port): it can exfiltrate what it
+  holds (the account's tokens and messages) to an attacker's HTTPS server. The
+  host list of the data sheet is enforced by the guard inside the same process,
+  which a compromised process can skip. A strict host filter needs the network
+  outside the process (see above).
+- The session bus. The host may talk to the Secret Service, and the Secret Service
+  does not know which account asks: a compromised host can ask for any secret of
+  the user's keyring that the service gives to a client without a prompt, not only
+  its own entry. It can also call any other service on the session bus. Landlock
+  cannot narrow a connection to a bus name.
+- The account's own data and its CPU, disk space and memory (up to the limits).
+- Read access to `/usr`, `/lib`, `/etc/ssl` and the other listed system files, and
+  `/proc/self`.
+- Kernel bugs in the calls that are allowed (`mmap`, sockets, `futex`, the file
+  system), and in the Landlock and seccomp code itself.
+- Systems without Landlock (kernels before 5.13, or with it disabled): the host
+  refuses to start. Older ABIs give less: before ABI 4 there are no port rules,
+  before ABI 6 no signal or abstract-socket scope, before ABI 9 any unix socket can
+  be connected to. The report says which.
+- Other users' processes run the same way as before; `PR_SET_PDEATHSIG` follows the
+  thread that forked the host, so the supervisor must start hosts from a thread
+  that lives as long as the runtime (it does: an async task on a worker thread;
+  not from `spawn_blocking`).
+- The first account without `--allow-rw` cannot create new top-level files in its
+  base folder (above).
+
+## Fuzzing
+
+`fuzz/fuzz_targets/wire_frame.rs` (`wire::decode_frame`), `wire_message.rs`
+(`wire::decode_message`) and `decoder_frame.rs` (`decoder::decode_request_frame` and
+`decode_response_frame`) are the entry points for the host and decoder protocols;
+`decoder_frame` and `wire_frame` also check that what decodes encodes to the same
+value. The fuzz crate builds again (it had lost the `ui` module that the settings
+reader needs).
+
+```
+cd fuzz && CARGO_TARGET_DIR=<dir outside /tmp> cargo +nightly fuzz run decoder_frame -- -max_total_time=600
+```
+
+Results of the runs of this stage: see `CHANGELOG.md` (no finding at the time of
+writing; the runs are repeated by the fuzz job in CI for the build only).
+
+## Flatpak
+
+The packaging stage measured that Landlock (ABI 11 on the test machine) and
+seccomp filters stack on top of Flatpak's own sandbox, so the self-applied sandbox
+works inside it. See `packaging/flatpak/README.md` for what the manifest needs
+once the interface starts the host and the decoder.
+
+## Open points
+
+- The interface does not start hosts or the decoder yet; wiring `ProcessBackendFactory`
+  and `Decoder` into it, and showing the report, is the next stage. Decide there how
+  the first account gets its top-level entries (`--allow-rw` or a data folder of its
+  own).
+- `matrix` and `telegram` have profile lines that reuse the common list; they get
+  their own trace when the code exists.
+- Hardening ideas that were left out: a separate user id for hosts, cgroup limits
+  for memory and tasks (they need the service manager), a per-account Secret Service
+  collection (needs the keyring side).

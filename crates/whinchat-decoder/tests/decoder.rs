@@ -30,7 +30,9 @@ fn sandbox_possible() -> bool {
 
 fn decoder() -> Decoder {
     let d = Decoder::new(EXE);
-    if sandbox_possible() {
+    // BENCH_NO_SANDBOX (with the feature `whinchat-sandbox/developer` in a
+    // release build) measures without the sandbox.
+    if sandbox_possible() && std::env::var_os("BENCH_NO_SANDBOX").is_none() {
         d
     } else {
         d.with_env("WHINCHAT_SANDBOX", "off")
@@ -384,6 +386,29 @@ async fn a_program_that_is_no_decoder_is_unavailable() {
 #[tokio::test]
 #[ignore = "benchmark: run by hand with --release"]
 async fn decode_throughput() {
+    // Spawn to first answer, on a new process each time.
+    let tiny = encoded(&picture(8, 8), F::Png);
+    let mut starts = Vec::new();
+    let mut idle_rss = String::new();
+    for _ in 0..10 {
+        let d = decoder();
+        let t = Instant::now();
+        d.decode_image(&tiny, 8).await.unwrap();
+        starts.push(t.elapsed());
+        let pid = d.process_id().await.unwrap();
+        idle_rss = std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("VmRSS"))
+            .unwrap()
+            .to_string();
+    }
+    starts.sort();
+    println!(
+        "decoder start (spawn to first answer): median {:.2} ms, max {:.2} ms; idle {idle_rss}",
+        starts[5].as_secs_f64() * 1e3,
+        starts[9].as_secs_f64() * 1e3
+    );
     let d = decoder();
     let img = picture(1732, 1155); // 2.0 megapixels
     let png = encoded(&img, F::Png);
