@@ -1,1 +1,89 @@
+# Texts of the Qt Quick GUI. The core adds core.ftl (error-*, presence-* names).
+
 app-name = Whinchat
+busy-label = Working…
+copied = Copied
+dismiss = Dismiss
+field-clear = Clear
+
+## Sign-in
+sign-in-title = Sign in to Whinchat
+sign-in-subtitle = Which kind of account do you want to connect?
+sign-in-kind-personal = Personal account
+sign-in-kind-personal-hint = For your private chats
+sign-in-kind-work = Work account
+sign-in-kind-work-hint = For your organisation
+sign-in-use-browser = Use the browser instead of a device code
+sign-in-back = Back
+sign-in-cancel = Cancel
+sign-in-code-title = Enter this code
+sign-in-code-intro = Open the page below on any device and type the code there.
+sign-in-code-label = Device code
+sign-in-code-waiting = Waiting for you to finish in the browser…
+sign-in-page-label = Page to open
+sign-in-open-page = Open page
+sign-in-copy-link = Copy link
+sign-in-copy-code = Copy code
+sign-in-switch-browser = Trouble with the code? Sign in with the browser
+sign-in-browser-title = Sign in with the browser
+sign-in-browser-intro = Open the page and sign in. Then copy the address from the browser's address bar and paste it below.
+sign-in-address-label = Address from the browser
+sign-in-address-placeholder = Paste the address here
+sign-in-continue = Continue
+sign-in-failed-title = Sign-in did not work
+sign-in-failed-hint = Check your connection and try again.
+sign-in-try-again = Try again
+
+## Accounts
+accounts-title = Accounts
+accounts-active = Active
+accounts-add = Add account
+accounts-sign-out-named = Sign out { $name }
+account-kind-work = Work
+account-kind-personal = Personal
+
+## Conversations
+conversations-title = Conversations
+conversations-search = Search conversations
+conversations-empty = No conversations yet
+conversations-empty-hint = New chats will show up here.
+conversations-no-match = Nothing matches your search
+conversation-muted = Muted
+unread-count =
+    { $n ->
+        [one] { $n } unread message
+       *[other] { $n } unread messages
+    }
+
+## Messages
+messages-select = Select a conversation
+messages-select-hint = Pick one from the list to read and write.
+messages-empty = No messages yet
+messages-empty-hint = Write the first one below.
+messages-back = Back to conversations
+message-from-me = You
+message-pending = Sending…
+message-failed = Not sent
+time-today = Today
+time-yesterday = Yesterday
+composer-placeholder = Write a message…
+composer-send = Send
+composer-send-hint = Send (Enter), new line (Shift+Enter)
+
+## Status and connection
+presence-auto = Automatic
+presence-menu-tip = Change your status
+connection-reconnecting = Reconnecting…
+connection-offline = You are offline.
+
+## Settings
+settings-open = Settings
+settings-title = Settings
+settings-close = Close
+settings-language = Language
+settings-theme = Appearance
+language-name-en = English
+language-name-de = Deutsch
+theme-system = System
+theme-light = Light
+theme-dark = Dark
