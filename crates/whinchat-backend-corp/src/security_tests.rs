@@ -371,6 +371,35 @@ async fn a_closed_connection_logs_its_bytes() {
     assert!(closing.bytes_in > 100, "received {}", closing.bytes_in);
 }
 
+/// Many open connections are looked at together, and each closes with its
+/// own counts.
+#[tokio::test]
+async fn several_connections_close_with_their_own_bytes() {
+    let server = serve(|_| ());
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let clients: Vec<_> = (0..6).map(|_| client(&g, &server)).collect();
+    for c in &clients {
+        assert_eq!(get(c, server.port).await.unwrap(), "ok");
+    }
+    drop(clients);
+    let mut log = g.traffic().recent();
+    for _ in 0..100 {
+        if log.len() >= 12 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        log = g.traffic().recent();
+    }
+    assert_eq!(log.len(), 12, "an opening and a closing record each");
+    let closing: Vec<_> = log.iter().filter(|r| r.bytes_in > 0).collect();
+    assert_eq!(closing.len(), 6);
+    assert!(
+        closing
+            .iter()
+            .all(|r| r.bytes_out > 100 && r.bytes_in > 100)
+    );
+}
+
 #[tokio::test]
 async fn a_host_that_the_sheet_rejects_is_never_connected() {
     let server = serve(|_| ());
