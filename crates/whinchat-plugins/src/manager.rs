@@ -84,8 +84,10 @@ impl PluginManager {
             .ok()
             .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
             .is_some_and(|s| s.enabled);
-        let permissions =
-            PermissionStore::open(&state_dir.join("permissions.json")).unwrap_or_default();
+        let perm_path = state_dir.join("permissions.json");
+        // A damaged file means nothing granted; the next decision of the user replaces it.
+        let permissions = PermissionStore::open(&perm_path)
+            .unwrap_or_else(|_| PermissionStore::empty_at(&perm_path));
         let mut m = Self {
             plugin_dir: plugin_dir.to_path_buf(),
             settings_path,
@@ -290,6 +292,21 @@ mod tests {
         assert_eq!(granted(&m2), [Permission::Log]);
         m.revoke("demo", Permission::Log).unwrap();
         assert!(granted(&m).is_empty());
+    }
+
+    #[test]
+    fn a_damaged_permission_file_grants_nothing_and_is_replaced_by_the_next_decision() {
+        let d = tempfile::tempdir().unwrap();
+        let (plugins, state) = (d.path().join("plugins"), d.path().join("state"));
+        install(&plugins, "demo", r#","permissions":["log"]"#);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("permissions.json"), b"garbage").unwrap();
+        let mut m = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        m.set_enabled(true).unwrap();
+        assert!(m.plugins()[0].granted.is_empty());
+        m.grant("demo", Permission::Log).unwrap();
+        let m2 = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        assert_eq!(m2.plugins()[0].granted, [Permission::Log]);
     }
 
     #[test]
