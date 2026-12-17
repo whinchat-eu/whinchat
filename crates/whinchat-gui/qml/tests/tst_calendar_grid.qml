@@ -100,8 +100,8 @@ TestCase {
         compare(r.lanes, 2)
         const wide = r.bars.find(b => b.index === 0)
         compare([wide.first, wide.last, wide.lane], [1, 2, 0])
-        const short = r.bars.find(b => b.index === 1)
-        compare([short.first, short.last, short.lane], [2, 2, 1])
+        const narrow = r.bars.find(b => b.index === 1)
+        compare([narrow.first, narrow.last, narrow.lane], [2, 2, 1])
         // a bar that runs past the end is cut at the last day
         const cut = r.bars.find(b => b.index === 2)
         compare([cut.first, cut.last, cut.lane], [6, 6, 0])

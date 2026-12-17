@@ -161,7 +161,8 @@ async fn the_calendars_of_a_new_user() {
         .find(|c| c.id.0 == "personal")
         .expect("personal");
     assert!(personal.writable && personal.primary);
-    assert_eq!(personal.name, "Personal");
+    // Newer Nextcloud versions name it in lower case.
+    assert_eq!(personal.name.to_lowercase(), "personal");
 }
 
 #[tokio::test]
@@ -207,11 +208,14 @@ async fn create_read_update_delete_with_etags() {
         .await
         .unwrap();
     assert!(find(&b, &me, &title).await.is_empty());
+    // The event is gone, but the request carries a precondition (`If-Match`): the
+    // server answers 412 for it, which means "changed since you read it" and is
+    // handled the same way (reload), so a Conflict is the right answer here.
     let err = b
         .delete_event(&me, &got[0].calendar_id, &got[0].id, got[0].etag.as_deref())
         .await
         .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotFound);
+    assert_eq!(err.kind(), ErrorKind::Conflict);
 }
 
 #[tokio::test]
@@ -318,11 +322,14 @@ async fn another_user_cannot_touch_the_calendar() {
         .delete_event(&b_me, &made.calendar_id, &made.id, made.etag.as_deref())
         .await
         .unwrap_err();
-    assert_eq!(
-        err.kind(),
-        ErrorKind::NotFound,
-        "his own calendar has no such event"
+    // The request carries `If-Match`, and his calendar has no such event: the
+    // server answers 412 (a Conflict for us), 404 would do as well. Either way
+    // nothing of Alice's was touched, which the next lines check.
+    assert!(
+        matches!(err.kind(), ErrorKind::NotFound | ErrorKind::Conflict),
+        "his own calendar has no such event: {err:?}"
     );
+    assert_eq!(find(&alice, &a, &title).await.len(), 1);
     // Straight to Alice's address: refused.
     let path = format!("/remote.php/dav/calendars/alice/personal/{}", made.id.0);
     let (code, _) = i.raw("bob", "DELETE", &path, "");

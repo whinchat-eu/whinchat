@@ -476,10 +476,12 @@ async fn talk_and_a_second_backend_run_side_by_side() {
         conv_row(&h, &alice, "Demo Group").unwrap().level,
         "encrypted"
     );
-    // Capabilities are the Talk backend's: no calendar, calls or reactions.
+    // Capabilities are the Talk backend's: a calendar (CalDAV), reactions,
+    // attachments, read receipts and presence; no calls, typing or link previews.
     let row = account_row(&h, &alice).unwrap();
-    assert!(
-        !row.caps[0] && !row.caps[1] && !row.caps[2],
+    assert_eq!(
+        row.caps,
+        [true, false, true, true, true, false, true, false],
         "{:?}",
         row.caps
     );

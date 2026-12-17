@@ -456,8 +456,15 @@ fn only_stream_and_datagram_sockets_of_the_known_families() {
     let c = w.control("socket", "17:3");
     assert_eq!(c.signal, None, "{c:?}");
     // Allowed: TCP, UDP, IPv6.
-    for spec in ["2:1", "2:2", "1:1", "10:1", "16:3:0"] {
+    for spec in ["2:1", "2:2", "10:1", "16:3:0"] {
         w.host("socket", spec).allowed();
+    }
+    // Unix sockets: Landlock names their paths from ABI 9; before it the
+    // filter refuses them all (a_host_cannot_reach_the_session_bus).
+    if whinchat_sandbox::landlock_abi() >= 9 {
+        w.host("socket", "1:1").allowed();
+    } else {
+        w.host("socket", "1:1").denied(libc::EACCES);
     }
 }
 
@@ -530,7 +537,13 @@ fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
     let name = format!("whinchat-sandbox-test-{}", std::process::id());
     let addr = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
     let _l = std::os::unix::net::UnixListener::bind_addr(&addr).unwrap();
-    w.host("abstract-connect", &name).denied(libc::EPERM);
+    // Before ABI 9 the filter refuses the socket itself (EACCES); from ABI 9 the scope does (EPERM).
+    let refused = if whinchat_sandbox::landlock_abi() >= 9 {
+        libc::EPERM
+    } else {
+        libc::EACCES
+    };
+    w.host("abstract-connect", &name).denied(refused);
     w.control("abstract-connect", &name).allowed();
 }
 
