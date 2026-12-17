@@ -235,14 +235,22 @@ async fn rooms_and_history() {
     assert!(!sec.end_to_end.enabled);
     assert_eq!(sec.end_to_end.verification, Verification::NotApplicable);
 
+    // Other tests keep adding to "Demo Group", so the seed messages fall out of
+    // the newest page: send three and look for those at its end.
     let g = room(&a, &me, "Demo Group").await;
+    let sent = [
+        unique("history one"),
+        unique("history two"),
+        unique("history three"),
+    ];
+    for t in &sent {
+        a.send_message(&me, &g, t).await.unwrap();
+    }
     let m = a.messages(&me, &g, 50).await.unwrap();
     let texts: Vec<&str> = m.iter().map(|m| m.text.as_str()).collect();
-    assert_eq!(
-        &texts[..3],
-        ["Demo message one", "Demo message two", "Demo message three"]
-    );
-    assert!(m[0].from_me && m[0].sender.name == "Demo alice");
+    assert_eq!(texts[texts.len() - 3..], [&*sent[0], &*sent[1], &*sent[2]]);
+    let last = &m[m.len() - 3];
+    assert!(last.from_me && last.sender.name == "Demo alice");
     assert!(m.windows(2).all(|w| w[0].sent_at_ms <= w[1].sent_at_ms));
     assert_eq!(a.messages(&me, &g, 2).await.unwrap().len(), 2);
     let preview = list.iter().find(|c| c.id == g).unwrap().preview.clone();
@@ -393,6 +401,12 @@ async fn edit_redact_and_react() {
         ),
         ("👍", 1, false)
     );
+    // The reaction can only be taken back once bob's own sync has brought it in.
+    wait_for(
+        &mut sb,
+        |e| matches!(e, Event::ReactionsChanged { reactions, .. } if reactions.iter().any(|r| r.mine)),
+    )
+    .await;
     // The history shows the edit and the reaction.
     let hist = a.messages(&ame, &g, 20).await.unwrap();
     let h = hist.iter().find(|x| x.id == m.id).unwrap();

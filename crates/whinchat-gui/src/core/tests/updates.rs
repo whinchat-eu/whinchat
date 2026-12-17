@@ -258,4 +258,7 @@ async fn deleting_all_local_data_switches_the_check_off_and_removes_its_files() 
     h.send(Command::DeleteAllLocalData);
     h.until("wiped", |s| !s.check_updates).await;
     until_ok("gone", || !h.dir.join("update-state.json").exists()).await;
+    // The state is forgotten, not only hidden: ending the program writes nothing.
+    h.core.shutdown();
+    assert!(!h.dir.join("update-state.json").exists());
 }

@@ -1932,6 +1932,9 @@ impl Inner {
                     // none can bring a file back.
                     let defaults = Settings::defaults(io.lang_env.as_deref());
                     *lock(&io.saved) = defaults.clone();
+                    // The check is off again; nothing may write its state back.
+                    *lock(&io.update_stored) = Stored::default();
+                    io.update_dirty.store(false, Ordering::SeqCst);
                     io.notify_reload(&defaults);
                     io.update(|s| {
                         s.reset(&defaults);

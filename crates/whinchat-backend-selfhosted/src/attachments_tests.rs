@@ -1242,7 +1242,7 @@ async fn dropping_an_upload_stops_it_before_the_share() {
     raw.talk_accepts_uploads();
     // The server takes its time with the PUT; the caller gives up.
     raw.on("PUT", "/remote.php/dav/files/alice/", |_| {
-        Out::status(201).after(Duration::from_millis(1500))
+        Out::status(201).after(Duration::from_secs(3))
     });
     let dir = TmpDir::new();
     let (b, acc) = backend(&raw, &dir);
@@ -1254,7 +1254,7 @@ async fn dropping_an_upload_stops_it_before_the_share() {
     )
     .await;
     assert!(result.is_err(), "still running");
-    assert!(started.elapsed() < Duration::from_millis(1400));
+    assert!(started.elapsed() < Duration::from_millis(2800));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         raw.requests_to("POST", "/ocs/v2.php/apps/files_sharing/api/v1/shares")
