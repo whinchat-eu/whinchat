@@ -65,6 +65,8 @@ fn main() -> ExitCode {
     };
     let arg = a.get(4).cloned().unwrap_or_default();
     let profile = match kind.as_str() {
+        // Not applied: the filter alone is (below).
+        "seccomp-only" => Profile::decoder(),
         "decoder" => Profile::decoder(),
         "plugin" => Profile::plugin_host(),
         // The plugin host's Landlock rules with the host's system call list.
@@ -105,8 +107,16 @@ fn main() -> ExitCode {
         "log" => Mode::Log,
         _ => Mode::Enforce,
     };
-    match profile.apply_in(mode) {
-        Ok(r) => say(&format!("APPLIED {}", r.summary())),
+    // `seccomp-only`: the host's filter without Landlock, as on a kernel before
+    // ABI 9, where the filter closes the unix sockets itself.
+    let applied = if kind == "seccomp-only" {
+        whinchat_sandbox::apply_seccomp_only(&whinchat_sandbox::SyscallSet::Host("talk".into()))
+            .map(|()| "seccomp only".to_string())
+    } else {
+        profile.apply_in(mode).map(|r| r.summary())
+    };
+    match applied {
+        Ok(summary) => say(&format!("APPLIED {summary}")),
         Err(e) => {
             say(&format!("APPLY-FAILED {e}"));
             return ExitCode::from(99);

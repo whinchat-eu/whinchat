@@ -491,6 +491,25 @@ fn the_filter_alone_keeps_tgkill_inside_the_process() {
     w.host("tgkill-self", "").allowed();
 }
 
+/// Where Landlock cannot name unix socket paths (before ABI 9) the filter
+/// refuses the sockets itself. It must install without killing the process:
+/// the filters go in one after the other, and the last list does not allow
+/// `seccomp`.
+#[test]
+fn the_filter_alone_closes_unix_sockets_and_keeps_the_rest() {
+    if !can("the_filter_alone_closes_unix_sockets_and_keeps_the_rest", 1) {
+        return;
+    }
+    let w = World::new("seccomp-only");
+    let sock = w.root.join("any.sock");
+    let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let probe = |action: &str, arg: &str| w.run("seccomp-only", "enforce", action, arg, &[]);
+    probe("socket", &format!("{}:1", libc::AF_UNIX)).denied(libc::EACCES);
+    probe("unix-connect", sock.to_str().unwrap()).denied(libc::EACCES);
+    probe("socket", &format!("{}:1", libc::AF_INET)).allowed();
+    probe("tgkill-self", "").allowed();
+}
+
 #[test]
 fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
     if !can(

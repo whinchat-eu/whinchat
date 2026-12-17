@@ -98,8 +98,8 @@ TestCase {
         const r = G.allDayBars(events, days)
         compare(r.bars.length, 3, "the timed one and the one before the week are left out")
         compare(r.lanes, 2)
-        const long = r.bars.find(b => b.index === 0)
-        compare([long.first, long.last, long.lane], [1, 2, 0])
+        const wide = r.bars.find(b => b.index === 0)
+        compare([wide.first, wide.last, wide.lane], [1, 2, 0])
         const short = r.bars.find(b => b.index === 1)
         compare([short.first, short.last, short.lane], [2, 2, 1])
         // a bar that runs past the end is cut at the last day
