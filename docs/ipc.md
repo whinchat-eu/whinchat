@@ -129,7 +129,8 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
 | `StreamEnd { id, error }` | server | end of a stream (events, download) |
 | `Cancel { id }` | client | the client no longer wants the answer |
 | `Credit { id, items }` | client | flow control of a stream |
-| `Ping`, `Pong` | both | heartbeat |
+| `Ping` | client | heartbeat (a `Ping` from the host is a protocol violation: answering it would let a hostile host grow the client's write queue) |
+| `Pong` | server | answer to `Ping` |
 | `Shutdown` | both | clean end |
 
 The optional P5 methods (attachments, message actions, calendar) are plain
@@ -336,6 +337,9 @@ or crashing host cannot do more than its own account can:
   attachment bytes the other way. No token, password or key is part of any
   message type, and the trait says errors never contain credentials. The
   interface holds nothing the host would need to ask for.
+- The interface never answers a `Ping` of the host (the host has no reason to send one)
+  and checks what the decoder process answers against the limits it promises (PNG
+  header and size, string lengths, file name) before it uses it.
 - The interface decodes everything the host sends with total decoders and
   limits (frame size, items per chunk, items per list, credit): a host that
   sends garbage, too much data, or data without credit loses its connection or

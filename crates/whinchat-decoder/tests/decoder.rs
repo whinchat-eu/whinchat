@@ -440,3 +440,109 @@ async fn decode_throughput() {
         .to_string();
     println!("decoder after the runs: {rss}");
 }
+
+// --- answers that break the promises of the decoder ------------------------
+
+/// A fake decoder that says `Ready` and then answers its first request with
+/// `response` (request id 1).
+fn lying(name: &str, response: Response) -> (PathBuf, Decoder) {
+    let (dir, d) = fake(name, "");
+    let frame = encode(&ResponseFrame { id: 1, response }, MAX_RESPONSE_BYTES).unwrap();
+    std::fs::write(dir.join("reply.bin"), frame).unwrap();
+    let script = dir.join("decoder.sh");
+    let mut body = std::fs::read_to_string(&script).unwrap();
+    body.push_str(&format!(
+        "cat '{}/reply.bin'\nexec sleep 30\n",
+        dir.display()
+    ));
+    std::fs::write(&script, body).unwrap();
+    (dir, d)
+}
+
+#[tokio::test]
+async fn a_decoder_that_breaks_its_limits_is_not_believed() {
+    use whinchat_ipc::decoder::{AttachmentCheck, DecodedImage, LinkPreview};
+    let png = encoded(&picture(8, 8), F::Png);
+    let image = |width, height, bytes: Vec<u8>| {
+        Response::Image(DecodedImage {
+            format: ImageFormat::Png,
+            source_width: 8,
+            source_height: 8,
+            width,
+            height,
+            png: bytes,
+        })
+    };
+    // The honest answer passes (control); a different size than the PNG says,
+    // a size above `max_dim` and a file that is no PNG do not.
+    let (dir, d) = lying("img-ok", image(8, 8, png.clone()));
+    assert_eq!(d.decode_image(&png, 8).await.unwrap().width, 8);
+    let _ = std::fs::remove_dir_all(dir);
+    for (name, resp) in [
+        ("img-size", image(4, 4, png.clone())),
+        ("img-big", image(8, 8, png.clone())),
+        ("img-junk", image(8, 8, vec![0; 64])),
+    ] {
+        let max = if name == "img-big" { 4 } else { 8 };
+        let (dir, d) = lying(name, resp);
+        assert_eq!(
+            d.decode_image(&png, max).await.unwrap_err(),
+            DecodeError::Crashed,
+            "{name}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let (dir, d) = lying(
+        "preview",
+        Response::Preview(LinkPreview {
+            title: Some("t".repeat(100_000)),
+            ..LinkPreview::default()
+        }),
+    );
+    assert_eq!(
+        d.link_preview(b"<p>").await.unwrap_err(),
+        DecodeError::Crashed
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    let (dir, d) = lying(
+        "attachment",
+        Response::Attachment(AttachmentCheck {
+            sniffed_mime: "text/plain".into(),
+            kind: AttachmentKind::Other,
+            matches_claim: true,
+            executable: false,
+            safe_name: "../../.ssh/authorized_keys".into(),
+            size_ok: true,
+        }),
+    );
+    assert_eq!(
+        d.check_attachment("a", "text/plain", b"x", 1)
+            .await
+            .unwrap_err(),
+        DecodeError::Crashed
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn the_decoder_gets_no_descriptor_of_its_parent() {
+    // Leaks a descriptor without close-on-exec, as a careless library could.
+    // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
+    let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
+    assert!(leaked >= 3);
+    // No sandbox: the process stays dumpable, so its descriptors can be listed.
+    let d = Decoder::new(EXE).with_env("WHINCHAT_SANDBOX", "off");
+    let png = encoded(&picture(8, 8), F::Png);
+    d.decode_image(&png, 8).await.unwrap();
+    let pid = d.process_id().await.expect("running");
+    let open: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .collect();
+    assert!(
+        !open.contains(&leaked),
+        "leaked descriptor {leaked} in {open:?}"
+    );
+    d.shutdown().await;
+}

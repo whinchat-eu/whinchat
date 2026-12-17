@@ -61,7 +61,6 @@ const CORE: &[i64] = &[
     libc::SYS_exit_group,
     libc::SYS_gettid,
     libc::SYS_getpid,
-    libc::SYS_tgkill,
     libc::SYS_rt_sigaction,
     libc::SYS_rt_sigprocmask,
     libc::SYS_rt_sigreturn,
@@ -248,6 +247,13 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         allow(host_extras(backend));
     }
     // Calls with arguments that matter.
+    // tgkill: only to a thread of this process. `kill` is not on the list, but
+    // `tgkill(pid, tid, sig)` signals any process of the user; Landlock's
+    // signal scope (ABI 6) closes that only on newer kernels.
+    r.insert(
+        libc::SYS_tgkill,
+        vec![when_eq(0, u64::from(std::process::id()))],
+    );
     // prctl: the thread name, the name of an anonymous mapping (glibc), and a
     // read of the dumpable flag. Nothing that changes the process.
     r.insert(libc::SYS_prctl, any_of(0, &[15, 16, 3, 39, 0x5356_4d41]));
@@ -375,6 +381,16 @@ mod tests {
                 assert!(!r.contains_key(&nr), "{set:?}: {nr}");
             }
         }
+    }
+
+    #[test]
+    fn tgkill_is_bound_to_the_own_process() {
+        let r = rules(&SyscallSet::Host("talk".into()), TargetArch::x86_64);
+        assert_eq!(
+            r[&libc::SYS_tgkill].len(),
+            1,
+            "tgkill needs its argument rule"
+        );
     }
 
     #[test]

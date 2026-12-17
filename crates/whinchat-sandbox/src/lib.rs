@@ -156,6 +156,48 @@ pub unsafe fn scrub_env(keep: &[&str], prefixes: &[&str]) {
     }
 }
 
+/// Closes every inherited descriptor above 2 except `keep`. A parent that
+/// leaks a descriptor (a library that forgot `O_CLOEXEC`: an X11 or session
+/// bus socket, an open file) would otherwise hand it to the host or decoder,
+/// and the sandbox does not take open descriptors away: `read`/`write`/`send`
+/// on them stay allowed. The one descriptor the process was given on purpose is
+/// `keep`.
+///
+/// # Safety
+/// Call it first thing in `main`, before the process opened a descriptor of its
+/// own or started a thread: every other descriptor above 2 is gone afterwards.
+pub unsafe fn close_inherited_fds(keep: Option<i32>) {
+    #[cfg(target_os = "linux")]
+    {
+        let close_range = |first: u32, last: u32| {
+            // SAFETY: closes descriptors; the caller guarantees nothing else owns them.
+            unsafe { libc::syscall(libc::SYS_close_range, first, last, 0u32) }
+        };
+        let keep = keep.and_then(|k| u32::try_from(k).ok()).filter(|k| *k >= 3);
+        let ok = match keep {
+            Some(k) => close_range(3, k - 1) == 0 && close_range(k + 1, u32::MAX) == 0,
+            None => close_range(3, u32::MAX) == 0,
+        };
+        if !ok {
+            // A kernel before 5.9: walk `/proc/self/fd`.
+            let open: Vec<i32> = std::fs::read_dir("/proc/self/fd")
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().to_str()?.parse().ok())
+                .collect();
+            for fd in open {
+                if fd >= 3 && Some(fd) != keep.map(|k| k as i32) {
+                    // SAFETY: as above; the directory's own descriptor fails with EBADF.
+                    unsafe { libc::close(fd) };
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = keep;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

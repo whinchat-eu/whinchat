@@ -173,6 +173,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Nothing but the socket the supervisor gave us: a leaked descriptor of the
+    // parent would stay usable inside the sandbox.
+    let keep = match args.mode {
+        Mode::Serve { fd } => Some(fd),
+        _ => None,
+    };
+    // SAFETY: first thing after reading the arguments; nothing was opened and
+    // no thread exists yet.
+    unsafe { whinchat_sandbox::close_inherited_fds(keep) };
     if let Some(dir) = &args.data_dir {
         // The backends find their storage through the XDG variables; the
         // process starts again with them pointing into `dir`.

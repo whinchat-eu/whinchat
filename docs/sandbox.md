@@ -14,6 +14,10 @@ their x86-only entries behind `cfg`) but was not run.
 The process applies it to itself, right after it has read its arguments and
 before it builds its async runtime or opens the first connection:
 
+0. Every inherited descriptor above 2 is closed, except the host's socket
+   (`whinchat_sandbox::close_inherited_fds`, first thing in `main` of the host and
+   the decoder): the sandbox does not take open descriptors away, so a descriptor
+   that the interface leaked without close-on-exec would stay usable.
 1. `PR_SET_NO_NEW_PRIVS`, `PR_SET_DUMPABLE=0` (nobody else can read its memory,
    environment or descriptors through `/proc`), `RLIMIT_CORE=0`,
    `RLIMIT_NOFILE` (hosts 4096, decoder 16, soft and hard), `RLIMIT_AS` soft
@@ -257,7 +261,8 @@ the sandbox's doing from a missing file or privilege.
 | `ptrace` of the parent, `mount`, `io_uring_setup`, `bpf`, `keyctl`, `personality`, `process_vm_readv`, `userfaultfd`, `kexec_load`, `unshare(CLONE_NEWUSER)`, raising `RLIMIT_NOFILE` | killed; control: the kernel's own refusal, no signal |
 | `socket(AF_PACKET)`, vsock, Bluetooth, key sockets, netlink other than route | killed |
 | open `/proc/<parent>/fd/N`, `/proc/<parent>/mem`, `/proc/<parent>/environ` | `EACCES` (control for the descriptor: works) |
-| signal to the parent, connect to an abstract unix socket of the parent | `EPERM` (control: works) |
+| signal to the parent (`tgkill` with a foreign process id) | killed by the filter, which allows `tgkill` only for the own process id (before Landlock ABI 6 the filter is the only guard); control: works |
+| connect to an abstract unix socket of the parent | `EPERM` (control: works) |
 | connect to a unix socket that is not the session bus | `EACCES`; the session bus socket works (ABI 9) |
 | `abort` and a segmentation fault | the signal, no core file; `dumpable=0 core=0/0 nofile=4096 nnp=1` |
 | name lookup (`localhost`, a name that does not exist) | works (not a kill) |
@@ -357,6 +362,10 @@ Not protected, said plainly:
   the user's keyring that the service gives to a client without a prompt, not only
   its own entry. It can also call any other service on the session bus. Landlock
   cannot narrow a connection to a bus name.
+- UDP. Landlock's network rules cover TCP only; the resolver needs UDP, so a
+  compromised host can send datagrams to any address and port. `stat`, `access`
+  and `readlink` are not covered by Landlock either: the host can learn whether a
+  path exists and read the target of a link, but not the contents of a file.
 - The account's own data and its CPU, disk space and memory (up to the limits).
 - Read access to `/usr`, `/lib`, `/etc/ssl` and the other listed system files, and
   `/proc/self`.
