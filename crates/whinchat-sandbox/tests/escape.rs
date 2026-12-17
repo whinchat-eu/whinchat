@@ -467,6 +467,18 @@ fn the_supervisor_and_its_files_are_out_of_reach() {
     s.allowed();
 }
 
+/// `tgkill` names the process it signals; without a filter on its first
+/// argument it reaches any process of the user on kernels before Landlock ABI 6.
+#[test]
+fn the_filter_alone_keeps_tgkill_inside_the_process() {
+    if !can("the_filter_alone_keeps_tgkill_inside_the_process", 1) {
+        return;
+    }
+    let w = World::new("tgkill");
+    w.host("kill-parent", "").killed();
+    w.host("tgkill-self", "").allowed();
+}
+
 #[test]
 fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
     if !can(
@@ -476,9 +488,10 @@ fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
         return;
     }
     let w = World::new("scope");
-    // A signal to the parent (a permission check, signal 0): Landlock's
-    // signal scope refuses it. To itself it is fine.
-    w.host("kill-parent", "").denied(libc::EPERM);
+    // A signal to the parent (a permission check, signal 0): the filter ends
+    // the process before the kernel is asked (Landlock's signal scope, ABI 6,
+    // is the second line). To itself it is fine.
+    w.host("kill-parent", "").killed();
     w.control("kill-parent", "").allowed();
     w.host("tgkill-self", "").allowed();
     // An abstract unix socket that this process listens on.

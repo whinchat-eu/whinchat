@@ -290,9 +290,9 @@ impl Conn {
                     let _ = tx.send(());
                 }
             }
-            Frame::Ping { nonce } => {
-                let _ = self.send(&Frame::Pong { nonce });
-            }
+            // The host never pings (the heartbeat is the client's). Answering
+            // would let a hostile host grow our unbounded write queue by
+            // pinging without reading.
             Frame::Shutdown => return Err(CloseReason::PeerShutdown),
             _ => {
                 return Err(CloseReason::Protocol(

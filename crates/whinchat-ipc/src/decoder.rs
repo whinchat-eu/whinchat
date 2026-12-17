@@ -405,7 +405,7 @@ impl Decoder {
             })
             .await?
         {
-            Response::Image(i) => Ok(i),
+            Response::Image(i) if image_is_sane(&i, max_dim) => Ok(i),
             other => refusal_or_crash(other),
         }
     }
@@ -422,7 +422,7 @@ impl Decoder {
             })
             .await?
         {
-            Response::Preview(p) => Ok(p),
+            Response::Preview(p) if preview_is_sane(&p) => Ok(p),
             other => refusal_or_crash(other),
         }
     }
@@ -449,7 +449,7 @@ impl Decoder {
             })
             .await?
         {
-            Response::Attachment(a) => Ok(a),
+            Response::Attachment(a) if attachment_is_sane(&a) => Ok(a),
             other => refusal_or_crash(other),
         }
     }
@@ -556,6 +556,46 @@ impl Decoder {
             }
         }
     }
+}
+
+// The decoder process is the untrusted side: what it answers is checked
+// against the limits it promises before the interface uses it. A violation
+// counts as a crash (`refusal_or_crash`), so the process is not trusted again.
+
+/// The PNG says the size the answer claims, the size fits `max_dim`, and the
+/// signature and header are those of a PNG (so the interface's own PNG reader
+/// never meets a decompression bomb or a different format).
+fn image_is_sane(i: &DecodedImage, max_dim: u32) -> bool {
+    let p = &i.png;
+    let dims = |at: usize| p.get(at..at + 4)?.try_into().ok().map(u32::from_be_bytes);
+    p.starts_with(b"\x89PNG\r\n\x1a\n")
+        && p.get(12..16) == Some(b"IHDR")
+        && dims(16) == Some(i.width)
+        && dims(20) == Some(i.height)
+        && (1..=max_dim).contains(&i.width)
+        && (1..=max_dim).contains(&i.height)
+}
+
+/// Strings no longer than the decoder cuts them (in bytes, four per char) and
+/// an `https` picture address.
+fn preview_is_sane(p: &LinkPreview) -> bool {
+    let within = |v: &Option<String>, chars: usize| v.as_ref().is_none_or(|s| s.len() <= chars * 4);
+    within(&p.title, 200)
+        && within(&p.description, 500)
+        && within(&p.site_name, 100)
+        && p.image_url
+            .as_ref()
+            .is_none_or(|u| u.len() <= 2048 && u.starts_with("https://"))
+}
+
+/// A file name without folders or control characters, and short strings.
+fn attachment_is_sane(a: &AttachmentCheck) -> bool {
+    a.safe_name.len() <= 128
+        && !a
+            .safe_name
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\')
+        && a.sniffed_mime.len() <= 256
 }
 
 fn refusal_or_crash<T>(other: Response) -> CallResult<T> {

@@ -134,6 +134,32 @@ async fn each_host_sandboxes_itself_and_says_so() {
     }
 }
 
+/// A descriptor the interface leaked (no close-on-exec) must not reach the
+/// host: the sandbox leaves open descriptors usable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_host_gets_no_descriptor_of_the_interface_but_its_socket() {
+    // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
+    let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
+    assert!(leaked >= 3);
+    let scratch = Scratch::new("fds");
+    // No sandbox: the process stays dumpable, so its descriptors can be listed.
+    let f = isolated("corp", &scratch).with_env("WHINCHAT_SANDBOX", "off");
+    let _b = f.create("ipc-test").unwrap();
+    running(&f, "ipc-test").await;
+    let pid = f.process_id("ipc-test").unwrap();
+    let open: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .collect();
+    assert!(
+        !open.contains(&leaked),
+        "leaked descriptor {leaked} in {open:?}"
+    );
+    // 0 to 2 and the socket, plus what the runtime itself opened since.
+    assert!(open.len() < 12, "{open:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn data_dir_moves_the_storage_of_the_host() {
     let scratch = Scratch::new("datadir");

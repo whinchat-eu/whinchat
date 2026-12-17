@@ -6161,6 +6161,7 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "futures",
  "keyring-core",
+ "libc",
  "tokio",
  "whinchat-backend-corp",
  "whinchat-backend-matrix",

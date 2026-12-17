@@ -32,6 +32,10 @@ fn main() -> std::process::ExitCode {
             .map_or_else(String::new, |l| format!("{}:{}", l.file(), l.line()));
         eprintln!("whinchat-decoder: internal error at {at}");
     }));
+    // Only standard input and output: a descriptor leaked by the parent would
+    // stay readable and writable inside the sandbox.
+    // SAFETY: first thing in `main`; nothing was opened and no thread exists yet.
+    unsafe { whinchat_sandbox::close_inherited_fds(None) };
     // Nothing of the environment is needed (the developer switch excepted).
     // SAFETY: nothing else runs yet; the process is single-threaded.
     unsafe { whinchat_sandbox::scrub_env(&["WHINCHAT_SANDBOX"], &[]) };
