@@ -412,9 +412,10 @@ once the interface starts the host and the decoder.
   profiles of the backend like Talk's; the port of the stored homeserver is allowed.
 - `telegram` reuses the common list too, with the shared folder
   `<data>/whinchat/telegram` (profile markers) next to the profile's own folder,
-  where TDLib's database lies. It was **not** traced with a real TDLib and
-  `dlopen` happens after the filter is applied: see `docs/telegram.md` for the
-  trace command and what to extend. Landlock cannot restrict TCP to Telegram's
+  where TDLib's database lies. The host starts under this profile and `dlopen` of a
+  system library works under it (both tested, no TDLib needed), but it was **not**
+  traced with a real TDLib: see `docs/telegram.md` for what is verified, the trace
+  command and what to extend. Landlock cannot restrict TCP to Telegram's
   addresses, only to ports.
 - Hardening ideas that were left out: a separate user id for hosts, cgroup limits
   for memory and tasks (they need the service manager), a per-account Secret Service
