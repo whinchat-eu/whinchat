@@ -12,6 +12,7 @@ pub mod event;
 pub mod filename;
 pub mod i18n;
 pub mod model;
+pub mod paths;
 pub mod privacy;
 pub mod security;
 pub mod transfer;

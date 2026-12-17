@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-tls = { path = "../whinchat-tls" }
+whinchat-redact = { path = "../whinchat-redact" }
 aes = "0.9"
 anyhow = "1"
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "secret"] }

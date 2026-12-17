@@ -25,7 +25,7 @@ mod messaging;
 mod notifications;
 
 use super::backup::{self, Backup, Parsed};
-use super::process::{Control, Phase};
+use super::process::{Control, Phase, SandboxStatus};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
 use super::state::{AccState, Init, SelectJob, State, now_ms, presence_from_name};
@@ -857,7 +857,8 @@ impl Inner {
                 // The host reports its sandbox in the handshake, so a running
                 // process has one to show.
                 if running && let Some(report) = control.sandbox_report(&profile) {
-                    inner.update(|s| s.set_sandbox(&k, &report.summary()));
+                    let status = SandboxStatus::of(&report);
+                    inner.update(|s| s.set_sandbox(&k, status));
                 }
                 if rx.changed().await.is_err() {
                     break;

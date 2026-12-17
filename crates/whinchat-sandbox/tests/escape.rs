@@ -43,6 +43,8 @@ struct World {
     bus: Option<String>,
     /// The profile the probe serves (`mine`, or empty for the first account).
     profile: String,
+    /// The backend whose host profile is applied.
+    backend: &'static str,
 }
 
 impl World {
@@ -85,6 +87,7 @@ impl World {
             root,
             bus: None,
             profile: "mine".into(),
+            backend: "talk",
         }
     }
 
@@ -116,6 +119,7 @@ impl World {
             .env("XDG_STATE_HOME", x("state"))
             .env("DBUS_SESSION_BUS_ADDRESS", bus)
             .env("PROBE_PROFILE", &self.profile)
+            .env("PROBE_BACKEND", self.backend)
             .env("PROBE_PARENT", std::process::id().to_string())
             .env(
                 "PROBE_PORTS",
@@ -617,4 +621,92 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
             .unwrap(),
         "synthetic other account"
     );
+}
+
+/// A small library below `/usr` or `/lib` that the loader finds, with a function of
+/// the type `char *(void)`: the stand-in for `libtdjson` (which is loaded after the
+/// sandbox is applied and cannot be used in a test).
+fn system_library() -> Option<(String, &'static str)> {
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("/usr/lib/libz.so.1", "zlibVersion"),
+        ("/usr/lib64/libz.so.1", "zlibVersion"),
+        ("/usr/lib/x86_64-linux-gnu/libz.so.1", "zlibVersion"),
+        ("/lib/x86_64-linux-gnu/libz.so.1", "zlibVersion"),
+        ("/usr/lib/aarch64-linux-gnu/libz.so.1", "zlibVersion"),
+    ];
+    CANDIDATES
+        .iter()
+        .find(|(p, _)| Path::new(p).is_file())
+        .map(|(p, f)| ((*p).to_string(), *f))
+}
+
+/// The Telegram host loads `TDLib` with `dlopen` after the filter is on. The system call
+/// list of the common host profile must carry the loader (open, map with execute,
+/// protect, close) and a call into the library; and a library that cannot be loaded
+/// (missing, or outside the read-only places) is an error, never the end of the host.
+#[test]
+fn the_telegram_host_can_dlopen_a_library_below_the_system_folders() {
+    if !can(
+        "the_telegram_host_can_dlopen_a_library_below_the_system_folders",
+        1,
+    ) {
+        return;
+    }
+    let Some((path, symbol)) = system_library() else {
+        eprintln!("SKIPPED no libz below /usr or /lib to stand in for libtdjson");
+        return;
+    };
+    let mut w = World::new("dlopen");
+    w.backend = "telegram";
+    let run = |w: &World, mode: &str, name: &str, symbol: &str| {
+        let x = |d: &str| w.root.join("xdg").join(d);
+        let out = Command::new(PROBE)
+            .args(["host", mode, "dlopen", name])
+            .env_clear()
+            .env("HOME", w.root.join("home"))
+            .env("XDG_CONFIG_HOME", x("config"))
+            .env("XDG_DATA_HOME", x("data"))
+            .env("XDG_CACHE_HOME", x("cache"))
+            .env("XDG_STATE_HOME", x("state"))
+            .env("PROBE_PROFILE", &w.profile)
+            .env("PROBE_BACKEND", w.backend)
+            .env("PROBE_SYMBOL", symbol)
+            .current_dir(w.own())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Out {
+            code: out.status.code(),
+            signal: out.status.signal(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    };
+    // The control: without the sandbox the library loads and answers.
+    let c = run(&w, "off", &path, symbol);
+    assert!(c.stdout.contains("CALLED true"), "{c:?}");
+    // By absolute path (`WHINCHAT_TDJSON`), and by name through the loader's cache.
+    for name in [
+        path.as_str(),
+        Path::new(&path).file_name().unwrap().to_str().unwrap(),
+    ] {
+        let r = run(&w, "enforce", name, symbol);
+        r.applied();
+        assert_eq!(r.signal, None, "killed while loading {name}: {r:?}");
+        assert!(r.stdout.contains("LOADED"), "{name}: {r:?}");
+        assert!(r.stdout.contains("CALLED true"), "{name}: {r:?}");
+    }
+    // A library that is not there: an error the backend reports as `Unsupported`.
+    let r = run(&w, "enforce", "libwhinchat-no-such-library.so", symbol);
+    r.applied();
+    assert_eq!(r.signal, None, "{r:?}");
+    assert!(r.stdout.contains("NOT-LOADED"), "{r:?}");
+    // A library outside the read-only places is not readable: not loaded, host alive.
+    let copy = w.path("outside/libcopy.so");
+    std::fs::copy(&path, &copy).unwrap();
+    let r = run(&w, "enforce", &copy, symbol);
+    r.applied();
+    assert_eq!(r.signal, None, "{r:?}");
+    assert!(r.stdout.contains("NOT-LOADED"), "{r:?}");
+    assert!(run(&w, "off", &copy, symbol).stdout.contains("CALLED true"));
 }

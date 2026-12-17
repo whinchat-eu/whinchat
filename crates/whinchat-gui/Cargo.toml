@@ -14,12 +14,18 @@ path = "src/main.rs"
 
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
-whinchat-backend-corp = { path = "../whinchat-backend-corp" }
-whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted" }
-whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }
-whinchat-backend-telegram = { path = "../whinchat-backend-telegram" }
+# The log writer that scrubs secrets (and the staging folders come from `whinchat-protocol`):
+# the interface links no backend. They run in their own processes (below).
+whinchat-redact = { path = "../whinchat-redact" }
+# Only for `--in-process` (see the feature `in-process`).
+whinchat-backend-corp = { path = "../whinchat-backend-corp", optional = true }
+whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", optional = true }
+whinchat-backend-matrix = { path = "../whinchat-backend-matrix", optional = true }
+whinchat-backend-telegram = { path = "../whinchat-backend-telegram", optional = true }
 # The backends run in their own processes: the supervisor and the remote client.
 whinchat-ipc = { path = "../whinchat-ipc" }
+# The class of a host's sandbox report (core/process.rs).
+whinchat-sandbox = { path = "../whinchat-sandbox" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
@@ -58,6 +64,16 @@ windows-native-keyring-store = "1"
 # interface is added, no new crate.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "notification"] }
+
+[features]
+# The backends inside the app process, for debugging (`--in-process`): debug builds only,
+# off by default, so a release build links no backend crate.
+in-process = [
+    "dep:whinchat-backend-corp",
+    "dep:whinchat-backend-selfhosted",
+    "dep:whinchat-backend-matrix",
+    "dep:whinchat-backend-telegram",
+]
 
 [dev-dependencies]
 # The Talk backend's hooks for the integration test against the local instance.

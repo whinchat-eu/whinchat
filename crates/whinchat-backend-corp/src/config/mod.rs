@@ -14,6 +14,7 @@ use crate::auth::{StoredToken, TokenStore};
 use crate::identity::{AccountIdentity, tenant_id_from_jwt};
 use crate::instance::Scoped;
 pub use crate::instance::valid_profile_name;
+use whinchat_protocol::paths::corp_profile_dir_in;
 
 /// Application configuration
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -1203,10 +1204,7 @@ pub fn other_personal_account<'a>(list: &'a [Account], me: &str) -> Option<&'a A
 fn base_dir() -> Result<PathBuf> {
     #[cfg(feature = "test-support")]
     test_config::refuse_the_profile()?;
-    Ok(directories::ProjectDirs::from("", "", "whinchat")
-        .context("Could not determine config directory")?
-        .config_dir()
-        .to_path_buf())
+    whinchat_protocol::paths::corp_base_dir().context("Could not determine config directory")
 }
 
 #[cfg(test)]
@@ -1320,11 +1318,7 @@ pub fn profile_dir(profile: &str) -> Result<PathBuf> {
         "Not a profile name"
     );
     let base = base_dir()?;
-    Ok(if profile.is_empty() {
-        base
-    } else {
-        base.join("profiles").join(profile)
-    })
+    corp_profile_dir_in(&base, profile).context("Not a profile name")
 }
 
 /// The profiles that have a config folder: "" (the first account's) when

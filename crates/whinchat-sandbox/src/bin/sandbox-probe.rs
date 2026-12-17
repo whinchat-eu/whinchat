@@ -8,6 +8,8 @@
 //!
 //! It prints `APPLIED <summary>`, then `ALLOWED`, `DENIED <errno>` or
 //! nothing at all when the filter killed it (the test sees the signal).
+//! `PROBE_BACKEND` is the backend whose host profile is applied (default `talk`),
+//! `PROBE_SYMBOL` a function without arguments that `dlopen` calls after loading,
 //! `PROBE_PORTS=1,2` lists the TCP ports the host profile may connect to,
 //! `PROBE_PROFILE` is the profile the host serves (empty: the first account),
 //! `PROBE_PARENT` is the id of the process that started it.
@@ -77,7 +79,7 @@ fn main() -> ExitCode {
                 .filter_map(|p| p.parse().ok())
                 .collect();
             let setup = HostSetup {
-                backend: "talk".into(),
+                backend: std::env::var("PROBE_BACKEND").unwrap_or_else(|_| "talk".into()),
                 server: None,
                 extra_ports,
                 profile: std::env::var("PROBE_PROFILE").unwrap_or_default(),
@@ -136,6 +138,34 @@ fn main() -> ExitCode {
             // SAFETY: socket() with numbers from the command line.
             let fd = unsafe { libc::socket(d, t, p) };
             outcome(fd >= 0)
+        }
+        "dlopen" => {
+            // What the Telegram backend does with TDLib: `dlopen` with the same flags,
+            // then a call into the library. A name without a slash is looked up by the loader.
+            let name = CString::new(arg.as_str()).unwrap();
+            // SAFETY: loads a library named by the test (a constructor of it runs).
+            let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            if handle.is_null() {
+                say("NOT-LOADED");
+                return ExitCode::SUCCESS;
+            }
+            say("LOADED");
+            if let Ok(symbol) = std::env::var("PROBE_SYMBOL") {
+                let symbol = CString::new(symbol).unwrap();
+                // SAFETY: `handle` is the library just loaded.
+                let f = unsafe { libc::dlsym(handle, symbol.as_ptr()) };
+                if f.is_null() {
+                    say("NO-SYMBOL");
+                    return ExitCode::SUCCESS;
+                }
+                // SAFETY: the test names a function of the type `char *(void)`.
+                let f: unsafe extern "C" fn() -> *const libc::c_char =
+                    unsafe { std::mem::transmute(f) };
+                // SAFETY: as above; the answer is a static string.
+                let answer = unsafe { f() };
+                say(&format!("CALLED {}", !answer.is_null()));
+            }
+            ExitCode::SUCCESS
         }
         "exec" => {
             let sh = CString::new(arg.as_str()).unwrap();

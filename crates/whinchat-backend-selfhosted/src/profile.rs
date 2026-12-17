@@ -9,7 +9,6 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use whinchat_protocol::{Error, ErrorKind, Result};
 
@@ -23,9 +22,7 @@ struct File {
 
 /// A profile's name: letters, digits, `-` and `_` (it names a file).
 pub fn valid_name(p: &str) -> bool {
-    !p.is_empty()
-        && p.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    whinchat_protocol::paths::valid_file_profile_name(p)
 }
 
 pub fn check_name(p: &str) -> Result<()> {
@@ -41,7 +38,7 @@ pub fn check_name(p: &str) -> Result<()> {
 
 /// `<config dir>/whinchat/talk`.
 pub fn default_dir() -> Option<PathBuf> {
-    ProjectDirs::from("", "", "whinchat").map(|d| d.config_dir().join("talk"))
+    whinchat_protocol::paths::talk_dir()
 }
 
 pub fn path(dir: &Path, profile: &str) -> PathBuf {

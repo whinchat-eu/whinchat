@@ -151,8 +151,8 @@ and watches (`docs/ipc.md`); the interface holds no sign-in or token. Install
 packages and `cargo build` do): it is looked for there and never through `PATH`.
 Debug builds only: `WHINCHAT_HOST=<absolute path>` names it when it is somewhere
 else (for `cargo run -p whinchat-gui` without a workspace build), and `--in-process`
-(or `WHINCHAT_IN_PROCESS=1`) keeps the backends in the interface process for
-debugging. `whinchat --demo` always uses synthetic backends inside the process;
+(or `WHINCHAT_IN_PROCESS=1`, with `cargo run -p whinchat-gui --features in-process`)
+keeps the backends in the interface process for debugging. `whinchat --demo` always uses synthetic backends inside the process;
 `--demo --process starting|running|restarting|failed|stopped|mixed` shows the
 process states.
 

@@ -77,7 +77,7 @@ async fn running(f: &ProcessBackendFactory, profile: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_registered_backend_runs_in_its_own_process() {
-    for id in ["corp", "talk"] {
+    for id in ["corp", "talk", "matrix", "telegram"] {
         let scratch = Scratch::new(id);
         let f = isolated(id, &scratch);
         let b = f.create("ipc-test").unwrap();
@@ -113,7 +113,7 @@ async fn each_host_sandboxes_itself_and_says_so() {
     if !sandbox_possible() {
         return;
     }
-    for id in ["corp", "talk"] {
+    for id in ["corp", "talk", "matrix", "telegram"] {
         let scratch = Scratch::new(&format!("sbx-{id}"));
         let f = isolated(id, &scratch);
         let _b = f.create("ipc-test").unwrap();
