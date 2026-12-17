@@ -56,8 +56,9 @@ What exists today:
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
-- Experimental and off by default: a shared read-only calendar view with an optional
-  Busy blocker and real-time sync between accounts (`docs/calendar.md`), a
+- Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
+  Busy blocker and real-time sync between accounts, and optional editing of appointments
+  after a confirmation (`docs/calendar.md`), a
   WebAssembly plugin core without an interface (`docs/plugins.md`).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with

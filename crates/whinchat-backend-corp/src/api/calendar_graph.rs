@@ -256,6 +256,8 @@ pub fn event_from(v: &Value, calendar: &CalendarId) -> Option<CalendarEvent> {
             .map(str::to_string),
         etag: text(v, "/@odata.etag").map(str::to_string),
         origin_marker: marker,
+        // `singleInstance` is the only kind that is one event on its own.
+        recurring: text(v, "/type").is_some_and(|t| t != "singleInstance"),
     })
 }
 
@@ -391,6 +393,23 @@ fn check(e: &CalendarEvent) -> Result<()> {
     Ok(())
 }
 
+/// Changing or deleting needs the tag of the version the person saw (fail closed:
+/// no blind overwrite or delete); it has to fit into a header.
+fn require_etag(e: Option<&str>) -> Result<&str> {
+    match e {
+        Some(e)
+            if !e.is_empty()
+                && e.len() <= 256
+                && e.chars().all(|c| c.is_ascii() && !c.is_control()) =>
+        {
+            Ok(e)
+        }
+        _ => bail!(BadEvent(
+            "The event has no usable version tag; fetch it again"
+        )),
+    }
+}
+
 fn local_time(ms: i64) -> String {
     // "2026-12-16T09:00:00.0000000" (Graph's own shape), in UTC.
     clock::from_ms(ms).map_or_else(String::new, |t| {
@@ -461,12 +480,9 @@ pub async fn update(client: &TeamsClient, event: &CalendarEvent) -> Result<Calen
     require(client, true)?;
     check(event)?;
     let path = format!("/me/events/{}", enc(&event.id.0));
-    let mut headers: Vec<(&str, &str)> = Vec::new();
-    if let Some(e) = &event.etag {
-        headers.push(("If-Match", e));
-    }
+    let etag = require_etag(event.etag.as_deref())?;
     let resp = client
-        .graph_change_with(&path, Some(&body_of(event, false)), &headers)
+        .graph_change_with(&path, Some(&body_of(event, false)), &[("If-Match", etag)])
         .await
         .map_err(|e| forbidden(e, true))?;
     let made: Value = resp.json().await.unwrap_or(Value::Null);
@@ -483,12 +499,9 @@ pub async fn delete(
 ) -> Result<()> {
     require(client, true)?;
     let path = format!("/me/events/{}", enc(&event.0));
-    let mut headers: Vec<(&str, &str)> = Vec::new();
-    if let Some(e) = etag {
-        headers.push(("If-Match", e));
-    }
+    let etag = require_etag(etag)?;
     client
-        .graph_change_with(&path, None, &headers)
+        .graph_change_with(&path, None, &[("If-Match", etag)])
         .await
         .map_err(|e| forbidden(e, true))?;
     Ok(())

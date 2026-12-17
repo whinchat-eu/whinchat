@@ -28,6 +28,7 @@ use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapsh
 
 mod cache;
 mod calendar;
+mod calendar_edit;
 mod messaging;
 mod notify;
 mod process;

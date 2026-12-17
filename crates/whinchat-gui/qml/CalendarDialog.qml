@@ -2,12 +2,17 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
+import "CalendarGrid.js" as G
+import "CalendarEdit.js" as E
 
-// The calendar of all accounts that offer one: a week or an agenda, read only. Accounts keep
-// the colour and abbreviation of the account list; appointments of different accounts that
-// overlap are marked in the list and in the day strip. Keys (the list has the focus): Left and
-// Right change the period, Up and Down move through the appointments, T is today, W and A
-// switch the view, F5 refreshes. Nothing here changes an appointment (docs/calendar.md).
+// The calendar of all accounts that offer one: a week as a time grid or an agenda. Accounts
+// keep the colour and abbreviation of the account list; appointments of different accounts that
+// overlap are marked in the grid and in the list. Keys (the grid or the list has the focus):
+// Left and Right change the period, Up and Down move through the appointments, T is today, W
+// and A switch the view, F5 refreshes (docs/calendar.md). Where the person allowed editing an
+// account (privacy settings of the account, off by default), N makes a new appointment, Enter
+// changes the selected one and Delete deletes it; every such action shows a question that names
+// the account, the title and the time, and nothing is written before it is confirmed.
 AppDialog {
     id: root
     title: App.tr("calendar-title", App.revision)
@@ -21,12 +26,21 @@ AppDialog {
     readonly property double periodEnd: addDays(anchor, spanDays)
     readonly property var data: parse(Calendar.agendaJson)
     readonly property var accounts: data.accounts
-    // [{ ms, count, conflict, colors }] for the day strip of the week view
-    property var days: []
+    // The local midnights of the shown week, and its appointments with their texts.
+    readonly property var weekDays: G.dayList(anchor, 7)
+    property var weekEvents: []
     property string shownSignature: ""
     readonly property int overlapCount: data.conflicts.length
     // The list of appointments (the tests drive it with the keys).
     readonly property alias list: view
+    // The state of editing: { accounts: { key: { allowed, canWrite, scope, editable } }, pending, result }.
+    readonly property var edit: parseEdit(Calendar.editJson)
+    // The accounts that can be edited, as the form takes them.
+    readonly property var editAccounts: accounts.filter(a => (edit.accounts[a.key] || {}).editable === true)
+    readonly property alias editor: eventDialog
+    readonly property alias confirmDialog: confirmDialog
+    // The week grid (the tests drive it with the keys).
+    readonly property alias grid: weekGrid
 
     function parse(json) {
         try {
@@ -36,6 +50,39 @@ AppDialog {
         } catch (e) {
         }
         return { accounts: [], events: [], conflicts: [], loading: false }
+    }
+    function parseEdit(json) {
+        try {
+            const v = JSON.parse(json)
+            if (v && v.accounts)
+                return v
+        } catch (e) {
+        }
+        return { accounts: {}, pending: null, result: null }
+    }
+    // The appointment of the agenda JSON with this id.
+    function eventById(id) {
+        return data.events.find(e => e.id === id) || null
+    }
+    // The appointment that is selected in the grid or the list.
+    function currentEvent() {
+        if (mode === "week")
+            return weekGrid.current
+        return view.currentIndex >= 0 && view.currentIndex < rows.count ? eventById(rows.get(view.currentIndex).eventId) : null
+    }
+    function newAppointment(ms) {
+        if (editAccounts.length === 0)
+            return
+        const day = ms !== undefined ? ms : (anchor <= Date.now() && Date.now() < periodEnd ? Date.now() : anchor)
+        eventDialog.startNew(editAccounts[0].key, day)
+    }
+    function changeAppointment(e) {
+        if (e && E.canEditEvent(e, edit.accounts))
+            eventDialog.startChange(e)
+    }
+    function deleteAppointment(e) {
+        if (e && E.canEditEvent(e, edit.accounts))
+            Calendar.proposeEdit("delete", e.account, e.id, "{}")
     }
     function startOfDay(ms) {
         const d = new Date(ms)
@@ -68,17 +115,6 @@ AppDialog {
     function refresh() {
         Calendar.refresh(true)
     }
-    // The days an event covers, as local midnights [first, end). All-day events are dates, not
-    // moments: their day is the one of their UTC date, whatever the time zone.
-    function dayBounds(e) {
-        if (e.allDay) {
-            const s = new Date(e.startMs)
-            const t = new Date(Math.max(e.endMs, e.startMs + 86400000))
-            return [new Date(s.getUTCFullYear(), s.getUTCMonth(), s.getUTCDate()).getTime(),
-                    new Date(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()).getTime()]
-        }
-        return [e.startMs, Math.max(e.endMs, e.startMs + 1)]
-    }
     function dayLabel(ms) {
         return new Date(ms).toLocaleDateString(Qt.locale(Util.language || "en"), "dddd, d. MMMM")
     }
@@ -94,6 +130,19 @@ AppDialog {
             return App.tr("calendar-all-day", App.revision)
         return Util.clockTime(e.startMs) + " – " + Util.clockTime(e.endMs)
     }
+    // The text for the result of a write; the refusals and errors have texts of their own.
+    function resultText(r) {
+        const args = JSON.stringify({ account: r.accountLabel, title: r.title, scope: r.scope })
+        if (r.state === "done")
+            return App.trArgs("calendar-result-" + r.op, args, App.revision)
+        if (r.state === "conflict")
+            return App.trArgs("calendar-result-conflict", args, App.revision)
+        if (r.state === "denied")
+            return App.trArgs("calendar-result-denied", args, App.revision)
+        if (r.state === "refused")
+            return App.tr("calendar-refused-" + r.reason, App.revision)
+        return App.trArgs("calendar-error-" + (r.reason === "" ? "service" : r.reason), args, App.revision)
+    }
     function titleText(e) {
         return e.mirrored ? App.tr("calendar-mirrored", App.revision)
              : e.title === "" ? App.tr("calendar-hidden-title", App.revision) : e.title
@@ -105,32 +154,37 @@ AppDialog {
         return e.conflict < 0 ? "" : App.trArgs("calendar-conflict", JSON.stringify({ accounts: e.conflictWith.join(", ") }), App.revision)
     }
 
-    // Rebuilds the list and the day strip from the data and the period; what is shown stays as it
-    // is (scroll position, focus) when nothing changed.
+    // The appointment with the texts the grid shows.
+    function decorate(e) {
+        return Object.assign({}, e, { titleText: titleText(e), timeText: timeText(e), statusText: statusText(e),
+                                      overlapText: overlapText(e) })
+    }
+    // Rebuilds the grid or the list from the data and the period; what is shown stays as it is
+    // (scroll position, focus) when nothing changed.
     function rebuild() {
+        if (mode === "week") {
+            const week = data.events.map(decorate)
+            const sig = JSON.stringify(week)
+            if (sig !== shownSignature) {
+                shownSignature = sig
+                weekEvents = week
+            }
+            return
+        }
         const list = []
-        const strip = []
         for (let n = 0; n < spanDays; ++n) {
             const d0 = addDays(anchor, n)
             const d1 = addDays(anchor, n + 1)
-            let count = 0
-            let conflict = false
-            const colors = []
             for (const e of data.events) {
-                const b = dayBounds(e)
+                const b = G.dayBounds(e)
                 if (!(b[0] < d1 && b[1] > d0))
                     continue
-                count += 1
-                conflict = conflict || e.conflict >= 0
-                if (colors.indexOf(e.color) < 0)
-                    colors.push(e.color)
                 list.push({ dayMs: d0, dayText: dayLabel(d0), abbr: e.abbr, swatch: e.color, account: e.account,
-                            title: titleText(e), time: timeText(e), status: statusText(e), location: e.location,
+                            eventId: e.id, title: titleText(e), time: timeText(e), status: statusText(e), location: e.location,
                             overlap: overlapText(e), hasOverlap: e.conflict >= 0, allDay: e.allDay })
             }
-            strip.push({ ms: d0, count: count, conflict: conflict, colors: colors })
         }
-        const signature = JSON.stringify([list, strip])
+        const signature = JSON.stringify(list)
         if (signature === shownSignature)
             return
         shownSignature = signature
@@ -138,32 +192,57 @@ AppDialog {
         rows.clear()
         for (const r of list)
             rows.append(r)
-        days = strip
         view.currentIndex = Math.max(0, Math.min(keep, rows.count - 1))
     }
+    // The keys of both views; true when the key was used.
+    function handleKey(event) {
+        const k = event.key
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return false
+        if (k === Qt.Key_Left)
+            step(-1)
+        else if (k === Qt.Key_Right)
+            step(1)
+        else if (k === Qt.Key_T)
+            goToday()
+        else if (k === Qt.Key_W)
+            setMode("week")
+        else if (k === Qt.Key_A)
+            setMode("agenda")
+        else if (k === Qt.Key_F5)
+            refresh()
+        else if (k === Qt.Key_N && editAccounts.length > 0)
+            newAppointment(currentEvent() ? currentEvent().startMs : undefined)
+        else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && currentEvent() && editAccounts.length > 0)
+            changeAppointment(currentEvent())
+        else if (k === Qt.Key_Delete && currentEvent() && editAccounts.length > 0)
+            deleteAppointment(currentEvent())
+        else
+            return false
+        return true
+    }
     function request() {
-        Calendar.setRange(anchor, periodEnd)
+        // Not `periodEnd`: when a change of the anchor or the mode calls this, that binding may not have been updated yet.
+        Calendar.setRange(anchor, addDays(anchor, mode === "week" ? 7 : 30))
         rebuild()
     }
-    // Scrolls the list to the first appointment of a day.
-    function showDay(ms) {
-        for (let i = 0; i < rows.count; ++i) {
-            if (rows.get(i).dayMs === ms) {
-                view.currentIndex = i
-                view.forceActiveFocus()
-                return
-            }
+    onAnchorChanged: if (visible) request()
+    function focusView() {
+        (mode === "week" ? weekGrid : view).forceActiveFocus()
+    }
+    onModeChanged: {
+        shownSignature = ""
+        if (visible) {
+            request()
+            Qt.callLater(focusView)
         }
     }
-
-    onAnchorChanged: if (visible) request()
-    onModeChanged: if (visible) request()
     onDataChanged: rebuild()
     onAboutToShow: {
         goToday()
         request()
     }
-    onOpened: view.forceActiveFocus()
+    onOpened: focusView()
     Connections {
         target: App
         function onRevisionChanged() { root.rebuild() }
@@ -212,11 +291,51 @@ AppDialog {
             onClicked: root.refresh()
         }
     }
-    Txt {
-        text: App.tr("calendar-readonly", App.revision)
-        color: Theme.muted
-        font.pixelSize: Theme.fontSmall
+    RowLayout {
         Layout.fillWidth: true
+        spacing: Theme.s2
+        Txt {
+            text: App.tr(root.editAccounts.length > 0 ? "calendar-editable-note" : "calendar-readonly", App.revision)
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+        }
+        AppButton {
+            visible: root.editAccounts.length > 0
+            glyph: "plus"
+            text: App.tr("calendar-new", App.revision)
+            onClicked: root.newAppointment()
+        }
+    }
+    // What happened to the last write.
+    Rectangle {
+        id: resultBox
+        readonly property var r: root.edit.result
+        visible: r !== null && r !== undefined
+        Layout.fillWidth: true
+        implicitHeight: resultRow.implicitHeight + 2 * Theme.s2
+        radius: Theme.radiusM
+        color: r && r.state === "done" ? Theme.card : Theme.warnBg
+        border.width: 1
+        border.color: r && r.state === "done" ? Theme.success : Theme.warn
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: resultText.text
+        RowLayout {
+            id: resultRow
+            anchors.fill: parent
+            anchors.margins: Theme.s2
+            spacing: Theme.s2
+            Txt {
+                id: resultText
+                Layout.fillWidth: true
+                text: resultBox.r ? root.resultText(resultBox.r) : ""
+                Accessible.ignored: true
+            }
+            AppButton {
+                text: App.tr("calendar-result-dismiss", App.revision)
+                onClicked: Calendar.dismissEditResult()
+            }
+        }
     }
 
     // --- the accounts, each with its colour and what it shows
@@ -289,73 +408,24 @@ AppDialog {
         }
     }
 
-    // --- the day strip (week)
-    RowLayout {
+    // --- the week
+    CalendarWeekGrid {
+        id: weekGrid
         visible: root.mode === "week" && root.accounts.length > 0
-        spacing: Theme.s1
         Layout.fillWidth: true
-        Repeater {
-            model: root.days
-            delegate: Button {
-                id: tile
-                required property var modelData
-                readonly property bool today: Util.sameDay(modelData.ms, Date.now())
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                implicitHeight: Theme.px(64)
-                hoverEnabled: true
-                focusPolicy: Qt.StrongFocus
-                Keys.onReturnPressed: clicked()
-                Keys.onEnterPressed: clicked()
-                Accessible.role: Accessible.Button
-                Accessible.name: App.trArgs("calendar-day-count", JSON.stringify({ day: root.dayLabel(modelData.ms), n: modelData.count }), App.revision)
-                    + (modelData.conflict ? ", " + App.tr("calendar-day-overlap", App.revision) : "")
-                onClicked: root.showDay(modelData.ms)
-                background: Rectangle {
-                    radius: Theme.radiusM
-                    color: tile.hovered ? Theme.hover : Theme.card
-                    border.width: tile.visualFocus ? 3 : tile.today ? 2 : 1
-                    border.color: tile.visualFocus ? Theme.focus : tile.today ? Theme.accent : Theme.outline
-                }
-                contentItem: Column {
-                    spacing: 2
-                    Txt {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        text: new Date(tile.modelData.ms).toLocaleDateString(Qt.locale(Util.language || "en"), "ddd d")
-                        font.bold: tile.today
-                        font.pixelSize: Theme.fontSmall
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                        Accessible.ignored: true
-                    }
-                    Row {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 3
-                        Repeater {
-                            model: tile.modelData.colors
-                            delegate: Rectangle {
-                                required property string modelData
-                                width: Theme.px(10)
-                                height: width
-                                radius: width / 2
-                                color: modelData
-                            }
-                        }
-                    }
-                    Txt {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignHCenter
-                        text: tile.modelData.count + (tile.modelData.conflict ? " !" : "")
-                        color: tile.modelData.conflict ? Theme.warn : Theme.muted
-                        font.pixelSize: Theme.fontSmall
-                        font.bold: tile.modelData.conflict
-                        wrapMode: Text.NoWrap
-                        Accessible.ignored: true
-                    }
-                }
-            }
-        }
+        Layout.preferredHeight: visible ? Theme.px(440) : 0
+        days: root.weekDays
+        events: root.weekEvents
+        onUnhandledKey: event => event.accepted = root.handleKey(event)
+        onActivated: event => root.changeAppointment(event)
+        onCreateRequested: ms => root.newAppointment(ms)
+    }
+    Txt {
+        visible: root.mode === "week" && root.accounts.length > 0 && weekGrid.shown.length === 0
+        text: Calendar.loading ? App.tr("calendar-loading", App.revision) : App.tr("calendar-none", App.revision)
+        color: Theme.muted
+        Layout.fillWidth: true
+        Accessible.role: Accessible.StaticText
     }
     Txt {
         visible: root.overlapCount > 0
@@ -368,7 +438,7 @@ AppDialog {
 
     // --- the appointments
     Txt {
-        visible: root.accounts.length > 0 && view.count === 0
+        visible: root.mode === "agenda" && root.accounts.length > 0 && view.count === 0
         text: Calendar.loading ? App.tr("calendar-loading", App.revision) : App.tr("calendar-none", App.revision)
         color: Theme.muted
         Layout.fillWidth: true
@@ -376,7 +446,7 @@ AppDialog {
     }
     ListView {
         id: view
-        visible: count > 0
+        visible: root.mode === "agenda" && count > 0
         Layout.fillWidth: true
         Layout.preferredHeight: Theme.px(340)
         clip: true
@@ -400,26 +470,7 @@ AppDialog {
             font.bold: true
             Accessible.role: Accessible.Heading
         }
-        Keys.onPressed: event => {
-            const k = event.key
-            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-                return
-            event.accepted = true
-            if (k === Qt.Key_Left)
-                root.step(-1)
-            else if (k === Qt.Key_Right)
-                root.step(1)
-            else if (k === Qt.Key_T)
-                root.goToday()
-            else if (k === Qt.Key_W)
-                root.setMode("week")
-            else if (k === Qt.Key_A)
-                root.setMode("agenda")
-            else if (k === Qt.Key_F5)
-                root.refresh()
-            else
-                event.accepted = false
-        }
+        Keys.onPressed: event => event.accepted = root.handleKey(event)
         delegate: Rectangle {
             id: card
             required property int index
@@ -512,5 +563,22 @@ AppDialog {
         color: Theme.muted
         font.pixelSize: Theme.fontSmall
         Layout.fillWidth: true
+    }
+    Txt {
+        visible: root.editAccounts.length > 0
+        text: App.tr("calendar-edit-keys-hint", App.revision)
+        color: Theme.muted
+        font.pixelSize: Theme.fontSmall
+        Layout.fillWidth: true
+    }
+
+    CalendarEventDialog {
+        id: eventDialog
+        accounts: root.editAccounts
+        onDeleteAsked: (account, id) => root.deleteAppointment(root.eventById(id))
+    }
+    CalendarConfirmDialog {
+        id: confirmDialog
+        pending: root.edit.pending
     }
 }

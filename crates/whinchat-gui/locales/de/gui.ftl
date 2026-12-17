@@ -399,14 +399,71 @@ calendar-conflicts-count = { $n ->
         [one] { $n } Überschneidung zwischen Konten in diesem Zeitraum
        *[other] { $n } Überschneidungen zwischen Konten in diesem Zeitraum
     }
-calendar-day-count = { $day }: { $n ->
-        [0] keine Termine
-        [one] { $n } Termin
-       *[other] { $n } Termine
-    }
-calendar-day-overlap = Überschneidung
 calendar-event-name = { $account }: { $title }, { $when }
 calendar-period = { $from } bis { $to }
+calendar-editable-note = Änderungen an Terminen siehst du zuerst und sie werden erst gesendet, wenn du sie bestätigst. Von Whinchat angelegte „Beschäftigt“-Blöcke lassen sich hier nicht ändern.
+calendar-new = Neuer Termin
+calendar-edit-keys-hint = N legt einen neuen Termin an, Eingabe ändert den gewählten, Entf löscht ihn. Jede Änderung fragt vorher nach deiner Bestätigung.
+calendar-edit-heading = Termine ändern
+calendar-edit-allow = Termine dieses Kontos ändern erlauben
+calendar-edit-allow-hint = Erlaubt dir, Termine dieses Kontos in der Kalenderansicht anzulegen, zu ändern und zu löschen. Jede Änderung siehst du zuerst und sie wird erst nach deiner Bestätigung gesendet. Standardmäßig aus; die Einstellung wird nie exportiert.
+calendar-edit-needs-write-scope = Dieses Konto kann nicht in seinen Kalender schreiben: Ein Administrator muss dieser App die Berechtigung { $scope } erteilen.
+calendar-edit-needs-write = Der Dienst dieses Kontos erlaubt kein Schreiben in den Kalender.
+calendar-edit-title-new = Neuer Termin
+calendar-edit-title-change = Termin ändern
+calendar-edit-account = Konto
+calendar-edit-title = Titel
+calendar-edit-place = Ort (optional)
+calendar-edit-all-day = Ganztägig
+calendar-edit-start-date = Startdatum
+calendar-edit-start-time = Startzeit
+calendar-edit-end-date = Enddatum
+calendar-edit-last-day = Letzter Tag
+calendar-edit-end-time = Endzeit
+calendar-edit-date-hint = JJJJ-MM-TT
+calendar-edit-time-hint = HH:MM
+calendar-edit-review = Prüfen
+calendar-edit-review-note = Es wird noch nichts gesendet: Der nächste Schritt zeigt, was geschrieben wird, und dort bestätigst du es.
+calendar-edit-delete = Löschen…
+calendar-edit-error-title = Gib einen Titel ohne Zeilenumbrüche ein.
+calendar-edit-error-date = Gib die Daten als JJJJ-MM-TT ein.
+calendar-edit-error-time = Gib die Zeiten als HH:MM ein.
+calendar-edit-error-order = Das Ende muss nach dem Start liegen.
+calendar-confirm-title-create = Diesen Termin anlegen?
+calendar-confirm-title-update = Diese Änderung speichern?
+calendar-confirm-title-delete = Diesen Termin löschen?
+calendar-confirm-account = Konto: { $account }
+calendar-confirm-calendar = Kalender: { $calendar }
+calendar-confirm-what = Titel: { $title }
+calendar-confirm-when = Zeit: { $when }
+calendar-confirm-place = Ort: { $place }
+calendar-confirm-before = Jetzt: { $title }, { $when }
+calendar-confirm-note-create = Es wird nichts gesendet, bevor du die Schaltfläche drückst. Der Termin wird in { $account } angelegt; dieser Dienst und alle, die den Kalender sehen können, sehen ihn.
+calendar-confirm-note-update = Es wird nichts gesendet, bevor du die Schaltfläche drückst. Wurde der Termin zwischenzeitlich woanders geändert, wird nichts überschrieben.
+calendar-confirm-note-delete = Es wird nichts gesendet, bevor du die Schaltfläche drückst. Der Termin wird in { $account } gelöscht und lässt sich von hier aus nicht wiederherstellen.
+calendar-confirm-create = Anlegen
+calendar-confirm-update = Änderung speichern
+calendar-confirm-delete = Löschen
+calendar-result-create = Der Termin wurde in { $account } angelegt.
+calendar-result-update = Der Termin wurde in { $account } geändert.
+calendar-result-delete = Der Termin wurde in { $account } gelöscht.
+calendar-result-conflict = Der Termin in { $account } wurde zwischenzeitlich woanders geändert. Es wurde nichts überschrieben. Der Kalender wurde neu gelesen; sieh ihn dir an und versuche es erneut, wenn du die Änderung noch willst.
+calendar-result-denied = { $account }: Der Dienst verweigert die Änderung. Nötig ist die Berechtigung { $scope }. Es wurde nichts geändert.
+calendar-result-dismiss = Schließen
+calendar-refused-off = Das Ändern von Terminen ist für dieses Konto ausgeschaltet (Kontoeinstellungen). Es wurde nichts gesendet.
+calendar-refused-no-write = Dieses Konto kann nicht in seinen Kalender schreiben. Es wurde nichts gesendet.
+calendar-refused-unavailable = Das Konto ist nicht verbunden, oder sein Kalender ist ausgeschaltet oder gesperrt. Es wurde nichts gesendet.
+calendar-refused-no-calendar = Das Konto hat keinen Kalender, in den Whinchat schreiben darf. Es wurde nichts gesendet.
+calendar-refused-unknown = Der Termin ist nicht mehr in der Kalenderansicht. Aktualisiere und versuche es erneut. Es wurde nichts gesendet.
+calendar-refused-mirrored = Das ist ein „Beschäftigt“-Block aus der Spiegelung von Whinchat; er wird hier nicht geändert. Es wurde nichts gesendet.
+calendar-refused-series = Ein einzelner Termin einer Terminserie lässt sich hier nicht ändern. Es wurde nichts gesendet.
+calendar-refused-hidden = Der Dienst verbirgt die Einzelheiten dieses Termins, deshalb wird er hier nicht geändert. Es wurde nichts gesendet.
+calendar-refused-no-version = Der Dienst hat keine Version dieses Termins geliefert, deshalb ließ sich eine Änderung nicht prüfen. Es wurde nichts gesendet.
+calendar-refused-title = Der Titel ist leer oder enthält Zeilenumbrüche oder Steuerzeichen. Es wurde nichts gesendet.
+calendar-refused-place = Der Ort enthält Zeilenumbrüche oder Steuerzeichen. Es wurde nichts gesendet.
+calendar-refused-too-long = Der Titel oder der Ort ist zu lang. Es wurde nichts gesendet.
+calendar-refused-time = Die Zeiten sind ungültig: Das Ende muss nach dem Start liegen, zwischen den Jahren 1970 und 2100 und höchstens ein Jahr lang. Es wurde nichts gesendet.
+calendar-refused-token = Diese Bestätigung gilt nicht mehr. Es wurde nichts gesendet.
 calsync-title = Beschäftigt-Blocker
 calsync-intro = Optional. Whinchat kann die Zeiten der Termine dieses Kontos als „Beschäftigt“-Blöcke in den Kalender eines anderen Kontos eintragen, damit dich niemand doppelt bucht. Alles ist aus, bis du es einschaltest. Das Datenblatt dieses Kontos (Schaltfläche unten) nennt die beteiligten Server.
 calsync-explain = Was geschieht: Nur die Zeit wird kopiert (Beginn, Ende, ganztägig), nie Titel, Ort, Personen oder Notizen. Jeder Block ist als von Whinchat erzeugt markiert. Whinchat ändert oder löscht nur Blöcke, die es selbst erzeugt hat, nie deine eigenen Termine, und ein Block wird nie zurückkopiert.

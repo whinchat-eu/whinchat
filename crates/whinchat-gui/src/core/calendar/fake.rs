@@ -266,7 +266,11 @@ impl CalendarAccess for Fake {
             let Some(have) = s.events.get(&event.id.0) else {
                 return Err(Error::new(ErrorKind::NotFound, "gone"));
             };
-            if event.etag.is_some() && event.etag != have.etag {
+            // Like the backends: a change needs the tag of the version it is based on.
+            if event.etag.is_none() {
+                return Err(Error::new(ErrorKind::InvalidInput, "no version tag"));
+            }
+            if event.etag != have.etag {
                 return Err(Error::new(ErrorKind::Conflict, "stale"));
             }
             s.updates += 1;
@@ -293,7 +297,10 @@ impl CalendarAccess for Fake {
             let Some(have) = s.events.get(&event.0) else {
                 return Err(Error::new(ErrorKind::NotFound, "gone"));
             };
-            if etag.is_some() && etag != have.etag.as_deref() {
+            if etag.is_none() {
+                return Err(Error::new(ErrorKind::InvalidInput, "no version tag"));
+            }
+            if etag != have.etag.as_deref() {
                 return Err(Error::new(ErrorKind::Conflict, "stale"));
             }
             s.deletes += 1;

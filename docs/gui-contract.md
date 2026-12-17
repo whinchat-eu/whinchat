@@ -591,18 +591,32 @@ what is in there; never fill gaps.
 ## Calendar
 
 The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
-only except for the mirroring switches. All of it is off by default; the
-switches are never in the settings export and are ignored on import.
+only except for the mirroring switches and the confirmed writing of appointments
+(below). All of it is off by default; the switches are never in the settings
+export and are ignored on import.
 
 Properties: `available` (any account has the calendar feature or is a corp
-account), `loading`, `agendaJson`, `pairsJson`.
+account), `loading`, `agendaJson`, `pairsJson`, `editJson`.
 
 Invokables: `init()` (call once), `setRange(startMs, endMs)` (window of the view,
 at most 62 days; the core fetches 7 days more on each side), `refresh(force)`,
 `setBusyBlock(source, target, on)`, `setRealtime(source, target, on, confirmed)`
 (`on` without `confirmed` is refused: nothing changes and `pairsJson` is re-sent unchanged),
 `dryRun(source, target)` (plans, writes nothing, the result is in the pair's
-`status`), `mirrorNow(source, target)`.
+`status`), `mirrorNow(source, target)`, and for writing `setEditAllowed(account,
+on)`, `proposeEdit(op, account, event, draftJson)`, `confirmEdit(token)`,
+`cancelEdit()`, `dismissEditResult()`.
+
+Writing appointments has two steps, and the second needs the first. `proposeEdit`
+(`op` is `create`, `update` or `delete`; `event` is the `id` of an event of
+`agendaJson`, empty to create; `draftJson` is `{title, location, startMs, endMs,
+allDay}`, an all-day appointment runs from the UTC midnight of its first day to the
+UTC midnight after its last) checks everything and only makes a proposal. The view
+shows it in a question that names the account, the calendar, the title and the
+time; `confirmEdit` with the token of that proposal is the only way to a write. The
+token is random, works once, expires after ten minutes, and a new proposal replaces
+the old one. The check is made again at the confirmation. Nothing else writes an
+appointment of the person: not a refresh, not the busy blocker.
 
 `agendaJson`: `{startMs, endMs, loading, accounts:[{key, label, abbr, color,
 status, scope, error}], events:[{id, account, abbr, color, title, startMs, endMs,
@@ -618,6 +632,22 @@ blockers made by Whinchat. All-day events carry their UTC date.
 realtime, canWrite, writeScope, off, status}]`. `status` is `null` or `{state,
 dry, create, update, delete, unchanged, stop, failed, atMs}` and never holds
 titles.
+
+`editJson`: `{accounts:{<key>:{allowed, canWrite, scope, editable}}, pending, result}`.
+`allowed` is the per-account setting "allow changing appointments" (default off,
+never exported); `editable` is `allowed` and the backend can write and the account is
+connected (`scope` names the permission a corporate account lacks). `pending` is
+`null` or `{token, op, account, accountLabel, abbr, color, calendar, event:{title,
+location, startMs, endMs, allDay}, before}` (`before` is the appointment as it is now
+for a change). `result` is `null` or `{state, op, accountLabel, title, reason, scope,
+atMs}` with `state` one of `done`, `conflict` (the appointment was changed elsewhere
+meanwhile: nothing was overwritten and the view reads the calendar again), `denied`,
+`failed` (`reason` is an error kind) or `refused` (`reason` is the name of a
+refusal: `off`, `no-write`, `unavailable`, `no-calendar`, `unknown`, `mirrored`,
+`series`, `hidden`, `no-version`, `title`, `place`, `too-long`, `time`, `token`; text
+`calendar-refused-<reason>`). Busy blocks made by Whinchat, one appointment of a
+series, appointments whose title the service hides and appointments without a version
+tag are never changed from here.
 
 Texts: `calendar-*`, `calsync-*` and `shortcut-calendar*` in `gui.ftl`; the
 existing `calendar-mirror-notice` and `calendar-sync-warning` explain the

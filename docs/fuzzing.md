@@ -111,6 +111,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
 | `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
 | `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
+| `ical_generate` | The writer of the CalDAV calendar objects: an event made from the input (title, place and marker as any text, all-day or timed) is written and read back; the object must hold exactly that one event, as the writer keeps it, and no property or event made from the text. |
 | `caldav_multistatus` | The WebDAV `multistatus` reader of the CalDAV client (`dav_xml`), including documents with a DOCTYPE that must be refused. |
 | `plugin_manifest` | The plugin manifest (validation, consistency of permissions and hosts), the permission file and the answer a GIF plugin returns. |
 | `plugin_host_api` | The plugin host API: the URL check, and `http_get` called from a probe module with attacker chosen pointers, lengths, call counts and provider answers. |

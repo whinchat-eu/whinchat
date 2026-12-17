@@ -9,6 +9,7 @@ mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
+pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
@@ -321,6 +322,25 @@ pub enum CalendarCommand {
     DryRun { source: String, target: String },
     /// Mirrors now (needs the mirroring to be on for the pair).
     MirrorNow { source: String, target: String },
+    /// Allows or forbids creating, changing and deleting appointments of `account`
+    /// from the calendar view. Off by default, never exported.
+    SetEditAllowed { account: String, on: bool },
+    /// Asks to create (`event` empty), change or delete an appointment of
+    /// `account` (`event` is the id the agenda JSON gave). This only makes a
+    /// proposal, which `CalendarView::edit_json` shows; nothing is written until
+    /// [`CalendarCommand::ConfirmEdit`] brings back its token.
+    ProposeEdit {
+        op: CalendarEditOp,
+        account: String,
+        event: String,
+        draft: CalendarDraft,
+    },
+    /// The person confirmed the waiting proposal; `token` is the one it carries.
+    ConfirmEdit { token: String },
+    /// Drops the waiting proposal.
+    CancelEdit,
+    /// The person has read the result of the last write.
+    DismissEditResult,
 }
 
 /// What the `Calendar` singleton shows.
@@ -334,6 +354,9 @@ pub struct CalendarView {
     pub agenda_json: String,
     /// `[{"source","target","busyBlock","realtime",...}]`, see `docs/gui-contract.md`.
     pub pairs_json: String,
+    /// `{"accounts":{key:{allowed,canWrite,scope}},"pending":null|{...},"result":null|{...}}`,
+    /// see `docs/gui-contract.md`.
+    pub edit_json: String,
 }
 
 /// What the `Messaging` singleton shows.

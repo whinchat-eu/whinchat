@@ -208,7 +208,7 @@ async fn create_read_update_delete_with_etags() {
         .unwrap();
     assert!(find(&b, &me, &title).await.is_empty());
     let err = b
-        .delete_event(&me, &got[0].calendar_id, &got[0].id, None)
+        .delete_event(&me, &got[0].calendar_id, &got[0].id, got[0].etag.as_deref())
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::NotFound);
@@ -228,7 +228,7 @@ async fn all_day_events_and_the_free_status() {
     assert_eq!(got.len(), 1);
     assert!(got[0].all_day && got[0].busy_status == BusyStatus::Free);
     assert_eq!((got[0].start_ms, got[0].end_ms), (t(5, 0), t(7, 0)));
-    b.delete_event(&me, &made.calendar_id, &made.id, None)
+    b.delete_event(&me, &made.calendar_id, &made.id, made.etag.as_deref())
         .await
         .unwrap();
 }
@@ -262,7 +262,7 @@ async fn the_origin_marker_is_stored_and_a_second_create_is_a_conflict() {
     change.end_ms = t(10, 11);
     let updated = b.update_event(&me, &change).await.unwrap();
     assert_eq!(updated.origin_marker.as_deref(), Some(marker.as_str()));
-    b.delete_event(&me, &made.calendar_id, &made.id, None)
+    b.delete_event(&me, &made.calendar_id, &made.id, updated.etag.as_deref())
         .await
         .unwrap();
 }
@@ -292,7 +292,7 @@ async fn series_zones_and_cancelled_events_written_by_another_client() {
     assert!(find(&b, &me, &format!("{tag} cancelled")).await.is_empty());
     // One instance of a series cannot be deleted on its own.
     let err = b
-        .delete_event(&me, &got[0].calendar_id, &got[0].id, None)
+        .delete_event(&me, &got[0].calendar_id, &got[0].id, got[0].etag.as_deref())
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput);
@@ -315,7 +315,7 @@ async fn another_user_cannot_touch_the_calendar() {
     // Bob sees nothing of it in his own calendar, and cannot delete it by id.
     assert!(find(&bob, &b_me, &title).await.is_empty());
     let err = bob
-        .delete_event(&b_me, &made.calendar_id, &made.id, None)
+        .delete_event(&b_me, &made.calendar_id, &made.id, made.etag.as_deref())
         .await
         .unwrap_err();
     assert_eq!(
@@ -329,7 +329,7 @@ async fn another_user_cannot_touch_the_calendar() {
     assert!(matches!(code, 403 | 404), "{code}");
     assert_eq!(find(&alice, &a, &title).await.len(), 1);
     alice
-        .delete_event(&a, &made.calendar_id, &made.id, None)
+        .delete_event(&a, &made.calendar_id, &made.id, made.etag.as_deref())
         .await
         .unwrap();
 }
@@ -355,7 +355,7 @@ async fn a_wrong_password_is_a_session_error_and_ids_cannot_escape() {
             &me,
             &CalendarId("../bob".into()),
             &CalendarEventId("x.ics".into()),
-            None,
+            Some("\"x\""),
         )
         .await
         .unwrap_err();

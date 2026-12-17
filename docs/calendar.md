@@ -1,9 +1,11 @@
 # Calendar
 
 Whinchat reads the calendars of the accounts that offer one, shows them as one
-agenda, finds overlaps between accounts and can mirror busy time from one account
-to another. Nothing here runs by itself: reading starts when a calendar is
-opened, and every kind of mirroring is **off by default**.
+week grid or agenda, finds overlaps between accounts, can mirror busy time from one
+account to another, and, where the person allows it for an account, creates,
+changes and deletes appointments after a confirmation. Nothing here runs by itself:
+reading starts when a calendar is opened, and every kind of mirroring and every
+kind of writing is **off by default**.
 
 ## Where the calendar comes from
 
@@ -69,10 +71,73 @@ credential, sent only to that host).
   declaration is refused, so there is no entity expansion.
 - Writing: `PUT` with `If-None-Match: *` to create (the resource name derives
   from the origin marker, so a retry cannot make a second copy), `PUT` or
-  `DELETE` with `If-Match: <etag>` to change. HTTP 412 is
-  `ErrorKind::Conflict`. Single instances of a series cannot be changed or
+  `DELETE` with `If-Match: <etag>` to change; a change or delete without a usable
+  etag (missing, empty, not plain ASCII) is refused before any request. HTTP 412
+  is `ErrorKind::Conflict`. Single instances of a series cannot be changed or
   deleted through the trait, and a series is never rewritten (its recurrence data
   would be lost).
+
+## The views
+
+- **Week**: a time grid. The days are columns, the hours run down the side
+  (the grid opens an hour before the first appointment of the week, or at
+  07:00, or around now), all-day appointments sit in a strip on top (multi-day
+  ones as one bar), every other appointment is a block placed and sized by its
+  time (at least 30 minutes high), appointments that overlap in time sit side by
+  side, and a line marks the current time on today's column. Blocks keep the
+  colour and abbreviation of their account and show overlaps between accounts
+  with a warning border. Times are placed by the wall clock of the local time
+  zone, so a day with a clock change still runs from 00:00 to 24:00; all-day
+  appointments belong to their UTC date. The layout maths is in
+  `qml/CalendarGrid.js` (pure functions, tested in
+  `qml/tests/tst_calendar_grid.qml`).
+- **Agenda**: the list of 30 days, unchanged.
+- Keys (the grid or the list has the focus): Left and Right change the period, Up
+  and Down move through the appointments (Home and End in the grid), T is today, W
+  and A switch the view, F5 refreshes. The grid is a list for screen readers; each
+  block is named with account, title, time and overlaps.
+
+## Creating, changing and deleting appointments
+
+Off by default. Per account, the privacy part of the account settings has
+**Allow changing appointments of this account** (stored in the account store as
+`calendarEdit`; **never exported, and an import cannot switch it on**). It can
+only be switched on for an account whose backend can write (Teams needs
+`Calendars.ReadWrite`; the settings name the missing permission).
+
+Where it is on, the view offers *New appointment* (or N), *Enter* on an
+appointment to change it and *Delete* to delete it. Every one of these goes through
+two steps in the core (`core/calendar/edit.rs`, `core/hub/calendar/edit.rs`):
+
+1. **Propose.** The core checks the setting, the permission, the connection and
+   the text (a title is required; no control characters or line breaks in title or
+   place; at most 200 characters; the end after the start, 1970 to 2100, at most a
+   year; all-day ones in whole UTC days). It refuses appointments it must not
+   touch: busy blocks made by the mirroring (origin marker), one appointment of a
+   series, appointments whose title the service hides, appointments without a
+   version tag. If everything passes it stores a **proposal** with a random
+   128-bit token and shows it.
+2. **Confirm.** The view shows a question that names the **account, the calendar,
+   the title and the time** (and for a change what it is now). Only the button of
+   that question hands the token back (`confirmEdit`). The token works once and
+   expires after ten minutes; a wrong token does nothing; a new proposal replaces
+   the old one; Cancel and Escape drop it. The setting and the permission are
+   checked again at this point. **Nothing is written without it**: not a refresh,
+   not a sync (the busy blocker only ever touches its own marked blocks, see
+   below).
+
+A change or a delete sends the version tag the person saw: CalDAV `If-Match`
+(the backend reads the object again, compares its tag with the person's and sends
+the server's own tag, so a change in between is an HTTP 412), Graph `If-Match`
+with the event's `@odata.etag`. Without a usable tag nothing is sent. A **conflict**
+(412 or a stale tag) is reported ("changed elsewhere in the meantime, nothing was
+overwritten"), the view reads the calendar again, and the person decides; the
+program never retries or overwrites. CalDAV objects are written with the text of
+title, place and marker escaped (backslash, semicolon, comma, line breaks; control
+characters dropped), a UID of plain characters only, and the other properties of an
+existing object kept; the writer is covered by a round-trip test and the
+`ical_generate` fuzz target (`parse(generate(e)) == e`, one event, nothing added by
+the text). The result is shown in the view; titles are never logged.
 
 ## What the other parts do
 
@@ -185,5 +250,17 @@ every pair off.
 - Local Nextcloud (`scripts/talk-instance.sh up`, localhost only, synthetic
   data): `crates/whinchat-backend-selfhosted/tests/calendar_integration.rs`, run
   by `scripts/talk-integration.sh`.
-- GUI core: `crates/whinchat-gui/src/core/calendar/tests/`.
-- Fuzzing: `ical_parse` and `caldav_multistatus` (see `docs/fuzzing.md`).
+- GUI core: `crates/whinchat-gui/src/core/calendar/tests/` (the checks and the
+  token, `tests/edit.rs`) and `core/tests/calendar_edit.rs` (the whole flow
+  through the hub with fake backends: off by default, no write without the token,
+  once, conflicts, refused appointments, never exported, the busy blocker leaves
+  the person's own appointments alone).
+- QML: `qml/tests/tst_calendar.qml` (the view, the grid, the flow with the mock
+  `Calendar` singleton), `tst_calendar_grid.qml` (layout maths),
+  `tst_calendar_edit.qml` (form to draft).
+- Fuzzing: `ical_parse`, `ical_generate` and `caldav_multistatus` (see
+  `docs/fuzzing.md`).
+- The demo (`--demo`) has synthetic calendars; appointments made in it (after switching
+  editing on for a demo account) are kept in memory only, the seeded ones are read only;
+  the screenshot scenes `80`, `85` and `86` of `tools/qml-preview/Shots.qml` show
+  the week grid and the confirmation.

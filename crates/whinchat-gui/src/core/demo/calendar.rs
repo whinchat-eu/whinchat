@@ -150,6 +150,7 @@ impl DemoCalendar {
                     online_meeting_url: None,
                     etag: Some(format!("\"{n}\"")),
                     origin_marker: None,
+                    recurring: false,
                 }
             })
             .collect()
@@ -193,7 +194,7 @@ impl DemoCalendar {
         let Some(have) = made.iter_mut().find(|e| e.id == event.id) else {
             return Err(Error::new(ErrorKind::NotFound, "gone"));
         };
-        if event.etag.is_some() && event.etag != have.etag {
+        if event.etag != have.etag {
             return Err(Error::new(ErrorKind::Conflict, "stale"));
         }
         *n += 1;
@@ -209,7 +210,7 @@ impl DemoCalendar {
         let Some(at) = made.iter().position(|e| e.id == *event) else {
             return Err(Error::new(ErrorKind::NotFound, "gone"));
         };
-        if etag.is_some() && etag != made[at].etag.as_deref() {
+        if etag != made[at].etag.as_deref() {
             return Err(Error::new(ErrorKind::Conflict, "stale"));
         }
         made.remove(at);
