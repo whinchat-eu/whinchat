@@ -1,0 +1,13 @@
+# cargo-audit policy. Check with: cargo audit
+# The same exceptions as deny.toml, each with its reason. No vulnerability is ignored.
+
+[advisories]
+ignore = [
+    # chrono: flagged unmaintained, no vulnerability. Only oauth2 (matrix-sdk) uses it.
+    # Drop this entry when matrix-sdk moves away.
+    "RUSTSEC-2026-0543",
+    # derivative: flagged unmaintained. It is in Cargo.lock only; no build of this
+    # workspace compiles it (`cargo tree -i derivative` finds nothing). Drop this
+    # entry when the lock file no longer lists it.
+    "RUSTSEC-2024-0388",
+]
