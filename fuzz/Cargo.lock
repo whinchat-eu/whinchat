@@ -5522,6 +5522,7 @@ dependencies = [
  "futures-core",
  "serde",
  "unic-langid",
+ "zeroize",
 ]
 
 [[package]]
