@@ -19,6 +19,8 @@ wasmtime = { version = "51", default-features = false, features = ["runtime", "c
 url = "2"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+whinchat-protocol = { path = "../whinchat-protocol" }
 # Text format for the hostile modules of the security tests (tests only).
 wat = "1"
 tempfile = "3"

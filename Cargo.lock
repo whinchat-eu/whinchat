@@ -6192,11 +6192,13 @@ dependencies = [
  "libc",
  "serde_json",
  "tempfile",
+ "tokio",
  "url",
  "wasmtime",
  "wat",
  "whinchat-ipc",
  "whinchat-plugins",
+ "whinchat-protocol",
  "whinchat-sandbox",
 ]
 

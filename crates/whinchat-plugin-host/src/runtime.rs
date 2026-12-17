@@ -115,6 +115,8 @@ impl Runtime {
         // Small virtual reservation: the memory cap is the reservation, bounds are checked in code.
         c.memory_reservation(limits.memory_bytes as u64);
         c.memory_guard_size(64 * 1024);
+        // No memfd_create: the sandbox's call list has no use for an anonymous file.
+        c.memory_init_cow(false);
         c.wasm_multi_memory(false);
         c.wasm_memory64(false);
         // Nothing the ABI needs: less compiler surface for a hostile module to reach (threads,

@@ -16,6 +16,9 @@
 //!   sandboxed process that decodes images, link previews and attachment
 //!   headers.
 //!
+//! - [`plugin`] (Unix): the protocol and the supervising handle of
+//!   `whinchat-plugin-host`, the sandboxed process of one EXPERIMENTAL plugin.
+//!
 //! See `docs/ipc.md` and `docs/sandbox.md`.
 
 pub mod client;
@@ -23,6 +26,8 @@ pub mod client;
 pub mod decoder;
 #[cfg(unix)]
 pub mod fd;
+#[cfg(unix)]
+pub mod plugin;
 pub mod server;
 #[cfg(unix)]
 pub mod supervisor;

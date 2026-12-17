@@ -102,6 +102,11 @@ fn file_name(p: &Path) -> String {
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
+/// SHA-256 of a module.
+pub fn sha256_bytes(module: &[u8]) -> [u8; 32] {
+    Sha256::digest(module).into()
+}
+
 /// Hex SHA-256 of a module, for building manifests.
 pub fn sha256_hex(module: &[u8]) -> String {
     let d: [u8; 32] = Sha256::digest(module).into();

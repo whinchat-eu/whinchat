@@ -9,10 +9,19 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use whinchat_plugins::gif::{self, Error as GifError};
-use whinchat_plugins::{
-    CallContext, Error, HttpError, Limits, MockHttp, Permission, PermissionStore, Runtime, scan,
-};
+use whinchat_plugin_host::runtime::{CallContext, Error, Limits, Plugin, Runtime};
+use whinchat_plugins::gif::{self, Error as GifError, GifHit};
+use whinchat_plugins::{HttpError, MockHttp, Permission, PermissionStore, scan};
+
+/// A search the way the interface does it, with the module in-process (the process
+/// boundary is tested in `process.rs`).
+fn search(rt: &Runtime, plugin: &Plugin, ctx: &CallContext, q: &str) -> Result<Vec<GifHit>, GifError> {
+    let request = gif::request(q)?;
+    let out = plugin
+        .call(rt, &request, ctx)
+        .map_err(|e| GifError::Run(e.to_string()))?;
+    gif::parse_response(&out.response)
+}
 
 fn dist() -> Option<PathBuf> {
     let dir = std::env::var_os("WHINCHAT_PLUGIN_DIST").map_or_else(
@@ -56,7 +65,7 @@ fn search_through_the_sample_plugin() {
     };
 
     // Default: nothing granted, the plugin gets "denied" and the mock is never asked.
-    let r = gif::search(&rt, &plugin, &ctx(&store), "cat");
+    let r = search(&rt, &plugin, &ctx(&store), "cat");
     assert!(
         matches!(r, Err(GifError::Plugin(ref e)) if e.contains("not granted")),
         "{r:?}"
@@ -65,7 +74,7 @@ fn search_through_the_sample_plugin() {
 
     // The user grants the network permission.
     store.grant(&manifest, Permission::HttpGet).unwrap();
-    let hits = gif::search(&rt, &plugin, &ctx(&store), "a cat & more/ü").unwrap();
+    let hits = search(&rt, &plugin, &ctx(&store), "a cat & more/ü").unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].title, "Cat");
     assert_eq!(
@@ -76,7 +85,7 @@ fn search_through_the_sample_plugin() {
     // Revoked: denied again at the next call.
     store.revoke(&manifest.name, Permission::HttpGet).unwrap();
     assert!(matches!(
-        gif::search(&rt, &plugin, &ctx(&store), "cat"),
+        search(&rt, &plugin, &ctx(&store), "cat"),
         Err(GifError::Plugin(_))
     ));
     assert_eq!(seen.lock().unwrap().len(), 1);
@@ -86,7 +95,7 @@ fn search_through_the_sample_plugin() {
     for q in ["", "   ", "a\nb", &"x".repeat(101)] {
         assert!(
             matches!(
-                gif::search(&rt, &plugin, &ctx(&store), q),
+                search(&rt, &plugin, &ctx(&store), q),
                 Err(GifError::BadQuery)
             ),
             "{q:?}"
@@ -94,7 +103,7 @@ fn search_through_the_sample_plugin() {
     }
     // A query with a backslash is refused by the plugin itself.
     assert!(matches!(
-        gif::search(&rt, &plugin, &ctx(&store), "a\\b"),
+        search(&rt, &plugin, &ctx(&store), "a\\b"),
         Err(GifError::Plugin(_))
     ));
 }
@@ -114,7 +123,7 @@ fn a_hostile_provider_answer_is_rejected_by_the_host() {
     ] {
         let b = body.clone().into_bytes();
         let ctx = CallContext { granted: granted.clone(), http: MockHttp::provider(move |_| Ok(b.clone())) };
-        let r = gif::search(&rt, &plugin, &ctx, "cat");
+        let r = search(&rt, &plugin, &ctx, "cat");
         assert!(r.is_err(), "{body:.40}");
     }
     // The provider fails: the plugin reports it, the host gets a clean error.
@@ -123,7 +132,7 @@ fn a_hostile_provider_answer_is_rejected_by_the_host() {
         http: MockHttp::provider(|_| Err(HttpError::Failed("down".into()))),
     };
     assert!(matches!(
-        gif::search(&rt, &plugin, &ctx, "cat"),
+        search(&rt, &plugin, &ctx, "cat"),
         Err(GifError::Plugin(_))
     ));
 }

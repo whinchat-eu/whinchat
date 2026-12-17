@@ -10,10 +10,8 @@ use std::time::{Duration, Instant};
 use whinchat_plugins::host::{
     ERR_DENIED, ERR_LIMIT, ERR_MEMORY, ERR_PROVIDER, ERR_TOO_LARGE, ERR_URL,
 };
-use whinchat_plugins::{
-    CallContext, Error, HttpError, Limits, Manifest, MockHttp, NoNetwork, Permission, Plugin,
-    Runtime,
-};
+use whinchat_plugin_host::runtime::{CallContext, Error, Limits, Plugin, Runtime};
+use whinchat_plugins::{HttpError, Manifest, MockHttp, NoNetwork, Permission};
 
 const HOST: &str = "gifs.example.invalid";
 
