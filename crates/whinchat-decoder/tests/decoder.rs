@@ -360,6 +360,9 @@ async fn a_decoder_that_dies_or_lies_is_a_crash() {
         ),
     ] {
         let (dir, d) = fake(name, body);
+        // Each of these ends at once, so a long limit costs nothing; a short one
+        // would turn a slow start under load into a timeout.
+        let d = d.with_timeout(Duration::from_secs(20));
         assert_eq!(
             d.decode_image(&png, 8).await.unwrap_err(),
             DecodeError::Crashed,
