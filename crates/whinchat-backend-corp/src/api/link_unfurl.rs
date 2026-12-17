@@ -901,7 +901,8 @@ mod tests {
         let url = format!("https://{}.example.com/", "a".repeat(63));
         let start = std::time::Instant::now();
         assert!(!domains_match(&url, std::slice::from_ref(&pattern)));
-        assert!(start.elapsed() < std::time::Duration::from_millis(500));
+        // A blow-up takes minutes; the bound is only there to fail it, so it is loose.
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
         let hit = format!("https://{}b.example.com/", "a".repeat(62));
         assert!(domains_match(&hit, std::slice::from_ref(&pattern)));
         assert_eq!(

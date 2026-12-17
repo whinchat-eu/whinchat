@@ -5,7 +5,8 @@
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use whinchat_plugins::{CallContext, Limits, Manifest, MockHttp, Permission, Plugin, Runtime};
+use whinchat_plugin_host::runtime::{CallContext, Limits, Plugin, Runtime};
+use whinchat_plugins::{Manifest, MockHttp, Permission};
 
 const HOSTS: [&str; 1] = ["gifs.example.invalid"];
 

@@ -99,6 +99,8 @@ are the usual `<name>Changed`.
 | `backupJson` | string | state of the settings export and import, see "Settings export and import" below |
 | `placeholdersJson` | string | `[{"id","backend","label","color","abbr","server","area"}]`: accounts from an imported file that wait for a sign-in (`[]` when none) |
 | `checkUpdates` | bool | opt-in of the update check (default false); change: `setCheckUpdates` |
+| `pluginsEnabled` | bool | master switch of the EXPERIMENTAL plugins (default false); change: `setPluginsEnabled` |
+| `pluginsJson` | string | `{"available", "plugins": [{"name", "version", "description", "declared": [{"id": "log"\|"net.http_get", "granted"}], "hosts", "enabled", "state": "off"\|"idle"\|"running"\|"failed", "reason", "retryIn" (seconds, `null` when given up), "canTest", "test": {"state": ""\|"running"\|"ok"\|"error", "count", "first", "error"}}], "problems": [text]}`; `plugins` is `[]` while the switch is off; `available` is false without the plugin program (demo) |
 | `updateVersion`, `updateUrl` | string | a newer version (`0.2.0`) and its release page on GitHub; both `""` when none, when the check is off or when the notice was dismissed |
 | `fontScale` | int | scale of all text and spacing in percent, 80 to 200 (default 100); `setUi("fontScale", n)`. QML binds `Theme.scale` to `fontScale / 100`; every size derives from it (`Theme.px(n)`) |
 | `compact` | bool | compact view (denser rows and messages, smaller avatars); `setUi("compact", ...)` |
@@ -155,7 +157,7 @@ of range). They fill lazily when QML first touches them.
 | `processRestarts` | int | restarts since the app started |
 | `capVerification` | bool | the backend can verify devices and people by comparing emoji (`Capabilities::device_verification`); the account settings then offer "Verify device", conversations a people list |
 | `capKeyBackup` | bool | the backend offers the opt-in backup of the encryption keys (`Capabilities::key_backup`); the account settings then have a "Key backup" section |
-| `sandboxSummary` | string | what the host reported about its sandbox (one line); `""` for nothing known. **Placeholder:** the host's `Hello` does not carry the sandbox state yet, so this is always empty until the sandbox stage is wired (`State::set_sandbox` is the hook; the account settings then show it under "Sandbox") |
+| `sandboxSummary` | string | the host's sandbox as one translated sentence (class of the host's report: active, files only, system calls only, unsupported, off, developer switch; never raw paths, ports or the log line); `""` while the host has not reported (the account settings then show "not reported yet") |
 
 ### `AreasModel` (order: as created; without "All")
 
@@ -316,6 +318,12 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `removePlaceholder(accountId)` | removes a placeholder; a running account is never touched |
 | `setCheckUpdates(on)` | the opt-in of the update check; `loadDataSheet("app")` and `setFeatureEnabled("app", "updates", on)` do the same from the data sheet |
 | `dismissUpdate()` | hides the notice of the shown version |
+| `setPluginsEnabled(on)` | the master switch of the plugins; off ends every plugin process |
+| `setPluginEnabled(name, on)` | switches one plugin on or off (a new plugin is off; bound to its module hash) |
+| `grantPlugin(name, permission, hosts)` | the person agreed after the dialog listed `hosts` (comma separated); refused when the manifest's hosts differ now |
+| `revokePlugin(name, permission)` | takes a permission back; effective at the next call |
+| `testPlugin(name)` | for a plugin whose hosts are all `.invalid` names: a search for "cat" through the plugin process and the broker with a built-in mock provider (no network); the result is `test` in `pluginsJson` |
+| `retryPlugin(name)` | forgets the failures of a plugin; `rescanPlugins()` reads the plugin folder again |
 
 ### Message cache and search
 
@@ -596,18 +604,32 @@ what is in there; never fill gaps.
 ## Calendar
 
 The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
-only except for the mirroring switches. All of it is off by default; the
-switches are never in the settings export and are ignored on import.
+only except for the mirroring switches and the confirmed writing of appointments
+(below). All of it is off by default; the switches are never in the settings
+export and are ignored on import.
 
 Properties: `available` (any account has the calendar feature or is a corp
-account), `loading`, `agendaJson`, `pairsJson`.
+account), `loading`, `agendaJson`, `pairsJson`, `editJson`.
 
 Invokables: `init()` (call once), `setRange(startMs, endMs)` (window of the view,
 at most 62 days; the core fetches 7 days more on each side), `refresh(force)`,
 `setBusyBlock(source, target, on)`, `setRealtime(source, target, on, confirmed)`
 (`on` without `confirmed` is refused: nothing changes and `pairsJson` is re-sent unchanged),
 `dryRun(source, target)` (plans, writes nothing, the result is in the pair's
-`status`), `mirrorNow(source, target)`.
+`status`), `mirrorNow(source, target)`, and for writing `setEditAllowed(account,
+on)`, `proposeEdit(op, account, event, draftJson)`, `confirmEdit(token)`,
+`cancelEdit()`, `dismissEditResult()`.
+
+Writing appointments has two steps, and the second needs the first. `proposeEdit`
+(`op` is `create`, `update` or `delete`; `event` is the `id` of an event of
+`agendaJson`, empty to create; `draftJson` is `{title, location, startMs, endMs,
+allDay}`, an all-day appointment runs from the UTC midnight of its first day to the
+UTC midnight after its last) checks everything and only makes a proposal. The view
+shows it in a question that names the account, the calendar, the title and the
+time; `confirmEdit` with the token of that proposal is the only way to a write. The
+token is random, works once, expires after ten minutes, and a new proposal replaces
+the old one. The check is made again at the confirmation. Nothing else writes an
+appointment of the person: not a refresh, not the busy blocker.
 
 `agendaJson`: `{startMs, endMs, loading, accounts:[{key, label, abbr, color,
 status, scope, error}], events:[{id, account, abbr, color, title, startMs, endMs,
@@ -623,6 +645,22 @@ blockers made by Whinchat. All-day events carry their UTC date.
 realtime, canWrite, writeScope, off, status}]`. `status` is `null` or `{state,
 dry, create, update, delete, unchanged, stop, failed, atMs}` and never holds
 titles.
+
+`editJson`: `{accounts:{<key>:{allowed, canWrite, scope, editable}}, pending, result}`.
+`allowed` is the per-account setting "allow changing appointments" (default off,
+never exported); `editable` is `allowed` and the backend can write and the account is
+connected (`scope` names the permission a corporate account lacks). `pending` is
+`null` or `{token, op, account, accountLabel, abbr, color, calendar, event:{title,
+location, startMs, endMs, allDay}, before}` (`before` is the appointment as it is now
+for a change). `result` is `null` or `{state, op, accountLabel, title, reason, scope,
+atMs}` with `state` one of `done`, `conflict` (the appointment was changed elsewhere
+meanwhile: nothing was overwritten and the view reads the calendar again), `denied`,
+`failed` (`reason` is an error kind) or `refused` (`reason` is the name of a
+refusal: `off`, `no-write`, `unavailable`, `no-calendar`, `unknown`, `mirrored`,
+`series`, `hidden`, `no-version`, `title`, `place`, `too-long`, `time`, `token`; text
+`calendar-refused-<reason>`). Busy blocks made by Whinchat, one appointment of a
+series, appointments whose title the service hides and appointments without a version
+tag are never changed from here.
 
 Texts: `calendar-*`, `calsync-*` and `shortcut-calendar*` in `gui.ftl`; the
 existing `calendar-mirror-notice` and `calendar-sync-warning` explain the
@@ -682,8 +720,8 @@ preview is the only automatic transfer; the file itself is never fetched unasked
 
 **Staging.** A file above 1 MiB goes to the backend by path, so it has to lie where
 the backend may read it. `CoreConfig::staging` maps (backend, profile) to the folder
-(`whinchat_backend_corp::attachments::staging_path`, `TalkFactory::staging_path`, `MatrixFactory::staging_path`: the
-same folders the backends use as `staging_dir`). A backend in its own sandboxed
+(`whinchat_protocol::paths::staging_path`: the same functions the backends use for their
+`staging_dir`, so the interface links no backend crate). A backend in its own sandboxed
 process reads it only when that folder is inside its allowed paths; otherwise the
 backend answers `PermissionDenied` and the person sees `attach-error-off`. Without a
 resolver (the demo, tests) big files fail with `attach-error-no-staging`, small ones

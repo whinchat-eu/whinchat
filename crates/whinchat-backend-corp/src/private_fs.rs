@@ -6,19 +6,12 @@
 //! atomically so a crash or a second writer never leaves a torn file.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// `$XDG_STATE_HOME/whinchat`, else `~/.local/state/whinchat`. None without either:
-/// The app never falls back to the shared temp folder for its state.
-pub fn state_dir() -> Option<PathBuf> {
-    state_dir_from(&|n| std::env::var_os(n))
-}
-
-/// `$XDG_RUNTIME_DIR/whinchat` (per-user, cleared at logout), else
-/// `state_dir()/run`: never the shared temp folder.
-pub fn runtime_dir() -> Option<PathBuf> {
-    runtime_dir_from(&|n| std::env::var_os(n))
-}
+// The folders live in the protocol crate, so a front end names them without linking this one.
+pub use whinchat_protocol::paths::{runtime_dir, state_dir};
+#[cfg(test)]
+use whinchat_protocol::paths::{runtime_dir_from, state_dir_from};
 
 /// The user's home folder from the password database (for a process
 /// started without HOME), if it has one.
@@ -44,24 +37,6 @@ pub fn passwd_home() -> Option<std::ffi::OsString> {
         let dir = std::ffi::CStr::from_ptr(pwd.pw_dir).to_bytes();
         (!dir.is_empty()).then(|| std::ffi::OsStr::from_bytes(dir).to_os_string())
     }
-}
-
-type Env<'a> = &'a dyn Fn(&str) -> Option<std::ffi::OsString>;
-
-fn var(env: Env, name: &str) -> Option<PathBuf> {
-    env(name).filter(|v| !v.is_empty()).map(PathBuf::from)
-}
-
-fn state_dir_from(env: Env) -> Option<PathBuf> {
-    var(env, "XDG_STATE_HOME")
-        .or_else(|| var(env, "HOME").map(|h| h.join(".local").join("state")))
-        .map(|b| b.join("whinchat"))
-}
-
-fn runtime_dir_from(env: Env) -> Option<PathBuf> {
-    var(env, "XDG_RUNTIME_DIR")
-        .map(|r| r.join("whinchat"))
-        .or_else(|| state_dir_from(env).map(|d| d.join("run")))
 }
 
 /// Create `dir` (and any missing parents, owner-only) and make the folder
@@ -251,6 +226,7 @@ impl FileLock {
 #[cfg_attr(ost_coverage, coverage(off))]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(

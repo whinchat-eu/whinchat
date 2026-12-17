@@ -8,10 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The folders of the backends (paths.rs); the same crate and version the backends use.
+directories = "6"
 fluent-bundle = "0.16.0"
 futures-core = "0.3"
 serde = { version = "1", features = ["derive"] }
 unic-langid = "0.9.6"
+# Secret values are overwritten when dropped (secrets.rs, keybackup.rs).
 zeroize = "1"
 
 [lints]

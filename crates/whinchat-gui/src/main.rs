@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_corp::CorpFactory;
-// The staging folders are asked of the backends' factories, also in a release build
-// (the factories are linked, but no backend is started in this process).
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_matrix::MatrixFactory;
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_selfhosted::TalkFactory;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_telegram::TelegramFactory;
 use whinchat_ipc::ProcessBackendFactory;
 use whinchat_protocol::BackendFactory;
@@ -33,12 +33,18 @@ type Registry = (Vec<Arc<dyn BackendFactory>>, Vec<(String, Control)>);
 
 /// The backends in their own processes (`whinchat-host` at `host`), and their
 /// supervisors. The interface process builds no backend of its own here, so it
-/// holds no token and opens no keyring.
-fn process_registry(host: &std::path::Path) -> Registry {
+/// holds no token. The hosts have no session bus: they ask this process for the
+/// secrets of their own account (`store`, the direct keyring, opened on first
+/// use) over the secret broker of `whinchat-ipc`.
+fn process_registry(
+    host: &std::path::Path,
+    store: Arc<dyn whinchat_protocol::secrets::SecretStore>,
+) -> Registry {
     let mut factories: Vec<Arc<dyn BackendFactory>> = Vec::new();
     let mut controls = Vec::new();
     for id in BACKENDS {
-        let factory = Arc::new(ProcessBackendFactory::new(id, host));
+        let factory =
+            Arc::new(ProcessBackendFactory::new(id, host).with_secret_store(store.clone()));
         controls.push(((*id).to_string(), factory.clone() as Control));
         factories.push(factory);
     }
@@ -63,9 +69,9 @@ fn host_executable(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
 }
 
 /// The backends inside this process, for debugging (`--in-process`): the old
-/// single-process mode. Debug builds only; a release build has no way to
-/// create a backend here.
-#[cfg(debug_assertions)]
+/// single-process mode. Debug builds with the feature `in-process` only; a
+/// release build links no backend and has no way to create one here.
+#[cfg(all(debug_assertions, feature = "in-process"))]
 fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
     vec![
         Arc::new(CorpFactory),
@@ -75,7 +81,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
     ]
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(all(debug_assertions, feature = "in-process")))]
 fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
     Vec::new()
 }
@@ -84,7 +90,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
 /// `deleteAllLocalData`: the config folder of a corporate profile, the
 /// profile file of a Talk or Matrix profile. The first account's profile (`""`) is the
 /// backend's own config folder: signing out empties it, nothing removes it.
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 fn profile_dir() -> core::ProfileDir {
     let talk = TalkFactory::new();
     let matrix = MatrixFactory::new();
@@ -97,17 +103,11 @@ fn profile_dir() -> core::ProfileDir {
 }
 
 /// Where a backend reads the files that go out by path, by (backend, profile): the
-/// folders the backends name themselves, so the interface copies a large file where
-/// the (sandboxed) host may read it.
+/// folders the backends name (`whinchat_protocol::paths`, the same functions the
+/// backends use), so the interface copies a large file where the (sandboxed) host
+/// may read it.
 fn staging_resolver() -> core::StagingResolver {
-    let talk = TalkFactory::new();
-    let matrix = MatrixFactory::new();
-    Arc::new(move |backend, profile| match backend {
-        "corp" => whinchat_backend_corp::attachments::staging_path(profile),
-        "talk" => talk.staging_path(profile),
-        "matrix" => matrix.staging_path(profile),
-        _ => None,
-    })
+    Arc::new(whinchat_protocol::paths::staging_path)
 }
 
 /// The decoder process for previews, when it is installed beside this program. In a demo
@@ -132,6 +132,28 @@ fn image_decoder(demo: bool) -> Option<Arc<dyn core::decode::ImageDecoder>> {
     }
     #[cfg(not(unix))]
     None
+}
+
+/// The EXPERIMENTAL plugins: the folder the person puts them in, the state of the switch and the
+/// permissions, and the plugin host program beside this one (without it the page says so).
+fn plugins_config(paths: &core::LocalPaths) -> Option<core::plugins::PluginsConfig> {
+    #[cfg(unix)]
+    {
+        let (plugin_dir, state_dir) = (paths.plugin_dir.clone()?, paths.plugin_state.clone()?);
+        let host_exe = whinchat_ipc::plugin::PluginProcess::default_exe().filter(|p| p.is_file());
+        Some(core::plugins::PluginsConfig {
+            plugin_dir,
+            state_dir,
+            host_exe,
+            fetch: Arc::new(core::plugins::HttpsFetch),
+            process: whinchat_ipc::plugin::PluginConfig::default(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = paths;
+        None
+    }
 }
 
 /// Seconds the local time is ahead of UTC, as Qt knows it.
@@ -181,7 +203,7 @@ fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
         };
     }
     let env = |name: &str| std::env::var(name).ok();
-    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+    #[cfg_attr(not(all(debug_assertions, feature = "in-process")), allow(unused_mut))]
     let mut paths = match &options.settings {
         // Another settings file: its directory is the only place Whinchat
         // writes to and deletes from; `isolate_environment` moved the
@@ -190,7 +212,7 @@ fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
         None => LocalPaths::standard(&env),
     };
     // In process mode the host removes what it stored for a profile, through the wire.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "in-process"))]
     if in_process {
         paths.profile_dir = Some(profile_dir());
     }
@@ -222,7 +244,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
+                "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds with the feature in-process)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
             );
             std::process::exit(2);
         }
@@ -240,7 +262,7 @@ fn main() {
             tracing_subscriber::EnvFilter::try_from_env("WHINCHAT_LOG")
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
-        .with_writer(whinchat_backend_corp::redact::Scrubbed(std::io::stderr))
+        .with_writer(whinchat_redact::Scrubbed(std::io::stderr))
         .init();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -248,7 +270,7 @@ fn main() {
         .expect("the async runtime starts");
     let env = |name: &str| std::env::var(name).ok();
     // The old single-process mode is for developers: debug builds only.
-    let in_process = cfg!(debug_assertions)
+    let in_process = cfg!(all(debug_assertions, feature = "in-process"))
         && !options.demo
         && (options.in_process || env("WHINCHAT_IN_PROCESS").is_some_and(|v| v == "1"));
     let (factories, controls, initial_store): (Vec<Arc<dyn BackendFactory>>, _, _) = if options.demo
@@ -259,6 +281,9 @@ fn main() {
             Some(DemoFactory::seed()),
         )
     } else if in_process {
+        // The backends run in this process: they use the direct keyring.
+        #[cfg(all(debug_assertions, feature = "in-process"))]
+        whinchat_keyring::DirectStore::install();
         (in_process_registry(), Vec::new(), None)
     } else {
         let host = host_executable(&env);
@@ -267,18 +292,20 @@ fn main() {
                 "whinchat: the backend program whinchat-host is missing next to this program"
             );
         }
-        let (factories, controls) = process_registry(&host);
+        let (factories, controls) =
+            process_registry(&host, Arc::new(whinchat_keyring::DirectStore::new()));
         (factories, controls, None)
     };
     // The message cache keeps its keys in the OS keyring only; without one (or with
     // `WHINCHAT_NO_KEYRING`) there is no cache.
     let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
         .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
+    let paths = local_paths(&options, in_process);
     let core = core::Core::start(
         rt.handle(),
         CoreConfig {
             factories,
-            paths: local_paths(&options, in_process),
+            paths: paths.clone(),
             language_override: options.language,
             theme_override: options.theme,
             accent_override: options.accent,
@@ -300,6 +327,7 @@ fn main() {
             demo_process: options.demo.then(|| options.process.clone()).flatten(),
             staging: (!options.demo).then(staging_resolver),
             decoder: image_decoder(options.demo),
+            plugins: (!options.demo).then(|| plugins_config(&paths)).flatten(),
         },
         Arc::new(bridge::notify_change),
     );
@@ -340,7 +368,7 @@ fn main() {
 mod tests {
     use super::*;
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "in-process"))]
     #[test]
     fn the_profile_folders_are_the_backends_own_and_never_the_first_accounts() {
         let dir = profile_dir();
@@ -376,14 +404,17 @@ mod tests {
 
     #[test]
     fn all_backends_are_registered_as_processes_with_a_supervisor_each() {
-        let (factories, controls) = process_registry(std::path::Path::new("/nonexistent/host"));
+        let (factories, controls) = process_registry(
+            std::path::Path::new("/nonexistent/host"),
+            Arc::new(whinchat_protocol::secrets::MemoryStore::default()),
+        );
         let ids: Vec<_> = factories.iter().map(|f| f.id()).collect();
         assert_eq!(ids, BACKENDS);
         let control_ids: Vec<_> = controls.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(control_ids, BACKENDS);
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "in-process"))]
     #[test]
     fn the_in_process_table_has_the_same_backends() {
         let ids: Vec<_> = in_process_registry().iter().map(|f| f.id()).collect();

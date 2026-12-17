@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Experimental plugins (off by default) run in a sandboxed process of their own,
+  `whinchat-plugin-host` (one process per plugin, Landlock with no rules, a seccomp list of
+  about 40 calls without any file, socket or process call, no network). Wasmtime lives only in
+  that process; the interface no longer links it. A plugin's `http_get` is a request over the
+  pipe that the interface's broker answers after checking the permission, the host list, the URL
+  rules and the size (no redirect is followed, 128 KiB at most). The supervisor kills a process
+  that crashes, times out or breaks the protocol, marks the plugin failed and restarts it with an
+  exponential backoff (a user action after 5 failures in a row). New wire protocol
+  `whinchat_ipc::plugin` (fuzz target `plugin_ipc_frame`); `WIRE_VERSION` of the account hosts is
+  unchanged.
+- Settings page "Plugins" (experimental): master switch (off), the plugins of
+  `<data>/whinchat/plugins/`, per plugin a switch, its state (off, starts when used, running,
+  failed), permission dialog that lists exactly the requested servers, revoke, retry, and a
+  "Test plugin" action for the mock plugin (no network). Granted servers appear in the data sheet.
+  English, German and French texts.
+- Packaging builds and installs `whinchat-plugin-host` (`scripts/dev.sh install`, Flatpak,
+  Arch).
+
 ### Packaging
 
 - Flatpak and Arch package checked end to end: `scripts/package-check.sh` builds both from
@@ -21,12 +41,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calendar backends: changing or deleting an event without a usable version tag is refused
+  before any request (CalDAV and Graph) instead of overwriting blindly; the CalDAV writer
+  sanitises the UID, escapes line separators (U+2028/9) and reads the origin marker back
+  unescaped like it writes it. The calendar view asked the period end from a binding that
+  might not have been updated yet.
 - `whinchat-gui`: the tray icon now appears. It was a Qt Labs Platform `SystemTrayIcon` whose
   menu needs Qt Widgets, so under the program's `QGuiApplication` nothing was registered. The core
   now serves a StatusNotifierItem with a dbusmenu itself (Open, Pause, Quit; the unread number as
   pixels) through the D-Bus library the notifications already use: no Qt Labs, no new crate.
   "Closing the window keeps Whinchat in the tray" only takes effect while a tray host really shows
   the icon; if the panel goes away while the window is hidden, the window comes back.
+
+### Security
+
+- Backend hosts no longer have the session bus. Before, every host could connect to the whole
+  D-Bus session bus, so a compromised host could read any secret of the user's keyring (all
+  accounts, all apps; the Secret Service does not know who asks) and call other bus services
+  (on many desktops the systemd user manager, a way out of the sandbox). Now the interface serves
+  the hosts' keyring requests over a second socket (the secret broker of `whinchat-ipc`,
+  `--secret-fd`), for the keys of the host's own account only (the namespace comes from the
+  profile the supervisor started the host with), with size limits (key 128 bytes, value 64 KiB),
+  a rate limit, one log line per violation without any value, and redacting, zeroizing secret
+  values. The host sandbox allows no unix socket except the local resolver (Landlock ABI 9; on
+  older kernels `socket(AF_UNIX)` fails with `EACCES`), the host gets no `DBUS_SESSION_BUS_ADDRESS`
+  and the backends no longer link the Secret Service client (`whinchat_protocol::secrets` holds
+  the `SecretStore`; the direct keyring is the new crate `whinchat-keyring`, used by the
+  interface, the command line and the `in-process` mode). Keyring entry names are unchanged, so
+  stored sign-ins keep working. `WIRE_VERSION` 5. In the Flatpak, a corporate host now keeps its
+  tokens in the keyring through the interface (the sealed-file store with the Secret portal
+  needs the bus and applies only to programs that have it): a sign-in that was sealed by an
+  earlier build needs one new sign-in.
 
 ### Changed
 
@@ -36,11 +81,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-gui`: the week of the calendar is now a time grid: hours down the side, one
+  column per day, all-day appointments in a strip on top, blocks placed and sized by time,
+  overlapping appointments side by side, a line at the current time, account colours, and
+  keyboard navigation with names for screen readers. The agenda view stays. Layout maths in
+  `CalendarGrid.js`, tested without a window.
+- `whinchat-gui`: create, change and delete appointments from the calendar view, **off by
+  default** per account ("Allow changing appointments", never exported, ignored on import).
+  Every change first becomes a proposal; a question names the account, the calendar, the
+  title and the time, and only its button (the proposal's single-use token) writes. Works for
+  Teams (Graph, `Calendars.ReadWrite`) and Nextcloud (CalDAV). A change or delete carries the
+  version tag the person saw (`If-Match`); a conflict is reported and never overwritten.
+  Busy blocks made by the mirroring, series members and appointments with hidden titles are
+  not changed from here. New texts in en, de, fr (machine translated). Tests: core flow with
+  fake backends, mock-driven QML flow, iCal writer injection tests, and a new fuzz target
+  `ical_generate` (round trip).
 - Matrix: verification of other people and an opt-in key backup. New trait methods
   `Backend::list_members` (the people of a conversation with the verification state of their
   keys), `key_backup_state`, `enable_key_backup` and `restore_key_backup`, the capability
   `key_backup`, and the types `Member`, `KeyBackupState` and `RecoveryKey` (its `Debug` is
-  redacted and its text is erased on drop). Wire version 5. The Matrix backend implements them
+  redacted and its text is erased on drop). Wire version 6. The Matrix backend implements them
   with the SDK's recovery API: the backup is set up only when asked for, the recovery key is
   returned once and never stored, logged or recorded in the traffic log, a wrong key is
   `PermissionDenied`, and setting up a second time is refused so that a key the person wrote
@@ -64,8 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is read or requested; uploads come from the profile's staging folder (links and `..` are
   refused) or inline, under a sanitised name; downloads are streamed in 64 KiB chunks through the
   common download guard and TDLib's plaintext copy is deleted afterwards. The privacy switch
-  `attachments` turns it off. No new hosts. The Qt front end does not resolve Telegram's staging
-  folder yet (files up to 1 MiB go inline). See `docs/telegram.md` ("Files").
+  `attachments` turns it off. No new hosts. The Qt front end resolves the staging folder of
+  Telegram accounts like the others. See `docs/telegram.md` ("Files").
 - `whinchat-gui`: calendar. A read-only view (week and agenda) over all accounts with a
   calendar, in account colours, with overlaps between accounts marked and clear empty, error
   and permission-missing states (the missing scope is named). Open it with the rail button

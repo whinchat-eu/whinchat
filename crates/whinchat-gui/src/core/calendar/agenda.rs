@@ -138,6 +138,27 @@ impl AgendaCache {
         }
     }
 
+    /// Like [`AgendaCache::invalidate`], and the gap since the last fetch does not
+    /// apply: the person's own write (or the conflict it ran into) is a reason to
+    /// read at once. There is one such read per confirmed write.
+    pub fn invalidate_now(&mut self, account: &str) {
+        if let Some(e) = self.entries.get_mut(account) {
+            e.dirty = true;
+            e.fetched_ms = 0;
+            e.retry_at_ms = 0;
+        }
+    }
+
+    /// The event `id` of `account`, as the last fetch saw it.
+    pub fn find(&self, account: &str, id: &str) -> Option<CalendarEvent> {
+        self.entries
+            .get(account)?
+            .events
+            .iter()
+            .find(|e| e.id.0 == id)
+            .cloned()
+    }
+
     /// Whether the events of `account` shown for `range` are stale: older
     /// than the time to live, invalidated, or from a failed fetch.
     pub fn is_stale(&self, account: &str, range: TimeRange, now_ms: i64) -> bool {

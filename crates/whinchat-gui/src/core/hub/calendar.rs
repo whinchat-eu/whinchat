@@ -25,6 +25,8 @@ use tokio::sync::Mutex as AsyncMutex;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{AccountId, ErrorKind, TimeRange};
 
+mod edit;
+
 use super::{Inner, lock};
 use crate::core::calendar::access::{BackendAccess, CalendarAccess};
 use crate::core::calendar::agenda::{AgendaAccount, AgendaCache};
@@ -65,6 +67,8 @@ pub(super) struct Cal {
     agenda: AsyncMutex<AgendaCache>,
     engine: AsyncMutex<Engine>,
     shown: Mutex<Shown>,
+    /// The waiting proposal to write an appointment and the last result.
+    edit: Mutex<edit::Edit>,
 }
 
 impl Cal {
@@ -77,6 +81,7 @@ impl Cal {
                 Arc::new(TokioPause),
             )),
             shown: Mutex::new(Shown::default()),
+            edit: Mutex::new(edit::Edit::default()),
         }
     }
 }
@@ -90,6 +95,8 @@ struct CalAccount {
     /// The backend says it can list calendars and events.
     can_read: bool,
     can_write: bool,
+    /// The person allowed editing appointments of this account (default off).
+    edit_allowed: bool,
     blocked: bool,
     connected: bool,
     /// The calendar is switched off in the privacy settings.
@@ -103,6 +110,15 @@ impl CalAccount {
     /// is shown too, so that the view can say which permission is missing.
     fn listed(&self) -> bool {
         self.can_read || self.backend == "corp"
+    }
+}
+
+/// The permission that writing needs, for the backend (empty when it names none).
+fn backend_scope(backend: &str) -> String {
+    if backend == "corp" {
+        CORP_WRITE_SCOPE.to_string()
+    } else {
+        String::new()
     }
 }
 
@@ -128,6 +144,7 @@ impl Inner {
                     backend: slot.meta.backend.clone(),
                     can_read: slot.caps.calendar_read,
                     can_write: slot.caps.calendar_write,
+                    edit_allowed: slot.meta.calendar_edit,
                     blocked: slot.state == AccState::Blocked,
                     connected: slot.state == AccState::Connected,
                     cal_off: slot.meta.disabled_features.contains(feature::CALENDAR),
@@ -147,6 +164,7 @@ impl Inner {
             loading: shown.loading,
             agenda_json: shown.agenda_json.clone(),
             pairs_json: view::pairs_json(&pairs),
+            edit_json: self.calendar_edit_json(&accounts),
         }
     }
 
@@ -228,6 +246,18 @@ impl Inner {
             CalendarCommand::MirrorNow { source, target } => {
                 self.calendar_spawn_run(source, target, Mode::Apply, Trigger::Manual);
             }
+            CalendarCommand::SetEditAllowed { account, on } => {
+                self.calendar_set_edit_allowed(&account, on);
+            }
+            CalendarCommand::ProposeEdit {
+                op,
+                account,
+                event,
+                draft,
+            } => self.calendar_propose(op, account, event, draft),
+            CalendarCommand::ConfirmEdit { token } => self.calendar_confirm(&token),
+            CalendarCommand::CancelEdit => self.calendar_cancel_edit(),
+            CalendarCommand::DismissEditResult => self.calendar_dismiss_edit_result(),
         }
     }
 
@@ -538,6 +568,12 @@ impl Inner {
                 .status
                 .retain(|(src, dst), _| src != key && dst != key);
         }
+        {
+            let mut edit = lock(&self.cal.edit);
+            if edit.pending.as_ref().is_some_and(|p| p.account == key) {
+                edit.pending = None;
+            }
+        }
         let (inner, key) = (self.clone(), key.to_string());
         self.spawn(async move {
             inner.cal.agenda.lock().await.forget(&key);
@@ -548,6 +584,7 @@ impl Inner {
     /// Drops everything in memory (all local data was deleted).
     pub(super) fn calendar_clear(self: &Arc<Self>) {
         *lock(&self.cal.shown) = Shown::default();
+        *lock(&self.cal.edit) = edit::Edit::default();
         let inner = self.clone();
         self.spawn(async move { inner.cal.agenda.lock().await.clear() });
     }

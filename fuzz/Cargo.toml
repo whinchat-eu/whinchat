@@ -26,6 +26,7 @@ whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
 whinchat-plugins = { path = "../crates/whinchat-plugins" }
+whinchat-plugin-host = { path = "../crates/whinchat-plugin-host" }
 # The probe module of plugin_host_api is written in the text format.
 wat = "1"
 whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
@@ -161,6 +162,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "secret_frame"
+path = "fuzz_targets/secret_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "decoder_frame"
 path = "fuzz_targets/decoder_frame.rs"
 test = false
@@ -168,8 +176,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_ipc_frame"
+path = "fuzz_targets/plugin_ipc_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ical_parse"
 path = "fuzz_targets/ical_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ical_generate"
+path = "fuzz_targets/ical_generate.rs"
 test = false
 doc = false
 bench = false

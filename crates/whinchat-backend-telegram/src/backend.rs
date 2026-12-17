@@ -93,8 +93,8 @@ impl TelegramBackend {
 
     /// The staging folder of `profile`; it need not exist yet.
     pub fn staging_path(profile: &str) -> Option<std::path::PathBuf> {
-        let root = profile::default_root()?;
-        profile::valid_name(profile).then(|| crate::core::staging_path(&root, profile))
+        // The same rule the front end uses to name the folder (`whinchat_protocol::paths`).
+        whinchat_protocol::paths::staging_path(ID, profile)
     }
 
     pub(crate) fn with_env(profile: &str, env: Env, policy: SecurityPolicy) -> Result<Self> {

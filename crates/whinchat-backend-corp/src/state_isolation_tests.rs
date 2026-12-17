@@ -153,9 +153,7 @@ async fn caches_tokens_names_unread_and_secrets_are_the_backends_own() {
     assert_eq!(ia.run(link_unfurl::pattern_cache_len), 1);
     assert_eq!(ib.run(link_unfurl::pattern_cache_len), 0);
 
-    // The credential store handle and the portal's secret.
-    assert_eq!(ia.run(|| config::keyring_store_state(true)), Some(false));
-    assert_eq!(ib.run(|| config::keyring_store_state(false)), None);
+    // The portal's secret.
     assert!(ia.run(|| config::portal_secret_held(Some(b"0123456789abcdef"))));
     assert!(!ib.run(|| config::portal_secret_held(None)));
 

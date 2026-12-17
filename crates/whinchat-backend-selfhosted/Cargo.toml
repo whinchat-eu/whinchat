@@ -13,7 +13,6 @@ whinchat-tls = { path = "../whinchat-tls" }
 base64 = "0.23"
 directories = "6"
 futures = "0.3"
-keyring-core = "1"
 libc = "0.2"
 reqwest = { version = "0.13", features = ["json", "rustls", "http2", "query", "form", "stream", "gzip"], default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -24,16 +23,6 @@ tower-service = "0.3"
 url = "2"
 quick-xml = "0.42"
 jiff = { version = "=1.0.3", features = ["tzdb-bundle-always"] }
-
-# The credential store per platform, as in whinchat-backend-corp.
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = "1"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = "1"
 
 [features]
 # Hooks for the integration tests against a local test instance (a trusted

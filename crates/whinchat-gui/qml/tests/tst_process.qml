@@ -12,6 +12,8 @@ Item {
     ConversationList { id: cl; x: 0; width: 300; height: 300 }
     AccountRow { id: row; x: 300; width: 300; model: ({ accountId: "a1", label: "Demo Alpha", name: "Demo Alpha", kind: "work",
         state: "connected", level: "encrypted", color: "#3A6593", abbr: "DA", processState: "", processText: "", processTip: "" }) }
+    ProcessSection { id: section; x: 300; y: 150; width: 300; model: ({ accountId: "a1", label: "Demo Alpha", processState: "running",
+        processText: "", processTip: "", processRestarts: 0, sandboxSummary: "" }) }
     MessageView { id: mv; x: 0; y: 300; width: 600; height: 200 }
 
     TestCase {
@@ -56,6 +58,17 @@ Item {
             m.processState = "running"
             row.model = Object.assign({}, m)
             verify(!row.procIssue)
+        }
+
+        function test_the_sandbox_line_is_the_translated_text_of_the_core() {
+            const m = Object.assign({}, section.model)
+            verify(texts(section).indexOf("Sandbox: not reported yet.") >= 0, "nothing known yet")
+            m.sandboxSummary = "Sandbox active: files and system calls restricted."
+            section.model = Object.assign({}, m)
+            const t = texts(section)
+            verify(t.indexOf("Sandbox active: files and system calls restricted.") >= 0, t)
+            verify(t.indexOf("not reported") < 0)
+            verify(t.indexOf("landlock") < 0, "no raw report line")
         }
 
         function test_the_composer_waits_and_keeps_what_was_typed() {

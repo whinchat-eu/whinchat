@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-tls = { path = "../whinchat-tls" }
+whinchat-redact = { path = "../whinchat-redact" }
 aes = "0.9"
 anyhow = "1"
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "secret"] }
@@ -27,7 +28,6 @@ hyper-util = { version = "0.1", default-features = false, features = ["client-le
 icu_list = { version = "2.4", features = ["alloc"] }
 icu_locale_core = "2.4"
 jiff = "=1.0.3"
-keyring-core = "1"
 libc = "0.2"
 regex = "1"
 reqwest = { version = "0.13", features = ["json", "rustls", "http2", "charset", "query", "form", "gzip"], default-features = false }
@@ -50,18 +50,6 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 tokio-test = "0.4"
 whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
-
-# The credential store per platform, as keyring 4's `v1` feature picks them.
-# Not keyring itself: on Linux it brings zbus 5 (unmaintained zvariant and
-# zbus_names, RUSTSEC-2026-0370..0372), so Secret Service goes through libdbus.
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = "1"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = "1"
 
 [features]
 default = []

@@ -6,8 +6,6 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::runtime::{CallContext, Error as RunError, Plugin, Runtime};
-
 pub const MAX_QUERY_CHARS: usize = 100;
 const MAX_RESULTS: usize = 20;
 const MAX_TITLE_CHARS: usize = 120;
@@ -23,7 +21,8 @@ pub struct GifHit {
 #[derive(Debug)]
 pub enum Error {
     BadQuery,
-    Run(RunError),
+    /// The call itself failed (the plugin process, its limits, a trap); the text is for the log.
+    Run(String),
     /// The plugin answered with an error text of its own.
     Plugin(String),
     /// The answer does not follow the interface.
@@ -68,24 +67,17 @@ struct RawHit {
     preview_url: String,
 }
 
-/// Runs a search through the plugin.
-pub fn search(
-    rt: &Runtime,
-    plugin: &Plugin,
-    ctx: &CallContext,
-    query: &str,
-) -> Result<Vec<GifHit>, Error> {
+/// The request a search sends to the plugin (JSON, for `handle`).
+pub fn request(query: &str) -> Result<Vec<u8>, Error> {
     let q = query.trim();
     if q.is_empty() || q.chars().count() > MAX_QUERY_CHARS || q.chars().any(char::is_control) {
         return Err(Error::BadQuery);
     }
-    let request = serde_json::to_vec(&Request {
+    serde_json::to_vec(&Request {
         op: "search",
         query: q,
     })
-    .map_err(|_| Error::BadQuery)?;
-    let out = plugin.call(rt, &request, ctx).map_err(Error::Run)?;
-    parse_response(&out.response)
+    .map_err(|_| Error::BadQuery)
 }
 
 /// Validates a plugin answer.

@@ -1,0 +1,16 @@
+[package]
+name = "whinchat-redact"
+description = "Takes secrets and personal data out of log text (log writers for the front end and the backends)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = "1"
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lints]
+workspace = true

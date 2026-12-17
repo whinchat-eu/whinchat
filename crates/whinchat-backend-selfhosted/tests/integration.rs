@@ -137,21 +137,38 @@ async fn rooms_and_history() {
     );
     assert_eq!(a.conversations(&me, 2).await.unwrap().len(), 2);
 
+    // Other tests (and earlier runs) keep adding to "Demo Group", so the seed
+    // messages fall out of the newest page: send three and look for those.
     let g = room(&a, &me, "Demo Group").await;
+    let sent = [
+        unique("history one"),
+        unique("history two"),
+        unique("history three"),
+    ];
+    for t in &sent {
+        a.send_message(&me, &g, t).await.unwrap();
+    }
     let m = a.messages(&me, &g, 50).await.unwrap();
     let texts: Vec<&str> = m.iter().map(|m| m.text.as_str()).collect();
     let pos = |t: &str| texts.iter().position(|x| *x == t).unwrap();
-    assert!(pos("Demo message one") < pos("Demo message two"));
-    assert!(pos("Demo message two") < pos("Demo message three"));
+    assert!(pos(&sent[0]) < pos(&sent[1]) && pos(&sent[1]) < pos(&sent[2]));
+    assert!(m[pos(&sent[0])].from_me);
+    // System messages are readable text, not placeholders. "Demo Public" is
+    // never written to by a test, so its first lines stay in the page.
+    let p = room(&a, &me, "Demo Public").await;
+    let texts: Vec<String> = a
+        .messages(&me, &p, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.text)
+        .collect();
     assert!(
-        m.iter()
-            .find(|m| m.text == "Demo message one")
-            .unwrap()
-            .from_me
+        texts.iter().any(|t| t.starts_with("You created ")),
+        "{texts:?}"
     );
-    // System messages are readable text, not placeholders.
     assert!(
-        texts.iter().any(|t| t.starts_with("You added ")),
+        texts.iter().any(|t| t == "Welcome to the demo room"),
         "{texts:?}"
     );
     assert!(texts.iter().all(|t| !t.contains('{')), "{texts:?}");

@@ -57,6 +57,10 @@ QtObject {
     property string cacheJson: JSON.stringify({ available: true, building: false, indexed: 0, retentions: ["off", "7d", "30d", "1y", "forever"], accounts: [] })
     property string jumpMessage: ""
     property bool checkUpdates: false
+    // Plugins (EXPERIMENTAL): the mock keeps its own list and mimics the core's rules
+    property bool pluginsEnabled: false
+    property var pluginList: []
+    property string pluginsJson: JSON.stringify({ available: true, plugins: [], problems: [] })
     property string updateVersion: ""
     property string updateUrl: ""
     // display and input choices (setUi); motionReduced is what follows from reducedMotion and the desktop
@@ -567,6 +571,52 @@ QtObject {
             r.enabled = on
     }
     function dismissUpdate() { updateVersion = "" }
+
+    // --- plugins
+    function publishPlugins() {
+        pluginsJson = JSON.stringify({ available: true, plugins: pluginsEnabled ? pluginList : [], problems: [] })
+    }
+    function setPluginsEnabled(on) { pluginsEnabled = on; publishPlugins() }
+    function pluginByName(name) { return pluginList.find(p => p.name === name) || null }
+    function setPluginEnabled(name, on) {
+        const p = pluginByName(name)
+        if (!p) return
+        p.enabled = on
+        p.state = on ? "idle" : "off"
+        publishPlugins()
+    }
+    function grantPlugin(name, permission, hosts) {
+        const p = pluginByName(name)
+        if (!p || (permission === "net.http_get" && hosts !== p.hosts.join(",")))
+            return
+        const d = p.declared.find(x => x.id === permission)
+        if (d) d.granted = true
+        lastGrant = { name: name, permission: permission, hosts: hosts }
+        publishPlugins()
+    }
+    property var lastGrant: null
+    function revokePlugin(name, permission) {
+        const p = pluginByName(name)
+        const d = p ? p.declared.find(x => x.id === permission) : null
+        if (d) d.granted = false
+        publishPlugins()
+    }
+    function testPlugin(name) {
+        const p = pluginByName(name)
+        if (!p) return
+        const ok = p.declared.some(d => d.id === "net.http_get" && d.granted)
+        p.test = ok ? { state: "ok", count: 1, first: "Mock cat", error: "" }
+                    : { state: "error", count: 0, first: "", error: "plugin failed: net.http_get not granted" }
+        p.state = "running"
+        publishPlugins()
+    }
+    function retryPlugin(name) {
+        const p = pluginByName(name)
+        if (!p) return
+        p.state = "idle"; p.reason = ""; p.retryIn = null
+        publishPlugins()
+    }
+    function rescanPlugins() { publishPlugins() }
 
     // --- areas
     function createArea(name) {

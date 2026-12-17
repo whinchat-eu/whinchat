@@ -1,0 +1,31 @@
+[package]
+name = "whinchat-plugin-host"
+description = "EXPERIMENTAL plugin host process: runs one WebAssembly plugin in wasmtime inside a sandbox with no files and no network; http_get goes through the interface (broker)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-plugins = { path = "../whinchat-plugins" }
+whinchat-ipc = { path = "../whinchat-ipc" }
+whinchat-sandbox = { path = "../whinchat-sandbox" }
+# Core WebAssembly modules only: no component model, no WASI (so no file or socket access
+# exists to be granted), no text-format parser (`wat`), no cache, no profiling, no
+# parallel compilation, no pooling allocator, no GC. Cranelift stays because the plugin
+# is compiled on the user's machine; the interpreter (pulley) is part of `runtime`.
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "std"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+whinchat-protocol = { path = "../whinchat-protocol" }
+# Text format for the hostile modules of the security tests (tests only).
+wat = "1"
+tempfile = "3"
+serde_json = "1"
+libc = "0.2"
+
+[lints]
+workspace = true

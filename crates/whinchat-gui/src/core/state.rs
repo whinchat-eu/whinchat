@@ -1787,6 +1787,8 @@ impl State {
             backup_json: self.extra.backup_json.clone(),
             placeholders_json: self.placeholders_json(),
             check_updates: self.extra.check_updates,
+            plugins_enabled: self.extra.plugins_enabled,
+            plugins_json: self.extra.plugins_json.clone(),
             update_version: self
                 .update_notice()
                 .map_or_else(String::new, |a| a.version.clone()),

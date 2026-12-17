@@ -1877,3 +1877,21 @@ impl ConcatData for Vec<AttachmentChunk> {
         self.iter().flat_map(|c| c.data.clone()).collect()
     }
 }
+
+#[test]
+fn the_staging_folder_is_the_one_the_front_end_names() {
+    // The interface copies a file to `paths::staging_path("telegram", p)`; the backend
+    // must accept paths in exactly that folder, whatever the root.
+    let root = std::path::Path::new("/x/data/whinchat");
+    assert_eq!(
+        crate::core::staging_path(root, "home_1"),
+        whinchat_protocol::paths::telegram_staging_in(root, "home_1").unwrap()
+    );
+    assert_eq!(
+        TelegramBackend::staging_path("home_1"),
+        whinchat_protocol::paths::staging_path("telegram", "home_1")
+    );
+    for bad in ["", "..", "a/b", "a b"] {
+        assert_eq!(TelegramBackend::staging_path(bad), None, "{bad:?}");
+    }
+}

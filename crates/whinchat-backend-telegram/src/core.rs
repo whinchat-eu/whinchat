@@ -29,6 +29,7 @@ use crate::secret::{CredentialSource, SecretStore};
 use crate::td::{TdClient, TdFactory};
 
 mod attachments;
+#[cfg(test)]
 pub use attachments::staging_path;
 
 /// The oldest TDLib whose JSON interface this code was written for

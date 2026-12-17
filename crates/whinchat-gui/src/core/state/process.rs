@@ -8,7 +8,7 @@ use serde_json::json;
 use whinchat_protocol::{AccountId, ConversationId, Message};
 
 use super::{AccState, Msg, SelectJob, Slot, State, conv_key, merge_history};
-use crate::core::process::{Phase, ProcView};
+use crate::core::process::{Phase, ProcView, SandboxStatus};
 
 /// How many messages one step of the upward scroll asks for beyond those held.
 pub const OLDER_STEP: usize = 100;
@@ -79,16 +79,11 @@ impl State {
         slot.process = Some(view);
     }
 
-    /// What the host reported about its sandbox (a short line, `""` for nothing).
-    /// The hook for the sandbox stage: the host's `Hello` does not carry it yet.
-    #[allow(dead_code)]
-    pub fn set_sandbox(&mut self, key: &str, summary: &str) {
+    /// What the host reported about its sandbox (`None` for nothing). Only the
+    /// class is kept; the text is translated when the row is built.
+    pub fn set_sandbox(&mut self, key: &str, status: Option<SandboxStatus>) {
         if let Some(view) = self.slot_mut(key).and_then(|s| s.process.as_mut()) {
-            view.sandbox = summary
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(120)
-                .collect();
+            view.sandbox = status;
         }
     }
 
@@ -140,7 +135,8 @@ impl State {
             slot.process.as_ref().map_or(0, |p| p.restarts),
             slot.process
                 .as_ref()
-                .map_or_else(String::new, |p| p.sandbox.clone()),
+                .and_then(|p| p.sandbox)
+                .map_or_else(String::new, |c| self.tr(c.key(), None)),
         )
     }
 

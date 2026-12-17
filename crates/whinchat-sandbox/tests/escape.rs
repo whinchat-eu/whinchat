@@ -43,6 +43,8 @@ struct World {
     bus: Option<String>,
     /// The profile the probe serves (`mine`, or empty for the first account).
     profile: String,
+    /// The backend whose host profile is applied.
+    backend: &'static str,
 }
 
 impl World {
@@ -85,6 +87,7 @@ impl World {
             root,
             bus: None,
             profile: "mine".into(),
+            backend: "talk",
         }
     }
 
@@ -116,6 +119,7 @@ impl World {
             .env("XDG_STATE_HOME", x("state"))
             .env("DBUS_SESSION_BUS_ADDRESS", bus)
             .env("PROBE_PROFILE", &self.profile)
+            .env("PROBE_BACKEND", self.backend)
             .env("PROBE_PARENT", std::process::id().to_string())
             .env(
                 "PROBE_PORTS",
@@ -174,6 +178,14 @@ impl Out {
     fn allowed(&self) {
         assert!(self.stdout.contains("ALLOWED"), "{self:?}");
         assert_eq!(self.code, Some(0), "{self:?}");
+    }
+
+    /// The call worked, or failed because the file is not on this machine (not the sandbox).
+    fn allowed_or_missing(&self) {
+        assert!(
+            self.stdout.contains("ALLOWED") || self.stdout.contains("DENIED 2\n"),
+            "{self:?}"
+        );
     }
 
     /// The call failed with `errno` (not killed).
@@ -443,7 +455,7 @@ fn only_stream_and_datagram_sockets_of_the_known_families() {
     // The control: the kernel itself refuses a raw packet socket.
     let c = w.control("socket", "17:3");
     assert_eq!(c.signal, None, "{c:?}");
-    // Allowed: TCP, UDP, unix (the session bus), IPv6.
+    // Allowed: TCP, UDP, IPv6.
     for spec in ["2:1", "2:2", "1:1", "10:1", "16:3:0"] {
         w.host("socket", spec).allowed();
     }
@@ -479,6 +491,25 @@ fn the_filter_alone_keeps_tgkill_inside_the_process() {
     w.host("tgkill-self", "").allowed();
 }
 
+/// Where Landlock cannot name unix socket paths (before ABI 9) the filter
+/// refuses the sockets itself. It must install without killing the process:
+/// the filters go in one after the other, and the last list does not allow
+/// `seccomp`.
+#[test]
+fn the_filter_alone_closes_unix_sockets_and_keeps_the_rest() {
+    if !can("the_filter_alone_closes_unix_sockets_and_keeps_the_rest", 1) {
+        return;
+    }
+    let w = World::new("seccomp-only");
+    let sock = w.root.join("any.sock");
+    let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let probe = |action: &str, arg: &str| w.run("seccomp-only", "enforce", action, arg, &[]);
+    probe("socket", &format!("{}:1", libc::AF_UNIX)).denied(libc::EACCES);
+    probe("unix-connect", sock.to_str().unwrap()).denied(libc::EACCES);
+    probe("socket", &format!("{}:1", libc::AF_INET)).allowed();
+    probe("tgkill-self", "").allowed();
+}
+
 #[test]
 fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
     if !can(
@@ -504,8 +535,8 @@ fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
 }
 
 #[test]
-fn unix_sockets_only_where_the_profile_names_them() {
-    if !can("unix_sockets_only_where_the_profile_names_them", 9) {
+fn a_host_cannot_reach_the_session_bus() {
+    if !can("a_host_cannot_reach_the_session_bus", 9) {
         return;
     }
     let mut w = World::new("unix");
@@ -513,9 +544,13 @@ fn unix_sockets_only_where_the_profile_names_them() {
     let other = w.root.join("other.sock");
     let _bus = std::os::unix::net::UnixListener::bind(&bus).unwrap();
     let _other = std::os::unix::net::UnixListener::bind(&other).unwrap();
+    // The environment names the bus, as a desktop session does; the profile
+    // ignores it. Control: without the sandbox the socket works.
     w.bus = Some(format!("unix:path={},guid=00", bus.display()));
-    // The session bus of the environment: allowed. Any other socket: not.
-    w.host("unix-connect", bus.to_str().unwrap()).allowed();
+    w.host("unix-connect", bus.to_str().unwrap())
+        .denied(libc::EACCES);
+    w.control("unix-connect", bus.to_str().unwrap()).allowed();
+    // Nor does any other socket work.
     w.host("unix-connect", other.to_str().unwrap())
         .denied(libc::EACCES);
     w.control("unix-connect", other.to_str().unwrap()).allowed();
@@ -617,4 +652,225 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
             .unwrap(),
         "synthetic other account"
     );
+}
+
+/// A small library below `/usr` or `/lib` that the loader finds, with a function of
+/// the type `char *(void)`: the stand-in for `libtdjson` (which is loaded after the
+/// sandbox is applied and cannot be used in a test).
+fn system_library() -> Option<(String, &'static str)> {
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("/usr/lib/libz.so.1", "zlibVersion"),
+        ("/usr/lib64/libz.so.1", "zlibVersion"),
+        ("/usr/lib/x86_64-linux-gnu/libz.so.1", "zlibVersion"),
+        ("/lib/x86_64-linux-gnu/libz.so.1", "zlibVersion"),
+        ("/usr/lib/aarch64-linux-gnu/libz.so.1", "zlibVersion"),
+    ];
+    CANDIDATES
+        .iter()
+        .find(|(p, _)| Path::new(p).is_file())
+        .map(|(p, f)| ((*p).to_string(), *f))
+}
+
+/// The Telegram host loads `TDLib` with `dlopen` after the filter is on. The system call
+/// list of the common host profile must carry the loader (open, map with execute,
+/// protect, close) and a call into the library; and a library that cannot be loaded
+/// (missing, or outside the read-only places) is an error, never the end of the host.
+#[test]
+fn the_telegram_host_can_dlopen_a_library_below_the_system_folders() {
+    if !can(
+        "the_telegram_host_can_dlopen_a_library_below_the_system_folders",
+        1,
+    ) {
+        return;
+    }
+    let Some((path, symbol)) = system_library() else {
+        eprintln!("SKIPPED no libz below /usr or /lib to stand in for libtdjson");
+        return;
+    };
+    let mut w = World::new("dlopen");
+    w.backend = "telegram";
+    let run = |w: &World, mode: &str, name: &str, symbol: &str| {
+        let x = |d: &str| w.root.join("xdg").join(d);
+        let out = Command::new(PROBE)
+            .args(["host", mode, "dlopen", name])
+            .env_clear()
+            .env("HOME", w.root.join("home"))
+            .env("XDG_CONFIG_HOME", x("config"))
+            .env("XDG_DATA_HOME", x("data"))
+            .env("XDG_CACHE_HOME", x("cache"))
+            .env("XDG_STATE_HOME", x("state"))
+            .env("PROBE_PROFILE", &w.profile)
+            .env("PROBE_BACKEND", w.backend)
+            .env("PROBE_SYMBOL", symbol)
+            .current_dir(w.own())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Out {
+            code: out.status.code(),
+            signal: out.status.signal(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        }
+    };
+    // The control: without the sandbox the library loads and answers.
+    let c = run(&w, "off", &path, symbol);
+    assert!(c.stdout.contains("CALLED true"), "{c:?}");
+    // By absolute path (`WHINCHAT_TDJSON`), and by name through the loader's cache.
+    for name in [
+        path.as_str(),
+        Path::new(&path).file_name().unwrap().to_str().unwrap(),
+    ] {
+        let r = run(&w, "enforce", name, symbol);
+        r.applied();
+        assert_eq!(r.signal, None, "killed while loading {name}: {r:?}");
+        assert!(r.stdout.contains("LOADED"), "{name}: {r:?}");
+        assert!(r.stdout.contains("CALLED true"), "{name}: {r:?}");
+    }
+    // A library that is not there: an error the backend reports as `Unsupported`.
+    let r = run(&w, "enforce", "libwhinchat-no-such-library.so", symbol);
+    r.applied();
+    assert_eq!(r.signal, None, "{r:?}");
+    assert!(r.stdout.contains("NOT-LOADED"), "{r:?}");
+    // A library outside the read-only places is not readable: not loaded, host alive.
+    let copy = w.path("outside/libcopy.so");
+    std::fs::copy(&path, &copy).unwrap();
+    let r = run(&w, "enforce", &copy, symbol);
+    r.applied();
+    assert_eq!(r.signal, None, "{r:?}");
+    assert!(r.stdout.contains("NOT-LOADED"), "{r:?}");
+    assert!(run(&w, "off", &copy, symbol).stdout.contains("CALLED true"));
+}
+
+/// The plugin host: the sandbox of the process that compiles and runs untrusted
+/// WebAssembly. It computes, makes code (a JIT), handles its own traps and runs
+/// one timer thread; it has no file, no socket and no way to start a process.
+#[test]
+fn the_plugin_host_has_no_network_no_files_and_no_processes() {
+    if !can(
+        "the_plugin_host_has_no_network_no_files_and_no_processes",
+        1,
+    ) {
+        return;
+    }
+    let w = World::new("plugin");
+    let p = |action: &str, arg: &str| w.run("plugin", "enforce", action, arg, &[]);
+    // Not even a socket (any family): the filter ends the process.
+    for spec in ["2:1", "2:2", "1:1", "10:1", "16:3:0", "17:3"] {
+        p("socket", spec).killed();
+    }
+    // Nothing is connected to, listened on or resolved.
+    let (_srv, port) = listener();
+    p("connect", &format!("127.0.0.1:{port}")).killed();
+    p("listen", "127.0.0.1:0").killed();
+    p("resolve", "plugin.example.invalid:443").killed();
+    p("unix-connect", &w.path("no-bus")).killed();
+    // Not even a file: opening one is no call the filter knows.
+    for t in [
+        "/etc/passwd",
+        "/proc/self/maps",
+        "/dev/null",
+        "/dev/urandom",
+        "/proc/self/environ",
+    ] {
+        p("read", t).killed();
+    }
+    p("read", &w.path("home/.ssh/id_test")).killed();
+    p("write", &w.path("outside/x")).killed();
+    p("mkdir", &w.path("outside/d")).killed();
+    p("list", w.root.to_str().unwrap()).killed();
+    // No program, no new process, no fork bomb.
+    for sh in ["/bin/sh", "/usr/bin/sh"] {
+        if Path::new(sh).exists() {
+            p("exec", sh).killed();
+        }
+    }
+    p("fork", "").killed();
+    p("fork-bomb", "").killed();
+    p("unshare-user", "").killed();
+    // The supervisor and its files stay out of reach.
+    p("ptrace-parent", "").killed();
+    p("kill-parent", "").killed();
+    p("open-parent-mem", "").killed();
+    p("open-parent-environ", "").killed();
+    // Dangerous calls and limits that cannot be raised.
+    let outside = w.path("outside");
+    for (action, arg) in [
+        ("mount", outside.as_str()),
+        ("io_uring", ""),
+        ("bpf", ""),
+        ("keyctl", ""),
+        ("personality", ""),
+        ("process_vm_readv", ""),
+        ("userfaultfd", ""),
+        ("kexec_load", ""),
+        ("raise-nofile", ""),
+    ] {
+        p(action, arg).killed();
+    }
+    // The control: without the sandbox the same file and network attempts work.
+    let c = |action: &str, arg: &str| w.run("plugin", "off", action, arg, &[]);
+    c("read", "/etc/hostname").allowed_or_missing();
+    c("connect", &format!("127.0.0.1:{port}")).allowed();
+}
+
+#[test]
+fn the_plugin_host_keeps_what_a_wasm_engine_needs() {
+    if !can("the_plugin_host_keeps_what_a_wasm_engine_needs", 1) {
+        return;
+    }
+    let w = World::new("plugin-jit");
+    let p = |action: &str, arg: &str| w.run("plugin", "enforce", action, arg, &[]);
+    // Executable memory for generated code, a timer thread, a signal handler for
+    // traps, and allocation below the cap.
+    p("jit", "").allowed();
+    p("thread", "").allowed();
+    p("alloc", "1048576").allowed();
+    // The handler runs and exits 0 (a fault the process handles itself is not a kill).
+    let t = p("trap-handler", "");
+    t.applied();
+    assert_eq!((t.code, t.signal), (Some(0), None), "{t:?}");
+    // Allocation beyond the address-space cap fails inside the process instead of
+    // taking the machine (the allocator aborts: a signal, not a success).
+    let big = p("alloc", &(8u64 << 30).to_string());
+    big.applied();
+    assert!(
+        big.signal.is_some() || !big.stdout.contains("ALLOWED"),
+        "{big:?}"
+    );
+    let st = p("state", "");
+    assert!(
+        st.stdout.contains("dumpable=0 core=0/0") && st.stdout.contains("nofile=16"),
+        "{st:?}"
+    );
+    assert!(st.stdout.contains("nnp=1"), "{st:?}");
+}
+
+#[test]
+fn the_plugin_hosts_landlock_rules_alone_refuse_files_and_network() {
+    if !can(
+        "the_plugin_hosts_landlock_rules_alone_refuse_files_and_network",
+        1,
+    ) {
+        return;
+    }
+    let w = World::new("plugin-landlock");
+    let l = |action: &str, arg: &str| w.run("plugin-landlock", "enforce", action, arg, &[]);
+    for t in [
+        "/etc/passwd",
+        "/proc/self/maps",
+        "/dev/null",
+        "/",
+        "/usr/lib",
+    ] {
+        l("read", t).denied(libc::EACCES);
+    }
+    l("read", &w.path("home/.ssh/id_test")).denied(libc::EACCES);
+    l("write", &w.path("outside/x")).denied(libc::EACCES);
+    l("list", w.root.to_str().unwrap()).denied(libc::EACCES);
+    if whinchat_sandbox::landlock_abi() >= 4 {
+        let (_srv, port) = listener();
+        l("connect", &format!("127.0.0.1:{port}")).denied(libc::EACCES);
+        l("listen", "127.0.0.1:0").denied(libc::EACCES);
+    }
 }

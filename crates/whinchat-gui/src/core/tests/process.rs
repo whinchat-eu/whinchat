@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use whinchat_ipc::{ProcessBackendFactory, ProcessControl, ProcessState, SupervisorConfig};
 
 use super::*;
-use crate::core::process::{Control, Phase};
+use crate::core::process::{Control, Phase, SandboxStatus};
 
 // ---- state ----
 
@@ -88,10 +88,19 @@ fn the_process_of_an_account_shows_in_its_row_its_conversations_and_the_snapshot
             .contains("Hintergrundprogramm")
     );
     // The sandbox line comes from the host, once it reports one.
-    s.set_sandbox(&a, "Landlock and seccomp\n active");
-    assert_eq!(
-        s.accounts_rows()[0].sandbox_summary,
-        "Landlock and seccomp active"
+    assert_eq!(s.accounts_rows()[0].sandbox_summary, "");
+    s.set_sandbox(&a, Some(SandboxStatus::Active));
+    // The text follows the language; no raw report line (no ports, no ABI) is shown.
+    let line = s.accounts_rows()[0].sandbox_summary.clone();
+    assert!(line.starts_with("Sandbox aktiv"), "{line}");
+    s.set_language("en");
+    let line = s.accounts_rows()[0].sandbox_summary.clone();
+    assert!(line.contains("files and system calls restricted"), "{line}");
+    s.set_language("fr");
+    assert!(
+        s.accounts_rows()[0]
+            .sandbox_summary
+            .starts_with("Bac à sable actif")
     );
 }
 
@@ -232,13 +241,14 @@ fn merging_a_large_history_is_not_quadratic() {
 
 /// Polls for up to 30 s: a process takes longer than the in-process fakes.
 async fn until_ok(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..6000 {
-        if done() {
-            return;
-        }
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < end,
+            "timeout waiting for: {what}"
+        );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    panic!("timeout waiting for: {what}");
 }
 
 /// `ipc-fake-host`, built next to the test binary when it is not there yet.

@@ -2,7 +2,7 @@
 //!
 //! A draft is private text, so it is stored encrypted: XChaCha20-Poly1305 with a
 //! random 256-bit key that lives in the system keyring (entry `whinchat` /
-//! `drafts`), never in a file. The file (`drafts.bin`, mode 0600) holds a magic
+//! `cache:drafts-v1`), never in a file. The file (`drafts.bin`, mode 0600) holds a magic
 //! number, a random nonce and the sealed JSON of all drafts; the magic number is
 //! the associated data, so a file of another kind does not open.
 //!

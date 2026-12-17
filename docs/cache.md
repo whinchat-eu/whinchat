@@ -85,14 +85,17 @@ settings. It is wiped from memory when dropped (`zeroize`).
 | Changes a file | Detected: frames that fail authentication are dropped; the account is marked "altered" in the settings and the rest is used. |
 | Moves frames between accounts, files or positions | Does not open (associated data). |
 | Replays an old frame | Skipped (sequence numbers only grow). |
+| Cuts frames or a whole segment out of the middle of the log | Detected: sequence numbers count up by one, a hole marks the account "altered". |
 | Truncates a file at a frame boundary or restores an older copy of the whole profile | Detected, see below. |
 
 ### Rollback
 
 The keyring entry holds, next to the key, a counter: the highest sequence
 number written. It is stored every 256 records, every minute, at pruning and
-at shutdown. If the files end below the stored counter, the account is marked
-"rolled back" and the cache is not used.
+at shutdown. The counter never goes down. If the files end below the stored counter, the
+account is marked "rolled back" for that run, the old files are not read into memory and
+are replaced by an empty log (new records count on from the stored counter), so the
+cache starts again and fills from the service.
 
 Honest limits:
 

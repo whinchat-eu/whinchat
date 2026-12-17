@@ -114,10 +114,12 @@ fn main() {
             libc::ptrace(libc::PTRACE_SYSCALL, tid, 0, inject);
         }
         // `*` marks a call that the profile (`TRACE_BACKEND`: a backend id or
-        // `decoder`) does not allow.
+        // `decoder` or `plugin`) does not allow.
         let which = std::env::var("TRACE_BACKEND").unwrap_or_else(|_| "talk".into());
         let set = if which == "decoder" {
             whinchat_sandbox::SyscallSet::Decoder
+        } else if which == "plugin" {
+            whinchat_sandbox::SyscallSet::PluginHost
         } else {
             whinchat_sandbox::SyscallSet::Host(which)
         };

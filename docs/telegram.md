@@ -255,12 +255,49 @@ profile folder and the shared `telegram` folder as the only writable places.
 - **Library.** `dlopen` happens after the sandbox is applied: the library must
   lie below `/usr`, `/lib` or `/lib64` (the read-only places), or at such a path
   in `WHINCHAT_TDJSON`. A library elsewhere is not readable.
-- **System calls.** The common host list is used. It has not been traced with
-  a real TDLib. Trace it with `TRACE_ALL=1 TRACE_BACKEND=telegram syscall-trace
-  <test>` (see `docs/sandbox.md`) and extend `host_extras("telegram")` in
-  `crates/whinchat-sandbox/src/syscalls.rs` with what is missing; until then a
-  call that TDLib needs and the list lacks ends the host, which the supervisor
-  shows as a failed process.
+- **System calls.** The common host list is used, unchanged: nothing was
+  added for Telegram and the profile was not widened. A call that TDLib needs
+  and the list lacks ends the host, which the supervisor shows as a failed
+  process.
+
+### What is verified under the sandbox, and what is not
+
+Verified by tests that run on every machine that can enforce the sandbox (no
+TDLib, no network, no real profile; they skip loudly where Landlock or seccomp is
+missing, and fail with `WHINCHAT_REQUIRE_SANDBOX=1`):
+
+- `crates/whinchat-host/tests/host.rs`: the real `whinchat-host --backend telegram`
+  starts under the full profile (Landlock rules, seccomp in kill mode, no new
+  privileges), says so in the handshake (`each_host_sandboxes_itself_and_says_so`),
+  sends its data sheet and answers `accounts` without any TDLib present
+  (`each_registered_backend_runs_in_its_own_process`). The library is loaded
+  lazily, so starting the host does not call `dlopen`.
+- `crates/whinchat-sandbox/tests/escape.rs`
+  (`the_telegram_host_can_dlopen_a_library_below_the_system_folders`): under the
+  profile of the `telegram` host, `dlopen` (the flags the backend uses) of a
+  system library succeeds by absolute path (`WHINCHAT_TDJSON`) and by name through
+  the loader's cache (`libtdjson.so`), and a call into the loaded library works, so
+  the system call list carries the loader (open, map with execute, protect, close).
+  A library that does not exist and a library outside `/usr`, `/lib`, `/lib64`
+  are errors (`ErrorKind::Unsupported` in the backend), not the end of the host.
+
+Not verified, because it needs a real `libtdjson` and a Telegram account:
+
+- Every system call TDLib makes after it is loaded (its threads, its event loop, its
+  SQLite database with locking and syncing, TLS, DNS). The list has the usual
+  candidates (`flock`, `fcntl`, `fsync`, `fdatasync`, `fallocate`, `ftruncate`,
+  `pread64`, `pwrite64`, `epoll_*`, `eventfd2`, `sendmmsg`, `recvmmsg`); calls it does
+  not have and TDLib might use are, for example, `sysinfo`, `timerfd_create`,
+  `msync`, `fadvise64`, `copy_file_range`, `membarrier`. That is a guess, not a trace.
+- That the data centers use port 443 only (see Network above).
+- That TDLib finds its database folder and the CA store inside the allowed paths.
+
+**Open point (not changed here):** run the checklist step 6 with a real TDLib and
+trace it (`TRACE_ALL=1 TRACE_BACKEND=telegram syscall-trace <test>`). If calls are
+missing, add them to `host_extras("telegram")` in
+`crates/whinchat-sandbox/src/syscalls.rs` for the Telegram profile only, each with its
+reason, and record the trace here. The common list and the other backends stay as
+they are.
 
 ## Tests
 

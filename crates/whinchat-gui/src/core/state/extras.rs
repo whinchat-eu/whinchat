@@ -21,6 +21,11 @@ pub struct Extras {
     pub update: Option<Available>,
     /// The version the person dismissed.
     pub dismissed: String,
+    /// The master switch of the plugins and what the settings page shows of them.
+    pub plugins_enabled: bool,
+    pub plugins_json: String,
+    /// Hosts of the plugins that hold `net.http_get` (the data sheet of the application).
+    pub plugin_hosts: Vec<String>,
 }
 
 impl State {
@@ -149,6 +154,14 @@ impl State {
         true
     }
 
+    // ---- the plugins (EXPERIMENTAL) ----
+
+    pub fn set_plugins_view(&mut self, enabled: bool, json: String, hosts: Vec<String>) {
+        self.extra.plugins_enabled = enabled;
+        self.extra.plugins_json = json;
+        self.extra.plugin_hosts = hosts;
+    }
+
     // ---- the update check ----
 
     pub fn set_update_enabled(&mut self, on: bool) {
@@ -182,7 +195,7 @@ impl State {
 
     /// The data sheet of the application itself (key `app`).
     pub fn app_sheet_rows(&self) -> Vec<crate::core::rows::SheetRow> {
-        update::data_sheet()
+        let mut rows: Vec<crate::core::rows::SheetRow> = update::data_sheet()
             .flows
             .iter()
             .map(|f| crate::core::rows::SheetRow {
@@ -198,6 +211,21 @@ impl State {
                 optional: f.optional,
                 enabled: self.extra.check_updates,
             })
-            .collect()
+            .collect();
+        // What a plugin with the network permission may reach (it is handed what the person types).
+        if !self.extra.plugin_hosts.is_empty() {
+            rows.push(crate::core::rows::SheetRow {
+                feature: crate::core::plugins::FEATURE.into(),
+                hosts: self.extra.plugin_hosts.join(", "),
+                categories: crate::core::traffic::category_name(
+                    whinchat_protocol::DataCategory::Messages,
+                )
+                .to_string(),
+                third_party: true,
+                optional: true,
+                enabled: self.extra.plugins_enabled,
+            });
+        }
+        rows
     }
 }
