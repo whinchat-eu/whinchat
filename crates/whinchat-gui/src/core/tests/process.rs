@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use whinchat_ipc::{ProcessBackendFactory, ProcessControl, ProcessState, SupervisorConfig};
 
 use super::*;
-use crate::core::process::{Control, Phase};
+use crate::core::process::{Control, Phase, SandboxStatus};
 
 // ---- state ----
 
@@ -88,10 +88,19 @@ fn the_process_of_an_account_shows_in_its_row_its_conversations_and_the_snapshot
             .contains("Hintergrundprogramm")
     );
     // The sandbox line comes from the host, once it reports one.
-    s.set_sandbox(&a, "Landlock and seccomp\n active");
-    assert_eq!(
-        s.accounts_rows()[0].sandbox_summary,
-        "Landlock and seccomp active"
+    assert_eq!(s.accounts_rows()[0].sandbox_summary, "");
+    s.set_sandbox(&a, Some(SandboxStatus::Active));
+    // The text follows the language; no raw report line (no ports, no ABI) is shown.
+    let line = s.accounts_rows()[0].sandbox_summary.clone();
+    assert!(line.starts_with("Sandbox aktiv"), "{line}");
+    s.set_language("en");
+    let line = s.accounts_rows()[0].sandbox_summary.clone();
+    assert!(line.contains("files and system calls restricted"), "{line}");
+    s.set_language("fr");
+    assert!(
+        s.accounts_rows()[0]
+            .sandbox_summary
+            .starts_with("Bac à sable actif")
     );
 }
 

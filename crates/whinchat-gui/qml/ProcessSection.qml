@@ -54,7 +54,7 @@ ColumnLayout {
     }
     Txt {
         text: root.model.sandboxSummary !== ""
-            ? App.trArgs("process-sandbox", JSON.stringify({ summary: root.model.sandboxSummary }), App.revision)
+            ? root.model.sandboxSummary
             : App.tr("process-sandbox-unknown", App.revision)
         color: Theme.muted
         font.pixelSize: Theme.fontSmall

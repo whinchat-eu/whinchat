@@ -20,6 +20,8 @@ whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }
 whinchat-backend-telegram = { path = "../whinchat-backend-telegram" }
 # The backends run in their own processes: the supervisor and the remote client.
 whinchat-ipc = { path = "../whinchat-ipc" }
+# The class of a host's sandbox report (core/process.rs).
+whinchat-sandbox = { path = "../whinchat-sandbox" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }

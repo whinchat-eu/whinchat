@@ -152,7 +152,7 @@ of range). They fill lazily when QML first touches them.
 | `processTip` | string | translated tooltip: restarts since the app started, and for `failed` the supervisor's reason |
 | `processRestarts` | int | restarts since the app started |
 | `capVerification` | bool | the backend can verify devices by comparing emoji (`Capabilities::device_verification`); the account settings then offer "Verify device" |
-| `sandboxSummary` | string | what the host reported about its sandbox (one line); `""` for nothing known. **Placeholder:** the host's `Hello` does not carry the sandbox state yet, so this is always empty until the sandbox stage is wired (`State::set_sandbox` is the hook; the account settings then show it under "Sandbox") |
+| `sandboxSummary` | string | the host's sandbox as one translated sentence (class of the host's report: active, files only, system calls only, unsupported, off, developer switch; never raw paths, ports or the log line); `""` while the host has not reported (the account settings then show "not reported yet") |
 
 ### `AreasModel` (order: as created; without "All")
 

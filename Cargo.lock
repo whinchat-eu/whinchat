@@ -6149,6 +6149,7 @@ dependencies = [
  "whinchat-backend-telegram",
  "whinchat-ipc",
  "whinchat-protocol",
+ "whinchat-sandbox",
  "whinchat-tls",
  "windows-native-keyring-store",
  "zeroize",
