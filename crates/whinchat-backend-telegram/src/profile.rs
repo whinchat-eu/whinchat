@@ -14,7 +14,6 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use directories::ProjectDirs;
 use whinchat_protocol::{Error, ErrorKind, Result};
 
 /// A profile's name: letters, digits, `-` and `_` (it names files). Telegram
@@ -28,7 +27,7 @@ pub fn valid_name(p: &str) -> bool {
 
 /// `<data dir>/whinchat`.
 pub fn default_root() -> Option<PathBuf> {
-    ProjectDirs::from("", "", "whinchat").map(|d| d.data_dir().to_path_buf())
+    whinchat_protocol::paths::telegram_root()
 }
 
 fn shared(root: &Path) -> PathBuf {

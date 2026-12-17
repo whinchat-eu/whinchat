@@ -28,6 +28,7 @@ use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapsh
 
 mod cache;
 mod calendar;
+mod calendar_edit;
 mod messaging;
 mod notify;
 mod process;
@@ -1706,14 +1707,19 @@ fn start_in(
     }
 }
 
+/// How long a test waits for something that runs on its own; the deadline is
+/// time, not a count of polls, so a starved machine cannot shorten it.
+const WAIT: Duration = Duration::from_secs(5);
+
 async fn until_ok(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..10_000 {
-        if done() {
-            return;
-        }
+    let end = std::time::Instant::now() + WAIT;
+    while !done() {
+        assert!(
+            std::time::Instant::now() < end,
+            "timeout waiting for: {what}"
+        );
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    panic!("timeout waiting for: {what}");
 }
 
 impl Harness {

@@ -89,7 +89,7 @@ const ID_PREFIX: &str = "t1:";
 pub fn staging_dir() -> Result<PathBuf> {
     let dir = crate::config::Config::config_dir()
         .map_err(|e| map_error(&e))?
-        .join("staging");
+        .join(whinchat_protocol::paths::STAGING_DIR);
     crate::private_fs::create_private_dir(&dir).map_err(|_| {
         Error::new(
             ErrorKind::PermissionDenied,
@@ -106,7 +106,7 @@ pub fn staging_dir() -> Result<PathBuf> {
 pub fn staging_path(profile: &str) -> Option<PathBuf> {
     crate::config::profile_dir(profile)
         .ok()
-        .map(|d| d.join("staging"))
+        .map(|d| d.join(whinchat_protocol::paths::STAGING_DIR))
 }
 
 fn refused(r: &Refusal) -> Error {

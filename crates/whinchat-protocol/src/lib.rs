@@ -12,7 +12,9 @@ pub mod event;
 pub mod filename;
 pub mod i18n;
 pub mod model;
+pub mod paths;
 pub mod privacy;
+pub mod secrets;
 pub mod security;
 pub mod transfer;
 pub mod verification;
@@ -175,6 +177,7 @@ mod wire_tests {
             online_meeting_url: Some("https://meet.example.invalid/x".into()),
             etag: Some("v1".into()),
             origin_marker: Some("sync:1".into()),
+            recurring: true,
         };
         round_trip(&event);
         round_trip(&Calendar {

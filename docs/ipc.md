@@ -36,9 +36,9 @@ interface process                              host process (one per account)
 ## Starting a host
 
 ```
-whinchat-host --backend <id> --profile <name> --fd <n> [--data-dir <path>] [--option k=v]...
+whinchat-host --backend <id> --profile <name> --fd <n> [--secret-fd <n>] [--data-dir <path>] [--option k=v]...
 whinchat-host --backend <id> --list-profiles
-whinchat-host --backend <id> --profile <name> --remove-profile
+whinchat-host --backend <id> --profile <name> --remove-profile [--secret-fd <n>]
 ```
 
 - `--backend` is looked up in the registry function `registry` in
@@ -54,6 +54,9 @@ whinchat-host --backend <id> --profile <name> --remove-profile
   of the layer besides the one `pre_exec` call that clears close-on-exec on that
   descriptor in the child (`whinchat_ipc::fd`, `supervisor::spawn_child`; both
   carry a safety comment).
+- `--secret-fd` is the second inherited socket, the channel to the secret broker
+  (see "The secret broker" below). Only given when the factory has a secret
+  store (`with_secret_store`); without it a backend keeps its secrets in memory.
 - `--data-dir` moves the storage: the host starts itself again with
   `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME`
   below that directory (created with mode 0700). The backends find their files
@@ -66,9 +69,8 @@ whinchat-host --backend <id> --profile <name> --remove-profile
 
 ### The child's environment
 
-The supervisor clears the environment and passes only: `XDG_*`, `HOME`,
-`DBUS_SESSION_BUS_ADDRESS` (the keyring), `LANG`, `LC_ALL` and the proxy
-variables (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`, either case).
+The supervisor clears the environment and passes only: `XDG_*`, `HOME`, `LANG`,
+`LC_ALL` and the proxy variables (`http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`, either case).
 Standard input and output are `/dev/null`. Standard error goes to a ring of the
 last 200 lines (512 bytes each, longer lines are cut). The host itself writes
 only fixed texts and error kinds, and its panic hook prints only the source
@@ -104,7 +106,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   (`MAX_FRAME_BYTES`) ends the connection.
 - The codec is `postcard` (MIT or Apache-2.0): compact and deterministic. It is
   not self-describing, so every change of a wire type, including a type of
-  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 4; version 4 added the stepwise sign-in `ContinueSignIn`, answered with `SignInPrompt` or `Account`; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
+  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 5; version 5 is the secret broker: the host has no session bus and gets a second inherited descriptor, `--secret-fd`, with a protocol of its own, below; the frames themselves are unchanged. Version 4 added the stepwise sign-in `ContinueSignIn`, answered with `SignInPrompt` or `Account`; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
   refuses a peer with another version instead of misreading it.
 - Decoders are total: hostile input gives a `WireError`, never a panic, and
   memory is bounded by the frame limit (a claimed list length is not trusted:
@@ -282,9 +284,11 @@ refresh token and opens no keyring. Everything that touches a credential runs in
   Installation puts it next to `whinchat` (`scripts/dev.sh install`, the Arch package,
   the Flatpak: `/usr/bin` and `/app/bin`).
 - **Debugging.** `--in-process` (or `WHINCHAT_IN_PROCESS=1`) keeps the backends in the
-  interface process, as before the isolation. It exists in debug builds only; a release
-  build cannot create a backend in its own process (the in-process code is compiled out
-  of the table). `--demo` uses synthetic backends inside the process.
+  interface process, as before the isolation. It exists in debug builds with the cargo feature `in-process` only
+  (`cargo run -p whinchat-gui --features in-process`); a release build links no backend
+  crate at all (the interface takes the staging folders from `whinchat_protocol::paths`
+  and its log scrubber from `whinchat-redact`) and cannot create a backend in its own
+  process. `--demo` uses synthetic backends inside the process.
 - **Sign-in.** The host performs it. Nothing new is needed on the wire: the existing
   calls carry the flows. `begin_sign_in` returns a `SignInPrompt`: for the device-code
   flow the address and the user code to show (the host waits in `complete_sign_in`
@@ -325,6 +329,50 @@ refresh token and opens no keyring. Everything that touches a credential runs in
   backend's profile and removes none; the host removes what it stored (keyring entry,
   profile folder or file).
 
+## The secret broker
+
+A backend keeps its tokens and passwords in the system keyring. The host's
+sandbox allows no connection to the session bus (`docs/sandbox.md`), because the
+Secret Service does not know which account asks: through the bus a compromised host
+would read every secret of the user's keyring, and call every other service on
+the bus. So the host asks the interface, which holds the keyring, over a second
+socket pair (`--secret-fd`) next to the main connection. A channel of its own,
+not frames on the main connection, because a backend reads its secrets while it
+is created (before the main connection is served) and from synchronous code.
+
+- Backends use the `SecretStore` of `whinchat_protocol::secrets` (installed once per
+  process, `secrets::install`) and never the keyring crate: the direct keyring
+  (`whinchat-keyring`, `DirectStore`) in the interface, the command line, the
+  `in-process` debug mode and tests; `whinchat_ipc::secrets::BrokerClient` in
+  `whinchat-host`. The host does not link the Secret Service client any more. The
+  names of the keyring entries are unchanged (service `whinchat`; `talk:<profile>`,
+  `matrix:<profile>`, `telegram:<profile>`, `teams-tokens[:<profile>]`), so what is
+  stored keeps working.
+- Protocol: `u32` big-endian length (1 ..= 64 KiB + 1 KiB, `MAX_SECRET_FRAME`) and a
+  `postcard` value; `SecretRequest` (`Status`, `Get`, `Set`, `Delete`) from the host,
+  `SecretReply` (`Available`, `Value`, `Done`, `Err`) back. One request in flight; the
+  host waits up to 120 s (the keyring may ask the person to unlock it). A channel
+  that fails or times out stays closed (a late answer would be taken for the next
+  one): later calls fail with `Unavailable` and the backend keeps the secret in memory.
+- The interface serves the channel with `secrets::Broker` on a thread of its own, for
+  one account: the namespace is made from the backend id and the profile that the
+  supervisor started the host with, never from anything the host sends. A host may use
+  only its own key (`Namespace::allows`); the one exception is the read-only
+  `telegram-api` (the application's own key pair) for the Telegram host. A key outside
+  the namespace, a key that is not well formed (plain characters, at most 128 bytes) or a
+  value above 64 KiB gets an error answer (`Denied`, `TooLarge`) and one log line per
+  host, without the key or any value. A frame above the limit or a request that does not
+  decode closes the channel. The rate is limited to 100 requests at once and 50 a second
+  (`RateLimited`). Values are `SecretValue`: `Debug` prints nothing, and the memory is
+  overwritten on drop (and the frame buffers on both sides).
+- Fuzz entry points: `secrets::decode_request` and `decode_reply` (target `secret_frame`).
+- The one-shot `--remove-profile` gets the channel as well (removing a profile deletes
+  its keyring entry); `--list-profiles` does not.
+- Flatpak: the interface (which has the Secret Service permission of the package) answers
+  for the hosts, so the corporate host's sealed-file store with the Secret portal
+  (`portal_secret`, which needs the bus) applies only where a program has the bus itself
+  (the command line, the `in-process` mode); a host keeps its tokens in the keyring.
+
 ## Threat model
 
 The host process is the untrusted side: it holds the tokens (keyring entries,
@@ -357,8 +405,9 @@ or crashing host cannot do more than its own account can:
   accounts, other profiles, malformed and oversized frames.
 - Not covered: denial of service by a host that answers slowly (calls wait for
   it, the heartbeat catches a host that does not answer at all), what the sandbox
-  does not cover (any host on the allowed ports, the shared Secret Service; see
-  `docs/sandbox.md`).
+  does not cover (any host on the allowed ports; see `docs/sandbox.md`). The host
+  has no session bus and reaches the keyring only through the secret broker, for
+  its own account's keys.
 
 ## Measured values
 

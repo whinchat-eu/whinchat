@@ -1,10 +1,13 @@
 pragma Singleton
 import QtQuick
 
-// Mock of the `Calendar` singleton from docs/gui-contract.md: the read-only view over the
-// accounts that offer a calendar, and the settings of the busy-block mirroring. The
-// appointments are invented, a few overlap between the accounts. `calls` records what the
-// interface asked for; a test can set `accountOverride` (state of one account) and `pairOverride`.
+// Mock of the `Calendar` singleton from docs/gui-contract.md: the view over the accounts that
+// offer a calendar, the settings of the busy-block mirroring and the confirmed writing of
+// appointments (a proposal first, a write only with its token, like the core). The appointments
+// are invented, a few overlap between the accounts. `calls` records what the interface asked
+// for; a test can set `accountOverride` (state of one account), `pairOverride` and `editOverride`
+// (fields of the edit info of one account, for example canWrite), and `conflictNext` (the next
+// confirmed write finds the appointment changed by somebody else).
 QtObject {
     id: root
 
@@ -19,6 +22,16 @@ QtObject {
     property var pairState: ({})
     property var calls: []
     property int stamp: 0
+    // account -> allowed
+    property var editAllowed: ({})
+    property var editOverride: ({})
+    property var editPending: null
+    property var editResult: null
+    property var userEvents: []
+    property var changed: ({})
+    property var deleted: ({})
+    property int editSeq: 0
+    property bool conflictNext: false
 
     readonly property var calendarAccounts: {
         App.stamp
@@ -27,6 +40,7 @@ QtObject {
     readonly property bool available: calendarAccounts.length > 0
     readonly property string agendaJson: { stamp; return buildAgenda() }
     readonly property string pairsJson: { stamp; return buildPairs() }
+    readonly property string editJson: { stamp; return buildEdit() }
 
     function log(call) { calls = calls.concat([call]) }
     function init() {}
@@ -63,9 +77,34 @@ QtObject {
                        title: s[4] === null ? "" : s[4], startMs: from, endMs: from + s[3] * 3600000,
                        allDay: allDay, status: s[5], location: s[6], mirrored: false, conflict: -1, conflictWith: [] })
         }
-        out.sort((x, y) => x.startMs - y.startMs || x.endMs - y.endMs)
-        return out
+        for (const u of userEvents) {
+            const a = App.accountOf(u.account)
+            if (a && a.capCalendar)
+                out.push(Object.assign({ abbr: a.abbr, color: a.color, status: "busy", mirrored: false, conflict: -1, conflictWith: [] }, u))
+        }
+        const live = out.filter(e => !deleted[e.id]).map(e => changed[e.id] ? Object.assign({}, e, changed[e.id]) : e)
+        live.sort((x, y) => x.startMs - y.startMs || x.endMs - y.endMs)
+        return live
     }
+
+    function editInfo(a) {
+        const allowed = editAllowed[a.accountId] === true
+        const o = editOverride[a.accountId] || {}
+        const canWrite = o.canWrite !== false
+        return { allowed: allowed, canWrite: canWrite, scope: o.scope || "", editable: allowed && canWrite }
+    }
+    function buildEdit() {
+        const accounts = {}
+        for (const a of calendarAccounts)
+            accounts[a.accountId] = editInfo(a)
+        return JSON.stringify({ accounts: accounts, pending: editPending, result: editResult })
+    }
+    function refuse(op, account, title, reason) {
+        const a = App.accountOf(account)
+        editResult = { state: "refused", op: op, accountLabel: a ? a.label : "", title: title, reason: reason, scope: "", atMs: Date.now() }
+        touch()
+    }
+    function details(e) { return { title: e.title, location: e.location, startMs: e.startMs, endMs: e.endMs, allDay: e.allDay } }
 
     function buildAgenda() {
         const accounts = calendarAccounts.map(a => Object.assign(
@@ -171,4 +210,65 @@ QtObject {
         const on = state(src, dst).busyBlock
         setState(src, dst, { status: result(false, on ? ownCount(src) : 0, on ? "" : "disabled") })
     }
+
+    function setEditAllowed(account, on) {
+        log("allow " + account + " " + on)
+        const next = Object.assign({}, editAllowed)
+        next[account] = on
+        editAllowed = next
+        if (!on && editPending && editPending.account === account)
+            editPending = null
+        touch()
+    }
+    function proposeEdit(op, account, event, draftJson) {
+        log("propose " + op + " " + account + (event === "" ? "" : " " + event))
+        const draft = JSON.parse(draftJson)
+        const a = App.accountOf(account)
+        if (!a || !editInfo(a).editable)
+            return refuse(op, account, draft.title || "", editAllowed[account] === true ? "no-write" : "off")
+        let old = null
+        if (op !== "create") {
+            old = allEvents().find(e => e.id === event)
+            if (!old)
+                return refuse(op, account, "", "unknown")
+            if (old.mirrored)
+                return refuse(op, account, old.title, "mirrored")
+        }
+        if (op !== "delete" && String(draft.title || "").trim() === "")
+            return refuse(op, account, "", "title")
+        editSeq += 1
+        editResult = null
+        editPending = { token: "tok" + editSeq, op: op, account: account, accountLabel: a.label, abbr: a.abbr, color: a.color,
+                    calendar: "Main", event: op === "delete" ? details(old) : { title: draft.title, location: draft.location,
+                    startMs: draft.startMs, endMs: draft.endMs, allDay: draft.allDay },
+                    before: op === "update" ? details(old) : null, eventId: event }
+        touch()
+    }
+    function confirmEdit(token) {
+        log("confirm " + token)
+        const p = editPending
+        if (!p || p.token !== token)
+            return refuse("update", "", "", "token")
+        editPending = null
+        const done = state => { editResult = { state: state, op: p.op, accountLabel: p.accountLabel, title: p.event.title, reason: "", scope: "", atMs: Date.now() }; touch() }
+        if (conflictNext) {
+            conflictNext = false
+            return done("conflict")
+        }
+        log("write " + p.op)
+        if (p.op === "create") {
+            userEvents = userEvents.concat([Object.assign({ id: p.account + "\u001f" + "user" + editSeq, account: p.account }, p.event)])
+        } else if (p.op === "update") {
+            const next = Object.assign({}, changed)
+            next[p.eventId] = p.event
+            changed = next
+        } else {
+            const next = Object.assign({}, deleted)
+            next[p.eventId] = true
+            deleted = next
+        }
+        done("done")
+    }
+    function cancelEdit() { log("cancel"); editPending = null; touch() }
+    function dismissEditResult() { log("dismiss"); editResult = null; touch() }
 }

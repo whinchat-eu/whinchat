@@ -263,6 +263,47 @@ fn seccomp(p: &Profile, mode: Mode, rep: &mut SandboxReport) -> Result<(), Sandb
     .map_err(|e| failed("seccomp", e))?;
     apply_filter_all_threads(&enosys).map_err(|e| failed("seccomp", e))?;
     apply_filter_all_threads(&main).map_err(|e| failed("seccomp", e))?;
+    // Before Landlock ABI 9 a unix socket's path cannot be restricted, so a
+    // host would still reach the session bus at its usual place. Without that
+    // rule it gets no unix socket at all; the C library's resolver plugin for a
+    // local resolver then falls back to the other name services.
+    if mode == Mode::Enforce
+        && matches!(p.syscalls, crate::SyscallSet::Host(_))
+        && rep.landlock_abi < 9
+    {
+        apply_filter_all_threads(&no_unix_sockets(arch)?).map_err(|e| failed("seccomp", e))?;
+    }
     rep.seccomp = state;
     Ok(())
+}
+
+/// A second filter: `socket(AF_UNIX, ..)` fails with `EACCES`. The strictest
+/// answer of all filters wins, so it overrides the allow of the main list.
+fn no_unix_sockets(arch: TargetArch) -> Result<BpfProgram, SandboxError> {
+    let rule = SeccompRule::new(vec![
+        seccompiler::SeccompCondition::new(
+            0,
+            seccompiler::SeccompCmpArgLen::Dword,
+            seccompiler::SeccompCmpOp::Eq,
+            libc::AF_UNIX as u64,
+        )
+        .map_err(|e| failed("seccomp", e))?,
+    ])
+    .map_err(|e| failed("seccomp", e))?;
+    SeccompFilter::new(
+        BTreeMap::from([(libc::SYS_socket, vec![rule])]),
+        SeccompAction::Allow,
+        SeccompAction::Errno(libc::EACCES as u32),
+        arch,
+    )
+    .and_then(TryInto::try_into)
+    .map_err(|e| failed("seccomp", e))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_unix_socket_filter_builds() {
+        assert!(super::no_unix_sockets(super::arch().unwrap()).is_ok());
+    }
 }

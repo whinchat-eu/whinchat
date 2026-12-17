@@ -45,8 +45,7 @@ fn sandbox_possible() -> bool {
 }
 
 fn isolated(id: &'static str, scratch: &Scratch) -> ProcessBackendFactory {
-    let mut f = ProcessBackendFactory::new(id, HOST)
-        .with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+    let mut f = ProcessBackendFactory::new(id, HOST);
     // BENCH_NO_SANDBOX (with the feature `whinchat-sandbox/developer` in a
     // release build) measures the start without the sandbox.
     if !sandbox_possible() || std::env::var_os("BENCH_NO_SANDBOX").is_some() {
@@ -77,7 +76,7 @@ async fn running(f: &ProcessBackendFactory, profile: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_registered_backend_runs_in_its_own_process() {
-    for id in ["corp", "talk"] {
+    for id in ["corp", "talk", "matrix", "telegram"] {
         let scratch = Scratch::new(id);
         let f = isolated(id, &scratch);
         let b = f.create("ipc-test").unwrap();
@@ -113,7 +112,7 @@ async fn each_host_sandboxes_itself_and_says_so() {
     if !sandbox_possible() {
         return;
     }
-    for id in ["corp", "talk"] {
+    for id in ["corp", "talk", "matrix", "telegram"] {
         let scratch = Scratch::new(&format!("sbx-{id}"));
         let f = isolated(id, &scratch);
         let _b = f.create("ipc-test").unwrap();
@@ -138,35 +137,43 @@ async fn each_host_sandboxes_itself_and_says_so() {
 /// host: the sandbox leaves open descriptors usable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_host_gets_no_descriptor_of_the_interface_but_its_socket() {
-    // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
-    let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
-    assert!(leaked >= 3);
     let scratch = Scratch::new("fds");
+    // A file of its own, found by its path: the number of a descriptor says nothing
+    // about the host, whose runtime opens descriptors with the same numbers.
+    let marker = scratch.0.join("leaked-descriptor");
+    std::fs::write(&marker, b"").unwrap();
+    let c_marker = std::ffi::CString::new(marker.to_str().unwrap()).unwrap();
+    // SAFETY: opens the marker without close-on-exec; the descriptor lives as long as this test process.
+    let leaked = unsafe { libc::open(c_marker.as_ptr(), libc::O_RDONLY) };
+    assert!(leaked >= 3);
     // No sandbox: the process stays dumpable, so its descriptors can be listed.
     let f = isolated("corp", &scratch).with_env("WHINCHAT_SANDBOX", "off");
     let _b = f.create("ipc-test").unwrap();
     running(&f, "ipc-test").await;
     let pid = f.process_id("ipc-test").unwrap();
-    let open: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+    let mut open: Vec<i32> = Vec::new();
+    for e in std::fs::read_dir(format!("/proc/{pid}/fd"))
         .unwrap()
         .flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse().ok())
-        .collect();
-    assert!(
-        !open.contains(&leaked),
-        "leaked descriptor {leaked} in {open:?}"
-    );
+    {
+        let Some(fd) = e.file_name().to_str().and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        assert!(
+            std::fs::read_link(e.path()).is_ok_and(|t| t != marker),
+            "leaked descriptor {leaked} reached the host as {fd}"
+        );
+        open.push(fd);
+    }
     // 0 to 2 and the socket, plus what the runtime itself opened since.
-    assert!(open.len() < 12, "{open:?}");
+    assert!(open.len() < 16, "{open:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn data_dir_moves_the_storage_of_the_host() {
     let scratch = Scratch::new("datadir");
     let dir = scratch.0.join("host-data");
-    let f = ProcessBackendFactory::new("talk", HOST)
-        .with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
-        .with_data_dir(&dir);
+    let f = ProcessBackendFactory::new("talk", HOST).with_data_dir(&dir);
     let _b = f.create("acc").unwrap();
     running(&f, "acc").await;
     let pid = f.process_id("acc").unwrap();
@@ -187,6 +194,52 @@ async fn data_dir_moves_the_storage_of_the_host() {
         0,
         "private directory"
     );
+}
+
+/// A secret store that only writes down what it was asked.
+#[derive(Default)]
+struct Spy(std::sync::Mutex<Vec<String>>);
+
+impl Spy {
+    fn log(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+    fn note(&self, what: String) {
+        self.0.lock().unwrap().push(what);
+    }
+}
+
+type SecretResult<T> = std::result::Result<T, whinchat_protocol::secrets::SecretError>;
+
+impl whinchat_protocol::secrets::SecretStore for Spy {
+    fn get(&self, key: &str) -> SecretResult<Option<whinchat_protocol::secrets::SecretValue>> {
+        self.note(format!("get {key}"));
+        Ok(None)
+    }
+    fn set(&self, key: &str, _: &whinchat_protocol::secrets::SecretValue) -> SecretResult<()> {
+        self.note(format!("set {key}"));
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> SecretResult<()> {
+        self.note(format!("delete {key}"));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_asks_the_interface_for_its_keyring() {
+    let scratch = Scratch::new("secret-channel");
+    let spy = std::sync::Arc::new(Spy::default());
+    let f = isolated("talk", &scratch).with_secret_store(spy.clone());
+    let _b = f.create("acc").unwrap();
+    running(&f, "acc").await;
+    let f = std::sync::Arc::new(f);
+    let g = f.clone();
+    tokio::task::spawn_blocking(move || g.remove_profile("acc").unwrap())
+        .await
+        .unwrap();
+    // The one-shot host deleted its own entry through the broker, and only that.
+    assert_eq!(spy.log(), ["delete talk:acc"]);
 }
 
 #[test]

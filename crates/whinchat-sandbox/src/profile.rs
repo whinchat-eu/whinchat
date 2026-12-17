@@ -17,7 +17,7 @@ pub enum NetPolicy {
 /// Which system call allow-list a profile uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyscallSet {
-    /// The workload of a backend host (tokio, rustls, keyring over D-Bus), by
+    /// The workload of a backend host (tokio, rustls; its secrets come from the interface), by
     /// backend id; unknown ids get the common list.
     Host(String),
     /// Reading and writing two pipes and computing: the decoder.
@@ -59,11 +59,10 @@ pub struct Profile {
     pub rw_files: Vec<PathBuf>,
     /// Folders whose entries may be listed (names only, no file is readable).
     pub list_dirs: Vec<PathBuf>,
-    /// Unix sockets the process may connect to (the session bus).
+    /// Unix sockets the process may connect to (a local resolver; never the session bus).
     pub unix_sockets: Vec<PathBuf>,
     pub net: NetPolicy,
-    /// Abstract unix sockets of other processes are out of reach (the host
-    /// must keep them when the session bus has an abstract address).
+    /// Abstract unix sockets of other processes are out of reach.
     pub scope_abstract_unix: bool,
     pub syscalls: SyscallSet,
     /// `RLIMIT_NOFILE`, soft and hard.
@@ -106,7 +105,8 @@ impl Profile {
     /// The profile of the host of `setup.backend`: the account's own folders
     /// (`<XDG dir>/whinchat` for config, data, cache, state and runtime, which
     /// the function creates with mode 0700), the system's read-only files, the
-    /// session bus socket, and TCP to 443, the port of the server the person
+    /// local resolver's socket (not the session bus: the host gets its secrets
+    /// from the interface), and TCP to 443, the port of the server the person
     /// named and the ports of a configured proxy.
     ///
     /// # Errors
@@ -159,16 +159,10 @@ impl Profile {
         ports.sort_unstable();
         ports.dedup();
 
-        let mut unix_sockets: Vec<PathBuf> = SYSTEM_SOCKETS.iter().map(PathBuf::from).collect();
-        let bus = env("DBUS_SESSION_BUS_ADDRESS")
-            .map_or_else(String::new, |a| a.to_string_lossy().into_owned());
-        unix_sockets.extend(bus_socket_paths(&bus));
-        if let (true, Some(run)) = (bus.is_empty(), env("XDG_RUNTIME_DIR")) {
-            unix_sockets.push(Path::new(&run).join("bus"));
-        }
-        // An abstract address cannot be named in a file rule; its scope stays
-        // open then.
-        let abstract_bus = bus.contains("unix:abstract=");
+        // Only the local resolver's socket. Not the session bus (its Secret
+        // Service would give a compromised host every secret of the user's
+        // keyring, and other services a way out of the sandbox).
+        let unix_sockets: Vec<PathBuf> = SYSTEM_SOCKETS.iter().map(PathBuf::from).collect();
 
         Ok(Self {
             name: setup.backend.clone(),
@@ -178,7 +172,7 @@ impl Profile {
             list_dirs,
             unix_sockets,
             net: NetPolicy::ConnectPorts(ports),
-            scope_abstract_unix: !abstract_bus,
+            scope_abstract_unix: true,
             syscalls: SyscallSet::Host(setup.backend.clone()),
             max_open_files: 4096,
             address_space: 16 << 30,
@@ -305,20 +299,6 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         .create(dir)
 }
 
-/// The socket paths in a D-Bus address (`unix:path=/run/user/1000/bus,guid=..`;
-/// several addresses are separated by `;`).
-#[must_use]
-pub fn bus_socket_paths(address: &str) -> Vec<PathBuf> {
-    address
-        .split(';')
-        .filter_map(|a| a.strip_prefix("unix:"))
-        .flat_map(|rest| rest.split(','))
-        .filter_map(|kv| kv.strip_prefix("path="))
-        .filter(|p| p.starts_with('/'))
-        .map(PathBuf::from)
-        .collect()
-}
-
 /// The port of a server or proxy address as a person types it: with or without
 /// a scheme, with a user part or an IPv6 literal. `None` when the address has
 /// no port and no known default.
@@ -362,17 +342,6 @@ mod tests {
         assert_eq!(port_of_url("host:0"), None);
         assert_eq!(port_of_url("host:99999"), None);
         assert_eq!(port_of_url(""), Some(443));
-    }
-
-    #[test]
-    fn bus_paths() {
-        assert_eq!(
-            bus_socket_paths("unix:path=/run/user/1000/bus,guid=ab;unix:path=/x"),
-            [PathBuf::from("/run/user/1000/bus"), PathBuf::from("/x")]
-        );
-        assert!(bus_socket_paths("unix:abstract=/tmp/dbus-x").is_empty());
-        assert!(bus_socket_paths("unix:path=relative").is_empty());
-        assert!(bus_socket_paths("").is_empty());
     }
 
     fn env_of(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + use<> {
@@ -423,7 +392,15 @@ mod tests {
             p.net,
             NetPolicy::ConnectPorts(vec![53, 443, 3128, 8443, 9000])
         );
-        assert!(p.unix_sockets.contains(&PathBuf::from("/run/user/7/bus")));
+        // The session bus is not on the list, whatever the environment says.
+        assert!(
+            p.unix_sockets
+                .iter()
+                .all(|s| !s.to_string_lossy().contains("/bus")),
+            "{:?}",
+            p.unix_sockets
+        );
+        assert_eq!(p.unix_sockets, [PathBuf::from(SYSTEM_SOCKETS[0])]);
         assert!(p.scope_abstract_unix);
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -491,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn an_abstract_bus_keeps_the_abstract_scope_open() {
+    fn an_abstract_bus_address_changes_nothing() {
         let tmp = std::env::temp_dir().join(format!("whinchat-sbx-abs-{}", std::process::id()));
         let env = env_of(&[
             ("XDG_DATA_HOME", tmp.to_str().unwrap()),
@@ -505,7 +482,8 @@ mod tests {
             &env,
         )
         .unwrap();
-        assert!(!p.scope_abstract_unix);
+        // The abstract scope is always on: no abstract socket of another process.
+        assert!(p.scope_abstract_unix);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

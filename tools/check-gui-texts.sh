@@ -16,6 +16,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family level- unprotected-hint encrypted-hint e2e-hint quantum-hint unknown-hint
   family account-state- connecting connected reconnecting offline blocked
   family process-state- starting running restarting failed stopped
+  family process-sandbox- active files-only calls-only unsupported off developer
   family category- account messages contacts presence files calendar metadata
   family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates plugins
   family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint
@@ -39,6 +40,12 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family attach-kind- image document audio video other
   family calendar-status- ok loading off blocked denied error
   family calendar-error- network rate-limited sign-in insecure service
+  family calendar-refused- off no-write unavailable no-calendar unknown mirrored series hidden no-version title place too-long time token
+  family calendar-result- create update delete
+  family calendar-confirm-note- create update delete
+  family calendar-confirm-title- create update delete
+  family calendar-confirm- create update delete
+  family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
   family plugin-perm- log http-get
   family plugin-grant- log http

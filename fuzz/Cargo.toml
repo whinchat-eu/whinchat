@@ -162,6 +162,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "secret_frame"
+path = "fuzz_targets/secret_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "decoder_frame"
 path = "fuzz_targets/decoder_frame.rs"
 test = false
@@ -178,6 +185,13 @@ bench = false
 [[bin]]
 name = "ical_parse"
 path = "fuzz_targets/ical_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ical_generate"
+path = "fuzz_targets/ical_generate.rs"
 test = false
 doc = false
 bench = false

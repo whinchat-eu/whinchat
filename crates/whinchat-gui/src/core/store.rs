@@ -123,6 +123,9 @@ pub struct AccountMeta {
     pub placeholder: bool,
     /// Calendar mirroring from this account to others, one entry per target.
     pub calendar_pairs: Vec<CalendarPair>,
+    /// The person may create, change and delete appointments of this account from
+    /// the calendar view, each after a confirmation. Default off; never exported.
+    pub calendar_edit: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -253,6 +256,7 @@ impl AccountMeta {
             sync_in: false,
             placeholder: false,
             calendar_pairs: Vec::new(),
+            calendar_edit: false,
         }
     }
 
@@ -265,6 +269,7 @@ impl AccountMeta {
             "disabledFeatures": self.disabled_features,
             "syncOut": self.sync_out, "syncIn": self.sync_in, "placeholder": self.placeholder,
             "calendarPairs": self.calendar_pairs.iter().map(CalendarPair::to_json).collect::<Vec<_>>(),
+            "calendarEdit": self.calendar_edit,
         })
     }
 
@@ -290,6 +295,7 @@ impl AccountMeta {
         m.sync_out = flag("syncOut", false);
         m.sync_in = flag("syncIn", false);
         m.placeholder = flag("placeholder", false);
+        m.calendar_edit = flag("calendarEdit", false);
         for p in v
             .get("calendarPairs")
             .and_then(Value::as_array)

@@ -25,7 +25,7 @@ mod messaging;
 mod notifications;
 
 use super::backup::{self, Backup, Parsed};
-use super::process::{Control, Phase};
+use super::process::{Control, Phase, SandboxStatus};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
 use super::state::{AccState, Init, SelectJob, State, now_ms, presence_from_name};
@@ -147,6 +147,9 @@ struct Inner {
     update_provider: Option<Arc<dyn ReleaseProvider>>,
     /// What `update-state.json` holds.
     update_stored: Mutex<Stored>,
+    /// `update_stored` changed since it was last written; queued writes of an
+    /// unchanged state do nothing, so none can overwrite a later edit of the file.
+    update_dirty: std::sync::atomic::AtomicBool,
     /// A request is under way.
     checking: std::sync::atomic::AtomicBool,
     /// The version of this program.
@@ -859,7 +862,8 @@ impl Inner {
                 // The host reports its sandbox in the handshake, so a running
                 // process has one to show.
                 if running && let Some(report) = control.sandbox_report(&profile) {
-                    inner.update(|s| s.set_sandbox(&k, &report.summary()));
+                    let status = SandboxStatus::of(&report);
+                    inner.update(|s| s.set_sandbox(&k, status));
                 }
                 if rx.changed().await.is_err() {
                     break;
@@ -1241,18 +1245,15 @@ impl Inner {
     // ---- the update check ----
 
     fn save_update_state(self: &Arc<Self>) {
-        let Some(path) = self.paths.update_state.clone() else {
-            return;
-        };
+        self.update_dirty.store(true, Ordering::SeqCst);
         let (inner, epoch) = (self.clone(), self.epoch());
         self.rt.spawn_blocking(move || {
             let _io = lock(&inner.io);
-            if inner.epoch() != epoch {
-                return;
-            }
-            let stored = lock(&inner.update_stored).clone();
-            if stored.save(&path).is_err() {
-                tracing::warn!("the update state could not be written");
+            if inner.epoch() == epoch {
+                inner.write_update_state();
+            } else {
+                // The data was wiped meanwhile: nothing may bring the file back.
+                inner.update_dirty.store(false, Ordering::SeqCst);
             }
         });
     }
@@ -1301,6 +1302,21 @@ impl Inner {
             _ => {}
         }
         self.sync_plugins_view();
+    }
+
+    /// Writes the state when it changed. The caller holds `io`.
+    fn write_update_state(&self) {
+        let Some(path) = &self.paths.update_state else {
+            return;
+        };
+        if !self.update_dirty.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        let stored = lock(&self.update_stored).clone();
+        if stored.save(path).is_err() {
+            self.update_dirty.store(true, Ordering::SeqCst);
+            tracing::warn!("the update state could not be written");
+        }
     }
 
     fn sync_update_view(&self) {
@@ -1964,6 +1980,9 @@ impl Inner {
                     // none can bring a file back.
                     let defaults = Settings::defaults(io.lang_env.as_deref());
                     *lock(&io.saved) = defaults.clone();
+                    // The check is off again; nothing may write its state back.
+                    *lock(&io.update_stored) = Stored::default();
+                    io.update_dirty.store(false, Ordering::SeqCst);
                     io.notify_reload(&defaults);
                     io.update(|s| {
                         s.reset(&defaults);
@@ -2328,6 +2347,7 @@ impl Core {
             adopt: Mutex::new(None),
             update_provider: config.release_provider,
             update_stored: Mutex::new(stored_update.clone()),
+            update_dirty: std::sync::atomic::AtomicBool::new(false),
             checking: std::sync::atomic::AtomicBool::new(false),
             app_version,
             cache,
@@ -2457,6 +2477,10 @@ impl Core {
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
         self.inner.drafts.flush();
+        {
+            let _io = lock(&self.inner.io);
+            self.inner.write_update_state();
+        }
         if let Some(w) = &self.inner.cache {
             w.flush();
             w.cache.checkpoint();

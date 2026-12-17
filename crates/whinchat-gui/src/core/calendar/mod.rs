@@ -5,6 +5,8 @@
 //!   with the account's colour and abbreviation; cached per account in memory
 //!   only (never written to disk), with a refresh policy.
 //! - [`conflicts`]: overlaps between events of different accounts.
+//! - [`edit`]: creating, changing and deleting appointments from the view: the
+//!   checks, and the proposal that waits for the person's confirmation.
 //! - [`marker`]: the origin marker of a mirrored event: a hash of the source
 //!   account and the source event, never the source's details.
 //! - [`sync`]: the mirroring. A pure planner over what both calendars hold, and
@@ -37,6 +39,7 @@
 pub mod access;
 pub mod agenda;
 pub mod conflicts;
+pub mod edit;
 pub mod marker;
 pub mod settings;
 pub mod sync;

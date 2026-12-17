@@ -581,3 +581,104 @@ fn nothing_panics_on_scrambled_input() {
         }
     }
 }
+
+#[test]
+fn hostile_text_stays_inside_its_property() {
+    let evil = "a\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:evil\r\n\u{2028}ATTENDEE:mailto:x@example.invalid;\\\n";
+    let ev = CalendarEvent {
+        title: Some(evil.into()),
+        location: Some(evil.into()),
+        origin_marker: Some(evil.into()),
+        start_ms: ms(2026, 12, 16, 9, 0),
+        end_ms: ms(2026, 12, 16, 10, 0),
+        ..CalendarEvent::default()
+    };
+    let text = new_object(&ev, evil, 0);
+    // Every line is a property of the one event, or its frame, or a fold.
+    let root = parse(&text).unwrap();
+    let v = &root.children[0].children;
+    assert_eq!(v.len(), 1, "{text}");
+    assert_eq!(
+        v[0].prop("UID").unwrap().value,
+        "a--END-VEVENT--BEGIN-VEVENT--UID-evil---ATTENDEE-mailto-x@example.invalid---"
+    );
+    assert!(v[0].prop("ATTENDEE").is_none() && v[0].prop("ORGANIZER").is_none());
+    assert_eq!(v[0].children.len(), 0);
+    assert_eq!(roundtrip(&ev), Ok(()));
+    // A UID that is nothing becomes a fixed one.
+    assert!(new_object(&ev, "", 0).contains("UID:wc-event\r\n"));
+}
+
+/// A small deterministic generator (xorshift).
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % n as u64).unwrap()
+    }
+
+    /// Awkward text, or nothing.
+    fn text(&mut self, max: usize) -> Option<String> {
+        let alphabet: Vec<char> =
+            "ab Z,;:\\\"=\r\n\t\u{0}\u{7}\u{85}\u{2028}\u{2029}\u{e4}\u{1f600}N\\n-.@"
+                .chars()
+                .collect();
+        (self.next(4) > 0).then(|| {
+            (0..self.next(max))
+                .map(|_| alphabet[self.next(alphabet.len())])
+                .collect()
+        })
+    }
+}
+
+#[test]
+fn what_the_writer_writes_reads_back_as_the_same_event() {
+    let mut r = Rng(0x2545_f491_4f6c_dd1d);
+    for round in 0..500 {
+        let all_day = r.next(3) == 0;
+        let start = i64::try_from(r.next(200_000_000)).unwrap() * 10_000 + 86_400_000;
+        let (start, end) = if all_day {
+            let s = start / DAY_MS * DAY_MS;
+            (s, s + DAY_MS * (1 + i64::try_from(r.next(5)).unwrap()))
+        } else {
+            (start, start + i64::try_from(r.next(100_000_000)).unwrap())
+        };
+        let ev = CalendarEvent {
+            title: r.text(60),
+            location: r.text(120),
+            origin_marker: r.text(40),
+            start_ms: start,
+            end_ms: end,
+            all_day,
+            busy_status: [
+                BusyStatus::Free,
+                BusyStatus::Tentative,
+                BusyStatus::Busy,
+                BusyStatus::OutOfOffice,
+                BusyStatus::Unknown,
+            ][r.next(5)],
+            ..CalendarEvent::default()
+        };
+        assert_eq!(roundtrip(&ev), Ok(()), "round {round}");
+    }
+}
+
+#[test]
+fn events_of_a_series_are_marked_recurring() {
+    let one = wrap("BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261216T090000Z\r\nEND:VEVENT\r\n");
+    assert!(all(&one, WIDE).iter().all(|i| !i.event.recurring));
+    let series = wrap(
+        "BEGIN:VEVENT\r\nUID:s\r\nDTSTART:20261216T090000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\n",
+    );
+    let got = all(&series, WIDE);
+    assert_eq!(got.len(), 3);
+    assert!(got.iter().all(|i| i.event.recurring));
+    // A rule the reader cannot expand still marks its first instance.
+    let odd = wrap(
+        "BEGIN:VEVENT\r\nUID:o\r\nDTSTART:20261216T090000Z\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n",
+    );
+    assert!(all(&odd, WIDE).iter().all(|i| i.event.recurring));
+}

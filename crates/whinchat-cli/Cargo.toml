@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-backend-corp = { path = "../whinchat-backend-corp" }
+# The system keyring (this program runs the backend itself and may use the session bus).
+whinchat-keyring = { path = "../whinchat-keyring" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 futures = "0.3"

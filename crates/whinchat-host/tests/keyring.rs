@@ -1,9 +1,12 @@
-//! The keyring path of a sandboxed host, for real: a private D-Bus session
-//! with `gnome-keyring-daemon` as Secret Service (never the user's own), and
-//! a child process that puts the talk host's sandbox on itself and then stores,
-//! reads and deletes a throw-away secret through the same client the backends
-//! use. Skips with a message when `dbus-daemon`, `gnome-keyring-daemon` or the
-//! sandbox is missing.
+//! The secret path of a sandboxed host, for real: a private D-Bus session with
+//! `gnome-keyring-daemon` as Secret Service (never the user's own) on the
+//! interface's side, and a child process that puts the talk host's sandbox on
+//! itself and then stores, reads and deletes a throw-away secret through the
+//! secret broker (`whinchat_ipc::secrets`), the only way a host gets at the
+//! keyring. The child has no session bus: before the sandbox it can connect to
+//! the bus socket (control), inside it cannot. It also asks for keys of other
+//! accounts and gets refused. Skips with a message when `dbus-daemon`,
+//! `gnome-keyring-daemon` or the sandbox is missing.
 //!
 //! `harness = false`: the child must be a plain process with no test threads.
 
@@ -23,10 +26,23 @@ fn main() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::io::Write as _;
+    use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::net::UnixStream;
+    use std::os::unix::process::CommandExt as _;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    use whinchat_ipc::secrets::{Broker, BrokerClient};
+    use whinchat_keyring::DirectStore;
+    use whinchat_protocol::secrets::{SecretErrorKind, SecretStore as _, SecretValue};
+
+    /// The key of the host's own account (`talk` backend, profile `sbx`).
+    const MY_KEY: &str = "talk:sbx";
+    /// The key of another account of the same backend.
+    const OTHER_KEY: &str = "talk:sbx-other";
 
     fn have(tool: &str) -> bool {
         std::env::var_os("PATH")
@@ -105,15 +121,31 @@ mod linux {
         gk.stdin.take().unwrap().write_all(b"\n").unwrap();
         let _gk = Kill(gk);
 
-        // The child: its own folders and the bus are the only paths it has.
+        // The interface's side: the direct keyring on the private bus, behind the
+        // broker for the account `sbx` of the talk backend.
+        // SAFETY: the only thread so far; the process has not started another.
+        unsafe { std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &address) };
+        let store = wait_for_keyring();
+        // Another account's secret, planted directly: the host must not reach it.
+        store
+            .set(OTHER_KEY, &SecretValue::new("synthetic-other-account"))
+            .unwrap();
+        let (mine, theirs) = UnixStream::pair().unwrap();
+        let broker = Broker::new(store.clone(), "talk", "sbx");
+        let served = whinchat_ipc::secrets::spawn(mine, broker).unwrap();
+
+        // The child: its own folders are the only paths it has, and the bus
+        // address is not in its environment (the path is only for the control).
         let own = |d: &str| {
             let p = root.join("xdg").join(d);
             std::fs::create_dir_all(&p).unwrap();
             p
         };
         let mode = std::env::var("KEYRING_MODE").unwrap_or_else(|_| "enforce".into());
-        let out = Command::new(std::env::current_exe().unwrap())
-            .arg("--child")
+        let fd = theirs.as_raw_fd();
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.arg("--child")
+            .arg(format!("--secret-fd={fd}"))
             .env_clear()
             .env("HOME", root.join("home"))
             .env("XDG_CONFIG_HOME", own("config"))
@@ -121,10 +153,24 @@ mod linux {
             .env("XDG_CACHE_HOME", own("cache"))
             .env("XDG_STATE_HOME", own("state"))
             .env("XDG_RUNTIME_DIR", &run)
-            .env("DBUS_SESSION_BUS_ADDRESS", &address)
-            .env("KEYRING_MODE", mode)
-            .output()
-            .unwrap();
+            .env("KEYRING_TEST_BUS", &bus)
+            .env("KEYRING_MODE", mode);
+        // SAFETY: only `fcntl` runs in the child between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let out = cmd.output().unwrap();
+        drop(theirs);
+        let _ = served.join();
+        // What the child did not touch is still there; what it made is gone.
+        let still = store.get(OTHER_KEY).unwrap();
+        let gone = store.get(MY_KEY).unwrap();
+        let _ = store.delete(OTHER_KEY);
         drop(daemon);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -135,10 +181,38 @@ mod linux {
             out.status
         );
         assert!(stdout.contains("seccomp Kill"), "{stdout}");
+        assert_eq!(
+            still.as_ref().map(SecretValue::expose),
+            Some("synthetic-other-account"),
+            "the other account's secret changed"
+        );
+        assert!(
+            gone.is_none(),
+            "the host's throw-away secret is still there"
+        );
         println!(
-            "keyring round trip inside the sandbox: ok ({})",
+            "secret round trip through the broker inside the sandbox: ok ({})",
             stdout.lines().next().unwrap_or("")
         );
+    }
+
+    /// The direct keyring on the private bus, once the daemon owns its name.
+    fn wait_for_keyring() -> Arc<DirectStore> {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            // A store that failed to open stays closed: a new one each time.
+            let store = Arc::new(DirectStore::new());
+            if store.available()
+                && store
+                    .set("sbx-probe", &SecretValue::new("synthetic-probe"))
+                    .is_ok()
+            {
+                let _ = store.delete("sbx-probe");
+                return store;
+            }
+            assert!(Instant::now() < end, "the private keyring did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     fn wait_for(path: &Path) {
@@ -152,8 +226,20 @@ mod linux {
     /// Runs inside the sandbox. The secret is made up and goes to the private
     /// keyring only; the entry is removed at the end.
     pub fn child() -> i32 {
+        let fd: i32 = std::env::args()
+            .find_map(|a| a.strip_prefix("--secret-fd=").and_then(|n| n.parse().ok()))
+            .expect("--secret-fd");
+        // SAFETY: first thing in the process; no thread exists yet.
+        unsafe { whinchat_sandbox::close_inherited_fds_except(&[fd]) };
+        let bus = std::env::var("KEYRING_TEST_BUS").expect("KEYRING_TEST_BUS");
+        // Control: without the sandbox the bus socket can be reached.
+        if UnixStream::connect(&bus).is_err() {
+            println!("CONTROL-FAILED the bus is not reachable even without the sandbox");
+            return 2;
+        }
         let setup = whinchat_sandbox::HostSetup {
             backend: "talk".into(),
+            profile: "sbx".into(),
             ..whinchat_sandbox::HostSetup::default()
         };
         let profile =
@@ -169,52 +255,54 @@ mod linux {
                 return 3;
             }
         }
-        // The daemon needs a moment to own its name on the bus.
-        let end = Instant::now() + Duration::from_secs(15);
-        let store = loop {
-            match dbus_secret_service_keyring_store::Store::new() {
-                Ok(s) => break s,
-                Err(_) if Instant::now() < end => {
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                Err(e) => {
-                    println!("NO-STORE {e}");
+        // Inside: no connection to the session bus (Landlock, or, before ABI 9,
+        // no unix socket at all).
+        if mode == whinchat_sandbox::Mode::Enforce {
+            match UnixStream::connect(&bus) {
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
+                other => {
+                    println!("BUS-REACHABLE {:?}", other.map(|_| ()));
                     return 4;
                 }
             }
-        };
-        keyring_core::set_default_store(store);
-        let name = format!("talk:sbx-throwaway-{}", std::process::id());
-        let secret = format!("throwaway-secret-{}", std::process::id());
-        let entry = keyring_core::Entry::new("whinchat-sandbox-test", &name).unwrap();
-        let end = Instant::now() + Duration::from_secs(15);
-        loop {
-            match entry.set_password(&secret) {
-                Ok(()) => break,
-                Err(e) if Instant::now() < end => {
-                    let _ = e;
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                Err(e) => {
-                    println!("SET-FAILED {e}");
-                    return 5;
-                }
-            }
         }
-        match entry.get_password() {
-            Ok(p) if p == secret => {}
+        // SAFETY: the parent gave this process the descriptor for this purpose.
+        let stream = unsafe { whinchat_ipc::fd::stream_from_inherited_fd(fd) }.unwrap();
+        let client = BrokerClient::new(stream);
+        if !client.available() {
+            println!("NO-KEYRING");
+            return 5;
+        }
+        let secret = format!("throwaway-secret-{}", std::process::id());
+        if let Err(e) = client.set(MY_KEY, &SecretValue::new(&secret)) {
+            println!("SET-FAILED {e}");
+            return 6;
+        }
+        match client.get(MY_KEY) {
+            Ok(Some(v)) if v.expose() == secret => {}
             other => {
                 println!("GET-FAILED {}", other.is_ok());
-                return 6;
+                return 7;
             }
         }
-        if let Err(e) = entry.delete_credential() {
-            println!("DELETE-FAILED {e}");
-            return 7;
+        // Other accounts' and other apps' keys are refused, and not changed.
+        for key in [OTHER_KEY, "matrix:sbx", "cache:x", "teams-tokens", "talk:"] {
+            let denied = |e: Result<_, whinchat_protocol::secrets::SecretError>| matches!(e, Err(e) if e.kind == SecretErrorKind::Denied);
+            if !denied(client.get(key).map(|_| ()))
+                || !denied(client.set(key, &SecretValue::new("x")))
+                || !denied(client.delete(key))
+            {
+                println!("NOT-DENIED {key}");
+                return 8;
+            }
         }
-        if !matches!(entry.get_password(), Err(keyring_core::Error::NoEntry)) {
+        if let Err(e) = client.delete(MY_KEY) {
+            println!("DELETE-FAILED {e}");
+            return 9;
+        }
+        if !matches!(client.get(MY_KEY), Ok(None)) {
             println!("STILL-THERE");
-            return 8;
+            return 10;
         }
         println!("KEYRING-OK");
         0

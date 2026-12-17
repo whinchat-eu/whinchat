@@ -77,4 +77,9 @@ pub struct CalendarEvent {
     /// where the service allows, and the interface keeps its own record where
     /// it does not.
     pub origin_marker: Option<String>,
+    /// One appointment of a repeating series (an instance or an exception), or
+    /// the series itself. Such an event is not changed or deleted on its own
+    /// through this interface. Set by the backend when it reads.
+    #[serde(default)]
+    pub recurring: bool,
 }

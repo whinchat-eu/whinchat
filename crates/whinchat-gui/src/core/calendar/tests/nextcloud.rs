@@ -166,7 +166,7 @@ async fn alices_events_become_busy_blocks_in_bobs_calendar_and_follow_her_change
         .unwrap();
     moved.start_ms = t(30);
     moved.end_ms = t(32);
-    alice.update_event(&moved).await.unwrap();
+    let moved = alice.update_event(&moved).await.unwrap();
     let r = engine.run_pair(&alice, &bob, &run(Mode::Apply), t(0)).await;
     assert!(r.is_clean() && r.updated == 1 && r.created == 0, "{r:?}");
     let got = blocks(&bob).await;
@@ -185,7 +185,7 @@ async fn alices_events_become_busy_blocks_in_bobs_calendar_and_follow_her_change
 
     // Delete: the block goes, bob's event stays.
     alice
-        .delete_event(&moved.calendar_id, &made.id, None)
+        .delete_event(&moved.calendar_id, &made.id, moved.etag.as_deref())
         .await
         .unwrap();
     let r = engine.run_pair(&alice, &bob, &run(Mode::Apply), t(0)).await;
@@ -193,7 +193,7 @@ async fn alices_events_become_busy_blocks_in_bobs_calendar_and_follow_her_change
     assert!(blocks(&bob).await.is_empty());
     let still = bob.list_events(window()).await.unwrap();
     assert!(still.iter().any(|e| e.id == own.id));
-    bob.delete_event(&own.calendar_id, &own.id, None)
+    bob.delete_event(&own.calendar_id, &own.id, own.etag.as_deref())
         .await
         .unwrap();
 }

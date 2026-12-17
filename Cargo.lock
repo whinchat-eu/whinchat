@@ -5982,12 +5982,10 @@ version = "0.1.0"
 dependencies = [
  "aes 0.9.4",
  "anyhow",
- "apple-native-keyring-store",
  "ashpd",
  "base64 0.23.1",
  "bytes",
  "ctr",
- "dbus-secret-service-keyring-store",
  "directories",
  "flate2",
  "futures",
@@ -5999,7 +5997,6 @@ dependencies = [
  "icu_list",
  "icu_locale_core",
  "jiff",
- "keyring-core",
  "libc",
  "regex",
  "reqwest",
@@ -6020,20 +6017,17 @@ dependencies = [
  "url",
  "uuid",
  "whinchat-protocol",
+ "whinchat-redact",
  "whinchat-tls",
- "windows-native-keyring-store",
 ]
 
 [[package]]
 name = "whinchat-backend-matrix"
 version = "0.1.0"
 dependencies = [
- "apple-native-keyring-store",
- "dbus-secret-service-keyring-store",
  "directories",
  "futures",
  "getrandom 0.4.3",
- "keyring-core",
  "matrix-sdk",
  "mime",
  "reqwest",
@@ -6046,20 +6040,16 @@ dependencies = [
  "url",
  "whinchat-protocol",
  "whinchat-tls",
- "windows-native-keyring-store",
 ]
 
 [[package]]
 name = "whinchat-backend-selfhosted"
 version = "0.1.0"
 dependencies = [
- "apple-native-keyring-store",
  "base64 0.23.1",
- "dbus-secret-service-keyring-store",
  "directories",
  "futures",
  "jiff",
- "keyring-core",
  "libc",
  "quick-xml",
  "reqwest",
@@ -6071,25 +6061,20 @@ dependencies = [
  "url",
  "whinchat-protocol",
  "whinchat-tls",
- "windows-native-keyring-store",
 ]
 
 [[package]]
 name = "whinchat-backend-telegram"
 version = "0.1.0"
 dependencies = [
- "apple-native-keyring-store",
  "base64 0.23.1",
- "dbus-secret-service-keyring-store",
  "directories",
  "futures",
- "keyring-core",
  "libc",
  "serde",
  "serde_json",
  "tokio",
  "whinchat-protocol",
- "windows-native-keyring-store",
 ]
 
 [[package]]
@@ -6104,6 +6089,7 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "whinchat-backend-corp",
+ "whinchat-keyring",
  "whinchat-protocol",
 ]
 
@@ -6150,8 +6136,10 @@ dependencies = [
  "whinchat-backend-selfhosted",
  "whinchat-backend-telegram",
  "whinchat-ipc",
+ "whinchat-keyring",
  "whinchat-plugins",
  "whinchat-protocol",
+ "whinchat-redact",
  "whinchat-sandbox",
  "whinchat-tls",
  "windows-native-keyring-store",
@@ -6162,9 +6150,7 @@ dependencies = [
 name = "whinchat-host"
 version = "0.1.0"
 dependencies = [
- "dbus-secret-service-keyring-store",
  "futures",
- "keyring-core",
  "libc",
  "tokio",
  "whinchat-backend-corp",
@@ -6172,6 +6158,7 @@ dependencies = [
  "whinchat-backend-selfhosted",
  "whinchat-backend-telegram",
  "whinchat-ipc",
+ "whinchat-keyring",
  "whinchat-protocol",
  "whinchat-sandbox",
 ]
@@ -6185,8 +6172,22 @@ dependencies = [
  "postcard",
  "serde",
  "tokio",
+ "tracing",
  "whinchat-protocol",
  "whinchat-sandbox",
+ "zeroize",
+]
+
+[[package]]
+name = "whinchat-keyring"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "dbus-secret-service-keyring-store",
+ "keyring-core",
+ "tracing",
+ "whinchat-protocol",
+ "windows-native-keyring-store",
 ]
 
 [[package]]
@@ -6221,12 +6222,23 @@ dependencies = [
 name = "whinchat-protocol"
 version = "0.1.0"
 dependencies = [
+ "directories",
  "fluent-bundle",
  "futures-core",
  "serde",
  "serde_json",
  "tokio",
  "unic-langid",
+ "zeroize",
+]
+
+[[package]]
+name = "whinchat-redact"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "tracing-subscriber",
 ]
 
 [[package]]

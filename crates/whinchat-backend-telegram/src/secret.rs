@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use whinchat_protocol::{Error, ErrorKind, Result};
 
-const KEYRING_SERVICE: &str = "whinchat";
 const API_ENTRY: &str = "telegram-api";
 
 pub const ENV_API_ID: &str = "WHINCHAT_TELEGRAM_API_ID";
@@ -179,24 +178,19 @@ impl SecretStore for MemoryStore {
     }
 }
 
-struct KeyringStore(keyring_core::Entry);
+struct KeyringStore(whinchat_protocol::secrets::Entry);
 
 impl SecretStore for KeyringStore {
     fn get(&self) -> std::result::Result<Option<String>, String> {
-        match self.0.get_password() {
-            Ok(v) => Ok(Some(v)),
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+        self.0
+            .get()
+            .map(|v| v.map(whinchat_protocol::secrets::SecretValue::into_string))
     }
     fn set(&self, value: &str) -> std::result::Result<(), String> {
-        self.0.set_password(value).map_err(|e| e.to_string())
+        self.0.set(value)
     }
     fn delete(&self) -> std::result::Result<(), String> {
-        match self.0.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+        self.0.delete()
     }
     fn is_keyring(&self) -> bool {
         true
@@ -204,12 +198,10 @@ impl SecretStore for KeyringStore {
 }
 
 fn open_entry(name: &str) -> Box<dyn SecretStore> {
-    if init_keyring_store()
-        && let Ok(entry) = keyring_core::Entry::new(KEYRING_SERVICE, name)
-    {
-        return Box::new(KeyringStore(entry));
+    match whinchat_protocol::secrets::Entry::open(name) {
+        Some(entry) => Box::new(KeyringStore(entry)),
+        None => Box::new(MemoryStore::default()),
     }
-    Box::new(MemoryStore::default())
 }
 
 /// The store of the database key of `profile`: its keyring entry, or memory.
@@ -226,35 +218,6 @@ pub fn new_database_key() -> Result<String> {
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|_| Error::new(ErrorKind::Service, "no source of random numbers"))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
-}
-
-/// Sets keyring-core's default credential store for the platform, once (the
-/// same stores as the other backends).
-fn init_keyring_store() -> bool {
-    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STORE.get_or_init(|| {
-        if keyring_core::get_default_store().is_some() {
-            return true;
-        }
-        #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new();
-        #[cfg(target_os = "windows")]
-        let store = windows_native_keyring_store::Store::new();
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let store = dbus_secret_service_keyring_store::Store::new();
-        #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
-        if let Ok(store) = store {
-            keyring_core::set_default_store(store);
-            true
-        } else {
-            false
-        }
-        #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
-        false
-    })
 }
 
 #[cfg(test)]

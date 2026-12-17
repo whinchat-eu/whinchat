@@ -12,8 +12,6 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-const KEYRING_SERVICE: &str = "whinchat";
-
 /// A secret string that never prints.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -97,70 +95,32 @@ impl SecretStore for MemoryStore {
     }
 }
 
-struct KeyringStore(keyring_core::Entry);
+struct KeyringStore(whinchat_protocol::secrets::Entry);
 
 impl SecretStore for KeyringStore {
     fn get(&self) -> Result<Option<String>, String> {
-        match self.0.get_password() {
-            Ok(j) => Ok(Some(j)),
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+        self.0
+            .get()
+            .map(|v| v.map(whinchat_protocol::secrets::SecretValue::into_string))
     }
     fn set(&self, json: &str) -> Result<(), String> {
-        self.0.set_password(json).map_err(|e| e.to_string())
+        self.0.set(json)
     }
     fn delete(&self) -> Result<(), String> {
-        match self.0.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+        self.0.delete()
     }
     fn is_keyring(&self) -> bool {
         true
     }
 }
 
-/// The keyring entry of `profile`, or a memory store when the platform has
-/// no usable keyring.
+/// The keyring entry of `profile`, or a memory store when there is no usable
+/// keyring (none installed in `whinchat_protocol::secrets`, or it does not work).
 pub fn open(profile: &str) -> Box<dyn SecretStore> {
-    if init_keyring_store()
-        && let Ok(entry) = keyring_core::Entry::new(KEYRING_SERVICE, &format!("matrix:{profile}"))
-    {
-        return Box::new(KeyringStore(entry));
+    match whinchat_protocol::secrets::Entry::open(&format!("matrix:{profile}")) {
+        Some(entry) => Box::new(KeyringStore(entry)),
+        None => Box::new(MemoryStore::default()),
     }
-    Box::new(MemoryStore::default())
-}
-
-/// Sets keyring-core's default credential store for the platform, once
-/// (the same stores as whinchat-backend-corp: Secret Service through libdbus
-/// on Linux, the Keychain on macOS, the Credential Manager on Windows).
-fn init_keyring_store() -> bool {
-    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STORE.get_or_init(|| {
-        // Another backend of this process may have set one already.
-        if keyring_core::get_default_store().is_some() {
-            return true;
-        }
-        #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new();
-        #[cfg(target_os = "windows")]
-        let store = windows_native_keyring_store::Store::new();
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let store = dbus_secret_service_keyring_store::Store::new();
-        #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
-        if let Ok(store) = store {
-            keyring_core::set_default_store(store);
-            true
-        } else {
-            false
-        }
-        #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
-        false
-    })
 }
 
 #[cfg(test)]
