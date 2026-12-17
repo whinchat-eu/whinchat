@@ -10,9 +10,11 @@
 //! takes both.
 
 use serde_json::Value;
+use whinchat_protocol::content::kind_of;
 use whinchat_protocol::{
-    AccountId, ConnectionState, Conversation, ConversationId, ConversationKind, Error, ErrorKind,
-    Mention, Message, MessageId, Presence, Reaction, ReplyRef, Sender,
+    AccountId, Attachment, AttachmentId, ConnectionState, Conversation, ConversationId,
+    ConversationKind, Error, ErrorKind, Mention, Message, MessageId, Presence, Reaction, ReplyRef,
+    Sender, sanitize_filename,
 };
 
 /// The `@type` of an object, `""` when it has none.
@@ -303,6 +305,120 @@ pub fn content(c: &Value) -> (String, Vec<Mention>, Vec<String>) {
     }
 }
 
+/// The file a message carries, as TDLib describes it: the `file` objects of
+/// the full file and of its preview (if there is a bitmap one), and what the
+/// sender says about it.
+pub struct Media<'a> {
+    pub file: &'a Value,
+    pub thumb: Option<&'a Value>,
+    /// Sanitised.
+    pub name: String,
+    /// The sender's claim, empty when none or not plain.
+    pub mime: String,
+    pub size: Option<u64>,
+}
+
+/// The id of the attachment of message `id`: a Telegram message carries one
+/// file, so the message names it.
+pub fn attachment_id(message: i64) -> AttachmentId {
+    AttachmentId(format!("m{message}"))
+}
+
+/// The message an attachment id names.
+pub fn attachment_message(id: &AttachmentId) -> Option<i64> {
+    let digits = id.0.strip_prefix('m')?;
+    if digits.is_empty() || digits.len() > 19 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|m| *m > 0)
+}
+
+/// `file` when it is a TDLib file object (it has an id).
+fn file_of(v: &Value) -> Option<&Value> {
+    num(&v["id"]).map(|_| v)
+}
+
+/// The preview of a `thumbnail` object, when it is a bitmap TDLib can give.
+fn bitmap_thumb(t: &Value) -> Option<&Value> {
+    matches!(
+        kind(&t["format"]),
+        "thumbnailFormatJpeg" | "thumbnailFormatPng" | "thumbnailFormatWebp"
+    )
+    .then(|| file_of(&t["file"]))
+    .flatten()
+}
+
+/// The size of a TDLib `file` object (the real one, else the expected one);
+/// `None` when unknown.
+pub fn file_size(file: &Value) -> Option<u64> {
+    [&file["size"], &file["expected_size"]]
+        .into_iter()
+        .filter_map(num)
+        .find(|s| *s > 0)
+        .and_then(|s| u64::try_from(s).ok())
+}
+
+/// The file of a media message; `None` for text and for media without a file
+/// (a location, a poll). Nothing is fetched.
+pub fn media(c: &Value) -> Option<Media<'_>> {
+    // The object that describes the file, the field of the file in it, the
+    // field of its preview, a name and a type for when the sender gave none.
+    let (key, file_key, thumb_key, name, mime) = match kind(c) {
+        "messagePhoto" => ("photo", "", "", "photo.jpg", "image/jpeg"),
+        "messageDocument" => ("document", "document", "thumbnail", "document", ""),
+        "messageVideo" => ("video", "video", "thumbnail", "video", ""),
+        "messageAudio" => ("audio", "audio", "album_cover_thumbnail", "audio", ""),
+        "messageAnimation" => ("animation", "animation", "thumbnail", "animation", ""),
+        "messageVoiceNote" => ("voice_note", "voice", "", "voice-note.ogg", "audio/ogg"),
+        "messageVideoNote" => (
+            "video_note",
+            "video",
+            "thumbnail",
+            "video-note.mp4",
+            "video/mp4",
+        ),
+        _ => return None,
+    };
+    let o = &c[key];
+    let (file, thumb) = if key == "photo" {
+        // The largest size is the photo, the smallest its preview.
+        let sizes = o["sizes"].as_array()?;
+        let area = |s: &&Value| {
+            num(&s["width"])
+                .unwrap_or(0)
+                .saturating_mul(num(&s["height"]).unwrap_or(0))
+        };
+        let full = sizes.iter().max_by_key(area)?;
+        let small = sizes
+            .iter()
+            .min_by_key(area)
+            .filter(|s| !std::ptr::eq(*s, full));
+        (
+            file_of(&full["photo"])?,
+            small.and_then(|s| file_of(&s["photo"])),
+        )
+    } else {
+        (file_of(&o[file_key])?, bitmap_thumb(&o[thumb_key]))
+    };
+    let given = o["file_name"].as_str().unwrap_or("").trim();
+    let claim = match o["mime_type"].as_str() {
+        Some(m) if !m.is_empty() => m,
+        _ => mime,
+    };
+    let claim = if claim.len() > 127 || claim.chars().any(char::is_control) {
+        ""
+    } else {
+        claim
+    };
+    Some(Media {
+        file,
+        thumb,
+        name: sanitize_filename(if given.is_empty() { name } else { given }),
+        mime: claim.to_string(),
+        size: file_size(file),
+    })
+}
+
 fn short(text: &str) -> String {
     let flat: String = text
         .chars()
@@ -361,7 +477,20 @@ pub fn message(
     let id = num(&m["id"])?;
     let chat = num(&m["chat_id"])?;
     let (user, sender_chat) = sender_ids(&m["sender_id"]);
-    let (text, mentions, attachments) = content(&m["content"]);
+    let (text, mentions, _) = content(&m["content"]);
+    let attachment_info: Vec<Attachment> = media(&m["content"])
+        .map(|f| Attachment {
+            id: attachment_id(id),
+            kind: kind_of(&f.mime, &f.name),
+            thumbnail_available: f.thumb.is_some(),
+            size: f.size,
+            mime: f.mime,
+            name: f.name,
+        })
+        .into_iter()
+        .collect();
+    // (The names of the list are the safe ones.)
+    let attachments = attachment_info.iter().map(|a| a.name.clone()).collect();
     // The quoted message: a reply in the same chat (TDLib 1.8.21 and later
     // `reply_to`, before that `reply_to_message_id`).
     let reply = {
@@ -390,7 +519,7 @@ pub fn message(
             .and_then(|d| d.checked_mul(1000)),
         attachments,
         from_me: m["is_outgoing"].as_bool().unwrap_or(false) || user.is_some_and(|u| Some(u) == me),
-        attachment_info: Vec::new(),
+        attachment_info,
         reactions: reactions(&m["interaction_info"]),
         edited: num(&m["edit_date"]).is_some_and(|d| d > 0),
         deleted: false,
@@ -610,6 +739,76 @@ mod tests {
         assert_eq!(text, "[Sticker 🙂]");
         let (text, _, _) = content(&json!({"@type": "messageChatAddMembers"}));
         assert_eq!(text, "[Unsupported message]");
+    }
+
+    #[test]
+    fn files_of_media_are_found_without_fetching_anything() {
+        let file = |id: i64, size: i64| json!({"@type": "file", "id": id, "size": size});
+        let jpeg = |id| json!({"format": {"@type": "thumbnailFormatJpeg"}, "file": file(id, 10)});
+        let v = json!({"@type": "messageVideo", "video": {"file_name": "c\u{202e}lip.mp4",
+            "mime_type": "video/mp4", "thumbnail": jpeg(2), "video": file(1, 900)}});
+        let video = media(&v).unwrap();
+        assert_eq!(
+            (video.name.as_str(), video.mime.as_str(), video.size),
+            ("clip.mp4", "video/mp4", Some(900))
+        );
+        assert_eq!(num(&video.thumb.unwrap()["id"]), Some(2));
+        // A preview that is not a bitmap is not offered; unknown sizes are None.
+        let tgs = json!({"format": {"@type": "thumbnailFormatTgs"}, "file": file(3, 5)});
+        let v = json!({"@type": "messageAudio", "audio": {"album_cover_thumbnail": tgs,
+            "audio": file(4, 0)}});
+        let audio = media(&v).unwrap();
+        assert!(audio.thumb.is_none() && audio.size.is_none() && audio.name == "audio");
+        let v = json!({"@type": "messageVoiceNote", "voice_note": {"voice": file(5, 7)}});
+        let voice = media(&v).unwrap();
+        assert_eq!(
+            (voice.name.as_str(), voice.mime.as_str()),
+            ("voice-note.ogg", "audio/ogg")
+        );
+        let v = json!({"@type": "messageVideoNote", "video_note": {"video": file(6, 7)}});
+        assert_eq!(media(&v).unwrap().name, "video-note.mp4");
+        // The photo is its largest size, the preview its smallest; one size has no preview.
+        let size = |id, w, h| json!({"photo": file(id, 1), "width": w, "height": h});
+        let v = json!({"@type": "messagePhoto", "photo": {"sizes": [
+            size(7, 90, 60), size(8, 1280, 853), size(9, 320, 213)]}});
+        let photo = media(&v).unwrap();
+        assert_eq!(
+            (num(&photo.file["id"]), num(&photo.thumb.unwrap()["id"])),
+            (Some(8), Some(7))
+        );
+        let v = json!({"@type": "messagePhoto", "photo": {"sizes": [size(7, 90, 60)]}});
+        assert!(media(&v).unwrap().thumb.is_none());
+        // Without a file, or of another kind: nothing.
+        for v in [
+            json!({"@type": "messageDocument", "document": {"file_name": "a"}}),
+            json!({"@type": "messagePhoto", "photo": {"sizes": []}}),
+            json!({"@type": "messageText"}),
+            json!(null),
+        ] {
+            assert!(media(&v).is_none());
+        }
+    }
+
+    #[test]
+    fn attachment_ids_name_their_message_and_nothing_else() {
+        assert_eq!(
+            attachment_message(&attachment_id(4_194_304)),
+            Some(4_194_304)
+        );
+        for bad in [
+            "",
+            "m",
+            "m0",
+            "m-1",
+            "m+1",
+            "m 1",
+            "1",
+            "M1",
+            "m1.0",
+            "m99999999999999999999",
+        ] {
+            assert_eq!(attachment_message(&AttachmentId(bad.into())), None, "{bad}");
+        }
     }
 
     #[test]
