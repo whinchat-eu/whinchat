@@ -45,6 +45,10 @@ pub struct Knobs {
     pub version: String,
     /// Requests are not answered (a hung TDLib).
     pub mute: bool,
+    /// A finished download is put outside TDLib's files folder.
+    pub download_outside: bool,
+    /// A finished download has one byte less than the file's size.
+    pub short_download: bool,
 }
 
 pub struct World {
@@ -56,6 +60,13 @@ pub struct World {
     chats: Vec<Value>,
     messages: HashMap<i64, Vec<Value>>,
     next_id: i64,
+    next_file: i64,
+    /// What TDLib knows of files: the remote content and name, by file id.
+    files: HashMap<i64, (String, Vec<u8>)>,
+    /// Where a downloaded file is, by file id.
+    local: HashMap<i64, std::path::PathBuf>,
+    /// What was uploaded by `sendMessage`: name and content.
+    pub uploads: Vec<(String, Vec<u8>)>,
     out: Option<Sender<String>>,
     /// Updates that follow the answer of the request that caused them.
     late: Vec<Value>,
@@ -74,6 +85,34 @@ fn text(chat: i64, id: i64, sender: i64, outgoing: bool, body: &str) -> Value {
         "sender_id": {"@type": "messageSenderUser", "user_id": sender},
         "content": {"@type": "messageText", "text": {"@type": "formattedText", "text": body,
             "entities": []}}})
+}
+
+/// A `file` object that is not on this machine.
+fn remote_file(id: i64, size: usize) -> Value {
+    json!({"@type": "file", "id": id, "size": size, "expected_size": size,
+        "local": {"@type": "localFile", "path": "", "can_be_downloaded": true,
+            "is_downloading_active": false, "is_downloading_completed": false,
+            "downloaded_size": 0},
+        "remote": {"@type": "remoteFile", "id": format!("remote-{id}"), "is_uploading_active": false,
+            "is_uploading_completed": true, "uploaded_size": size}})
+}
+
+fn with_message(chat: i64, id: i64, sender: i64, outgoing: bool, content: Value) -> Value {
+    let mut m = text(chat, id, sender, outgoing, "");
+    m["content"] = content;
+    m
+}
+
+/// What an incoming file looks like in a message.
+pub enum Media {
+    Document {
+        name: &'static str,
+        mime: &'static str,
+        bytes: Vec<u8>,
+        thumbnail: Option<Vec<u8>>,
+    },
+    /// A photo with a small and a large size.
+    Photo { small: Vec<u8>, large: Vec<u8> },
 }
 
 impl Fake {
@@ -125,6 +164,10 @@ impl Fake {
             chats,
             messages,
             next_id: 10 * STEP,
+            next_file: 100,
+            files: HashMap::new(),
+            local: HashMap::new(),
+            uploads: Vec::new(),
             out: None,
             late: Vec::new(),
         })))
@@ -169,6 +212,23 @@ impl Fake {
         m
     }
 
+    /// A message with a file arrives (the file stays on Telegram's side
+    /// until `downloadFile`).
+    pub fn incoming_media(&self, chat: i64, media: Media) -> Value {
+        let mut w = self.world();
+        let id = w.fresh_id();
+        let content = w.media_content(media);
+        let m = with_message(chat, id, ALICE, false, content);
+        w.messages.entry(chat).or_default().push(m.clone());
+        w.push(&json!({"@type": "updateNewMessage", "message": m}));
+        m
+    }
+
+    /// Where TDLib keeps downloaded files, as the backend told it.
+    pub fn files_dir(&self) -> Option<std::path::PathBuf> {
+        self.world().files_dir()
+    }
+
     /// The requests of one type, in order.
     pub fn requests_of(&self, kind: &str) -> Vec<Value> {
         self.world()
@@ -189,6 +249,52 @@ impl World {
     pub fn push(&self, v: &Value) {
         if let Some(tx) = &self.out {
             let _ = tx.send(v.to_string());
+        }
+    }
+
+    fn files_dir(&self) -> Option<std::path::PathBuf> {
+        self.params_seen
+            .last()
+            .and_then(|p| p["files_directory"].as_str())
+            .map(std::path::PathBuf::from)
+    }
+
+    fn new_file(&mut self, name: &str, bytes: Vec<u8>) -> Value {
+        self.next_file += 1;
+        let id = self.next_file;
+        let obj = remote_file(id, bytes.len());
+        self.files.insert(id, (name.to_string(), bytes));
+        obj
+    }
+
+    fn media_content(&mut self, media: Media) -> Value {
+        match media {
+            Media::Document {
+                name,
+                mime,
+                bytes,
+                thumbnail,
+            } => {
+                let file = self.new_file(name, bytes);
+                let thumb = thumbnail.map(|t| {
+                    let f = self.new_file("thumb.jpg", t);
+                    json!({"@type": "thumbnail", "format": {"@type": "thumbnailFormatJpeg"},
+                        "width": 90, "height": 90, "file": f})
+                });
+                json!({"@type": "messageDocument",
+                    "document": {"@type": "document", "file_name": name, "mime_type": mime,
+                        "thumbnail": thumb, "document": file},
+                    "caption": {"@type": "formattedText", "text": "", "entities": []}})
+            }
+            Media::Photo { small, large } => {
+                let s = self.new_file("small.jpg", small);
+                let l = self.new_file("large.jpg", large);
+                json!({"@type": "messagePhoto",
+                    "photo": {"@type": "photo", "has_stickers": false, "sizes": [
+                        {"@type": "photoSize", "type": "s", "photo": s, "width": 90, "height": 60},
+                        {"@type": "photoSize", "type": "x", "photo": l, "width": 1280, "height": 853}]},
+                    "caption": {"@type": "formattedText", "text": "", "entities": []}})
+            }
         }
     }
 
@@ -319,9 +425,36 @@ impl World {
                     return Some(Self::error(400, "CHAT_ID_INVALID"));
                 }
                 let temp = self.fresh_id() + 1; // local ids are not server ids
-                let content = &req["input_message_content"]["text"];
-                let mut m = text(chat, temp, ME, true, content["text"].as_str().unwrap_or(""));
-                m["content"]["text"]["entities"] = content["entities"].clone();
+                let input = &req["input_message_content"];
+                let mut m = if input["@type"] == "inputMessageDocument" {
+                    // TDLib reads the file where it is, here and now.
+                    let path = std::path::PathBuf::from(
+                        input["document"]["path"].as_str().unwrap_or_default(),
+                    );
+                    let Ok(bytes) = std::fs::read(&path) else {
+                        return Some(Self::error(400, "Wrong remote file identifier specified"));
+                    };
+                    let name = path
+                        .file_name()
+                        .map_or_default(|n| n.to_string_lossy().into_owned());
+                    self.uploads.push((name.clone(), bytes.clone()));
+                    let file = self.new_file(&name, bytes);
+                    with_message(
+                        chat,
+                        temp,
+                        ME,
+                        true,
+                        json!({"@type": "messageDocument",
+                            "document": {"@type": "document", "file_name": name, "mime_type": "",
+                                "thumbnail": null, "document": file},
+                            "caption": {"@type": "formattedText", "text": "", "entities": []}}),
+                    )
+                } else {
+                    let content = &input["text"];
+                    let mut m = text(chat, temp, ME, true, content["text"].as_str().unwrap_or(""));
+                    m["content"]["text"]["entities"] = content["entities"].clone();
+                    m
+                };
                 if let Some(q) = req["reply_to"]["message_id"].as_i64() {
                     m["reply_to"] = json!({"@type": "messageReplyToMessage", "chat_id": chat,
                         "message_id": q});
@@ -402,6 +535,39 @@ impl World {
             "viewMessages" => {
                 self.push(&json!({"@type": "updateChatReadInbox", "chat_id": chat,
                     "last_read_inbox_message_id": req["message_ids"][0], "unread_count": 0}));
+                Some(ok)
+            }
+            "setAutoDownloadSettings" | "cancelDownloadFile" => Some(ok),
+            "downloadFile" => {
+                let id = req["file_id"].as_i64().unwrap_or(0);
+                let Some((name, bytes)) = self.files.get(&id).cloned() else {
+                    return Some(Self::error(400, "Invalid file identifier"));
+                };
+                let Some(dir) = self.files_dir() else {
+                    return Some(Self::error(500, "No files directory"));
+                };
+                let dir = if self.knobs.download_outside {
+                    dir.with_file_name("outside-files")
+                } else {
+                    dir.join("documents")
+                };
+                let _ = std::fs::create_dir_all(&dir);
+                let path = dir.join(format!("{id}-{name}"));
+                let cut = usize::from(self.knobs.short_download);
+                let _ = std::fs::write(&path, &bytes[..bytes.len() - cut]);
+                self.local.insert(id, path.clone());
+                let mut file = remote_file(id, bytes.len());
+                file["local"] = json!({"@type": "localFile", "path": path,
+                    "can_be_downloaded": true, "is_downloading_active": false,
+                    "is_downloading_completed": true, "downloaded_size": bytes.len()});
+                self.push(&json!({"@type": "updateFile", "file": file}));
+                Some(file)
+            }
+            "deleteFile" => {
+                let id = req["file_id"].as_i64().unwrap_or(0);
+                if let Some(path) = self.local.remove(&id) {
+                    let _ = std::fs::remove_file(path);
+                }
                 Some(ok)
             }
             "logOut" => {
