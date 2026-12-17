@@ -136,7 +136,9 @@ async fn the_last_request_and_the_notice_survive_a_restart_without_asking_again(
     h.send(Command::SetCheckUpdates(true));
     h.until("notice", |s| s.update_version == "0.2.0").await;
     let state = h.dir.join("update-state.json");
-    until_ok("state file", || read_json(&state)["version"] == "0.2.0").await;
+    // Ending the program writes the state; no queued write comes after it.
+    h.core.shutdown();
+    assert_eq!(read_json(&state)["version"], "0.2.0");
     assert!(read_json(&state)["lastCheckMs"].as_i64().unwrap() > 0);
     let mock2 = Mock::new(vec![Ok(releases(&[("v0.9.0", false)]))]);
     let h2 = start_in(h.dir.clone(), &FakeFactory::new(&[]), |c, _| {
@@ -158,6 +160,24 @@ async fn the_last_request_and_the_notice_survive_a_restart_without_asking_again(
     });
     h3.until("asked", |s| s.update_version == "0.9.0").await;
     assert_eq!(mock3.calls(), 1);
+}
+
+#[tokio::test]
+async fn ending_the_program_writes_the_state_and_no_queued_write_follows() {
+    let mock = Mock::new(vec![Ok(releases(&[("v0.2.0", false)]))]);
+    let h = start_updates("upd-shutdown", &mock, "0.1.0");
+    h.send(Command::SetCheckUpdates(true));
+    h.until("notice", |s| s.update_version == "0.2.0").await;
+    h.core.shutdown();
+    let state = h.dir.join("update-state.json");
+    assert_eq!(read_json(&state)["version"], "0.2.0");
+    // The writes the check queued find nothing new to write, whenever they run.
+    std::fs::write(&state, "{}").unwrap();
+    for _ in 0..50 {
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+    }
+    h.core.shutdown();
+    assert_eq!(read_json(&state), serde_json::json!({}));
 }
 
 #[tokio::test]
