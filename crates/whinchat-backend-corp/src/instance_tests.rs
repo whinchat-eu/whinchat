@@ -491,7 +491,7 @@ fn a_profile_has_one_instance_while_it_lives() {
 }
 
 /// What an instance's backend kept of the account (tokens, names) goes with
-/// the backend, though the instance's values are never freed.
+/// the backend, also while another holder keeps the instance alive.
 #[tokio::test]
 async fn dropping_a_backend_forgets_what_it_kept() {
     let server = MockServer::start();

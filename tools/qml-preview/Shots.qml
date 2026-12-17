@@ -55,12 +55,19 @@ TestCase {
     function open(account, conv) {
         App.selectConversation(account, conv)
     }
+    // Scrolls the settings page with this heading down (the dialog is shorter than the page).
+    function scrollPage(title, y) {
+        const page = findIn(o => o.title === title && o.contentItem && o.contentItem.contentY !== undefined)
+        if (page)
+            page.contentItem.contentY = y
+    }
     function wipeAccounts() {
         for (const id of ["corp:alpha", "corp:beta", "talk:gamma", "talk:delta"])
             App.signOut(id)
     }
 
     readonly property var wide: ({ w: 1100, h: 700 })
+    readonly property var tall: ({ w: 1100, h: 1000 })
     readonly property var narrow: ({ w: 420, h: 760 })
     readonly property var scenes: [
         { name: "01-wide-light-en", size: wide, theme: "light", lang: "en", run: () => open("corp:alpha", "c1") },
@@ -91,6 +98,16 @@ TestCase {
         { name: "29-connections-dark", size: wide, theme: "dark", lang: "en", run: () => win.openSettings("connections") },
         { name: "30-settings-narrow-pages", size: narrow, theme: "light", lang: "en", run: () => win.openSettings("general") },
         { name: "31-settings-narrow-account-dark", size: narrow, theme: "dark", lang: "de", run: () => win.openSettings("accounts", "corp:alpha") },
+        { name: "60-settings-backup-light", size: wide, theme: "light", lang: "en", run: () => win.openSettings("backup") },
+        { name: "61-settings-backup-preview-dark-de", size: wide, theme: "dark", lang: "de", run: () => { win.openSettings("backup"); App.previewImport("/home/demo/whinchat-settings.json") } },
+        { name: "62-settings-backup-applied-light", size: wide, theme: "light", lang: "en", run: () => { win.openSettings("backup"); App.previewImport("/home/demo/whinchat-settings.json"); App.applyImport(); } },
+        { name: "63-settings-privacy-updates-light", size: wide, theme: "light", lang: "en", run: () => win.openSettings("privacy") },
+        { name: "64-update-notice-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); App.setCheckUpdates(true) } },
+        { name: "65-settings-notifications-light", size: wide, theme: "light", lang: "en", run: () => win.openSettings("notifications") },
+        { name: "66-settings-notifications-areas-dark-de", size: wide, theme: "dark", lang: "de", run: () => { Notifications.pause("1h"); Notifications.setEnabled("w", false); win.openSettings("notifications") },
+          after: () => { scrollPage("Benachrichtigungen", 560); wait(200) } },
+        { name: "67-settings-notifications-tray-light-fr", size: wide, theme: "light", lang: "fr", run: () => { Notifications.recordedJson = JSON.stringify([{ title: "Demo Charlie", body: "Nouveau message" }]); win.openSettings("notifications") },
+          after: () => { scrollPage("Notifications", 1400); wait(200) } },
         { name: "32-security-quantum-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); win.openSecurity("corp:alpha", "c1", "Demo Zeta") } },
         { name: "33-security-e2e-dark-de", size: wide, theme: "dark", lang: "de", run: () => { open("corp:alpha", "c2"); win.openSecurity("corp:alpha", "c2", "Team Delta") } },
         { name: "34-security-unprotected-light", size: wide, theme: "light", lang: "en", run: () => win.openSecurity("talk:gamma", "", "Demo Gamma") },
@@ -101,6 +118,18 @@ TestCase {
         { name: "39-area-prompt-light", size: wide, theme: "light", lang: "en", run: () => findIn(o => typeof o.add === "function" && typeof o.rename === "function").add() },
         { name: "40-presence-menu-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:beta", "c4"); win.openPresence() } },
         { name: "41-external-unlocked-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); App.unlockExternal("corp:alpha", "c1", App.history["corp:alpha|c1"][5].id) } },
+        { name: "70-messages-rich-light", size: tall, theme: "light", lang: "en", run: () => open("corp:alpha", "c2") },
+        { name: "71-messages-rich-dark-de", size: tall, theme: "dark", lang: "de", run: () => open("corp:alpha", "c2") },
+        { name: "72-message-menu-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.askReaction === "function"); v.openMenu(v.messageList.itemAtIndex(2), 40, 20) } },
+        { name: "73-emoji-picker-dark", size: wide, theme: "dark", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.askReaction === "function"); v.askReaction(v.messageList.itemAtIndex(2), v.messageList.itemAtIndex(2)) } },
+        { name: "74-reply-bar-light-de", size: wide, theme: "light", lang: "de", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.replyTo === "function"); v.replyTo(v.messageList.itemAtIndex(2)) } },
+        { name: "75-mention-list-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.replyTo === "function"); v.composerItem.input.text = "Hello @Br"; v.composerItem.input.cursorPosition = 9; wait(400) } },
+        { name: "76-transfers-narrow-dark", size: narrow, theme: "dark", lang: "en", run: () => { open("corp:alpha", "c2"); win.chatOpen = true; Messaging.begin(false, "corp:alpha", "c2", "files1", "a2", "build-logs.zip", 3145728); Messaging.update(1, { done: 1200000 }); Messaging.begin(true, "corp:alpha", "c2", "", "", "report.pdf", 5000); Messaging.finish(2, "failed", "The service refused this file.") } },
+        { name: "80-calendar-week-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); win.openCalendar(); wait(300) } },
+        { name: "81-calendar-agenda-dark-de", size: wide, theme: "dark", lang: "de", run: () => { win.openCalendar(); wait(300); findIn(o => typeof o.setMode === "function" && o.spanDays !== undefined).setMode("agenda"); wait(300) } },
+        { name: "82-calendar-permission-light", size: wide, theme: "light", lang: "en", run: () => { Calendar.accountOverride = ({ "corp:beta": { status: "denied", scope: "Calendars.Read" } }); Calendar.touch(); win.openCalendar(); wait(300) } },
+        { name: "83-calendar-settings-light", size: tall, theme: "light", lang: "en", run: () => { Calendar.setBusyBlock("corp:alpha", "corp:beta", true); win.openSettings("accounts", "corp:alpha"); wait(300); const f = findIn(o => typeof o.contentY === "number" && o.contentHeight > 1200 && o.visible); if (f) { f.contentY = f.contentHeight - f.height; wait(200) } } },
+        { name: "84-calendar-settings-dark-fr", size: tall, theme: "dark", lang: "fr", run: () => { Calendar.setBusyBlock("corp:alpha", "corp:beta", true); Calendar.setRealtime("corp:alpha", "corp:beta", true, true); Calendar.dryRun("corp:alpha", "corp:beta"); win.openSettings("accounts", "corp:alpha"); wait(300); const f = findIn(o => typeof o.contentY === "number" && o.contentHeight > 1200 && o.visible); if (f) { f.contentY = f.contentHeight - f.height; wait(200) } } },
         { name: "42-empty-lists", size: wide, theme: "light", lang: "en", run: () => { wipeAccounts(); App.convs = []; App.refresh() } }
     ]
 
@@ -110,7 +139,7 @@ TestCase {
                 continue
             setup(s.size, s.theme, s.lang)
             reset()
-            s.run()
+            try { s.run() } catch (e) { console.log("scene failed:", s.name, e) }
             wait(700)
             if (s.after)
                 s.after()

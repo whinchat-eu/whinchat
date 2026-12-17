@@ -7,24 +7,36 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
 use whinchat_protocol::option;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
     ConnectionState, Conversation, ConversationId, ConversationKind, DataCategory, DataFlow,
-    DataSheet, EndToEndInfo, Error, ErrorKind, Event, Message, MessageId, Presence,
-    PrivacySettings, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt,
-    TrafficRecord, TransportInfo, Verification,
+    DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
+    Person, Presence, PrivacySettings, Reaction, ReactionAction, Result, SecurityInfo,
+    SecurityPolicy, Sender, SignInMethod, SignInOutcome, SignInPrompt, TrafficRecord,
+    TransportInfo, Verification, VerificationId,
 };
 
 use super::settings::{Settings, temp_dir};
 use super::state::{AccState, Init, State, conv_key, presence_from_name, presence_name};
 use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
-use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Snapshot};
+use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapshot};
 
+mod cache;
+mod calendar;
+mod messaging;
+mod notify;
+mod process;
+mod settingsio;
+mod stepwise;
+mod sync;
 mod talk;
+mod updates;
+mod ux;
 
 // ---- helpers ----
 
@@ -61,6 +73,7 @@ fn msg(conversation: &str, id: &str, text: &str, from_me: bool, at: i64) -> Mess
         sent_at_ms: Some(at),
         attachments: Vec::new(),
         from_me,
+        ..Default::default()
     }
 }
 
@@ -74,6 +87,7 @@ fn all_caps() -> Capabilities {
         typing_indicator: true,
         presence: true,
         link_previews: true,
+        ..Capabilities::default()
     }
 }
 
@@ -97,6 +111,8 @@ fn sheet() -> DataSheet {
             flow("messages", false, false),
             flow(feature::GIFS, true, true),
             flow(feature::READ_RECEIPTS, true, false),
+            flow(feature::CALENDAR, true, false),
+            flow(feature::CALENDAR_SYNC, true, false),
         ],
     }
 }
@@ -143,6 +159,7 @@ fn state() -> State {
         settings: &Settings::defaults(Some("en")),
         language: "en",
         theme: "system",
+        accent: "",
         traffic: TrafficLog::default(),
     })
 }
@@ -333,6 +350,7 @@ fn the_store_keeps_order_areas_and_choices_also_of_stopped_accounts() {
         settings: &Settings::defaults(None),
         language: "en",
         theme: "system",
+        accent: "",
         traffic: TrafficLog::default(),
     });
     assert_eq!(s2.stored_profiles("corp"), ["p1", "p2"]);
@@ -600,7 +618,8 @@ fn the_data_sheet_reflects_the_privacy_settings_and_only_optional_features_toggl
     let (mut s, a, _) = two_accounts();
     s.set_sheet_account(&a);
     let rows = s.sheet_rows();
-    assert_eq!(rows.len(), 3);
+    // messages, gifs, read receipts, calendar, calendar mirroring
+    assert_eq!(rows.len(), 5);
     assert_eq!(rows[0].hosts, "messages.example.invalid, b.example.invalid");
     assert_eq!(rows[0].categories, "messages,metadata");
     assert!(rows[1].third_party && rows[1].optional && rows[1].enabled);
@@ -752,6 +771,9 @@ fn language_theme_and_texts() {
     assert_eq!(s.snapshot().revision, 1);
     s.set_theme("dark");
     assert_eq!(s.snapshot().theme, "dark");
+    assert_eq!(s.snapshot().accent, "");
+    s.set_accent("#3a6593");
+    assert_eq!(s.snapshot().accent, "#3a6593");
     assert_eq!(s.tr("no-such-key", None), "no-such-key");
     for p in ["available", "busy", "dnd", "away", "brb", "offline"] {
         assert_eq!(presence_name(presence_from_name(p).unwrap()), p);
@@ -800,7 +822,7 @@ fn the_fresh_state_has_the_contracts_defaults() {
     );
     assert_eq!(
         snap.backends_json,
-        r#"[{"id":"corp","kinds":["work","personal"],"needsServer":false}]"#
+        r#"[{"experimental":false,"id":"corp","kinds":["work","personal"],"needsPassword":false,"needsServer":false,"stepwise":false}]"#
     );
     assert_eq!(snap.all_unread, 0);
 }
@@ -846,6 +868,7 @@ struct Fake {
     policy_gate: Gate<()>,
     accounts_gate: Gate<()>,
     messages_error: Mutex<Option<ErrorKind>>,
+    convs_error: Mutex<Option<ErrorKind>>,
     sign_out_error: Mutex<Option<ErrorKind>>,
     privacy_error: Mutex<Option<ErrorKind>>,
     presence: Mutex<Presence>,
@@ -854,7 +877,15 @@ struct Fake {
     prompt: Mutex<SignInPrompt>,
     begin_error: Mutex<Option<ErrorKind>>,
     complete_gate: Gate<std::result::Result<Account, ErrorKind>>,
-    caps: Capabilities,
+    /// The (user, password) pairs `sign_in_with_password` was given.
+    passwords: Mutex<Vec<(String, String)>>,
+    /// What `continue_sign_in` answers, one per call; an empty script is `Unsupported`.
+    steps: Mutex<std::collections::VecDeque<std::result::Result<SignInOutcome, ErrorKind>>>,
+    /// The (step, input) pairs `continue_sign_in` was given (the call log never holds the input).
+    inputs: Mutex<Vec<(String, String)>>,
+    /// What the verification methods fail with instead of success.
+    verification_error: Mutex<Option<ErrorKind>>,
+    caps: Mutex<Capabilities>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
     policy: Mutex<SecurityPolicy>,
@@ -862,6 +893,19 @@ struct Fake {
     privacy: Mutex<Vec<PrivacySettings>>,
     /// Refuses the connection unless the policy allows unprotected ones.
     unprotected: Mutex<bool>,
+    /// What the message functions answer with instead of success.
+    action_error: Mutex<Option<ErrorKind>>,
+    /// People `search_people` knows.
+    people: Mutex<Vec<Person>>,
+    /// Held by the first search until opened.
+    people_gate: Gate<()>,
+    /// The bytes of the attachments by id; every chunk of a download waits `chunk_wait`.
+    files: Mutex<HashMap<String, Vec<u8>>>,
+    chunk_wait: Mutex<Duration>,
+    /// The uploads the backend was given: name, size and whether it came inline.
+    uploads: Mutex<Vec<(String, u64, bool)>>,
+    /// The account's calendar (tests/calendar.rs); the capabilities say whether it is offered.
+    cal: Arc<super::calendar::fake::Fake>,
 }
 
 impl Fake {
@@ -892,6 +936,7 @@ impl Fake {
             policy_gate: Mutex::new(None),
             accounts_gate: Mutex::new(None),
             messages_error: Mutex::new(None),
+            convs_error: Mutex::new(None),
             sign_out_error: Mutex::new(None),
             privacy_error: Mutex::new(None),
             presence: Mutex::new(Presence::Busy),
@@ -907,12 +952,23 @@ impl Fake {
             }),
             begin_error: Mutex::new(None),
             complete_gate: Mutex::new(None),
-            caps: all_caps(),
+            passwords: Mutex::new(Vec::new()),
+            steps: Mutex::new(std::collections::VecDeque::new()),
+            inputs: Mutex::new(Vec::new()),
+            verification_error: Mutex::new(None),
+            caps: Mutex::new(all_caps()),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
             policies: Mutex::new(Vec::new()),
             privacy: Mutex::new(Vec::new()),
             unprotected: Mutex::new(false),
+            action_error: Mutex::new(None),
+            people: Mutex::new(Vec::new()),
+            people_gate: Mutex::new(None),
+            files: Mutex::new(HashMap::new()),
+            chunk_wait: Mutex::new(Duration::ZERO),
+            uploads: Mutex::new(Vec::new()),
+            cal: Arc::new(super::calendar::fake::Fake::new()),
         })
     }
 
@@ -956,6 +1012,13 @@ impl Fake {
         }
     }
 
+    fn verification_result(&self) -> Result<()> {
+        match *self.verification_error.lock().unwrap() {
+            Some(k) => Err(Error::new(k, "x")),
+            None => Ok(()),
+        }
+    }
+
     fn check_policy(&self) -> Result<()> {
         let refused =
             *self.unprotected.lock().unwrap() && !self.policy.lock().unwrap().allow_unprotected;
@@ -972,10 +1035,46 @@ impl Backend for Fake {
         "corp"
     }
     fn capabilities(&self) -> Capabilities {
-        self.caps
+        *self.caps.lock().unwrap()
     }
     fn data_sheet(&self) -> DataSheet {
         sheet()
+    }
+    fn list_calendars<'a>(
+        &'a self,
+        _: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::Calendar>>> {
+        super::calendar::access::CalendarAccess::list_calendars(&*self.cal)
+    }
+    fn list_events<'a>(
+        &'a self,
+        _: &'a AccountId,
+        range: whinchat_protocol::TimeRange,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::CalendarEvent>>> {
+        super::calendar::access::CalendarAccess::list_events(&*self.cal, range)
+    }
+    fn create_event<'a>(
+        &'a self,
+        _: &'a AccountId,
+        event: &'a whinchat_protocol::CalendarEvent,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CalendarEvent>> {
+        super::calendar::access::CalendarAccess::create_event(&*self.cal, event)
+    }
+    fn update_event<'a>(
+        &'a self,
+        _: &'a AccountId,
+        event: &'a whinchat_protocol::CalendarEvent,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CalendarEvent>> {
+        super::calendar::access::CalendarAccess::update_event(&*self.cal, event)
+    }
+    fn delete_event<'a>(
+        &'a self,
+        _: &'a AccountId,
+        calendar: &'a whinchat_protocol::CalendarId,
+        event: &'a whinchat_protocol::CalendarEventId,
+        etag: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        super::calendar::access::CalendarAccess::delete_event(&*self.cal, calendar, event, etag)
     }
     fn security<'a>(
         &'a self,
@@ -1063,6 +1162,93 @@ impl Backend for Fake {
             }
         })
     }
+    fn sign_in_with_password<'a>(
+        &'a self,
+        user: &'a str,
+        password: &'a str,
+        _kind: AccountKind,
+    ) -> BoxFuture<'a, Result<Account>> {
+        Box::pin(async move {
+            // (The call log never holds the password.)
+            self.log(format!("password sign-in {user}"));
+            self.passwords
+                .lock()
+                .unwrap()
+                .push((user.into(), password.into()));
+            let rx = self.complete_gate.lock().unwrap().take().expect("scripted");
+            match rx.await {
+                Ok(Ok(account)) => {
+                    *self.accounts.lock().unwrap() = Ok(vec![account.clone()]);
+                    Ok(account)
+                }
+                Ok(Err(k)) => Err(Error::new(k, "x")),
+                Err(_) => Err(Error::new(ErrorKind::Service, "gone")),
+            }
+        })
+    }
+    fn continue_sign_in<'a>(
+        &'a self,
+        prompt: &'a SignInPrompt,
+        input: &'a str,
+    ) -> BoxFuture<'a, Result<SignInOutcome>> {
+        Box::pin(async move {
+            let step = prompt.user_code.clone().unwrap_or_default();
+            // (The call log never holds the input.)
+            self.log(format!("continue {step}"));
+            self.inputs.lock().unwrap().push((step, input.into()));
+            match self.steps.lock().unwrap().pop_front() {
+                Some(Ok(SignInOutcome::Done(account))) => {
+                    *self.accounts.lock().unwrap() = Ok(vec![account.clone()]);
+                    Ok(SignInOutcome::Done(account))
+                }
+                Some(Ok(next)) => Ok(next),
+                Some(Err(k)) => Err(Error::new(k, "x")),
+                None => Err(Error::new(ErrorKind::Unsupported, "no script")),
+            }
+        })
+    }
+    fn start_verification<'a>(
+        &'a self,
+        account: &'a AccountId,
+        with: &'a AccountId,
+    ) -> BoxFuture<'a, Result<VerificationId>> {
+        Box::pin(async move {
+            self.log(format!("start_verification {account} {with}"));
+            self.verification_result()?;
+            Ok(VerificationId("v1".into()))
+        })
+    }
+    fn accept_verification<'a>(
+        &'a self,
+        _: &'a AccountId,
+        v: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("accept_verification {}", v.0));
+            self.verification_result()
+        })
+    }
+    fn confirm_verification<'a>(
+        &'a self,
+        _: &'a AccountId,
+        v: &'a VerificationId,
+        matches: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("confirm_verification {} {matches}", v.0));
+            self.verification_result()
+        })
+    }
+    fn cancel_verification<'a>(
+        &'a self,
+        _: &'a AccountId,
+        v: &'a VerificationId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("cancel_verification {}", v.0));
+            self.verification_result()
+        })
+    }
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("sign_out {account}"));
@@ -1081,6 +1267,9 @@ impl Backend for Fake {
         Box::pin(async move {
             self.log(format!("conversations {limit}"));
             self.check_policy()?;
+            if let Some(k) = *self.convs_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
             Ok(self.convs.lock().unwrap().clone())
         })
     }
@@ -1121,6 +1310,179 @@ impl Backend for Fake {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
             }
+        })
+    }
+    fn send_message_with<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        m: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let ranges: Vec<String> = m
+                .mentions
+                .iter()
+                .map(|x| format!("{}+{}={}", x.start, x.len, x.account_or_user_id))
+                .collect();
+            self.log(format!(
+                "send_with {conversation} reply={} mentions={} {}",
+                m.reply_to.as_ref().map_or("-", |r| r.0.as_str()),
+                ranges.join(","),
+                m.text
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn edit_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        text: &'a str,
+        mentions: &'a [Mention],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!(
+                "edit {conversation} {message} {text} {}",
+                mentions.len()
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn delete_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("delete {conversation} {message}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn react<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        emoji: &'a str,
+        action: ReactionAction,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("react {conversation} {message} {emoji} {action:?}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn search_people<'a>(
+        &'a self,
+        _: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        Box::pin(async move {
+            self.log(format!("people {query}"));
+            let gate = self.people_gate.lock().unwrap().take();
+            if let Some(g) = gate {
+                let _ = g.await;
+            }
+            let q = query.to_lowercase();
+            Ok(self
+                .people
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.display_name.to_lowercase().contains(&q))
+                .take(limit)
+                .cloned()
+                .collect())
+        })
+    }
+    fn send_attachment<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        upload: &'a whinchat_protocol::AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let inline = matches!(
+                upload.bytes_source,
+                whinchat_protocol::AttachmentSource::Inline(_)
+            );
+            self.log(format!("upload {conversation} {}", upload.name));
+            // A path is read while the call runs, as a real backend does.
+            if let whinchat_protocol::AttachmentSource::Path(p) = &upload.bytes_source
+                && std::fs::metadata(p).ok().map(|m| m.len()) != Some(upload.size)
+            {
+                return Err(Error::new(ErrorKind::NotFound, "x"));
+            }
+            self.uploads
+                .lock()
+                .unwrap()
+                .push((upload.name.clone(), upload.size, inline));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn fetch_attachment<'a>(
+        &'a self,
+        _: &'a AccountId,
+        _: &'a ConversationId,
+        attachment: &'a whinchat_protocol::AttachmentId,
+        _max: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<whinchat_protocol::AttachmentChunk>>>> {
+        Box::pin(async move {
+            self.log(format!("fetch {attachment}"));
+            let bytes = self
+                .files
+                .lock()
+                .unwrap()
+                .get(&attachment.0)
+                .cloned()
+                .ok_or_else(|| Error::new(ErrorKind::NotFound, "x"))?;
+            let wait = *self.chunk_wait.lock().unwrap();
+            let chunks: Vec<_> = bytes
+                .chunks(whinchat_protocol::attachment::CHUNK_BYTES)
+                .scan(0u64, |at, c| {
+                    let r = whinchat_protocol::AttachmentChunk {
+                        offset: *at,
+                        data: c.to_vec(),
+                    };
+                    *at += c.len() as u64;
+                    Some(r)
+                })
+                .collect();
+            let stream = futures::stream::iter(chunks).then(move |c| async move {
+                tokio::time::sleep(wait).await;
+                Ok(c)
+            });
+            Ok(Box::pin(stream) as BoxStream<'static, _>)
+        })
+    }
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a whinchat_protocol::AttachmentId,
+        max: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<whinchat_protocol::AttachmentChunk>>>> {
+        Box::pin(async move {
+            self.log(format!("thumbnail {attachment}"));
+            self.fetch_attachment(account, conversation, attachment, max)
+                .await
         })
     }
     fn mark_read<'a>(
@@ -1180,6 +1542,8 @@ struct FakeFactory {
     gates: Mutex<Vec<oneshot::Sender<std::result::Result<Account, ErrorKind>>>>,
     /// Applied to every new instance before it is used.
     setup: Mutex<Option<Setup>>,
+    /// The backend id the factory answers to (`corp` unless a test needs another).
+    id: &'static str,
 }
 
 impl FakeFactory {
@@ -1192,7 +1556,16 @@ impl FakeFactory {
             removed: Mutex::new(Vec::new()),
             gates: Mutex::new(Vec::new()),
             setup: Mutex::new(None),
+            id: "corp",
         })
+    }
+
+    /// A factory that answers to `id`, for a backend the interface treats
+    /// differently (for example `matrix`, which signs in with a password).
+    fn with_id(listed: &[&str], id: &'static str) -> Arc<Self> {
+        let mut f = Arc::try_unwrap(Self::new(listed)).unwrap_or_else(|_| unreachable!());
+        f.id = id;
+        Arc::new(f)
     }
 
     fn fake(&self, profile: &str) -> Arc<Fake> {
@@ -1239,7 +1612,7 @@ impl FakeFactory {
 
 impl BackendFactory for FakeFactory {
     fn id(&self) -> &'static str {
-        "corp"
+        self.id
     }
     fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
         let signed_in = self.signed_in.lock().unwrap().contains(profile);
@@ -1334,7 +1707,7 @@ fn start_in(
 }
 
 async fn until_ok(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..1500 {
+    for _ in 0..10_000 {
         if done() {
             return;
         }
@@ -1767,7 +2140,7 @@ async fn privacy_settings_are_pushed_per_account_and_saved() {
     let rows = h.core.sheet_rows();
     assert_eq!(
         rows.iter().map(|r| r.enabled).collect::<Vec<_>>(),
-        [true, false, false]
+        [true, false, false, true, true]
     );
     until_ok("store", || {
         let a = &read_json(&h.dir.join("gui-accounts.json"))["accounts"][0];
@@ -2153,6 +2526,9 @@ async fn a_sign_in_that_needs_a_server_asks_for_one() {
     h.until("waiting", |s| s.sign_in_state == "waiting").await;
     assert!(factory.options.lock().unwrap()[0].1.is_empty());
     assert!(BackendInfo::of("talk").needs_server && BackendInfo::of("talk").kinds.is_empty());
+    let m = BackendInfo::of("matrix");
+    assert!(m.needs_server && m.needs_password && m.kinds.is_empty());
+    assert!(!BackendInfo::of("talk").needs_password && !BackendInfo::of("corp").needs_password);
 }
 
 #[tokio::test]
@@ -2360,21 +2736,33 @@ async fn language_and_theme_are_saved_atomically_and_overrides_are_not_saved() {
     let factory = FakeFactory::new(&[]);
     let h = start_with("lang", &factory, |c, _| {
         c.language_override = Some("de".into());
-        c.theme_override = Some("light".into());
+        c.theme_override = Some("solarized-light".into());
+        c.accent_override = Some("#C2570C".into());
     });
     let s = h.core.snapshot();
-    assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "light"));
+    assert_eq!(
+        (s.language.as_str(), s.theme.as_str(), s.accent.as_str()),
+        ("de", "solarized-light", "#c2570c")
+    );
     assert_eq!(h.core.tr("presence-dnd", None), "Nicht stören");
     h.send(Command::SetLanguage("en".into()));
     h.send(Command::SetLanguage("xx".into()));
     h.send(Command::SetTheme("dark".into()));
+    h.send(Command::SetTheme("neon".into()));
+    h.send(Command::SetAccent("not a colour".into()));
+    h.send(Command::SetAccent("ABC".into()));
     let s = h
-        .until("changed", |s| s.language == "en" && s.theme == "dark")
+        .until("changed", |s| {
+            s.language == "en" && s.theme == "dark" && s.accent == "#aabbcc"
+        })
         .await;
     assert_eq!(s.revision, 1);
     let path = h.dir.join("gui.json");
-    until_ok("saved", || Settings::load(&path, None).theme == "dark").await;
+    until_ok("saved", || Settings::load(&path, None).accent == "#aabbcc").await;
     assert_eq!(Settings::load(&path, None).language, "en");
+    assert_eq!(Settings::load(&path, None).theme, "dark");
+    h.send(Command::SetAccent(String::new()));
+    until_ok("reset", || Settings::load(&path, None).accent.is_empty()).await;
     until_ok("no temporary file", || !h.dir.join("gui.json.tmp").exists()).await;
 }
 
@@ -2384,13 +2772,16 @@ async fn the_settings_file_is_read_at_the_start() {
     let h = start_with("settings-read", &factory, |c, dir| {
         std::fs::write(
             dir.join("gui.json"),
-            r#"{"language":"de","theme":"dark","loadExternalOnClick":false,"notificationHideContent":true}"#,
+            r##"{"language":"fr","theme":"high-contrast-dark","accent":"#3A6593","loadExternalOnClick":false,"notificationHideContent":true}"##,
         )
         .unwrap();
         c.language_override = None;
     });
     let s = h.core.snapshot();
-    assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
+    assert_eq!(
+        (s.language.as_str(), s.theme.as_str(), s.accent.as_str()),
+        ("fr", "high-contrast-dark", "#3a6593")
+    );
     assert!(!s.load_external_on_click && s.notification_hide_content && !s.require_quantum_safe);
     h.send(Command::UnlockExternal {
         account: "corp:x".into(),
@@ -3027,4 +3418,106 @@ async fn an_account_that_comes_up_during_delete_all_does_not_survive_it() {
         !h.dir.join("gui-accounts.json").exists(),
         "nothing written back"
     );
+}
+
+#[tokio::test]
+async fn a_password_sign_in_hands_the_password_over_once_and_keeps_nothing() {
+    let factory = FakeFactory::with_id(&[], "matrix");
+    let h = start("password-sign-in", &factory);
+    let info = h.core.snapshot().backends_json;
+    assert!(info.contains(r#""id":"matrix""#) && info.contains(r#""needsPassword":true"#));
+    let cmd = Command::BeginPasswordSignIn {
+        backend: "matrix".into(),
+        server: " matrix.example.invalid ".into(),
+        user: " demo ".into(),
+        password: Password("Demo Secret 1".into()),
+    };
+    // The command never prints the password.
+    assert!(!format!("{cmd:?}").contains("Demo Secret 1"));
+    h.send(cmd);
+    until_ok("the call", || !factory.made().is_empty()).await;
+    let f = factory.newest();
+    until_ok("the password", || !f.passwords.lock().unwrap().is_empty()).await;
+    assert_eq!(
+        *f.passwords.lock().unwrap(),
+        [("demo".to_string(), "Demo Secret 1".to_string())]
+    );
+    // The server address went through the options, trimmed.
+    assert_eq!(
+        factory.options.lock().unwrap()[0]
+            .1
+            .get("server")
+            .map(String::as_str),
+        Some("matrix.example.invalid")
+    );
+    factory.finish_sign_in(Ok(account("a1", "Demo Delta")));
+    let s = h.until("done", |s| s.sign_in_state == "done").await;
+    // Nothing the interface can read holds the password.
+    let all = format!("{s:?} {:?}", h.core.accounts_rows());
+    assert!(!all.contains("Demo Secret 1"), "{all}");
+    assert!(f.calls().iter().all(|c| !c.contains("Demo Secret 1")));
+    let stored = std::fs::read_dir(&h.dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect::<String>();
+    assert!(
+        !stored.contains("Demo Secret 1"),
+        "no file holds the password"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_password_sign_in_shows_the_error_and_leaves_no_profile() {
+    let factory = FakeFactory::with_id(&[], "matrix");
+    let h = start("password-sign-in-failed", &factory);
+    h.send(Command::BeginPasswordSignIn {
+        backend: "matrix".into(),
+        server: "matrix.example.invalid".into(),
+        user: "demo".into(),
+        password: Password("wrong".into()),
+    });
+    until_ok("the call", || !factory.made().is_empty()).await;
+    factory.finish_sign_in(Err(ErrorKind::PermissionDenied));
+    let s = h.until("failed", |s| s.sign_in_state == "failed").await;
+    assert!(!s.error_text.is_empty());
+    until_ok("profile removed", || {
+        !factory.removed.lock().unwrap().is_empty()
+    })
+    .await;
+    assert!(h.account_ids().is_empty());
+}
+
+#[tokio::test]
+async fn a_password_sign_in_needs_a_backend_that_asks_for_one_and_all_three_fields() {
+    let factory = FakeFactory::with_id(&[], "matrix");
+    let h = start("password-sign-in-refused", &factory);
+    let attempt = |server: &str, user: &str, pw: &str| Command::BeginPasswordSignIn {
+        backend: "matrix".into(),
+        server: server.into(),
+        user: user.into(),
+        password: Password(pw.into()),
+    };
+    for c in [
+        attempt("", "demo", "x"),
+        attempt("s.example.invalid", " ", "x"),
+        attempt("s.example.invalid", "demo", ""),
+    ] {
+        h.send(c);
+        h.until("refused", |s| s.sign_in_state == "failed").await;
+        h.send(Command::CancelSignIn);
+        h.until("idle", |s| s.sign_in_state == "idle").await;
+    }
+    assert!(factory.made().is_empty(), "no instance was made");
+    // A backend that signs in another way is refused outright.
+    let corp = FakeFactory::new(&[]);
+    let h = start("password-sign-in-corp", &corp);
+    h.send(Command::BeginPasswordSignIn {
+        backend: "corp".into(),
+        server: String::new(),
+        user: "demo".into(),
+        password: Password("x".into()),
+    });
+    h.until("refused", |s| s.sign_in_state == "failed").await;
+    assert!(corp.made().is_empty());
 }

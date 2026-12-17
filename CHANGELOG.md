@@ -7,8 +7,246 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Packaging
+
+- Flatpak and Arch package checked end to end: `scripts/package-check.sh` builds both from
+  `HEAD` and checks crate sources, metainfo, permissions, start, and the Landlock/seccomp
+  sandbox of `whinchat-host` and `whinchat-decoder` inside the Flatpak. Crate sources
+  regenerated from the current `Cargo.lock`. The PKGBUILD depends on `sqlite` (linked) and no
+  longer on `openssl` (not linked) and suggests `qt6-wayland`; `.SRCINFO` regenerated.
+  `scripts/set-repository-url.sh` replaces the placeholder repository URL in one go.
+  `docs/packaging.md` has the measured sizes and times, the permission reasons and the open
+  findings (release build of `whinchat-gui`, `sigaltstack` in the decoder filter under the
+  Flatpak, tray menu).
+
+### Fixed
+
+- `whinchat-gui`: the tray icon now appears. It was a Qt Labs Platform `SystemTrayIcon` whose
+  menu needs Qt Widgets, so under the program's `QGuiApplication` nothing was registered. The core
+  now serves a StatusNotifierItem with a dbusmenu itself (Open, Pause, Quit; the unread number as
+  pixels) through the D-Bus library the notifications already use: no Qt Labs, no new crate.
+  "Closing the window keeps Whinchat in the tray" only takes effect while a tray host really shows
+  the icon; if the panel goes away while the window is hidden, the window comes back.
+
+### Changed
+
+- The corp, Talk and update-check HTTP clients say `no_gzip()` explicitly (and enable
+  reqwest's `gzip` feature themselves): matrix-sdk turns that feature on for the
+  whole build, which would otherwise make them inflate bodies on their own.
+
 ### Added
 
+- `whinchat-gui`: calendar. A read-only view (week and agenda) over all accounts with a
+  calendar, in account colours, with overlaps between accounts marked and clear empty, error
+  and permission-missing states (the missing scope is named). Open it with the rail button
+  or Ctrl+Shift+K; keyboard navigation and screen reader names included. In the account
+  settings: an optional "Busy" blocker per account pair (off by default; time block only, no
+  details, origin marker, only own copies are deleted), real-time sync per pair and
+  direction (off by default, strong warning with confirmation, dry-run preview), a manual
+  "Mirror now". The hub runs the sync engine on a 60 s scheduler only in a real run and only
+  for pairs switched on. The switches are never exported and are ignored on import. New
+  singleton `Calendar`, demo calendars with synthetic appointments, French texts machine
+  translated.
+- `whinchat-gui`: message functions and files. Reply with a quote (context menu, bar above the
+  input), edit and delete own messages (delete asks first), reactions (chips with counters, the
+  own highlighted, the picker follows the backend's list), `@` mentions with a list of people
+  from `search_people`, Markdown in the input and in messages (bold, italic, code, quotes,
+  links; the text is always escaped, only a few tags exist, a link opens after a dialog that
+  shows its real address), an emoji picker from a built-in list (categories, search in English
+  and German, no outside source), and a draft per conversation, encrypted with the cipher and
+  the key store of the message cache (no key store: memory only). Attachments: send with a file
+  chooser (the size limit is checked before anything is read; big files go through the
+  backend's staging folder), show name, size and kind, picture previews made by the decoder
+  process (the GUI never decodes the original), save only on click with progress, cancel and a
+  clear error, the file name made safe. Every function is hidden when the backend does not
+  offer it. The message list has a keyboard cursor (Ctrl+Up/Down). New singleton `Messaging`,
+  new roles of `MessagesModel`, new fuzz target `markdown_render`, QML tests and a richer demo
+  backend. See `docs/gui-contract.md` ("Messages: ...") and `docs/shortcuts.md`.
+- EXPERIMENTAL plugin interface (`whinchat-plugins`, off by default, not wired into
+  the GUI yet). Plugins are WebAssembly core modules run by wasmtime (Cranelift, no
+  WASI, no component model) with no file and no network access; the only way out is a
+  host API of two functions (`log`, `http_get`), each behind a permission that the
+  manifest declares and the user grants per plugin (default denied, stored, bound to the
+  module's SHA-256). `http_get` is HTTPS GET to the manifest's host allowlist through a
+  provider the application supplies. Limits: fuel, wall-clock epoch, memory, stack, answer,
+  log and request sizes. Plugins load only from the user's plugin folder, with a manifest
+  (name, version, API version, permissions, hosts, SHA-256), never from the network. Sample
+  plugin `plugins/gif-search-mock` (mock provider, no real service, `scripts/build-plugins.sh`),
+  fuzz targets `plugin_manifest` and `plugin_host_api`. Costs about 11 MB of binary and
+  44 s of clean build time per binary that links it. See `docs/plugins.md` (threat model,
+  why it does not run in the sandbox process yet).
+- `whinchat-gui`: an encrypted message cache per account with offline reading and full-text
+  search across all accounts. Append-only segment files with XChaCha20-Poly1305 (associated data
+  binds account, segment and sequence), one random data key per account that lives only in the
+  system keyring (no keyring: the cache is off, never plaintext), a rollback counter, and
+  tamper, swap, replay and truncation detection. An in-memory index (diacritics folding,
+  prefix, phrase, AND, ranking, snippets, filters, bound of 200,000 messages) is built in the
+  background. Retention off, 7 days, 30 days (default), 1 year or forever, pruned at start and
+  daily. The sidebar search field searches all accounts from three characters, a hit opens the
+  conversation at the message; offline the cached history is shown and the composer is off. New
+  settings page "Message cache". Wiped by sign-out, account removal and "Delete all local data".
+  Fuzz target `cache_segment`. See `docs/cache.md` and `docs/gui-contract.md`.
+- Telegram. `whinchat-backend-telegram` (backend id `telegram`) uses TDLib's JSON
+  interface, loaded with `dlopen` at run time (no build dependency; a missing
+  library is a clear `Unsupported`; TDLib is BSL-1.0, see
+  `THIRD-PARTY-LICENSES.md`). Sign-in is stepwise: phone number, code, optional
+  two-step password (new in the trait: `Capabilities::stepwise_sign_in`,
+  `Backend::continue_sign_in`, `SignInOutcome`; new wire request `ContinueSignIn`
+  with a redacted input, `WIRE_VERSION` 4). Conversations, history, sending with
+  quotes and mentions (UTF-16 ranges), edit, delete, reactions, read marks,
+  events and reconnects. API id and hash only from the environment or the
+  keyring (`WHINCHAT_TELEGRAM_API_ID`, `WHINCHAT_TELEGRAM_API_HASH`), never in the
+  repository; without them the backend is "not configured". The TDLib database
+  is encrypted with a key in the keyring. Attachments, people search and the
+  rest are `Unsupported`. Tested against a scripted fake client only; the
+  `dlopen` layer and the sandbox's system call list have not been run against a
+  real TDLib. Fuzz target `telegram_updates`. See `docs/telegram.md`.
+- Calendar. `whinchat-backend-selfhosted` reads and writes the calendars of a
+  Nextcloud server through CalDAV (discovery, time-range queries, own iCalendar
+  reader with bounded recurrence expansion, time zones, all-day and cancelled
+  events, `If-Match` writes, a stale etag is `Conflict`); `whinchat-backend-corp`
+  reads and writes Teams calendars through Microsoft Graph as far as the Graph
+  token's permission goes (`Calendars.Read` reads, `Calendars.ReadWrite` writes,
+  otherwise a permission error that names it; no consent flow). Both have the
+  feature keys `calendar` and `calendar-sync` in the data sheet and the privacy
+  settings. `whinchat-gui` has a Qt-free core module for a merged agenda,
+  conflict groups between accounts and optional busy-block mirroring between
+  accounts (origin marker, only own blocks are changed, loop free, idempotent,
+  dry run, write caps, kill switch). Everything is off by default, nothing starts
+  the mirroring yet, and the settings export never carries its switches (the
+  account store is version 3). Fuzz targets `ical_parse` and `caldav_multistatus`.
+  See `docs/calendar.md`.
+- Attachments in both backends (`send_attachment`, `Message::attachment_info`,
+  `fetch_attachment`, `fetch_thumbnail`). Teams: OneDrive chat files (simple
+  PUT or upload session, cancelled on drop). Talk: WebDAV `PUT` plus share
+  (`shareType` 10), previews through `core/preview`. Limit 100 MiB; size checked
+  before reading; download only on an explicit call. New in `whinchat-protocol`:
+  `sanitize_filename` (one shared, fuzzed file name sanitiser), content-type
+  checks and a `DownloadGuard` (announced size, truncation, type mismatch).
+  The data-sheet flow `files` is now `attachments` (optional). New fuzz target
+  `filename_sanitize`. See `docs/backend-contract.md`.
+- `whinchat-gui`: desktop notifications (freedesktop portal, with a fallback to the older
+  notification interface), a weekly do-not-disturb schedule and the notification settings per
+  area (new settings page "Notifications"), a manual pause (30 minutes, 1 hour, until tomorrow
+  morning) in the rail and the tray menu, rate limits (one per conversation per 3 s, ten a
+  minute, then one summary), a tray icon with the number of unread messages (a StatusNotifierItem
+  served by the core, no new library; closing to the tray is a setting, off by default), the unread number in the
+  window title and as a launcher badge. Notifications are local and use no network. In `--demo`
+  they are listed on the settings page instead of shown. See `docs/gui-contract.md`.
+- Message actions in both backends (`docs/backend-contract.md`): replies, mentions (on send and on
+  received messages), edit, delete, reactions and people search through the `Backend` trait, with
+  `MessageEdited`, `MessageDeleted` and `ReactionsChanged` events and capability flags. Teams (corp)
+  keeps the code in `trait_actions.rs` and `teams_mentions.rs` (escaped markup, fuzz target
+  `teams_mentions`); Nextcloud Talk probes the server's capabilities and caches them. New optional
+  data sheet flows `reactions` and `edit` in both backends; a switched-off feature or a host not on
+  the data sheet fails closed before any request. `scripts/talk-instance.sh` takes `TALK_PREFIX`
+  to run a second test instance.
+- `whinchat-gui`: status sync (per account switches to share a presence change with other accounts
+  and to follow others, both off by default, loop-safe), export and import of the settings as a
+  JSON file with a preview, undo and placeholders for accounts that need a sign-in (no credential
+  ever comes from a file), and an optional update check (off by default, one request to the
+  GitHub releases API at most once a day, a notice only, never a download). See
+  `docs/gui-contract.md`.
+- `whinchat-ipc` and `whinchat-host`: process isolation (the interface uses it, see the
+  entry below). Every backend account can run in its own
+  `whinchat-host` process behind a versioned wire protocol (length-prefixed
+  `postcard` frames, 4 MiB limit, total decoders with `decode_frame` and
+  `decode_message` as fuzz entry points). `serve` answers requests of every
+  `Backend` and `BackendFactory` method with a local backend, with cancellation,
+  chunked lists, credit-controlled event and attachment streams, and a check
+  that every call names the one account of the process. `RemoteBackend`
+  implements `Backend` over the wire and survives restarts of the process
+  (events resume after `Reconnecting`, privacy and security settings are
+  replayed). `ProcessBackendFactory` is a `BackendFactory` that starts,
+  watches (heartbeat) and restarts the host processes with backoff and a
+  `ProcessState` per account; the sandbox has a hook. See `docs/ipc.md`.
+- Sandbox and decoder process (`whinchat-sandbox`, `whinchat-decoder`, `docs/sandbox.md`).
+  Every `whinchat-host` puts a sandbox on itself before it opens a connection:
+  Landlock (files only below the account's own folders, TCP connect only to the
+  ports it needs, unix sockets only the session bus, no signals or abstract
+  sockets outside the process), a seccomp allow-list per backend (every other call
+  ends the process), `NO_NEW_PRIVS`, not dumpable, no core files, descriptor and
+  address-space limits, death with the supervisor, a reduced environment. The first
+  account (empty profile name) never gets the folder of the other profiles.
+  `--allow-rw <path>` and `ProcessBackendFactory::with_allowed_rw` add folders.
+  `whinchat-decoder` decodes images (PNG, JPEG, GIF, WebP, with size and pixel
+  limits), extracts link previews from HTML and checks attachment headers in a
+  process with no files and no network (12 system calls); `Decoder` in
+  `whinchat-ipc` calls it with timeouts and restarts it after a crash. Escape tests
+  with a probe binary (`whinchat-sandbox/tests/escape.rs`), a keyring round trip
+  inside the sandbox, fuzz targets `wire_frame`, `wire_message` and
+  `decoder_frame` (10 minutes each, no finding), and a tracer (`syscall-trace`) to derive the call lists.
+- The handshake carries the sandbox report: `Welcome::Accepted` has a new field
+  `sandbox`, `WIRE_VERSION` is 2 (an old host or interface is rejected cleanly).
+  `RemoteBackend::sandbox_report()` and `ProcessControl::sandbox_report()` give it
+  to the interface.
+- GUI: every account runs in its own `whinchat-host` process, started and watched by the
+  interface, which holds no sign-in, token or keyring access any more (sign-in flows pass
+  the login address and the one-time return address through the existing wire calls).
+  The host is found next to the executable, never through `PATH`; `scripts/dev.sh install`,
+  the Arch package and the Flatpak install it next to `whinchat`. `--in-process` (debug
+  builds only) keeps the old single-process mode, `--demo` stays in process. The process
+  state (starting, running, restarting, failed, stopped) shows in the account list and the
+  account settings in plain words, with the restart count in a tooltip, the sandbox line as
+  a placeholder until the host reports it, and a "Restart" button after a failure; the
+  conversations of a restarting account stay, marked; the composer waits with a hint and
+  keeps what was typed; a message sent meanwhile waits and is never dropped. After a
+  restart the conversations and open histories are fetched again (counters are the
+  backend's, nothing twice). Scrolling up loads older messages in chunks (`loadOlder`,
+  `currentHasOlder`, `currentLoadingOlder`); lists are read through the chunked methods
+  `Backend::conversations_stream` and `messages_stream` (default methods in
+  `whinchat-protocol`). New `--process` option for demo screenshots, `--view accounts`.
+  See `docs/ipc.md` and `docs/gui-contract.md`.
+- GUI: keyboard shortcuts (quick switcher Ctrl+K over all accounts, navigation,
+  area switch, F6 focus zones, help dialog; `docs/shortcuts.md`), accessibility
+  work (names and roles, focus ring contrast test, focus handling in dialogs,
+  reduced motion that follows the desktop or a setting, 32 px touch targets),
+  text size from 80 to 200 percent driven by one factor in `Theme`, a compact
+  view, and a split view with two conversations side by side (second pane with
+  its own messages model; only the pane in focus marks its conversation read).
+  New `--font-scale`, `--compact` and `--split` options for screenshots.
+
+- `whinchat-backend-matrix`: backend for Matrix homeservers (id `matrix`) on
+  matrix-rust-sdk with rustls and the SDK's encrypted sqlite store: password
+  sign-in (the password is not stored; token and store passphrase go to the
+  keyring), rooms and history, sending, edit, delete, reactions, replies,
+  mentions, attachments up to 50 MiB, typing, read receipts and presence that
+  follow the privacy settings, end-to-end encryption with emoji verification,
+  transport report from the real connection (the SDK's HTTP client carries the
+  connector layer of `whinchat-tls`; `require_quantum_safe` is checked before the
+  first request byte), `allow_unprotected` enforcement, and a data sheet that lists only the
+  configured homeserver. Backend tests: unit tests with mock data and
+  integration tests against a local Synapse (`scripts/matrix-instance.sh`,
+  `scripts/matrix-integration.sh`, `docs/matrix-test-instance.md`).
+- `whinchat-protocol`: optional `Backend` methods `sign_in_with_password` and
+  the emoji verification (`start_verification`, `accept_verification`,
+  `verification_emojis`, `confirm_verification`, `cancel_verification`) with
+  `Unsupported` defaults, the `Event::Verification` event and the capability
+  flags `password_sign_in` and `device_verification`. See
+  `docs/backend-contract.md`.
+- `whinchat-gui`: Matrix in the list of backends (en, de, fr texts) and a sign-in
+  form for backends that sign in with a password (`needsPassword`,
+  `beginPasswordSignIn`: server address, user name and password; the password
+  goes to the backend once and is kept nowhere). See `docs/gui-contract.md`.
+- `whinchat-ipc` and `whinchat-host`: `WIRE_VERSION` 2 carries password sign-in
+  and the emoji verification (requests, the emoji response, `Event::Verification`);
+  the password is redacted in `Debug`. `whinchat-host --backend matrix` runs the
+  Matrix backend in its own process.
+- Fuzz target `matrix_events` (event decoding, text helpers, homeserver address,
+  profile file, stored sign-in).
+- `whinchat-protocol`: the optional parts of the `Backend` contract, all default
+  methods that fail with `Unsupported` and new `Capabilities` flags (default
+  off): attachments (`send_attachment`, `fetch_attachment`, `fetch_thumbnail`,
+  `Message::attachment_info`, size limits), message actions (`send_message_with`
+  with quote and mentions, `edit_message`, `delete_message`, `react`,
+  `search_people`, reactions, edited and deleted flags), calendar
+  (`list_calendars`, `list_events`, `create_event`, `update_event`,
+  `delete_event`), new events and feature keys, and `ErrorKind::Conflict`. See
+  `docs/backend-contract.md`.
+- Packaging, first pass: Flatpak (`packaging/flatpak`, KDE 6.11 runtime, offline
+  cargo sources, AppStream metadata) and an improved Arch `PKGBUILD` built from a
+  release tarball, with scripts for the build and the release checksum. See
+  `docs/packaging.md`.
 - Cargo workspace with three crates: `whinchat-protocol`,
   `whinchat-backend-corp` and `whinchat-cli`.
 - `whinchat-protocol`: the `Backend` trait and its types for accounts,
@@ -70,8 +308,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/talk-test-instance.md`) and `tools/run-gui-tests.sh` for the headless
   QML unit tests, with a CI job.
 - Four security icons (`security-*.svg`), original drawings of the project.
+- `whinchat-gui`: Telegram in the account chooser, marked "Experimental" (en, de, fr), with a
+  sign-in page for the stepwise sign-in: phone number, code and, if the account has one, the
+  two-step password (masked). Each input goes to the backend once (`continue_sign_in`) and is
+  never kept, logged or stored. "Not configured" (API id and hash missing) and "TDLib not
+  found" show their own texts that point to `docs/telegram.md`. New `App` members
+  `beginStepwiseSignIn`, `continueSignIn`, `signInStep` and `signInState` `step`; `BACKENDS`
+  and the debug in-process table list `telegram`.
+- `whinchat-gui`: device verification of a Matrix account. The account settings offer "Verify
+  device" (when the backend has `device_verification`); a dialog asks the account's other
+  devices, shows the seven emoji with their names, confirms or reports a mismatch, and shows
+  every state and error. An incoming request is taken and shown. New `App.verifyJson`, the
+  invokables `startVerification`, `acceptVerification`, `confirmVerification`,
+  `cancelVerification`, `closeVerification` and the role `capVerification`. The trait and the
+  wire protocol needed no change; what the interface still lacks (verifying other people, a
+  notification for an incoming request) is listed in `docs/gui-contract.md`. Tested with a
+  scripted fake backend and in the QML tests.
 
 ### Changed
+
+- `whinchat-host` and `whinchat-decoder` refuse to start (exit status 3) when the kernel gives no
+  Landlock enforcement or seccomp cannot be installed. Only debug builds and builds
+  with the feature `developer` of `whinchat-sandbox` read `WHINCHAT_SANDBOX=off|log`.
 
 - Breaking: the `Backend` trait takes the account on every call, and a backend
   can serve several accounts. Code that implements or calls the trait must pass
@@ -112,13 +370,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tab rename checks, link texts in tab descriptions, Trouter frame checks,
   the keyring switch of the command line, Ctrl+C in `watch`.
 
+### Changed
+
+- TLS moved from the system's OpenSSL (native-tls) to rustls with aws-lc-rs, in
+  both backends; the new crate `whinchat-tls` holds the shared setup. The
+  post-quantum hybrid X25519MLKEM768 is offered first (key share in the first
+  flight), TLS 1.2 is the lowest version, certificates are checked against the
+  system's trust store (rustls-native-certs), so corporate CAs apply.
+  `libssl-dev` is no longer needed to build; see `docs/tls.md`.
+- `SecurityInfo` (version, key exchange, post-quantum) now comes from the real
+  connections: the connector layer reads what each handshake negotiated and
+  hands it to the account's guard (per host and port, latest). The separate
+  probe handshake, its cache and the "key exchange unknown behind a proxy" case
+  are gone; the origin's handshake is seen through a CONNECT tunnel.
+- `require_quantum_safe` is checked on the real connection after its handshake
+  and before any request data is sent (HTTP and WebSocket); a handshake that
+  was not seen is refused. With an `http://` server it now refuses in the Talk
+  backend too (no TLS, no such key exchange).
+
 ### Security
 
 - Connections without TLS are blocked by default. An account whose connection
   would be unprotected is refused (`ErrorKind::InsecureConnection`) until the
   person allows it for that account behind a warning.
 - TLS 1.2 is the lowest version accepted. There is no setting that turns
-  certificate checks off, and the TLS probe never skips them.
+  certificate checks off.
 - Secret scan with gitleaks (pre-commit hook and CI), `cargo audit` and
   `cargo deny` in CI.
 - Fixes from a security review: terminal escapes in command line output,

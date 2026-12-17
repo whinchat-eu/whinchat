@@ -206,13 +206,13 @@ async fn watch_room(sh: Shared, token: String, mut last: i64) {
             () = sh.ended() => return,
         };
         match res {
-            Ok((messages, newest)) => {
+            Ok((news, newest)) => {
                 sh.up();
                 backoff = t.backoff_min;
                 last = newest;
-                if !messages.is_empty() {
-                    for m in messages {
-                        let _ = sh.tx.send(Event::Message(m));
+                if !news.is_empty() {
+                    for e in news {
+                        let _ = sh.tx.send(e);
                     }
                     sh.wake.notify_one();
                 }

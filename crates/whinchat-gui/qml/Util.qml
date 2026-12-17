@@ -99,6 +99,33 @@ QtObject {
         return out
     }
 
+    // The addresses of the links in the rich text of a message (the core makes it, see
+    // docs/gui-contract.md), `&amp;` undone. Only http and https addresses come out.
+    function linksOf(html) {
+        const out = []
+        const re = /<a href="([^"<>]*)"/g
+        let m
+        while ((m = re.exec(html || "")) !== null) {
+            const url = m[1].split("&amp;").join("&")
+            if (/^https?:\/\//i.test(url) && out.indexOf(url) < 0)
+                out.push(url)
+        }
+        return out
+    }
+
+    // The links of the rich text in `color`: Qt's text item has no property for it.
+    function linkColored(html, color) {
+        return (html || "").replace(/(<a href="[^"<>]*">)([\s\S]*?)<\/a>/g,
+            (all, open, label) => open + "<font color=\"" + color + "\">" + label + "</font></a>")
+    }
+
+    // The first `n` characters of a text on one line, with an ellipsis when cut.
+    function shortText(text, n) {
+        const t = (text || "").replace(/\s+/g, " ").trim()
+        const chars = Array.from(t)
+        return chars.length > n ? chars.slice(0, n - 1).join("") + "\u2026" : t
+    }
+
     // Copies `items` into a ListModel row by row. Unlike a new array as model,
     // this keeps the delegates and the view's scroll position.
     function sync(model, items) {
@@ -164,5 +191,34 @@ QtObject {
 
     function longDate(ms) {
         return new Date(ms).toLocaleDateString(Qt.locale(language), Locale.LongFormat)
+    }
+
+    // How well `query` matches `text` when its characters have to appear in the text in order
+    // (spaces in the query are ignored, case too): -1 for no match, else higher is better.
+    // Whole substrings, the start of the text and the start of words score highest.
+    // shortcut: takes the first place of each character (not the best alignment), good enough
+    // for conversation titles.
+    function fuzzy(query, text) {
+        const q = (query || "").toLowerCase().replace(/\s+/g, "")
+        const t = (text || "").toLowerCase()
+        if (q === "")
+            return 0
+        let score = 0
+        let from = 0
+        let run = 0
+        let prev = -2
+        for (const c of q) {
+            const at = t.indexOf(c, from)
+            if (at < 0)
+                return -1
+            run = at === prev + 1 ? run + 1 : 0
+            score += 1 + run * 2 + (at === 0 || " -_.:/(".indexOf(t[at - 1]) >= 0 ? 4 : 0)
+            prev = at
+            from = at + 1
+        }
+        const whole = t.indexOf(q)
+        if (whole >= 0)
+            score += 10 + (whole === 0 ? 10 : 0)
+        return score - Math.min(t.length, 60) * 0.05
     }
 }

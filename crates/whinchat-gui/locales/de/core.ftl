@@ -12,6 +12,9 @@ error-not-found = Die Unterhaltung wurde nicht gefunden.
 error-permission-denied = Das darfst du nicht.
 error-invalid-input = Diese Eingabe ist nicht gültig.
 error-unsupported = Das wird nicht unterstützt.
+error-stepwise-blocked = Telegram ist nicht eingerichtet oder kann hier nicht weitermachen. Es braucht deine eigene API-ID und deinen API-Hash von Telegram (siehe docs/telegram.md).
+error-stepwise-unsupported = Die Telegram-Bibliothek (TDLib, libtdjson) wurde auf diesem Rechner nicht gefunden. Installiere sie zuerst (siehe docs/telegram.md).
+error-stepwise-invalid-input = Diese Eingabe wurde nicht angenommen. Prüfe sie und versuche es noch einmal.
 error-insecure-connection = Diese Verbindung ist nicht geschützt und wurde deshalb blockiert. Du kannst sie in den Kontoeinstellungen erlauben.
 error-account-exists = Dieses Konto ist schon hinzugefügt.
 
@@ -25,3 +28,15 @@ presence-unknown = Unbekannt
 
 core-area-suggest-work = Arbeit
 core-area-suggest-private = Privat
+
+## Nachrichten: Reaktionen und Dateiübertragung.
+
+error-reaction-rejected = Der Dienst nimmt diese Reaktion hier nicht an.
+attach-error-too-big = Diese Datei ist { $size } groß, erlaubt sind { $limit }.
+attach-error-not-file = Es lassen sich nur normale Dateien senden.
+attach-error-unreadable = Die Datei konnte nicht gelesen werden.
+attach-error-no-staging = Die Datei ist für diese Einrichtung zu groß, weil das Konto keinen Ordner für große Dateien hat.
+attach-error-save = Die Datei konnte nicht gespeichert werden. Prüfe den freien Platz und den Ordner.
+attach-error-refused-up = Der Dienst hat die Datei abgelehnt. Sie ist vielleicht zu groß oder von einer nicht erlaubten Art.
+attach-error-refused-down = Der Dienst hat die Datei nicht herausgegeben. Sie ist vielleicht zu groß.
+attach-error-off = Dateien sind für dieses Konto abgeschaltet.

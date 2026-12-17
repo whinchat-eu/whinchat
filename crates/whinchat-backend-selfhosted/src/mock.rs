@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright the Whinchat contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A scripted local server for the tests: plain HTTP or HTTPS (its own
-//! self-signed certificate), one request per connection, answers by route.
+//! A scripted local server for the tests: plain HTTP or HTTPS (a certificate
+//! of its own authority, valid for `localhost` and 127.0.0.1), one request per connection, answers by route.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -11,14 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use openssl::asn1::Asn1Time;
-use openssl::ec::{EcGroup, EcKey};
-use openssl::hash::MessageDigest;
-use openssl::nid::Nid;
-use openssl::pkey::PKey;
-use openssl::ssl::{SslAcceptor, SslAcceptorBuilder, SslMethod};
-use openssl::x509::X509NameBuilder;
-use openssl::x509::extension::SubjectAlternativeName;
+use whinchat_tls::test_server::{Authority, Offer, rustls, server_config};
 
 #[derive(Clone, Debug)]
 pub struct Req {
@@ -52,6 +45,8 @@ pub struct Resp {
     pub status: u16,
     pub body: String,
     pub delay: Duration,
+    /// Headers beyond the content type and length (`ETag`).
+    pub headers: Vec<(String, String)>,
 }
 
 pub fn resp(status: u16, body: &str) -> Resp {
@@ -59,6 +54,7 @@ pub fn resp(status: u16, body: &str) -> Resp {
         status,
         body: body.to_string(),
         delay: Duration::ZERO,
+        headers: Vec::new(),
     }
 }
 
@@ -71,6 +67,11 @@ pub fn ocs(data: &str) -> Resp {
 }
 
 impl Resp {
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
     pub fn delayed(mut self, d: Duration) -> Self {
         self.delay = d;
         self
@@ -90,34 +91,8 @@ pub struct Mock {
     routes: Arc<Mutex<Vec<Route>>>,
     requests: Arc<Mutex<Vec<Req>>>,
     done: Arc<AtomicBool>,
-    /// Every accepted connection, also those that sent no request (a TLS probe).
+    /// Every accepted connection, also those that sent no request (a handshake-only connection).
     pub accepted: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-fn identity() -> (openssl::x509::X509, PKey<openssl::pkey::Private>) {
-    let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
-    let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
-    let mut name = X509NameBuilder::new().unwrap();
-    name.append_entry_by_nid(Nid::COMMONNAME, "localhost")
-        .unwrap();
-    let name = name.build();
-    let mut b = openssl::x509::X509::builder().unwrap();
-    b.set_version(2).unwrap();
-    b.set_subject_name(&name).unwrap();
-    b.set_issuer_name(&name).unwrap();
-    b.set_pubkey(&key).unwrap();
-    b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
-        .unwrap();
-    b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
-        .unwrap();
-    let san = SubjectAlternativeName::new()
-        .dns("localhost")
-        .ip("127.0.0.1")
-        .build(&b.x509v3_context(None, None))
-        .unwrap();
-    b.append_extension(san).unwrap();
-    b.sign(&key, MessageDigest::sha384()).unwrap();
-    (b.build(), key)
 }
 
 fn read_request(s: &mut impl Read) -> Option<Req> {
@@ -180,8 +155,13 @@ fn handle(mut s: impl Read + Write, routes: &Mutex<Vec<Route>>, log: &Mutex<Vec<
     } else {
         &answer.body
     };
+    let extra: String = answer
+        .headers
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}\r\n"))
+        .collect();
     let text = format!(
-        "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {} X\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
         answer.status,
         body.len()
     );
@@ -195,21 +175,18 @@ impl Mock {
     }
 
     pub fn https() -> Self {
-        Self::https_with(|_| {})
+        Self::https_offering(Offer::Everything)
     }
 
-    pub fn https_with(setup: impl FnOnce(&mut SslAcceptorBuilder)) -> Self {
-        let (cert, key) = identity();
-        let mut b = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
-        b.set_certificate(&cert).unwrap();
-        b.set_private_key(&key).unwrap();
-        setup(&mut b);
-        let mut m = Self::start(Some(b.build()));
-        m.root_der = cert.to_der().unwrap();
+    /// An HTTPS server that offers `offer` (key exchange, TLS versions).
+    pub fn https_offering(offer: Offer) -> Self {
+        let ca = Authority::new();
+        let mut m = Self::start(Some(server_config(&ca, offer)));
+        m.root_der = ca.ca_der();
         m
     }
 
-    fn start(tls: Option<SslAcceptor>) -> Self {
+    fn start(tls: Option<Arc<rustls::ServerConfig>>) -> Self {
         let https = tls.is_some();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -228,9 +205,13 @@ impl Mock {
                 acc.fetch_add(1, Ordering::SeqCst);
                 let (r, q, tls) = (r.clone(), q.clone(), tls.clone());
                 std::thread::spawn(move || match tls {
-                    Some(acceptor) => {
-                        if let Ok(s) = acceptor.accept(tcp) {
-                            handle(s, &r, &q);
+                    Some(config) => {
+                        if let Ok(conn) = rustls::ServerConnection::new(config) {
+                            // (The handshake runs with the first read.)
+                            let mut s = rustls::StreamOwned::new(conn, tcp);
+                            handle(&mut s, &r, &q);
+                            s.conn.send_close_notify();
+                            let _ = s.flush();
                         }
                     }
                     None => handle(tcp, &r, &q),

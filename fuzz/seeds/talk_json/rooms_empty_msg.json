@@ -1,0 +1,1 @@
+{"ocs": {"meta": {"status": "ok", "statuscode": 200}, "data": [{"token": "abc123", "type": 2, "name": "general", "displayName": "General", "unreadMessages": 2, "lastActivity": 1700000000, "notificationLevel": 1, "lastMessage": []}]}}

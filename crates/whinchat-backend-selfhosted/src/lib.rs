@@ -38,41 +38,165 @@
 //! # Security policy and its limit
 //!
 //! `allow_unprotected = false` refuses `http://` servers before anything is
-//! sent. `require_quantum_safe` is checked against a TLS probe: a handshake
-//! of its own with the server (the system's OpenSSL, TLS 1.2 at least,
-//! X25519MLKEM768 offered first with OpenSSL 3.5), kept for five minutes; a
-//! failed probe is retried after 30 seconds and refuses the requests until
-//! then. reqwest's own connections are not inspected (its connector hands
-//! out no TLS session), so a server that changes its key exchange within the
-//! five minutes is only noticed afterwards. The probe is only made when the
-//! policy requires post-quantum or `security()` is asked, and never when
-//! the proxy settings of the environment (`HTTPS_PROXY`, `ALL_PROXY`, minus
-//! `NO_PROXY`) apply to the server: then `require_quantum_safe` refuses
-//! (fail closed) and `security()` leaves version and group unknown. Proxy
-//! settings of the platform (macOS, Windows) are not read.
+//! sent. TLS is rustls (aws-lc-rs, TLS 1.2 at least, X25519MLKEM768 offered
+//! first, the system's trust store; see `whinchat-tls`).
+//! `require_quantum_safe` is checked on the real connection: a connector
+//! layer reads what its TLS handshake negotiated and refuses the connection
+//! before any request is written to it, also when the handshake was not seen
+//! (fail closed). The latest result is what `security()` reports; with no
+//! connection yet it makes one that ends after its handshake, through the
+//! same connector (so also through a proxy: the tunnel carries the origin's
+//! session; a proxy that ends TLS itself is seen as the server), and retries
+//! a failure after 30 seconds. With `allow_unprotected` and an `http://`
+//! server `require_quantum_safe` refuses everything: no TLS, no such key
+//! exchange.
 //!
-//! Not offered: typing indicator, reactions, link previews, calls (Talk
+//! # Message actions
+//!
+//! Quotes (`replyTo`), mentions, edit, delete, reactions and people search
+//! for mention completion (see the `actions` module). What the server's Talk
+//! can do is read from its capabilities (`/ocs/v2.php/cloud/capabilities`,
+//! asked once and kept for an hour, when the room list or an action first
+//! needs it): until then, and for a Talk without the feature, the matching
+//! `Capabilities` flags are false and the action fails with `Unsupported`.
+//! Edit, delete and reactions can also be switched off by the person
+//! (`edit`, `reactions` in `PrivacySettings`): then they are hidden and fail
+//! with `PermissionDenied` before any request.
+//!
+//! Not offered: typing indicator, link previews, calls (Talk
 //! carries typing over signaling, which this backend does not speak), so
 //! those capabilities are false. Standard Talk rooms are not end-to-end
 //! encrypted: `SecurityInfo` says so.
 
+mod actions;
+mod attachments;
 mod backend;
+mod calendar_caldav;
 mod client;
+mod dav_xml;
 mod events;
+mod ical;
 mod login;
+mod observe;
 mod ops;
 mod profile;
 mod secret;
 mod server;
 mod talk;
-mod tls;
 
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+#[cfg(test)]
+mod actions_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
 mod tests;
 
 pub use backend::{ID, TalkBackend, TalkFactory};
+
+/// The port of the server that `profile` was signed in on, read from its
+/// profile file. The host's sandbox allows TCP to this port (Landlock filters
+/// ports, not hosts) when the interface did not pass the server as an option.
+#[must_use]
+pub fn stored_server_port(profile: &str) -> Option<u16> {
+    profile::check_name(profile).ok()?;
+    let dir = profile::default_dir()?;
+    profile::read_server(&dir, profile).map(|s| s.port())
+}
+
+/// The decoders of the server's answers and addresses, for the fuzzers in
+/// `fuzz/` only (`cfg(fuzzing)`, set by cargo-fuzz; never in a normal build).
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    use crate::talk::{ChatMessage, Room, conversation_from, message_from, ocs_data, render};
+    use whinchat_protocol::SecurityPolicy;
+
+    /// A room list answer.
+    pub fn rooms(body: &[u8]) {
+        if let Ok(rooms) = ocs_data::<Vec<Room>>(body) {
+            for r in &rooms {
+                let _ = crate::ops::valid_token(&r.token);
+                let _ = conversation_from(r);
+            }
+        }
+    }
+
+    /// A chat history answer.
+    pub fn messages(body: &[u8]) {
+        if let Ok(list) = ocs_data::<Vec<ChatMessage>>(body) {
+            for m in &list {
+                let _ = (m.is_noise(), render(m));
+                let _ = message_from(m, "token", "me");
+            }
+        }
+    }
+
+    /// Login flow, user data and refusal answers.
+    pub fn login(body: &[u8]) {
+        crate::login::fuzz_bodies(body);
+    }
+
+    /// A server address as the person typed it, under both policies.
+    pub fn server(input: &str) {
+        for allow_unprotected in [false, true] {
+            let policy = SecurityPolicy {
+                allow_unprotected,
+                ..Default::default()
+            };
+            if let Ok(s) = crate::server::Server::parse(input, policy) {
+                let _ = (s.host(), s.port(), s.is_https(), s.endpoint("/x"));
+                // What a good address prints parses again to the same server.
+                assert_eq!(
+                    crate::server::Server::parse(s.as_str(), policy).ok(),
+                    Some(s)
+                );
+            }
+        }
+    }
+
+    /// An iCalendar resource: parsed, expanded for two ranges, patched.
+    pub fn ical_parse(data: &[u8]) {
+        let Ok(text) = std::str::from_utf8(data) else {
+            return;
+        };
+        let Ok(root) = crate::ical::parse(text) else {
+            return;
+        };
+        for range in [
+            whinchat_protocol::TimeRange {
+                start_ms: 0,
+                end_ms: 4_102_444_800_000,
+            },
+            whinchat_protocol::TimeRange {
+                start_ms: 1_700_000_000_000,
+                end_ms: 1_700_000_000_000 + 40 * 86_400_000,
+            },
+        ] {
+            let _ = crate::ical::events_in_range(&root, range);
+        }
+        // Writing what was read parses again.
+        let written = crate::ical::write(&root);
+        assert!(crate::ical::parse(&written).is_ok() || written.is_empty());
+        let _ = crate::ical::patch_object(text, &whinchat_protocol::CalendarEvent::default(), 0);
+    }
+
+    /// A WebDAV `multistatus` answer.
+    pub fn caldav_multistatus(data: &[u8]) {
+        if let Ok(list) = crate::dav_xml::multistatus(data) {
+            for r in &list {
+                let _ = (r.text("getetag"), r.text_raw("calendar-data"));
+            }
+        }
+    }
+
+    /// A profile file's text.
+    pub fn profile(text: &[u8]) {
+        let dir = std::env::temp_dir().join(format!("whinchat-fuzz-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(crate::profile::path(&dir, "p"), text);
+        let _ = crate::profile::read_server(&dir, "p");
+    }
+}

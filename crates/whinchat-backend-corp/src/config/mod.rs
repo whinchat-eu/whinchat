@@ -196,21 +196,44 @@ fn open_secret_store() -> Option<Box<dyn SecretStore>> {
     {
         return Some(Box::new(store));
     }
-    if !init_keyring_store() {
-        return None;
-    }
-    keyring_core::Entry::new(KEYRING_SERVICE, &keyring_account())
+    let store = KEYRING_STORE.get_or_init(open_keyring_store).clone()?;
+    store
+        .build(KEYRING_SERVICE, &keyring_account(), None)
         .ok()
         .map(|e| Box::new(e) as Box<dyn SecretStore>)
 }
 
-/// Sets keyring-core's default credential store for the platform, once:
-/// Secret Service through libdbus on Linux and the other Unixes (no Tokio
-/// or zbus involved, so a call from a Tokio worker cannot wait on itself),
-/// the Keychain on macOS, the Credential Manager on Windows.
-fn init_keyring_store() -> bool {
-    static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STORE.get_or_init(|| {
+/// The credential store of each backend instance, opened on first use. It
+/// is a handle of the instance's own: keyring-core's process-wide default
+/// store is never set, so no profile's entries are reached through a store
+/// that another account set up.
+static KEYRING_STORE: Scoped<std::sync::OnceLock<Option<Arc<keyring_core::CredentialStore>>>> =
+    Scoped::new(std::sync::OnceLock::new);
+
+/// Whether this instance has looked for its credential store, and found one
+/// (tests). `mark` records "looked, found none" when it has not looked yet,
+/// which is what a test machine without a keyring gets.
+#[cfg(test)]
+pub(crate) fn keyring_store_state(mark: bool) -> Option<bool> {
+    if mark {
+        KEYRING_STORE.get_or_init(|| None);
+    }
+    KEYRING_STORE.get().map(Option::is_some)
+}
+
+/// Sets (or only asks, with `None`) whether this instance holds the portal's
+/// secret (tests).
+#[cfg(test)]
+pub(crate) fn portal_secret_held(set: Option<&[u8]>) -> bool {
+    portal_secret::held(set)
+}
+
+/// Opens the platform's credential store: Secret Service through libdbus on
+/// Linux and the other Unixes (no Tokio or zbus involved, so a call from a
+/// Tokio worker cannot wait on itself), the Keychain on macOS, the
+/// Credential Manager on Windows.
+fn open_keyring_store() -> Option<Arc<keyring_core::CredentialStore>> {
+    {
         #[cfg(target_os = "macos")]
         let store = apple_native_keyring_store::keychain::Store::new();
         #[cfg(target_os = "windows")]
@@ -222,15 +245,15 @@ fn init_keyring_store() -> bool {
         let store = dbus_secret_service_keyring_store::Store::new();
         #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
         if let Ok(store) = store {
-            keyring_core::set_default_store(store);
-            true
+            let store: Arc<keyring_core::CredentialStore> = store;
+            Some(store)
         } else {
             tracing::debug!("the keyring's Secret Service store didn't open");
-            false
+            None
         }
         #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
-        false
-    })
+        None
+    }
 }
 
 /// This profile's keyring entry, opened on first use: a load or save asks
@@ -307,6 +330,9 @@ impl SecretStore for keyring_core::Entry {
 /// (one per profile), so every `Config::load` in this run finds them.
 static MEMORY: Scoped<std::sync::Mutex<Vec<(String, Secrets)>>> =
     Scoped::new(|| std::sync::Mutex::new(Vec::new()));
+/// Whether this instance said that its tokens were moved to the keyring.
+static MOVED_SAID: Scoped<std::sync::atomic::AtomicBool> =
+    Scoped::new(|| std::sync::atomic::AtomicBool::new(false));
 /// Where the last load or save kept the tokens.
 static STORAGE: Scoped<std::sync::Mutex<Option<TokenStorage>>> =
     Scoped::new(|| std::sync::Mutex::new(None));
@@ -737,10 +763,8 @@ impl Config {
                     config.apply_secrets(
                         serde_json::from_str(&json).context("Keyring entry is not valid")?,
                     );
-                    // (Said once a run: every load reads them until then.)
-                    static SAID: std::sync::atomic::AtomicBool =
-                        std::sync::atomic::AtomicBool::new(false);
-                    if no_keyring && !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    // (Said once for each instance: every load reads them until then.)
+                    if no_keyring && !MOVED_SAID.swap(true, Ordering::Relaxed) {
                         tracing::info!(
                             "WHINCHAT_NO_KEYRING is set, but another run moved this sign-in to the keyring; it goes back to the config file at the next save"
                         );

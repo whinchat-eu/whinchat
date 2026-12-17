@@ -15,21 +15,12 @@
 //! Tests that use it run on one thread: plain `#[tokio::test]` (a
 //! current-thread runtime), not the multi-thread flavor.
 
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use openssl::asn1::Asn1Time;
-use openssl::bn::{BigNum, MsbOption};
-use openssl::ec::{EcGroup, EcKey};
-use openssl::hash::MessageDigest;
-use openssl::nid::Nid;
-use openssl::pkey::{PKey, Private};
-use openssl::ssl::{NameType, SniError, SslAcceptor, SslMethod};
-use openssl::x509::extension::{BasicConstraints, KeyUsage, SubjectAlternativeName};
-use openssl::x509::{X509, X509NameBuilder};
+use whinchat_tls::test_server::{Authority, Offer, rustls, server_config};
 
 use crate::api::client::TeamsClient;
 use crate::config::Config;
@@ -94,6 +85,9 @@ pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The `content-length` to announce when it is not the body's (a server
+    /// that lies or breaks off); the connection ends after such an answer.
+    pub declared: Option<usize>,
 }
 
 impl Reply {
@@ -102,6 +96,7 @@ impl Reply {
             status,
             headers: vec![("content-type".into(), "application/json".into())],
             body: body.to_string().into_bytes(),
+            declared: None,
         }
     }
 
@@ -110,6 +105,7 @@ impl Reply {
             status,
             headers: vec![("content-type".into(), "text/plain".into())],
             body: body.as_bytes().to_vec(),
+            declared: None,
         }
     }
 
@@ -118,6 +114,7 @@ impl Reply {
             status,
             headers: vec![("content-type".into(), content_type.into())],
             body,
+            declared: None,
         }
     }
 
@@ -127,7 +124,16 @@ impl Reply {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            declared: None,
         }
+    }
+
+    /// Announces `length` as the `content-length` whatever the body's is,
+    /// then ends the connection: shorter than announced is a broken-off
+    /// transfer, longer is a body the client must not read past.
+    pub fn declared_length(mut self, length: usize) -> Self {
+        self.declared = Some(length);
+        self
     }
 
     pub fn header(mut self, name: &str, value: &str) -> Self {
@@ -165,94 +171,6 @@ impl State {
             Some(h) => h(req),
             None => Reply::text(404, &format!("no mock for {} {}", req.method, req.url)),
         }
-    }
-}
-
-/// The test's certificate authority: it signs a certificate for whatever
-/// name a client asks for (SNI).
-struct Authority {
-    cert: X509,
-    key: PKey<Private>,
-    issued: Mutex<HashMap<String, (X509, PKey<Private>)>>,
-}
-
-fn ec_key() -> PKey<Private> {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
-    PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
-}
-
-fn serial() -> openssl::asn1::Asn1Integer {
-    let mut bn = BigNum::new().unwrap();
-    bn.rand(64, MsbOption::MAYBE_ZERO, false).unwrap();
-    bn.to_asn1_integer().unwrap()
-}
-
-impl Authority {
-    fn new() -> Self {
-        let key = ec_key();
-        let mut name = X509NameBuilder::new().unwrap();
-        name.append_entry_by_text("CN", "OST test authority")
-            .unwrap();
-        let name = name.build();
-        let mut b = X509::builder().unwrap();
-        b.set_version(2).unwrap();
-        b.set_serial_number(&serial()).unwrap();
-        b.set_subject_name(&name).unwrap();
-        b.set_issuer_name(&name).unwrap();
-        b.set_pubkey(&key).unwrap();
-        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
-            .unwrap();
-        b.set_not_after(&Asn1Time::days_from_now(2).unwrap())
-            .unwrap();
-        b.append_extension(BasicConstraints::new().critical().ca().build().unwrap())
-            .unwrap();
-        b.append_extension(
-            KeyUsage::new()
-                .critical()
-                .key_cert_sign()
-                .crl_sign()
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
-        b.sign(&key, MessageDigest::sha256()).unwrap();
-        Self {
-            cert: b.build(),
-            key,
-            issued: Mutex::new(HashMap::new()),
-        }
-    }
-
-    fn leaf(&self, host: &str) -> (X509, PKey<Private>) {
-        if let Some(kept) = self.issued.lock().unwrap().get(host) {
-            return kept.clone();
-        }
-        let key = ec_key();
-        let mut name = X509NameBuilder::new().unwrap();
-        name.append_entry_by_text("CN", host).unwrap();
-        let name = name.build();
-        let mut b = X509::builder().unwrap();
-        b.set_version(2).unwrap();
-        b.set_serial_number(&serial()).unwrap();
-        b.set_subject_name(&name).unwrap();
-        b.set_issuer_name(self.cert.subject_name()).unwrap();
-        b.set_pubkey(&key).unwrap();
-        b.set_not_before(&Asn1Time::days_from_now(0).unwrap())
-            .unwrap();
-        b.set_not_after(&Asn1Time::days_from_now(1).unwrap())
-            .unwrap();
-        let san = SubjectAlternativeName::new()
-            .dns(host)
-            .build(&b.x509v3_context(Some(&self.cert), None))
-            .unwrap();
-        b.append_extension(san).unwrap();
-        b.sign(&self.key, MessageDigest::sha256()).unwrap();
-        let issued = (b.build(), key);
-        self.issued
-            .lock()
-            .unwrap()
-            .insert(host.to_string(), issued.clone());
-        issued
     }
 }
 
@@ -295,26 +213,12 @@ fn accept_loop(
 impl MockServer {
     /// Starts a server and points this thread's shared clients at it.
     pub fn start() -> Self {
-        let authority = Arc::new(Authority::new());
-        let ca_pem = authority.cert.to_pem().unwrap();
+        let authority = Authority::new();
+        let ca_pem = authority.ca_pem().into_bytes();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let state = Arc::new(State::default());
-        let acceptor = {
-            let mut b = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
-            let authority = authority.clone();
-            b.set_servername_callback(move |ssl, _alert| {
-                let host = ssl
-                    .servername(NameType::HOST_NAME)
-                    .unwrap_or("localhost")
-                    .to_string();
-                let (cert, key) = authority.leaf(&host);
-                ssl.set_certificate(&cert)
-                    .and_then(|()| ssl.set_private_key(&key))
-                    .map_err(|_| SniError::ALERT_FATAL)
-            });
-            Arc::new(b.build())
-        };
+        let acceptor = server_config(&authority, Offer::Everything);
         let served = state.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         accept_loop(listener, stopped.clone(), move |stream| {
@@ -639,21 +543,24 @@ pub fn signed_in_config() -> Config {
 }
 
 /// Serves one TLS connection: HTTP/1.1 requests until the client closes it.
-fn serve(acceptor: &SslAcceptor, stream: TcpStream, state: &State) {
-    let Ok(tls) = acceptor.accept(stream) else {
+fn serve(config: &Arc<rustls::ServerConfig>, stream: TcpStream, state: &State) {
+    let Ok(conn) = rustls::ServerConnection::new(config.clone()) else {
         return;
     };
-    let host = tls
-        .ssl()
-        .servername(NameType::HOST_NAME)
-        .unwrap_or("localhost")
-        .to_string();
+    let tls = rustls::StreamOwned::new(conn, stream);
     let mut reader = BufReader::new(tls);
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
             return;
         }
+        // (The handshake is done once the first line is read.)
+        let host = reader
+            .get_ref()
+            .conn
+            .server_name()
+            .unwrap_or("localhost")
+            .to_string();
         let mut parts = line.split_whitespace();
         let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
             return;
@@ -698,19 +605,29 @@ fn serve(acceptor: &SslAcceptor, stream: TcpStream, state: &State) {
             headers,
             body,
         };
+        // (HEAD, 204 and 304 answers have no body: stray bytes would be read as the
+        // start of the next answer on this connection.)
         let reply = if req.method == "HEAD" {
             Reply {
                 body: Vec::new(),
                 ..state.answer(&req)
             }
         } else {
-            state.answer(&req)
+            let r = state.answer(&req);
+            if matches!(r.status, 204 | 304) {
+                Reply {
+                    body: Vec::new(),
+                    ..r
+                }
+            } else {
+                r
+            }
         };
         let mut out = format!(
             "HTTP/1.1 {} {}\r\ncontent-length: {}\r\n",
             reply.status,
             reason(reply.status),
-            reply.body.len()
+            reply.declared.unwrap_or(reply.body.len())
         );
         for (k, v) in &reply.headers {
             out.push_str(&format!("{k}: {v}\r\n"));
@@ -720,6 +637,7 @@ fn serve(acceptor: &SslAcceptor, stream: TcpStream, state: &State) {
         if tls.write_all(out.as_bytes()).is_err()
             || tls.write_all(&reply.body).is_err()
             || tls.flush().is_err()
+            || reply.declared.is_some()
         {
             return;
         }

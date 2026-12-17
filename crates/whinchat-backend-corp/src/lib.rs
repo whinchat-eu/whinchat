@@ -7,6 +7,7 @@
 //! the repository root); files keep their original notices.
 
 pub mod api;
+pub mod attachments;
 pub mod auth;
 pub mod clock;
 pub mod config;
@@ -28,14 +29,22 @@ pub mod private_files;
 pub mod private_fs;
 pub mod redact;
 pub mod security;
+#[cfg(test)]
+mod state_isolation_tests;
+#[cfg(test)]
+mod static_state_tests;
 pub mod svg;
 pub mod task_guard;
 pub mod tcp_stats;
+pub mod teams_mentions;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod text;
 pub mod tls;
 pub mod traffic;
+pub mod trait_actions;
+#[cfg(test)]
+mod trait_actions_tests;
 pub mod trouter;
 pub mod unread;
 

@@ -21,7 +21,7 @@ Rectangle {
         Icon {
             name: offline ? "wifi-slash" : "arrow-clockwise"
             color: Theme.warn
-            size: 18
+            size: Theme.px(18)
         }
         Txt {
             id: label

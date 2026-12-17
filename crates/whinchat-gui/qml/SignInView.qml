@@ -17,7 +17,8 @@ Rectangle {
     readonly property bool inWindow: step === "browser" && !manualAddress
     // Nextcloud Talk: the service decides when the person is done; nothing is pasted back.
     readonly property bool loginFlow: (Util.parse(App.backendsJson).find(b => b.id === App.signInBackend) || { needsServer: false }).needsServer
-    readonly property bool idle: step !== "waiting" && step !== "browser" && step !== "failed"
+    // "step": a sign-in that asks for one input after the other (Telegram).
+    readonly property bool idle: step !== "waiting" && step !== "browser" && step !== "failed" && step !== "step"
 
     color: Theme.canvas
 
@@ -40,7 +41,7 @@ Rectangle {
                 onClicked: web.item && web.item.canGoBack ? web.item.goBack() : App.cancelSignIn()
             }
             Brand {
-                size: 32
+                size: Theme.px(32)
             }
             Txt {
                 text: App.tr("sign-in-window-title", App.revision)
@@ -94,6 +95,7 @@ Rectangle {
                 text: root.step === "waiting" ? App.tr("sign-in-code-title", App.revision)
                     : root.step === "browser" ? App.tr("sign-in-browser-title", App.revision)
                     : root.step === "failed" ? App.tr("sign-in-failed-title", App.revision)
+                    : root.step === "step" ? App.tr("sign-in-title", App.revision)
                     : App.tr("sign-in-title", App.revision)
                 font.bold: true
                 font.pixelSize: Theme.fontTitle
@@ -116,6 +118,27 @@ Rectangle {
                     root.kind = kind
                     App.beginSignIn(backend, kind, browser, server)
                 }
+                onPasswordPicked: (backend, server, user, password) => {
+                    root.backend = backend
+                    App.beginPasswordSignIn(backend, server, user, password)
+                }
+                onStepwisePicked: backend => {
+                    root.backend = backend
+                    App.beginStepwiseSignIn(backend)
+                }
+            }
+            Txt {
+                visible: root.step === "step"
+                text: App.tr("sign-in-step-experimental", App.revision)
+                color: Theme.muted
+                font.pixelSize: Theme.fontSmall
+                horizontalAlignment: Text.AlignHCenter
+                Layout.fillWidth: true
+            }
+            SignInStep {
+                visible: root.step === "step"
+                Layout.fillWidth: true
+                onSubmitted: input => App.continueSignIn(input)
             }
             SignInCode {
                 visible: root.step === "waiting"
@@ -141,9 +164,9 @@ Rectangle {
                 RowLayout {
                     spacing: Theme.s2
                     BusyIndicator {
-                        implicitWidth: 24
-                        implicitHeight: 24
-                        running: parent.visible
+                        implicitWidth: Theme.px(24)
+                        implicitHeight: Theme.px(24)
+                        running: parent.visible && !Theme.reducedMotion
                         palette.dark: Theme.accent
                     }
                     Txt {
@@ -173,7 +196,7 @@ Rectangle {
                 }
             }
             AppButton {
-                visible: root.step === "waiting" || root.step === "browser" || (root.idle && root.canGoBack)
+                visible: root.step === "waiting" || root.step === "browser" || root.step === "step" || (root.idle && root.canGoBack)
                 kind: "ghost"
                 glyph: root.idle ? "caret-left" : "x"
                 text: App.tr(root.idle ? "sign-in-back" : "sign-in-cancel", App.revision)

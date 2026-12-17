@@ -1,0 +1,85 @@
+# Flatpak manifest for Whinchat. Build with scripts/flatpak-build.sh (see README.md).
+# KDE 6.11 is the newest runtime on Flathub that ships Qt 6.11 (Quick, Quick Controls,
+# SVG); Qt WebEngine (sign-in window) comes from the BaseApp of the same Qt version.
+id: eu.whinchat.Whinchat
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+base: io.qt.qtwebengine.BaseApp
+base-version: '6.11'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: whinchat
+
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  # MIT-SHM for the X11 fallback; no effect under Wayland.
+  - --share=ipc
+  - --device=dri
+  - --share=network
+  # Secret Service (keyring) for tokens. There is no portal for it that the keyring
+  # crate uses, so the name is needed.
+  - --talk-name=org.freedesktop.secrets
+  # Notifications: the XDG notification portal (org.freedesktop.portal.Notification)
+  # is always reachable and is the preferred way. This name is kept for the fallback
+  # to the older interface where there is no portal.
+  - --talk-name=org.freedesktop.Notifications
+  # The tray icon (a StatusNotifierItem the app serves itself): the watcher where icons
+  # register. The item is registered by object path, so no --own-name is needed.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Qt WebEngine (sign-in window): Chromium's own sandbox needs user namespaces,
+  # which the Flatpak sandbox does not give nested processes (the BaseApp for Qt 6
+  # has no zypak). The Flatpak sandbox is the boundary instead.
+  - --env=QTWEBENGINEPROCESS_PATH=/app/bin/QtWebEngineProcess
+  - --env=QTWEBENGINE_DISABLE_SANDBOX=1
+  # No --filesystem, no --socket=session-bus, no --socket=ssh-auth.
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/whinchat/cargo
+    CARGO_NET_OFFLINE: 'true'
+    RUST_BACKTRACE: '0'
+
+modules:
+  - name: whinchat
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_TARGET_DIR: /run/build/whinchat/target
+        # cxx-qt-build asks qmake for the Qt paths. Qt is split: the runtime has it in
+        # /usr, Qt WebEngine (BaseApp) in /app. The wrapper hands out one merged lib dir
+        # (see below); the WebEngine headers come in through -I/app/include.
+        QMAKE: /run/build/whinchat/qmake-wrapper
+        CXXFLAGS: -I/app/include
+    build-commands:
+      - mkdir -p qt-libs && ln -sf /usr/lib/*/libQt6* /usr/lib/*/libGLX.so /usr/lib/*/libOpenGL.so qt-libs/ && ln -sf /app/lib/*/libQt6* qt-libs/
+      # Offline: the vendored crates come from cargo-sources.json (cargo/config).
+      - cargo --offline build --release --locked -p whinchat-gui -p whinchat-host -p whinchat-decoder -j "${FLATPAK_BUILDER_N_JOBS}"
+      - install -Dm755 /run/build/whinchat/target/release/whinchat /app/bin/whinchat
+      # The backends run in their own processes; whinchat looks for this next to itself.
+      - install -Dm755 /run/build/whinchat/target/release/whinchat-host /app/bin/whinchat-host
+      # Attachment previews are decoded in a process with no network and no files.
+      - install -Dm755 /run/build/whinchat/target/release/whinchat-decoder /app/bin/whinchat-decoder
+      - install -Dm644 assets/linux/eu.whinchat.Whinchat.desktop /app/share/applications/eu.whinchat.Whinchat.desktop
+      - install -Dm644 packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml /app/share/metainfo/eu.whinchat.Whinchat.metainfo.xml
+      - |
+        for s in 16 24 32 48 64 128 256 512; do
+          install -Dm644 assets/branding/png/icon/whinchat-$s.png \
+            /app/share/icons/hicolor/${s}x${s}/apps/eu.whinchat.Whinchat.png
+        done
+      - install -Dm644 assets/branding/svg/whinchat-icon.svg /app/share/icons/hicolor/scalable/apps/eu.whinchat.Whinchat.svg
+      - install -Dm644 LICENSE /app/share/licenses/eu.whinchat.Whinchat/LICENSE
+      - install -Dm644 THIRD-PARTY-LICENSES.md /app/share/licenses/eu.whinchat.Whinchat/THIRD-PARTY-LICENSES.md
+    sources:
+      # The build script replaces this with a clean export of the committed tree.
+      # For a release: type git, url, tag and commit instead.
+      - type: dir
+        path: ../..
+      - cargo-sources.json
+      - type: script
+        dest-filename: qmake-wrapper
+        commands:
+          - 'case "$*" in "-query QT_INSTALL_LIBS") echo /run/build/whinchat/qt-libs; exit 0;; esac'
+          - exec /usr/bin/qmake "$@"

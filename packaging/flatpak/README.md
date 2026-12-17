@@ -1,0 +1,103 @@
+# Flatpak
+
+Application id `eu.whinchat.Whinchat`, runtime `org.kde.Platform//6.11` (Qt 6.11), Qt
+WebEngine from `io.qt.qtwebengine.BaseApp//6.11`, Rust from
+`org.freedesktop.Sdk.Extension.rust-stable//25.08`. Details: `docs/packaging.md`.
+
+## Files
+
+- `eu.whinchat.Whinchat.yml`: manifest.
+- `eu.whinchat.Whinchat.metainfo.xml`: AppStream metadata (the desktop file and the
+  icons come from `assets/`).
+- `cargo-sources.json`: all crates from `Cargo.lock`, so the build runs offline.
+  Generated, committed, never edited by hand.
+
+## Rebuild the crate sources (after every change of `Cargo.lock`)
+
+```sh
+scripts/flatpak-cargo-sources.sh      # pinned flatpak-cargo-generator, own venv
+git add packaging/flatpak/cargo-sources.json
+```
+
+The script fetches the generator at a pinned commit, checks its SHA-256 and runs
+`flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json`.
+
+## All checks in one run
+
+`scripts/package-check.sh` builds this Flatpak and the Arch package from `HEAD` and checks
+both (sources fresh, metainfo, permissions, start, sandbox of host and decoder). See
+`docs/packaging.md`.
+
+## Build and try (no sudo, user installation)
+
+```sh
+flatpak install --user -y flathub org.flatpak.Builder
+export WHINCHAT_PKG_WORK=$HOME/whinchat-pkg        # scratch dir (about 25 GB), default /tmp/whinchat-pkg
+scripts/flatpak-build.sh --install                 # builds HEAD (committed state)
+flatpak run --env=QT_QPA_PLATFORM=offscreen eu.whinchat.Whinchat \
+    --demo --screenshot "$WHINCHAT_PKG_WORK/fp.png" --delay 1500
+flatpak uninstall --user -y eu.whinchat.Whinchat   # clean up
+```
+
+Runtimes and the SDK extension are installed from flathub on first use
+(`--install-deps-from=flathub`). Uncommitted changes are not part of the build.
+
+## Notifications and tray
+
+- Desktop notifications go through the portal `org.freedesktop.portal.Notification`
+  (no permission needed); `--talk-name=org.freedesktop.Notifications` stays for the
+  fallback to the older interface where there is no portal.
+- The tray icon is a StatusNotifierItem served by the app itself (no Qt Widgets, no Qt Labs
+  Platform). It needs `--talk-name=org.kde.StatusNotifierWatcher`, which the manifest has. It
+  registers with the watcher by object path, so the sandbox needs no `--own-name` for it
+  (checked on Plasma/Wayland: the item appears in `RegisteredStatusNotifierItems` and its
+  menu answers). Without a watcher or a host the app logs once and closes its window normally.
+- The badge on the launcher is a `com.canonical.Unity.LauncherEntry` signal; it needs no
+  permission to send, but the shell must listen for it.
+- The unread number in the tray icon is sent as pixels over the bus; no file is written.
+
+## Sandbox of the host and the decoder
+
+`whinchat-host` and `whinchat-decoder` put Landlock and seccomp on themselves
+(`docs/sandbox.md`). This sits inside the Flatpak sandbox, not instead of it: the
+packaging stage measured that Landlock (ABI 11 on the test machine) and seccomp
+filters stack on top of Flatpak's own, so the self-applied sandbox works in the
+Flatpak and needs no helper, no user namespace and no extra permission. If a
+runtime ever lacks Landlock, the host exits with status 3 and the supervisor shows
+the account as failed; there is no silent fallback.
+
+What the manifest does for them (checked in a running Flatpak, see `docs/packaging.md`):
+
+- `whinchat-host` and `whinchat-decoder` are installed next to `/app/bin/whinchat`
+  (`Decoder::default_exe` and the factory look for them beside the running binary).
+- Paths the profile names are read from the environment of the process: the session
+  bus socket from `DBUS_SESSION_BUS_ADDRESS` (inside the Flatpak a proxy socket below
+  `/run/user/<uid>`), the data folders from `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_CACHE_HOME` and `XDG_STATE_HOME` (below `~/.var/app/eu.whinchat.Whinchat`),
+  the runtime folder from `XDG_RUNTIME_DIR`. The CA store is `/etc/ssl` and
+  `/etc/ca-certificates` (provided by the runtime).
+- `--talk-name=org.freedesktop.secrets` stays: the Secret Service is the one bus name
+  the hosts use. Note that the proxy filters bus names, but the sandbox cannot tell
+  which secret a host asks for (`docs/sandbox.md`, threat model).
+- Attachments chosen by the user must be copied into the data folder (a portal gives
+  a file the host may not read directly), or the folder is passed with `--allow-rw`.
+
+Try it without touching your own data (scratch folders; the sandbox line must show
+`landlock abi N, files on ... seccomp Kill`):
+
+```sh
+S=$WHINCHAT_PKG_WORK/xdg; mkdir -p $S/{config,data,cache,state}
+flatpak run --filesystem=$S --env=XDG_CONFIG_HOME=$S/config --env=XDG_DATA_HOME=$S/data \
+    --env=XDG_CACHE_HOME=$S/cache --env=XDG_STATE_HOME=$S/state \
+    --command=whinchat-host eu.whinchat.Whinchat --backend matrix --list-profiles
+```
+
+## Permissions (`finish-args`), each with its reason
+
+See the table in `docs/packaging.md`. No `--filesystem`, no `--device=all`, no
+`--socket=session-bus`, no `--socket=ssh-auth`.
+
+## Release
+
+Replace the `type: dir` source in the manifest by `type: git` with `url`, `tag` and
+`commit`, then submit to Flathub. The repository URL is a placeholder for now.

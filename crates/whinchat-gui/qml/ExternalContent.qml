@@ -10,6 +10,8 @@ Rectangle {
     property string url
     property string kind: "link"            // image, gif or link
     property string messageId
+    property string accountId: App.currentAccountId
+    property string convId: App.currentConvId
     property bool unlocked: false
     property color fg: Theme.text
     property color fgMuted: Theme.muted
@@ -18,7 +20,7 @@ Rectangle {
     readonly property string host: Util.hostOf(url)
     readonly property bool failed: (img.visible && img.status === Image.Error) || (anim.visible && anim.status === Image.Error)
 
-    implicitWidth: 280
+    implicitWidth: Theme.px(280)
     implicitHeight: allowed ? (kind === "link" || failed ? card.implicitHeight : Math.max(60, img.height + anim.height)) : card.implicitHeight
     radius: Theme.radiusM
     color: panelColor
@@ -71,7 +73,7 @@ Rectangle {
             visible: !root.allowed
             text: App.tr("external-load", App.revision)
             Accessible.name: App.trArgs("external-load-named", JSON.stringify({ host: root.host }), App.revision)
-            onClicked: App.unlockExternal(App.currentAccountId, App.currentConvId, root.messageId)
+            onClicked: App.unlockExternal(root.accountId, root.convId, root.messageId)
         }
     }
     // Only created once allowed, so no request leaves before the click.
@@ -87,6 +89,7 @@ Rectangle {
     AnimatedImage {
         id: anim
         visible: root.allowed && root.kind === "gif"
+        playing: !Theme.reducedMotion
         source: visible ? root.url : ""
         width: Math.min(root.width, implicitWidth > 0 ? implicitWidth : root.width)
         fillMode: Image.PreserveAspectFit

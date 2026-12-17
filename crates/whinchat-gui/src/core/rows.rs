@@ -147,9 +147,25 @@ pub struct AccountRow {
     pub allow_unprotected: bool,
     pub read_receipts: bool,
     pub typing_indicator: bool,
+    /// Share this account's status with the accounts that follow.
+    pub sync_out: bool,
+    /// Follow the status set on accounts that share.
+    pub sync_in: bool,
     /// calendar, calls, reactions, attachments, readReceipts, typingIndicator,
     /// presence, linkPreviews
     pub caps: [bool; 8],
+    /// `starting`, `running`, `restarting`, `failed`, `stopped`; `""` when the
+    /// backend runs in this process.
+    pub process_state: String,
+    /// The plain-language message about the process; `""` while it runs.
+    pub process_text: String,
+    /// The tooltip: the number of restarts (and the reason of a failure).
+    pub process_tip: String,
+    pub process_restarts: u32,
+    /// What the host reported about its sandbox; `""` for nothing known.
+    pub sandbox_summary: String,
+    /// The backend can verify devices by comparing emoji.
+    pub cap_verification: bool,
 }
 
 impl Row for AccountRow {
@@ -178,6 +194,14 @@ impl Row for AccountRow {
         "capTypingIndicator",
         "capPresence",
         "capLinkPreviews",
+        "syncOut",
+        "syncIn",
+        "processState",
+        "processText",
+        "processTip",
+        "processRestarts",
+        "sandboxSummary",
+        "capVerification",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -198,6 +222,14 @@ impl Row for AccountRow {
             14 => Cell::Bool(self.read_receipts),
             15 => Cell::Bool(self.typing_indicator),
             r @ 16..=23 => Cell::Bool(self.caps[r - 16]),
+            24 => Cell::Bool(self.sync_out),
+            25 => Cell::Bool(self.sync_in),
+            26 => s(&self.process_state),
+            27 => s(&self.process_text),
+            28 => s(&self.process_tip),
+            29 => Cell::Int(i64::from(self.process_restarts)),
+            30 => s(&self.sandbox_summary),
+            31 => Cell::Bool(self.cap_verification),
             _ => Cell::Str(String::new()),
         }
     }
@@ -239,6 +271,8 @@ pub struct ConvRow {
     pub account_abbr: String,
     pub account_name: String,
     pub level: String,
+    /// What the row shows may be out of date: the account's process does not run.
+    pub stale: bool,
 }
 
 impl Row for ConvRow {
@@ -256,6 +290,7 @@ impl Row for ConvRow {
         "accountAbbr",
         "accountName",
         "level",
+        "stale",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -272,6 +307,7 @@ impl Row for ConvRow {
             10 => s(&self.account_abbr),
             11 => s(&self.account_name),
             12 => s(&self.level),
+            13 => Cell::Bool(self.stale),
             _ => Cell::Str(String::new()),
         }
     }
@@ -287,6 +323,22 @@ pub struct MsgRow {
     pub pending: bool,
     pub failed: bool,
     pub external_unlocked: bool,
+    /// Shown from the cache while the account is not connected.
+    pub cached: bool,
+    /// `text` as safe rich text, see `markdown.rs`.
+    pub html: String,
+    /// `text` without markup, for screen readers and copying.
+    pub plain: String,
+    pub edited: bool,
+    pub deleted: bool,
+    /// `{"id","sender","preview"}` of the quoted message, `""` for none.
+    pub reply_json: String,
+    /// `[{"emoji","count","mine"}]`.
+    pub reactions_json: String,
+    /// `[{"id","name","size","mime","kind","thumb"}]`.
+    pub attachments_json: String,
+    /// `[{"label","id"}]`: the people mentioned, as the composer keeps them for an edit.
+    pub mentions_json: String,
 }
 
 impl Row for MsgRow {
@@ -299,6 +351,15 @@ impl Row for MsgRow {
         "pending",
         "failed",
         "externalUnlocked",
+        "cached",
+        "html",
+        "plain",
+        "edited",
+        "deleted",
+        "replyJson",
+        "reactionsJson",
+        "attachmentsJson",
+        "mentionsJson",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -310,6 +371,15 @@ impl Row for MsgRow {
             5 => Cell::Bool(self.pending),
             6 => Cell::Bool(self.failed),
             7 => Cell::Bool(self.external_unlocked),
+            8 => Cell::Bool(self.cached),
+            9 => s(&self.html),
+            10 => s(&self.plain),
+            11 => Cell::Bool(self.edited),
+            12 => Cell::Bool(self.deleted),
+            13 => s(&self.reply_json),
+            14 => s(&self.reactions_json),
+            15 => s(&self.attachments_json),
+            16 => s(&self.mentions_json),
             _ => Cell::Str(String::new()),
         }
     }
@@ -512,9 +582,9 @@ mod tests {
             "9"
         );
         for (roles, cells) in [
-            (AccountRow::ROLES.len(), 24),
-            (ConvRow::ROLES.len(), 13),
-            (MsgRow::ROLES.len(), 8),
+            (AccountRow::ROLES.len(), 32),
+            (ConvRow::ROLES.len(), 14),
+            (MsgRow::ROLES.len(), 17),
             (TrafficRow::ROLES.len(), 10),
             (SheetRow::ROLES.len(), 6),
             (AreaRow::ROLES.len(), 4),

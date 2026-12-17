@@ -28,11 +28,14 @@ pub mod qobject {
         #[qproperty(QString, error_text, cxx_name = "errorText")]
         #[qproperty(QString, language)]
         #[qproperty(QString, theme)]
+        #[qproperty(QString, accent)]
         #[qproperty(i32, revision)]
         #[qproperty(QString, sign_in_state, cxx_name = "signInState")]
         #[qproperty(QString, sign_in_url, cxx_name = "signInUrl")]
         #[qproperty(QString, sign_in_code, cxx_name = "signInCode")]
         #[qproperty(QString, sign_in_backend, cxx_name = "signInBackend")]
+        #[qproperty(QString, sign_in_step, cxx_name = "signInStep")]
+        #[qproperty(QString, verify_json, cxx_name = "verifyJson")]
         #[qproperty(QString, last_added_account, cxx_name = "lastAddedAccount")]
         #[qproperty(QString, backends_json, cxx_name = "backendsJson")]
         #[qproperty(QString, current_area, cxx_name = "currentArea")]
@@ -63,12 +66,37 @@ pub mod qobject {
         #[qproperty(bool, load_external_on_click, cxx_name = "loadExternalOnClick")]
         #[qproperty(bool, notification_hide_content, cxx_name = "notificationHideContent")]
         #[qproperty(QString, data_sheet_account, cxx_name = "dataSheetAccount")]
+        #[qproperty(QString, backup_json, cxx_name = "backupJson")]
+        #[qproperty(QString, placeholders_json, cxx_name = "placeholdersJson")]
+        #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
+        #[qproperty(QString, update_version, cxx_name = "updateVersion")]
+        #[qproperty(QString, update_url, cxx_name = "updateUrl")]
+        #[qproperty(i32, font_scale, cxx_name = "fontScale")]
+        #[qproperty(bool, compact)]
+        #[qproperty(bool, show_abbr, cxx_name = "showAbbr")]
+        #[qproperty(bool, split)]
+        #[qproperty(i32, split_ratio, cxx_name = "splitRatio")]
+        #[qproperty(QString, send_mode, cxx_name = "sendMode")]
+        #[qproperty(QString, reduced_motion, cxx_name = "reducedMotion")]
+        #[qproperty(bool, motion_reduced, cxx_name = "motionReduced")]
+        #[qproperty(QString, second)]
+        #[qproperty(i32, focused_pane, cxx_name = "focusedPane")]
+        #[qproperty(QString, search_json, cxx_name = "searchJson")]
+        #[qproperty(QString, cache_json, cxx_name = "cacheJson")]
+        #[qproperty(QString, jump_message, cxx_name = "jumpMessage")]
+        #[qproperty(QString, current_process_state, cxx_name = "currentProcessState")]
+        #[qproperty(QString, current_process_text, cxx_name = "currentProcessText")]
+        #[qproperty(bool, current_has_older, cxx_name = "currentHasOlder")]
+        #[qproperty(bool, current_loading_older, cxx_name = "currentLoadingOlder")]
         #[qproperty(QString, screenshot_spec, cxx_name = "screenshotSpec")]
         type App = super::AppRust;
         #[qinvokable]
         fn init(self: Pin<&mut App>);
         #[qinvokable]
         fn tr(self: &App, key: &QString, revision: i32) -> QString;
+        #[qinvokable]
+        #[cxx_name = "themeJson"]
+        fn theme_json(self: &App, id: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "trArgs"]
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
@@ -81,6 +109,36 @@ pub mod qobject {
             browser: bool,
             server: &QString,
         );
+        #[qinvokable]
+        #[cxx_name = "beginPasswordSignIn"]
+        fn begin_password_sign_in(
+            self: &App,
+            backend: &QString,
+            server: &QString,
+            user: &QString,
+            password: &QString,
+        );
+        #[qinvokable]
+        #[cxx_name = "beginStepwiseSignIn"]
+        fn begin_stepwise_sign_in(self: &App, backend: &QString);
+        #[qinvokable]
+        #[cxx_name = "continueSignIn"]
+        fn continue_sign_in(self: &App, input: &QString);
+        #[qinvokable]
+        #[cxx_name = "startVerification"]
+        fn start_verification(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "acceptVerification"]
+        fn accept_verification(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "confirmVerification"]
+        fn confirm_verification(self: &App, account_id: &QString, matches: bool);
+        #[qinvokable]
+        #[cxx_name = "cancelVerification"]
+        fn cancel_verification(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeVerification"]
+        fn close_verification(self: &App);
         #[qinvokable]
         #[cxx_name = "completeSignIn"]
         fn complete_sign_in(self: &App, address: &QString);
@@ -179,8 +237,82 @@ pub mod qobject {
         #[cxx_name = "setTheme"]
         fn set_theme_to(self: &App, name: &QString);
         #[qinvokable]
+        #[cxx_name = "setAccent"]
+        fn set_accent_to(self: &App, color: &QString);
+        #[qinvokable]
+        #[cxx_name = "setUi"]
+        fn set_ui(self: &App, key: &QString, value: &QString);
+        #[qinvokable]
+        #[cxx_name = "selectSecond"]
+        fn select_second(self: &App, account_id: &QString, conv_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "focusPane"]
+        fn focus_pane(self: &App, pane: i32);
+        #[qinvokable]
         #[cxx_name = "clearError"]
         fn clear_error(self: &App);
+        #[qinvokable]
+        #[cxx_name = "setSyncOut"]
+        fn set_sync_out(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setSyncIn"]
+        fn set_sync_in(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "exportSettings"]
+        fn export_settings(self: &App, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "previewImport"]
+        fn preview_import(self: &App, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "applyImport"]
+        fn apply_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "cancelImport"]
+        fn cancel_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "undoImport"]
+        fn undo_import(self: &App);
+        #[qinvokable]
+        #[cxx_name = "signInAs"]
+        fn sign_in_as(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "removePlaceholder"]
+        fn remove_placeholder(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "setCheckUpdates"]
+        fn set_check_updates_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "dismissUpdate"]
+        fn dismiss_update(self: &App);
+        #[qinvokable]
+        #[cxx_name = "setCacheRetention"]
+        fn set_cache_retention(self: &App, account_id: &QString, retention: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearCache"]
+        fn clear_cache(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearAllCaches"]
+        fn clear_all_caches(self: &App);
+        #[qinvokable]
+        #[cxx_name = "refreshCache"]
+        fn refresh_cache(self: &App);
+        #[qinvokable]
+        fn search(self: &App, query: &QString, filters_json: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearSearch"]
+        fn clear_search(self: &App);
+        #[qinvokable]
+        #[cxx_name = "openMessage"]
+        fn open_message(self: &App, account_id: &QString, conv_id: &QString, message_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "clearJump"]
+        fn clear_jump(self: &App);
+        #[qinvokable]
+        #[cxx_name = "restartProcess"]
+        fn restart_process(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadOlder"]
+        fn load_older(self: &App, account_id: &QString, conv_id: &QString);
     }
 
     impl cxx_qt::Threading for App {}
@@ -216,11 +348,14 @@ pub struct AppRust {
     error_text: QString,
     language: QString,
     theme: QString,
+    accent: QString,
     revision: i32,
     sign_in_state: QString,
     sign_in_url: QString,
     sign_in_code: QString,
     sign_in_backend: QString,
+    sign_in_step: QString,
+    verify_json: QString,
     last_added_account: QString,
     backends_json: QString,
     current_area: QString,
@@ -247,7 +382,29 @@ pub struct AppRust {
     load_external_on_click: bool,
     notification_hide_content: bool,
     data_sheet_account: QString,
+    backup_json: QString,
+    placeholders_json: QString,
+    check_updates: bool,
+    update_version: QString,
+    update_url: QString,
     screenshot_spec: QString,
+    font_scale: i32,
+    compact: bool,
+    show_abbr: bool,
+    split: bool,
+    split_ratio: i32,
+    send_mode: QString,
+    reduced_motion: QString,
+    motion_reduced: bool,
+    second: QString,
+    focused_pane: i32,
+    search_json: QString,
+    cache_json: QString,
+    jump_message: QString,
+    current_process_state: QString,
+    current_process_text: QString,
+    current_has_older: bool,
+    current_loading_older: bool,
 }
 
 fn send(command: Command) {
@@ -286,11 +443,14 @@ impl qobject::App {
         self.as_mut().set_error_text(q(&s.error_text));
         self.as_mut().set_language(q(&s.language));
         self.as_mut().set_theme(q(&s.theme));
+        self.as_mut().set_accent(q(&s.accent));
         self.as_mut().set_revision(s.revision);
         self.as_mut().set_sign_in_state(q(&s.sign_in_state));
         self.as_mut().set_sign_in_url(q(&s.sign_in_url));
         self.as_mut().set_sign_in_code(q(&s.sign_in_code));
         self.as_mut().set_sign_in_backend(q(&s.sign_in_backend));
+        self.as_mut().set_sign_in_step(q(&s.sign_in_step));
+        self.as_mut().set_verify_json(q(&s.verify_json));
         self.as_mut()
             .set_last_added_account(q(&s.last_added_account));
         self.as_mut().set_backends_json(q(&s.backends_json));
@@ -329,11 +489,41 @@ impl qobject::App {
             .set_notification_hide_content(s.notification_hide_content);
         self.as_mut()
             .set_data_sheet_account(q(&s.data_sheet_account));
+        self.as_mut().set_backup_json(q(&s.backup_json));
+        self.as_mut().set_placeholders_json(q(&s.placeholders_json));
+        self.as_mut().set_check_updates(s.check_updates);
+        self.as_mut().set_update_version(q(&s.update_version));
+        self.as_mut().set_update_url(q(&s.update_url));
+        self.as_mut().set_font_scale(s.font_scale);
+        self.as_mut().set_compact(s.compact);
+        self.as_mut().set_show_abbr(s.show_abbr);
+        self.as_mut().set_split(s.split);
+        self.as_mut().set_split_ratio(s.split_ratio);
+        self.as_mut().set_send_mode(q(&s.send_mode));
+        self.as_mut().set_reduced_motion(q(&s.reduced_motion));
+        self.as_mut().set_motion_reduced(s.motion_reduced);
+        self.as_mut().set_second(q(&s.second));
+        self.as_mut().set_focused_pane(s.focused_pane);
+        self.as_mut().set_search_json(q(&s.search_json));
+        self.as_mut().set_cache_json(q(&s.cache_json));
+        self.as_mut().set_jump_message(q(&s.jump_message));
+        self.as_mut()
+            .set_current_process_state(q(&s.current_process_state));
+        self.as_mut()
+            .set_current_process_text(q(&s.current_process_text));
+        self.as_mut().set_current_has_older(s.current_has_older);
+        self.as_mut()
+            .set_current_loading_older(s.current_loading_older);
     }
 
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
         let text = super::core().map_or_else(|| key.to_string(), |c| c.tr(&key.to_string(), None));
         q(&text)
+    }
+
+    /// The JSON text of a built-in theme; empty for an unknown name.
+    pub fn theme_json(&self, id: &QString) -> QString {
+        q(crate::core::builtin_theme(&id.to_string()).unwrap_or(""))
     }
 
     pub fn tr_args(&self, key: &QString, args_json: &QString, _revision: i32) -> QString {
@@ -358,6 +548,58 @@ impl qobject::App {
             browser,
             server: server.to_string(),
         });
+    }
+
+    pub fn begin_password_sign_in(
+        &self,
+        backend: &QString,
+        server: &QString,
+        user: &QString,
+        password: &QString,
+    ) {
+        send(Command::BeginPasswordSignIn {
+            backend: backend.to_string(),
+            server: server.to_string(),
+            user: user.to_string(),
+            password: crate::core::Password(password.to_string()),
+        });
+    }
+
+    pub fn begin_stepwise_sign_in(&self, backend: &QString) {
+        send(Command::BeginStepwiseSignIn {
+            backend: backend.to_string(),
+        });
+    }
+
+    /// The input of a stepwise sign-in (phone number, code, password): it
+    /// travels as a `Password`, which prints as nothing.
+    pub fn continue_sign_in(&self, input: &QString) {
+        send(Command::ContinueSignIn(crate::core::Password(
+            input.to_string(),
+        )));
+    }
+
+    pub fn start_verification(&self, account_id: &QString) {
+        send(Command::StartVerification(account_id.to_string()));
+    }
+
+    pub fn accept_verification(&self, account_id: &QString) {
+        send(Command::AcceptVerification(account_id.to_string()));
+    }
+
+    pub fn confirm_verification(&self, account_id: &QString, matches: bool) {
+        send(Command::ConfirmVerification(
+            account_id.to_string(),
+            matches,
+        ));
+    }
+
+    pub fn cancel_verification(&self, account_id: &QString) {
+        send(Command::CancelVerification(account_id.to_string()));
+    }
+
+    pub fn close_verification(&self) {
+        send(Command::CloseVerification);
     }
 
     pub fn complete_sign_in(&self, address: &QString) {
@@ -414,6 +656,103 @@ impl qobject::App {
 
     pub fn set_typing_indicator(&self, account_id: &QString, on: bool) {
         send(Command::SetTypingIndicator(account_id.to_string(), on));
+    }
+
+    pub fn set_sync_out(&self, account_id: &QString, on: bool) {
+        send(Command::SetSyncOut(account_id.to_string(), on));
+    }
+
+    pub fn set_sync_in(&self, account_id: &QString, on: bool) {
+        send(Command::SetSyncIn(account_id.to_string(), on));
+    }
+
+    pub fn export_settings(&self, path: &QString) {
+        send(Command::ExportSettings(path.to_string()));
+    }
+
+    pub fn preview_import(&self, path: &QString) {
+        send(Command::PreviewImport(path.to_string()));
+    }
+
+    pub fn apply_import(&self) {
+        send(Command::ApplyImport);
+    }
+
+    pub fn cancel_import(&self) {
+        send(Command::CancelImport);
+    }
+
+    pub fn undo_import(&self) {
+        send(Command::UndoImport);
+    }
+
+    pub fn sign_in_as(&self, account_id: &QString) {
+        send(Command::SignInAs(account_id.to_string()));
+    }
+
+    pub fn remove_placeholder(&self, account_id: &QString) {
+        send(Command::RemovePlaceholder(account_id.to_string()));
+    }
+
+    pub fn set_check_updates_to(&self, on: bool) {
+        send(Command::SetCheckUpdates(on));
+    }
+
+    pub fn dismiss_update(&self) {
+        send(Command::DismissUpdate);
+    }
+
+    pub fn set_cache_retention(&self, account_id: &QString, retention: &QString) {
+        send(Command::SetCacheRetention(
+            account_id.to_string(),
+            retention.to_string(),
+        ));
+    }
+
+    pub fn clear_cache(&self, account_id: &QString) {
+        send(Command::ClearCache(account_id.to_string()));
+    }
+
+    pub fn clear_all_caches(&self) {
+        send(Command::ClearAllCaches);
+    }
+
+    pub fn refresh_cache(&self) {
+        send(Command::RefreshCache);
+    }
+
+    pub fn search(&self, query: &QString, filters_json: &QString) {
+        send(Command::Search {
+            query: query.to_string(),
+            filters: filters_json.to_string(),
+        });
+    }
+
+    pub fn clear_search(&self) {
+        send(Command::ClearSearch);
+    }
+
+    pub fn open_message(&self, account_id: &QString, conv_id: &QString, message_id: &QString) {
+        send(Command::OpenMessage {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+            message: message_id.to_string(),
+        });
+    }
+
+    pub fn clear_jump(&self) {
+        send(Command::ClearJump);
+    }
+
+    pub fn restart_process(&self, account_id: &QString) {
+        send(Command::RestartProcess(account_id.to_string()));
+    }
+
+    pub fn load_older(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::LoadOlder {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        });
     }
 
     pub fn set_presence_to(&self, account_id: &QString, name: &QString) {
@@ -525,6 +864,25 @@ impl qobject::App {
 
     pub fn set_theme_to(&self, name: &QString) {
         send(Command::SetTheme(name.to_string()));
+    }
+
+    pub fn set_accent_to(&self, color: &QString) {
+        send(Command::SetAccent(color.to_string()));
+    }
+
+    pub fn set_ui(&self, key: &QString, value: &QString) {
+        send(Command::SetUi(key.to_string(), value.to_string()));
+    }
+
+    pub fn select_second(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::SelectSecond {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        });
+    }
+
+    pub fn focus_pane(&self, pane: i32) {
+        send(Command::FocusPane(u8::from(pane == 1)));
     }
 
     pub fn clear_error(&self) {

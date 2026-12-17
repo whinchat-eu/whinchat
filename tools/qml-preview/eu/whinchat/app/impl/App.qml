@@ -18,15 +18,22 @@ QtObject {
     property string errorText: ""
     property string language: "en"
     property string theme: "system"
+    property string accent: ""
     property int revision: 0
     property string signInState: "idle"
     property string signInUrl: ""
     property string signInCode: ""
     property string signInBackend: ""
+    // The input a "step" sign-in (Telegram) asks for: phone, code or password.
+    property string signInStep: ""
+    // The device verification the dialog shows (docs/gui-contract.md).
+    property string verifyJson: JSON.stringify({ state: "idle", account: "", emojis: [], reason: "", error: "" })
     property string lastAddedAccount: ""
     readonly property string backendsJson: JSON.stringify([
-        { id: "corp", needsServer: false, kinds: ["work", "personal"] },
-        { id: "talk", needsServer: true, kinds: [] }])
+        { id: "corp", needsServer: false, needsPassword: false, kinds: ["work", "personal"] },
+        { id: "talk", needsServer: true, needsPassword: false, kinds: [] },
+        { id: "matrix", needsServer: true, needsPassword: true, kinds: [] },
+        { id: "telegram", needsServer: false, needsPassword: false, stepwise: true, experimental: true, kinds: [] }])
     property string currentArea: ""
     property int allUnread: 0
     property string currentKey: ""
@@ -38,6 +45,35 @@ QtObject {
     property bool notificationHideContent: false
     property string dataSheetAccount: ""
     property string screenshotSpec: ""
+    // Settings export and import, placeholders, update check (docs/gui-contract.md)
+    property string backupJson: JSON.stringify({ state: "idle", error: "", file: "", counts: { added: 0, changed: 0, removed: 0 },
+                                                 policyRefused: 0, items: [], canUndo: false })
+    property string placeholdersJson: "[]"
+    // Message cache and search (docs/gui-contract.md): JSON, the message to scroll to
+    property string searchJson: ""
+    property string cacheJson: JSON.stringify({ available: true, building: false, indexed: 0, retentions: ["off", "7d", "30d", "1y", "forever"], accounts: [] })
+    property string jumpMessage: ""
+    property bool checkUpdates: false
+    property string updateVersion: ""
+    property string updateUrl: ""
+    // display and input choices (setUi); motionReduced is what follows from reducedMotion and the desktop
+    property int fontScale: 100
+    property bool compact: false
+    property bool showAbbr: false
+    property bool split: false
+    property int splitRatio: 50
+    property string sendMode: "enter"
+    property string reducedMotion: "system"
+    property bool systemReducedMotion: false
+    readonly property bool motionReduced: reducedMotion === "on" || (reducedMotion === "system" && systemReducedMotion)
+    // the second pane of the split view: JSON as in the contract, "" for none
+    property string second: ""
+    property int focusedPane: 0
+    property string secondKey: ""
+    // upward scroll (loadOlder): chunks of the mock history that can still be loaded
+    property int olderLeft: 0
+    property bool currentLoadingOlder: false
+    readonly property bool currentHasOlder: { stamp; return olderLeft > 0 && currentKey !== "" }
 
     // --- derived from the selected conversation's account
     property int stamp: 0   // bumped by refresh(): accounts are changed in place
@@ -46,6 +82,9 @@ QtObject {
     readonly property string currentAccountColor: cur ? cur.color : ""
     readonly property string currentAccountAbbr: cur ? cur.abbr : ""
     readonly property string currentAccountState: cur ? cur.state : ""
+    // the helper process of the selected account ("" when the backend runs inside the app)
+    readonly property string currentProcessState: cur ? cur.processState : ""
+    readonly property string currentProcessText: cur ? cur.processText : ""
     property string currentLevel: "unknown"
     readonly property bool currentCapCalendar: cur ? cur.capCalendar : false
     readonly property bool currentCapCalls: cur ? cur.capCalls : false
@@ -78,7 +117,12 @@ QtObject {
               "presence-away": "Abwesend", "presence-brb": "Bin gleich zurück", "presence-offline": "Offline",
               "presence-unknown": "Unbekannt",
               "error-insecure-connection": "Die Verbindung ist nicht geschützt und wurde deshalb nicht aufgebaut.",
-              "core-area-suggest-work": "Arbeit", "core-area-suggest-private": "Privat" }
+              "core-area-suggest-work": "Arbeit", "core-area-suggest-private": "Privat" },
+        fr: { "presence-available": "Disponible", "presence-busy": "Occupé", "presence-dnd": "Ne pas déranger",
+              "presence-away": "Absent", "presence-brb": "De retour dans un instant", "presence-offline": "Hors ligne",
+              "presence-unknown": "Inconnu",
+              "error-insecure-connection": "Cette connexion n'est pas protégée, elle a donc été bloquée.",
+              "core-area-suggest-work": "Travail", "core-area-suggest-private": "Privé" }
     })
 
     function load(lang) {
@@ -88,6 +132,13 @@ QtObject {
         if (x.responseText === "")
             console.warn("mock App: cannot read gui.ftl; set QML_XHR_ALLOW_FILE_READ=1")
         texts = Object.assign(Ftl.parse(x.responseText), core[lang])
+    }
+    // The built-in theme file as the core hands it over (needs QML_XHR_ALLOW_FILE_READ=1).
+    function themeJson(id) {
+        const x = new XMLHttpRequest()
+        x.open("GET", Qt.resolvedUrl("../../../../../../crates/whinchat-gui/qml/themes/" + id + ".json"), false)
+        x.send()
+        return x.responseText
     }
     function tr(key, rev) { return Ftl.format(texts, key, {}) }
     function trArgs(key, argsJson, rev) { return Ftl.format(texts, key, JSON.parse(argsJson)) }
@@ -100,9 +151,10 @@ QtObject {
         return Object.assign({
             accountId: id, backend: backend, name: name, label: name, color: color, abbr: abbr, areaId: area,
             kind: kind, state: "connected", errorText: "", presence: "available", level: level, unread: 0,
-            allowUnprotected: false, readReceipts: true, typingIndicator: true,
+            allowUnprotected: false, readReceipts: true, typingIndicator: true, syncOut: false, syncIn: false,
             capCalendar: true, capCalls: true, capReactions: true, capAttachments: true, capReadReceipts: true,
-            capTypingIndicator: true, capPresence: true, capLinkPreviews: true
+            capTypingIndicator: true, capPresence: true, capLinkPreviews: true, capVerification: false,
+            processState: "", processText: "", processTip: "", processRestarts: 0, sandboxSummary: ""
         }, extra || {})
     }
     function conv(acc, id, title, kind, preview, ago, unread, muted, level) {
@@ -149,7 +201,17 @@ QtObject {
                 t(4, "Demo Alpha", "This one did not arrive", true, { failed: true }),
                 t(4, "Demo Zeta", "See you at the demo tomorrow", false)
             ],
-            "corp:alpha|c2": [ t(60, "Demo Delta", "The build is green again", false), t(50, "Demo Alpha", "Nice.", true) ],
+            "corp:alpha|c2": [ t(60, "Demo Delta", "The build is green again", false), t(50, "Demo Alpha", "Nice.", true),
+                t(40, "Demo Delta", "**Release notes** are on [the project page](https://example.invalid/notes), see `docs/notes.md`.", false,
+                  { id: "rich1", reactionsJson: JSON.stringify([{ emoji: "\u{1F44D}", count: 2, mine: true }, { emoji: "\u{1F606}", count: 1, mine: false }]) }),
+                t(35, "Demo Alpha", "Thanks, I will read it.", true,
+                  { id: "reply1", replyJson: JSON.stringify({ id: "rich1", sender: "Demo Delta", preview: "Release notes are on the project page" }) }),
+                t(30, "Demo Delta", "The sketch and the logs.", false,
+                  { id: "files1", attachmentsJson: JSON.stringify([
+                      { id: "a1", name: "harbour-sketch.png", size: 48213, mime: "image/png", kind: "image", thumb: true },
+                      { id: "a2", name: "build-logs.zip", size: 3145728, mime: "application/zip", kind: "other", thumb: false }]) }),
+                t(25, "Demo Alpha", "This line was changed.", true, { id: "edited1", edited: true }),
+                t(20, "Demo Delta", "", false, { id: "gone1", deleted: true }) ],
             "corp:alpha|c3": [],
             "corp:beta|c4": [ t(1700, "Demo Eta", "Thanks, that helps a lot", false) ],
             "corp:beta|c5": [ t(5000, "Demo Beta", "Shopping list", true) ],
@@ -178,6 +240,9 @@ QtObject {
         currentConvId = ""
         currentTitle = ""
         currentLevel = "unknown"
+        secondKey = ""
+        second = ""
+        focusedPane = 0
         unlocked = {}
         lastAddedAccount = ""
         refresh()
@@ -219,7 +284,8 @@ QtObject {
         }).sort((x, y) => y.lastActivityMs - x.lastActivityMs).map(c => {
             const a = accountOf(c.accountId)
             return Object.assign({}, c, { accountColor: a.color, accountAbbr: a.abbr, accountName: a.label,
-                                          level: c.level || a.level })
+                                          level: c.level || a.level,
+                                          stale: a.processState !== "" && a.processState !== "running" })
         })
         Store.data.conversations = shown
         Store.data.traffic = traffic
@@ -227,13 +293,51 @@ QtObject {
         Store.publish("areas")
         Store.publish("conversations")
         Store.publish("traffic")
+        const sec = convs.find(c => c.key === secondKey)
+        const sa = sec ? accountOf(sec.accountId) : null
+        second = sec ? JSON.stringify({ key: sec.key, accountId: sec.accountId, convId: sec.convId, title: sec.title,
+            accountName: sa.label, accountColor: sa.color, accountAbbr: sa.abbr, accountState: sa.state,
+            level: sec.level || sa.level, capLinkPreviews: sa.capLinkPreviews,
+            processState: sa.processState, processText: sa.processText, hasOlder: false, loadingOlder: false }) : ""
         const sel = convs.find(c => c.key === currentKey)
         currentLevel = sel ? (sel.level || accountOf(sel.accountId).level) : "unknown"
         stamp++
     }
+    // The rich text the core would make of `text`, simplified: escapes, **b**, *i*, `code`,
+    // [label](url) and bare http(s) addresses.
+    function htmlOf(text) {
+        const esc = t => t.split("&").join("&amp;").split("<").join("&lt;").split(">").join("&gt;").split('"').join("&quot;")
+        let h = esc(text)
+        h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
+        h = h.replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2">$2</a>')
+        h = h.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\*([^*]+)\*/g, "<i>$1</i>").replace(/`([^`]+)`/g, "<tt>$1</tt>")
+        return h.split("\n").join("<br>")
+    }
+    function plainOf(text) {
+        return text.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
+    }
+    // A row with every role of the model of docs/gui-contract.md.
+    function rowOf(m, unlockedNow) {
+        const row = Object.assign({ edited: false, deleted: false, replyJson: "", reactionsJson: "[]",
+                                    attachmentsJson: "[]", mentionsJson: "[]" }, m, { externalUnlocked: unlockedNow })
+        row.html = m.html !== undefined ? m.html : htmlOf(m.text || "")
+        row.plain = plainOf(m.text || "")
+        return row
+    }
+    function rowsOf(key) {
+        return (history[key] || []).map(m => rowOf(m, !!unlocked[key + "|" + m.id]))
+    }
+    // Changes the messages of a conversation: `fn` gets a copy of the list and returns the new one.
+    function mutateMessages(accountId, convId, fn) {
+        const key = accountId + "|" + convId
+        history[key] = fn((history[key] || []).slice())
+        showMessages()
+    }
     function showMessages() {
-        Store.data.messages = (history[currentKey] || []).map(m => Object.assign({}, m, { externalUnlocked: !!unlocked[currentKey + "|" + m.id] }))
+        Store.data.messages = rowsOf(currentKey)
+        Store.data.messages2 = rowsOf(secondKey)
         Store.publish("messages")
+        Store.publish("messages2")
     }
 
     function init() {
@@ -249,18 +353,63 @@ QtObject {
         signInCode = browser ? "" : "K7QX-2MPD"
         signInState = browser ? "browser" : "waiting"
     }
+    // The mock keeps what the form handed over, to let a test check it (a real
+    // core never stores the password).
+    property var lastPasswordSignIn: null
+    function beginPasswordSignIn(backendId, server, user, password) {
+        signInBackend = backendId
+        lastPasswordSignIn = { backend: backendId, server: server, user: user, password: password }
+        signInState = "idle"
+    }
+    // What the form handed over, in order, to let a test check it (a real core never stores it).
+    property var stepInputs: []
+    // A stepwise sign-in: phone number, code, then a password (the mock's account has one).
+    function beginStepwiseSignIn(backendId) {
+        signInBackend = backendId
+        stepInputs = []
+        signInStep = "phone"
+        signInState = "step"
+    }
+    function continueSignIn(input) {
+        stepInputs = stepInputs.concat([input])
+        if (signInStep === "phone")
+            signInStep = "code"
+        else if (signInStep === "code")
+            signInStep = "password"
+        else
+            completeSignIn("")
+    }
     function completeSignIn(address) {
         const id = "corp:new" + nextId++
         accounts = accounts.concat([account(id, signInBackend || "corp", "Demo New", "personal", "", pickColor(accounts.length), "DN",
                                              "encrypted")])
         lastAddedAccount = id
         signInBackend = ""
+        signInStep = ""
         signInState = "done"
         refresh()
         signInState = "idle"
     }
     function pickColor(i) { return ["#3A6593", "#1E7D4F", "#C2570C", "#8A3B9E", "#B3261E"][i % 5] }
-    function cancelSignIn() { signInBackend = ""; signInState = "idle" }
+    function cancelSignIn() { signInBackend = ""; signInStep = ""; signInState = "idle" }
+
+    // --- device verification: the calls a test can follow, and `verifyEmit` plays the service
+    property var verifyCalls: []
+    function verifyView(state, props) {
+        return Object.assign({ state: state, account: "", emojis: [], reason: "", error: "" }, props || {})
+    }
+    function verifyEmit(state, props) { verifyJson = JSON.stringify(verifyView(state, props)) }
+    function startVerification(accountId) {
+        verifyCalls = verifyCalls.concat(["start " + accountId])
+        verifyEmit("waiting", { account: accountId })
+    }
+    function acceptVerification(accountId) { verifyCalls = verifyCalls.concat(["accept " + accountId]); verifyEmit("ready", { account: accountId }) }
+    function confirmVerification(accountId, matches) {
+        verifyCalls = verifyCalls.concat(["confirm " + accountId + " " + matches])
+        verifyEmit(matches ? "confirmed" : "cancelled", { account: accountId, reason: matches ? "" : "Mismatch" })
+    }
+    function cancelVerification(accountId) { verifyCalls = verifyCalls.concat(["cancel " + accountId]); verifyEmit("cancelled", { account: accountId }) }
+    function closeVerification() { verifyCalls = verifyCalls.concat(["close"]); verifyEmit("idle") }
     function signOut(accountId) {
         accounts = accounts.filter(a => a.accountId !== accountId)
         convs = convs.filter(c => c.accountId !== accountId)
@@ -291,6 +440,98 @@ QtObject {
                 a.presence = p
         refresh()
     }
+
+    // --- the helper processes (the real core fills these from the supervisor)
+    function processTexts(state, attempt, seconds) {
+        const a = { attempt: attempt || 1, seconds: seconds || 4 }
+        return state === "starting" || state === "restarting" || state === "failed" || state === "stopped"
+            ? trArgs("process-text-" + state, JSON.stringify(a)) : ""
+    }
+    // Test and screenshot hook: puts the process of an account in a state.
+    function setProcess(accountId, state, restarts) {
+        const n = restarts === undefined ? (state === "restarting" || state === "failed" ? 3 : 0) : restarts
+        mutate(accountId, { processState: state, processText: processTexts(state), processRestarts: n,
+                            processTip: state === "" ? "" : trArgs("process-tip", JSON.stringify({ count: n })) })
+    }
+    function restartProcess(accountId) { setProcess(accountId, "starting"); setProcess(accountId, "running", 0) }
+    // Upward scroll: puts `older` older mock messages before the first one.
+    function loadOlder(accountId, convId) {
+        const key = accountId + "|" + convId
+        if (olderLeft <= 0 || (key !== currentKey && key !== secondKey))
+            return
+        const list = history[key] || []
+        const n = Math.min(olderLeft, 12)
+        const first = list.length > 0 ? list[0].sentAtMs : Date.now()
+        const more = []
+        for (let i = n; i >= 1; --i)
+            more.push({ id: "old" + olderLeft + "-" + i, sender: "Demo Zeta", text: "An older message, number " + (olderLeft - n + i),
+                        sentAtMs: first - i * 60000, fromMe: false, pending: false, failed: false, externalUnlocked: false })
+        history[key] = more.concat(list)
+        olderLeft -= n
+        stamp++
+        showMessages()
+    }
+
+    function setSyncOut(accountId, on) { mutate(accountId, { syncOut: on }) }
+    function setSyncIn(accountId, on) { mutate(accountId, { syncIn: on }) }
+
+    // --- settings export and import (a canned file: a path ending in "bad.json" is refused)
+    property var pending: null
+    function backupView(state, error, file, plan) {
+        const items = plan ? plan.items : []
+        const n = c => items.filter(i => i.change === c).length
+        backupJson = JSON.stringify({ state: state, error: error, file: file,
+            counts: { added: n("added"), changed: n("changed"), removed: n("removed") },
+            policyRefused: plan ? plan.policyRefused : 0, items: items, canUndo: canUndo })
+    }
+    property bool canUndo: false
+    function fileName(path) { return path.split("/").pop() }
+    function exportSettings(path) {
+        backupView(path.charAt(0) === "/" ? "exported" : "failed", path.charAt(0) === "/" ? "" : "write", fileName(path), null)
+    }
+    function previewImport(path) {
+        pending = null
+        if (/bad\.json$/.test(path))
+            return backupView("failed", "not-ours", fileName(path), null)
+        pending = { policyRefused: 1, items: [
+            { group: "settings", name: "theme", change: "changed", from: "system", to: "dark", fields: "" },
+            { group: "settings", name: "load-external-on-click", change: "changed", from: "true", to: "false", fields: "" },
+            { group: "areas", name: "Garden", change: "added", from: "", to: "Garden", fields: "" },
+            { group: "areas", name: "Private", change: "removed", from: "Private", to: "", fields: "" },
+            { group: "accounts", name: accounts.length > 0 ? accounts[0].label : "Work", change: "changed", from: "", to: "", fields: "label,color,sync" },
+            { group: "accounts", name: "Elsewhere", change: "added", from: "", to: "", fields: "new" } ] }
+        backupView("preview", "", fileName(path), pending)
+    }
+    function applyImport() {
+        if (!pending)
+            return
+        const plan = pending
+        pending = null
+        canUndo = true
+        theme = "dark"
+        placeholdersJson = JSON.stringify([{ id: "talk:ph-demo", backend: "talk", label: "Elsewhere", color: "#8A3B9E", abbr: "EW",
+                                              server: "cloud.example.invalid", area: "" }])
+        backupView("applied", "", backupJson ? JSON.parse(backupJson).file : "", plan)
+    }
+    function cancelImport() { pending = null; backupView("idle", "", "", null) }
+    function undoImport() {
+        theme = "system"
+        placeholdersJson = "[]"
+        canUndo = false
+        backupView("undone", "", "", null)
+    }
+    function signInAs(accountId) { adopt = accountId }
+    property string adopt: ""
+    function removePlaceholder(accountId) { placeholdersJson = "[]" }
+    function setCheckUpdates(on) {
+        checkUpdates = on
+        updateVersion = on ? "0.2.0" : ""
+        updateUrl = on ? "https://github.com/chrweiss123/whinchat/releases/tag/v0.2.0" : ""
+        const r = (sheets["app"] || [])[0]
+        if (r)
+            r.enabled = on
+    }
+    function dismissUpdate() { updateVersion = "" }
 
     // --- areas
     function createArea(name) {
@@ -330,24 +571,70 @@ QtObject {
         currentTitle = c ? c.title : ""
         if (c)
             c.unread = 0
+        if (c && c.key === secondKey)
+            secondKey = ""
+        focusedPane = 0
         refresh()
         showMessages()
     }
-    function sendMessage(accountId, convId, text) {
-        // Like the real App: a draft only goes to the conversation it was written for.
-        if (accountId !== currentAccountId || convId !== currentConvId)
+    // The conversation shown in a pane, or null: a draft only goes to a conversation that is shown.
+    function shownConv(accountId, convId) {
+        const key = accountId + "|" + convId
+        return key === currentKey || key === secondKey ? convs.find(c => c.key === key) : null
+    }
+    function selectSecond(accountId, convId) {
+        const c = convs.find(x => x.accountId === accountId && x.convId === convId)
+        if (!c || c.key === currentKey) {
+            if (convId === "") {
+                secondKey = ""
+                second = ""
+                focusedPane = 0
+                showMessages()
+            }
             return
-        const list = (history[currentKey] || []).slice()
-        list.push({ id: "n" + list.length, sender: currentAccountName, text: text, sentAtMs: Date.now(), fromMe: true,
+        }
+        secondKey = c.key
+        c.unread = 0
+        focusedPane = 1
+        refresh()
+        showMessages()
+    }
+    function focusPane(n) {
+        focusedPane = n === 1 && secondKey !== "" ? 1 : 0
+        const c = convs.find(x => x.key === (focusedPane === 1 ? secondKey : currentKey))
+        if (c && c.unread > 0) {
+            c.unread = 0
+            refresh()
+        }
+    }
+    function setUi(key, value) {
+        const num = (v, lo, hi) => Math.max(lo, Math.min(hi, parseInt(v)))
+        switch (key) {
+        case "fontScale": fontScale = num(value, 80, 200); break
+        case "splitRatio": splitRatio = num(value, 25, 75); break
+        case "compact": compact = value === "true"; break
+        case "showAbbr": showAbbr = value === "true"; break
+        case "split": split = value === "true"; break
+        case "sendMode": if (value === "enter" || value === "ctrl-enter") sendMode = value; break
+        case "reducedMotion": if (["system", "on", "off"].indexOf(value) >= 0) reducedMotion = value; break
+        }
+    }
+    function sendMessage(accountId, convId, text) {
+        if (!shownConv(accountId, convId))
+            return
+        const key = accountId + "|" + convId
+        const list = (history[key] || []).slice()
+        list.push({ id: "n" + list.length, sender: accountOf(accountId).label, text: text, sentAtMs: Date.now(), fromMe: true,
                     pending: true, failed: false, externalUnlocked: false })
-        history[currentKey] = list
+        history[key] = list
         showMessages()
         settle.restart()
     }
     property Timer settle: Timer {
         interval: 900
         onTriggered: {
-            root.history[root.currentKey] = (root.history[root.currentKey] || []).map(m => Object.assign({}, m, { pending: false }))
+            for (const k of [root.currentKey, root.secondKey])
+                root.history[k] = (root.history[k] || []).map(m => Object.assign({}, m, { pending: false }))
             root.showMessages()
         }
     }
@@ -394,11 +681,19 @@ QtObject {
     function setLoadExternalOnClick(on) { loadExternalOnClick = on; showMessages() }
     function setNotificationHideContent(on) { notificationHideContent = on }
     function loadDataSheet(accountId) {
+        if (accountId === "app" && !sheets["app"])
+            sheets["app"] = [{ feature: "updates", hosts: "api.github.com", categories: "metadata", thirdParty: true,
+                               optional: true, enabled: checkUpdates }]
         dataSheetAccount = accountId
         Store.data.datasheet = (sheets[accountId] || []).map(r => Object.assign({}, r))
         Store.publish("datasheet")
     }
     function setFeatureEnabled(accountId, feature, enabled) {
+        if (accountId === "app" && feature === "updates") {
+            setCheckUpdates(enabled)
+            loadDataSheet("app")
+            return
+        }
         const r = (sheets[accountId] || []).find(x => x.feature === feature)
         if (r && r.optional) {
             r.enabled = enabled
@@ -412,6 +707,66 @@ QtObject {
         convs = []
         selectConversation("", "")
         refresh()
+    }
+
+    // --- message cache and search (a plain substring search over the mock history)
+    function search(query, filtersJson) {
+        const q = String(query).trim().toLowerCase()
+        if (q.length < 3) {
+            searchJson = ""
+            return
+        }
+        const f = (filtersJson ? JSON.parse(filtersJson) : {})
+        const hits = []
+        for (const key in history) {
+            const c = convs.find(x => x.key === key)
+            if (!c || (f.accounts && f.accounts.length > 0 && f.accounts.indexOf(c.accountId) < 0))
+                continue
+            if (f.conversation && (f.conversation.accountId !== c.accountId || f.conversation.convId !== c.convId))
+                continue
+            for (const m of history[key]) {
+                if (m.text.toLowerCase().indexOf(q) < 0)
+                    continue
+                const a = accountOf(c.accountId)
+                hits.push({ accountId: c.accountId, accountName: a.label, accountColor: a.color, accountAbbr: a.abbr,
+                            convId: c.convId, convTitle: c.title, messageId: String(m.id), sender: m.sender,
+                            sentAtMs: m.sentAtMs, fromMe: m.fromMe === true, snippet: m.text })
+            }
+        }
+        searchJson = JSON.stringify({ query: q, building: false, total: hits.length, hits: hits.slice(0, 50) })
+    }
+    function clearSearch() { searchJson = "" }
+    function openMessage(accountId, convId, messageId) {
+        selectConversation(accountId, convId)
+        jumpMessage = messageId
+    }
+    function clearJump() { jumpMessage = "" }
+    function refreshCache() {}
+    function setCacheRetention(accountId, retention) {
+        const c = JSON.parse(cacheJson)
+        const e = c.accounts.find(x => x.accountId === accountId)
+        if (e)
+            e.retention = retention
+        else
+            c.accounts.push({ accountId: accountId, retention: retention, state: retention === "off" ? "off" : "ok", bytes: 0, messages: 0 })
+        cacheJson = JSON.stringify(c)
+    }
+    function clearCache(accountId) {
+        const c = JSON.parse(cacheJson)
+        const e = c.accounts.find(x => x.accountId === accountId)
+        if (e) {
+            e.bytes = 0
+            e.messages = 0
+        }
+        cacheJson = JSON.stringify(c)
+    }
+    function clearAllCaches() {
+        const c = JSON.parse(cacheJson)
+        for (const e of c.accounts) {
+            e.bytes = 0
+            e.messages = 0
+        }
+        cacheJson = JSON.stringify(c)
     }
 
     // --- helpers for tests and screenshots (not part of the contract)
@@ -428,5 +783,6 @@ QtObject {
     // --- misc
     function setLanguage(code) { language = code; load(code); revision++ }
     function setTheme(name) { theme = name }
+    function setAccent(color) { accent = color }
     function clearError() { errorText = "" }
 }

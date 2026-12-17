@@ -10,6 +10,13 @@ Rectangle {
     signal chosen(string accountId, string convId)
     signal settingsRequested
     signal accountsRequested(string accountId)
+    signal splitRequested(string accountId, string convId)
+    signal messageRequested(string accountId, string convId, string messageId)
+
+    readonly property alias conversationList: list
+    readonly property alias searchResults: results
+    // More than two characters in the field search the messages of all accounts; fewer filter the list.
+    readonly property bool searching: search.text.trim().length > 2
 
     function focusSearch() {
         search.forceActiveFocus()
@@ -33,7 +40,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: Theme.s2
             Brand {
-                size: 36
+                size: Theme.px(36)
                 night: true
                 small: true
             }
@@ -66,18 +73,28 @@ Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: Theme.s1
             Keys.onEscapePressed: clear()
-            Keys.onDownPressed: list.focusList()
+            Keys.onDownPressed: root.searching ? results.focusList() : list.focusList()
         }
         BlockedBanner {
             Layout.fillWidth: true
             onDetailsRequested: id => root.accountsRequested(id)
         }
+        SearchResults {
+            id: results
+            visible: root.searching
+            query: search.text
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            onOpened: (accountId, convId, messageId) => root.messageRequested(accountId, convId, messageId)
+        }
         ConversationList {
             id: list
+            visible: !root.searching
             filter: search.text
             Layout.fillWidth: true
             Layout.fillHeight: true
             onChosen: (accountId, convId) => root.chosen(accountId, convId)
+            onSplitRequested: (accountId, convId) => root.splitRequested(accountId, convId)
         }
         Rectangle {
             color: Theme.sidebarLine
@@ -89,7 +106,7 @@ Rectangle {
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
             Layout.fillWidth: true
-            implicitHeight: 48
+            implicitHeight: Theme.px(48)
             Accessible.name: App.tr("accounts-title", App.revision)
             onClicked: root.accountsRequested("")
             background: Rectangle {
@@ -109,7 +126,7 @@ Rectangle {
                             accountColor: model.color
                             abbr: model.abbr
                             label: model.label
-                            size: 22
+                            size: Theme.px(22)
                             showAbbr: true
                             night: true
                             tip: false
@@ -127,7 +144,7 @@ Rectangle {
                 Icon {
                     name: "caret-left"
                     rotation: 180
-                    size: 14
+                    size: Theme.px(14)
                     color: Theme.sidebarMuted
                 }
             }

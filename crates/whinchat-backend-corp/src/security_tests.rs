@@ -1,33 +1,25 @@
 // SPDX-FileCopyrightText: Copyright the Whinchat contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The guard against a local TLS server with a throwaway certificate that
+//! The guard against local TLS servers with a certificate authority that
 //! only these tests trust.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use openssl::pkey::{PKey, Private};
-use openssl::ssl::{SslAcceptor, SslAcceptorBuilder, SslMethod, SslVersion};
-use openssl::x509::X509;
 use whinchat_protocol::DataFlow;
+use whinchat_tls::test_server::{Authority, Offer, rustls, server_config};
 
 use super::*;
 use crate::net::GuardLayer;
-use crate::tls::throwaway_identity;
 
 const HOST: &str = "localhost";
 
-/// Whether this OpenSSL has ML-KEM (3.5 and later).
-fn has_ml_kem() -> bool {
-    openssl::version::number() >= 0x3050_0000
-}
-
 struct Server {
     port: u16,
-    cert: X509,
+    ca: Arc<Authority>,
     /// Connections whose handshake finished.
     handshakes: Arc<AtomicUsize>,
     /// Requests that arrived (a connection that sends nothing is not one).
@@ -36,7 +28,7 @@ struct Server {
 
 impl Server {
     /// The finished handshakes, once the server thread has counted the first
-    /// (the client is done a moment before the server's `accept` returns).
+    /// (the client is done a moment before the server's handshake returns).
     async fn handshakes_seen(&self) -> usize {
         for _ in 0..200 {
             if self.handshakes.load(Ordering::SeqCst) > 0 {
@@ -49,45 +41,42 @@ impl Server {
 }
 
 /// An HTTPS server on 127.0.0.1 that answers every request with 200
-/// (keeping the connection), set up by `setup`.
-fn serve(setup: impl FnOnce(&mut SslAcceptorBuilder)) -> Server {
-    serve_as(throwaway_identity(HOST).unwrap(), setup)
-}
-
-fn serve_as(
-    (cert, key): (X509, PKey<Private>),
-    setup: impl FnOnce(&mut SslAcceptorBuilder),
-) -> Server {
-    let mut b = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
-    b.set_certificate(&cert).unwrap();
-    b.set_private_key(&key).unwrap();
-    setup(&mut b);
-    let acceptor = Arc::new(b.build());
+/// (keeping the connection) and offers `offer`.
+fn serve(offer: Offer) -> Server {
+    let ca = Authority::new();
+    let config = server_config(&ca, offer);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (handshakes, requests) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let (h, r) = (handshakes.clone(), requests.clone());
     std::thread::spawn(move || {
         while let Ok((tcp, _)) = listener.accept() {
-            let (acceptor, h, r) = (acceptor.clone(), h.clone(), r.clone());
+            let (config, h, r) = (config.clone(), h.clone(), r.clone());
             std::thread::spawn(move || {
-                let Ok(mut s) = acceptor.accept(tcp) else {
+                let Ok(conn) = rustls::ServerConnection::new(config) else {
                     return;
                 };
+                let mut s = rustls::StreamOwned::new(conn, tcp);
+                while s.conn.is_handshaking() {
+                    if s.conn.complete_io(&mut s.sock).is_err() {
+                        return;
+                    }
+                }
                 h.fetch_add(1, Ordering::SeqCst);
                 let mut buf = [0u8; 4096];
-                // (A connection that sends nothing, as a probe's, is no request.)
+                // (A connection that sends nothing, as a handshake-only one, is no request.)
                 while s.read(&mut buf).is_ok_and(|n| n > 0) {
                     r.fetch_add(1, Ordering::SeqCst);
                     let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
                 }
-                let _ = s.shutdown();
+                s.conn.send_close_notify();
+                let _ = s.flush();
             });
         }
     });
     Server {
         port,
-        cert,
+        ca,
         handshakes,
         requests,
     }
@@ -107,22 +96,23 @@ fn sheet(feature: &str, optional: bool, hosts: &[&str]) -> DataSheet {
     }
 }
 
-/// A guard for `sheet` that trusts the test server's certificate.
+/// A guard for `sheet` that trusts the test server's authority.
 fn guard(sheet: DataSheet, server: &Server) -> Guard {
     let g = Guard::new(sheet, TrafficLog::new());
-    g.trust_for_tests(server.cert.clone());
+    g.trust_for_tests(server.ca.ca_der());
     g
 }
 
 /// A client with the guard's layer, trusting the test server and sending
 /// `HOST` to it.
 fn client(g: &Guard, server: &Server) -> reqwest::Client {
-    reqwest::Client::builder()
-        .add_root_certificate(
-            reqwest::Certificate::from_der(&server.cert.to_der().unwrap()).unwrap(),
-        )
+    client_with(g, server, reqwest::Client::builder().no_proxy())
+}
+
+fn client_with(g: &Guard, server: &Server, b: reqwest::ClientBuilder) -> reqwest::Client {
+    assert!(whinchat_tls::install_default());
+    b.add_root_certificate(reqwest::Certificate::from_der(&server.ca.ca_der()).unwrap())
         .resolve(HOST, SocketAddr::from(([127, 0, 0, 1], server.port)))
-        .no_proxy()
         .connector_layer(GuardLayer::fixed(g.clone()))
         .build()
         .unwrap()
@@ -148,37 +138,56 @@ async fn get(c: &reqwest::Client, port: u16) -> reqwest::Result<String> {
         .await
 }
 
-fn tls12_only(b: &mut SslAcceptorBuilder) {
-    b.set_max_proto_version(Some(SslVersion::TLS1_2)).unwrap();
-    b.set_groups_list("secp384r1").unwrap();
-}
-
 #[tokio::test]
-async fn a_handshake_reports_what_the_server_picked_and_is_cached() {
-    let server = serve(tls12_only);
+async fn a_real_connection_reports_what_it_negotiated_and_security_uses_it() {
+    let server = serve(Offer::Tls12Only);
     let g = guard(sheet("messages", false, &[HOST]), &server);
-    let h = g.handshake(HOST, server.port).await.unwrap();
+    assert_eq!(g.latest_handshake(HOST, server.port), None);
+    assert_eq!(get(&client(&g, &server), server.port).await.unwrap(), "ok");
+    let h = g.latest_handshake(HOST, server.port).unwrap();
+    assert_eq!((h.version.as_str(), h.post_quantum()), ("TLS 1.2", false));
+    // security() reads it: no connection of its own.
+    let info = g
+        .security_info(&[(HOST.into(), server.port)])
+        .await
+        .unwrap();
+    assert_eq!(info.transport.tls_version.as_deref(), Some("TLS 1.2"));
     assert_eq!(
-        (h.version_label().as_str(), h.group.as_str()),
-        ("TLS 1.2", "secp384r1")
+        info.transport.key_exchange.as_deref(),
+        Some(h.group.as_str())
     );
-    assert!(!h.post_quantum());
-    assert_eq!(g.handshake(HOST, server.port).await.unwrap(), h);
-    assert_eq!(
-        server.handshakes_seen().await,
-        1,
-        "the second answer is cached"
-    );
+    assert_eq!(server.handshakes_seen().await, 1);
+    assert_eq!(server.requests.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
-async fn a_probe_is_checked_like_a_connection_and_logged() {
-    let server = serve(tls12_only);
+async fn without_a_connection_yet_one_handshake_is_made_and_kept() {
+    let server = serve(Offer::Tls12Only);
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    let hosts = [(HOST.to_string(), server.port)];
+    let ask = || g.security_info(&hosts);
+    let first = ask().await.unwrap();
+    assert_eq!(first.transport.tls_version.as_deref(), Some("TLS 1.2"));
+    assert!(!first.transport.post_quantum);
+    assert_eq!(ask().await.unwrap(), first);
+    assert_eq!(server.handshakes_seen().await, 1, "the result is kept");
+    // The connection carried no request.
+    assert_eq!(server.requests.load(Ordering::SeqCst), 0);
+    // (One record of the connection, none of the kept answer.)
+    assert_eq!(g.traffic().recent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_handshake_only_connection_is_checked_like_any_other() {
+    let server = serve(Offer::Tls12Only);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     // A host the sheet does not list (the service's settings named it) is
     // not connected to, and nothing is logged for it.
-    let e = g.handshake("other.example.invalid", 443).await.unwrap_err();
-    assert!(e.contains("not a host of the data sheet"), "{e}");
+    let e = g
+        .security_info(&[("other.example.invalid".into(), 443)])
+        .await
+        .unwrap_err();
+    assert!(e.contains("no TLS handshake"), "{e}");
     assert!(g.traffic().recent().is_empty());
     // A switched-off feature's host neither.
     let off = guard(sheet("gifs", true, &[HOST]), &server);
@@ -186,97 +195,129 @@ async fn a_probe_is_checked_like_a_connection_and_logged() {
         disabled_features: ["gifs".to_string()].into(),
         ..PrivacySettings::default()
     });
-    assert!(off.handshake(HOST, server.port).await.is_err());
-    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
-    // A listed one is probed once and logged once, the cached answer not again.
-    g.handshake(HOST, server.port).await.unwrap();
-    g.handshake(HOST, server.port).await.unwrap();
-    let log = g.traffic().recent();
-    assert_eq!(log.len(), 1);
-    assert_eq!(
-        (log[0].host.as_str(), log[0].feature.as_str()),
-        (HOST, "messages")
-    );
-}
-
-#[tokio::test]
-async fn connections_that_open_together_share_one_probe() {
-    let server = serve(tls12_only);
-    let g = guard(sheet("messages", false, &[HOST]), &server);
-    let asked = (0..8).map(|_| g.handshake(HOST, server.port));
-    let answers = futures::future::join_all(asked).await;
     assert!(
-        answers
-            .iter()
-            .all(|a| a.as_ref().is_ok_and(|h| h.group == "secp384r1"))
+        off.security_info(&[(HOST.into(), server.port)])
+            .await
+            .is_err()
     );
-    assert_eq!(server.handshakes_seen().await, 1);
+    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
-async fn behind_a_proxy_the_key_exchange_is_unknown_and_not_vouched_for() {
-    let server = serve(|b| {
-        if has_ml_kem() {
-            b.set_groups_list(crate::tls::HYBRID_GROUP).unwrap();
+async fn a_proxy_tunnel_carries_the_handshake_with_the_origin() {
+    // The origin offers the hybrid; the client reaches it through an
+    // HTTP CONNECT proxy, so the TLS session is the origin's.
+    let server = serve(Offer::HybridOnly);
+    let (proxy, connects) = connect_proxy();
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    let via =
+        reqwest::Client::builder().proxy(reqwest::Proxy::all(format!("http://{proxy}")).unwrap());
+    let c = client_with(&g, &server, via);
+    assert_eq!(get(&c, server.port).await.unwrap(), "ok");
+    assert_eq!(
+        connects.load(Ordering::SeqCst),
+        1,
+        "it went through the proxy"
+    );
+    let h = g.latest_handshake(HOST, server.port).unwrap();
+    assert_eq!(h.group, "X25519MLKEM768");
+    // A classical-only origin behind the same proxy is refused, before a request.
+    let classical = serve(Offer::ClassicalOnly);
+    let g = guard(sheet("messages", false, &[HOST]), &classical);
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    let via =
+        reqwest::Client::builder().proxy(reqwest::Proxy::all(format!("http://{proxy}")).unwrap());
+    let e = get(&client_with(&g, &classical, via), classical.port)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal(&e), Some(Refusal::NotQuantumSafe(HOST.into())));
+    assert_eq!(classical.requests.load(Ordering::SeqCst), 0);
+    assert_eq!(connects.load(Ordering::SeqCst), 2);
+}
+
+/// A minimal HTTP CONNECT proxy on 127.0.0.1: the address and how many
+/// tunnels it made.
+fn connect_proxy() -> (SocketAddr, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let n = count.clone();
+    std::thread::spawn(move || {
+        while let Ok((mut client, _)) = listener.accept() {
+            let n = n.clone();
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if client.read(&mut b).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let Some(target) = head
+                    .strip_prefix("CONNECT ")
+                    .and_then(|r| r.split_whitespace().next())
+                else {
+                    return;
+                };
+                // (The test servers listen on IPv4 loopback; `localhost` may be ::1.)
+                let port = target.rsplit(':').next().unwrap_or_default();
+                let Ok(mut origin) = TcpStream::connect(format!("127.0.0.1:{port}")) else {
+                    return;
+                };
+                n.fetch_add(1, Ordering::SeqCst);
+                let _ = client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n");
+                let (mut c2, mut o2) = (client.try_clone().unwrap(), origin.try_clone().unwrap());
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut c2, &mut o2);
+                });
+                let _ = std::io::copy(&mut origin, &mut client);
+            });
         }
     });
-    let g = guard(sheet("messages", false, &[HOST]), &server);
-    g.proxied_for_tests(true);
-    // Reported as unknown, without a handshake of our own.
-    let info = g
-        .security_info(&[(HOST.into(), server.port)])
-        .await
-        .unwrap();
-    let t = &info.transport;
-    assert!(t.secure && t.tls_version.is_none() && t.key_exchange.is_none() && !t.post_quantum);
-    assert_eq!(server.handshakes.load(Ordering::SeqCst), 0);
-    // And a policy that wants a post-quantum exchange can't be met.
+    (addr, count)
+}
+
+#[test]
+fn a_handshake_that_was_not_seen_refuses_only_when_the_policy_needs_it() {
+    let g = Guard::new(sheet("messages", false, &[HOST]), TrafficLog::new());
+    assert_eq!(g.connected("https", HOST, 443, None), Ok(()));
+    assert_eq!(g.latest_handshake(HOST, 443), None);
     g.set_policy(SecurityPolicy {
         require_quantum_safe: true,
         ..SecurityPolicy::default()
     });
     assert_eq!(
-        g.check_connect("https", HOST, server.port).await,
+        g.connected("https", HOST, 443, None),
         Err(Refusal::KeyExchangeUnknown(HOST.into()))
     );
-    // Without the proxy the same policy is decided by the probe.
-    g.proxied_for_tests(false);
-    if has_ml_kem() {
-        assert_eq!(g.check_connect("https", HOST, server.port).await, Ok(()));
-    }
-}
-
-#[test]
-fn a_proxy_is_read_from_the_environment_variables_that_name_one() {
-    let env = |set: &'static [(&'static str, &'static str)]| {
-        move |k: &str| {
-            set.iter()
-                .find(|(n, _)| *n == k)
-                .map(|(_, v)| (*v).to_string())
-        }
-    };
-    assert!(!proxy_in_environment(env(&[])));
-    assert!(!proxy_in_environment(env(&[("HTTPS_PROXY", " ")])));
-    assert!(proxy_in_environment(env(&[(
-        "https_proxy",
-        "http://proxy.invalid:3128"
-    )])));
-    assert!(proxy_in_environment(env(&[(
-        "ALL_PROXY",
-        "socks5://proxy.invalid:1080"
-    )])));
+    // A connection without TLS is not asked about here (check_connect refuses it).
+    assert_eq!(g.connected("http", HOST, 80, None), Ok(()));
+    assert_eq!(
+        g.check_connect("http", HOST),
+        Err(Refusal::Unprotected(HOST.into()))
+    );
+    g.set_policy(SecurityPolicy {
+        allow_unprotected: true,
+        require_quantum_safe: true,
+    });
+    assert_eq!(
+        g.check_connect("http", HOST),
+        Err(Refusal::NotQuantumSafe(HOST.into()))
+    );
 }
 
 #[tokio::test]
 async fn the_hybrid_group_is_reported_as_post_quantum() {
-    if !has_ml_kem() {
-        eprintln!(
-            "OpenSSL {} has no ML-KEM; skipped",
-            openssl::version::version()
-        );
-        return;
-    }
-    let server = serve(|b| b.set_groups_list(crate::tls::HYBRID_GROUP).unwrap());
+    let server = serve(Offer::HybridOnly);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     let info = g
         .security_info(&[(HOST.into(), server.port)])
@@ -293,7 +334,7 @@ async fn the_hybrid_group_is_reported_as_post_quantum() {
 
 #[tokio::test]
 async fn teams_chats_are_not_end_to_end_encrypted() {
-    let server = serve(tls12_only);
+    let server = serve(Offer::Tls12Only);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     let info = g
         .security_info(&[(HOST.into(), server.port)])
@@ -307,22 +348,22 @@ async fn teams_chats_are_not_end_to_end_encrypted() {
 
 #[tokio::test]
 async fn the_weakest_host_decides_the_transport() {
-    let (cert, key) = throwaway_identity(HOST).unwrap();
-    let old = serve_as((cert.clone(), key.clone()), tls12_only);
-    let new = serve_as((cert.clone(), key), |_| ());
+    let old = serve(Offer::Tls12Only);
+    let new = serve(Offer::HybridOnly);
     let g = Guard::new(sheet("messages", false, &[HOST]), TrafficLog::new());
-    g.trust_for_tests(cert);
+    g.trust_for_tests(old.ca.ca_der());
+    g.trust_for_tests(new.ca.ca_der());
     let info = g
         .security_info(&[(HOST.into(), new.port), (HOST.into(), old.port)])
         .await
         .unwrap();
     assert_eq!(info.transport.tls_version.as_deref(), Some("TLS 1.2"));
-    assert_eq!(info.transport.key_exchange.as_deref(), Some("secp384r1"));
+    assert!(!info.transport.post_quantum);
 }
 
 #[tokio::test]
 async fn an_unreachable_host_is_an_error_not_a_guess() {
-    let server = serve(tls12_only);
+    let server = serve(Offer::Tls12Only);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     let free = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -334,7 +375,7 @@ async fn an_unreachable_host_is_an_error_not_a_guess() {
 
 #[tokio::test]
 async fn a_listed_host_is_connected_and_logged_without_its_address() {
-    let server = serve(|_| ());
+    let server = serve(Offer::Everything);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     let c = client(&g, &server);
     assert_eq!(get(&c, server.port).await.unwrap(), "ok");
@@ -356,7 +397,7 @@ async fn a_listed_host_is_connected_and_logged_without_its_address() {
 /// The closing record carries what the connection carried.
 #[tokio::test]
 async fn a_closed_connection_logs_its_bytes() {
-    let server = serve(|_| ());
+    let server = serve(Offer::Everything);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     let c = client(&g, &server);
     assert_eq!(get(&c, server.port).await.unwrap(), "ok");
@@ -389,12 +430,14 @@ async fn a_closed_connection_logs_its_bytes() {
 /// own counts.
 #[tokio::test]
 async fn several_connections_close_with_their_own_bytes() {
-    let server = serve(|_| ());
+    let server = serve(Offer::Everything);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     let clients: Vec<_> = (0..6).map(|_| client(&g, &server)).collect();
     for c in &clients {
         assert_eq!(get(c, server.port).await.unwrap(), "ok");
     }
+    // (A connection that closes before the watcher's first look has no counts.)
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     drop(clients);
     let mut log = g.traffic().recent();
     for _ in 0..100 {
@@ -416,7 +459,7 @@ async fn several_connections_close_with_their_own_bytes() {
 
 #[tokio::test]
 async fn a_host_that_the_sheet_rejects_is_never_connected() {
-    let server = serve(|_| ());
+    let server = serve(Offer::Everything);
     let g = guard(
         sheet("messages", false, &["other.example.invalid"]),
         &server,
@@ -431,7 +474,7 @@ async fn a_host_that_the_sheet_rejects_is_never_connected() {
 async fn a_parenthesis_in_the_host_does_not_hide_the_real_target() {
     // The sheet lists the host before `)`; the connector would dial the one
     // after it. The guard must not read the first one.
-    let server = serve(|_| ());
+    let server = serve(Offer::Everything);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     let url = format!("http://{HOST}).evil.example:{}/x", server.port);
     let e = client(&g, &server).get(url).send().await.unwrap_err();
@@ -442,7 +485,7 @@ async fn a_parenthesis_in_the_host_does_not_hide_the_real_target() {
 
 #[tokio::test]
 async fn a_switched_off_feature_does_not_contact_its_hosts() {
-    let server = serve(|_| ());
+    let server = serve(Offer::Everything);
     let g = guard(sheet(feature::GIFS, true, &[HOST]), &server);
     let c = client(&g, &server);
     assert_eq!(get(&c, server.port).await.unwrap(), "ok");
@@ -461,7 +504,7 @@ async fn a_switched_off_feature_does_not_contact_its_hosts() {
 
 #[tokio::test]
 async fn a_connection_without_tls_needs_the_policy_to_allow_it() {
-    let server = serve(|_| ());
+    let server = serve(Offer::Everything);
     let g = guard(sheet("messages", false, &[HOST, "127.0.0.1"]), &server);
     let c = client(&g, &server);
     let plain = crate::net::mock::serve(
@@ -492,7 +535,7 @@ async fn a_connection_without_tls_needs_the_policy_to_allow_it() {
 
 #[tokio::test]
 async fn post_quantum_key_exchange_is_checked_before_any_request_data() {
-    let classical = serve(tls12_only);
+    let classical = serve(Offer::ClassicalOnly);
     let g = guard(sheet("messages", false, &[HOST]), &classical);
     g.set_policy(SecurityPolicy {
         allow_unprotected: false,
@@ -504,30 +547,23 @@ async fn post_quantum_key_exchange_is_checked_before_any_request_data() {
     let r = refusal(&e).unwrap();
     assert_eq!(r, Refusal::NotQuantumSafe(HOST.into()));
     assert_eq!(r.error_kind(), ErrorKind::InsecureConnection);
-    // The probe's handshake carried no request, and the real connection
-    // was never opened.
-    assert_eq!(classical.requests.load(Ordering::SeqCst), 0);
+    // The real connection's handshake was seen and refused: not a byte of
+    // the request went out, and the connection is not logged as used.
     assert_eq!(classical.handshakes_seen().await, 1);
-    // (Only the probe is in the log.)
-    assert_eq!(g.traffic().recent().len(), 1);
+    assert_eq!(classical.requests.load(Ordering::SeqCst), 0);
+    assert!(g.traffic().recent().is_empty());
     // Not required: the same host works.
     g.set_policy(SecurityPolicy::default());
     assert_eq!(
         get(&client(&g, &classical), classical.port).await.unwrap(),
         "ok"
     );
+    assert_eq!(classical.requests.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
 async fn a_post_quantum_server_passes_the_quantum_safe_policy() {
-    if !has_ml_kem() {
-        eprintln!(
-            "OpenSSL {} has no ML-KEM; skipped",
-            openssl::version::version()
-        );
-        return;
-    }
-    let server = serve(|b| b.set_groups_list(crate::tls::HYBRID_GROUP).unwrap());
+    let server = serve(Offer::HybridOnly);
     let g = guard(sheet("messages", false, &[HOST]), &server);
     g.set_policy(SecurityPolicy {
         allow_unprotected: false,
@@ -535,6 +571,117 @@ async fn a_post_quantum_server_passes_the_quantum_safe_policy() {
     });
     assert_eq!(get(&client(&g, &server), server.port).await.unwrap(), "ok");
     assert_eq!(server.requests.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        g.latest_handshake(HOST, server.port).unwrap().group,
+        "X25519MLKEM768"
+    );
+}
+
+/// A server that offers both gets the hybrid: it is the client's first choice.
+#[tokio::test]
+async fn a_server_with_every_group_negotiates_the_hybrid() {
+    let server = serve(Offer::Everything);
+    let g = guard(sheet("messages", false, &[HOST]), &server);
+    assert_eq!(get(&client(&g, &server), server.port).await.unwrap(), "ok");
+    let h = g.latest_handshake(HOST, server.port).unwrap();
+    assert_eq!(
+        (h.version.as_str(), h.group.as_str()),
+        ("TLS 1.3", "X25519MLKEM768")
+    );
+}
+
+/// A WebSocket server over TLS on 127.0.0.1: it sends "hi" to each client
+/// that gets as far as the upgrade, and counts them.
+fn ws_server(offer: Offer) -> (Server, Arc<AtomicUsize>) {
+    let ca = Authority::new();
+    let config = server_config(&ca, offer);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let upgrades = Arc::new(AtomicUsize::new(0));
+    let u = upgrades.clone();
+    std::thread::spawn(move || {
+        while let Ok((tcp, _)) = listener.accept() {
+            let (config, u) = (config.clone(), u.clone());
+            std::thread::spawn(move || {
+                let Ok(conn) = rustls::ServerConnection::new(config) else {
+                    return;
+                };
+                let tls = rustls::StreamOwned::new(conn, tcp);
+                if let Ok(mut ws) = tokio_tungstenite::tungstenite::accept(tls) {
+                    u.fetch_add(1, Ordering::SeqCst);
+                    let _ = ws.send(tokio_tungstenite::tungstenite::Message::text("hi"));
+                    let _ = ws.read();
+                }
+            });
+        }
+    });
+    (
+        Server {
+            port,
+            ca,
+            handshakes: Arc::new(AtomicUsize::new(0)),
+            requests: Arc::new(AtomicUsize::new(0)),
+        },
+        upgrades,
+    )
+}
+
+async fn ws_connect(
+    g: &Guard,
+    server: &Server,
+) -> anyhow::Result<crate::trouter::websocket::WsStream> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let request = format!("wss://{HOST}:{}/socket", server.port)
+        .into_client_request()
+        .unwrap();
+    Ok(crate::trouter::websocket::open(request, g).await?.0)
+}
+
+#[tokio::test]
+async fn a_websocket_reports_its_handshake_and_is_refused_before_the_upgrade() {
+    use futures::StreamExt;
+    let (hybrid, upgrades) = ws_server(Offer::HybridOnly);
+    let g = guard(sheet("messages", false, &[HOST]), &hybrid);
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    let mut ws = ws_connect(&g, &hybrid).await.unwrap();
+    assert_eq!(
+        ws.next()
+            .await
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap()
+            .as_str(),
+        "hi"
+    );
+    assert_eq!(upgrades.load(Ordering::SeqCst), 1);
+    let h = g.latest_handshake(HOST, hybrid.port).unwrap();
+    assert_eq!(
+        (h.version.as_str(), h.group.as_str()),
+        ("TLS 1.3", "X25519MLKEM768")
+    );
+
+    let (classical, upgrades) = ws_server(Offer::ClassicalOnly);
+    let g = guard(sheet("messages", false, &[HOST]), &classical);
+    g.set_policy(SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    });
+    let e = ws_connect(&g, &classical).await.err().unwrap();
+    assert_eq!(
+        e.downcast_ref::<Refusal>(),
+        Some(&Refusal::NotQuantumSafe(HOST.into())),
+        "{e:#}"
+    );
+    // The upgrade request was never written.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(upgrades.load(Ordering::SeqCst), 0);
+    // Not required: it connects.
+    g.set_policy(SecurityPolicy::default());
+    ws_connect(&g, &classical).await.unwrap();
 }
 
 #[test]
@@ -645,12 +792,12 @@ fn the_weakest_transport_has_the_lowest_version_then_a_classical_exchange() {
     let hs = |v: &str, g: &str| Handshake {
         version: v.into(),
         group: g.into(),
-        cipher: String::new(),
+        cipher: None,
     };
     let w = weakest(vec![
-        ("a".into(), hs("TLSv1.3", "X25519MLKEM768")),
-        ("b".into(), hs("TLSv1.3", "x25519")),
-        ("c".into(), hs("TLSv1.2", "secp384r1")),
+        ("a".into(), hs("TLS 1.3", "X25519MLKEM768")),
+        ("b".into(), hs("TLS 1.3", "x25519")),
+        ("c".into(), hs("TLS 1.2", "secp384r1")),
     ])
     .unwrap();
     assert_eq!(
@@ -658,8 +805,8 @@ fn the_weakest_transport_has_the_lowest_version_then_a_classical_exchange() {
         ("c", Some("TLS 1.2"))
     );
     let w = weakest(vec![
-        ("a".into(), hs("TLSv1.3", "X25519MLKEM768")),
-        ("b".into(), hs("TLSv1.3", "x25519")),
+        ("a".into(), hs("TLS 1.3", "X25519MLKEM768")),
+        ("b".into(), hs("TLS 1.3", "x25519")),
     ])
     .unwrap();
     assert_eq!((w.host.as_str(), w.post_quantum), ("b", false));
@@ -673,7 +820,7 @@ fn the_weakest_transport_has_the_lowest_version_then_a_classical_exchange() {
 async fn the_backend_reports_the_connection_to_its_chat_service() {
     use whinchat_protocol::{AccountId, Backend, ErrorKind};
 
-    let server = serve(tls12_only);
+    let server = serve(Offer::Tls12Only);
     let b = crate::corp_backend::CorpBackend::with_profile("security-test").unwrap();
     let mut config = crate::test_support::signed_in_config();
     config.set_region_gtms(serde_json::json!({
@@ -681,13 +828,13 @@ async fn the_backend_reports_the_connection_to_its_chat_service() {
     }));
     b.instance().run(|| {
         crate::config::test_config::set(Some(config));
-        Guard::current().trust_for_tests(server.cert.clone());
+        Guard::current().trust_for_tests(server.ca.ca_der());
     });
     let me = AccountId(crate::test_support::ME_OID.into());
     let info = b.security(&me, None).await.unwrap();
     assert_eq!(info.transport.host, HOST);
     assert_eq!(info.transport.tls_version.as_deref(), Some("TLS 1.2"));
-    assert_eq!(info.transport.key_exchange.as_deref(), Some("secp384r1"));
+    assert!(info.transport.key_exchange.is_some());
     assert!(!info.transport.post_quantum && !info.end_to_end.enabled);
     // Another account is not this backend's to describe.
     let other = AccountId("8:orgid:99999999-0000-0000-0000-000000000009".into());

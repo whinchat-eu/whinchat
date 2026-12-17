@@ -3,7 +3,7 @@
 // Shared data of the mock: plain arrays per model name and the ListModel objects
 // that show them. The model singletons attach themselves when QML first touches
 // them; App.qml writes the arrays and calls publish().
-var data = { accounts: [], areas: [], conversations: [], messages: [], traffic: [], datasheet: [] }
+var data = { accounts: [], areas: [], conversations: [], messages: [], messages2: [], traffic: [], datasheet: [] }
 var models = {}
 
 function sync(model, items) {

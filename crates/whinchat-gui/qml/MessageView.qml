@@ -2,30 +2,144 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQml.Models
+import QtQuick.Dialogs
 import eu.whinchat.app
 
-// Header, history and composer of the selected conversation.
+// Header, history and composer of a conversation: the selected one (pane 0), or in the
+// split view the one of the second pane (pane 1, with its own model and header data).
 Rectangle {
     id: root
     property bool narrow: false
+    property int pane: 0
+    // The split view is on: the panes show which one is worked in, and the second can be closed.
+    property bool split: false
     signal backRequested
+    signal closeRequested
     signal securityRequested(string accountId, string convId, string subject)
 
-    readonly property bool hasConversation: App.currentKey !== ""
+    readonly property bool second: pane === 1
+    readonly property var info: second ? Util.parseObject(App.second) : null
+    readonly property string convKey: second ? (info ? info.key : "") : App.currentKey
+    readonly property string accountId: second ? (info ? info.accountId : "") : App.currentAccountId
+    readonly property string convId: second ? (info ? info.convId : "") : App.currentConvId
+    readonly property string title: second ? (info ? info.title : "") : App.currentTitle
+    readonly property string accountName: second ? (info ? info.accountName : "") : App.currentAccountName
+    readonly property string accountColor: second ? (info ? info.accountColor : "") : App.currentAccountColor
+    readonly property string accountAbbr: second ? (info ? info.accountAbbr : "") : App.currentAccountAbbr
+    readonly property string accountState: second ? (info ? info.accountState : "") : App.currentAccountState
+    readonly property string level: second ? (info ? info.level : "unknown") : App.currentLevel
+    readonly property bool linkPreviews: second ? (info ? info.capLinkPreviews : false) : App.currentCapLinkPreviews
+    readonly property bool hasConversation: convKey !== ""
+    // The account is not connected: the history comes from the encrypted local cache.
+    readonly property bool offline: hasConversation && accountState !== "" && accountState !== "connected"
+    // The message a search hit opened is marked for a moment.
+    property string highlightId: ""
+    readonly property bool worked: split && App.focusedPane === pane
+    readonly property var msgModel: second ? SecondMessagesModel : MessagesModel
     // Counted from the model's own signals: ListView.count does not announce a change that
     // evens out within one event (all rows removed, the new ones inserted).
     property int rows: 0
+    // Older history can be loaded by scrolling up, and is being loaded.
+    readonly property bool hasOlder: second ? (info ? info.hasOlder === true : false) : App.currentHasOlder
+    readonly property bool loadingOlder: second ? (info ? info.loadingOlder === true : false) : App.currentLoadingOlder
+    // What the backend of this conversation's account offers, and the files in flight here.
+    readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
+    readonly property var transfers: Util.parse(Messaging.transfersJson).filter(t => t.accountId === accountId && t.convId === convId)
+    readonly property alias messageList: list
+    readonly property alias composerItem: composer
+    readonly property alias actionMenu: msgMenu
+    readonly property alias deleteConfirm: deleteDialog
+    readonly property alias linkConfirm: linkDialog
+    readonly property alias reactionPicker: picker
+    readonly property alias transferBar: transfersBar
 
-    Component.onCompleted: rows = MessagesModel.rowCount()
+    Component.onCompleted: rows = msgModel.rowCount()
     Connections {
-        target: MessagesModel
-        function onRowsInserted() { root.rows = MessagesModel.rowCount() }
-        function onRowsRemoved() { root.rows = MessagesModel.rowCount() }
-        function onModelReset() { root.rows = MessagesModel.rowCount() }
+        target: root.msgModel
+        function onRowsInserted() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump) }
+        function onRowsRemoved() { root.rows = root.msgModel.rowCount() }
+        function onModelReset() { root.rows = root.msgModel.rowCount(); Qt.callLater(root.tryJump) }
     }
+
+    // Scrolls to the message of a search hit (pane 0) once its row is in the model; the
+    // rows of an older conversation arrive after the jump was asked for.
+    function tryJump() {
+        const id = App.jumpMessage
+        if (second || id === "" || !hasConversation)
+            return
+        for (let i = 0; i < lookup.items.count; i++) {
+            if (lookup.items.get(i).model.id === id) {
+                highlightId = id
+                list.follow = false
+                list.positionViewAtIndex(i, ListView.Center)
+                highlightTimer.restart()
+                App.clearJump()
+                return
+            }
+        }
+    }
+    Connections {
+        target: App
+        function onJumpMessageChanged() { Qt.callLater(root.tryJump) }
+    }
+    Timer {
+        id: highlightTimer
+        interval: 2500
+        onTriggered: root.highlightId = ""
+    }
+    // Reaching the top (or a list too short to scroll) loads the next older chunk.
+    function requestOlder() {
+        if (hasOlder && !loadingOlder && hasConversation && (list.atYBeginning || list.contentHeight < list.height))
+            App.loadOlder(accountId, convId)
+    }
+    onHasOlderChanged: Qt.callLater(requestOlder)
+    onLoadingOlderChanged: if (!loadingOlder) Qt.callLater(requestOlder)
 
     function focusInput() {
         composer.focusInput()
+    }
+    function focusMessages() {
+        if (list.visible)
+            list.forceActiveFocus()
+        else
+            composer.focusInput()
+    }
+    // ---- the functions of a message (the menu, the keys, the bubble's buttons) ----
+    function replyTo(b) {
+        composer.startReply({ id: b.msgId, sender: b.mine ? App.tr("message-from-me", App.revision) : b.sender,
+                              preview: Util.shortText(b.plain, 120) })
+    }
+    function editMessage(b) {
+        const e = Util.parseObject(Messaging.textForEdit(accountId, convId, b.msgId))
+        if (e)
+            composer.startEdit(b.msgId, e.text, e.picked || [])
+    }
+    function askDelete(b) {
+        deleteDialog.messageId = b.msgId
+        deleteDialog.open()
+    }
+    function copyText(b) {
+        clip.text = b.plain
+        clip.selectAll()
+        clip.copy()
+    }
+    function react(b, emoji) {
+        const have = b.reactions.some(r => r.emoji === emoji && r.mine)
+        Messaging.react(accountId, convId, b.msgId, emoji, !have)
+    }
+    function download(b, att) {
+        folderDialog.bubble = b
+        folderDialog.attachment = att
+        folderDialog.open()
+    }
+    function openMenu(b, x, y) {
+        msgMenu.bubble = b
+        msgMenu.popup(b, x, y)
+    }
+    function menuAtCursor() {
+        const b = list.itemAtIndex(list.cursor)
+        if (b)
+            openMenu(b, b.width / 2, Theme.s4)
     }
     // The row above `i`, for the day separator and the sender name.
     function previous(i) {
@@ -33,12 +147,124 @@ Rectangle {
     }
 
     color: Theme.canvas
-    onHasConversationChanged: if (hasConversation && !narrow) focusInput()
+    onHasConversationChanged: if (hasConversation && !narrow && (!split || worked)) focusInput()
+
+    TextEdit { id: clip; visible: false }
+    Menu {
+        id: msgMenu
+        property var bubble: null
+        readonly property var b: bubble
+        background: Rectangle {
+            implicitWidth: Theme.px(220)
+            radius: Theme.radiusM
+            color: Theme.card
+            border.color: Theme.line
+        }
+        onClosed: if (!deleteDialog.visible && !folderDialog.visible) list.forceActiveFocus()
+        MenuItem {
+            visible: msgMenu.b && msgMenu.b.canReply
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-reply", App.revision)
+            onTriggered: root.replyTo(msgMenu.b)
+        }
+        MenuItem {
+            visible: msgMenu.b && msgMenu.b.canEdit
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-edit", App.revision)
+            onTriggered: root.editMessage(msgMenu.b)
+        }
+        MenuItem {
+            visible: msgMenu.b && msgMenu.b.canReact
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-react", App.revision)
+            onTriggered: root.askReaction(msgMenu.b, msgMenu.b)
+        }
+        MenuItem {
+            visible: msgMenu.b && !msgMenu.b.deleted
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-copy", App.revision)
+            onTriggered: root.copyText(msgMenu.b)
+        }
+        Repeater {
+            model: msgMenu.b && msgMenu.b.canDownload && !msgMenu.b.deleted ? msgMenu.b.attachments : []
+            delegate: MenuItem {
+                required property var modelData
+                text: App.trArgs("attach-download", JSON.stringify({ name: modelData.name }), App.revision)
+                onTriggered: root.download(msgMenu.b, modelData)
+            }
+        }
+        Repeater {
+            model: msgMenu.b ? msgMenu.b.links : []
+            delegate: MenuItem {
+                required property string modelData
+                text: App.trArgs("message-open-link", JSON.stringify({ host: Util.hostOf(modelData) }), App.revision)
+                onTriggered: root.askLink(modelData)
+            }
+        }
+        MenuItem {
+            visible: msgMenu.b && msgMenu.b.canDelete
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-delete", App.revision)
+            onTriggered: root.askDelete(msgMenu.b)
+        }
+    }
+    function askReaction(b, anchorItem) {
+        picker.bubble = b
+        picker.openFor(anchorItem)
+    }
+    function askLink(url) {
+        linkDialog.url = url
+        linkDialog.open()
+    }
+    EmojiPicker {
+        id: picker
+        property var bubble: null
+        allowed: root.caps.reactionSet || []
+        onPicked: emoji => root.react(bubble, emoji)
+        onClosed: list.forceActiveFocus()
+    }
+    ConfirmDialog {
+        id: deleteDialog
+        property string messageId
+        title: App.tr("message-delete-title", App.revision)
+        message: App.tr("message-delete-body", App.revision)
+        confirmText: App.tr("message-delete-confirm", App.revision)
+        danger: true
+        onConfirmed: Messaging.deleteMessage(root.accountId, root.convId, messageId)
+        onClosed: list.forceActiveFocus()
+    }
+    // A link of a message opens only after the person saw where it goes.
+    ConfirmDialog {
+        id: linkDialog
+        property string url
+        title: App.tr("link-open-title", App.revision)
+        message: App.tr("link-open-body", App.revision) + "\n\n" + url
+        confirmText: App.tr("link-open-confirm", App.revision)
+        onConfirmed: Qt.openUrlExternally(url)
+    }
+    // Where a file is saved: a folder; the file keeps its name and replaces nothing there.
+    FolderDialog {
+        id: folderDialog
+        property var bubble: null
+        property var attachment: null
+        title: App.tr("attach-save-title", App.revision)
+        onAccepted: if (bubble && attachment)
+            Messaging.downloadAttachment(root.accountId, root.convId, bubble.msgId, String(attachment.id), String(selectedFolder))
+    }
+    FileDialog {
+        id: fileDialog
+        fileMode: FileDialog.OpenFile
+        title: App.tr("attach-choose-title", App.revision)
+        onAccepted: Messaging.sendFile(root.accountId, root.convId, String(selectedFile))
+    }
+    function chooseFile() {
+        fileDialog.open()
+    }
 
     // Reads rows of MessagesModel by index; the view itself uses the model directly.
     DelegateModel {
         id: lookup
-        model: MessagesModel
+        model: root.msgModel
         delegate: Item {}
     }
 
@@ -48,15 +274,22 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 68
+            implicitHeight: Theme.px(Theme.compact ? 56 : 68)
             color: Theme.panel
+            // The pane that is worked in carries a bar in the accent colour (and the text of its name).
+            Rectangle {
+                visible: root.worked
+                width: parent.width
+                height: Theme.px(3)
+                color: Theme.accent
+            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: Theme.s3
                 anchors.rightMargin: Theme.s4
                 spacing: Theme.s2
                 IconButton {
-                    visible: root.narrow
+                    visible: root.narrow && !root.second
                     glyph: "caret-left"
                     tip: App.tr("messages-back", App.revision)
                     onClicked: root.backRequested()
@@ -67,7 +300,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.leftMargin: root.narrow ? 0 : Theme.s2
                     Txt {
-                        text: App.currentTitle
+                        text: root.title
                         font.bold: true
                         font.pixelSize: Theme.fontLarge
                         elide: Text.ElideRight
@@ -79,14 +312,14 @@ Rectangle {
                         spacing: Theme.s2
                         Layout.fillWidth: true
                         AccountDot {
-                            accountColor: App.currentAccountColor
-                            abbr: App.currentAccountAbbr
-                            label: App.currentAccountName
-                            size: 12
+                            accountColor: root.accountColor
+                            abbr: root.accountAbbr
+                            label: root.accountName
+                            size: Theme.px(12)
                         }
                         Txt {
-                            text: App.currentAccountName + (App.currentAccountState !== "connected"
-                                ? " · " + App.tr("account-state-" + App.currentAccountState, App.revision) : "")
+                            text: root.accountName + (root.accountState !== "connected"
+                                ? " · " + App.tr("account-state-" + root.accountState, App.revision) : "")
                             color: Theme.muted
                             font.pixelSize: Theme.fontSmall
                             elide: Text.ElideRight
@@ -97,19 +330,25 @@ Rectangle {
                 }
                 SecurityIcon {
                     visible: root.hasConversation
-                    level: App.currentLevel
+                    level: root.level
                     showLabel: !root.narrow
-                    onClicked: root.securityRequested(App.currentAccountId, App.currentConvId, App.currentTitle)
+                    onClicked: root.securityRequested(root.accountId, root.convId, root.title)
+                }
+                IconButton {
+                    visible: root.second
+                    glyph: "x"
+                    tip: App.tr("view-split-close", App.revision)
+                    onClicked: root.closeRequested()
                 }
                 Item {
                     visible: !root.hasConversation
                     Layout.fillWidth: true
                 }
                 BusyIndicator {
-                    running: App.busy
-                    visible: App.busy
-                    implicitWidth: 24
-                    implicitHeight: 24
+                    running: App.busy && !root.second && !Theme.reducedMotion
+                    visible: App.busy && !root.second
+                    implicitWidth: Theme.px(24)
+                    implicitHeight: Theme.px(24)
                     palette.dark: Theme.accent
                     Accessible.name: App.tr("busy-label", App.revision)
                 }
@@ -124,6 +363,33 @@ Rectangle {
         ConnectionBanner {
             Layout.fillWidth: true
         }
+        // Reading from the cache while the account of this conversation is not connected.
+        Rectangle {
+            visible: root.offline
+            Layout.fillWidth: true
+            implicitHeight: visible ? Math.max(Theme.control - Theme.s2, cacheRow.implicitHeight + Theme.s3) : 0
+            color: Theme.warnBg
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: cacheNote.text
+            RowLayout {
+                id: cacheRow
+                anchors.fill: parent
+                anchors.leftMargin: Theme.s4
+                anchors.rightMargin: Theme.s4
+                spacing: Theme.s2
+                Icon {
+                    name: "wifi-slash"
+                    color: Theme.warn
+                    size: Theme.px(18)
+                }
+                Txt {
+                    id: cacheNote
+                    text: App.tr("cache-offline-banner", App.revision)
+                    color: Theme.warn
+                    Layout.fillWidth: true
+                }
+            }
+        }
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -135,14 +401,91 @@ Rectangle {
                 anchors.fill: parent
                 visible: root.hasConversation && root.rows > 0
                 clip: true
-                model: MessagesModel
-                spacing: 3
+                activeFocusOnTab: true
+                model: root.msgModel
+                spacing: Theme.messageGap
                 topMargin: Theme.s3
                 bottomMargin: Theme.s3
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: AppScrollBar {}
                 Accessible.role: Accessible.List
-                Accessible.name: App.currentTitle
+                Accessible.name: root.title
+                // The keys scroll when the list has the focus (F6, Tab).
+                Keys.onUpPressed: event => {
+                    if (event.modifiers & Qt.ControlModifier) moveCursor(-1)
+                    else contentY = Math.max(originY - topMargin, contentY - Theme.px(60))
+                }
+                Keys.onDownPressed: event => {
+                    if (event.modifiers & Qt.ControlModifier) moveCursor(1)
+                    else contentY = Math.min(originY + contentHeight + bottomMargin - height, contentY + Theme.px(60))
+                }
+                // The message cursor: Ctrl+Up and Ctrl+Down choose a message, then Enter or the menu key
+                // opens its menu, R replies, E edits, Delete deletes, Escape leaves it.
+                property int cursor: -1
+                function moveCursor(step) {
+                    if (count === 0)
+                        return
+                    const next = cursor < 0 ? (step < 0 ? count - 1 : -1) : cursor + step
+                    cursor = next < 0 || next >= count ? -1 : next
+                    if (cursor >= 0) {
+                        follow = false
+                        positionViewAtIndex(cursor, ListView.Contain)
+                    } else {
+                        follow = true
+                        toEnd()
+                    }
+                }
+                function cursorBubble() {
+                    return cursor >= 0 ? itemAtIndex(cursor) : null
+                }
+                Keys.onPressed: event => {
+                    const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+                    const b = cursorBubble()
+                    if (b && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Menu
+                                   || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))) { root.menuAtCursor(); event.accepted = true }
+                    else if (b && event.key === Qt.Key_Escape) { cursor = -1; event.accepted = true }
+                    else if (b && event.key === Qt.Key_R && b.canReply) { root.replyTo(b); composer.focusInput(); event.accepted = true }
+                    else if (b && event.key === Qt.Key_E && b.canEdit) { root.editMessage(b); composer.focusInput(); event.accepted = true }
+                    else if (b && event.key === Qt.Key_Delete && b.canDelete) { root.askDelete(b); event.accepted = true }
+                    else if (event.key === Qt.Key_PageUp) { contentY = Math.max(originY - topMargin, contentY - height * 0.9); event.accepted = true }
+                    else if (event.key === Qt.Key_PageDown) { contentY = Math.min(originY + contentHeight + bottomMargin - height, contentY + height * 0.9); event.accepted = true }
+                    else if (event.key === Qt.Key_Home) { contentY = originY - topMargin; event.accepted = true }
+                    else if (event.key === Qt.Key_End) { follow = true; toEnd(); event.accepted = true }
+                }
+                // A visible ring while the list is the focus.
+                Rectangle {
+                    anchors.fill: parent
+                    visible: list.activeFocus
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Theme.focus
+                    radius: Theme.radiusS
+                }
+
+                // Older messages arrive above the first row: the row the person looks at stays where it is.
+                property int keepIndex: -1
+                property real keepOffset: 0
+                Connections {
+                    target: root.msgModel
+                    function onRowsAboutToBeInserted(parent, first, last) {
+                        if (first !== 0 || list.count === 0 || list.follow)
+                            return
+                        const i = list.indexAt(list.width / 2, list.contentY + 1)
+                        const item = list.itemAtIndex(i)
+                        list.keepIndex = item ? i : -1
+                        list.keepOffset = item ? list.contentY - item.y : 0
+                    }
+                    function onRowsInserted(parent, first, last) {
+                        if (first !== 0 || list.keepIndex < 0)
+                            return
+                        const i = list.keepIndex + (last - first + 1)
+                        const offset = list.keepOffset
+                        list.keepIndex = -1
+                        list.positionViewAtIndex(i, ListView.Beginning)
+                        list.contentY += offset
+                    }
+                }
+                onAtYBeginningChanged: if (atYBeginning) root.requestOlder()
 
                 // Stick to the newest message unless the user scrolled up.
                 onContentYChanged: follow = atYEnd
@@ -151,12 +494,15 @@ Rectangle {
                 onCountChanged: if (follow) Qt.callLater(toEnd)
                 // positionViewAtEnd stops short of bottomMargin, where atYEnd (and so follow) is still false.
                 function toEnd() {
+                    if (root.highlightId !== "")
+                        return   // a search hit was opened: stay on it
                     positionViewAtEnd()
                     contentY = Math.max(originY - topMargin, originY + contentHeight + bottomMargin - height)
                 }
                 Connections {
-                    target: App
-                    function onCurrentKeyChanged() {
+                    target: root
+                    function onConvKeyChanged() {
+                        list.cursor = -1
                         list.follow = true
                         Qt.callLater(list.toEnd)
                     }
@@ -165,6 +511,42 @@ Rectangle {
                     required property int index
                     width: ListView.view.width
                     prev: root.previous(index)
+                    accountId: root.accountId
+                    convId: root.convId
+                    linkPreviews: root.linkPreviews
+                    highlighted: root.highlightId !== "" && model.id === root.highlightId
+                    caps: root.caps
+                    transfers: root.transfers
+                    cursor: ListView.view.cursor === index
+                    onMenuRequested: (b, x, y) => root.openMenu(b, x, y)
+                    onLinkRequested: url => root.askLink(url)
+                    onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)
+                    onReactionPickerRequested: (b, item) => root.askReaction(b, item)
+                    onDownloadRequested: (b, att) => root.download(b, att)
+                }
+            }
+            // Shown while older messages come in.
+            Rectangle {
+                visible: root.loadingOlder
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: Theme.s2
+                z: 2
+                radius: height / 2
+                color: Theme.card
+                border.width: 1
+                border.color: Theme.line
+                width: olderText.implicitWidth + 2 * Theme.s3
+                height: olderText.implicitHeight + Theme.s2
+                Accessible.role: Accessible.StaticText
+                Accessible.name: olderText.text
+                Txt {
+                    id: olderText
+                    anchors.centerIn: parent
+                    text: App.tr("messages-loading-older", App.revision)
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSmall
+                    wrapMode: Text.NoWrap
                 }
             }
             EmptyState {
@@ -177,11 +559,28 @@ Rectangle {
                 hint: App.tr(root.hasConversation ? "messages-empty-hint" : "messages-select-hint", App.revision)
             }
         }
+        TransferBar {
+            id: transfersBar
+            Layout.fillWidth: true
+            visible: root.hasConversation && shown.length > 0
+            transfers: root.transfers
+        }
         Composer {
             id: composer
             Layout.fillWidth: true
+            caps: root.caps
+            transfers: root.transfers
+            onAttachRequested: root.chooseFile()
             visible: root.hasConversation
             active: root.hasConversation
+            offline: root.offline
+            accountId: root.accountId
+            convId: root.convId
+            accountName: root.accountName
+            accountColor: root.accountColor
+            accountAbbr: root.accountAbbr
+            processState: root.second ? (root.info ? root.info.processState : "") : App.currentProcessState
+            processText: root.second ? (root.info ? root.info.processText : "") : App.currentProcessText
         }
     }
 }

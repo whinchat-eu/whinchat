@@ -17,16 +17,20 @@ Rectangle {
     required property string accountAbbr
     required property string accountName
     required property string level
+    // The account's helper process does not run: what the row shows may be out of date.
+    property bool stale: false
     property bool selected: false
     property bool focused: false
     property bool showAccount: true
     signal activated
+    signal contextRequested
 
     readonly property bool hasUnread: unread > 0
     readonly property string kindIcon: kind === "group" ? "users-three"
         : kind === "channel" ? "hash" : kind === "notes" ? "notebook" : ""
 
-    height: 68
+    height: Theme.rowHeight
+    opacity: stale ? 0.65 : 1
     radius: Theme.radiusM
     color: selected ? Theme.sidebarSelected : hover.hovered ? Theme.sidebarHover : "transparent"
     border.width: focused ? 2 : 0
@@ -37,38 +41,45 @@ Rectangle {
         + (level !== "unknown" ? ", " + App.tr("level-" + level, App.revision) : "")
         + (hasUnread ? ", " + App.trArgs("unread-count", JSON.stringify({ n: unread }), App.revision) : "")
         + (muted ? ", " + App.tr("conversation-muted", App.revision) : "")
+        + (stale ? ", " + App.tr("process-conv-stale", App.revision) : "")
     Accessible.selected: selected
     Accessible.onPressAction: root.activated()
 
     HoverHandler { id: hover }
     TapHandler { onTapped: root.activated() }
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: root.contextRequested()
+    }
+    TapHandler { onLongPressed: root.contextRequested() }
 
     Row {
         anchors.fill: parent
-        anchors.margins: Theme.s3
+        anchors.margins: Theme.compact ? Theme.s2 : Theme.s3
         spacing: Theme.s3
 
         Avatar {
             name: root.title
             glyph: root.kindIcon
-            size: 44
+            size: Theme.listAvatar
             anchors.verticalCenter: parent.verticalCenter
         }
         Column {
-            width: parent.width - 44 - Theme.s3
+            width: parent.width - Theme.listAvatar - Theme.s3
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
 
             Item {
                 width: parent.width
-                height: titleText.implicitHeight
+                height: Math.max(titleText.implicitHeight, dot.visible ? dot.height : 0)
                 AccountDot {
                     id: dot
                     visible: root.showAccount
                     accountColor: root.accountColor
                     abbr: root.accountAbbr
                     label: root.accountName
-                    size: 12
+                    size: App.showAbbr ? Theme.px(22) : Theme.px(12)
+                    showAbbr: App.showAbbr
                     night: true
                     anchors.verticalCenter: parent.verticalCenter
                 }
@@ -94,7 +105,7 @@ Rectangle {
             }
             Item {
                 width: parent.width
-                height: Math.max(previewText.implicitHeight, 20)
+                height: Math.max(previewText.implicitHeight, Theme.px(20))
                 Txt {
                     id: previewText
                     anchors.verticalCenter: parent.verticalCenter
@@ -109,10 +120,18 @@ Rectangle {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.s1
+                    Icon {
+                        visible: root.stale
+                        name: "arrow-clockwise"
+                        size: Theme.px(16)
+                        color: Theme.warn
+                        anchors.verticalCenter: parent.verticalCenter
+                        Accessible.ignored: true
+                    }
                     SecurityIcon {
                         visible: root.level !== "unknown"
                         level: root.level
-                        size: 16
+                        size: Theme.px(16)
                         night: true
                         interactive: false
                         anchors.verticalCenter: parent.verticalCenter
@@ -121,13 +140,13 @@ Rectangle {
                     Icon {
                         visible: root.muted
                         name: "bell-slash"
-                        size: 16
+                        size: Theme.px(16)
                         color: Theme.sidebarMuted
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Rectangle {
                         visible: root.hasUnread
-                        height: 20
+                        height: Theme.px(20)
                         width: Math.max(20, badge.implicitWidth + Theme.s2)
                         radius: height / 2
                         anchors.verticalCenter: parent.verticalCenter

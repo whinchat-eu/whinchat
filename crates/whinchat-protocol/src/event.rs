@@ -1,7 +1,9 @@
 //! What a backend reports on its own.
 
-use crate::model::{AccountId, ConversationId, Message, Presence, Sender};
+use crate::calendar::CalendarId;
+use crate::model::{AccountId, ConversationId, Message, MessageId, Presence, Reaction, Sender};
 use crate::privacy::TrafficRecord;
+use crate::verification::VerificationInfo;
 
 /// State of the live connection to the service.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,8 +20,26 @@ pub enum ConnectionState {
 #[non_exhaustive]
 pub enum Event {
     Connection(ConnectionState),
-    /// A message arrived (or was edited) in a conversation.
+    /// A message arrived in a conversation.
     Message(Message),
+    /// A message was edited; carries its new state (`edited` is set).
+    MessageEdited(Message),
+    /// A message was deleted.
+    MessageDeleted {
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    /// The reactions of a message changed; `reactions` is the new full list.
+    ReactionsChanged {
+        conversation: ConversationId,
+        message: MessageId,
+        reactions: Vec<Reaction>,
+    },
+    /// Events of a calendar changed (or of any, when `calendar` is `None`);
+    /// the interface fetches the range it shows again.
+    CalendarChanged {
+        calendar: Option<CalendarId>,
+    },
     /// Someone's availability changed.
     Presence {
         account: AccountId,
@@ -37,6 +57,8 @@ pub enum Event {
         sender: Sender,
         active: bool,
     },
+    /// A verification of keys changed its state (see `docs/backend-contract.md`).
+    Verification(VerificationInfo),
     /// The backend opened an outgoing connection (for the local log).
     Traffic(TrafficRecord),
 }

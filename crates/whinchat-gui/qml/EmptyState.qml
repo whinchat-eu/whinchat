@@ -13,14 +13,14 @@ Column {
 
     Brand {
         visible: bird
-        size: 88
+        size: Theme.px(88)
         night: Theme.dark || parent.night
         anchors.horizontalCenter: parent.horizontalCenter
     }
     Icon {
         visible: !bird && glyph !== ""
         name: glyph
-        size: 40
+        size: Theme.px(40)
         color: night ? Theme.sidebarMuted : Theme.muted
         anchors.horizontalCenter: parent.horizontalCenter
     }

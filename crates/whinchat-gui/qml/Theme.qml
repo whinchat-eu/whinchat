@@ -1,14 +1,33 @@
 pragma Singleton
 import QtQuick
+import "Themes.js" as Themes
 
 // All colours, spacing, radii and type sizes live here and nowhere else.
-// Main.qml binds `mode` to App.theme (a singleton must not import its own module).
+// Main.qml binds `mode` to App.theme and `accentChoice` to App.accent (a singleton
+// must not import its own module).
 QtObject {
     id: root
 
-    property string mode: "system"   // system, light or dark
-    readonly property bool dark: mode === "dark"
-        || (mode !== "light" && Qt.styleHints.colorScheme === Qt.ColorScheme.Dark)
+    property string mode: "system"   // a theme id, or "system" for light or dark by the desktop
+    property string accentChoice: ""   // the person's accent as #rrggbb; "" keeps the theme's own
+
+    // The theme itself is data: a JSON text, schema in docs/themes.md. Main.qml hands over the
+    // text of the chosen theme (App.themeJson(themeId)); it is parsed once per change.
+    property string themeText: ""
+    readonly property var builtinIds: ["light", "dark", "high-contrast-light", "high-contrast-dark",
+        "solarized-light", "solarized-dark"]
+    readonly property string themeId: mode === "system"
+        ? (Qt.styleHints.colorScheme === Qt.ColorScheme.Dark ? "dark" : "light")
+        : builtinIds.indexOf(mode) >= 0 ? mode : "light"
+    readonly property var spec: Themes.parse(themeText)
+    readonly property var resolved: Themes.resolve(spec, accentChoice)
+    readonly property var c: resolved.colors
+    readonly property bool dark: spec.dark
+    // True for the AAA themes; they draw borders where others rely on colour steps.
+    readonly property bool highContrast: spec.contrast === "aaa"
+    // What the custom accent had to change (null without one), see Themes.deriveAccent.
+    readonly property var accentInfo: resolved.info
+    readonly property color baseAccent: Themes.resolve(spec, "").colors.accent
 
     // Fonts: Atkinson Hyperlegible (SIL OFL), bundled.
     property FontLoader fontRegular: FontLoader {
@@ -20,67 +39,68 @@ QtObject {
     readonly property string fontFamily: fontRegular.name
 
     // Surfaces
-    readonly property color canvas: dark ? "#14283F" : "#F7EEE1"
-    readonly property color panel: dark ? "#183049" : "#FFF9F0"
-    readonly property color card: dark ? "#1D3857" : "#FFFFFF"
-    readonly property color line: dark ? "#33506F" : "#D9C7AE"
+    readonly property color canvas: c.canvas
+    readonly property color panel: c.panel
+    readonly property color card: c.card
+    readonly property color line: c.line
     // Borders of inputs and buttons reach 3:1; `line` is for dividers only.
-    readonly property color outline: dark ? "#6F8CAD" : "#857460"
-    readonly property color hover: dark ? "#1F3A5A" : "#EEDFCB"
-    readonly property color press: dark ? "#27476D" : "#E4D2BA"
-    readonly property color scrim: dark ? "#99050D17" : "#8014283F"
+    readonly property color outline: c.outline
+    readonly property color hover: c.hover
+    readonly property color press: c.press
+    readonly property color scrim: c.scrim
 
     // Text
-    readonly property color text: dark ? "#F3E6D6" : "#14283F"
-    readonly property color muted: dark ? "#A8BACF" : "#55627A"
-    readonly property color link: dark ? "#F59A4E" : "#A8430A"
-    readonly property color focus: dark ? "#F59A4E" : "#24456B"
+    readonly property color text: c.text
+    readonly property color muted: c.muted
+    readonly property color link: c.link
+    readonly property color focus: c.focus
 
-    // Accent (orange) and its text colour
-    readonly property color accent: "#EF7A2E"
-    readonly property color accentHover: "#F59A4E"
-    readonly property color accentPress: "#E36A1F"
-    readonly property color accentText: "#14283F"
+    // Accent (buttons, links, selection) and its text colour
+    readonly property color accent: c.accent
+    readonly property color accentHover: c.accentHover
+    readonly property color accentPress: c.accentPress
+    readonly property color accentText: c.accentText
 
     // Message bubbles
-    readonly property color bubbleOther: dark ? "#20395A" : "#FFFFFF"
-    readonly property color bubbleOtherText: text
-    readonly property color bubbleOtherMuted: dark ? "#A8BACF" : "#55627A"
-    readonly property color bubbleOwn: dark ? "#EF7A2E" : "#24456B"
-    readonly property color bubbleOwnText: dark ? "#14283F" : "#FFFFFF"
-    readonly property color bubbleOwnMuted: dark ? "#14283F" : "#C9D6E6"
+    readonly property color bubbleOther: c.bubbleOther
+    readonly property color bubbleOtherText: c.bubbleOtherText
+    readonly property color bubbleOtherMuted: c.bubbleOtherMuted
+    readonly property color bubbleOwn: c.bubbleOwn
+    readonly property color bubbleOwnText: c.bubbleOwnText
+    readonly property color bubbleOwnMuted: c.bubbleOwnMuted
 
-    // Sidebar: night blue in both themes
-    readonly property color sidebar: dark ? "#0B1928" : "#14283F"
-    readonly property color sidebarHover: dark ? "#13263B" : "#1C3552"
-    readonly property color sidebarSelected: dark ? "#1E3C5E" : "#264670"
-    readonly property color sidebarField: dark ? "#122438" : "#1C3552"
-    readonly property color sidebarOutline: "#6F89A8"
-    readonly property color sidebarLine: dark ? "#1F3550" : "#2B4565"
-    readonly property color sidebarText: "#F3E6D6"
-    readonly property color sidebarMuted: "#A8BACF"
-    readonly property color sidebarFocus: "#F59A4E"
-    readonly property color rail: dark ? "#07121E" : "#0E1F33"
-    readonly property color dangerFill: dark ? "#FF9B90" : "#B3261E"
-    readonly property color dangerOn: dark ? "#14283F" : "#FFFFFF"
+    // Sidebar: night blue in the standard themes
+    readonly property color sidebar: c.sidebar
+    readonly property color sidebarHover: c.sidebarHover
+    readonly property color sidebarSelected: c.sidebarSelected
+    readonly property color sidebarField: c.sidebarField
+    readonly property color sidebarOutline: c.sidebarOutline
+    readonly property color sidebarLine: c.sidebarLine
+    readonly property color sidebarText: c.sidebarText
+    readonly property color sidebarMuted: c.sidebarMuted
+    readonly property color sidebarFocus: c.sidebarFocus
+    readonly property color rail: c.rail
+    readonly property color dangerFill: c.dangerFill
+    readonly property color dangerOn: c.dangerOn
 
     // Status
-    readonly property color success: dark ? "#5CC48A" : "#1E7A46"
-    readonly property color danger: dark ? "#FF9B90" : "#B3261E"
-    readonly property color dangerBg: dark ? "#44211F" : "#FBE0DC"
-    readonly property color warn: dark ? "#F2B84B" : "#7A4F00"
-    readonly property color warnBg: dark ? "#3A2F12" : "#FBEBC8"
+    readonly property color success: c.success
+    readonly property color danger: c.danger
+    readonly property color dangerBg: c.dangerBg
+    readonly property color warn: c.warn
+    readonly property color warnBg: c.warnBg
 
     // Presence dot colours; the dot also differs in shape, never colour alone.
+    // `night` picks the variant for the sidebar.
     function presenceColor(name, night) {
-        const d = night || dark
+        const s = night ? "Night" : ""
         switch (name) {
-        case "available": return d ? "#4CC38A" : "#1E8A4C"
+        case "available": return c["presenceAvailable" + s]
         case "busy":
-        case "dnd": return d ? "#FF6B63" : "#C62828"
+        case "dnd": return c["presenceBusy" + s]
         case "away":
-        case "brb": return d ? "#F2B84B" : "#A86B00"
-        default: return d ? "#8EA2BA" : "#6B7A8F"
+        case "brb": return c["presenceAway" + s]
+        default: return c["presenceOther" + s]
         }
     }
     function presenceIcon(name) {
@@ -94,15 +114,15 @@ QtObject {
         }
     }
     // Protection level colours (green only for end-to-end and quantum-safe, red only for
-    // unprotected). `night` picks the dark variant on the always dark sidebar.
+    // unprotected). `night` picks the variant for the sidebar.
     function levelColor(level, night) {
-        const d = night || dark
+        const s = night ? "Night" : ""
         switch (level) {
-        case "unprotected": return d ? "#FF7A70" : "#C62828"
-        case "encrypted": return d ? "#8FB3DE" : "#3A6593"
+        case "unprotected": return c["levelUnprotected" + s]
+        case "encrypted": return c["levelEncrypted" + s]
         case "e2e":
-        case "quantum": return d ? "#4CD08F" : "#1E7D4F"
-        default: return d ? "#A8BACF" : "#55627A"
+        case "quantum": return c["levelE2e" + s]
+        default: return c["levelUnknown" + s]
         }
     }
     function levelIcon(level) {
@@ -112,36 +132,57 @@ QtObject {
     // Offered account colours: mid tones that stay readable on light and dark surfaces.
     readonly property var accountPalette: ["#3A6593", "#1E7D4F", "#C2570C", "#8A3B9E", "#B3261E",
         "#0E7C86", "#B8860B", "#5B5FC7", "#C0397A", "#5E6B7D"]
-    // Avatar fills; white text reaches AA on each.
-    readonly property var avatarColors: ["#3A6593", "#2D6A5B", "#8F4A14", "#486A2E", "#8A3B3B", "#4F5D75"]
-    readonly property color avatarText: "#FFFFFF"
+    // Avatar fills; the theme's avatarText reaches its contrast level on each.
+    readonly property var avatarColors: spec.avatarColors
+    readonly property color avatarText: c.avatarText
+
+    // Size: one scale factor (the font size setting, 0.8 to 2.0) for all text and spacing. Every
+    // size below derives from it; components use `Theme.px(n)` for sizes of their own.
+    // Main.qml binds `scale` to App.fontScale and `compact` to App.compact.
+    property real scale: 1.0
+    property bool compact: false
+    // The smallest size of a control that can be hit with a finger or a pointer.
+    readonly property int touchMin: 32
+    function px(n) { return Math.round(n * scale) }
 
     // Spacing, radii, sizes
-    readonly property int s1: 4
-    readonly property int s2: 8
-    readonly property int s3: 12
-    readonly property int s4: 16
-    readonly property int s5: 24
-    readonly property int s6: 32
-    readonly property int radiusS: 6
-    readonly property int radiusM: 10
-    readonly property int radiusL: 16
+    readonly property int s1: px(4)
+    readonly property int s2: px(8)
+    readonly property int s3: px(12)
+    readonly property int s4: px(16)
+    readonly property int s5: px(24)
+    readonly property int s6: px(32)
+    readonly property int radiusS: px(6)
+    readonly property int radiusM: px(10)
+    readonly property int radiusL: px(16)
     readonly property int radiusPill: 999
-    readonly property int control: 40
-    readonly property int iconSize: 20
-    readonly property int avatarSize: 44
-    readonly property int sidebarWidth: 340
-    readonly property int railWidth: 84
-    readonly property int railCompactWidth: 60
-    readonly property int settingsWidth: 860
-    readonly property int narrowBelow: 760
-    readonly property int bubbleMax: 520
-    readonly property int dialogWidth: 440
+    readonly property int control: Math.max(touchMin, px(40))
+    readonly property int iconSize: px(20)
+    readonly property int avatarSize: px(44)
+    readonly property int sidebarWidth: px(340)
+    readonly property int railWidth: px(84)
+    readonly property int railCompactWidth: px(60)
+    readonly property int settingsWidth: px(860)
+    readonly property int narrowBelow: px(760)
+    // Below this width the split view gives way to the single view.
+    readonly property int splitBelow: px(980)
+    readonly property int bubbleMax: px(520)
+    readonly property int dialogWidth: px(440)
+
+    // The compact view: denser rows and messages, smaller avatars.
+    readonly property int rowHeight: px(compact ? 52 : 68)
+    readonly property int listAvatar: px(compact ? 32 : 44)
+    readonly property int messageGap: px(compact ? 1 : 3)
+    readonly property int bubblePad: px(compact ? 4 : 8)
 
     // Type sizes (px)
-    readonly property int fontSmall: 12
-    readonly property int fontBody: 15
-    readonly property int fontLarge: 18
-    readonly property int fontTitle: 24
-    readonly property int fontCode: 40
+    readonly property int fontSmall: px(12)
+    readonly property int fontBody: px(15)
+    readonly property int fontLarge: px(18)
+    readonly property int fontTitle: px(24)
+    readonly property int fontCode: px(40)
+
+    // Animations stay off when this is true (App.motionReduced); durations come from here.
+    property bool reducedMotion: false
+    function ms(n) { return reducedMotion ? 0 : n }
 }

@@ -89,6 +89,102 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## TLS libraries (Rust crates)
+
+TLS and certificate checking use these crates, all permissive licences that are
+compatible with GPL-3.0-or-later (the full list with licences is checked by
+`cargo deny check` against `deny.toml`):
+
+- `rustls` (Apache-2.0 OR ISC OR MIT), `rustls-webpki` (ISC),
+  `rustls-pki-types` (MIT OR Apache-2.0), `tokio-rustls` (MIT OR Apache-2.0)
+- `rustls-platform-verifier` (MIT OR Apache-2.0) and `rustls-native-certs`
+  (Apache-2.0 OR ISC OR MIT): the system's trust store
+- `aws-lc-rs` (ISC AND (Apache-2.0 OR ISC)) with `aws-lc-sys` (ISC AND
+  (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND ...): the
+  cryptography (AWS-LC, derived from BoringSSL), including ML-KEM
+- `webpki-root-certs` (CDLA-Permissive-2.0, the Mozilla root list, in the tree
+  for platforms without a system store; not compiled on Linux)
+- for tests only: `rcgen` (MIT OR Apache-2.0)
+
+## Message cache (Rust crates)
+
+The encrypted message cache uses these crates, all permissive licences (checked by
+`cargo deny check`):
+
+- `chacha20poly1305` (Apache-2.0 OR MIT) with `aead`, `chacha20`, `poly1305`, `cipher`
+  and `universal-hash` (Apache-2.0 OR MIT): XChaCha20-Poly1305 from RustCrypto
+- `zeroize` (Apache-2.0 OR MIT): clears the key from memory
+- `getrandom` (MIT OR Apache-2.0): random keys and nonces from the system
+- `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
+  backends use): the data key is kept in the system keyring
+
+## Messages, drafts and emoji
+
+- The encrypted drafts reuse the crates of the message cache above (no new
+  cryptography); `base64` (MIT OR Apache-2.0) turns the preview PNG of the decoder into
+  a `data:` address.
+- The emoji list (`crates/whinchat-gui/qml/Emoji.js`) holds Unicode characters, written
+  out by hand in categories of our own, with search words in English and German that
+  we wrote ourselves. It contains no data from the Unicode Consortium's emoji data
+  files, from CLDR or from another emoji set, so no data licence applies beyond the
+  fact that the characters are defined by the Unicode Standard (Unicode Terms of
+  Use). The glyphs come from the emoji font of the system; none is shipped.
+- Icons added for these functions (paperclip, file, file-image, file-text,
+  file-audio, file-video, download-simple, smiley, arrow-bend-up-left,
+  pencil-simple, trash, dots-three) are unmodified Phosphor Icons (MIT), see below.
+
+## Sandbox and decoder libraries (Rust crates)
+
+`whinchat-sandbox` and `whinchat-decoder` use these crates (the full list with
+licences is checked by `cargo deny check` against `deny.toml`). All are
+permissive and compatible with GPL-3.0-or-later; where a crate offers a choice,
+the permissive alternative named here is the one used:
+
+- `landlock` (MIT OR Apache-2.0): the Landlock system calls
+- `seccompiler` (Apache-2.0 OR BSD-3-Clause): the seccomp filter compiler
+- `image` (MIT OR Apache-2.0) with `png` (MIT OR Apache-2.0), `gif` (MIT OR
+  Apache-2.0), `image-webp` (MIT OR Apache-2.0), `zune-jpeg` (MIT OR Apache-2.0
+  OR Zlib), and their helpers (`fdeflate`, `flate2`, `miniz_oxide`,
+  `moxcms` (BSD-3-Clause OR Apache-2.0), `pxfm` (BSD-3-Clause OR Apache-2.0),
+  `bytemuck`, `byteorder-lite`, `color_quant`, `simd-adler32`): image decoding
+  in the decoder process only
+- `html5ever` (MIT OR Apache-2.0) with `markup5ever` and its helpers: the HTML
+  tokenizer for link previews, in the decoder process only
+- `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
+
+## Plugin runtime (Rust crates, EXPERIMENTAL feature)
+
+`whinchat-plugins` runs WebAssembly plugins with wasmtime, built with the
+features `runtime`, `cranelift` and `std` only (no WASI, no component model,
+no cache, no text-format parser outside the tests). All crates are under
+licences compatible with GPL-3.0-or-later (the full list is checked by
+`cargo deny check` against `deny.toml`); Apache-2.0 is compatible with
+GPL-3.0, and the LLVM exception only widens it:
+
+- `wasmtime` and its `wasmtime-*` crates, `cranelift-*`, `pulley-*`,
+  `regalloc2`, `target-lexicon` (Apache-2.0 WITH LLVM-exception): the runtime
+  and its code generator
+- `wasmparser`, `wasm-encoder`, `wasmprinter` (Apache-2.0 WITH LLVM-exception
+  OR Apache-2.0 OR MIT; the MIT alternative is the one used)
+- `gimli`, `object`, `addr2line`, `cpp_demangle`, `rustc-demangle`, `hashbrown`,
+  `allocator-api2`, `arbitrary`, `either`, `itertools`, `leb128fmt`, `memfd`
+  (MIT OR Apache-2.0), `mach2` (BSD-2-Clause OR MIT OR Apache-2.0), `libm`
+  (MIT)
+- for tests only: `wat` and `wast` (Apache-2.0 WITH LLVM-exception OR
+  Apache-2.0 OR MIT)
+## matrix-rust-sdk and the Matrix test instance
+
+`whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and
+vodozemac), licensed Apache-2.0, as an ordinary crates.io dependency, with
+rustls (no OpenSSL). Its other dependencies are checked by `cargo deny check`
+(`deny.toml`); the Mozilla CA list in `webpki-root-certs` is under
+CDLA-Permissive-2.0, a permissive data licence. Source:
+https://github.com/matrix-org/matrix-rust-sdk
+
+The integration tests run Synapse (AGPL-3.0, image `matrixdotorg/synapse`) in a
+container on the developer's machine. It is a test fixture: it is not linked,
+copied or shipped.
+
 ## Phosphor Icons
 
 The icons in `crates/whinchat-gui/qml/assets/icons/` (and `qml/IconData.js`,
@@ -239,3 +335,20 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## TDLib (not bundled)
+
+`whinchat-backend-telegram` talks to Telegram through TDLib's JSON interface
+(`libtdjson`). TDLib is **not** part of this repository, is not linked at build
+time and is not shipped in Whinchat's binaries or packages: the backend loads
+the library with `dlopen` at run time if the system has it (on Arch Linux the
+`tdlib` package). The text below is what applies to a person who installs it.
+
+Source:    https://github.com/tdlib/td
+Copyright: (c) Aliaksei Levin, Arseny Smirnov (Telegram FZ-LLC)
+Licence:   Boost Software License 1.0 (BSL-1.0), permissive and compatible with
+           GPL-3.0-or-later; `deny.toml` already allows `BSL-1.0` for crates.
+
+The Whinchat code that talks to it is covered by this repository's licence
+(GPL-3.0-or-later). The Telegram API terms of use apply to every application
+that uses an API id and hash; Whinchat ships none (see `docs/telegram.md`).

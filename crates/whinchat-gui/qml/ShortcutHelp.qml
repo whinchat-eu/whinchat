@@ -1,0 +1,88 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import eu.whinchat.app
+
+// Ctrl+/ or ?: every keyboard shortcut of the app. The list is fixed; docs/shortcuts.md has it too.
+AppDialog {
+    id: root
+    title: App.tr("shortcut-help-title", App.revision)
+    preferredWidth: Theme.px(620)
+
+    // `keys` is what the person presses; the text says what it does.
+    readonly property var groups: [
+        { head: App.tr("shortcut-group-general", App.revision), items: [
+            { keys: "Ctrl+K", text: App.tr("shortcut-switcher", App.revision) },
+            { keys: "Ctrl+F", text: App.tr("shortcut-search", App.revision) },
+            { keys: "Ctrl+,", text: App.tr("shortcut-settings", App.revision) },
+            { keys: "Ctrl+/  ?", text: App.tr("shortcut-help", App.revision) },
+            { keys: "Esc", text: App.tr("shortcut-escape", App.revision) } ] },
+        { head: App.tr("shortcut-group-navigate", App.revision), items: [
+            { keys: "Alt+Up / Alt+Down", text: App.tr("shortcut-prev-next", App.revision) },
+            { keys: "Ctrl+Shift+U", text: App.tr("shortcut-next-unread", App.revision) },
+            { keys: "Ctrl+1 … Ctrl+9", text: App.tr("shortcut-area", App.revision) },
+            { keys: "F6 / Shift+F6", text: App.tr("shortcut-focus-zone", App.revision) } ] },
+        { head: App.tr("shortcut-group-write", App.revision), items: [
+            { keys: "Enter", text: App.tr("shortcut-send", App.revision) },
+            { keys: "Shift+Enter", text: App.tr("shortcut-newline", App.revision) },
+            { keys: "Ctrl+Enter", text: App.tr("shortcut-send-ctrl", App.revision) } ] },
+        { head: App.tr("shortcut-group-calendar", App.revision), items: [
+            { keys: "Ctrl+Shift+K", text: App.tr("shortcut-calendar", App.revision) },
+            { keys: "Left / Right", text: App.tr("shortcut-calendar-period", App.revision) },
+            { keys: "T", text: App.tr("shortcut-calendar-today", App.revision) },
+            { keys: "W / A", text: App.tr("shortcut-calendar-view", App.revision) },
+            { keys: "F5", text: App.tr("shortcut-calendar-refresh", App.revision) } ] },
+        { head: App.tr("shortcut-group-split", App.revision), items: [
+            { keys: "Ctrl+Alt+Right", text: App.tr("shortcut-split-open", App.revision) },
+            { keys: "Ctrl+Alt+Left", text: App.tr("shortcut-split-close", App.revision) },
+            { keys: "Left / Right", text: App.tr("shortcut-split-resize", App.revision) } ] }
+    ]
+
+    Repeater {
+        model: root.groups
+        delegate: ColumnLayout {
+            required property var modelData
+            Layout.fillWidth: true
+            spacing: Theme.s1
+            Txt {
+                text: modelData.head
+                font.bold: true
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.s2
+                Accessible.role: Accessible.Heading
+            }
+            Repeater {
+                model: modelData.items
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: Theme.s3
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: modelData.keys + ": " + modelData.text
+                    Rectangle {
+                        Layout.preferredWidth: Theme.px(190)
+                        Layout.preferredHeight: keyText.implicitHeight + Theme.s2
+                        radius: Theme.radiusS
+                        color: Theme.card
+                        border.width: 1
+                        border.color: Theme.outline
+                        Txt {
+                            id: keyText
+                            anchors.centerIn: parent
+                            text: modelData.keys
+                            font.bold: true
+                            font.pixelSize: Theme.fontSmall
+                            wrapMode: Text.NoWrap
+                            Accessible.ignored: true
+                        }
+                    }
+                    Txt {
+                        text: modelData.text
+                        Layout.fillWidth: true
+                        Accessible.ignored: true
+                    }
+                }
+            }
+        }
+    }
+}

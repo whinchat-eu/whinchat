@@ -1,0 +1,1010 @@
+//! `serve` with a fake backend on one end of a socket pair and
+//! `RemoteBackend` (or a raw frame writer) on the other.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::StreamExt;
+use tokio::net::UnixStream;
+use tokio::task::JoinHandle;
+use whinchat_ipc::testing::{FAKE_ACCOUNT, FakeBackend, FakeFactory};
+use whinchat_ipc::wire::{
+    ATTACHMENT_WINDOW, CHUNK_ITEMS, Frame, Hello, MAX_FRAME_BYTES, Request, Response, WIRE_VERSION,
+    Welcome, WireError, encode_frame, read_frame, write_encoded,
+};
+use whinchat_ipc::{
+    BoxedStream, CloseReason, ConnectOptions, Link, RemoteBackend, ServeOptions, serve_with,
+};
+use whinchat_protocol::*;
+
+type Served = JoinHandle<std::result::Result<(), WireError>>;
+
+fn acct() -> AccountId {
+    AccountId(FAKE_ACCOUNT.into())
+}
+
+fn conv() -> ConversationId {
+    ConversationId("c0".into())
+}
+
+fn opts() -> ConnectOptions {
+    ConnectOptions::new("fake", "p1")
+}
+
+async fn pair(backend: Arc<FakeBackend>, serve: ServeOptions) -> (RemoteBackend, Served) {
+    let (a, b) = UnixStream::pair().unwrap();
+    let served = tokio::spawn(serve_with(backend, b, serve));
+    (
+        RemoteBackend::connect(a, opts()).await.expect("connects"),
+        served,
+    )
+}
+
+async fn default_pair() -> (Arc<FakeBackend>, RemoteBackend, Served) {
+    let backend = Arc::new(FakeBackend::default());
+    let (remote, served) = pair(backend.clone(), ServeOptions::default()).await;
+    (backend, remote, served)
+}
+
+async fn eventually(what: &str, mut cond: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn calls(b: &FakeBackend) -> Vec<String> {
+    b.calls.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn every_trait_method_works_over_the_wire() {
+    let (backend, r, _served) = default_pair().await;
+    let (a, c, m) = (acct(), conv(), MessageId("m1".into()));
+
+    assert_eq!(r.id(), "fake");
+    assert_eq!(r.capabilities(), FakeBackend::caps());
+    assert_eq!(r.data_sheet().backend, "fake");
+    r.refresh_static().await.unwrap();
+    assert_eq!(r.accounts().await.unwrap(), vec![FakeBackend::account()]);
+    let prompt = r
+        .begin_sign_in(SignInMethod::DeviceCode, AccountKind::Work)
+        .await
+        .unwrap();
+    assert_eq!(prompt.user_code.as_deref(), Some("ABCD-1234"));
+    assert_eq!(
+        r.complete_sign_in(&prompt, Some("addr")).await.unwrap(),
+        FakeBackend::account()
+    );
+    // A stepwise sign-in: a prompt comes back until the last input.
+    match r.continue_sign_in(&prompt, "first").await.unwrap() {
+        SignInOutcome::Next(p) => assert_eq!(p.user_code.as_deref(), Some("code")),
+        SignInOutcome::Done(_) => panic!("one more input expected"),
+    }
+    assert_eq!(
+        r.continue_sign_in(&prompt, "last").await.unwrap(),
+        SignInOutcome::Done(FakeBackend::account())
+    );
+    assert_eq!(r.conversations(&a, 10).await.unwrap().len(), 10);
+    let msgs = r.messages(&a, &c, 300).await.unwrap();
+    assert_eq!(msgs.len(), 250);
+    assert_eq!(msgs[7], FakeBackend::message(7));
+    r.send_message(&a, &c, "hi").await.unwrap();
+    r.mark_read(&a, &c).await.unwrap();
+    assert_eq!(r.presence(&a).await.unwrap(), Presence::Available);
+    r.set_presence(&a, Some(Presence::Away)).await.unwrap();
+    assert_eq!(
+        r.security(&a, None).await.unwrap().level(),
+        ProtectionLevel::Encrypted
+    );
+    assert_eq!(
+        r.security(&a, Some(&c)).await.unwrap().transport.host,
+        "chat.example.invalid"
+    );
+    let privacy = PrivacySettings {
+        read_receipts: false,
+        ..PrivacySettings::default()
+    };
+    r.set_privacy(&a, &privacy).await.unwrap();
+    let policy = SecurityPolicy {
+        allow_unprotected: false,
+        require_quantum_safe: true,
+    };
+    r.set_security_policy(&a, &policy).await.unwrap();
+    assert_eq!(backend.privacy.lock().unwrap().as_ref(), Some(&privacy));
+    assert_eq!(*backend.policy.lock().unwrap(), Some(policy));
+
+    // Optional methods.
+    let upload = AttachmentUpload {
+        name: "f".into(),
+        mime: String::new(),
+        size: 3,
+        bytes_source: AttachmentSource::Inline(vec![1, 2, 3]),
+    };
+    r.send_attachment(&a, &c, &upload).await.unwrap();
+    let max = r.capabilities().max_attachment_bytes;
+    let chunks: Vec<_> = r
+        .fetch_attachment(&a, &c, &AttachmentId("x".into()), max)
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert_eq!(chunks.len(), 4);
+    let thumb: Vec<_> = r
+        .fetch_thumbnail(&a, &c, &AttachmentId("x".into()), max)
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert_eq!(thumb.len(), 1);
+    let msg = OutgoingMessage {
+        text: "q".into(),
+        reply_to: Some(m.clone()),
+        mentions: Vec::new(),
+    };
+    r.send_message_with(&a, &c, &msg).await.unwrap();
+    r.edit_message(&a, &c, &m, "new", &[Mention::default()])
+        .await
+        .unwrap();
+    r.delete_message(&a, &c, &m).await.unwrap();
+    r.react(&a, &c, &m, "+1", ReactionAction::Add)
+        .await
+        .unwrap();
+    assert_eq!(r.search_people(&a, "de", 10).await.unwrap().len(), 3);
+    let signed = r
+        .sign_in_with_password(
+            "@demo:example.invalid",
+            "demo-password",
+            AccountKind::Personal,
+        )
+        .await
+        .unwrap();
+    assert_eq!(signed.id.0, FAKE_ACCOUNT);
+    let other = AccountId("@other:example.invalid".into());
+    let v = r.start_verification(&a, &other).await.unwrap();
+    r.accept_verification(&a, &v).await.unwrap();
+    assert_eq!(
+        r.verification_emojis(&a, &v).await.unwrap()[0].description,
+        "Dog"
+    );
+    r.confirm_verification(&a, &v, true).await.unwrap();
+    r.cancel_verification(&a, &v).await.unwrap();
+    let cals = r.list_calendars(&a).await.unwrap();
+    assert!(cals[0].primary);
+    let range = TimeRange {
+        start_ms: 10,
+        end_ms: 20,
+    };
+    assert_eq!(r.list_events(&a, range).await.unwrap()[0].end_ms, 20);
+    let ev = CalendarEvent::default();
+    assert_eq!(r.create_event(&a, &ev).await.unwrap().id.0, "e-new");
+    assert_eq!(
+        r.update_event(&a, &ev).await.unwrap().etag.as_deref(),
+        Some("2")
+    );
+    r.delete_event(
+        &a,
+        &CalendarId("k".into()),
+        &CalendarEventId("e".into()),
+        Some("2"),
+    )
+    .await
+    .unwrap();
+
+    // A backend error keeps its kind.
+    assert_eq!(
+        r.send_message(&a, &c, "fail").await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    r.sign_out(&a).await.unwrap();
+    assert!(r.ping().await.unwrap() < Duration::from_secs(1));
+
+    let seen = calls(&backend);
+    for name in [
+        "accounts",
+        "begin_sign_in",
+        "complete_sign_in:addr",
+        "continue_sign_in:first",
+        "continue_sign_in:last",
+        "conversations:10",
+        "messages:300",
+        "send_message:hi",
+        "mark_read",
+        "presence",
+        "set_presence:Some(Away)",
+        "security:-",
+        "security:c0",
+        "set_privacy",
+        "set_security_policy",
+        "send_attachment:f",
+        "fetch_attachment",
+        "fetch_thumbnail",
+        "send_message_with:q",
+        "edit_message:new",
+        "delete_message",
+        "react:+1:Add",
+        "search_people:de",
+        "sign_in_with_password:@demo:example.invalid",
+        "start_verification:@other:example.invalid",
+        "accept_verification:v1",
+        "verification_emojis",
+        "confirm_verification:true",
+        "cancel_verification",
+        "list_calendars",
+        "list_events",
+        "create_event",
+        "update_event",
+        "delete_event:2",
+        "sign_out",
+    ] {
+        assert!(
+            seen.iter().any(|s| s == name),
+            "the backend did not see {name}: {seen:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn optional_methods_stay_unsupported_through_the_wire() {
+    let backend = Arc::new(FakeBackend {
+        optional: false,
+        ..FakeBackend::default()
+    });
+    let (r, _served) = pair(backend, ServeOptions::default()).await;
+    let (a, c, m) = (acct(), conv(), MessageId("m".into()));
+    let kind = |e: Error| e.kind();
+    assert_eq!(
+        kind(r.edit_message(&a, &c, &m, "t", &[]).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.list_calendars(&a).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(
+            r.sign_in_with_password("u", "p", AccountKind::Personal)
+                .await
+                .unwrap_err()
+        ),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.start_verification(&a, &a).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.search_people(&a, "q", 3).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(
+            r.fetch_attachment(&a, &c, &AttachmentId("x".into()), 1 << 30)
+                .await
+                .err()
+                .unwrap()
+        ),
+        ErrorKind::Unsupported
+    );
+}
+
+#[tokio::test]
+async fn many_calls_share_one_connection() {
+    let (_b, r, _s) = default_pair().await;
+    let r = Arc::new(r);
+    let tasks: Vec<_> = (0..100)
+        .map(|i| {
+            let r = r.clone();
+            tokio::spawn(async move {
+                if i % 2 == 0 {
+                    r.conversations(&acct(), i + 1).await.unwrap().len()
+                } else {
+                    r.messages(&acct(), &conv(), i + 1).await.unwrap().len()
+                }
+            })
+        })
+        .collect();
+    for (i, t) in tasks.into_iter().enumerate() {
+        assert_eq!(t.await.unwrap(), (i + 1).min(250));
+    }
+}
+
+#[tokio::test]
+async fn dropping_a_call_cancels_it_in_the_backend() {
+    let (backend, r, _s) = default_pair().await;
+    let r = Arc::new(r);
+    let hung = {
+        let r = r.clone();
+        tokio::spawn(async move { r.send_message(&acct(), &conv(), "hang").await })
+    };
+    eventually("the call to reach the backend", || {
+        calls(&backend).iter().any(|c| c == "send_message:hang")
+    })
+    .await;
+    assert_eq!(backend.cancelled.load(Ordering::SeqCst), 0);
+    hung.abort(); // drops the client future: sends Cancel
+    eventually("the cancellation", || {
+        backend.cancelled.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    // The connection is fine afterwards.
+    assert!(r.accounts().await.is_ok());
+}
+
+#[tokio::test]
+async fn lists_arrive_in_chunks_and_collect_to_the_whole() {
+    let backend = Arc::new(FakeBackend {
+        list_size: 5000,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let mut chunks = r.messages_chunked(&acct(), &conv(), 5000);
+    let first = chunks.next().await.unwrap().unwrap();
+    assert_eq!(first.len(), CHUNK_ITEMS);
+    assert_eq!(first[0], FakeBackend::message(0));
+    let mut total = first.len();
+    let mut n = 1;
+    let mut last_id = None;
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.unwrap();
+        assert!(chunk.len() <= CHUNK_ITEMS);
+        total += chunk.len();
+        n += 1;
+        last_id = chunk.last().map(|m| m.id.0.clone());
+    }
+    assert_eq!((total, n), (5000, 50));
+    assert_eq!(last_id.as_deref(), Some("m4999"));
+    // The trait method gives the same list in one piece.
+    assert_eq!(
+        r.messages(&acct(), &conv(), 5000).await.unwrap().len(),
+        5000
+    );
+    // The limit holds.
+    assert_eq!(r.conversations(&acct(), 7).await.unwrap().len(), 7);
+    let c: Vec<_> = r.conversations_chunked(&acct(), 150).collect().await;
+    assert_eq!(c.len(), 2);
+}
+
+#[tokio::test]
+async fn attachments_stream_in_bounded_chunks_with_credit() {
+    // Many more chunks than the window: stalls forever if credit is broken.
+    let size = CHUNK_BYTES_TIMES(ATTACHMENT_WINDOW as usize * 5) + 17;
+    let backend = Arc::new(FakeBackend {
+        attachment_size: size,
+        ..FakeBackend::default()
+    });
+    let (r, _s) = pair(backend, ServeOptions::default()).await;
+    let mut stream = r
+        .fetch_attachment(&acct(), &conv(), &AttachmentId("x".into()), u64::MAX)
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.unwrap();
+        assert_eq!(chunk.offset as usize, bytes.len());
+        assert!(chunk.data.len() <= CHUNK_BYTES);
+        bytes.extend(chunk.data);
+    }
+    assert_eq!(bytes.len(), size);
+    assert!(bytes.iter().enumerate().all(|(i, b)| *b == (i % 251) as u8));
+    // Above the caller's limit: refused before any byte.
+    let err = r
+        .fetch_attachment(&acct(), &conv(), &AttachmentId("x".into()), 10)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+}
+
+#[allow(non_snake_case)]
+fn CHUNK_BYTES_TIMES(n: usize) -> usize {
+    n * CHUNK_BYTES
+}
+
+fn message_event(i: usize) -> Event {
+    Event::Message(FakeBackend::message(i))
+}
+
+fn traffic_event(i: usize) -> Event {
+    Event::Traffic(TrafficRecord {
+        time_ms: i as i64,
+        host: "h.example.invalid".into(),
+        feature: "f".into(),
+        category: DataCategory::Metadata,
+        bytes_out: 1,
+        bytes_in: 1,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_consumer_loses_traffic_but_never_messages() {
+    let backend = Arc::new(FakeBackend::default());
+    let serve = ServeOptions {
+        event_queue: 64,
+        resync_after: Duration::from_secs(60),
+        ..ServeOptions::default()
+    };
+    let (r, _s) = pair(backend.clone(), serve).await;
+    let mut events = r.events(&acct()).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    let (messages, traffic) = (3000, 3000);
+    for i in 0..messages {
+        backend.push_event(&message_event(i));
+        backend.push_event(&traffic_event(i));
+        backend.push_event(&Event::Typing {
+            conversation: conv(),
+            sender: Sender::default(),
+            active: true,
+        });
+    }
+    // The consumer does not read while everything is pushed.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    backend.push_event(&Event::Unread {
+        conversation: conv(),
+        count: 99,
+    });
+    let (mut got_messages, mut got_traffic) = (Vec::new(), 0);
+    while let Some(e) = events.next().await {
+        match e {
+            Event::Message(m) => got_messages.push(m.id.0),
+            Event::Traffic(_) => got_traffic += 1,
+            Event::Unread { .. } => break,
+            _ => {}
+        }
+        if got_messages.len() % 64 == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await; // slow
+        }
+    }
+    let expected: Vec<String> = (0..messages).map(|i| format!("m{i}")).collect();
+    assert_eq!(got_messages, expected, "no message lost or reordered");
+    assert!(
+        got_traffic < traffic,
+        "traffic records are dropped under pressure ({got_traffic})"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_consumer_stalled_too_long_gets_a_resync_not_silent_loss() {
+    let backend = Arc::new(FakeBackend::default());
+    let serve = ServeOptions {
+        event_queue: 8,
+        resync_after: Duration::from_millis(100),
+        ..ServeOptions::default()
+    };
+    let (r, _s) = pair(backend.clone(), serve).await;
+    let mut events = r.events(&acct()).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    for i in 0..2000 {
+        backend.push_event(&message_event(i));
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    backend.push_event(&Event::Unread {
+        conversation: conv(),
+        count: 1,
+    });
+    let mut states = Vec::new();
+    let mut messages = 0;
+    while let Some(e) = events.next().await {
+        match e {
+            Event::Connection(s) => states.push(s),
+            Event::Message(_) => messages += 1,
+            Event::Unread { .. } => break,
+            _ => {}
+        }
+    }
+    assert!(
+        messages < 2000,
+        "events were discarded ({messages} arrived)"
+    );
+    assert!(
+        states
+            .windows(2)
+            .any(|w| w == [ConnectionState::Reconnecting, ConnectionState::Connected]),
+        "the interface was told to fetch again: {states:?}"
+    );
+}
+
+// --- raw protocol ------------------------------------------------------------
+
+struct Raw(UnixStream);
+
+impl Raw {
+    async fn send(&mut self, f: &Frame) {
+        write_encoded(&mut self.0, &encode_frame(f).unwrap())
+            .await
+            .unwrap();
+    }
+    async fn recv(&mut self) -> Option<Frame> {
+        tokio::time::timeout(Duration::from_secs(5), read_frame(&mut self.0))
+            .await
+            .expect("no frame in time")
+            .ok()
+            .flatten()
+    }
+    async fn hello(
+        &mut self,
+        version: u32,
+        backend: &str,
+        profile: &str,
+        account: Option<AccountId>,
+    ) -> Welcome {
+        self.send(&Frame::Hello(Hello {
+            wire_version: version,
+            backend: backend.into(),
+            profile: profile.into(),
+            account,
+        }))
+        .await;
+        match self.recv().await {
+            Some(Frame::Welcome(w)) => w,
+            other => panic!("no welcome: {other:?}"),
+        }
+    }
+    async fn call(&mut self, id: u64, request: Request) -> Response {
+        self.send(&Frame::Request { id, request }).await;
+        loop {
+            match self.recv().await.expect("answer") {
+                Frame::Response { id: rid, response } if rid == id => return response,
+                Frame::Data { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+}
+
+async fn raw(serve: ServeOptions) -> (Raw, Served, Arc<FakeBackend>) {
+    let backend = Arc::new(FakeBackend::default());
+    let (a, b) = UnixStream::pair().unwrap();
+    (
+        Raw(a),
+        tokio::spawn(serve_with(backend.clone(), b, serve)),
+        backend,
+    )
+}
+
+#[tokio::test]
+async fn the_version_backend_and_profile_must_match() {
+    let serve = ServeOptions {
+        profile: Some("p1".into()),
+        ..ServeOptions::default()
+    };
+    for (version, backend, profile) in [
+        (WIRE_VERSION + 1, "fake", "p1"),
+        (WIRE_VERSION, "other", "p1"),
+        (WIRE_VERSION, "fake", "p2"),
+    ] {
+        let (mut c, served, _) = raw(serve.clone()).await;
+        assert!(
+            matches!(
+                c.hello(version, backend, profile, None).await,
+                Welcome::Rejected { .. }
+            ),
+            "{version} {backend} {profile}"
+        );
+        assert!(matches!(
+            served.await.unwrap(),
+            Err(WireError::Handshake(_))
+        ));
+    }
+    let (mut c, _served, _) = raw(serve).await;
+    assert!(matches!(
+        c.hello(WIRE_VERSION, "fake", "p1", None).await,
+        Welcome::Accepted { .. }
+    ));
+}
+
+#[tokio::test]
+async fn the_client_reports_a_refused_handshake() {
+    let backend = Arc::new(FakeBackend::default());
+    let (a, b) = UnixStream::pair().unwrap();
+    tokio::spawn(serve_with(
+        backend,
+        b,
+        ServeOptions {
+            profile: Some("p1".into()),
+            ..ServeOptions::default()
+        },
+    ));
+    let mut o = opts();
+    o.profile = "p2".into();
+    let err = RemoteBackend::connect(a, o).await.err().expect("refused");
+    assert_eq!(err.kind(), ErrorKind::Network);
+}
+
+#[tokio::test]
+async fn a_hello_is_required_first() {
+    let (mut c, served, _) = raw(ServeOptions::default()).await;
+    c.send(&Frame::Ping { nonce: 1 }).await;
+    assert!(matches!(
+        served.await.unwrap(),
+        Err(WireError::Handshake(_))
+    ));
+}
+
+#[tokio::test]
+async fn oversized_and_garbage_frames_close_the_connection() {
+    use tokio::io::AsyncWriteExt;
+    // A length above the limit: refused from the header, nothing is read.
+    let (mut c, served, _) = raw(ServeOptions::default()).await;
+    c.hello(WIRE_VERSION, "fake", "p", None).await;
+    c.0.write_all(&((MAX_FRAME_BYTES + 1) as u32).to_be_bytes())
+        .await
+        .unwrap();
+    assert!(matches!(served.await.unwrap(), Err(WireError::TooLarge(_))));
+
+    // Garbage of a plausible length.
+    let (mut c, served, _) = raw(ServeOptions::default()).await;
+    c.hello(WIRE_VERSION, "fake", "p", None).await;
+    let junk = vec![0xAB; 64];
+    c.0.write_all(&(junk.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    c.0.write_all(&junk).await.unwrap();
+    assert!(matches!(
+        served.await.unwrap(),
+        Err(WireError::Malformed(_))
+    ));
+
+    // A frame that stops half way: the stream ends, no hang.
+    let (mut c, served, _) = raw(ServeOptions::default()).await;
+    c.hello(WIRE_VERSION, "fake", "p", None).await;
+    c.0.write_all(&100u32.to_be_bytes()).await.unwrap();
+    c.0.write_all(&[1, 2, 3]).await.unwrap();
+    drop(c);
+    assert!(matches!(served.await.unwrap(), Err(WireError::Io(_))));
+
+    // A frame only the server may send.
+    let (mut c, served, _) = raw(ServeOptions::default()).await;
+    c.hello(WIRE_VERSION, "fake", "p", None).await;
+    c.send(&Frame::Response {
+        id: 1,
+        response: Response::Unit,
+    })
+    .await;
+    assert!(matches!(
+        served.await.unwrap(),
+        Err(WireError::Malformed(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_call_for_another_account_never_reaches_the_backend() {
+    // Named in the handshake.
+    let (mut c, _served, backend) = raw(ServeOptions::default()).await;
+    c.hello(WIRE_VERSION, "fake", "p", Some(acct())).await;
+    let other = AccountId("other@example.invalid".into());
+    let r = c
+        .call(
+            1,
+            Request::Conversations {
+                account: other.clone(),
+                limit: 5,
+            },
+        )
+        .await;
+    assert!(
+        matches!(&r, Response::Err(e) if e.kind() == ErrorKind::NotFound),
+        "{r:?}"
+    );
+    let r = c
+        .call(
+            2,
+            Request::Conversations {
+                account: acct(),
+                limit: 5,
+            },
+        )
+        .await;
+    assert!(matches!(r, Response::Done { total: 5 }), "{r:?}");
+    assert_eq!(calls(&backend), vec!["conversations:5".to_string()]);
+
+    // Learned from the first account the backend reports.
+    let (mut c, _served, backend) = raw(ServeOptions::default()).await;
+    c.hello(WIRE_VERSION, "fake", "p", None).await;
+    assert!(matches!(
+        c.call(1, Request::Accounts).await,
+        Response::Accounts(_)
+    ));
+    let r = c
+        .call(
+            2,
+            Request::SendMessage {
+                account: other.clone(),
+                conversation: conv(),
+                text: "x".into(),
+            },
+        )
+        .await;
+    assert!(matches!(&r, Response::Err(e) if e.kind() == ErrorKind::NotFound));
+    assert!(
+        !calls(&backend)
+            .iter()
+            .any(|s| s.starts_with("send_message"))
+    );
+    // Signing out frees the binding.
+    assert!(matches!(
+        c.call(3, Request::SignOut { account: acct() }).await,
+        Response::Unit
+    ));
+    let r = c.call(4, Request::Events { account: other }).await;
+    assert!(
+        matches!(&r, Response::Err(e) if e.kind() == ErrorKind::NotFound),
+        "the backend itself refuses: {r:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_factory_requests_cover_the_own_profile_only() {
+    let serve = ServeOptions {
+        profile: Some("known".into()),
+        factory: Some(Arc::new(FakeFactory)),
+        ..ServeOptions::default()
+    };
+    let (mut c, _served, _) = raw(serve).await;
+    c.hello(WIRE_VERSION, "fake", "known", None).await;
+    assert_eq!(
+        c.call(1, Request::FactoryId).await,
+        Response::Text("fake".into())
+    );
+    assert_eq!(
+        c.call(
+            2,
+            Request::FactoryCreate {
+                profile: "known".into(),
+                options: Default::default()
+            }
+        )
+        .await,
+        Response::Unit
+    );
+    assert!(matches!(
+        c.call(
+            3,
+            Request::FactoryCreate {
+                profile: "other".into(),
+                options: Default::default()
+            }
+        )
+        .await,
+        Response::Err(_)
+    ));
+    // The factory knows two profiles; only the own one is reported.
+    assert_eq!(
+        c.call(4, Request::FactoryProfiles).await,
+        Response::Strings(vec!["known".into()])
+    );
+    assert_eq!(
+        c.call(
+            5,
+            Request::FactoryRemoveProfile {
+                profile: "known".into()
+            }
+        )
+        .await,
+        Response::Unit
+    );
+    assert!(matches!(
+        c.call(
+            6,
+            Request::FactoryRemoveProfile {
+                profile: "other".into()
+            }
+        )
+        .await,
+        Response::Err(_)
+    ));
+    // A request id in use is refused, a cancel for an unknown id is harmless.
+    c.send(&Frame::Request {
+        id: 7,
+        request: Request::SendMessage {
+            account: acct(),
+            conversation: conv(),
+            text: "hang".into(),
+        },
+    })
+    .await;
+    c.send(&Frame::Request {
+        id: 7,
+        request: Request::Id,
+    })
+    .await;
+    assert!(matches!(
+        c.recv().await,
+        Some(Frame::Response {
+            id: 7,
+            response: Response::Err(_)
+        })
+    ));
+    c.send(&Frame::Cancel { id: 99 }).await;
+    c.send(&Frame::Cancel { id: 7 }).await;
+    assert_eq!(c.call(8, Request::Id).await, Response::Text("fake".into()));
+    c.send(&Frame::Shutdown).await;
+    assert!(matches!(c.recv().await, Some(Frame::Shutdown)));
+}
+
+#[tokio::test]
+async fn dropping_the_client_ends_the_server_cleanly() {
+    let (_b, r, served) = default_pair().await;
+    drop(r);
+    let result = tokio::time::timeout(Duration::from_secs(5), served)
+        .await
+        .expect("serve ends")
+        .unwrap();
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_server_that_goes_away_fails_the_calls_with_a_retryable_error() {
+    let (backend, r, served) = default_pair().await;
+    let r = Arc::new(r);
+    let pending = {
+        let r = r.clone();
+        tokio::spawn(async move { r.send_message(&acct(), &conv(), "hang").await })
+    };
+    eventually("the call to arrive", || {
+        calls(&backend).iter().any(|c| c == "send_message:hang")
+    })
+    .await;
+    served.abort();
+    let err = pending.await.unwrap().unwrap_err();
+    assert!(err.is_retryable(), "{err:?}");
+    assert_eq!(err.kind(), ErrorKind::Network);
+}
+
+// --- restart and heartbeat ------------------------------------------------------
+
+/// Hands out the streams a test pushes.
+struct TestLink {
+    next: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<BoxedStream>>,
+    closed: Mutex<Vec<(u64, CloseReason)>>,
+}
+
+impl Link for TestLink {
+    fn next_stream(&self, after: u64) -> BoxFuture<'_, Option<(u64, BoxedStream)>> {
+        Box::pin(async move { self.next.lock().await.recv().await.map(|s| (after + 1, s)) })
+    }
+    fn on_closed(&self, generation: u64, reason: &CloseReason) {
+        self.closed
+            .lock()
+            .unwrap()
+            .push((generation, reason.clone()));
+    }
+}
+
+fn test_link() -> (
+    Arc<TestLink>,
+    tokio::sync::mpsc::UnboundedSender<BoxedStream>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    (
+        Arc::new(TestLink {
+            next: tokio::sync::Mutex::new(rx),
+            closed: Mutex::new(Vec::new()),
+        }),
+        tx,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn events_and_settings_survive_a_restart_of_the_process() {
+    let (link, streams) = test_link();
+    let first = Arc::new(FakeBackend::default());
+    let (a, b) = UnixStream::pair().unwrap();
+    let served = tokio::spawn(serve_with(first.clone(), b, ServeOptions::default()));
+    streams.send(Box::new(a)).unwrap();
+    let r = Arc::new(RemoteBackend::new(opts(), link.clone(), None));
+    r.ready().await.unwrap();
+    let account = acct();
+
+    let privacy = PrivacySettings {
+        typing_indicator: false,
+        ..PrivacySettings::default()
+    };
+    let policy = SecurityPolicy {
+        allow_unprotected: false,
+        require_quantum_safe: true,
+    };
+    r.set_privacy(&account, &privacy).await.unwrap();
+    r.set_security_policy(&account, &policy).await.unwrap();
+    let mut events = r.events(&account).await.unwrap();
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    first.push_event(&message_event(1));
+    assert!(matches!(events.next().await, Some(Event::Message(_))));
+    let pending = {
+        let r = r.clone();
+        tokio::spawn(async move { r.send_message(&acct(), &conv(), "hang").await })
+    };
+    eventually("the call to arrive", || {
+        calls(&first).iter().any(|c| c == "send_message:hang")
+    })
+    .await;
+
+    // The process dies.
+    served.abort();
+    let err = pending.await.unwrap().unwrap_err();
+    assert!(
+        err.is_retryable(),
+        "in-flight calls fail retryably: {err:?}"
+    );
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Reconnecting))
+    ));
+    eventually("the link to be told", || {
+        !link.closed.lock().unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(link.closed.lock().unwrap()[0], (1, CloseReason::Eof));
+
+    // The supervisor starts a new one.
+    let second = Arc::new(FakeBackend::default());
+    let (a, b) = UnixStream::pair().unwrap();
+    tokio::spawn(serve_with(second.clone(), b, ServeOptions::default()));
+    streams.send(Box::new(a)).unwrap();
+    // The events continue on the same stream, from the new process.
+    assert!(matches!(
+        events.next().await,
+        Some(Event::Connection(ConnectionState::Connected))
+    ));
+    second.push_event(&message_event(2));
+    match events.next().await {
+        Some(Event::Message(m)) => assert_eq!(m.id.0, "m2"),
+        other => panic!("{other:?}"),
+    }
+    // The settings were handed to the new process before anything else.
+    assert_eq!(second.privacy.lock().unwrap().as_ref(), Some(&privacy));
+    assert_eq!(*second.policy.lock().unwrap(), Some(policy));
+    assert!(r.accounts().await.is_ok());
+    assert_eq!(r.generation(), Some(2));
+}
+
+#[tokio::test]
+async fn a_silent_process_is_declared_dead_after_three_missed_pings() {
+    let (link, streams) = test_link();
+    let (a, mut peer) = UnixStream::pair().unwrap();
+    streams.send(Box::new(a)).unwrap();
+    // A peer that shakes hands and then says nothing.
+    tokio::spawn(async move {
+        let _ = read_frame(&mut peer).await;
+        let welcome = Welcome::Accepted {
+            wire_version: WIRE_VERSION,
+            backend: "fake".into(),
+            profile: "p1".into(),
+            capabilities: Capabilities::default(),
+            data_sheet: FakeBackend::default().data_sheet(),
+            sandbox: Default::default(),
+        };
+        write_encoded(&mut peer, &encode_frame(&Frame::Welcome(welcome)).unwrap())
+            .await
+            .unwrap();
+        std::future::pending::<()>().await;
+    });
+    let mut o = opts();
+    o.ping_interval = Duration::from_millis(40);
+    let r = RemoteBackend::new(o, link.clone(), None);
+    r.ready().await.unwrap();
+    let t = std::time::Instant::now();
+    eventually("the heartbeat to fail", || {
+        !link.closed.lock().unwrap().is_empty()
+    })
+    .await;
+    assert_eq!(link.closed.lock().unwrap()[0].1, CloseReason::Heartbeat);
+    assert!(
+        t.elapsed() >= Duration::from_millis(100),
+        "three intervals of silence first"
+    );
+    assert_eq!(r.accounts().await.unwrap_err().kind(), ErrorKind::Network);
+}

@@ -9,17 +9,21 @@ publish.workspace = true
 
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
+whinchat-tls = { path = "../whinchat-tls" }
+base64 = "0.23"
 directories = "6"
-foreign-types = "0.3"
 futures = "0.3"
 keyring-core = "1"
-openssl = "0.10"
-openssl-sys = "0.9"
-reqwest = { version = "0.13", features = ["json", "native-tls", "http2", "query", "form"], default-features = false }
+libc = "0.2"
+reqwest = { version = "0.13", features = ["json", "rustls", "http2", "query", "form", "stream", "gzip"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "fs", "io-util"] }
+tower-layer = "0.3"
+tower-service = "0.3"
 url = "2"
+quick-xml = "0.42"
+jiff = { version = "=1.0.3", features = ["tzdb-bundle-always"] }
 
 # The credential store per platform, as in whinchat-backend-corp.
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
@@ -34,11 +38,18 @@ windows-native-keyring-store = "1"
 [features]
 # Hooks for the integration tests against a local test instance (a trusted
 # test root certificate, no keyring); never in a release.
-test-support = []
+test-support = ["whinchat-tls/test-server"]
 
 [[test]]
 name = "integration"
 required-features = ["test-support"]
 
+[[test]]
+name = "calendar_integration"
+required-features = ["test-support"]
+
 [lints]
 workspace = true
+
+[dev-dependencies]
+whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }

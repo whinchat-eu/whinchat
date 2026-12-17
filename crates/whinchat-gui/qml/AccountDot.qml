@@ -10,7 +10,7 @@ Rectangle {
     property color accountColor: Theme.muted
     property string abbr
     property string label
-    property int size: 12
+    property int size: Theme.px(12)
     property bool showAbbr: false
     property bool night: false
     property bool tip: true

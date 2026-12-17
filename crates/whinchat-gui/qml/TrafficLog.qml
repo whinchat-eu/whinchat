@@ -78,7 +78,7 @@ ColumnLayout {
                         accountColor: entry.accountColor
                         label: entry.accountLabel
                         abbr: ""
-                        size: 12
+                        size: Theme.px(12)
                     }
                     Txt {
                         text: entry.host

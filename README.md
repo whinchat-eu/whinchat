@@ -10,8 +10,8 @@
 A multi-protocol desktop messenger for Linux, written in Rust.
 
 Whinchat brings conversations from several services together in one
-place. Microsoft Teams and Nextcloud Talk (on a server you run yourself) are
-supported. The protocol layer is kept separate from the interface so that
+place. Microsoft Teams, Nextcloud Talk (on a server you run yourself) and Matrix (on
+any homeserver) are supported. The protocol layer is kept separate from the interface so that
 further services can be added without touching the UI.
 
 Whinchat is an independent project. It is not affiliated with,
@@ -33,7 +33,32 @@ What exists today:
 - `whinchat-backend-selfhosted`: the Nextcloud Talk backend (backend id `talk`):
   sign-in with Login Flow v2, rooms, messages, presence. It asks for the
   server address before sign-in.
+- `whinchat-backend-matrix`: the Matrix backend (backend id `matrix`) on
+  matrix-rust-sdk with rustls: password sign-in, rooms, messages with edit,
+  delete, reactions, replies and mentions, attachments, typing, read receipts,
+  presence, end-to-end encrypted rooms with emoji verification of devices and
+  people. It asks for the homeserver address; the sign-in is kept in the system
+  keyring and the SDK's encrypted store. Limits: no single sign-on (SSO/OIDC),
+  no key backup or recovery key, verification of a person needs an existing
+  direct chat. The interface asks for server, user name and password (no
+  browser step). The interface has a dialog to verify your own devices; verifying
+  other people has no entry point yet.
+- `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
+  TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
+  library; sign-in is stepwise (phone number, code, password). Tested against a
+  fake client only so far: `docs/telegram.md`.
 - `whinchat-cli`: a small command-line client on top of the trait.
+- Each account runs in its own backend process (`whinchat-host`) under Landlock and
+  seccomp; images are decoded by `whinchat-decoder` with no network and no files
+  (`docs/ipc.md`, `docs/sandbox.md`). TLS is rustls with a post-quantum hybrid
+  key exchange (`docs/tls.md`).
+- Messages: replies with quotes, edit, delete, reactions, mentions, Markdown, emoji,
+  encrypted drafts, attachments (download only on click). An encrypted local cache
+  with full-text search across accounts (`docs/cache.md`), notifications with a tray
+  icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+- Experimental and off by default: a shared read-only calendar view with an optional
+  Busy blocker and real-time sync between accounts (`docs/calendar.md`), a
+  WebAssembly plugin core without an interface (`docs/plugins.md`).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English
@@ -55,14 +80,17 @@ What exists today:
   encrypted (protected in transit, the provider can read messages), end-to-end
   encrypted, and quantum-safe (end-to-end encrypted, with post-quantum
   cryptography in the end-to-end method and in the transport). The level
-  is taken from what the connection negotiated (TLS version, key exchange),
-  not from configuration; a details dialog shows the facts. A backend that
+  is taken from what the real connection negotiated (TLS version, key exchange,
+  read from the connection itself), not from configuration; a details dialog shows the facts. A backend that
   reports nothing shows "unknown".
 - **Unprotected connections are blocked by default.** The account is marked as
   blocked until you allow it for that account, behind a warning. Certificate
   checks cannot be switched off, and the lowest TLS version accepted is 1.2.
+  TLS is rustls (aws-lc-rs) with the system's trust store and the
+  post-quantum hybrid X25519MLKEM768 offered first; see [docs/tls.md](docs/tls.md).
 - **Optional quantum-safe-only mode.** A global setting that refuses every
-  connection without a post-quantum key exchange (off by default).
+  connection without a post-quantum key exchange (off by default). The
+  handshake is checked before any request data is sent, also through a proxy.
 - **Privacy settings.** Per account: read receipts and typing indicator, and
   every optional feature of the data sheet (for example link previews, GIFs, external
   images, presence). Globally: load external content only on click (on by
@@ -70,6 +98,11 @@ What exists today:
 - **Data sheet.** For each account, which feature talks to which hosts, which
   kinds of data it sends, whether a host belongs to a third party and whether
   you can switch the feature off.
+- **Message cache and search.** Messages you have seen are kept encrypted on this
+  computer (the key is in the system keyring; without a keyring the cache stays off) so
+  you can read them offline and search all accounts. The cache is local only and never
+  sent anywhere; retention per account, and it is deleted by sign-out and "delete all
+  local data". See [docs/cache.md](docs/cache.md).
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.
@@ -79,9 +112,13 @@ What exists today:
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits: no attachments, reactions or calls yet. Nextcloud Talk has no
+Known limits: no calls yet; the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
 typing indicator, reactions, link previews or calls, and its rooms are not
-end-to-end encrypted. The command line client works with one Teams account
+end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
+homeserver you enter (media live there too; other homeservers in a federated
+room are the homeserver's business, not a Whinchat connection). The transport
+report for a Matrix account comes from the real connection of the SDK's HTTP
+client (see `docs/tls.md`). The command line client works with one Teams account
 (`--profile` keeps separate sign-ins).
 
 ## Build and test
@@ -95,16 +132,29 @@ similar).
 scripts/dev.sh build     # build the workspace
 scripts/dev.sh test      # run the tests
 scripts/dev.sh check     # fmt, clippy, cargo audit, cargo deny, gitleaks
-scripts/dev.sh install   # install whinchat and whinchat-cli to ~/.local/bin,
-                         # the desktop entry and the icons under ~/.local/share
+scripts/dev.sh install   # install whinchat, whinchat-host and whinchat-cli to
+                         # ~/.local/bin, the desktop entry and the icons under
+                         # ~/.local/share
 scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 ```
 
 ## Graphical client
 
 After `scripts/dev.sh install` Whinchat is in the application menu, or run
-`whinchat`. Options: `--demo`, `--lang en|de`, `--theme system|light|dark`,
-`--settings <file>`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
+`whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,
+`dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark`),
+`--accent <#rrggbb>`, `--settings <file>`. Themes: `docs/themes.md`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
+
+Every account runs in its own process, `whinchat-host`, which the interface starts
+and watches (`docs/ipc.md`); the interface holds no sign-in or token. Install
+`whinchat-host` in the same directory as `whinchat` (`scripts/dev.sh install`, the
+packages and `cargo build` do): it is looked for there and never through `PATH`.
+Debug builds only: `WHINCHAT_HOST=<absolute path>` names it when it is somewhere
+else (for `cargo run -p whinchat-gui` without a workspace build), and `--in-process`
+(or `WHINCHAT_IN_PROCESS=1`) keeps the backends in the interface process for
+debugging. `whinchat --demo` always uses synthetic backends inside the process;
+`--demo --process starting|running|restarting|failed|stopped|mixed` shows the
+process states.
 
 The QML unit tests run headless with `tools/run-gui-tests.sh` (needs Qt 6's
 `qmltestrunner`; extra options such as `-input <file>` go to the runner).
@@ -115,6 +165,13 @@ The QML unit tests run headless with `tools/run-gui-tests.sh` (needs Qt 6's
 container on `127.0.0.1` for integration tests, with synthetic users and a
 self-signed certificate; `down` removes it. Details and the facts verified
 against it are in `docs/talk-test-instance.md`.
+
+## Test instance for Matrix
+
+`scripts/matrix-instance.sh up` starts a throw-away Synapse in a container on
+`127.0.0.1` with synthetic users and its own certificate;
+`scripts/matrix-integration.sh` runs the ignored integration tests against it
+and removes it again. See `docs/matrix-test-instance.md`.
 
 ## Command line
 

@@ -5,10 +5,14 @@ import eu.whinchat.app
 
 // First steps: pick the service (Microsoft Teams, Nextcloud Talk, ...), then the kind of
 // account (Teams: work or personal, with a device code as an option) or the server
-// address (Nextcloud Talk). `picked` carries everything App.beginSignIn needs.
+// address (Nextcloud Talk) or the server, user name and password (Matrix). `picked` carries
+// everything App.beginSignIn needs, `passwordPicked` what App.beginPasswordSignIn needs and
+// `stepwisePicked` the backend for App.beginStepwiseSignIn (Telegram; marked experimental).
 ColumnLayout {
     id: root
     signal picked(string backend, string kind, bool browser, string server)
+    signal passwordPicked(string backend, string server, string user, string password)
+    signal stepwisePicked(string backend)
 
     readonly property var backends: Util.parse(App.backendsJson)
     property string chosen: ""
@@ -21,6 +25,10 @@ ColumnLayout {
     function choose(id) {
         chosen = id
         const b = current
+        if (b && b.stepwise === true) {
+            stepwisePicked(b.id)
+            return
+        }
         if (b && !b.needsServer && b.kinds.length === 0)
             picked(b.id, "", true, "")
     }
@@ -43,14 +51,16 @@ ColumnLayout {
         property string glyph
         property string title
         property string hint
+        // Shown next to the title, for a service that is not yet tried against the real thing.
+        property bool experimental: false
 
         Layout.fillWidth: true
-        implicitHeight: 76
+        implicitHeight: Theme.px(76)
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
-        Accessible.name: title + ". " + hint
+        Accessible.name: title + ". " + (experimental ? App.tr("backend-experimental", App.revision) + ". " : "") + hint
         background: Rectangle {
             radius: Theme.radiusL
             color: card.down ? Theme.press : card.hovered ? Theme.hover : Theme.card
@@ -62,17 +72,37 @@ ColumnLayout {
             Avatar {
                 glyph: card.glyph
                 name: card.title
-                size: 44
+                size: Theme.px(44)
                 Layout.leftMargin: Theme.s2
             }
             ColumnLayout {
                 spacing: 2
                 Layout.fillWidth: true
-                Txt {
-                    text: card.title
-                    font.bold: true
-                    font.pixelSize: Theme.fontLarge
+                RowLayout {
+                    spacing: Theme.s2
                     Layout.fillWidth: true
+                    Txt {
+                        text: card.title
+                        font.bold: true
+                        font.pixelSize: Theme.fontLarge
+                    }
+                    Rectangle {
+                        visible: card.experimental
+                        radius: height / 2
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Theme.muted
+                        implicitWidth: tag.implicitWidth + 2 * Theme.s2
+                        implicitHeight: tag.implicitHeight + Theme.s1
+                        Txt {
+                            id: tag
+                            anchors.centerIn: parent
+                            text: App.tr("backend-experimental", App.revision)
+                            color: Theme.muted
+                            font.pixelSize: Theme.fontSmall
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
                 }
                 Txt {
                     text: card.hint
@@ -97,6 +127,7 @@ ColumnLayout {
             glyph: modelData.id === "corp" ? "users-three" : "chat-circle-dots"
             title: root.backendName(modelData.id)
             hint: App.tr("backend-" + modelData.id + "-hint", App.revision)
+            experimental: modelData.experimental === true
             onClicked: root.choose(modelData.id)
         }
     }
@@ -123,8 +154,8 @@ ColumnLayout {
         indicator: Rectangle {
             x: 0
             y: (parent.height - height) / 2
-            width: 22
-            height: 22
+            width: Theme.px(22)
+            height: Theme.px(22)
             radius: 5
             color: Theme.card
             border.width: deviceBox.visualFocus ? 3 : 2
@@ -133,7 +164,7 @@ ColumnLayout {
                 visible: deviceBox.checked
                 anchors.centerIn: parent
                 name: "check"
-                size: 16
+                size: Theme.px(16)
             }
         }
         contentItem: Txt {
@@ -142,9 +173,15 @@ ColumnLayout {
             verticalAlignment: Text.AlignVCenter
         }
     }
+    // 2c. the server, user name and password (Matrix)
+    SignInPassword {
+        visible: root.current !== null && root.current.needsPassword === true
+        Layout.fillWidth: true
+        onSubmitted: (server, user, password) => root.passwordPicked(root.chosen, server, user, password)
+    }
     // 2b. the server address (Nextcloud Talk)
     ColumnLayout {
-        visible: root.current !== null && root.current.needsServer
+        visible: root.current !== null && root.current.needsServer && root.current.needsPassword !== true
         spacing: Theme.s2
         Layout.fillWidth: true
         Txt {

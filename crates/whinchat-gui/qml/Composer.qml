@@ -3,44 +3,326 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Message input: Enter sends, Shift+Enter inserts a line break. The chip inside the field
-// names the account the message goes out as.
+// Message input: Enter sends and Shift+Enter inserts a line break, or with the setting
+// `sendMode` `ctrl-enter` Ctrl+Enter sends and Enter breaks the line. The chip inside the
+// field names the account the message goes out as. One composer per pane of the split view.
+// Besides the text it handles a quote (reply bar), editing an own message, @ mentions with a
+// list of people, an emoji picker, the attach button, Markdown shortcuts and the draft of the
+// conversation (kept by the core, encrypted).
 Rectangle {
     id: root
     property bool active: true
+    // The account is not connected: the history is read from the cache and nothing can be sent.
+    property bool offline: false
+    property string accountId: App.currentAccountId
+    property string convId: App.currentConvId
+    property string accountName: App.currentAccountName
+    property string accountColor: App.currentAccountColor
+    property string accountAbbr: App.currentAccountAbbr
+    // The account's helper process: only while it runs can something be sent. What was
+    // typed stays in the field and goes out once it runs again.
+    property string processState: App.currentProcessState
+    property string processText: App.currentProcessText
+    readonly property bool processOk: processState === "" || processState === "running"
+    readonly property bool usable: active && !offline && processOk
+    readonly property bool ctrlToSend: App.sendMode === "ctrl-enter"
+    readonly property alias input: input
+    // What the backend of the account offers (an entry of Messaging.capsJson), and the files in flight.
+    property var caps: ({})
+    property var transfers: []
+    readonly property bool canAttach: caps.attachments === true && caps.maxAttachmentBytes > 0
+    readonly property bool canMention: caps.mentions === true && caps.peopleSearch === true
+    // The message that is answered ({id, sender, preview}) or edited, and the people picked for the text.
+    property var replyInfo: null
+    property string editId: ""
+    property string stashedText: ""
+    property var picked: []
+    signal attachRequested
+    readonly property string draftKey: accountId + "|" + convId
+    property string loadedKey: ""
+    property string loadedAccount: ""
+    property string loadedConv: ""
+    property bool loading: false
+    readonly property bool editing: editId !== ""
+    readonly property var people: Messaging.peopleQuery === mentionQuery ? Util.parse(Messaging.peopleJson) : []
+    // The `@word` before the cursor: its start in the text and the word. "" when there is none.
+    property string mentionQuery: ""
+    property int mentionStart: -1
+    property int mentionIndex: 0
+    readonly property bool mentionOpen: canMention && usable && mentionStart >= 0 && people.length > 0
 
     function focusInput() {
         input.forceActiveFocus()
     }
     function send() {
         const t = input.text.trim()
-        if (t === "" || !active)
+        if (t === "" || !usable)
             return
-        App.sendMessage(App.currentAccountId, App.currentConvId, t)
+        const people = JSON.stringify(picked.filter(p => t.indexOf(p.label) >= 0))
+        if (editing) {
+            Messaging.editMessage(accountId, convId, editId, t, people)
+            cancelEdit()
+            return
+        }
+        Messaging.sendMessage(accountId, convId, t, replyInfo ? replyInfo.id : "", people)
+        replyInfo = null
+        picked = []
+        loading = true
         input.clear()
+        loading = false
+        Messaging.saveDraft(accountId, convId, "", "[]", "")
     }
+    function startReply(info) {
+        if (editing)
+            cancelEdit()
+        replyInfo = info
+        focusInput()
+    }
+    function startEdit(id, text, people) {
+        if (!editing)
+            stashedText = input.text
+        replyInfo = null
+        editId = id
+        picked = people
+        setText(text)
+        focusInput()
+    }
+    function cancelEdit() {
+        editId = ""
+        picked = []
+        setText(stashedText)
+        stashedText = ""
+    }
+    function cancelBar() {
+        if (editing)
+            cancelEdit()
+        else
+            replyInfo = null
+        focusInput()
+    }
+    function setText(t) {
+        loading = true
+        input.text = t
+        input.cursorPosition = input.length
+        loading = false
+    }
+    // The draft of the shown conversation goes to the core, and the one of the new one comes back.
+    function swapDraft() {
+        if (loadedKey !== "" && !editing)
+            Messaging.saveDraft(loadedAccount, loadedConv, input.text, JSON.stringify(picked), "")
+        editId = ""
+        stashedText = ""
+        replyInfo = null
+        loadedKey = convId === "" ? "" : draftKey
+        loadedAccount = accountId
+        loadedConv = convId
+        const d = loadedKey === "" ? null : Util.parseObject(Messaging.draftOf(accountId, convId))
+        picked = d && d.picked ? d.picked : []
+        setText(d ? d.text : "")
+    }
+    function saveSoon() {
+        if (!loading && !editing && loadedKey !== "")
+            draftTimer.restart()
+    }
+    function insertAt(text) {
+        input.insert(input.cursorPosition, text)
+        focusInput()
+    }
+    // Wraps the selection in a Markdown mark, or inserts the pair and puts the cursor between.
+    function mark(m) {
+        const a = input.selectionStart
+        const b = input.selectionEnd
+        if (a !== b) {
+            input.insert(b, m)
+            input.insert(a, m)
+            input.select(a + m.length, b + m.length)
+        } else {
+            input.insert(input.cursorPosition, m + m)
+            input.cursorPosition -= m.length
+        }
+    }
+    // Looks for an @word before the cursor and asks the backend for people with that name.
+    function updateMention() {
+        if (!canMention || !usable) {
+            mentionStart = -1
+            return
+        }
+        const before = input.text.slice(0, input.cursorPosition)
+        const m = /(^|[\s(])@([^\s@]{0,40})$/.exec(before)
+        if (!m) {
+            mentionStart = -1
+            mentionQuery = ""
+            return
+        }
+        mentionStart = m.index + m[1].length
+        if (mentionQuery !== m[2]) {
+            mentionQuery = m[2]
+            mentionIndex = 0
+            mentionTimer.restart()
+        }
+    }
+    function pickPerson(p) {
+        const start = mentionStart
+        const end = input.cursorPosition
+        const label = "@" + p.name
+        input.remove(start, end)
+        input.insert(start, label + " ")
+        picked = picked.filter(x => x.label !== label).concat([{ label: label, id: p.id }])
+        mentionStart = -1
+        mentionQuery = ""
+        Messaging.clearPeople()
+    }
+    onDraftKeyChanged: swapDraft()
+    Component.onCompleted: swapDraft()
 
     color: Theme.panel
-    implicitHeight: row.implicitHeight + 2 * Theme.s3
+    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height
 
     Rectangle {
         width: parent.width
         height: 1
         color: Theme.line
     }
+    Item {
+        id: hint
+        width: parent.width
+        height: root.processOk ? 0 : hintText.implicitHeight + Theme.s2 * 2
+        visible: !root.processOk
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: hintText.text
+        Txt {
+            id: hintText
+            x: Theme.s3
+            y: Theme.s2
+            width: parent.width - 2 * Theme.s3
+            text: App.tr("process-composer-hint", App.revision) + " " + root.processText
+            color: Theme.warn
+            font.pixelSize: Theme.fontSmall
+        }
+    }
+    Timer {
+        id: draftTimer
+        interval: 600
+        onTriggered: Messaging.saveDraft(root.loadedAccount, root.loadedConv, input.text, JSON.stringify(root.picked), "")
+    }
+    Timer {
+        id: mentionTimer
+        interval: 180
+        onTriggered: if (root.mentionStart >= 0)
+            Messaging.searchPeople(root.accountId, root.mentionQuery)
+    }
+    // The reply or edit bar: names the message and has a way out.
+    Rectangle {
+        id: bar
+        anchors.top: hint.bottom
+        width: parent.width
+        visible: root.replyInfo !== null || root.editing
+        height: visible ? barRow.implicitHeight + Theme.s2 : 0
+        color: Theme.panel
+        Accessible.role: Accessible.StaticText
+        Accessible.name: barTitle.text + ", " + barText.text
+        RowLayout {
+            id: barRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Theme.s3
+            anchors.rightMargin: Theme.s2
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.s2
+            Rectangle {
+                Layout.preferredWidth: 3
+                Layout.fillHeight: true
+                radius: 1
+                color: Theme.accent
+            }
+            Icon {
+                name: root.editing ? "pencil-simple" : "arrow-bend-up-left"
+                color: Theme.muted
+                size: Theme.px(18)
+            }
+            ColumnLayout {
+                spacing: 0
+                Layout.fillWidth: true
+                Txt {
+                    id: barTitle
+                    text: root.editing ? App.tr("composer-editing", App.revision)
+                        : App.trArgs("composer-replying-to", JSON.stringify({ name: root.replyInfo ? root.replyInfo.sender : "" }), App.revision)
+                    font.bold: true
+                    font.pixelSize: Theme.fontSmall
+                    elide: Text.ElideRight
+                    wrapMode: Text.NoWrap
+                    Layout.fillWidth: true
+                }
+                Txt {
+                    id: barText
+                    text: root.editing ? Util.shortText(root.input.text, 120) : (root.replyInfo ? root.replyInfo.preview : "")
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontSmall
+                    elide: Text.ElideRight
+                    wrapMode: Text.NoWrap
+                    Layout.fillWidth: true
+                }
+            }
+            IconButton {
+                glyph: "x"
+                tip: App.tr(root.editing ? "composer-edit-cancel" : "composer-reply-cancel", App.revision)
+                onClicked: root.cancelBar()
+            }
+        }
+    }
+    // Drafts that cannot be kept on disk: say so once something is typed.
+    Item {
+        id: note
+        anchors.top: bar.bottom
+        width: parent.width
+        readonly property bool shown: Messaging.draftsStatus !== "stored" && Messaging.draftsStatus !== "" && input.text !== "" && !root.editing
+        visible: shown
+        height: shown ? noteText.implicitHeight + Theme.s1 : 0
+        Accessible.role: Accessible.StaticText
+        Accessible.name: noteText.text
+        Txt {
+            id: noteText
+            x: Theme.s3
+            width: parent.width - 2 * Theme.s3
+            text: App.tr(Messaging.draftsStatus === "memory" ? "drafts-note-memory" : "drafts-note-unreadable", App.revision)
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+        }
+    }
     RowLayout {
         id: row
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.top: note.bottom
         anchors.margins: Theme.s3
         spacing: Theme.s2
+
+        IconButton {
+            visible: root.canAttach && !root.editing
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable
+            glyph: "paperclip"
+            tip: App.tr("composer-attach", App.revision)
+            onClicked: root.attachRequested()
+        }
+        IconButton {
+            id: emojiButton
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable
+            glyph: "smiley"
+            tip: App.tr("composer-emoji", App.revision)
+            onClicked: emojiPicker.openFor(emojiButton)
+        }
 
         Rectangle {
             id: frame
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignBottom
-            implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, 140) + Theme.s2 + 2
+            implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, Theme.px(140)) + Theme.s2 + 2
             radius: Theme.radiusM
             color: Theme.card
+            opacity: root.processOk ? 1 : 0.6
             border.width: input.activeFocus ? 2 : 1
             border.color: input.activeFocus ? Theme.focus : Theme.outline
 
@@ -52,15 +334,15 @@ Rectangle {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: writingAs.text
                 AccountDot {
-                    accountColor: App.currentAccountColor
-                    abbr: App.currentAccountAbbr
-                    label: App.currentAccountName
-                    size: 14
+                    accountColor: root.accountColor
+                    abbr: root.accountAbbr
+                    label: root.accountName
+                    size: Theme.px(14)
                     tip: false
                 }
                 Txt {
                     id: writingAs
-                    text: App.trArgs("composer-writing-as", JSON.stringify({ account: App.currentAccountName }), App.revision)
+                    text: App.trArgs("composer-writing-as", JSON.stringify({ account: root.accountName }), App.revision)
                     color: Theme.muted
                     font.pixelSize: Theme.fontSmall
                     wrapMode: Text.NoWrap
@@ -73,13 +355,13 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 TextArea {
                     id: input
-                    enabled: root.active
+                    enabled: root.usable
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontBody
                     color: Theme.text
-                    placeholderText: App.tr("composer-placeholder", App.revision)
+                    placeholderText: App.tr(root.offline ? "cache-composer-offline" : "composer-placeholder", App.revision)
                     placeholderTextColor: Theme.muted
                     selectionColor: Theme.accent
                     selectedTextColor: Theme.accentText
@@ -88,10 +370,32 @@ Rectangle {
                     leftPadding: Theme.s3
                     rightPadding: Theme.s3
                     Accessible.name: App.tr("composer-placeholder", App.revision) + ", " + writingAs.text
+                    Accessible.description: App.tr(root.ctrlToSend ? "shortcut-send-ctrl-hint" : "composer-send-hint", App.revision)
+                    Accessible.role: Accessible.EditableText
                     background: null
+                    onTextChanged: { root.saveSoon(); root.updateMention() }
+                    onCursorPositionChanged: root.updateMention()
                     Keys.onPressed: event => {
                         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                        if (enter && !(event.modifiers & Qt.ShiftModifier) && !input.inputMethodComposing) {
+                        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+                        const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+                        if (root.mentionOpen) {
+                            const n = root.people.length
+                            if (event.key === Qt.Key_Down) { root.mentionIndex = (root.mentionIndex + 1) % n; event.accepted = true; return }
+                            if (event.key === Qt.Key_Up) { root.mentionIndex = (root.mentionIndex + n - 1) % n; event.accepted = true; return }
+                            if ((enter && !ctrl) || event.key === Qt.Key_Tab) { root.pickPerson(root.people[root.mentionIndex]); event.accepted = true; return }
+                            if (event.key === Qt.Key_Escape) { root.mentionStart = -1; event.accepted = true; return }
+                        }
+                        if (event.key === Qt.Key_Escape && (root.editing || root.replyInfo !== null)) {
+                            root.cancelBar()
+                            event.accepted = true
+                            return
+                        }
+                        if (ctrl && !shift && event.key === Qt.Key_B) { root.mark("**"); event.accepted = true; return }
+                        if (ctrl && !shift && event.key === Qt.Key_I) { root.mark("*"); event.accepted = true; return }
+                        if (ctrl && !shift && event.key === Qt.Key_E) { root.mark("`"); event.accepted = true; return }
+                        // Ctrl+Enter sends in both modes; plain Enter only in the default one.
+                        if (enter && !input.inputMethodComposing && (ctrl || (!root.ctrlToSend && !shift))) {
                             event.accepted = true
                             root.send()
                         }
@@ -102,10 +406,10 @@ Rectangle {
         IconButton {
             id: sendButton
             Layout.alignment: Qt.AlignBottom
-            enabled: root.active && input.text.trim() !== ""
-            glyph: "paper-plane-right"
-            tip: App.tr("composer-send-hint", App.revision)
-            Accessible.name: App.tr("composer-send", App.revision)
+            enabled: root.usable && input.text.trim() !== ""
+            glyph: root.editing ? "check" : "paper-plane-right"
+            tip: App.tr(root.editing ? "composer-edit-save" : root.ctrlToSend ? "shortcut-send-ctrl-hint" : "composer-send-hint", App.revision)
+            Accessible.name: App.tr(root.editing ? "composer-edit-save" : "composer-send", App.revision)
             iconColor: Theme.accentText
             onClicked: {
                 root.send()
@@ -117,6 +421,74 @@ Rectangle {
                 color: sendButton.down ? Theme.accentPress : sendButton.hovered ? Theme.accentHover : Theme.accent
                 border.width: sendButton.visualFocus ? 3 : 0
                 border.color: Theme.focus
+            }
+        }
+    }
+
+    EmojiPicker {
+        id: emojiPicker
+        onPicked: emoji => root.insertAt(emoji)
+        onClosed: root.focusInput()
+    }
+    // The people whose name starts like the word after the @.
+    Popup {
+        id: mentions
+        parent: frame
+        visible: root.mentionOpen
+        focus: false
+        closePolicy: Popup.NoAutoClose
+        y: -height - Theme.s1
+        width: frame.width
+        height: Math.min(list.contentHeight, Theme.px(220)) + 2 * padding
+        padding: Theme.s1
+        background: Rectangle {
+            radius: Theme.radiusM
+            color: Theme.card
+            border.color: Theme.line
+        }
+        contentItem: ListView {
+            id: list
+            model: root.people
+            clip: true
+            currentIndex: root.mentionIndex
+            Accessible.role: Accessible.List
+            Accessible.name: App.tr("composer-mention-list", App.revision)
+            delegate: Rectangle {
+                id: item
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                height: Math.max(Theme.touchMin, personCol.implicitHeight + Theme.s2)
+                radius: Theme.radiusS
+                color: index === root.mentionIndex ? Theme.hover : "transparent"
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData.name + (modelData.detail ? ", " + modelData.detail : "")
+                Accessible.selected: index === root.mentionIndex
+                Column {
+                    id: personCol
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: Theme.s2
+                    width: parent.width - 2 * Theme.s2
+                    Txt {
+                        width: parent.width
+                        text: item.modelData.name
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                    }
+                    Txt {
+                        visible: !!item.modelData.detail
+                        width: parent.width
+                        text: item.modelData.detail || ""
+                        color: Theme.muted
+                        font.pixelSize: Theme.fontSmall
+                        elide: Text.ElideRight
+                        wrapMode: Text.NoWrap
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.pickPerson(item.modelData)
+                }
             }
         }
     }

@@ -23,3 +23,12 @@ qrc_*.cpp
 
 # Betriebssystem
 .directory
+
+# cargo-fuzz: build output, findings and the grown working corpus (seeds are in fuzz/seeds)
+/fuzz/target
+/fuzz/artifacts
+/fuzz/corpus
+
+# Plugins (EXPERIMENTAL): sample build output
+/plugins/dist
+/plugins/gif-search-mock/target

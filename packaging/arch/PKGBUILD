@@ -1,44 +1,73 @@
-# Draft PKGBUILD for Arch Linux and derivatives (CachyOS). Not published.
+# PKGBUILD for Arch Linux and derivatives (CachyOS). Not published.
+# Release flow: tag vX, then `scripts/pkgbuild-checksum.sh` (downloads the tarball,
+# fills sha256sums, rewrites .SRCINFO). Local test: `scripts/pkgbuild-build.sh`.
+# Placeholder owner: set the real repository URL before the first release.
+_tag=0.1.0-alpha.1
 pkgname=whinchat
-pkgver=0.1.0
+pkgver=${_tag//-/}     # 0.1.0alpha.1: pacman sorts it before 0.1.0 (see vercmp)
 pkgrel=1
 pkgdesc='Multi-protocol desktop messenger (Qt Quick, Rust)'
 arch=('x86_64')
-url='https://github.com/chrweiss123/whinchat'
+url='https://whinchat.eu'
+_repo=https://github.com/whinchat/whinchat
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-webengine' 'dbus' 'gnome-keyring')
-makedepends=('cargo' 'gcc' 'pkgconf' 'git')
-optdepends=('keepassxc: Secret Service provider instead of gnome-keyring')
-# Replace with a release tarball and its checksum once there is a release.
-source=("$pkgname::git+$url.git#tag=v$pkgver")
-sha256sums=('SKIP')
+# Checked with readelf -d on the built binaries: Qt (Gui, Qml, WebEngineQuick) and sqlite are
+# linked dynamically; TLS and libdbus are built in (vendored), so no openssl or libdbus.
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-webengine' 'sqlite' 'dbus' 'gnome-keyring')
+makedepends=('cargo' 'gcc' 'pkgconf' 'qt6-tools' 'qt6-shadertools')
+optdepends=('keepassxc: Secret Service provider instead of gnome-keyring'
+            'qt6-wayland: native Wayland window (otherwise X11 through XWayland)')
+options=('!lto')
+# WHINCHAT_SOURCE_URL overrides the URL for local tests (file:// tarball).
+source=("$pkgname-$_tag.tar.gz::${WHINCHAT_SOURCE_URL:-$_repo/archive/v$_tag.tar.gz}")
+sha256sums=('REPLACE_AT_RELEASE')
+
+# GitHub names the top directory after the repository and the tag without the "v".
+_dir() { echo "$srcdir/$pkgname-$_tag"; }
+
+_rustenv() {
+    export RUSTUP_TOOLCHAIN=stable
+    # Own cargo home: the build does not touch the user's registry.
+    export CARGO_HOME="${CARGO_HOME:-$srcdir/cargo-home}"
+    export CARGO_TARGET_DIR=target
+    # No build paths in the binaries (makepkg warns about $srcdir otherwise).
+    export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=src"
+    # The same for the C++ part (cxx-qt generated code embeds __FILE__ paths).
+    export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$srcdir=src" CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$srcdir=src"
+}
 
 prepare() {
-    cd "$pkgname"
-    export RUSTUP_TOOLCHAIN=stable
+    cd "$(_dir)"
+    _rustenv
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-    cd "$pkgname"
-    export RUSTUP_TOOLCHAIN=stable
-    export CARGO_TARGET_DIR=target
-    cargo build --frozen --release -p whinchat-gui -p whinchat-cli
+    cd "$(_dir)"
+    _rustenv
+    cargo build --frozen --release -p whinchat-gui -p whinchat-host -p whinchat-decoder -p whinchat-cli
 }
 
 check() {
-    cd "$pkgname"
-    export RUSTUP_TOOLCHAIN=stable
-    export CARGO_TARGET_DIR=target
-    cargo test --frozen --workspace
+    cd "$(_dir)"
+    _rustenv
+    # Tests never touch a real profile, keyring or session bus.
+    export QT_QPA_PLATFORM=offscreen DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent
+    export XDG_CONFIG_HOME="$srcdir/xdg/config" XDG_DATA_HOME="$srcdir/xdg/data" XDG_CACHE_HOME="$srcdir/xdg/cache"
+    cargo test --frozen --release --workspace
 }
 
 package() {
-    cd "$pkgname"
+    cd "$(_dir)"
     install -Dm755 target/release/whinchat "$pkgdir/usr/bin/whinchat"
+    # The backends run in their own processes; whinchat looks for this next to itself.
+    install -Dm755 target/release/whinchat-host "$pkgdir/usr/bin/whinchat-host"
+    install -Dm755 target/release/whinchat-decoder "$pkgdir/usr/bin/whinchat-decoder"
     install -Dm755 target/release/whinchat-cli "$pkgdir/usr/bin/whinchat-cli"
     install -Dm644 assets/linux/eu.whinchat.Whinchat.desktop \
         "$pkgdir/usr/share/applications/eu.whinchat.Whinchat.desktop"
+    install -Dm644 packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml \
+        "$pkgdir/usr/share/metainfo/eu.whinchat.Whinchat.metainfo.xml"
     local size
     for size in 16 24 32 48 64 128 256 512; do
         install -Dm644 "assets/branding/png/icon/whinchat-$size.png" \

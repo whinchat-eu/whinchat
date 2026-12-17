@@ -16,7 +16,7 @@ fn private_options() -> std::fs::OpenOptions {
 }
 
 /// Creates `dir` and its missing parents; the new ones are private (0700).
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]
@@ -73,6 +73,15 @@ pub fn append_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
     f.write_all(bytes)
+}
+
+/// Reads a file of at most `max` bytes; `None` when missing or too big.
+pub fn read_bytes_bounded(path: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    f.take(max + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= max).then_some(bytes)
 }
 
 /// Reads a text file of at most `max` bytes; `None` when missing, too big or

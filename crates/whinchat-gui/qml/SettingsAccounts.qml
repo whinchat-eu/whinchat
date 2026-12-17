@@ -51,6 +51,10 @@ Item {
                 onSecurityRequested: security.show(model.accountId, "", model.label)
             }
         }
+        PlaceholderList {
+            Layout.fillWidth: true
+            onSignInRequested: root.addRequested()
+        }
         AppButton {
             glyph: "plus"
             kind: "primary"

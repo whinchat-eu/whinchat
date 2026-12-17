@@ -13,8 +13,10 @@ use futures::StreamExt;
 use whinchat_backend_selfhosted::TalkBackend;
 use whinchat_backend_selfhosted::test_support::backend;
 use whinchat_protocol::{
-    AccountId, AccountKind, Backend, BoxStream, ConnectionState, ConversationId, ConversationKind,
-    ErrorKind, Event, Presence, PrivacySettings, SecurityPolicy, SignInMethod,
+    AccountId, AccountKind, AttachmentChunk, AttachmentSource, AttachmentUpload, Backend,
+    BoxStream, ConnectionState, ConversationId, ConversationKind, ErrorKind, Event, Mention,
+    MessageId, OutgoingMessage, Presence, PrivacySettings, ReactionAction, SecurityPolicy,
+    SignInMethod,
 };
 
 struct Instance {
@@ -492,4 +494,352 @@ async fn the_login_flow_starts_and_stays_pending_until_the_person_agrees() {
     // Nobody agrees: the poll answers 404 and the sign-in keeps waiting.
     let waited = tokio::time::timeout(Duration::from_secs(5), b.complete_sign_in(&p, None)).await;
     assert!(waited.is_err(), "the sign-in must still be pending");
+}
+
+/// The id of the newest message with `text` in the room.
+async fn id_of(b: &TalkBackend, me: &AccountId, c: &ConversationId, text: &str) -> MessageId {
+    b.messages(me, c, 30)
+        .await
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|m| m.text == text)
+        .unwrap_or_else(|| panic!("no message {text}"))
+        .id
+}
+
+#[tokio::test]
+#[ignore = "needs the Talk test instance"]
+async fn the_server_offers_every_message_action() {
+    let i = instance!();
+    let (a, me) = i.alice();
+    a.conversations(&me, 5).await.unwrap();
+    let c = a.capabilities();
+    assert!(c.replies && c.mentions && c.people_search);
+    assert!(c.reactions && c.edit_messages && c.delete_messages);
+}
+
+#[tokio::test]
+#[ignore = "needs the Talk test instance"]
+async fn reply_edit_react_and_delete_round_trip() {
+    let i = instance!();
+    let (a, me) = i.alice();
+    a.conversations(&me, 5).await.unwrap();
+    let g = room(&a, &me, "Demo Group").await;
+
+    // A reply quotes its message.
+    let first = unique("question");
+    a.send_message(&me, &g, &first).await.unwrap();
+    let first_id = id_of(&a, &me, &g, &first).await;
+    let answer = unique("answer");
+    let reply = OutgoingMessage {
+        text: answer.clone(),
+        reply_to: Some(first_id.clone()),
+        mentions: vec![],
+    };
+    a.send_message_with(&me, &g, &reply).await.unwrap();
+    let answered = a
+        .messages(&me, &g, 30)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|m| m.text == answer)
+        .unwrap();
+    let quoted = answered.reply_to.expect("the reply names its parent");
+    assert_eq!(quoted.id, first_id);
+    assert_eq!(quoted.preview.as_deref(), Some(first.as_str()));
+
+    // An edit changes the text and marks the message.
+    let edited = unique("edited question");
+    a.edit_message(&me, &g, &first_id, &edited, &[])
+        .await
+        .unwrap();
+    let now = a.messages(&me, &g, 30).await.unwrap();
+    let m = now.iter().find(|m| m.id == first_id).unwrap();
+    assert_eq!(m.text, edited);
+    assert!(m.edited && !m.deleted);
+
+    // Reactions come and go; adding twice is fine.
+    let thumbs = "\u{1F44D}";
+    a.react(&me, &g, &first_id, thumbs, ReactionAction::Add)
+        .await
+        .unwrap();
+    a.react(&me, &g, &first_id, thumbs, ReactionAction::Add)
+        .await
+        .unwrap();
+    let now = a.messages(&me, &g, 30).await.unwrap();
+    let r = &now.iter().find(|m| m.id == first_id).unwrap().reactions;
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!(r[0].emoji == thumbs && r[0].count == 1 && r[0].mine);
+    a.react(&me, &g, &first_id, thumbs, ReactionAction::Remove)
+        .await
+        .unwrap();
+    let now = a.messages(&me, &g, 30).await.unwrap();
+    assert!(
+        now.iter()
+            .find(|m| m.id == first_id)
+            .unwrap()
+            .reactions
+            .is_empty()
+    );
+    // Not an emoji the server takes: nothing is sent.
+    let e = a
+        .react(&me, &g, &first_id, "\u{1F4A9}x", ReactionAction::Add)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InvalidInput);
+
+    // A delete leaves a tombstone without the text.
+    a.delete_message(&me, &g, &first_id).await.unwrap();
+    let now = a.messages(&me, &g, 30).await.unwrap();
+    let m = now.iter().find(|m| m.id == first_id).unwrap();
+    assert!(m.deleted && m.text.is_empty() && m.reactions.is_empty());
+    // A message that is not there cannot be touched.
+    let gone = MessageId("999999999".into());
+    assert_eq!(
+        a.delete_message(&me, &g, &gone).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        a.edit_message(&me, &g, &gone, "x", &[])
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Talk test instance"]
+async fn people_are_found_and_mentioned() {
+    let i = instance!();
+    let ((a, ida), (b, idb)) = (i.alice(), i.bob());
+    a.conversations(&ida, 5).await.unwrap();
+    let found = a.search_people(&ida, "bob", 10).await.unwrap();
+    let bob = found.iter().find(|p| p.id == idb).expect("bob is found");
+    assert!(!found.iter().any(|p| p.id == ida), "not oneself");
+
+    let g = room(&a, &ida, "Demo Group").await;
+    let shown = format!("@{}", bob.display_name);
+    let text = format!("{} {shown}", unique("hello"));
+    let start = text.chars().count() - shown.chars().count();
+    let m = OutgoingMessage {
+        text: text.clone(),
+        reply_to: None,
+        mentions: vec![Mention {
+            start,
+            len: shown.chars().count(),
+            account_or_user_id: idb.clone(),
+        }],
+    };
+    a.send_message_with(&ida, &g, &m).await.unwrap();
+    // Both sides read the mention back as a range of a person.
+    for (who, id) in [(&a, &ida), (&b, &idb)] {
+        let list = who.messages(id, &g, 30).await.unwrap();
+        let got = list
+            .iter()
+            .rev()
+            .find(|x| x.text.starts_with(&text[..10]))
+            .unwrap();
+        assert_eq!(got.text, text);
+        assert_eq!(got.mentions.len(), 1, "{:?}", got.mentions);
+        let at = &got.mentions[0];
+        assert_eq!(at.account_or_user_id, idb);
+        let range: String = got.text.chars().skip(at.start).take(at.len).collect();
+        assert_eq!(range, shown);
+    }
+    // Nothing typed: nothing found.
+    assert!(a.search_people(&ida, " ", 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs the Talk test instance"]
+async fn changes_arrive_as_events_on_the_other_side() {
+    let i = instance!();
+    let ((a, ida), (b, idb)) = (i.alice(), i.bob());
+    let g = room(&a, &ida, "Demo Group").await;
+    let mut sb = b.events(&idb).await.unwrap();
+    wait_for(&mut sb, |e| {
+        matches!(e, Event::Connection(ConnectionState::Connected))
+    })
+    .await;
+    let text = unique("watched");
+    a.send_message(&ida, &g, &text).await.unwrap();
+    wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Message(m) if m.text == text),
+    )
+    .await;
+    let id = id_of(&a, &ida, &g, &text).await;
+
+    let new = unique("watched, edited");
+    a.edit_message(&ida, &g, &id, &new, &[]).await.unwrap();
+    let Event::MessageEdited(m) = wait_for(
+        &mut sb,
+        |e| matches!(e, Event::MessageEdited(m) if m.id == id),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(m.text, new);
+    assert!(m.edited && !m.from_me);
+
+    a.react(&ida, &g, &id, "\u{1F44D}", ReactionAction::Add)
+        .await
+        .unwrap();
+    let Event::ReactionsChanged { reactions, .. } = wait_for(
+        &mut sb,
+        |e| matches!(e, Event::ReactionsChanged { message, .. } if *message == id),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(
+        reactions.iter().any(|r| r.count == 1 && !r.mine),
+        "{reactions:?}"
+    );
+
+    a.delete_message(&ida, &g, &id).await.unwrap();
+    wait_for(
+        &mut sb,
+        |e| matches!(e, Event::MessageDeleted { message, .. } if *message == id),
+    )
+    .await;
+}
+
+/// A 1x1 PNG, built by hand so that the test carries no binary file.
+fn tiny_png() -> Vec<u8> {
+    let mut v = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let chunk = |v: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+        v.extend((data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend(data);
+        v.extend(&body);
+        let mut crc = 0xFFFF_FFFFu32;
+        for b in &body {
+            crc ^= u32::from(*b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        v.extend((!crc).to_be_bytes());
+    };
+    chunk(&mut v, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+    // zlib: stored block with one filter byte and three zero samples, Adler-32 = 0x00040001.
+    chunk(
+        &mut v,
+        b"IDAT",
+        &[
+            0x78, 0x01, 0x01, 0x04, 0x00, 0xFB, 0xFF, 0, 0, 0, 0, 0x00, 0x04, 0x00, 0x01,
+        ],
+    );
+    chunk(&mut v, b"IEND", &[]);
+    v
+}
+
+async fn read_all(
+    mut s: BoxStream<'static, whinchat_protocol::Result<AttachmentChunk>>,
+) -> whinchat_protocol::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    while let Some(c) = s.next().await {
+        let c = c?;
+        assert_eq!(c.offset as usize, out.len());
+        out.extend(c.data);
+    }
+    Ok(out)
+}
+
+#[tokio::test]
+#[ignore = "needs the Talk test instance"]
+async fn an_attachment_goes_from_alice_to_bob() {
+    let i = instance!();
+    let (a, me) = i.alice();
+    let (b, bob) = i.bob();
+    let g = room(&a, &me, "Demo Group").await;
+    let png = tiny_png();
+    let name = format!("{}.png", unique("picture"));
+    let up = AttachmentUpload {
+        name: format!("../{name}"),
+        mime: "image/png".into(),
+        size: png.len() as u64,
+        bytes_source: AttachmentSource::Inline(png.clone()),
+    };
+    a.send_attachment(&me, &g, &up).await.unwrap();
+
+    // Bob sees the message with one attachment under a safe name.
+    let g_bob = room(&b, &bob, "Demo Group").await;
+    let msgs = b.messages(&bob, &g_bob, 10).await.unwrap();
+    let m = msgs
+        .iter()
+        .rev()
+        .find(|m| {
+            m.attachment_info
+                .iter()
+                .any(|x| x.size == Some(png.len() as u64))
+        })
+        .expect("the attachment message");
+    let info = &m.attachment_info[0];
+    assert!(!info.name.contains(['/', '\\']), "{}", info.name);
+    assert_eq!(info.mime, "image/png");
+    assert!(info.thumbnail_available);
+
+    // Bob downloads the very bytes, bounded and in order.
+    let s = b
+        .fetch_attachment(&bob, &g_bob, &info.id, 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(read_all(s).await.unwrap(), png);
+    // A bound below the size is refused, not cut off silently.
+    let e = match b.fetch_attachment(&bob, &g_bob, &info.id, 10).await {
+        Err(e) => e,
+        Ok(s) => read_all(s).await.unwrap_err(),
+    };
+    assert_eq!(e.kind(), ErrorKind::InvalidInput);
+    // The preview comes only on its own call.
+    let t = b
+        .fetch_thumbnail(&bob, &g_bob, &info.id, 1 << 20)
+        .await
+        .unwrap();
+    assert!(!read_all(t).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs the Talk test instance"]
+async fn attachment_limits_hold_against_the_real_server() {
+    let i = instance!();
+    let (a, me) = i.alice();
+    let g = room(&a, &me, "Demo Group").await;
+    let too_big = AttachmentUpload {
+        name: "big.bin".into(),
+        mime: "application/octet-stream".into(),
+        size: whinchat_protocol::MAX_ATTACHMENT_BYTES + 1,
+        bytes_source: AttachmentSource::Inline(Vec::new()),
+    };
+    assert_eq!(
+        a.send_attachment(&me, &g, &too_big)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    // Declared and real size must agree.
+    let lying = AttachmentUpload {
+        name: "lie.txt".into(),
+        mime: "text/plain".into(),
+        size: 100,
+        bytes_source: AttachmentSource::Inline(b"short".to_vec()),
+    };
+    assert_eq!(
+        a.send_attachment(&me, &g, &lying).await.unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    // Unknown attachment ids fail closed.
+    let bogus = whinchat_protocol::AttachmentId("d1:bogus".into());
+    assert!(a.fetch_attachment(&me, &g, &bogus, 1024).await.is_err());
 }

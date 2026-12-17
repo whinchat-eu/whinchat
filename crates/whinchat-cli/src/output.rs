@@ -174,6 +174,7 @@ mod tests {
             sent_at_ms: Some(1_800_000_000_000),
             attachments: vec!["a.txt".into()],
             from_me: false,
+            ..Default::default()
         }
     }
 

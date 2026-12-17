@@ -10,12 +10,20 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property bool compact: false
+    // The calendar button was used (it is there when an account offers a calendar).
+    signal calendarRequested
+    function focusFirst() {
+        allItem.forceActiveFocus()
+    }
     function closePopups() {
         areaMenu.close()
+        pauseMenu.close()
         dialogs.close()
     }
 
     color: Theme.rail
+    Accessible.role: Accessible.Pane
+    Accessible.name: App.tr("a11y-region-areas", App.revision)
 
     ColumnLayout {
         anchors.fill: parent
@@ -37,6 +45,7 @@ Rectangle {
                 width: parent.width
                 spacing: Theme.s1
                 RailItem {
+                    id: allItem
                     width: parent.width
                     compact: root.compact
                     glyph: "chat-circle-dots"
@@ -72,6 +81,28 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             onClicked: dialogs.add()
         }
+        IconButton {
+            visible: Calendar.available
+            glyph: "calendar-blank"
+            tip: App.tr("calendar-open", App.revision)
+            night: true
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: root.calendarRequested()
+        }
+        // The pause of the notifications; lit while it lasts.
+        IconButton {
+            glyph: "bell-slash"
+            tip: Notifications.pausedUntilMs > 0
+                ? App.trArgs("notify-paused-until", JSON.stringify({ time: Qt.formatTime(new Date(Notifications.pausedUntilMs), Locale.ShortFormat) }), App.revision)
+                : App.tr("notify-pause", App.revision)
+            night: true
+            iconColor: Notifications.pausedUntilMs > 0 ? Theme.accent : Theme.sidebarText
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: pauseMenu.popup()
+        }
+    }
+    PauseMenu {
+        id: pauseMenu
     }
 
     Menu {

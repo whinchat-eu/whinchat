@@ -9,6 +9,15 @@ Item {
     id: root
     property string filter: ""
     signal chosen(string accountId, string convId)
+    signal splitRequested(string accountId, string convId)
+
+    // The rows that pass the filter, in list order (key, accountId, convId, unread, muted).
+    property var shownRows: []
+    // The conversation in the second pane of the split view, if any.
+    readonly property string secondKey: {
+        const o = Util.parseObject(App.second)
+        return o ? o.key : ""
+    }
 
     // The badge with the account colour only makes sense with more than one account.
     readonly property bool multiAccount: accountCount.count > 1
@@ -17,16 +26,53 @@ Item {
     function focusList() {
         view.forceActiveFocus()
     }
+    function pick(i) {
+        if (i < 0 || i >= shownRows.length)
+            return false
+        view.currentIndex = i
+        chosen(shownRows[i].accountId, shownRows[i].convId)
+        return true
+    }
+    // Alt+Up and Alt+Down: the conversation above or below the selected one.
+    function step(delta) {
+        const at = shownRows.findIndex(r => r.key === App.currentKey)
+        return pick(at < 0 ? (delta > 0 ? 0 : shownRows.length - 1) : at + delta)
+    }
+    // Ctrl+Shift+U: the next conversation with unread messages (muted ones do not count),
+    // after the selected one, then from the top.
+    function nextUnread() {
+        const n = shownRows.length
+        const at = shownRows.findIndex(r => r.key === App.currentKey)
+        for (let k = 1; k <= n; k++) {
+            const i = (at + k + n) % n
+            if (shownRows[i].unread > 0 && !shownRows[i].muted)
+                return pick(i)
+        }
+        return false
+    }
+    // The row for "Open in split view" by key: the highlighted one, else the first that is not open.
+    function splitCandidate() {
+        const cur = view.currentIndex >= 0 ? shownRows[view.currentIndex] : null
+        if (cur && cur.key !== App.currentKey && cur.key !== secondKey)
+            return cur
+        return shownRows.find(r => r.key !== App.currentKey && r.key !== secondKey) || null
+    }
     function matches(row, text) {
         const f = text.trim().toLowerCase()
         return f === "" || row.title.toLowerCase().includes(f) || row.preview.toLowerCase().includes(f)
             || row.accountName.toLowerCase().includes(f)
     }
     function refilter() {
+        const out = []
         for (let i = 0; i < rows.items.count; i++) {
             const it = rows.items.get(i)
             it.inShown = matches(it.model, filter)
+            if (it.inShown) {
+                const m = it.model
+                out.push({ key: m.key, accountId: m.accountId, convId: m.convId, unread: m.unread, muted: m.muted })
+            }
         }
+        shownRows = out
     }
     onFilterChanged: refilter()
 
@@ -48,13 +94,21 @@ Item {
         delegate: ConversationItem {
             id: item
             required property int index
+            required property var model
             width: ListView.view.width
+            stale: model.stale === true
             showAccount: root.multiAccount
-            selected: key === App.currentKey
+            selected: key === App.currentKey || key === root.secondKey
             focused: view.activeFocus && ListView.isCurrentItem
             onActivated: {
                 view.currentIndex = index
                 root.chosen(accountId, convId)
+            }
+            onContextRequested: {
+                view.currentIndex = index
+                menu.accountId = accountId
+                menu.convId = convId
+                menu.popup()
             }
         }
     }
@@ -73,6 +127,27 @@ Item {
         ScrollBar.vertical: AppScrollBar { night: true }
         Keys.onReturnPressed: if (currentItem) currentItem.activated()
         Keys.onEnterPressed: if (currentItem) currentItem.activated()
+        Keys.onMenuPressed: if (currentItem) currentItem.contextRequested()
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier) && currentItem) {
+                currentItem.contextRequested()
+                event.accepted = true
+            }
+        }
+    }
+    Menu {
+        id: menu
+        property string accountId
+        property string convId
+        background: Rectangle {
+            radius: Theme.radiusM
+            color: Theme.card
+            border.color: Theme.line
+        }
+        MenuItem {
+            text: App.tr("view-split-open", App.revision)
+            onTriggered: root.splitRequested(menu.accountId, menu.convId)
+        }
     }
     EmptyState {
         anchors.centerIn: parent

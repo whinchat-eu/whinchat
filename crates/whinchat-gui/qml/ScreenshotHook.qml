@@ -23,9 +23,13 @@ Item {
     function openView(name, accountId) {
         switch (name) {
         case "settings": window.openSettings("general"); break
+        case "accounts": window.openSettings("accounts"); break
         case "accountSettings": window.openSettings("accounts", accountId); break
         case "dataSheet": window.openSettings("privacy", accountId); break
         case "trafficLog": window.openSettings("connections"); break
+        case "backup": window.openSettings("backup"); break
+        case "privacy": window.openSettings("privacy"); break
+        case "notifications": window.openSettings("notifications"); break
         case "security":
             if (App.currentKey !== "")
                 window.openSecurity(App.currentAccountId, App.currentConvId, App.currentTitle)
@@ -33,6 +37,8 @@ Item {
                 window.openSecurity(accountId, "", "")
             break
         case "addAccount": window.openAddAccount(); break
+        case "quickSwitcher": window.openQuickSwitcher(); break
+        case "shortcutHelp": window.openShortcutHelp(); break
         }
     }
 
@@ -61,6 +67,11 @@ Item {
                 const row = convs.items.get(hook.spec.open).model
                 App.selectConversation(row.accountId, row.convId)
                 hook.window.chatOpen = true
+            }
+            // The split view: the n-th conversation in the second pane.
+            if (hook.spec.split !== null && hook.spec.split !== undefined && hook.spec.split < convs.items.count) {
+                const row2 = convs.items.get(hook.spec.split).model
+                App.selectSecond(row2.accountId, row2.convId)
             }
             view.start()
         }

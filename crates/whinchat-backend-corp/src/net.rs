@@ -9,25 +9,20 @@
 //! by its method, host and the first segments of its path (no query), a
 //! token mint by its scope.
 
-use crate::instance::Scoped;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::PoisonError;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Instant;
 
 /// The log target of every timing line here.
 pub const TARGET: &str = "ost_net";
 
-/// Connections opened (TCP and TLS) by the clients that count them.
-static CONNECTIONS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
-/// Requests sent through [`TimedSend`].
-static REQUESTS: Scoped<AtomicU64> = Scoped::new(|| AtomicU64::new(0));
-
-/// How many connections the counted clients have opened so far.
+/// How many connections the counted clients of the current instance have
+/// opened so far (the counters belong to its
+/// [`Guard`](crate::security::Guard)).
 pub fn connections() -> u64 {
-    CONNECTIONS.load(Ordering::Relaxed)
+    crate::security::Guard::current().connections()
 }
 
 /// Whether the timing logs are on (debug level for [`TARGET`]).
@@ -62,21 +57,38 @@ pub fn describe(method: &reqwest::Method, url: &reqwest::Url) -> String {
 
 /// The connector layer that counts and times new connections
 /// (`reqwest::ClientBuilder::connector_layer`). A request that opens no
-/// connection went over one kept from before.
-#[derive(Clone, Copy, Default)]
-pub struct ConnectionLog;
+/// connection went over one kept from before. It counts for the guard its
+/// [`GuardLayer`] asks, so the number is the account's own.
+#[derive(Clone)]
+pub struct ConnectionLog {
+    source: Source,
+}
+
+impl ConnectionLog {
+    /// The log of the guard that `layer` asks.
+    #[must_use]
+    pub fn of(layer: &GuardLayer) -> Self {
+        Self {
+            source: layer.source.clone(),
+        }
+    }
+}
 
 impl<S> tower_layer::Layer<S> for ConnectionLog {
     type Service = ConnectionLogService<S>;
 
     fn layer(&self, inner: S) -> Self::Service {
-        ConnectionLogService { inner }
+        ConnectionLogService {
+            inner,
+            source: self.source.clone(),
+        }
     }
 }
 
 #[derive(Clone)]
 pub struct ConnectionLogService<S> {
     inner: S,
+    source: Source,
 }
 
 impl<S, R> tower_service::Service<R> for ConnectionLogService<S>
@@ -95,10 +107,11 @@ where
     fn call(&mut self, req: R) -> Self::Future {
         let started = Instant::now();
         let fut = self.inner.call(req);
+        let source = self.source.clone();
         Box::pin(async move {
             let r = fut.await;
             if r.is_ok() {
-                let n = CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
+                let n = source.guard().map_or(0, |g| g.count_connection());
                 tracing::debug!(
                     target: TARGET,
                     connection = n,
@@ -120,9 +133,14 @@ where
 /// The connector layer that holds every new connection to the
 /// [`Guard`](crate::security::Guard) of the instance it was made for: a
 /// connection without TLS (unless the policy allows it), to a host that is
-/// not in the data sheet, to a host of a feature that is switched off, or
-/// without the post-quantum key exchange the policy asks for is refused with
-/// a [`Refusal`](crate::security::Refusal) before it is opened. Any other is
+/// not in the data sheet or to a host of a feature that is switched off is
+/// refused with a [`Refusal`](crate::security::Refusal) before it is opened.
+/// A connection that is open but whose TLS handshake did not negotiate the
+/// post-quantum key exchange the policy asks for is refused right after the
+/// handshake, before hyper writes any request to it: the layer runs the
+/// inner connector inside [`whinchat_tls::observed`] and hands what the
+/// handshake negotiated to [`Guard::connected`](crate::security::Guard::connected),
+/// which also keeps it as the host's latest. Any other is
 /// logged as [`TrafficRecord`](whinchat_protocol::TrafficRecord)s: one when
 /// it opens (0 bytes) and one when it closes, with the bytes it carried
 /// (see [`crate::tcp_stats`] for where the counts come from). This is the
@@ -134,7 +152,25 @@ where
 /// layer was made for, not from the task that happens to run it: hyper
 /// finishes some connections on tasks of its own, which carry no instance.
 #[derive(Clone)]
-pub struct GuardLayer(Source);
+pub struct GuardLayer {
+    source: Source,
+    /// Close the connection once its handshake is checked and seen (see
+    /// [`Self::handshake_only`]).
+    handshake_only: bool,
+}
+
+/// What a [`GuardLayer::handshake_only`] connection fails with: nothing was
+/// sent over it.
+#[derive(Debug)]
+pub struct HandshakeOnly;
+
+impl std::fmt::Display for HandshakeOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the connection was closed after its TLS handshake")
+    }
+}
+
+impl std::error::Error for HandshakeOnly {}
 
 /// Where a layer finds its guard.
 #[derive(Clone)]
@@ -158,16 +194,35 @@ impl GuardLayer {
     /// A layer that asks `guard` (tests).
     #[must_use]
     pub fn fixed(guard: crate::security::Guard) -> Self {
-        Self(Source::Guard(guard))
+        Self {
+            source: Source::Guard(guard),
+            handshake_only: false,
+        }
+    }
+
+    /// A layer that asks `guard` like [`Self::fixed`] and then closes every
+    /// connection it opened, after the TLS handshake and before the
+    /// request: the client's request fails with [`HandshakeOnly`] and the
+    /// guard holds what the handshake negotiated
+    /// ([`Guard::latest_handshake`](crate::security::Guard::latest_handshake)).
+    #[must_use]
+    pub fn handshake_only(guard: crate::security::Guard) -> Self {
+        Self {
+            handshake_only: true,
+            ..Self::fixed(guard)
+        }
     }
 
     /// A layer that asks the guard of the current instance (see
     /// [`crate::instance`]), whichever task connects.
     #[must_use]
     pub fn for_current_instance() -> Self {
-        Self(Source::Instance(std::sync::Arc::downgrade(
-            &crate::instance::Instance::current(),
-        )))
+        Self {
+            source: Source::Instance(std::sync::Arc::downgrade(
+                &crate::instance::Instance::current(),
+            )),
+            handshake_only: false,
+        }
     }
 }
 
@@ -177,7 +232,8 @@ impl<S> tower_layer::Layer<S> for GuardLayer {
     fn layer(&self, inner: S) -> Self::Service {
         GuardService {
             inner,
-            source: self.0.clone(),
+            source: self.source.clone(),
+            handshake_only: self.handshake_only,
         }
     }
 }
@@ -186,6 +242,7 @@ impl<S> tower_layer::Layer<S> for GuardLayer {
 pub struct GuardService<S> {
     inner: S,
     source: Source,
+    handshake_only: bool,
 }
 
 /// How often the open connections' counters are read for their closing
@@ -205,17 +262,22 @@ struct Watched {
     last: (u64, u64),
 }
 
+/// The connections of one account's guard that wait for their closing
+/// record, and whether its watcher thread runs.
 #[derive(Default)]
-struct Watching {
+pub(crate) struct Watching {
     list: Vec<Watched>,
     /// A watcher thread is running.
     running: bool,
 }
 
-static WATCHING: std::sync::Mutex<Watching> = std::sync::Mutex::new(Watching {
-    list: Vec::new(),
-    running: false,
-});
+#[cfg(test)]
+impl Watching {
+    /// How many connections wait, and whether the watcher thread runs.
+    pub(crate) fn state(&self) -> (usize, bool) {
+        (self.list.len(), self.running)
+    }
+}
 
 /// Logs the opening of the connection `local` to `remote` (0 bytes) and,
 /// when the kernel says it is over, its closing with the bytes it last
@@ -231,7 +293,11 @@ pub(crate) fn watch_until_closed(
     remote: std::net::SocketAddr,
 ) {
     guard.record(&host, 0, 0);
-    let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+    let watcher = guard.clone();
+    let mut w = watcher
+        .watching()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     w.list.push(Watched {
         guard,
         host,
@@ -242,16 +308,22 @@ pub(crate) fn watch_until_closed(
     if !w.running {
         w.running = std::thread::Builder::new()
             .name("whinchat-connection-watch".into())
-            .spawn(watch_loop)
+            .spawn({
+                let watcher = watcher.clone();
+                move || watch_loop(&watcher)
+            })
             .is_ok();
     }
 }
 
-fn watch_loop() {
+fn watch_loop(guard: &crate::security::Guard) {
     loop {
         std::thread::sleep(WATCH_EVERY);
         let wanted: Vec<_> = {
-            let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut w = guard
+                .watching()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if w.list.is_empty() {
                 w.running = false;
                 return;
@@ -259,7 +331,10 @@ fn watch_loop() {
             w.list.iter().map(|c| (c.local, c.remote)).collect()
         };
         let counts = crate::tcp_stats::bytes_of(&wanted);
-        let mut w = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut w = guard
+            .watching()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         // (Connections are only added meanwhile, at the end: the first ones
         // are the ones that were looked at.)
         let mut done = Vec::new();
@@ -282,6 +357,26 @@ fn watch_loop() {
         for c in closed {
             c.guard.record(&c.host, c.last.0, c.last.1);
         }
+    }
+}
+
+/// The address readers of the connection guard, for the fuzzers in `fuzz/` only.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn target(printed: &str) {
+        let _ = super::target_of(printed);
+    }
+
+    pub fn url(raw: &str) {
+        if let Ok(u) = url::Url::parse(raw) {
+            let _ = super::public_https_url(&u);
+            let _ = super::describe(&reqwest::Method::GET, &u);
+        }
+    }
+
+    pub fn ip(ip: std::net::IpAddr) {
+        let _ = super::public_ip(ip);
     }
 }
 
@@ -345,6 +440,7 @@ where
     fn call(&mut self, req: R) -> Self::Future {
         let target = target_of(&format!("{req:?}"));
         let source = self.source.clone();
+        let handshake_only = self.handshake_only;
         // (The service that was polled ready is the one that is called.)
         let spare = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, spare);
@@ -352,8 +448,16 @@ where
             let (Some((scheme, host, port)), Some(guard)) = (target, source.guard()) else {
                 return Err(crate::security::Refusal::Unreadable.into());
             };
-            guard.check_connect(&scheme, &host, port).await?;
-            let conn = inner.call(req).await?;
+            guard.check_connect(&scheme, &host)?;
+            // (The handshake runs inside this future, so it is seen here
+            // even when hyper finishes the connection on a task of its own.)
+            let (conn, seen) = whinchat_tls::observed(inner.call(req)).await;
+            let conn = conn?;
+            guard.connected(&scheme, &host, port, seen)?;
+            if handshake_only {
+                guard.record(&host, 0, 0);
+                return Err(HandshakeOnly.into());
+            }
             let mut extras = http::Extensions::new();
             use hyper_util::client::legacy::connect::Connection as _;
             conn.connected().get_extras(&mut extras);
@@ -385,7 +489,7 @@ impl TimedSend for reqwest::RequestBuilder {
         let (client, request) = self.build_split();
         let request = request?;
         let what = describe(request.method(), request.url());
-        let n = REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
+        let n = crate::security::Guard::current().count_request();
         let conns = connections();
         let started = Instant::now();
         let r = client.execute(request).await;
@@ -645,7 +749,8 @@ mod tests {
         let ms = std::time::Duration::from_millis(1);
         let json = br#"{"videoBackgroundImages":[{"id":"a","src":"/a.jpg"}]}"#.repeat(20);
         let gz = gzip(&json);
-        let client = reqwest::Client::new();
+        // The app's clients do not decompress (`no_gzip`), whatever else the build turns on.
+        let client = reqwest::Client::builder().no_gzip().build().unwrap();
         // Said to be gzip (Teams' CDN, whatever was asked): inflated.
         let url = serve(
             "HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\nconnection: close",

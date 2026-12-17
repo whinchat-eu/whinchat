@@ -13,6 +13,11 @@ Item {
             sheet = false
             return
         }
+        if (id === "app") {   // the data sheet of the update check
+            sheet = true
+            sheetView.show("app", App.tr("sheet-app-name", App.revision))
+            return
+        }
         for (let i = 0; i < AccountsModel.rowCount(); i++) {
             if (AccountsModel.idAt(i) === id) {
                 sheet = true
@@ -76,6 +81,10 @@ Item {
             value: App.notificationHideContent
             onToggledTo: on => App.setNotificationHideContent(on)
         }
+        UpdateSettings {
+            Layout.fillWidth: true
+            onDataSheetRequested: root.showSheet("app")
+        }
         Txt {
             text: App.tr("privacy-accounts", App.revision)
             font.bold: true
@@ -106,7 +115,7 @@ Item {
                             accountColor: card.model.color
                             abbr: card.model.abbr
                             label: card.model.label
-                            size: 24
+                            size: Theme.px(24)
                             showAbbr: true
                         }
                         Txt {
