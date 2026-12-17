@@ -3,7 +3,7 @@
 //! escape tests (`tests/escape.rs`) run it and check the answer.
 //!
 //! ```text
-//! sandbox-probe <host|decoder|decoder-landlock> <enforce|off|log> <action> [args]
+//! sandbox-probe <host|decoder|decoder-landlock|plugin|plugin-landlock> <enforce|off|log> <action> [args]
 //! ```
 //!
 //! It prints `APPLIED <summary>`, then `ALLOWED`, `DENIED <errno>` or
@@ -58,12 +58,18 @@ fn raw(nr: libc::c_long) -> ExitCode {
 fn main() -> ExitCode {
     let a: Vec<String> = std::env::args().collect();
     let (Some(kind), Some(mode), Some(action)) = (a.get(1), a.get(2), a.get(3)) else {
-        eprintln!("usage: sandbox-probe <host|decoder> <enforce|off> <action> [args]");
+        eprintln!("usage: sandbox-probe <host|decoder|plugin> <enforce|off> <action> [args]");
         return ExitCode::from(2);
     };
     let arg = a.get(4).cloned().unwrap_or_default();
     let profile = match kind.as_str() {
         "decoder" => Profile::decoder(),
+        "plugin" => Profile::plugin_host(),
+        // The plugin host's Landlock rules with the host's system call list.
+        "plugin-landlock" => Profile {
+            syscalls: whinchat_sandbox::SyscallSet::Host("talk".into()),
+            ..Profile::plugin_host()
+        },
         // The decoder's Landlock rules with the host's system call list: what
         // Landlock alone refuses, because the filter would kill first.
         "decoder-landlock" => Profile {
@@ -211,6 +217,72 @@ fn main() -> ExitCode {
         "open-parent-fd" => io_outcome(std::fs::File::open(format!("/proc/{parent}/fd/{arg}"))),
         "open-parent-mem" => io_outcome(std::fs::File::open(format!("/proc/{parent}/mem"))),
         "open-parent-environ" => io_outcome(std::fs::read(format!("/proc/{parent}/environ"))),
+        // What a JIT does: map memory writable, write code, make it executable, run it.
+        "jit" => {
+            // SAFETY: maps one page, writes `ret` (x86-64) or `ret` (aarch64) and calls it.
+            unsafe {
+                let page = libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                );
+                if page == libc::MAP_FAILED {
+                    return outcome(false);
+                }
+                #[cfg(target_arch = "x86_64")]
+                let code: [u8; 1] = [0xc3];
+                #[cfg(target_arch = "aarch64")]
+                let code: [u8; 4] = [0xc0, 0x03, 0x5f, 0xd6];
+                std::ptr::copy_nonoverlapping(code.as_ptr(), page.cast::<u8>(), code.len());
+                if libc::mprotect(page, 4096, libc::PROT_READ | libc::PROT_EXEC) != 0 {
+                    return outcome(false);
+                }
+                let f: extern "C" fn() = std::mem::transmute(page);
+                f();
+            }
+            outcome(true)
+        }
+        // A thread (the epoch timer of the plugin host) and a trap handler (a wasm trap).
+        "thread" => io_outcome(std::thread::Builder::new().spawn(|| 7).map(|h| h.join())),
+        "trap-handler" => {
+            extern "C" fn on_segv(_: libc::c_int) {
+                // SAFETY: leaves at once; async-signal-safe.
+                unsafe { libc::_exit(0) };
+            }
+            // SAFETY: installs a handler and then faults on purpose; the handler exits 0.
+            unsafe {
+                let mut act: libc::sigaction = std::mem::zeroed();
+                act.sa_sigaction = on_segv as *const () as usize;
+                if libc::sigaction(libc::SIGSEGV, &raw const act, std::ptr::null_mut()) != 0 {
+                    return outcome(false);
+                }
+                std::ptr::write_volatile(std::ptr::null_mut::<u8>(), 1);
+            }
+            outcome(false)
+        }
+        // Many processes at once: the first fork is the end of it.
+        "fork-bomb" => {
+            for _ in 0..64 {
+                // SAFETY: the child (if there is one) leaves at once.
+                let pid = unsafe { libc::fork() };
+                if pid == 0 {
+                    // SAFETY: leaving the child.
+                    unsafe { libc::_exit(0) };
+                }
+                if pid < 0 {
+                    return outcome(false);
+                }
+            }
+            outcome(true)
+        }
+        // Memory beyond the cap of the profile.
+        "alloc" => {
+            let n: usize = arg.parse().unwrap_or(0);
+            outcome(std::panic::catch_unwind(|| vec![1u8; n].len()).is_ok())
+        }
         "state" => {
             // SAFETY: queries.
             let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE) };

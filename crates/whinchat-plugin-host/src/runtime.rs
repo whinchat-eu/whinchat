@@ -5,7 +5,7 @@
 //! * exports `memory`, `alloc(size: i32) -> i32` and `handle(ptr: i32, len: i32) -> i64`;
 //! * the host calls `alloc`, writes the request there, calls `handle`; the result packs
 //!   the response as `(ptr << 32) | len`;
-//! * imports are only those of [`crate::host`]; a module that imports anything else (WASI
+//! * imports are only those of [`whinchat_plugins::host`]; a module that imports anything else (WASI
 //!   included) does not instantiate.
 //!
 //! Every call gets a fresh instance (no state leaks between calls) with a fuel budget, an
@@ -23,12 +23,12 @@ use wasmtime::{
     Trap, TypedFunc,
 };
 
-use crate::host::{
+use whinchat_plugins::host::{
     ERR_DENIED, ERR_LIMIT, ERR_MEMORY, ERR_PROVIDER, ERR_TOO_LARGE, ERR_URL, HttpProvider,
     MAX_URL_BYTES, check_url,
 };
-use crate::manifest::{Manifest, Permission};
-use crate::registry::LoadedPlugin;
+use whinchat_plugins::manifest::{Manifest, Permission};
+use whinchat_plugins::registry::LoadedPlugin;
 
 const TICK: Duration = Duration::from_millis(10);
 
@@ -143,7 +143,7 @@ impl Runtime {
         &self.limits
     }
 
-    /// Compiles the module of a plugin whose hash was checked by [`crate::scan`]. Binary
+    /// Compiles the module of a plugin whose hash was checked by [`whinchat_plugins::scan`]. Binary
     /// modules only (the text format is not compiled in).
     pub fn load(&self, plugin: &LoadedPlugin) -> Result<Plugin, Error> {
         self.load_bytes(plugin.manifest.clone(), &plugin.module)

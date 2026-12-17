@@ -239,6 +239,8 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         allow(DECODER);
         return r;
     }
+    // The plugin host is CORE without the host's file and socket calls: its
+    // pipes are standard input and output, which it holds already.
     allow(CORE);
     allow(ARCH_ONLY);
     if let SyscallSet::Host(backend) = set {

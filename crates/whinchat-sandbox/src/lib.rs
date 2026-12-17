@@ -1,7 +1,8 @@
 //! A sandbox that a process puts on itself, before it touches untrusted data.
 //!
-//! Used by `whinchat-host` (one profile per backend) and by
-//! `whinchat-decoder` (no files, no network). On Linux it combines:
+//! Used by `whinchat-host` (one profile per backend), by
+//! `whinchat-decoder` (no files, no network) and by `whinchat-plugin-host`
+//! (no files, no network, a JIT's memory and signal needs). On Linux it combines:
 //!
 //! - Landlock: file system access only below the listed paths, TCP connect only
 //!   to the listed ports, no abstract-socket and no signal contact outside the

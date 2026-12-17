@@ -1,19 +1,18 @@
-//! The one object an application needs: the on/off switch (default OFF), the plugin folder,
-//! the user's permission decisions, and the calls. While the feature is off nothing is read
-//! from the plugin folder, no runtime exists and every call is refused.
+//! The state an application keeps about plugins: the master switch (default OFF), which plugins
+//! the user enabled, the plugin folder, and the user's permission decisions. It runs no
+//! plugin: calls go to the plugin's own sandboxed process (`whinchat-plugin-host`, started
+//! through `whinchat_ipc::plugin`). While the feature is off nothing is read from the plugin
+//! folder and every query is refused.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::gif::{self, GifHit};
-use crate::host::HttpProvider;
-use crate::manifest::{Manifest, Permission};
+use crate::manifest::{Manifest, Permission, hex};
 use crate::permissions::{self, PermissionStore};
 use crate::registry::{self, LoadedPlugin};
-use crate::runtime::{CallContext, Limits, Plugin, Runtime};
 
 #[derive(Debug)]
 pub enum Error {
@@ -21,7 +20,6 @@ pub enum Error {
     Disabled,
     UnknownPlugin,
     Permission(permissions::Error),
-    Gif(gif::Error),
     Io(std::io::Error),
 }
 
@@ -31,7 +29,6 @@ impl fmt::Display for Error {
             Error::Disabled => write!(f, "plugins (experimental) are switched off"),
             Error::UnknownPlugin => write!(f, "no such plugin"),
             Error::Permission(e) => write!(f, "{e}"),
-            Error::Gif(e) => write!(f, "{e}"),
             Error::Io(e) => write!(f, "settings file: {e}"),
         }
     }
@@ -44,6 +41,10 @@ impl std::error::Error for Error {}
 struct Settings {
     #[serde(default)]
     enabled: bool,
+    /// The plugins the user switched on, with the SHA-256 (hex) of the module they saw: a
+    /// changed module is off again.
+    #[serde(default)]
+    plugins: BTreeMap<String, String>,
 }
 
 /// What the UI shows about one plugin.
@@ -55,22 +56,21 @@ pub struct PluginInfo {
     pub declared: Vec<Permission>,
     pub granted: Vec<Permission>,
     pub hosts: Vec<String>,
+    /// The user switched this plugin on (for the module as it is now).
+    pub enabled: bool,
 }
 
 pub struct PluginManager {
     plugin_dir: PathBuf,
     settings_path: PathBuf,
-    enabled: bool,
+    settings: Settings,
     permissions: PermissionStore,
-    http: Arc<dyn HttpProvider>,
-    limits: Limits,
     /// Present only while enabled.
     active: Option<Active>,
 }
 
 struct Active {
-    runtime: Runtime,
-    plugins: Vec<(LoadedPlugin, Option<Plugin>)>,
+    plugins: Vec<LoadedPlugin>,
     problems: Vec<String>,
 }
 
@@ -78,12 +78,12 @@ impl PluginManager {
     /// `plugin_dir`: the user's plugin folder. `state_dir`: where `settings.json` (the
     /// switch) and `permissions.json` live (created when first written). A damaged settings
     /// file means OFF; a damaged permission file means nothing granted.
-    pub fn open(plugin_dir: &Path, state_dir: &Path, http: Arc<dyn HttpProvider>) -> Self {
+    pub fn open(plugin_dir: &Path, state_dir: &Path) -> Self {
         let settings_path = state_dir.join("settings.json");
-        let enabled = std::fs::read(&settings_path)
+        let settings = std::fs::read(&settings_path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
-            .is_some_and(|s| s.enabled);
+            .unwrap_or_default();
         let perm_path = state_dir.join("permissions.json");
         // A damaged file means nothing granted; the next decision of the user replaces it.
         let permissions = PermissionStore::open(&perm_path)
@@ -91,55 +91,49 @@ impl PluginManager {
         let mut m = Self {
             plugin_dir: plugin_dir.to_path_buf(),
             settings_path,
-            enabled: false,
+            settings,
             permissions,
-            http,
-            limits: Limits::default(),
             active: None,
         };
-        if enabled {
-            m.activate();
+        if m.settings.enabled {
+            m.rescan();
         }
         m
     }
 
     pub fn enabled(&self) -> bool {
-        self.enabled
+        self.settings.enabled
     }
 
     pub fn set_enabled(&mut self, on: bool) -> Result<(), Error> {
-        if let Some(dir) = self.settings_path.parent() {
-            std::fs::create_dir_all(dir).map_err(Error::Io)?;
-        }
-        let json =
-            serde_json::to_vec(&Settings { enabled: on }).map_err(|e| Error::Io(e.into()))?;
-        std::fs::write(&self.settings_path, json).map_err(Error::Io)?;
+        self.settings.enabled = on;
+        self.save()?;
         if on {
-            self.activate();
+            self.rescan();
         } else {
-            self.enabled = false;
             self.active = None;
         }
         Ok(())
     }
 
-    fn activate(&mut self) {
-        self.enabled = true;
-        let (found, bad) = registry::scan(&self.plugin_dir);
-        let mut problems: Vec<String> = bad.iter().map(ToString::to_string).collect();
-        match Runtime::new(self.limits.clone()) {
-            Ok(runtime) => {
-                self.active = Some(Active {
-                    runtime,
-                    plugins: found.into_iter().map(|p| (p, None)).collect(),
-                    problems,
-                });
-            }
-            Err(e) => {
-                problems.push(e.to_string());
-                self.enabled = false;
-            }
+    /// Reads the plugin folder again (while on).
+    pub fn rescan(&mut self) {
+        if !self.settings.enabled {
+            return;
         }
+        let (found, bad) = registry::scan(&self.plugin_dir);
+        self.active = Some(Active {
+            plugins: found,
+            problems: bad.iter().map(ToString::to_string).collect(),
+        });
+    }
+
+    fn save(&self) -> Result<(), Error> {
+        if let Some(dir) = self.settings_path.parent() {
+            std::fs::create_dir_all(dir).map_err(Error::Io)?;
+        }
+        let json = serde_json::to_vec(&self.settings).map_err(|e| Error::Io(e.into()))?;
+        std::fs::write(&self.settings_path, json).map_err(Error::Io)
     }
 
     /// Plugins found (empty while off).
@@ -149,15 +143,20 @@ impl PluginManager {
         };
         a.plugins
             .iter()
-            .map(|(p, _)| PluginInfo {
+            .map(|p| PluginInfo {
                 name: p.manifest.name.clone(),
                 version: p.manifest.version.clone(),
                 description: p.manifest.description.clone(),
                 declared: p.manifest.permissions.iter().copied().collect(),
                 granted: self.permissions.granted(&p.manifest).into_iter().collect(),
                 hosts: p.manifest.hosts.clone(),
+                enabled: self.plugin_enabled(&p.manifest),
             })
             .collect()
+    }
+
+    fn plugin_enabled(&self, m: &Manifest) -> bool {
+        self.settings.plugins.get(&m.name).map(String::as_str) == Some(&*hex(&m.sha256))
     }
 
     /// Folders that did not check out (bad manifest, hash mismatch, ...).
@@ -165,67 +164,58 @@ impl PluginManager {
         self.active.as_ref().map_or(&[], |a| &a.problems)
     }
 
+    /// Switches one plugin on or off. Off also forgets nothing else: the grants stay.
+    pub fn set_plugin_enabled(&mut self, name: &str, on: bool) -> Result<(), Error> {
+        let m = self.plugin(name)?.manifest.clone();
+        if on {
+            self.settings.plugins.insert(m.name, hex(&m.sha256));
+        } else {
+            self.settings.plugins.remove(name);
+        }
+        self.save()
+    }
+
     pub fn grant(&mut self, name: &str, permission: Permission) -> Result<(), Error> {
-        let m = self.manifest(name)?;
+        let m = self.plugin(name)?.manifest.clone();
         self.permissions
             .grant(&m, permission)
             .map_err(Error::Permission)
     }
 
     pub fn revoke(&mut self, name: &str, permission: Permission) -> Result<(), Error> {
-        self.manifest(name)?;
+        self.plugin(name)?;
         self.permissions
             .revoke(name, permission)
             .map_err(Error::Permission)
     }
 
-    fn manifest(&self, name: &str) -> Result<Manifest, Error> {
+    /// A found plugin by name (manifest and the module bytes whose hash was checked).
+    pub fn plugin(&self, name: &str) -> Result<&LoadedPlugin, Error> {
         let a = self.active.as_ref().ok_or(Error::Disabled)?;
         a.plugins
             .iter()
-            .find(|(p, _)| p.manifest.name == name)
-            .map(|(p, _)| p.manifest.clone())
+            .find(|p| p.manifest.name == name)
             .ok_or(Error::UnknownPlugin)
     }
 
-    /// GIF search through the named plugin.
-    pub fn search_gifs(&mut self, name: &str, query: &str) -> Result<Vec<GifHit>, Error> {
-        let a = self.active.as_mut().ok_or(Error::Disabled)?;
-        let slot = a
-            .plugins
-            .iter_mut()
-            .find(|(p, _)| p.manifest.name == name)
-            .ok_or(Error::UnknownPlugin)?;
-        if slot.1.is_none() {
-            slot.1 = Some(
-                a.runtime
-                    .load(&slot.0)
-                    .map_err(|e| Error::Gif(gif::Error::Run(e)))?,
-            );
+    /// What a call of `name` may use right now: the permissions the user granted (never
+    /// more than the manifest declares), and only for an enabled plugin.
+    pub fn granted_for_call(&self, name: &str) -> Result<BTreeSet<Permission>, Error> {
+        let p = self.plugin(name)?;
+        if !self.plugin_enabled(&p.manifest) {
+            return Ok(BTreeSet::new());
         }
-        let plugin = slot.1.as_ref().ok_or(Error::UnknownPlugin)?;
-        let ctx = CallContext {
-            granted: self.permissions.granted(&slot.0.manifest),
-            http: self.http.clone(),
-        };
-        gif::search(&a.runtime, plugin, &ctx, query).map_err(Error::Gif)
+        Ok(self.permissions.granted(&p.manifest))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::NoNetwork;
 
-    /// A plugin that answers every request with an empty result list.
+    /// A plugin folder; the module is never run here, so any bytes do.
     fn install(dir: &Path, name: &str, perms: &str) {
-        let wasm = wat::parse_str(
-            r#"(module (memory (export "memory") 1)
-  (data (i32.const 2048) "{\"results\":[]}")
-  (func (export "alloc") (param i32) (result i32) (i32.const 1024))
-  (func (export "handle") (param i32 i32) (result i64) (i64.const 0x000008000000000e)))"#,
-        )
-        .unwrap();
+        let wasm = format!("\0asm demo module of {name}").into_bytes();
         let f = dir.join(name);
         std::fs::create_dir_all(&f).unwrap();
         std::fs::write(f.join("m.wasm"), &wasm).unwrap();
@@ -244,27 +234,63 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (plugins, state) = (d.path().join("plugins"), d.path().join("state"));
         install(&plugins, "demo", "");
-        let mut m = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        let mut m = PluginManager::open(&plugins, &state);
         assert!(!m.enabled());
         assert!(m.plugins().is_empty() && m.problems().is_empty());
-        assert!(matches!(m.search_gifs("demo", "cat"), Err(Error::Disabled)));
+        assert!(matches!(m.plugin("demo"), Err(Error::Disabled)));
         assert!(matches!(
             m.grant("demo", Permission::Log),
             Err(Error::Disabled)
         ));
-        // Switch on: found, runs, and the switch is remembered.
+        // Switch on: found, and the switch is remembered.
         m.set_enabled(true).unwrap();
         assert_eq!(m.plugins().len(), 1);
-        assert!(m.search_gifs("demo", "cat").unwrap().is_empty());
-        assert!(matches!(
-            m.search_gifs("nope", "cat"),
-            Err(Error::UnknownPlugin)
-        ));
-        assert!(PluginManager::open(&plugins, &state, Arc::new(NoNetwork)).enabled());
+        assert!(m.plugin("demo").is_ok());
+        assert!(matches!(m.plugin("nope"), Err(Error::UnknownPlugin)));
+        assert!(PluginManager::open(&plugins, &state).enabled());
         // Off again: forgotten at once, and stays off after a restart.
         m.set_enabled(false).unwrap();
         assert!(m.plugins().is_empty());
-        assert!(!PluginManager::open(&plugins, &state, Arc::new(NoNetwork)).enabled());
+        assert!(!PluginManager::open(&plugins, &state).enabled());
+    }
+
+    #[test]
+    fn a_plugin_is_off_until_the_user_switches_it_on_and_a_new_module_is_off_again() {
+        let d = tempfile::tempdir().unwrap();
+        let (plugins, state) = (d.path().join("plugins"), d.path().join("state"));
+        install(&plugins, "demo", r#","permissions":["log"]"#);
+        let mut m = PluginManager::open(&plugins, &state);
+        m.set_enabled(true).unwrap();
+        m.grant("demo", Permission::Log).unwrap();
+        assert!(!m.plugins()[0].enabled);
+        // Granted but not switched on: a call may use nothing.
+        assert!(m.granted_for_call("demo").unwrap().is_empty());
+        m.set_plugin_enabled("demo", true).unwrap();
+        assert!(m.plugins()[0].enabled);
+        assert_eq!(
+            m.granted_for_call("demo").unwrap(),
+            BTreeSet::from([Permission::Log])
+        );
+        assert!(PluginManager::open(&plugins, &state).plugins()[0].enabled);
+        assert!(matches!(
+            m.set_plugin_enabled("nope", true),
+            Err(Error::UnknownPlugin)
+        ));
+        // The module changes (and the manifest is re-hashed): off again, nothing granted.
+        install(&plugins, "demo", r#","permissions":["log"],"description":"v2""#);
+        std::fs::write(plugins.join("demo/m.wasm"), b"\0asm other").unwrap();
+        let bytes = std::fs::read(plugins.join("demo/m.wasm")).unwrap();
+        let manifest = std::fs::read_to_string(plugins.join("demo/manifest.json")).unwrap();
+        let old = registry::sha256_hex(b"\0asm demo module of demo");
+        std::fs::write(
+            plugins.join("demo/manifest.json"),
+            manifest.replace(&old, &registry::sha256_hex(&bytes)),
+        )
+        .unwrap();
+        m.rescan();
+        let p = &m.plugins()[0];
+        assert!(!p.enabled && p.granted.is_empty());
+        m.set_plugin_enabled("demo", false).unwrap();
     }
 
     #[test]
@@ -273,7 +299,7 @@ mod tests {
         let (plugins, state) = (d.path().join("plugins"), d.path().join("state"));
         install(&plugins, "demo", r#","permissions":["log"]"#);
         install(&plugins, "other", "");
-        let mut m = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        let mut m = PluginManager::open(&plugins, &state);
         m.set_enabled(true).unwrap();
         assert!(matches!(
             m.grant("other", Permission::Log),
@@ -288,7 +314,7 @@ mod tests {
                 .granted
         };
         assert_eq!(granted(&m), [Permission::Log]);
-        let m2 = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        let m2 = PluginManager::open(&plugins, &state);
         assert_eq!(granted(&m2), [Permission::Log]);
         m.revoke("demo", Permission::Log).unwrap();
         assert!(granted(&m).is_empty());
@@ -301,11 +327,14 @@ mod tests {
         install(&plugins, "demo", r#","permissions":["log"]"#);
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(state.join("permissions.json"), b"garbage").unwrap();
-        let mut m = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        let mut m = PluginManager::open(&plugins, &state);
         m.set_enabled(true).unwrap();
         assert!(m.plugins()[0].granted.is_empty());
         m.grant("demo", Permission::Log).unwrap();
-        let m2 = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        let m2 = PluginManager::open(&plugins, &state);
+        assert_eq!(m2.plugins().len(), 0, "off: nothing is read");
+        let mut m2 = m2;
+        m2.set_enabled(true).unwrap();
         assert_eq!(m2.plugins()[0].granted, [Permission::Log]);
     }
 
@@ -317,8 +346,11 @@ mod tests {
             b"{\"enabled\":true,\"x\":1}",
         )
         .unwrap();
-        assert!(!PluginManager::open(&d.path().join("p"), d.path(), Arc::new(NoNetwork)).enabled());
+        assert!(!PluginManager::open(&d.path().join("p"), d.path()).enabled());
         std::fs::write(d.path().join("settings.json"), b"garbage").unwrap();
-        assert!(!PluginManager::open(&d.path().join("p"), d.path(), Arc::new(NoNetwork)).enabled());
+        assert!(!PluginManager::open(&d.path().join("p"), d.path()).enabled());
+        // The older file with the switch only still reads.
+        std::fs::write(d.path().join("settings.json"), b"{\"enabled\":true}").unwrap();
+        assert!(PluginManager::open(&d.path().join("p"), d.path()).enabled());
     }
 }

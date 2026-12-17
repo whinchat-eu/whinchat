@@ -22,6 +22,10 @@ pub enum SyscallSet {
     Host(String),
     /// Reading and writing two pipes and computing: the decoder.
     Decoder,
+    /// The plugin host: the decoder's pipes plus what a WebAssembly JIT needs
+    /// (executable mappings, signal handlers for traps, a timer thread). Still no
+    /// file, no socket, no new process.
+    PluginHost,
 }
 
 /// What the profile of a host needs to know about its start.
@@ -197,6 +201,20 @@ impl Profile {
             syscalls: SyscallSet::Decoder,
             max_open_files: 16,
             address_space: 2 << 30,
+        }
+    }
+
+    /// The plugin host (`whinchat-plugin-host`): no file (the module arrives on the
+    /// pipe), no socket, no network, no new process; its `http_get` is a request
+    /// over the pipe that the interface answers. The address-space cap leaves room
+    /// for the compiler and the instance (16 MiB of linear memory).
+    #[must_use]
+    pub fn plugin_host() -> Self {
+        Self {
+            name: "plugin-host".into(),
+            syscalls: SyscallSet::PluginHost,
+            address_space: 4 << 30,
+            ..Self::decoder()
         }
     }
 
@@ -489,6 +507,15 @@ mod tests {
         .unwrap();
         assert!(!p.scope_abstract_unix);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_plugin_host_has_no_rights_at_all() {
+        let d = Profile::plugin_host();
+        assert!(d.rw_dirs.is_empty() && d.ro_paths.is_empty() && d.unix_sockets.is_empty());
+        assert!(d.rw_files.is_empty() && d.list_dirs.is_empty());
+        assert_eq!(d.net, NetPolicy::None);
+        assert_eq!(d.syscalls, SyscallSet::PluginHost);
     }
 
     #[test]

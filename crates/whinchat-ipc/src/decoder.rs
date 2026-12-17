@@ -212,7 +212,7 @@ pub fn encode<T: Serialize>(value: &T, max: usize) -> Result<Vec<u8>, FrameError
     Ok(out)
 }
 
-fn frame_len(head: [u8; 4], max: usize) -> Result<usize, FrameError> {
+pub(crate) fn frame_len(head: [u8; 4], max: usize) -> Result<usize, FrameError> {
     let len = u32::from_be_bytes(head) as usize;
     if len == 0 || len > max {
         return Err(FrameError::BadLength(len));
@@ -220,7 +220,7 @@ fn frame_len(head: [u8; 4], max: usize) -> Result<usize, FrameError> {
     Ok(len)
 }
 
-fn payload<T: DeserializeOwned>(payload: &[u8]) -> Result<T, FrameError> {
+pub(crate) fn payload<T: DeserializeOwned>(payload: &[u8]) -> Result<T, FrameError> {
     let (v, rest) =
         postcard::take_from_bytes(payload).map_err(|e| FrameError::Malformed(e.to_string()))?;
     if !rest.is_empty() {

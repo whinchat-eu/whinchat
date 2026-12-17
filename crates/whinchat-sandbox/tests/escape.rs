@@ -176,6 +176,14 @@ impl Out {
         assert_eq!(self.code, Some(0), "{self:?}");
     }
 
+    /// The call worked, or failed because the file is not on this machine (not the sandbox).
+    fn allowed_or_missing(&self) {
+        assert!(
+            self.stdout.contains("ALLOWED") || self.stdout.contains("DENIED 2\n"),
+            "{self:?}"
+        );
+    }
+
     /// The call failed with `errno` (not killed).
     fn denied(&self, errno: i32) {
         self.applied();
@@ -617,4 +625,134 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
             .unwrap(),
         "synthetic other account"
     );
+}
+
+/// The plugin host: the sandbox of the process that compiles and runs untrusted
+/// WebAssembly. It computes, makes code (a JIT), handles its own traps and runs
+/// one timer thread; it has no file, no socket and no way to start a process.
+#[test]
+fn the_plugin_host_has_no_network_no_files_and_no_processes() {
+    if !can("the_plugin_host_has_no_network_no_files_and_no_processes", 1) {
+        return;
+    }
+    let w = World::new("plugin");
+    let p = |action: &str, arg: &str| w.run("plugin", "enforce", action, arg, &[]);
+    // Not even a socket (any family): the filter ends the process.
+    for spec in ["2:1", "2:2", "1:1", "10:1", "16:3:0", "17:3"] {
+        p("socket", spec).killed();
+    }
+    // Nothing is connected to, listened on or resolved.
+    let (_srv, port) = listener();
+    p("connect", &format!("127.0.0.1:{port}")).killed();
+    p("listen", "127.0.0.1:0").killed();
+    p("resolve", "plugin.example.invalid:443").killed();
+    p("unix-connect", &w.path("no-bus")).killed();
+    // Not even a file: opening one is no call the filter knows.
+    for t in [
+        "/etc/passwd",
+        "/proc/self/maps",
+        "/dev/null",
+        "/dev/urandom",
+        "/proc/self/environ",
+    ] {
+        p("read", t).killed();
+    }
+    p("read", &w.path("home/.ssh/id_test")).killed();
+    p("write", &w.path("outside/x")).killed();
+    p("mkdir", &w.path("outside/d")).killed();
+    p("list", w.root.to_str().unwrap()).killed();
+    // No program, no new process, no fork bomb.
+    for sh in ["/bin/sh", "/usr/bin/sh"] {
+        if Path::new(sh).exists() {
+            p("exec", sh).killed();
+        }
+    }
+    p("fork", "").killed();
+    p("fork-bomb", "").killed();
+    p("unshare-user", "").killed();
+    // The supervisor and its files stay out of reach.
+    p("ptrace-parent", "").killed();
+    p("kill-parent", "").killed();
+    p("open-parent-mem", "").killed();
+    p("open-parent-environ", "").killed();
+    // Dangerous calls and limits that cannot be raised.
+    let outside = w.path("outside");
+    for (action, arg) in [
+        ("mount", outside.as_str()),
+        ("io_uring", ""),
+        ("bpf", ""),
+        ("keyctl", ""),
+        ("personality", ""),
+        ("process_vm_readv", ""),
+        ("userfaultfd", ""),
+        ("kexec_load", ""),
+        ("raise-nofile", ""),
+    ] {
+        p(action, arg).killed();
+    }
+    // The control: without the sandbox the same file and network attempts work.
+    let c = |action: &str, arg: &str| w.run("plugin", "off", action, arg, &[]);
+    c("read", "/etc/hostname").allowed_or_missing();
+    c("connect", &format!("127.0.0.1:{port}")).allowed();
+}
+
+#[test]
+fn the_plugin_host_keeps_what_a_wasm_engine_needs() {
+    if !can("the_plugin_host_keeps_what_a_wasm_engine_needs", 1) {
+        return;
+    }
+    let w = World::new("plugin-jit");
+    let p = |action: &str, arg: &str| w.run("plugin", "enforce", action, arg, &[]);
+    // Executable memory for generated code, a timer thread, a signal handler for
+    // traps, and allocation below the cap.
+    p("jit", "").allowed();
+    p("thread", "").allowed();
+    p("alloc", "1048576").allowed();
+    // The handler runs and exits 0 (a fault the process handles itself is not a kill).
+    let t = p("trap-handler", "");
+    t.applied();
+    assert_eq!((t.code, t.signal), (Some(0), None), "{t:?}");
+    // Allocation beyond the address-space cap fails inside the process instead of
+    // taking the machine (the allocator aborts: a signal, not a success).
+    let big = p("alloc", &(8u64 << 30).to_string());
+    big.applied();
+    assert!(
+        big.signal.is_some() || !big.stdout.contains("ALLOWED"),
+        "{big:?}"
+    );
+    let st = p("state", "");
+    assert!(
+        st.stdout.contains("dumpable=0 core=0/0") && st.stdout.contains("nofile=16"),
+        "{st:?}"
+    );
+    assert!(st.stdout.contains("nnp=1"), "{st:?}");
+}
+
+#[test]
+fn the_plugin_hosts_landlock_rules_alone_refuse_files_and_network() {
+    if !can(
+        "the_plugin_hosts_landlock_rules_alone_refuse_files_and_network",
+        1,
+    ) {
+        return;
+    }
+    let w = World::new("plugin-landlock");
+    let l = |action: &str, arg: &str| w.run("plugin-landlock", "enforce", action, arg, &[]);
+    for t in [
+        "/etc/passwd",
+        "/proc/self/maps",
+        "/dev/null",
+        "/",
+        "/usr/lib",
+    ] {
+        l("read", t).denied(libc::EACCES);
+    }
+    l("read", &w.path("home/.ssh/id_test")).denied(libc::EACCES);
+    l("write", &w.path("outside/x")).denied(libc::EACCES);
+    l("list", w.root.to_str().unwrap()).denied(libc::EACCES);
+    if whinchat_sandbox::landlock_abi() >= 4 {
+        let (_srv, port) = listener();
+        l("connect", &format!("127.0.0.1:{port}")).denied(libc::EACCES);
+        l("listen", "127.0.0.1:0").denied(libc::EACCES);
+    }
 }
