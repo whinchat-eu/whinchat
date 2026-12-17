@@ -281,7 +281,7 @@ impl Cache {
         {
             let mut convs = BTreeMap::new();
             let mut dead = 0usize;
-            let (store, report) = AccountStore::open(dir, account, rec.key.clone(), &mut |r| {
+            let (mut store, report) = AccountStore::open(dir, account, rec.key.clone(), &mut |r| {
                 self.apply(account, r, &mut convs, &mut dead);
             })
             .map_err(|_| ())?;
@@ -292,6 +292,16 @@ impl Cache {
                 return self.create_account(account, dir, rec.key, 0, true);
             }
             let rolled_back = report.last_seq < rec.counter;
+            if rolled_back {
+                // The files are older than the keyring says: nothing of them is used. New
+                // records count on from the keyring's number, so the next start does not
+                // take them for a rollback again.
+                self.index_write().remove_account(account);
+                convs.clear();
+                dead = 0;
+                store.skip_to(rec.counter);
+                let _ = store.rewrite(&[]);
+            }
             return Ok(Acct {
                 checkpointed_seq: rec.counter.max(report.last_seq),
                 store,
@@ -455,7 +465,9 @@ impl Cache {
 
     fn checkpoint_acct(&self, account: &str, acct: &mut Acct) {
         let seq = acct.store.last_seq();
-        if seq == acct.checkpointed_seq {
+        // Never lower the counter: after a rollback the log is below it, and writing the
+        // lower number would erase the evidence and allow the next rollback unseen.
+        if seq <= acct.checkpointed_seq {
             return;
         }
         let _ = acct.store.sync();

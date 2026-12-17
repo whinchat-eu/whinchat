@@ -397,3 +397,48 @@ fn log_is_permissioned_and_bounded() {
         ""
     );
 }
+
+#[test]
+fn a_module_with_a_flood_of_functions_is_refused_before_it_compiles() {
+    let rt = Runtime::new(limits()).unwrap();
+    // 300 000 empty functions took 15 s to compile on a release build.
+    let mut wat = String::from(r#"(module (memory (export "memory") 1)"#);
+    wat.push_str(&"(func)".repeat(300_000));
+    wat.push(')');
+    let wasm = wat::parse_str(wat).unwrap();
+    let t = Instant::now();
+    assert!(matches!(
+        rt.load_bytes(manifest(&[]), &wasm),
+        Err(Error::Module(_))
+    ));
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    // A module with a normal number of functions still loads.
+    let mut wat = String::from(r#"(module (memory (export "memory") 1)"#);
+    wat.push_str(&"(func)".repeat(5_000));
+    wat.push(')');
+    let wasm = wat::parse_str(wat).unwrap();
+    assert!(rt.load_bytes(manifest(&[]), &wasm).is_ok());
+}
+
+#[test]
+fn simd_and_other_unneeded_proposals_are_off() {
+    let rt = Runtime::new(limits()).unwrap();
+    let simd = wat::parse_str(
+        r"(module (func (result i32) (i32x4.extract_lane 0 (v128.const i32x4 1 2 3 4))))",
+    )
+    .unwrap();
+    assert!(matches!(
+        rt.load_bytes(manifest(&[]), &simd),
+        Err(Error::Module(_))
+    ));
+    let tail = wat::parse_str("(module (func $f (return_call $f)))").unwrap();
+    assert!(matches!(
+        rt.load_bytes(manifest(&[]), &tail),
+        Err(Error::Module(_))
+    ));
+    let shared = wat::parse_str("(module (memory 1 1 shared))").unwrap();
+    assert!(matches!(
+        rt.load_bytes(manifest(&[]), &shared),
+        Err(Error::Module(_))
+    ));
+}

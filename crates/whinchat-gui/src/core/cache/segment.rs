@@ -87,6 +87,9 @@ pub struct Parsed {
     pub bad: usize,
     /// Frames that opened but did not have a higher sequence number than before.
     pub replayed: usize,
+    /// Frames that opened after a hole in the sequence numbers: frames or whole
+    /// segments were cut out of the middle of the log.
+    pub gaps: usize,
     /// The file ends inside a frame (or inside the header).
     pub partial_tail: bool,
     /// The bytes up to which the file is whole: a writer may truncate to here.
@@ -141,6 +144,9 @@ pub fn parse(
             None => p.bad += 1,
             Some(_) if seq <= *last_seq => p.replayed += 1,
             Some(plain) => {
+                // The writer counts up by one, a compaction continues where the old log
+                // ended; only the very first frame of a log may start anywhere.
+                p.gaps += usize::from(*last_seq != 0 && seq > *last_seq + 1);
                 *last_seq = seq;
                 p.good += 1;
                 on_record(seq, &plain);
@@ -184,6 +190,8 @@ pub struct LoadReport {
     pub good: usize,
     pub bad: usize,
     pub replayed: usize,
+    /// Holes in the sequence numbers (see `Parsed::gaps`).
+    pub gaps: usize,
     /// Frames that opened but hold no record this version knows.
     pub unknown: usize,
     /// Segments without a valid header.
@@ -195,7 +203,7 @@ pub struct LoadReport {
 impl LoadReport {
     /// Something was damaged or moved (not the harmless cut-off tail).
     pub fn altered(&self) -> bool {
-        self.bad + self.replayed + self.bad_headers > 0
+        self.bad + self.replayed + self.gaps + self.bad_headers > 0
     }
 }
 
@@ -281,6 +289,7 @@ impl AccountStore {
             report.good += p.good;
             report.bad += p.bad;
             report.replayed += p.replayed;
+            report.gaps += p.gaps;
             report.unknown += unknown;
             if !p.header_ok && !p.partial_tail {
                 report.bad_headers += 1;
@@ -341,6 +350,11 @@ impl AccountStore {
         self.segment_len = HEADER_LEN as u64;
         self.bytes += HEADER_LEN as u64;
         Ok(())
+    }
+
+    /// Continues the sequence numbers after `seq` when that is higher than the log's own.
+    pub fn skip_to(&mut self, seq: u64) {
+        self.seq = self.seq.max(seq);
     }
 
     /// The highest sequence number written or read.

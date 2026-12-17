@@ -54,8 +54,9 @@ refused without it (lower-case names, at least two labels, no IP literals, no po
   (`PluginManager::grant` / `revoke`; the UI shows the declared permissions and the
   hosts and asks). The default is **denied**.
 * The decision is stored in `permissions.json` (mode 0600, replaced atomically) and is
-  **bound to the module's SHA-256**: a plugin whose module changed starts again with
-  nothing granted. A damaged file means nothing granted.
+  **bound to the module's SHA-256 and to the manifest's `hosts`**: a plugin whose module or
+  host list changed starts again with nothing granted (a file written before the host list
+  was recorded grants nothing to a plugin that has hosts). A damaged file means nothing granted.
 * A grant for a permission the manifest does not declare is refused when made, ignored
   when read from the file, and ignored again at call time.
 * A revoke takes effect on the next call (each call reads the current decisions).
@@ -81,7 +82,10 @@ At most 4 calls per run, and a response of at most 128 KiB. The `HttpProvider` i
 by the application (`NoNetwork` by default; `MockHttp` in tests). A real provider must use
 TLS 1.2 or newer with the system trust store, must **not follow redirects** to hosts
 that are not on the allowlist, and must carry its own connect and read timeouts (the
-runtime cannot interrupt a host function).
+runtime cannot interrupt a host function). It must also connect only to the URL it was
+given (`Url::as_str`, already normalised: lower case, no trailing-dot or percent-encoded
+variants), and must refuse a name that resolves to a loopback, private or link-local address
+(DNS rebinding, a listed host pointing into the local network), re-checking every redirect hop.
 
 ## Limits (`Limits`, defaults)
 
@@ -90,6 +94,7 @@ runtime cannot interrupt a host function).
 | Fuel (about one unit per instruction) | 50 000 000 | trap, `Error::OutOfFuel` |
 | Wall-clock time (epoch interrupt, 10 ms ticks) | 2 s | trap, `Error::Timeout` |
 | Linear memory, tables | 16 MiB, 10 000 elements | the grow traps, `Error::Trap` |
+| Functions per module | 10 000 | `Error::Module`, before compiling |
 | Stack | 256 KiB | trap |
 | Request / answer size | 16 KiB / 64 KiB | `InputTooLarge` / `OutputTooLarge` |
 | `http_get` calls / response size | 4 / 128 KiB | `-3` / `-5` |
@@ -165,9 +170,12 @@ What it does **not** stop (residual risks, the reason for "experimental"):
 * A bug in wasmtime or Cranelift could allow an escape. The code runs in the application's
   own process, so an escape has the application's rights. Keep wasmtime current
   (`cargo audit`/`cargo deny` run in CI); the version is pinned in `Cargo.lock`.
-* **Compiling** a module is not covered by fuel or the epoch clock. The 4 MiB size cap and
-  the rule that nothing is compiled while the feature is off bound it, but a crafted module
-  can still cost seconds of CPU and a few hundred MiB while it is compiled.
+* **Compiling** a module is not covered by fuel or the epoch clock. The 4 MiB size cap, a
+  cap of 10 000 functions per module (300 000 empty functions took 15 s to compile on a
+  release build; the function section is read before anything is compiled) and the rule that
+  nothing is compiled while the feature is off bound it, but a crafted module can still
+  cost seconds of CPU while it is compiled. Call `PluginManager::search_gifs` (the first
+  call compiles) from a worker thread, never from the interface thread.
 * A host function is not interrupted: a slow `HttpProvider` holds the call. The provider
   must have its own timeouts.
 * Timing and cache side channels (Spectre class) are as good as wasmtime's defaults.

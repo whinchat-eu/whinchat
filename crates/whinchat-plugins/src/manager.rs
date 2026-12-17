@@ -113,7 +113,7 @@ impl PluginManager {
         }
         let json =
             serde_json::to_vec(&Settings { enabled: on }).map_err(|e| Error::Io(e.into()))?;
-        std::fs::write(&self.settings_path, json).map_err(Error::Io)?;
+        permissions::write_private(&self.settings_path, &json).map_err(Error::Io)?;
         if on {
             self.activate();
         } else {
@@ -307,6 +307,37 @@ mod tests {
         m.grant("demo", Permission::Log).unwrap();
         let m2 = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
         assert_eq!(m2.plugins()[0].granted, [Permission::Log]);
+    }
+
+    #[test]
+    fn editing_the_hosts_of_a_manifest_drops_the_grant_and_the_switch_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (plugins, state) = (d.path().join("plugins"), d.path().join("state"));
+        install(
+            &plugins,
+            "demo",
+            r#","permissions":["net.http_get"],"hosts":["a.example.invalid"]"#,
+        );
+        let mut m = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        m.set_enabled(true).unwrap();
+        m.grant("demo", Permission::HttpGet).unwrap();
+        assert_eq!(m.plugins()[0].granted, [Permission::HttpGet]);
+        let mode = std::fs::metadata(state.join("settings.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Same module, one more host in the manifest: the old decision does not carry over.
+        let mf = plugins.join("demo/manifest.json");
+        let text = std::fs::read_to_string(&mf).unwrap().replace(
+            r#""hosts":["a.example.invalid"]"#,
+            r#""hosts":["a.example.invalid","b.example.invalid"]"#,
+        );
+        std::fs::write(&mf, text).unwrap();
+        let m2 = PluginManager::open(&plugins, &state, Arc::new(NoNetwork));
+        assert_eq!(m2.plugins()[0].hosts.len(), 2);
+        assert!(m2.plugins()[0].granted.is_empty());
     }
 
     #[test]
