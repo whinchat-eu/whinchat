@@ -36,6 +36,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `whinchat-backend-telegram`: EXPERIMENTAL file attachments (send, download on click,
+  previews) through TDLib's `sendMessage`/`downloadFile`, tested against the fake TDLib only
+  and never run against a real TDLib or Telegram. Received media (document, photo, video,
+  audio, animation, voice and video notes) is listed in `Message::attachment_info` without any
+  download, and TDLib's own auto-download is switched off. Limit 100 MiB, checked before a file
+  is read or requested; uploads come from the profile's staging folder (links and `..` are
+  refused) or inline, under a sanitised name; downloads are streamed in 64 KiB chunks through the
+  common download guard and TDLib's plaintext copy is deleted afterwards. The privacy switch
+  `attachments` turns it off. No new hosts. The Qt front end does not resolve Telegram's staging
+  folder yet (files up to 1 MiB go inline). See `docs/telegram.md` ("Files").
 - `whinchat-gui`: calendar. A read-only view (week and agenda) over all accounts with a
   calendar, in account colours, with overlaps between accounts marked and clear empty, error
   and permission-missing states (the missing scope is named). Open it with the rail button

@@ -111,6 +111,8 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
   messages as far as Telegram allows them. These follow the privacy switches
   `edit` and `reactions`; switched off they are hidden and refused before any
   request.
+- **Files (EXPERIMENTAL).** Send and receive of files through the attachment
+  functions of the backend trait (see "Files" below).
 - Read marks (`mark_read` is `viewMessages`) only while the read receipts
   switch is on.
 - Events: new, edited and deleted messages (a deletion that only leaves
@@ -124,12 +126,71 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
 
 | | |
 |---|---|
-| Attachments (send, download, thumbnails) | `Unsupported`, flag off. TDLib downloads files in its own way (`downloadFile`, a path in its folder); moving them through the staging folder and the chunk streams of the contract was not done. |
+| Albums, stickers, locations, contacts, polls as files | Shown as a bracketed label only; an album is several messages with one file each. Sending a picture sends it as a file (`disable_content_type_detection`), not as a compressed photo. |
+| Files above 100 MiB | Refused (the contract's ceiling, `MAX_ATTACHMENT_BYTES`), though Telegram takes up to 2 GB. |
 | People search, typing indicator, own presence, link previews, calendar, calls | `Unsupported`, flags off. |
 | Starting a secret chat | Not offered. Existing secret chats are shown and sent to like others; TDLib handles their keys. |
 | E-mail code, registration, QR confirmation at sign-in | End the sign-in with a clear error. |
 | Proxies, test data centers | Not configured (the environment's proxy variables are not used by TDLib). |
 | Window of history | At most 200 messages and 200 chats per call. |
+
+## Files
+
+**EXPERIMENTAL.** The Telegram backend itself is experimental, and the file
+functions more so: they are tested against the scripted fake of TDLib only
+(`downloadFile`, `updateFile`, `deleteFile`, `cancelDownloadFile`,
+`setAutoDownloadSettings` and `sendMessage` with `inputMessageDocument` are
+simulated from TDLib's documentation). **They have never run against a real
+`libtdjson` or a real Telegram server**; the JSON shapes (the `file` objects of
+`messageDocument`, `messagePhoto`, ..., `local.path`, the thumbnail formats)
+may differ between TDLib versions. Check them in the first real test below.
+
+- **Capability.** `Capabilities::attachments` is on, with
+  `max_attachment_bytes` = 100 MiB (the contract's ceiling). The privacy switch
+  `attachments` turns all three calls off (`PermissionDenied`, no request) and
+  hides the function. The data sheet has the flow `attachments` (category
+  `Files`, optional) with the same hosts as the rest of the backend: **nothing
+  new is contacted**, files travel to Telegram's data centers (and, for a
+  download, possibly `*.telegram-cdn.org`, both already listed).
+- **Receive.** A message with a document, photo, video, audio, animation, voice
+  note or video note carries `Message::attachment_info`: name (made safe), type
+  as the sender said it, size, kind and whether there is a preview. The
+  attachment id is `m<message id>` (a Telegram message holds one file).
+  **Nothing is downloaded by listing or receiving a message**, and TDLib's own
+  auto-download is switched off at the start of each client
+  (`setAutoDownloadSettings`, best effort). Only `fetch_attachment` and
+  `fetch_thumbnail` (the person's click) call `downloadFile`.
+- **Fetch.** The message is read again, its size is checked against the limit
+  (the smaller of the caller's and 100 MiB) **before** `downloadFile` is sent,
+  then TDLib downloads the file below its files folder
+  (`<profile>/telegram-db/files`). The backend opens it there (a path outside
+  that folder is `PermissionDenied`, links are not followed), checks that its
+  size is the one announced, and hands it out in chunks of at most 64 KiB
+  through the common download guard (limit, announced size, content against
+  claimed type; a preview must be a bitmap). It then asks TDLib to delete its
+  copy, because TDLib's file folder is not encrypted; a stream that is dropped
+  cancels a running download and deletes what came. A preview is the small
+  size of a photo or the thumbnail of a document or video (JPEG, PNG or WebP,
+  at most 8 MiB).
+- **Send.** The file comes by `AttachmentSource::Path` (it must lie in the
+  staging folder `<data dir>/whinchat/staging/<profile>`, owner-only; the
+  interface copies it there first; `TelegramBackend::staging_dir` and
+  `staging_path`) or inline (up to 1 MiB). `upload.size` above the limit, an
+  inline buffer above 1 MiB and a file whose real size is not the declared one
+  are `InvalidInput` **before** the file is read or any request is made. A path
+  that leads out of the staging folder (`..`, a link, an absolute path
+  elsewhere) is `PermissionDenied`; a file that is not there is `NotFound`.
+  TDLib takes the name from the path, so the file is copied (counted while
+  copying) to `staging/<profile>/.send-<unique>/<safe name>` and sent from
+  there; the copy is removed when Telegram confirmed or refused the message.
+  A message that stays pending (offline) keeps its copy for TDLib to upload;
+  signing out removes the whole staging folder. The call waits up to 30 minutes
+  for the confirmation.
+- **Logs.** No file name, path or content is in an error text or a log.
+- **Not wired yet.** The Qt front end resolves the staging folder per backend
+  in its own code (`staging_resolver`); Telegram is not added there by this
+  change, so until it is the front end sends only files up to 1 MiB (inline)
+  to a Telegram account.
 
 ## Data at rest
 
@@ -203,7 +264,7 @@ profile folder and the shared `telegram` folder as the only writable places.
 
 ## Tests
 
-`cargo test -p whinchat-backend-telegram` (about 50 tests, no network, no
+`cargo test -p whinchat-backend-telegram` (about 65 tests, no network, no
 library): the sign-in state machine with wrong and right inputs, the errors of
 TDLib classified, keys and secrets (never in an error or a `Debug` output),
 restart with the same key, no keyring, a lost session, sign-out cleaning up,
@@ -211,7 +272,13 @@ conversations, history with a short first answer, sending with quotes and
 mentions (UTF-16 offsets), queued and refused sends, edit, delete, reactions
 and the privacy switches, every event, connection changes, a closed client,
 security levels, the post-quantum refusal, capabilities, the data sheet, the
-factory. The fake keeps one small world and records every request. The
+factory, and the files: send (by path and inline, safe names, the copy
+removed), a file too large or of the wrong size refused before a read or a
+request, paths outside the staging folder (`..`, links) refused, received
+files listed without any download, the download streamed in chunks and
+cleaned up (also when the stream is dropped), limits, content that is not what
+was claimed, a download outside TDLib's folder, previews, unknown attachment
+ids and the privacy switch. The fake keeps one small world and records every request. The
 decoders are fuzzed (`telegram_updates`, `docs/fuzzing.md`).
 
 ## First real test (the morning checklist)
@@ -229,6 +296,12 @@ account you do not mind testing with.
    (`password`) and then the account.
 4. `conversations`, `messages`, `send_message` to "Saved Messages" (the chat
    with yourself), `edit_message`, `react`, `delete_message`; watch `events`.
+   Files (experimental): put a small file in `staging/<profile>` and
+   `send_attachment` it to "Saved Messages"; check the name and that
+   `.send-*` is empty afterwards; list the messages and check that
+   `telegram-db/files` stays empty (no auto-download); `fetch_attachment` the
+   file and `fetch_thumbnail` of a photo, compare the bytes, and check that
+   TDLib's copy is gone afterwards.
 5. Check that the database folder is 0700, that the keyring has the entry
    `telegram:test`, and that no `api_hash` is anywhere on disk or in the log.
 6. Run the host under the sandbox (`whinchat-host --backend telegram ...`) and
@@ -237,6 +310,8 @@ account you do not mind testing with.
    hosts and ports against the data sheet.
 8. Things that differ between TDLib versions and that the fake cannot show:
    the shape of `reply_to`, `interaction_info.reactions`, the way
-   `sendMessage` reports a pending message, `viewMessages`' `source` argument.
+   `sendMessage` reports a pending message, `viewMessages`' `source` argument,
+   the `file` objects and `local.path` of media messages, the thumbnail
+   formats, and `setAutoDownloadSettings`.
    The decoders accept the shapes of 1.8.2x and older; a failure shows as a
    missing quote or reaction, not a crash.
