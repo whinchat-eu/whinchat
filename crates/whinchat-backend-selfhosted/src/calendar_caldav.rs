@@ -121,6 +121,31 @@ fn same_etag(a: &str, b: &str) -> bool {
     etag_core(a) == etag_core(b)
 }
 
+/// A version tag that can go into an `If-Match` header: visible characters only,
+/// so a tag (it comes from a server's answer) can never carry a line break.
+fn check_etag(e: &str) -> Result<()> {
+    if e.is_empty() || e.len() > 256 || e.chars().any(|c| c.is_control() || !c.is_ascii()) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "The version tag of the event is not usable",
+        ));
+    }
+    Ok(())
+}
+
+/// Changing or deleting an event needs the tag of the version the person saw
+/// (fail closed: no blind overwrite or delete).
+fn require_etag(e: Option<&str>) -> Result<&str> {
+    let e = e.ok_or_else(|| {
+        Error::new(
+            ErrorKind::InvalidInput,
+            "The event has no version tag; fetch it again",
+        )
+    })?;
+    check_etag(e)?;
+    Ok(e)
+}
+
 /// A resource name for the event: from the marker when it has one.
 fn resource_name(event: &CalendarEvent, uid: &str) -> String {
     if let Some(m) = &event.origin_marker
@@ -480,12 +505,13 @@ impl Inner {
                 "One event of a series cannot be changed on its own",
             ));
         }
+        let have = require_etag(event.etag.as_deref())?;
         let home = self.calendar_home().await?;
         let url = self.resource_url(&home, &event.calendar_id, &event.id.0)?;
         let (text, current) = self.fetch(&url).await?;
-        if let (Some(have), Some(now)) = (&event.etag, &current)
-            && !same_etag(have, now)
-        {
+        // The tag the person saw must still be the server's; the write then carries
+        // the server's own tag, so it fails (412) if the event changes in between.
+        if current.as_deref().is_none_or(|now| !same_etag(have, now)) {
             return Err(conflict());
         }
         let patched = ical::patch_object(&text, event, now_ms()).map_err(|e| match e {
@@ -528,14 +554,13 @@ impl Inner {
                 "One event of a series cannot be deleted on its own",
             ));
         }
+        let etag = require_etag(etag)?;
         let home = self.calendar_home().await?;
         let url = self.resource_url(&home, calendar, &event.0)?;
-        let mut req = unit(feature::CALENDAR)("DELETE", "")
+        let req = unit(feature::CALENDAR)("DELETE", "")
             .at_url(&url)
-            .accept("application/xml");
-        if let Some(e) = etag {
-            req = req.header("If-Match", e);
-        }
+            .accept("application/xml")
+            .header("If-Match", etag);
         let resp = self.send(req).await?;
         if resp.status == 412 {
             return Err(conflict());

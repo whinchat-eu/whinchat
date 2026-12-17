@@ -183,6 +183,49 @@ pub mod fuzzing {
         let _ = crate::ical::patch_object(text, &whinchat_protocol::CalendarEvent::default(), 0);
     }
 
+    /// The writer of the calendar objects: an event made from the bytes is written and read
+    /// back (`parse(generate(e)) == e`, one event, nothing added by the text).
+    pub fn ical_generate(data: &[u8]) {
+        const DAY: i64 = 86_400_000;
+        if data.len() < 18 {
+            return;
+        }
+        let num = |b: &[u8]| i64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
+        let flags = data[16];
+        let all_day = flags & 1 != 0;
+        let mut start = num(&data[0..8]).rem_euclid(253_402_300_800_000);
+        let mut end = start + num(&data[8..16]).rem_euclid(40 * DAY);
+        if all_day {
+            start = start / DAY * DAY;
+            end = (end / DAY).max(start / DAY + 1) * DAY;
+        }
+        let mut parts = data[18..]
+            .split(|b| *b == 0xff)
+            .map(|p| String::from_utf8_lossy(p).into_owned());
+        let mut text = |present: bool| {
+            let t = parts.next().unwrap_or_default();
+            present.then_some(t)
+        };
+        let event = whinchat_protocol::CalendarEvent {
+            title: text(flags & 2 != 0),
+            location: text(flags & 4 != 0),
+            origin_marker: text(flags & 8 != 0),
+            start_ms: start,
+            end_ms: end,
+            all_day,
+            busy_status: match data[17] % 4 {
+                0 => whinchat_protocol::BusyStatus::Free,
+                1 => whinchat_protocol::BusyStatus::Tentative,
+                2 => whinchat_protocol::BusyStatus::OutOfOffice,
+                _ => whinchat_protocol::BusyStatus::Busy,
+            },
+            ..whinchat_protocol::CalendarEvent::default()
+        };
+        if let Err(e) = crate::ical::roundtrip(&event) {
+            panic!("{e}");
+        }
+    }
+
     /// A WebDAV `multistatus` answer.
     pub fn caldav_multistatus(data: &[u8]) {
         if let Ok(list) = crate::dav_xml::multistatus(data) {

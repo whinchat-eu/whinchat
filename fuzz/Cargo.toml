@@ -168,6 +168,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ical_generate"
+path = "fuzz_targets/ical_generate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "caldav_multistatus"
 path = "fuzz_targets/caldav_multistatus.rs"
 test = false

@@ -307,7 +307,7 @@ pub fn escape(v: &str) -> String {
             '\\' => out.push_str("\\\\"),
             ';' => out.push_str("\\;"),
             ',' => out.push_str("\\,"),
-            '\n' => out.push_str("\\n"),
+            '\n' | '\u{2028}' | '\u{2029}' => out.push_str("\\n"),
             '\r' => {}
             c if c.is_control() && c != '\t' => {}
             c => out.push(c),
@@ -1026,7 +1026,7 @@ fn to_event(v: &Vevent<'_>, start_ms: i64, end_ms: i64, all_day: bool) -> Calend
         online_meeting_url: meeting_url(c),
         origin_marker: c
             .prop(ORIGIN_PROPERTY)
-            .map(|p| p.value.trim().to_string())
+            .map(|p| p.text().trim().to_string())
             .filter(|m| !m.is_empty() && m.len() <= 256),
         ..CalendarEvent::default()
     }
@@ -1282,6 +1282,23 @@ fn apply_event(v: &mut Component, event: &CalendarEvent, now_ms: i64) {
     v.set(Prop::new("LAST-MODIFIED", &utc_stamp(now_ms)));
 }
 
+/// A UID that is one plain token: other characters (a line break would end the
+/// property and start another one) become `-`.
+fn safe_uid(uid: &str) -> String {
+    let u: String = uid
+        .chars()
+        .take(100)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if u.is_empty() { "wc-event".into() } else { u }
+}
+
 /// A new object holding one `VEVENT` for `event`.
 pub fn new_object(event: &CalendarEvent, uid: &str, now_ms: i64) -> String {
     let mut cal = Component::new("VCALENDAR");
@@ -1289,7 +1306,7 @@ pub fn new_object(event: &CalendarEvent, uid: &str, now_ms: i64) -> String {
     cal.props
         .push(Prop::new("PRODID", "-//Whinchat//Calendar//EN"));
     let mut v = Component::new("VEVENT");
-    v.props.push(Prop::new("UID", uid));
+    v.props.push(Prop::new("UID", &safe_uid(uid)));
     apply_event(&mut v, event, now_ms);
     cal.children.push(v);
     write(&Component {
@@ -1341,6 +1358,91 @@ pub fn patch_object(text: &str, event: &CalendarEvent, now_ms: i64) -> Result<St
     apply_event(v, event, now_ms);
     v.set(Prop::new("SEQUENCE", &(seq.saturating_add(1)).to_string()));
     Ok(write(&root))
+}
+
+/// The property of the writer, for the tests and the fuzzer: what `new_object` writes
+/// for `event` reads back as the same event (title, place and marker as the writer keeps
+/// them, times to the second, an all-day event to the day) and as one event only. `Ok(())`
+/// for an event the writer refuses (its time is out of range) or that is not canonical
+/// (an all-day event whose times are not whole days).
+#[cfg(any(test, fuzzing))]
+pub fn roundtrip(event: &CalendarEvent) -> Result<(), String> {
+    const LIMIT: i64 = 253_402_300_800_000;
+    if !(0..LIMIT).contains(&event.start_ms) || !(0..LIMIT).contains(&event.end_ms) {
+        return Ok(());
+    }
+    if event.end_ms < event.start_ms
+        || event.all_day
+            && (event.start_ms % DAY_MS != 0
+                || event.end_ms % DAY_MS != 0
+                || event.end_ms <= event.start_ms)
+    {
+        return Ok(());
+    }
+    // What the writer keeps of a text: line breaks stay, other control characters go.
+    let kept = |t: &str| -> Option<String> {
+        let t: String = t
+            .chars()
+            .map(|c| {
+                if matches!(c, '\u{2028}' | '\u{2029}') {
+                    '\n'
+                } else {
+                    c
+                }
+            })
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .collect();
+        (!t.is_empty()).then_some(t)
+    };
+    let text = new_object(event, "uid-1", 0);
+    let root = parse(&text).map_err(|e| format!("does not parse: {e}"))?;
+    let cal = root
+        .children
+        .iter()
+        .find(|c| c.name == "VCALENDAR")
+        .ok_or("no VCALENDAR")?;
+    if cal.children.len() != 1 || cal.children[0].name != "VEVENT" {
+        return Err(format!("not exactly one VEVENT: {text:?}"));
+    }
+    let found = events_in_range(
+        &root,
+        TimeRange {
+            start_ms: 0,
+            end_ms: LIMIT,
+        },
+    );
+    let [one] = found.as_slice() else {
+        return Err(format!("{} events: {text:?}", found.len()));
+    };
+    let got = &one.event;
+    let second = |ms: i64| ms.div_euclid(1000) * 1000;
+    let (start, end) = if event.all_day {
+        (event.start_ms, event.end_ms)
+    } else {
+        (second(event.start_ms), second(event.end_ms))
+    };
+    let status = match event.busy_status {
+        BusyStatus::Free | BusyStatus::Tentative => event.busy_status,
+        _ => BusyStatus::Busy,
+    };
+    let want = |t: &Option<String>| t.as_deref().and_then(kept);
+    // The marker is read trimmed, and not at all when it is empty or very long.
+    let marker = want(&event.origin_marker)
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty() && m.len() < 256);
+    let same = got.start_ms == start
+        && got.end_ms == end
+        && got.all_day == event.all_day
+        && got.busy_status == status
+        && got.title.as_deref().and_then(kept) == want(&event.title)
+        && got.location.as_deref().and_then(kept) == want(&event.location)
+        && got.origin_marker.as_deref().filter(|m| m.len() < 256) == marker.as_deref()
+        && got.organizer.is_none();
+    if same {
+        Ok(())
+    } else {
+        Err(format!("{event:?} came back as {got:?}"))
+    }
 }
 
 #[cfg(test)]

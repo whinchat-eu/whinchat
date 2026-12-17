@@ -460,7 +460,7 @@ async fn update_and_delete_send_the_etag_and_a_stale_one_is_a_412() {
     let err = update(&client, &e).await.unwrap_err();
     assert_eq!(err.downcast_ref::<HttpError>().unwrap().status, 412);
     delete(&client, &e.id, Some("W/\"cur\"")).await.unwrap();
-    delete(&client, &e.id, None).await.unwrap();
+    delete(&client, &e.id, Some("W/\"cur2\"")).await.unwrap();
     let err = delete(&client, &e.id, Some("W/\"old\"")).await.unwrap_err();
     assert_eq!(err.downcast_ref::<HttpError>().unwrap().status, 412);
     let dels: Vec<_> = server
@@ -469,5 +469,21 @@ async fn update_and_delete_send_the_etag_and_a_stale_one_is_a_412() {
         .filter(|r| r.method == "DELETE")
         .collect();
     assert_eq!(dels[0].header("if-match"), Some("W/\"cur\""));
-    assert_eq!(dels[1].header("if-match"), None);
+    assert_eq!(dels[1].header("if-match"), Some("W/\"cur2\""));
+    // No tag, or one that cannot go into a header: nothing is sent (no blind overwrite or delete).
+    let sent = server.requests().len();
+    for bad in [None, Some(""), Some("\"v\"\r\nX-Evil: 1")] {
+        assert!(
+            delete(&client, &e.id, bad)
+                .await
+                .unwrap_err()
+                .is::<BadEvent>()
+        );
+    }
+    for bad in [None, Some(""), Some("a\nb")] {
+        let mut u = e.clone();
+        u.etag = bad.map(str::to_string);
+        assert!(update(&client, &u).await.unwrap_err().is::<BadEvent>());
+    }
+    assert_eq!(server.requests().len(), sent);
 }
