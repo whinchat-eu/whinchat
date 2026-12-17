@@ -122,6 +122,8 @@ fn prepare(cli: &Cli) -> Result<()> {
     if keyring_disabled() {
         bail!("WHINCHAT_NO_KEYRING is set; this program keeps tokens in the keyring only");
     }
+    // The backend runs in this process: it uses the direct keyring.
+    whinchat_keyring::DirectStore::install();
     if let Some(p) = &cli.profile {
         let ok = !p.is_empty()
             && p.chars()

@@ -447,7 +447,7 @@ fn only_stream_and_datagram_sockets_of_the_known_families() {
     // The control: the kernel itself refuses a raw packet socket.
     let c = w.control("socket", "17:3");
     assert_eq!(c.signal, None, "{c:?}");
-    // Allowed: TCP, UDP, unix (the session bus), IPv6.
+    // Allowed: TCP, UDP, IPv6.
     for spec in ["2:1", "2:2", "1:1", "10:1", "16:3:0"] {
         w.host("socket", spec).allowed();
     }
@@ -508,8 +508,8 @@ fn signals_and_abstract_sockets_of_other_processes_are_out_of_reach() {
 }
 
 #[test]
-fn unix_sockets_only_where_the_profile_names_them() {
-    if !can("unix_sockets_only_where_the_profile_names_them", 9) {
+fn a_host_cannot_reach_the_session_bus() {
+    if !can("a_host_cannot_reach_the_session_bus", 9) {
         return;
     }
     let mut w = World::new("unix");
@@ -517,9 +517,13 @@ fn unix_sockets_only_where_the_profile_names_them() {
     let other = w.root.join("other.sock");
     let _bus = std::os::unix::net::UnixListener::bind(&bus).unwrap();
     let _other = std::os::unix::net::UnixListener::bind(&other).unwrap();
+    // The environment names the bus, as a desktop session does; the profile
+    // ignores it. Control: without the sandbox the socket works.
     w.bus = Some(format!("unix:path={},guid=00", bus.display()));
-    // The session bus of the environment: allowed. Any other socket: not.
-    w.host("unix-connect", bus.to_str().unwrap()).allowed();
+    w.host("unix-connect", bus.to_str().unwrap())
+        .denied(libc::EACCES);
+    w.control("unix-connect", bus.to_str().unwrap()).allowed();
+    // Nor does any other socket work.
     w.host("unix-connect", other.to_str().unwrap())
         .denied(libc::EACCES);
     w.control("unix-connect", other.to_str().unwrap()).allowed();

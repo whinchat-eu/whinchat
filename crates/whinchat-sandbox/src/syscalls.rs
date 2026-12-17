@@ -3,8 +3,8 @@
 //! Derived with `examples/syscall-trace.rs` (a ptrace tracer, because `strace`
 //! is not on every machine) from: the real `whinchat-host` for both backends
 //! (start, serve, stop), the mock-server tests of both backends (TLS, HTTP,
-//! WebSocket, files, retries), a Secret Service round trip over a private D-Bus
-//! (`crates/whinchat-host/tests/keyring.rs`) and a name lookup. The traces list
+//! WebSocket, files, retries), the secret broker's round trip against a private Secret Service
+//! (`crates/whinchat-host/tests/keyring.rs`; the traced version still asked D-Bus itself) and a name lookup. The traces list
 //! what is needed; the lists below add the sibling calls that another libc or
 //! kernel picks for the same job (`open` and `openat`, `stat` and `statx`), so
 //! a different distribution does not kill the host. What the host never needs
@@ -292,7 +292,7 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         any_of(1, &[0x5421, 0x5450, 0x5451, 0x541b, 0x5401]),
     );
     if let SyscallSet::Host(_) = set {
-        // Unix sockets (the session bus, a local resolver) and IP; no raw,
+        // Unix sockets (a local resolver; Landlock names the paths) and IP; no raw,
         // packet, bluetooth, vsock or key sockets.
         let mut sockets = any_of(
             0,

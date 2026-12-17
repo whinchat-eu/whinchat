@@ -2,10 +2,14 @@
 //! protocol of `whinchat-ipc`.
 //!
 //! ```text
-//! whinchat-host --backend <id> --profile <name> --fd <n> [--data-dir <path>] [--option k=v]... [--allow-rw <path>]...
+//! whinchat-host --backend <id> --profile <name> --fd <n> [--secret-fd <n>] [--data-dir <path>] [--option k=v]... [--allow-rw <path>]...
 //! whinchat-host --backend <id> --list-profiles
-//! whinchat-host --backend <id> --profile <name> --remove-profile
+//! whinchat-host --backend <id> --profile <name> --remove-profile [--secret-fd <n>]
 //! ```
+//!
+//! `--secret-fd` is the channel to the interface's secret broker: the host has
+//! no session bus and gets (and stores) its secrets there, for its own account
+//! only (`whinchat_ipc::secrets`). Without it a backend keeps secrets in memory.
 //!
 //! The first form is what the supervisor starts: it serves the backend of
 //! exactly this profile on the inherited socket `n` and reads no other
@@ -44,6 +48,8 @@ struct Args {
     options: BTreeMap<String, String>,
     /// Extra files and folders the supervisor allows (`--allow-rw`).
     allow_rw: Vec<PathBuf>,
+    /// The secret channel to the interface.
+    secret_fd: Option<i32>,
     mode: Mode,
 }
 
@@ -58,6 +64,7 @@ fn valid_profile(name: &str) -> bool {
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut it = args.into_iter();
     let (mut backend, mut profile, mut fd, mut data_dir) = (None, None, None, None);
+    let mut secret_fd = None;
     let mut options = BTreeMap::new();
     let mut allow_rw = Vec::new();
     let (mut list, mut remove) = (false, false);
@@ -67,6 +74,13 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--backend" => backend = Some(value()?),
             "--profile" => profile = Some(value()?),
             "--fd" => fd = Some(value()?.parse::<i32>().map_err(|_| "--fd needs a number")?),
+            "--secret-fd" => {
+                secret_fd = Some(
+                    value()?
+                        .parse::<i32>()
+                        .map_err(|_| "--secret-fd needs a number")?,
+                );
+            }
             "--data-dir" => data_dir = Some(PathBuf::from(value()?)),
             "--option" => {
                 let kv = value()?;
@@ -90,6 +104,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     if !valid_profile(&profile) {
         return Err("not a profile name".into());
     }
+    if secret_fd.is_some_and(|n| n < 3) || secret_fd.is_some() && secret_fd == fd {
+        return Err("--secret-fd needs a descriptor of its own".into());
+    }
     let mode = match (list, remove, fd) {
         (true, false, None) => Mode::ListProfiles,
         (false, true, None) => Mode::RemoveProfile,
@@ -104,15 +121,17 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         data_dir,
         options,
         allow_rw,
+        secret_fd,
         mode,
     })
 }
 
-/// What the process keeps of its environment: the storage, the keyring, the
-/// locale, the proxies and the developer switches (`WHINCHAT_*`).
+/// What the process keeps of its environment: the storage, the locale, the
+/// proxies and the developer switches (`WHINCHAT_*`). Not the session bus
+/// address: the sandbox allows no connection to the bus, and the keyring is
+/// the interface's (`--secret-fd`).
 const ENV_KEEP: &[&str] = &[
     "HOME",
-    "DBUS_SESSION_BUS_ADDRESS",
     "LANG",
     "LC_ALL",
     "http_proxy",
@@ -175,13 +194,13 @@ fn main() -> ExitCode {
     };
     // Nothing but the socket the supervisor gave us: a leaked descriptor of the
     // parent would stay usable inside the sandbox.
-    let keep = match args.mode {
-        Mode::Serve { fd } => Some(fd),
-        _ => None,
-    };
+    let mut keep: Vec<i32> = args.secret_fd.into_iter().collect();
+    if let Mode::Serve { fd } = args.mode {
+        keep.push(fd);
+    }
     // SAFETY: first thing after reading the arguments; nothing was opened and
     // no thread exists yet.
-    unsafe { whinchat_sandbox::close_inherited_fds(keep) };
+    unsafe { whinchat_sandbox::close_inherited_fds_except(&keep) };
     if let Some(dir) = &args.data_dir {
         // The backends find their storage through the XDG variables; the
         // process starts again with them pointing into `dir`.
@@ -198,6 +217,7 @@ fn main() -> ExitCode {
         }
     };
     eprintln!("whinchat-host: {}", report.summary());
+    install_secret_store(args.secret_fd);
     let Some(factory) = registry(&args.backend) else {
         eprintln!("whinchat-host: unknown backend");
         return ExitCode::from(2);
@@ -218,6 +238,29 @@ fn main() -> ExitCode {
         },
         Mode::Serve { fd } => serve(factory, &args, fd, report),
     }
+}
+
+/// Gives the backends the secret store of this process: the broker client on
+/// the channel the supervisor passed, or none (they keep secrets in memory).
+#[cfg(unix)]
+fn install_secret_store(fd: Option<i32>) {
+    let store = fd.and_then(|fd| {
+        // SAFETY: the supervisor gave this process the descriptor for this one
+        // purpose (`--secret-fd`); nothing else uses it, and it is taken over
+        // once.
+        match unsafe { whinchat_ipc::fd::stream_from_inherited_fd(fd) } {
+            Ok(stream) => {
+                let client: std::sync::Arc<dyn whinchat_protocol::secrets::SecretStore> =
+                    std::sync::Arc::new(whinchat_ipc::secrets::BrokerClient::new(stream));
+                Some(client)
+            }
+            Err(e) => {
+                eprintln!("whinchat-host: bad secret descriptor ({:?})", e.kind());
+                None
+            }
+        }
+    });
+    whinchat_protocol::secrets::install(store);
 }
 
 #[cfg(not(unix))]
@@ -333,6 +376,18 @@ mod tests {
         assert_eq!(a.mode, Mode::Serve { fd: 5 });
         assert_eq!(a.profile, "acc-2");
         assert_eq!(a.options.len(), 2);
+    }
+
+    #[test]
+    fn the_secret_channel_is_a_descriptor_of_its_own() {
+        let a = args("--backend talk --profile p --fd 5 --secret-fd 6").unwrap();
+        assert_eq!(a.secret_fd, Some(6));
+        assert_eq!(args("--backend talk --fd 5").unwrap().secret_fd, None);
+        assert!(args("--backend talk --profile p --fd 5 --secret-fd 5").is_err());
+        assert!(args("--backend talk --profile p --fd 5 --secret-fd 1").is_err());
+        assert!(args("--backend talk --profile p --fd 5 --secret-fd x").is_err());
+        let r = args("--backend talk --profile p --remove-profile --secret-fd 4").unwrap();
+        assert_eq!((r.mode, r.secret_fd), (Mode::RemoveProfile, Some(4)));
     }
 
     #[test]

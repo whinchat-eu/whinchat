@@ -14,8 +14,8 @@ their x86-only entries behind `cfg`) but was not run.
 The process applies it to itself, right after it has read its arguments and
 before it builds its async runtime or opens the first connection:
 
-0. Every inherited descriptor above 2 is closed, except the host's socket
-   (`whinchat_sandbox::close_inherited_fds`, first thing in `main` of the host and
+0. Every inherited descriptor above 2 is closed, except the host's socket and its
+   secret channel (`whinchat_sandbox::close_inherited_fds_except`, first thing in `main` of the host and
    the decoder): the sandbox does not take open descriptors away, so a descriptor
    that the interface leaked without close-on-exec would stay usable.
 1. `PR_SET_NO_NEW_PRIVS`, `PR_SET_DUMPABLE=0` (nobody else can read its memory,
@@ -29,15 +29,16 @@ before it builds its async runtime or opens the first connection:
      system files a TLS client and the C library's resolver need; `/dev/null`
      read-write, `/dev/urandom` read;
    - TCP: `connect` only to the ports below, no `bind` at all (ABI 4);
-   - unix sockets: connecting only to the session bus socket of
-     `DBUS_SESSION_BUS_ADDRESS` (and the local resolver's socket) (ABI 9);
-   - scopes: no abstract unix socket and no signal outside the process (ABI 6;
-     the abstract-socket scope stays open when the session bus itself has an
-     abstract address, which a file rule cannot name).
+   - unix sockets: connecting only to the local resolver's socket (ABI 9); not to the
+     session bus (the host gets its secrets from the interface, see below). Before
+     ABI 9 a path cannot be restricted, so there the filter answers
+     `socket(AF_UNIX)` with `EACCES` instead (the resolver plugin for a local
+     resolver then falls back to the other name services);
+   - scopes: no abstract unix socket and no signal outside the process (ABI 6).
 3. seccomp-bpf, an allow-list of system calls per profile; every other call
    ends the process (`SECCOMP_RET_KILL_PROCESS`, the parent sees `SIGSYS`).
-4. The environment is reduced to what the process needs (`XDG_*`, `HOME`,
-   `DBUS_SESSION_BUS_ADDRESS`, locale, proxy variables, `WHINCHAT_*`).
+4. The environment is reduced to what the process needs (`XDG_*`, `HOME`, locale,
+   proxy variables, `WHINCHAT_*`); there is no `DBUS_SESSION_BUS_ADDRESS`.
 
 Landlock and seccomp are one-way: there is no call that takes them off, and
 the filter does not allow the calls that would loosen them (`setrlimit`,
@@ -263,17 +264,20 @@ the sandbox's doing from a missing file or privilege.
 | open `/proc/<parent>/fd/N`, `/proc/<parent>/mem`, `/proc/<parent>/environ` | `EACCES` (control for the descriptor: works) |
 | signal to the parent (`tgkill` with a foreign process id) | killed by the filter, which allows `tgkill` only for the own process id (before Landlock ABI 6 the filter is the only guard); control: works |
 | connect to an abstract unix socket of the parent | `EPERM` (control: works) |
-| connect to a unix socket that is not the session bus | `EACCES`; the session bus socket works (ABI 9) |
+| connect to a unix socket, the session bus socket included (the environment names it, as in a desktop session) | `EACCES` (ABI 9; control: works). Before ABI 9 `socket(AF_UNIX)` itself answers `EACCES` |
 | `abort` and a segmentation fault | the signal, no core file; `dumpable=0 core=0/0 nofile=4096 nnp=1` |
 | name lookup (`localhost`, a name that does not exist) | works (not a kill) |
 | the first account reads or writes `profiles/<other>/`, lists `profiles/` | `EACCES` |
 | a named account reads another's folder or the base folder's files | `EACCES` |
 | decoder: any `socket`, any file open | killed; with Landlock alone (the decoder's rules and the host's call list): `EACCES` for files, TCP connect and bind, other unix sockets |
 
-`crates/whinchat-host/tests/keyring.rs` runs a real Secret Service round trip
-(set, get, delete of a throw-away secret) inside the talk host's sandbox against
-a private D-Bus session with `gnome-keyring-daemon`; it never touches the user's
-keyring. The tests run the host and the decoder under the sandbox
+`crates/whinchat-host/tests/keyring.rs` runs a real secret round trip (set, get,
+delete of a throw-away secret) inside the talk host's sandbox through the secret
+broker (`docs/ipc.md`), against a private D-Bus session with `gnome-keyring-daemon`
+on the interface's side; it never touches the user's keyring. The same test checks
+that the sandboxed process cannot connect to the bus socket (control: it can before
+the sandbox), that keys of other accounts and other apps are refused, and that the
+other account's secret is unchanged afterwards. The tests run the host and the decoder under the sandbox
 (`each_host_sandboxes_itself_and_says_so`, `the_decoder_runs_in_its_sandbox`
 read `NoNewPrivs` and `Seccomp` from `/proc`).
 
@@ -344,8 +348,8 @@ Protected:
   processes, no namespaces, no `io_uring`, `bpf`, mount, module loading; no
   change of the limits; the process dies with its supervisor.
 - Network: TCP only to the listed ports, no listening socket, no raw or packet
-  socket, no unix socket except the session bus (ABI 9) and no abstract socket of
-  other processes (ABI 6). The decoder has none of it.
+  socket, no unix socket except the local resolver's (ABI 9; the session bus is not
+  reachable) and no abstract socket of other processes (ABI 6). The decoder has none of it.
 - Content: the interface sees decoded images only as a PNG that the decoder wrote,
   link previews as short plain strings, and bounded sizes everywhere.
 
@@ -357,11 +361,11 @@ Not protected, said plainly:
   host list of the data sheet is enforced by the guard inside the same process,
   which a compromised process can skip. A strict host filter needs the network
   outside the process (see above).
-- The session bus. The host may talk to the Secret Service, and the Secret Service
-  does not know which account asks: a compromised host can ask for any secret of
-  the user's keyring that the service gives to a client without a prompt, not only
-  its own entry. It can also call any other service on the session bus. Landlock
-  cannot narrow a connection to a bus name.
+- Its own secrets: a compromised host can read and overwrite the keyring entry of its
+  own account through the secret broker (it needs its token), and can ask 50 times a
+  second at most. Everything else in the keyring and every other service on the
+  session bus is out of reach (see "The secret broker" in `docs/ipc.md`): the host has no
+  bus.
 - UDP. Landlock's network rules cover TCP only; the resolver needs UDP, so a
   compromised host can send datagrams to any address and port. `stat`, `access`
   and `readlink` are not covered by Landlock either: the host can learn whether a
@@ -373,8 +377,8 @@ Not protected, said plainly:
   system), and in the Landlock and seccomp code itself.
 - Systems without Landlock (kernels before 5.13, or with it disabled): the host
   refuses to start. Older ABIs give less: before ABI 4 there are no port rules,
-  before ABI 6 no signal or abstract-socket scope, before ABI 9 any unix socket can
-  be connected to. The report says which.
+  before ABI 6 no signal or abstract-socket scope, before ABI 9 any unix socket path can
+  be connected to, which the filter on `socket(AF_UNIX)` covers. The report says which.
 - Other users' processes run the same way as before; `PR_SET_PDEATHSIG` follows the
   thread that forked the host, so the supervisor must start hosts from a thread
   that lives as long as the runtime (it does: an async task on a worker thread;
