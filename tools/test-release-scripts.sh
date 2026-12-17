@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Tests scripts/make-release-artifacts.sh and scripts/check-release-ready.sh in a throwaway
+# git repository (no network, no real key: the gpg test makes a key in a scratch GNUPGHOME).
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/whinchat-reltest.XXXXXX")
+cleanup() { GNUPGHOME=$T/gnupg gpgconf --kill all 2>/dev/null; rm -rf "$T"; }
+trap cleanup EXIT
+fails=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fails=$((fails + 1)); }
+expect() { local what=$1; shift; if "$@" >"$T/out" 2>&1; then ok "$what"; else bad "$what"; sed 's/^/     /' "$T/out"; fi; }
+refuse() { local what=$1; shift; if "$@" >"$T/out" 2>&1; then bad "$what (should fail)"; else ok "$what"; fi; }
+
+R=$T/repo; mkdir -p "$R/src"; cd "$R" || exit 2
+git init -q -b main . && git config user.name "Test" && git config user.email test@example.invalid
+echo hello > src/a.txt; echo '#!/bin/sh' > src/run.sh; chmod +x src/run.sh
+git add -A && git commit -qm one
+MK=$ROOT/scripts/make-release-artifacts.sh
+
+refuse "no tag: refused" "$MK" 1.2.3
+refuse "bad version refused" "$MK" "v1.2"
+git tag v1.2.3
+expect "clean tagged tree builds" "$MK" 1.2.3 --out "$T/out1"
+expect "tarball and sums exist" test -s "$T/out1/whinchat-1.2.3.tar.gz" -a -s "$T/out1/SHA256SUMS"
+expect "sums verify" bash -c "cd '$T/out1' && sha256sum -c SHA256SUMS"
+expect "top directory is whinchat-<version>" bash -c "tar -tzf '$T/out1/whinchat-1.2.3.tar.gz' | grep -q '^whinchat-1.2.3/src/a.txt$'"
+"$MK" 1.2.3 --out "$T/out1" 2>&1 | grep -q "Not signed" && ok "without a key it only says what to do" || bad "unsigned message"
+expect "no signature file without a key" bash -c "! ls '$T'/out1/*.minisig '$T'/out1/*.asc '$T'/out1/*.sig"
+# Reproducible: a second build, later, gives the same bytes.
+sleep 1; "$MK" 1.2.3 --out "$T/out2" >/dev/null 2>&1
+expect "second build is byte-identical" cmp "$T/out1/whinchat-1.2.3.tar.gz" "$T/out2/whinchat-1.2.3.tar.gz"
+# Dirty tree.
+echo x >> src/a.txt
+refuse "modified file refused" "$MK" 1.2.3 --out "$T/out3"
+git checkout -q src/a.txt; echo y > untracked.txt
+refuse "untracked file refused" "$MK" 1.2.3 --out "$T/out3"
+rm untracked.txt
+# A ref instead of the tag is a dry run with a warning.
+expect "--ref builds with a warning" "$MK" 9.9.9 --ref main --out "$T/out4"
+# Signing through a command: a fake signer.
+cat > "$T/fakesign" <<'SH'
+#!/bin/sh
+echo "fake signature of $(basename "$1")" > "$1.sig"
+SH
+chmod +x "$T/fakesign"
+WHINCHAT_SIGN_CMD="$T/fakesign" expect "signing command is used" "$MK" 1.2.3 --out "$T/out5"
+expect "both files signed" test -s "$T/out5/whinchat-1.2.3.tar.gz.sig" -a -s "$T/out5/SHA256SUMS.sig"
+WHINCHAT_SIGN_CMD=true refuse "a command that leaves no signature fails" "$MK" 1.2.3 --out "$T/out6"
+# Real gpg with a throwaway key, when gpg exists.
+if command -v gpg >/dev/null; then
+    export GNUPGHOME=$T/gnupg; mkdir -m 700 "$GNUPGHOME"
+    if gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "Test Signer <test@example.invalid>" ed25519 sign never >/dev/null 2>&1; then
+        WHINCHAT_SIGN_CMD="gpg --batch --armor --detach-sign" expect "gpg signs" "$MK" 1.2.3 --out "$T/out7"
+        expect "gpg signature verifies" gpg --batch --verify "$T/out7/whinchat-1.2.3.tar.gz.asc" "$T/out7/whinchat-1.2.3.tar.gz"
+        echo tamper >> "$T/out7/whinchat-1.2.3.tar.gz"
+        refuse "tampered tarball fails verification" gpg --batch --verify "$T/out7/whinchat-1.2.3.tar.gz.asc" "$T/out7/whinchat-1.2.3.tar.gz"
+    else
+        echo "skip gpg (could not make a scratch key)"
+    fi
+    unset GNUPGHOME
+fi
+
+# check-release-ready.sh against the real repository state: it must run and report.
+cd "$ROOT" || exit 2
+CHECK=$ROOT/scripts/check-release-ready.sh
+if [ -x "$CHECK" ]; then
+    expect "--warn-only always exits 0" "$CHECK" --warn-only
+    refuse "a wrong version fails" "$CHECK" --version 9.9.9
+    expect "a wrong version only warns with --warn-only" "$CHECK" --version 9.9.9 --warn-only
+fi
+echo; [ "$fails" -eq 0 ] && echo "all release script tests passed" || echo "$fails FAILED"
+exit "$fails"
