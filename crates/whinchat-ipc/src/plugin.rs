@@ -485,10 +485,10 @@ impl PluginProcess {
                 return Err(PluginError::Backoff(t - Instant::now()));
             }
         }
-        if guard.as_ref().is_some_and(|s| s.identity != identity(spec)) {
-            if let Some(mut old) = guard.take() {
-                let _ = old.child.kill().await;
-            }
+        if guard.as_ref().is_some_and(|s| s.identity != identity(spec))
+            && let Some(mut old) = guard.take()
+        {
+            let _ = old.child.kill().await;
         }
         if guard.is_none() {
             match self.start(spec).await {

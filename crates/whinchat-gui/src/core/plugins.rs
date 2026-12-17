@@ -166,6 +166,14 @@ pub struct TestResult {
     pub error: String,
 }
 
+/// What one call of a plugin needs.
+struct CallParts {
+    process: Arc<PluginProcess>,
+    spec: LoadSpec,
+    granted: BTreeSet<Permission>,
+    hosts: Vec<String>,
+}
+
 struct Parts {
     mgr: PluginManager,
     procs: HashMap<String, Arc<PluginProcess>>,
@@ -318,15 +326,7 @@ impl Plugins {
 
     /// What a call of an enabled, found plugin: everything a call needs. `None` when the plugin
     /// is not found, not switched on, or the feature is off.
-    fn call_parts(
-        &self,
-        name: &str,
-    ) -> Option<(
-        Arc<PluginProcess>,
-        LoadSpec,
-        BTreeSet<Permission>,
-        Vec<String>,
-    )> {
+    fn call_parts(&self, name: &str) -> Option<CallParts> {
         let mut p = lock(&self.parts);
         let granted = p.mgr.granted_for_call(name).ok()?;
         let info = p.mgr.plugins().into_iter().find(|i| i.name == name)?;
@@ -335,7 +335,12 @@ impl Plugins {
         }
         let spec = spec_of(p.mgr.plugin(name).ok()?);
         let hosts = spec.hosts.clone();
-        Some((self.process_of(&mut p, name), spec, granted, hosts))
+        Some(CallParts {
+            process: self.process_of(&mut p, name),
+            spec,
+            granted,
+            hosts,
+        })
     }
 
     /// GIF search through the named plugin (what a composer button would call).
@@ -353,7 +358,12 @@ impl Plugins {
         query: &str,
         fetch: Arc<dyn Fetch>,
     ) -> Result<Vec<gif::GifHit>, String> {
-        let (proc, spec, granted, hosts) = self
+        let CallParts {
+            process: proc,
+            spec,
+            granted,
+            hosts,
+        } = self
             .call_parts(name)
             .ok_or_else(|| "the plugin is off".to_string())?;
         let request = gif::request(query).map_err(|e| e.to_string())?;
@@ -395,14 +405,13 @@ impl Plugins {
         let mock = lock(&self.parts)
             .mgr
             .plugin(name)
-            .map(|p| Self::mock_only(&p.manifest.hosts))
-            .unwrap_or(false);
+            .is_ok_and(|p| Self::mock_only(&p.manifest.hosts));
         let result = if mock {
             match self.search_with(name, "cat", Arc::new(MockFetch)).await {
                 Ok(hits) => TestResult {
                     state: "ok",
                     count: hits.len(),
-                    first: hits.first().map(|h| h.title.clone()).unwrap_or_default(),
+                    first: hits.first().map_or_else(String::new, |h| h.title.clone()),
                     error: String::new(),
                 },
                 Err(e) => TestResult {
@@ -436,9 +445,7 @@ impl Plugins {
             .plugins()
             .into_iter()
             .map(|i| {
-                let (state, reason, retry_in) = if !i.enabled {
-                    ("off", String::new(), Value::Null)
-                } else {
+                let (state, reason, retry_in) = if i.enabled {
                     match p.procs.get(&i.name).map(|x| x.state()) {
                         None | Some(PluginState::Idle) => ("idle", String::new(), Value::Null),
                         Some(PluginState::Running) => ("running", String::new(), Value::Null),
@@ -448,6 +455,8 @@ impl Plugins {
                             retry_in.map_or(Value::Null, |d| json!(d.as_secs())),
                         ),
                     }
+                } else {
+                    ("off", String::new(), Value::Null)
                 };
                 let test = p.tests.get(&i.name).map_or_else(
                     || json!({"state": "", "count": 0, "first": "", "error": ""}),

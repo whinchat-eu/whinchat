@@ -246,7 +246,11 @@ fn main() -> ExitCode {
             outcome(true)
         }
         // A thread (the epoch timer of the plugin host) and a trap handler (a wasm trap).
-        "thread" => io_outcome(std::thread::Builder::new().spawn(|| 7).map(|h| h.join())),
+        "thread" => io_outcome(
+            std::thread::Builder::new()
+                .spawn(|| 7)
+                .map(std::thread::JoinHandle::join),
+        ),
         "trap-handler" => {
             extern "C" fn on_segv(_: libc::c_int) {
                 // SAFETY: leaves at once; async-signal-safe.

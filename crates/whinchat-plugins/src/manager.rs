@@ -336,9 +336,7 @@ mod tests {
         assert!(m.plugins()[0].granted.is_empty());
         m.grant("demo", Permission::Log).unwrap();
         let m2 = PluginManager::open(&plugins, &state);
-        assert_eq!(m2.plugins().len(), 0, "off: nothing is read");
-        let mut m2 = m2;
-        m2.set_enabled(true).unwrap();
+        assert!(m2.enabled(), "the master switch is kept");
         assert_eq!(m2.plugins()[0].granted, [Permission::Log]);
     }
 
