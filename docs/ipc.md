@@ -281,9 +281,11 @@ refresh token and opens no keyring. Everything that touches a credential runs in
   Installation puts it next to `whinchat` (`scripts/dev.sh install`, the Arch package,
   the Flatpak: `/usr/bin` and `/app/bin`).
 - **Debugging.** `--in-process` (or `WHINCHAT_IN_PROCESS=1`) keeps the backends in the
-  interface process, as before the isolation. It exists in debug builds only; a release
-  build cannot create a backend in its own process (the in-process code is compiled out
-  of the table). `--demo` uses synthetic backends inside the process.
+  interface process, as before the isolation. It exists in debug builds with the cargo feature `in-process` only
+  (`cargo run -p whinchat-gui --features in-process`); a release build links no backend
+  crate at all (the interface takes the staging folders from `whinchat_protocol::paths`
+  and its log scrubber from `whinchat-redact`) and cannot create a backend in its own
+  process. `--demo` uses synthetic backends inside the process.
 - **Sign-in.** The host performs it. Nothing new is needed on the wire: the existing
   calls carry the flows. `begin_sign_in` returns a `SignInPrompt`: for the device-code
   flow the address and the user code to show (the host waits in `complete_sign_in`

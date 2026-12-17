@@ -7,13 +7,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_corp::CorpFactory;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_matrix::MatrixFactory;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_selfhosted::TalkFactory;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_telegram::TelegramFactory;
 use whinchat_ipc::ProcessBackendFactory;
 use whinchat_protocol::BackendFactory;
@@ -63,9 +63,9 @@ fn host_executable(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
 }
 
 /// The backends inside this process, for debugging (`--in-process`): the old
-/// single-process mode. Debug builds only; a release build has no way to
-/// create a backend here.
-#[cfg(debug_assertions)]
+/// single-process mode. Debug builds with the feature `in-process` only; a
+/// release build links no backend and has no way to create one here.
+#[cfg(all(debug_assertions, feature = "in-process"))]
 fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
     vec![
         Arc::new(CorpFactory),
@@ -75,7 +75,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
     ]
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(all(debug_assertions, feature = "in-process")))]
 fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
     Vec::new()
 }
@@ -84,7 +84,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
 /// `deleteAllLocalData`: the config folder of a corporate profile, the
 /// profile file of a Talk or Matrix profile. The first account's profile (`""`) is the
 /// backend's own config folder: signing out empties it, nothing removes it.
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, feature = "in-process"))]
 fn profile_dir() -> core::ProfileDir {
     let talk = TalkFactory::new();
     let matrix = MatrixFactory::new();
@@ -175,7 +175,7 @@ fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
         };
     }
     let env = |name: &str| std::env::var(name).ok();
-    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+    #[cfg_attr(not(all(debug_assertions, feature = "in-process")), allow(unused_mut))]
     let mut paths = match &options.settings {
         // Another settings file: its directory is the only place Whinchat
         // writes to and deletes from; `isolate_environment` moved the
@@ -184,7 +184,7 @@ fn local_paths(options: &Options, in_process: bool) -> LocalPaths {
         None => LocalPaths::standard(&env),
     };
     // In process mode the host removes what it stored for a profile, through the wire.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "in-process"))]
     if in_process {
         paths.profile_dir = Some(profile_dir());
     }
@@ -216,7 +216,7 @@ fn main() {
         Err(e) => {
             eprintln!("whinchat: {e}");
             eprintln!(
-                "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
+                "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds with the feature in-process)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
             );
             std::process::exit(2);
         }
@@ -242,7 +242,7 @@ fn main() {
         .expect("the async runtime starts");
     let env = |name: &str| std::env::var(name).ok();
     // The old single-process mode is for developers: debug builds only.
-    let in_process = cfg!(debug_assertions)
+    let in_process = cfg!(all(debug_assertions, feature = "in-process"))
         && !options.demo
         && (options.in_process || env("WHINCHAT_IN_PROCESS").is_some_and(|v| v == "1"));
     let (factories, controls, initial_store): (Vec<Arc<dyn BackendFactory>>, _, _) = if options.demo
@@ -334,7 +334,7 @@ fn main() {
 mod tests {
     use super::*;
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "in-process"))]
     #[test]
     fn the_profile_folders_are_the_backends_own_and_never_the_first_accounts() {
         let dir = profile_dir();
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(control_ids, BACKENDS);
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "in-process"))]
     #[test]
     fn the_in_process_table_has_the_same_backends() {
         let ids: Vec<_> = in_process_registry().iter().map(|f| f.id()).collect();

@@ -92,7 +92,9 @@ impl Options {
             };
             match name.as_str() {
                 "--demo" => o.demo = true,
-                "--in-process" if cfg!(debug_assertions) => o.in_process = true,
+                "--in-process" if cfg!(all(debug_assertions, feature = "in-process")) => {
+                    o.in_process = true;
+                }
                 "--process" => {
                     let v = value("a process state")?;
                     if !PROCESS_STATES.contains(&v.as_str()) {
