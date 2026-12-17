@@ -36,6 +36,13 @@
 //! (`telegram:<profile>`). Without a keyring the key is in memory only and the
 //! database is removed at the next start.
 //!
+//! # Files (EXPERIMENTAL)
+//!
+//! `send_attachment`, `fetch_attachment` and `fetch_thumbnail` work through
+//! TDLib's `sendMessage` (`inputMessageDocument`) and `downloadFile`; see
+//! `core/attachments.rs` for the rules (size before any read, staging folder,
+//! safe names, download only on a click). Only run against the fake so far.
+//!
 //! # Protection
 //!
 //! Cloud chats are encrypted between the app and Telegram's servers (MTProto
