@@ -175,6 +175,7 @@ mod wire_tests {
             online_meeting_url: Some("https://meet.example.invalid/x".into()),
             etag: Some("v1".into()),
             origin_marker: Some("sync:1".into()),
+            recurring: true,
         };
         round_trip(&event);
         round_trip(&Calendar {

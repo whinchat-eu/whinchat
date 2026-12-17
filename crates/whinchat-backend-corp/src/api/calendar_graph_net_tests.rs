@@ -130,6 +130,22 @@ fn events_are_read_with_their_fields() {
 }
 
 #[test]
+fn members_of_a_series_are_marked_recurring() {
+    let cal = CalendarId("CAL1".into());
+    let mut v = ev("E1", "2031-03-01T09:00:00", "2031-03-01T10:00:00");
+    assert!(!event_from(&v, &cal).unwrap().recurring);
+    for (kind, recurring) in [
+        ("singleInstance", false),
+        ("occurrence", true),
+        ("exception", true),
+        ("seriesMaster", true),
+    ] {
+        v["type"] = json!(kind);
+        assert_eq!(event_from(&v, &cal).unwrap().recurring, recurring, "{kind}");
+    }
+}
+
+#[test]
 fn only_graph_next_links_are_followed() {
     let ok = json!({"@odata.nextLink": "https://graph.microsoft.com/v1.0/me/x?$skip=1"});
     assert_eq!(next_path(&ok).as_deref(), Some("/me/x?$skip=1"));
@@ -353,6 +369,7 @@ fn new_event(calendar: &str, marker: Option<&str>) -> CalendarEvent {
         online_meeting_url: None,
         etag: None,
         origin_marker: marker.map(str::to_string),
+        recurring: false,
     }
 }
 

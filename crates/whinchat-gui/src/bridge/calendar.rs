@@ -176,7 +176,13 @@ impl qobject::Calendar {
         });
     }
 
-    pub fn propose_edit(&self, op: &QString, account: &QString, event: &QString, draft_json: &QString) {
+    pub fn propose_edit(
+        &self,
+        op: &QString,
+        account: &QString,
+        event: &QString,
+        draft_json: &QString,
+    ) {
         let op = match op.to_string().as_str() {
             "create" => EditOp::Create,
             "update" => EditOp::Update,
@@ -212,8 +218,17 @@ fn draft_from_json(text: &str) -> Draft {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
         return Draft::default();
     };
-    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-    let n = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).map_or(0, millis);
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let n = |k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_f64)
+            .map_or(0, millis)
+    };
     Draft {
         title: s("title"),
         location: s("location"),

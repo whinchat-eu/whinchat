@@ -624,7 +624,7 @@ async fn hostile_text_cannot_add_properties_or_events() {
         .find(|r| r.method == "PUT")
         .expect("a PUT");
     assert!(
-        put.path.starts_with(PERSONAL) && put.path.ends_with(".ics"),
+        put.path.starts_with(PERSONAL) && put.path.rsplit('.').next() == Some("ics"),
         "{}",
         put.path
     );

@@ -175,7 +175,10 @@ async fn editing_is_off_by_default_and_nothing_is_written_without_it() {
 async fn a_proposal_names_everything_and_writes_nothing_until_its_token_comes_back() {
     let h = ready2("cal-edit-confirm").await;
     allow(&h, "corp:p1", true);
-    until_edit(&h, "allowed", |e| e["accounts"]["corp:p1"]["editable"] == true).await;
+    until_edit(&h, "allowed", |e| {
+        e["accounts"]["corp:p1"]["editable"] == true
+    })
+    .await;
     propose(&h, EditOp::Create, "corp:p1", "", draft("Planning", 2, 3));
     let p = until_pending(&h).await;
     // What the person is asked about: account, calendar, title and time.
@@ -200,7 +203,10 @@ async fn a_proposal_names_everything_and_writes_nothing_until_its_token_comes_ba
     // The right one writes, once.
     confirm(&h, &token);
     let r = until_result(&h, "done").await;
-    assert_eq!((r["op"].as_str(), r["title"].as_str()), (Some("create"), Some("Planning")));
+    assert_eq!(
+        (r["op"].as_str(), r["title"].as_str()),
+        (Some("create"), Some("Planning"))
+    );
     assert_eq!(cal(&h, "p1").counts().1, 1);
     assert!(edit(&h)["pending"].is_null());
     confirm(&h, &token);
@@ -221,10 +227,15 @@ async fn a_new_proposal_replaces_the_old_one_and_cancel_drops_it() {
     let h = ready2("cal-edit-cancel").await;
     allow(&h, "corp:p1", true);
     propose(&h, EditOp::Create, "corp:p1", "", draft("First", 2, 3));
-    let first = until_pending(&h).await["token"].as_str().unwrap().to_string();
+    let first = until_pending(&h).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     propose(&h, EditOp::Create, "corp:p1", "", draft("Second", 4, 5));
-    let second = until_edit(&h, "replaced", |e| e["pending"]["event"]["title"] == "Second").await
-        ["pending"]["token"]
+    let second = until_edit(&h, "replaced", |e| {
+        e["pending"]["event"]["title"] == "Second"
+    })
+    .await["pending"]["token"]
         .as_str()
         .unwrap()
         .to_string();
@@ -244,7 +255,10 @@ async fn the_setting_is_checked_again_at_the_confirmation() {
     let h = ready2("cal-edit-recheck").await;
     allow(&h, "corp:p1", true);
     propose(&h, EditOp::Create, "corp:p1", "", draft("Planning", 2, 3));
-    let token = until_pending(&h).await["token"].as_str().unwrap().to_string();
+    let token = until_pending(&h).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     allow(&h, "corp:p1", false);
     // Switching it off also drops what waits.
     until_edit(&h, "dropped", |e| e["pending"].is_null()).await;
@@ -259,9 +273,15 @@ async fn the_setting_is_checked_again_at_the_confirmation() {
 async fn an_account_that_cannot_write_cannot_be_edited_even_when_allowed() {
     let h = ready2("cal-edit-nowrite").await;
     allow(&h, "corp:p2", true);
-    until_edit(&h, "allowed", |e| e["accounts"]["corp:p2"]["allowed"] == true).await;
+    until_edit(&h, "allowed", |e| {
+        e["accounts"]["corp:p2"]["allowed"] == true
+    })
+    .await;
     let a = &edit(&h)["accounts"]["corp:p2"];
-    assert_eq!((&a["canWrite"], &a["editable"]), (&false.into(), &false.into()));
+    assert_eq!(
+        (&a["canWrite"], &a["editable"]),
+        (&false.into(), &false.into())
+    );
     assert_eq!(a["scope"], "Calendars.ReadWrite");
     propose(&h, EditOp::Create, "corp:p2", "", draft("Nope", 2, 3));
     let r = until_result(&h, "refused").await;
@@ -321,26 +341,42 @@ async fn a_change_and_a_delete_carry_the_version_and_need_the_token() {
     show_range(&h);
     until_events(&h, 1).await;
     let key = event_id(&h, "Review");
-    propose(&h, EditOp::Update, "corp:p1", &key, draft("Review (moved)", 5, 6));
+    propose(
+        &h,
+        EditOp::Update,
+        "corp:p1",
+        &key,
+        draft("Review (moved)", 5, 6),
+    );
     let p = until_pending(&h).await;
     assert_eq!(p["op"], "update");
     assert_eq!(p["before"]["title"], "Review");
     assert_eq!(p["event"]["title"], "Review (moved)");
     h.idle().await;
-    assert_eq!(cal(&h, "p1").get(&id).unwrap().title.as_deref(), Some("Review"));
+    assert_eq!(
+        cal(&h, "p1").get(&id).unwrap().title.as_deref(),
+        Some("Review")
+    );
     confirm(&h, p["token"].as_str().unwrap());
     until_result(&h, "done").await;
-    assert_eq!(cal(&h, "p1").get(&id).unwrap().title.as_deref(), Some("Review (moved)"));
+    assert_eq!(
+        cal(&h, "p1").get(&id).unwrap().title.as_deref(),
+        Some("Review (moved)")
+    );
     assert_eq!(cal(&h, "p1").counts().2, 1);
     // Delete.
     until_events(&h, 1).await;
     let key = event_id(&h, "Review (moved)");
     propose(&h, EditOp::Delete, "corp:p1", &key, Draft::default());
-    let p = until_edit(&h, "delete proposal", |e| e["pending"]["op"] == "delete").await["pending"].clone();
+    let p = until_edit(&h, "delete proposal", |e| e["pending"]["op"] == "delete").await["pending"]
+        .clone();
     assert_eq!(p["event"]["title"], "Review (moved)");
     assert!(cal(&h, "p1").get(&id).is_some());
     confirm(&h, p["token"].as_str().unwrap());
-    until_edit(&h, "deleted", |e| e["result"]["op"] == "delete" && e["result"]["state"] == "done").await;
+    until_edit(&h, "deleted", |e| {
+        e["result"]["op"] == "delete" && e["result"]["state"] == "done"
+    })
+    .await;
     assert!(cal(&h, "p1").get(&id).is_none());
 }
 
@@ -353,13 +389,19 @@ async fn a_change_made_meanwhile_is_a_conflict_and_is_never_overwritten() {
     until_events(&h, 1).await;
     let key = event_id(&h, "Review");
     propose(&h, EditOp::Update, "corp:p1", &key, draft("My title", 2, 3));
-    let token = until_pending(&h).await["token"].as_str().unwrap().to_string();
+    let token = until_pending(&h).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // Somebody else changes it on the service before the person confirms.
     cal(&h, "p1").edit(&id, |e| e.title = Some("Their title".into()));
     confirm(&h, &token);
     let r = until_result(&h, "conflict").await;
     assert_eq!(r["op"], "update");
-    assert_eq!(cal(&h, "p1").get(&id).unwrap().title.as_deref(), Some("Their title"));
+    assert_eq!(
+        cal(&h, "p1").get(&id).unwrap().title.as_deref(),
+        Some("Their title")
+    );
     assert_eq!(cal(&h, "p1").counts().2, 0);
     // The view now shows what the service holds.
     until_ok("read again", || {
@@ -376,7 +418,10 @@ async fn a_change_made_meanwhile_is_a_conflict_and_is_never_overwritten() {
         .to_string();
     cal(&h, "p1").edit(&id, |e| e.title = Some("Changed again".into()));
     confirm(&h, &token);
-    until_edit(&h, "conflict", |e| e["result"]["state"] == "conflict" && e["result"]["op"] == "delete").await;
+    until_edit(&h, "conflict", |e| {
+        e["result"]["state"] == "conflict" && e["result"]["op"] == "delete"
+    })
+    .await;
     assert!(cal(&h, "p1").get(&id).is_some());
     assert_eq!(cal(&h, "p1").counts().3, 0);
 }
@@ -447,7 +492,10 @@ async fn the_busy_blocker_leaves_the_persons_own_appointments_alone() {
     // The person creates an appointment in p1 through the confirmed flow ...
     allow(&h, "corp:p1", true);
     propose(&h, EditOp::Create, "corp:p1", "", draft("Mine", 2, 3));
-    let token = until_pending(&h).await["token"].as_str().unwrap().to_string();
+    let token = until_pending(&h).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     confirm(&h, &token);
     until_result(&h, "done").await;
     let mine = cal(&h, "p1").all()[0].clone();
@@ -466,7 +514,11 @@ async fn the_busy_blocker_leaves_the_persons_own_appointments_alone() {
     let mut engine = Engine::new(Caps::default(), KillSwitch::default(), Arc::new(NoPause));
     let report = engine.run_pair(&*src, &*dst, &run, now_ms()).await;
     assert_eq!(report.created, 1);
-    assert_eq!(dst.counts().2 + dst.counts().3, 0, "nothing changed or deleted");
+    assert_eq!(
+        dst.counts().2 + dst.counts().3,
+        0,
+        "nothing changed or deleted"
+    );
     assert_eq!(dst.get(&mine.id), Some(mine));
     assert_eq!(dst.all().len(), 2);
     // A run with an empty source deletes only blocks, never the person's own appointment.
@@ -481,7 +533,10 @@ async fn the_busy_blocker_leaves_the_persons_own_appointments_alone() {
 async fn the_setting_is_stored_but_never_exported_and_an_import_cannot_set_it() {
     let h = ready2("cal-edit-export").await;
     allow(&h, "corp:p1", true);
-    until_edit(&h, "allowed", |e| e["accounts"]["corp:p1"]["allowed"] == true).await;
+    until_edit(&h, "allowed", |e| {
+        e["accounts"]["corp:p1"]["allowed"] == true
+    })
+    .await;
     until_ok("stored", || {
         std::fs::read_to_string(h.dir.join("gui-accounts.json"))
             .is_ok_and(|t| t.contains("\"calendarEdit\": true"))

@@ -19,9 +19,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use whinchat_protocol::{CalendarEvent, ErrorKind};
 
-use super::{
-    CORP_WRITE_SCOPE, CalAccount, Inner, backend_scope, lock, view,
-};
+use super::{CORP_WRITE_SCOPE, CalAccount, Inner, backend_scope, lock, view};
 use crate::core::calendar::access::{BackendAccess, CalendarAccess};
 use crate::core::calendar::agenda::scope_in;
 use crate::core::calendar::edit::{
@@ -169,7 +167,10 @@ impl Inner {
     ) {
         let inner = self.clone();
         self.spawn(async move {
-            if let Err(why) = inner.calendar_make_proposal(op, &account, &event, &draft).await {
+            if let Err(why) = inner
+                .calendar_make_proposal(op, &account, &event, &draft)
+                .await
+            {
                 inner.refused(op, &account, &draft.title, why);
             } else {
                 (inner.on_change)();
@@ -220,8 +221,7 @@ impl Inner {
             let name = calendars
                 .iter()
                 .find(|c| c.id == current.calendar_id)
-                .map(|c| c.name.clone())
-                .unwrap_or_default();
+                .map_or_else(String::new, |c| c.name.clone());
             if op == EditOp::Update {
                 (
                     event_from(draft, &current.calendar_id, Some(&current)),
@@ -287,7 +287,11 @@ impl Inner {
         // The setting, the connection and the permission may have changed since the proposal.
         let accounts = self.calendar_accounts();
         let Some(a) = accounts.iter().find(|a| a.key == p.account) else {
-            self.set_edit_result(result("refused", Refusal::Unavailable.name(), String::new()));
+            self.set_edit_result(result(
+                "refused",
+                Refusal::Unavailable.name(),
+                String::new(),
+            ));
             return;
         };
         if let Err(why) = writable(a) {
@@ -295,7 +299,11 @@ impl Inner {
             return;
         }
         let Some(instance) = self.instance(&a.key) else {
-            self.set_edit_result(result("refused", Refusal::Unavailable.name(), String::new()));
+            self.set_edit_result(result(
+                "refused",
+                Refusal::Unavailable.name(),
+                String::new(),
+            ));
             return;
         };
         let access = BackendAccess::new(instance, a.account.clone());

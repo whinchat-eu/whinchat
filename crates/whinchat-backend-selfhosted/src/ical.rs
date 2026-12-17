@@ -1028,6 +1028,9 @@ fn to_event(v: &Vevent<'_>, start_ms: i64, end_ms: i64, all_day: bool) -> Calend
             .prop(ORIGIN_PROPERTY)
             .map(|p| p.text().trim().to_string())
             .filter(|m| !m.is_empty() && m.len() <= 256),
+        recurring: c.prop("RRULE").is_some()
+            || c.prop("RDATE").is_some()
+            || c.prop("RECURRENCE-ID").is_some(),
         ..CalendarEvent::default()
     }
 }

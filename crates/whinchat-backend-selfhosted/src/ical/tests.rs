@@ -665,3 +665,20 @@ fn what_the_writer_writes_reads_back_as_the_same_event() {
         assert_eq!(roundtrip(&ev), Ok(()), "round {round}");
     }
 }
+
+#[test]
+fn events_of_a_series_are_marked_recurring() {
+    let one = wrap("BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261216T090000Z\r\nEND:VEVENT\r\n");
+    assert!(all(&one, WIDE).iter().all(|i| !i.event.recurring));
+    let series = wrap(
+        "BEGIN:VEVENT\r\nUID:s\r\nDTSTART:20261216T090000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\n",
+    );
+    let got = all(&series, WIDE);
+    assert_eq!(got.len(), 3);
+    assert!(got.iter().all(|i| i.event.recurring));
+    // A rule the reader cannot expand still marks its first instance.
+    let odd = wrap(
+        "BEGIN:VEVENT\r\nUID:o\r\nDTSTART:20261216T090000Z\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n",
+    );
+    assert!(all(&odd, WIDE).iter().all(|i| i.event.recurring));
+}

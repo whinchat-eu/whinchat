@@ -256,6 +256,8 @@ pub fn event_from(v: &Value, calendar: &CalendarId) -> Option<CalendarEvent> {
             .map(str::to_string),
         etag: text(v, "/@odata.etag").map(str::to_string),
         origin_marker: marker,
+        // `singleInstance` is the only kind that is one event on its own.
+        recurring: text(v, "/type").is_some_and(|t| t != "singleInstance"),
     })
 }
 

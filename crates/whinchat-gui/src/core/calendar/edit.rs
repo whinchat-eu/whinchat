@@ -158,7 +158,7 @@ pub fn event_from(d: &Draft, calendar: &CalendarId, base: Option<&CalendarEvent>
 pub fn editable(e: &CalendarEvent) -> Result<(), Refusal> {
     if e.origin_marker.is_some() {
         Err(Refusal::Mirrored)
-    } else if e.id.0.contains('#') {
+    } else if e.recurring || e.id.0.contains('#') {
         Err(Refusal::Series)
     } else if e.title.is_none() {
         Err(Refusal::Hidden)
