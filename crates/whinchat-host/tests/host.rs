@@ -138,8 +138,15 @@ async fn each_host_sandboxes_itself_and_says_so() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_host_gets_no_descriptor_of_the_interface_but_its_socket() {
     // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
-    let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
-    assert!(leaked >= 3);
+    // A high number: the host's own descriptors (runtime, sockets) take the low
+    // ones, and a leaked descriptor with such a number could not be told apart.
+    let leaked = unsafe {
+        let low = libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY);
+        let high = libc::fcntl(low, libc::F_DUPFD, 200);
+        libc::close(low);
+        high
+    };
+    assert!(leaked >= 200);
     let scratch = Scratch::new("fds");
     // No sandbox: the process stays dumpable, so its descriptors can be listed.
     let f = isolated("corp", &scratch).with_env("WHINCHAT_SANDBOX", "off");
