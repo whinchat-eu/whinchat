@@ -36,6 +36,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Matrix: verification of other people and an opt-in key backup. New trait methods
+  `Backend::list_members` (the people of a conversation with the verification state of their
+  keys), `key_backup_state`, `enable_key_backup` and `restore_key_backup`, the capability
+  `key_backup`, and the types `Member`, `KeyBackupState` and `RecoveryKey` (its `Debug` is
+  redacted and its text is erased on drop). Wire version 5. The Matrix backend implements them
+  with the SDK's recovery API: the backup is set up only when asked for, the recovery key is
+  returned once and never stored, logged or recorded in the traffic log, a wrong key is
+  `PermissionDenied`, and setting up a second time is refused so that a key the person wrote
+  down is never replaced silently. The local test instance gets a fifth user (`erin`) for the
+  backup test; the verification test also checks the people list.
+- `whinchat-gui`: verify other people. A people button in the header of a conversation (for
+  backends that can verify) opens the list of members with a shield (check mark when
+  verified) and a "Verify" button; the dialog compares emoji with the person. An incoming
+  request from a person raises a notification (it does not name the person when notification
+  content is hidden) and opens the dialog, which only offers to accept or decline: nothing is
+  accepted or confirmed without a click. `App.verifyJson` gains `with`; new `App.membersJson`.
+- `whinchat-gui`: key backup in the account settings (Matrix). Shows whether a backup exists,
+  sets one up on request and shows the recovery key once on screen (no copy button, not
+  stored, not logged), and restores the keys from a typed recovery key. New `App.keyBackupJson`
+  and invokables, see `docs/gui-contract.md`; English, German and French texts.
 - `whinchat-backend-telegram`: EXPERIMENTAL file attachments (send, download on click,
   previews) through TDLib's `sendMessage`/`downloadFile`, tested against the fake TDLib only
   and never run against a real TDLib or Telegram. Received media (document, photo, video,
