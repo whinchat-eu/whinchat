@@ -9,9 +9,9 @@ use std::sync::Arc;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
 #[cfg(debug_assertions)]
 use whinchat_backend_corp::CorpFactory;
-// The staging folders are asked of the backends' factories, also in a release build
-// (the factories are linked, but no backend is started in this process).
+#[cfg(debug_assertions)]
 use whinchat_backend_matrix::MatrixFactory;
+#[cfg(debug_assertions)]
 use whinchat_backend_selfhosted::TalkFactory;
 #[cfg(debug_assertions)]
 use whinchat_backend_telegram::TelegramFactory;
@@ -97,17 +97,11 @@ fn profile_dir() -> core::ProfileDir {
 }
 
 /// Where a backend reads the files that go out by path, by (backend, profile): the
-/// folders the backends name themselves, so the interface copies a large file where
-/// the (sandboxed) host may read it.
+/// folders the backends name (`whinchat_protocol::paths`, the same functions the
+/// backends use), so the interface copies a large file where the (sandboxed) host
+/// may read it.
 fn staging_resolver() -> core::StagingResolver {
-    let talk = TalkFactory::new();
-    let matrix = MatrixFactory::new();
-    Arc::new(move |backend, profile| match backend {
-        "corp" => whinchat_backend_corp::attachments::staging_path(profile),
-        "talk" => talk.staging_path(profile),
-        "matrix" => matrix.staging_path(profile),
-        _ => None,
-    })
+    Arc::new(whinchat_protocol::paths::staging_path)
 }
 
 /// The decoder process for previews, when it is installed beside this program. In a demo
@@ -240,7 +234,7 @@ fn main() {
             tracing_subscriber::EnvFilter::try_from_env("WHINCHAT_LOG")
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
-        .with_writer(whinchat_backend_corp::redact::Scrubbed(std::io::stderr))
+        .with_writer(whinchat_redact::Scrubbed(std::io::stderr))
         .init();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

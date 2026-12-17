@@ -677,8 +677,8 @@ preview is the only automatic transfer; the file itself is never fetched unasked
 
 **Staging.** A file above 1 MiB goes to the backend by path, so it has to lie where
 the backend may read it. `CoreConfig::staging` maps (backend, profile) to the folder
-(`whinchat_backend_corp::attachments::staging_path`, `TalkFactory::staging_path`, `MatrixFactory::staging_path`: the
-same folders the backends use as `staging_dir`). A backend in its own sandboxed
+(`whinchat_protocol::paths::staging_path`: the same functions the backends use for their
+`staging_dir`, so the interface links no backend crate). A backend in its own sandboxed
 process reads it only when that folder is inside its allowed paths; otherwise the
 backend answers `PermissionDenied` and the person sees `attach-error-off`. Without a
 resolver (the demo, tests) big files fail with `attach-error-no-staging`, small ones

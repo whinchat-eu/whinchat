@@ -6020,6 +6020,7 @@ dependencies = [
  "url",
  "uuid",
  "whinchat-protocol",
+ "whinchat-redact",
  "whinchat-tls",
  "windows-native-keyring-store",
 ]
@@ -6149,6 +6150,7 @@ dependencies = [
  "whinchat-backend-telegram",
  "whinchat-ipc",
  "whinchat-protocol",
+ "whinchat-redact",
  "whinchat-sandbox",
  "whinchat-tls",
  "windows-native-keyring-store",
@@ -6202,12 +6204,22 @@ dependencies = [
 name = "whinchat-protocol"
 version = "0.1.0"
 dependencies = [
+ "directories",
  "fluent-bundle",
  "futures-core",
  "serde",
  "serde_json",
  "tokio",
  "unic-langid",
+]
+
+[[package]]
+name = "whinchat-redact"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "tracing-subscriber",
 ]
 
 [[package]]
