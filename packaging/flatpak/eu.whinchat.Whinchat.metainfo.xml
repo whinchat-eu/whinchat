@@ -57,7 +57,7 @@
        release when tagging (docs/releasing.md). scripts/check-release-ready.sh checks
        that the entry for the version exists and that its date is a real YYYY-MM-DD date. -->
   <releases>
-    <release version="0.1.0-alpha.1" date="2026-12-16" type="development">
+    <release version="0.1.0-alpha.1" date="2026-12-17" type="development">
       <description>
         <p>First alpha release (draft).</p>
       </description>

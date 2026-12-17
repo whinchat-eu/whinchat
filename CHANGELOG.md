@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-12-17
+
+The first public pre-release. Everything marked experimental has only met simulated
+services and local test servers, never a real account. The date is a draft: the owner sets
+it to the day of the tag (docs/releasing.md).
+
 ### Added
 
 - Experimental plugins (off by default) run in a sandboxed process of their own,

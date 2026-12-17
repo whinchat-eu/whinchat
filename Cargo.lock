@@ -5978,7 +5978,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-backend-corp"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aes 0.9.4",
  "anyhow",
@@ -6023,7 +6023,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-backend-matrix"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "directories",
  "futures",
@@ -6044,7 +6044,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-backend-selfhosted"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "directories",
@@ -6065,7 +6065,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-backend-telegram"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "base64 0.23.1",
  "directories",
@@ -6079,7 +6079,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-cli"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6095,7 +6095,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-decoder"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "html5ever 0.40.1",
  "image",
@@ -6108,7 +6108,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-gui"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "apple-native-keyring-store",
  "ashpd",
@@ -6148,7 +6148,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-host"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "futures",
  "libc",
@@ -6165,7 +6165,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-ipc"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "futures",
  "libc",
@@ -6180,7 +6180,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-keyring"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "apple-native-keyring-store",
  "dbus-secret-service-keyring-store",
@@ -6192,7 +6192,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-plugin-host"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -6209,7 +6209,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-plugins"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6220,7 +6220,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-protocol"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "directories",
  "fluent-bundle",
@@ -6234,7 +6234,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-redact"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "regex",
  "serde_json",
@@ -6243,7 +6243,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-sandbox"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "landlock",
  "libc",
@@ -6253,7 +6253,7 @@ dependencies = [
 
 [[package]]
 name = "whinchat-tls"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "rcgen",
  "rustls",
