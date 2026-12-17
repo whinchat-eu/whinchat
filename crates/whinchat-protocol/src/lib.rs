@@ -11,6 +11,7 @@ pub mod error;
 pub mod event;
 pub mod filename;
 pub mod i18n;
+pub mod keybackup;
 pub mod model;
 pub mod privacy;
 pub mod security;
@@ -26,10 +27,11 @@ pub use calendar::{BusyStatus, Calendar, CalendarEvent, CalendarEventId, Calenda
 pub use error::{Error, ErrorKind, Result};
 pub use event::{ConnectionState, Event};
 pub use filename::{MAX_FILENAME_BYTES, sanitize_filename};
+pub use keybackup::{KeyBackupState, RecoveryKey};
 pub use model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    ConversationKind, Mention, Message, MessageId, OutgoingMessage, Person, Presence, Reaction,
-    ReactionAction, ReplyRef, Sender, SignInMethod, SignInOutcome, SignInPrompt,
+    ConversationKind, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
+    Reaction, ReactionAction, ReplyRef, Sender, SignInMethod, SignInOutcome, SignInPrompt,
 };
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
 pub use security::{
@@ -125,6 +127,16 @@ mod wire_tests {
             ..Capabilities::default()
         });
         round_trip(&Verification::Partial);
+        round_trip(&Member {
+            person: Person {
+                id: AccountId("@a:x.invalid".into()),
+                display_name: "A".into(),
+                detail: None,
+            },
+            verification: Verification::Verified,
+        });
+        round_trip(&KeyBackupState::Incomplete);
+        round_trip(&RecoveryKey::new("k".into()));
         round_trip(&Capabilities {
             calendar_read: true,
             max_attachment_bytes: MAX_ATTACHMENT_BYTES,
@@ -304,7 +316,8 @@ mod wire_tests {
                 || c.reactions
                 || c.attachments
                 || c.password_sign_in
-                || c.device_verification)
+                || c.device_verification
+                || c.key_backup)
                 && c.max_attachment_bytes == 0
         );
     }

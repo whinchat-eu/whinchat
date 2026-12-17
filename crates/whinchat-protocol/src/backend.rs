@@ -11,10 +11,11 @@ use crate::attachment::{AttachmentChunk, AttachmentUpload};
 use crate::calendar::{Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
 use crate::error::{Error, ErrorKind, Result};
 use crate::event::Event;
+use crate::keybackup::{KeyBackupState, RecoveryKey};
 use crate::model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    Mention, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction, SignInMethod,
-    SignInOutcome, SignInPrompt,
+    Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction,
+    SignInMethod, SignInOutcome, SignInPrompt,
 };
 use crate::privacy::{DataSheet, PrivacySettings};
 use crate::security::{SecurityInfo, SecurityPolicy};
@@ -412,6 +413,47 @@ pub trait Backend: Send + Sync {
         unsupported("cancel_verification")
     }
 
+    /// The people of a conversation, each with the verification state of
+    /// their keys (`Capabilities::device_verification`). The own account is
+    /// left out.
+    fn list_members<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Member>>> {
+        unsupported("list_members")
+    }
+
+    // --- Optional: backup of the encryption keys (`Capabilities::key_backup`) ---
+
+    /// Where the opt-in server-side key backup stands.
+    fn key_backup_state<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<KeyBackupState>> {
+        unsupported("key_backup_state")
+    }
+
+    /// Sets up the key backup and returns the recovery key. The key is shown
+    /// to the person once; the backend does not keep it. Fails with
+    /// `ErrorKind::Conflict` when a backup exists already.
+    fn enable_key_backup<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<RecoveryKey>> {
+        unsupported("enable_key_backup")
+    }
+
+    /// Restores the keys from the backup with the recovery key the person
+    /// typed. A wrong key fails with `ErrorKind::PermissionDenied`.
+    fn restore_key_backup<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _recovery_key: &'a RecoveryKey,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("restore_key_backup")
+    }
+
     // --- Optional: calendar (`Capabilities::calendar_read`, `calendar_write`) ---
 
     /// The calendars of the account.
@@ -717,6 +759,13 @@ mod tests {
                 .unwrap_err()
         ));
         assert!(unsupported(b.search_people(&a, "q", 5).await.unwrap_err()));
+        assert!(unsupported(b.list_members(&a, &c).await.unwrap_err()));
+        assert!(unsupported(b.key_backup_state(&a).await.unwrap_err()));
+        assert!(unsupported(b.enable_key_backup(&a).await.unwrap_err()));
+        let key = RecoveryKey::new("k".into());
+        assert!(unsupported(
+            b.restore_key_backup(&a, &key).await.unwrap_err()
+        ));
         assert!(unsupported(
             b.sign_in_with_password("u", "p", AccountKind::Personal)
                 .await

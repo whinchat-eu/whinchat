@@ -173,6 +173,18 @@ async fn every_trait_method_works_over_the_wire() {
     );
     r.confirm_verification(&a, &v, true).await.unwrap();
     r.cancel_verification(&a, &v).await.unwrap();
+    let conv = ConversationId("c1".into());
+    assert_eq!(
+        r.list_members(&a, &conv).await.unwrap()[0].verification,
+        Verification::Unverified
+    );
+    assert_eq!(
+        r.key_backup_state(&a).await.unwrap(),
+        KeyBackupState::Disabled
+    );
+    let key = r.enable_key_backup(&a).await.unwrap();
+    assert!(!format!("{key:?}").contains("DEMO"));
+    r.restore_key_backup(&a, &key).await.unwrap();
     let cals = r.list_calendars(&a).await.unwrap();
     assert!(cals[0].primary);
     let range = TimeRange {
@@ -234,6 +246,10 @@ async fn every_trait_method_works_over_the_wire() {
         "verification_emojis",
         "confirm_verification:true",
         "cancel_verification",
+        "list_members",
+        "key_backup_state",
+        "enable_key_backup",
+        "restore_key_backup",
         "list_calendars",
         "list_events",
         "create_event",
@@ -275,6 +291,10 @@ async fn optional_methods_stay_unsupported_through_the_wire() {
     );
     assert_eq!(
         kind(r.start_verification(&a, &a).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.key_backup_state(&a).await.unwrap_err()),
         ErrorKind::Unsupported
     );
     assert_eq!(

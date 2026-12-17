@@ -19,10 +19,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities,
-    ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event, Mention,
-    Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
-    SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, TimeRange,
-    VerificationEmoji, VerificationId,
+    ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event,
+    KeyBackupState, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
+    PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy,
+    SignInMethod, SignInOutcome, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -1366,6 +1366,58 @@ impl Backend for RemoteBackend {
         Box::pin(self.shared.list(request, limit, |d| match d {
             Data::People(v) => Some(v),
             _ => None,
+        }))
+    }
+
+    fn list_members<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Member>>> {
+        let request = Request::ListMembers {
+            account: account.clone(),
+            conversation: conversation.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::Members(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn key_backup_state<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<KeyBackupState>> {
+        let request = Request::KeyBackupState {
+            account: account.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::KeyBackupState(s) => Some(s),
+            _ => None,
+        }))
+    }
+
+    fn enable_key_backup<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<RecoveryKey>> {
+        let request = Request::EnableKeyBackup {
+            account: account.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::RecoveryKey(k) => Some(k),
+            _ => None,
+        }))
+    }
+
+    fn restore_key_backup<'a>(
+        &'a self,
+        account: &'a AccountId,
+        recovery_key: &'a RecoveryKey,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::RestoreKeyBackup {
+            account: account.clone(),
+            recovery_key: recovery_key.clone(),
         }))
     }
 

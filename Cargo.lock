@@ -6208,6 +6208,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "unic-langid",
+ "zeroize",
 ]
 
 [[package]]

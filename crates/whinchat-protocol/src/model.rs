@@ -199,6 +199,15 @@ pub struct Person {
     pub detail: Option<String>,
 }
 
+/// A person in a conversation and whether the person has verified that
+/// member's keys (`list_members`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub person: Person,
+    /// `NotApplicable` when the conversation is not end-to-end encrypted.
+    pub verification: crate::security::Verification,
+}
+
 /// Availability of an account as shown to other people. Serialisable like
 /// everything else; `set_presence` names the account, so a local feature
 /// (status sync from the calendar) can drive several accounts.
@@ -289,6 +298,8 @@ pub struct Capabilities {
     pub password_sign_in: bool,
     /// The verification methods work (emoji comparison of keys).
     pub device_verification: bool,
+    /// `key_backup_state`, `enable_key_backup` and `restore_key_backup` work.
+    pub key_backup: bool,
     /// The sign-in asks for one input after the other (a phone number, a
     /// code, a password): the interface drives it with `continue_sign_in`
     /// instead of `complete_sign_in`.
