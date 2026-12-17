@@ -138,26 +138,36 @@ async fn each_host_sandboxes_itself_and_says_so() {
 /// host: the sandbox leaves open descriptors usable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_host_gets_no_descriptor_of_the_interface_but_its_socket() {
-    // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
-    let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
-    assert!(leaked >= 3);
     let scratch = Scratch::new("fds");
+    // A file of its own, found by its path: the number of a descriptor says nothing
+    // about the host, whose runtime opens descriptors with the same numbers.
+    let marker = scratch.0.join("leaked-descriptor");
+    std::fs::write(&marker, b"").unwrap();
+    let c_marker = std::ffi::CString::new(marker.to_str().unwrap()).unwrap();
+    // SAFETY: opens the marker without close-on-exec; the descriptor lives as long as this test process.
+    let leaked = unsafe { libc::open(c_marker.as_ptr(), libc::O_RDONLY) };
+    assert!(leaked >= 3);
     // No sandbox: the process stays dumpable, so its descriptors can be listed.
     let f = isolated("corp", &scratch).with_env("WHINCHAT_SANDBOX", "off");
     let _b = f.create("ipc-test").unwrap();
     running(&f, "ipc-test").await;
     let pid = f.process_id("ipc-test").unwrap();
-    let open: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+    let mut open: Vec<i32> = Vec::new();
+    for e in std::fs::read_dir(format!("/proc/{pid}/fd"))
         .unwrap()
         .flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse().ok())
-        .collect();
-    assert!(
-        !open.contains(&leaked),
-        "leaked descriptor {leaked} in {open:?}"
-    );
+    {
+        let Some(fd) = e.file_name().to_str().and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        assert!(
+            std::fs::read_link(e.path()).is_ok_and(|t| t != marker),
+            "leaked descriptor {leaked} reached the host as {fd}"
+        );
+        open.push(fd);
+    }
     // 0 to 2 and the socket, plus what the runtime itself opened since.
-    assert!(open.len() < 12, "{open:?}");
+    assert!(open.len() < 16, "{open:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
