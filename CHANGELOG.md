@@ -28,6 +28,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Closing the window keeps Whinchat in the tray" only takes effect while a tray host really shows
   the icon; if the panel goes away while the window is hidden, the window comes back.
 
+### Security
+
+- Backend hosts no longer have the session bus. Before, every host could connect to the whole
+  D-Bus session bus, so a compromised host could read any secret of the user's keyring (all
+  accounts, all apps; the Secret Service does not know who asks) and call other bus services
+  (on many desktops the systemd user manager, a way out of the sandbox). Now the interface serves
+  the hosts' keyring requests over a second socket (the secret broker of `whinchat-ipc`,
+  `--secret-fd`), for the keys of the host's own account only (the namespace comes from the
+  profile the supervisor started the host with), with size limits (key 128 bytes, value 64 KiB),
+  a rate limit, one log line per violation without any value, and redacting, zeroizing secret
+  values. The host sandbox allows no unix socket except the local resolver (Landlock ABI 9; on
+  older kernels `socket(AF_UNIX)` fails with `EACCES`), the host gets no `DBUS_SESSION_BUS_ADDRESS`
+  and the backends no longer link the Secret Service client (`whinchat_protocol::secrets` holds
+  the `SecretStore`; the direct keyring is the new crate `whinchat-keyring`, used by the
+  interface, the command line and the `in-process` mode). Keyring entry names are unchanged, so
+  stored sign-ins keep working. `WIRE_VERSION` 5. In the Flatpak, a corporate host now keeps its
+  tokens in the keyring through the interface (the sealed-file store with the Secret portal
+  needs the bus and applies only to programs that have it): a sign-in that was sealed by an
+  earlier build needs one new sign-in.
+
 ### Changed
 
 - The corp, Talk and update-check HTTP clients say `no_gzip()` explicitly (and enable

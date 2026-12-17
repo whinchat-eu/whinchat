@@ -14,6 +14,7 @@ pub mod i18n;
 pub mod model;
 pub mod paths;
 pub mod privacy;
+pub mod secrets;
 pub mod security;
 pub mod transfer;
 pub mod verification;

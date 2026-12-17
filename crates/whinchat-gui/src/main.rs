@@ -33,12 +33,18 @@ type Registry = (Vec<Arc<dyn BackendFactory>>, Vec<(String, Control)>);
 
 /// The backends in their own processes (`whinchat-host` at `host`), and their
 /// supervisors. The interface process builds no backend of its own here, so it
-/// holds no token and opens no keyring.
-fn process_registry(host: &std::path::Path) -> Registry {
+/// holds no token. The hosts have no session bus: they ask this process for the
+/// secrets of their own account (`store`, the direct keyring, opened on first
+/// use) over the secret broker of `whinchat-ipc`.
+fn process_registry(
+    host: &std::path::Path,
+    store: Arc<dyn whinchat_protocol::secrets::SecretStore>,
+) -> Registry {
     let mut factories: Vec<Arc<dyn BackendFactory>> = Vec::new();
     let mut controls = Vec::new();
     for id in BACKENDS {
-        let factory = Arc::new(ProcessBackendFactory::new(id, host));
+        let factory =
+            Arc::new(ProcessBackendFactory::new(id, host).with_secret_store(store.clone()));
         controls.push(((*id).to_string(), factory.clone() as Control));
         factories.push(factory);
     }
@@ -253,6 +259,9 @@ fn main() {
             Some(DemoFactory::seed()),
         )
     } else if in_process {
+        // The backends run in this process: they use the direct keyring.
+        #[cfg(all(debug_assertions, feature = "in-process"))]
+        whinchat_keyring::DirectStore::install();
         (in_process_registry(), Vec::new(), None)
     } else {
         let host = host_executable(&env);
@@ -261,7 +270,8 @@ fn main() {
                 "whinchat: the backend program whinchat-host is missing next to this program"
             );
         }
-        let (factories, controls) = process_registry(&host);
+        let (factories, controls) =
+            process_registry(&host, Arc::new(whinchat_keyring::DirectStore::new()));
         (factories, controls, None)
     };
     // The message cache keeps its keys in the OS keyring only; without one (or with
@@ -370,7 +380,10 @@ mod tests {
 
     #[test]
     fn all_backends_are_registered_as_processes_with_a_supervisor_each() {
-        let (factories, controls) = process_registry(std::path::Path::new("/nonexistent/host"));
+        let (factories, controls) = process_registry(
+            std::path::Path::new("/nonexistent/host"),
+            Arc::new(whinchat_protocol::secrets::MemoryStore::default()),
+        );
         let ids: Vec<_> = factories.iter().map(|f| f.id()).collect();
         assert_eq!(ids, BACKENDS);
         let control_ids: Vec<_> = controls.iter().map(|(id, _)| id.as_str()).collect();

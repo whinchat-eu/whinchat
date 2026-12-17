@@ -70,15 +70,15 @@ What the manifest does for them (checked in a running Flatpak, see `docs/packagi
 
 - `whinchat-host` and `whinchat-decoder` are installed next to `/app/bin/whinchat`
   (`Decoder::default_exe` and the factory look for them beside the running binary).
-- Paths the profile names are read from the environment of the process: the session
-  bus socket from `DBUS_SESSION_BUS_ADDRESS` (inside the Flatpak a proxy socket below
-  `/run/user/<uid>`), the data folders from `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+- Paths the profile names are read from the environment of the process: the data
+  folders from `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
   `XDG_CACHE_HOME` and `XDG_STATE_HOME` (below `~/.var/app/eu.whinchat.Whinchat`),
   the runtime folder from `XDG_RUNTIME_DIR`. The CA store is `/etc/ssl` and
   `/etc/ca-certificates` (provided by the runtime).
-- `--talk-name=org.freedesktop.secrets` stays: the Secret Service is the one bus name
-  the hosts use. Note that the proxy filters bus names, but the sandbox cannot tell
-  which secret a host asks for (`docs/sandbox.md`, threat model).
+- `--talk-name=org.freedesktop.secrets` stays, for the interface only: the hosts have no
+  session bus (their sandbox allows no connection to it) and get their secrets from
+  the interface over the secret broker, for their own account's keys only
+  (`docs/ipc.md`, `docs/sandbox.md`).
 - Attachments chosen by the user must be copied into the data folder (a portal gives
   a file the host may not read directly), or the folder is passed with `--allow-rw`.
 

@@ -122,7 +122,6 @@ impl Secrets {
 
 mod portal_secret;
 
-const KEYRING_SERVICE: &str = "whinchat";
 const KEYRING_ACCOUNT: &str = "teams-tokens";
 
 /// A second account's profile (`WHINCHAT_PROFILE=name`): its own config folder
@@ -185,41 +184,31 @@ fn keyring_entry(tokens_in_keyring: impl FnOnce() -> bool) -> Option<Box<dyn Sec
     open_secret_store()
 }
 
-/// Where this profile's tokens are kept: in the app's Flatpak, a file sealed
-/// with the desktop's Secret portal (`portal_secret`: the sandbox needs no
-/// access to the session's Secret Service); otherwise, or when the portal
-/// gives no secret, the desktop keyring (Secret Service).
+/// Whether the tokens go to the desktop's Secret portal (a sealed file) rather
+/// than the keyring: only in the app's Flatpak, and only where this process
+/// can reach the session bus itself. A backend host cannot (its sandbox has no
+/// bus; it asks the interface, which holds the keyring, for its secrets), so
+/// there the tokens are in the keyring like everywhere else.
+fn portal_store_applies() -> bool {
+    portal_secret::in_flatpak()
+        && !whinchat_protocol::secrets::current().is_some_and(|s| s.is_brokered())
+}
+
+/// Where this profile's tokens are kept: in the app's Flatpak, in a program
+/// that has the session bus itself, a file sealed with the desktop's Secret
+/// portal (`portal_secret`); otherwise, or when the portal gives no secret,
+/// the keyring (the installed secret store: the direct Secret Service, or in a
+/// backend host the interface's broker).
 fn open_secret_store() -> Option<Box<dyn SecretStore>> {
-    if portal_secret::in_flatpak()
+    if portal_store_applies()
         && let Some(store) = Config::config_dir()
             .ok()
             .and_then(|d| portal_secret::PortalStore::open(&d, &keyring_account()))
     {
         return Some(Box::new(store));
     }
-    let store = KEYRING_STORE.get_or_init(open_keyring_store).clone()?;
-    store
-        .build(KEYRING_SERVICE, &keyring_account(), None)
-        .ok()
-        .map(|e| Box::new(e) as Box<dyn SecretStore>)
-}
-
-/// The credential store of each backend instance, opened on first use. It
-/// is a handle of the instance's own: keyring-core's process-wide default
-/// store is never set, so no profile's entries are reached through a store
-/// that another account set up.
-static KEYRING_STORE: Scoped<std::sync::OnceLock<Option<Arc<keyring_core::CredentialStore>>>> =
-    Scoped::new(std::sync::OnceLock::new);
-
-/// Whether this instance has looked for its credential store, and found one
-/// (tests). `mark` records "looked, found none" when it has not looked yet,
-/// which is what a test machine without a keyring gets.
-#[cfg(test)]
-pub(crate) fn keyring_store_state(mark: bool) -> Option<bool> {
-    if mark {
-        KEYRING_STORE.get_or_init(|| None);
-    }
-    KEYRING_STORE.get().map(Option::is_some)
+    whinchat_protocol::secrets::Entry::open(&keyring_account())
+        .map(|e| Box::new(KeyringEntry(e)) as Box<dyn SecretStore>)
 }
 
 /// Sets (or only asks, with `None`) whether this instance holds the portal's
@@ -227,34 +216,6 @@ pub(crate) fn keyring_store_state(mark: bool) -> Option<bool> {
 #[cfg(test)]
 pub(crate) fn portal_secret_held(set: Option<&[u8]>) -> bool {
     portal_secret::held(set)
-}
-
-/// Opens the platform's credential store: Secret Service through libdbus on
-/// Linux and the other Unixes (no Tokio or zbus involved, so a call from a
-/// Tokio worker cannot wait on itself), the Keychain on macOS, the
-/// Credential Manager on Windows.
-fn open_keyring_store() -> Option<Arc<keyring_core::CredentialStore>> {
-    {
-        #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new();
-        #[cfg(target_os = "windows")]
-        let store = windows_native_keyring_store::Store::new();
-        #[cfg(all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        ))]
-        let store = dbus_secret_service_keyring_store::Store::new();
-        #[cfg(all(any(unix, windows), not(any(target_os = "ios", target_os = "android"))))]
-        if let Ok(store) = store {
-            let store: Arc<keyring_core::CredentialStore> = store;
-            Some(store)
-        } else {
-            tracing::debug!("the keyring's Secret Service store didn't open");
-            None
-        }
-        #[cfg(not(all(any(unix, windows), not(any(target_os = "ios", target_os = "android")))))]
-        None
-    }
 }
 
 /// This profile's keyring entry, opened on first use: a load or save asks
@@ -308,22 +269,20 @@ trait SecretStore {
     fn delete(&self) -> std::result::Result<(), String>;
 }
 
-impl SecretStore for keyring_core::Entry {
+/// The keyring entry of this profile (an entry of the installed secret store).
+struct KeyringEntry(whinchat_protocol::secrets::Entry);
+
+impl SecretStore for KeyringEntry {
     fn get(&self) -> std::result::Result<Option<String>, String> {
-        match self.get_password() {
-            Ok(j) => Ok(Some(j)),
-            Err(keyring_core::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+        self.0
+            .get()
+            .map(|v| v.map(whinchat_protocol::secrets::SecretValue::into_string))
     }
     fn set(&self, json: &str) -> std::result::Result<(), String> {
-        self.set_password(json).map_err(|e| e.to_string())
+        self.0.set(json)
     }
     fn delete(&self) -> std::result::Result<(), String> {
-        match self.delete_credential() {
-            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
+        self.0.delete()
     }
 }
 
@@ -776,13 +735,16 @@ impl Config {
                     let lock = ProfileLock::take(path);
                     return Self::load_locked(path, store, no_keyring, account, Some(&lock));
                 }
-                Some(Ok(None)) if portal_secret::in_flatpak() && !account.is_empty() => {
+                Some(Ok(None)) if portal_store_applies() && !account.is_empty() => {
                     // A Flatpak build from before the Secret portal kept the
                     // sign-in in the Secret Service, which this sandbox can
                     // no longer reach: say how to remove that copy.
                     tracing::warn!(
                         "{}",
-                        portal_secret::earlier_sign_in_note(KEYRING_SERVICE, account)
+                        portal_secret::earlier_sign_in_note(
+                            whinchat_protocol::secrets::SERVICE,
+                            account
+                        )
                     );
                 }
                 Some(Ok(None)) => {

@@ -161,6 +161,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "secret_frame"
+path = "fuzz_targets/secret_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "decoder_frame"
 path = "fuzz_targets/decoder_frame.rs"
 test = false

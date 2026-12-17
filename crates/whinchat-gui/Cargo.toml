@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 whinchat-protocol = { path = "../whinchat-protocol" }
+# The system keyring that answers the hosts' secret requests (the hosts have no session bus).
+whinchat-keyring = { path = "../whinchat-keyring" }
 # The log writer that scrubs secrets (and the staging folders come from `whinchat-protocol`):
 # the interface links no backend. They run in their own processes (below).
 whinchat-redact = { path = "../whinchat-redact" }

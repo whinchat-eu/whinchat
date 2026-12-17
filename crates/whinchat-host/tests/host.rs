@@ -45,8 +45,7 @@ fn sandbox_possible() -> bool {
 }
 
 fn isolated(id: &'static str, scratch: &Scratch) -> ProcessBackendFactory {
-    let mut f = ProcessBackendFactory::new(id, HOST)
-        .with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+    let mut f = ProcessBackendFactory::new(id, HOST);
     // BENCH_NO_SANDBOX (with the feature `whinchat-sandbox/developer` in a
     // release build) measures the start without the sandbox.
     if !sandbox_possible() || std::env::var_os("BENCH_NO_SANDBOX").is_some() {
@@ -164,9 +163,7 @@ async fn the_host_gets_no_descriptor_of_the_interface_but_its_socket() {
 async fn data_dir_moves_the_storage_of_the_host() {
     let scratch = Scratch::new("datadir");
     let dir = scratch.0.join("host-data");
-    let f = ProcessBackendFactory::new("talk", HOST)
-        .with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
-        .with_data_dir(&dir);
+    let f = ProcessBackendFactory::new("talk", HOST).with_data_dir(&dir);
     let _b = f.create("acc").unwrap();
     running(&f, "acc").await;
     let pid = f.process_id("acc").unwrap();
@@ -187,6 +184,52 @@ async fn data_dir_moves_the_storage_of_the_host() {
         0,
         "private directory"
     );
+}
+
+/// A secret store that only writes down what it was asked.
+#[derive(Default)]
+struct Spy(std::sync::Mutex<Vec<String>>);
+
+impl Spy {
+    fn log(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+    fn note(&self, what: String) {
+        self.0.lock().unwrap().push(what);
+    }
+}
+
+type SecretResult<T> = std::result::Result<T, whinchat_protocol::secrets::SecretError>;
+
+impl whinchat_protocol::secrets::SecretStore for Spy {
+    fn get(&self, key: &str) -> SecretResult<Option<whinchat_protocol::secrets::SecretValue>> {
+        self.note(format!("get {key}"));
+        Ok(None)
+    }
+    fn set(&self, key: &str, _: &whinchat_protocol::secrets::SecretValue) -> SecretResult<()> {
+        self.note(format!("set {key}"));
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> SecretResult<()> {
+        self.note(format!("delete {key}"));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_asks_the_interface_for_its_keyring() {
+    let scratch = Scratch::new("secret-channel");
+    let spy = std::sync::Arc::new(Spy::default());
+    let f = isolated("talk", &scratch).with_secret_store(spy.clone());
+    let _b = f.create("acc").unwrap();
+    running(&f, "acc").await;
+    let f = std::sync::Arc::new(f);
+    let g = f.clone();
+    tokio::task::spawn_blocking(move || g.remove_profile("acc").unwrap())
+        .await
+        .unwrap();
+    // The one-shot host deleted its own entry through the broker, and only that.
+    assert_eq!(spy.log(), ["delete talk:acc"]);
 }
 
 #[test]
