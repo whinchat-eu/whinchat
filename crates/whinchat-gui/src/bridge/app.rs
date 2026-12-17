@@ -69,6 +69,8 @@ pub mod qobject {
         #[qproperty(QString, backup_json, cxx_name = "backupJson")]
         #[qproperty(QString, placeholders_json, cxx_name = "placeholdersJson")]
         #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
+        #[qproperty(bool, plugins_enabled, cxx_name = "pluginsEnabled")]
+        #[qproperty(QString, plugins_json, cxx_name = "pluginsJson")]
         #[qproperty(QString, update_version, cxx_name = "updateVersion")]
         #[qproperty(QString, update_url, cxx_name = "updateUrl")]
         #[qproperty(i32, font_scale, cxx_name = "fontScale")]
@@ -285,6 +287,27 @@ pub mod qobject {
         #[cxx_name = "dismissUpdate"]
         fn dismiss_update(self: &App);
         #[qinvokable]
+        #[cxx_name = "setPluginsEnabled"]
+        fn set_plugins_enabled_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setPluginEnabled"]
+        fn set_plugin_enabled_to(self: &App, name: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "grantPlugin"]
+        fn grant_plugin(self: &App, name: &QString, permission: &QString, hosts: &QString);
+        #[qinvokable]
+        #[cxx_name = "revokePlugin"]
+        fn revoke_plugin(self: &App, name: &QString, permission: &QString);
+        #[qinvokable]
+        #[cxx_name = "testPlugin"]
+        fn test_plugin(self: &App, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "retryPlugin"]
+        fn retry_plugin(self: &App, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "rescanPlugins"]
+        fn rescan_plugins(self: &App);
+        #[qinvokable]
         #[cxx_name = "setCacheRetention"]
         fn set_cache_retention(self: &App, account_id: &QString, retention: &QString);
         #[qinvokable]
@@ -385,6 +408,8 @@ pub struct AppRust {
     backup_json: QString,
     placeholders_json: QString,
     check_updates: bool,
+    plugins_enabled: bool,
+    plugins_json: QString,
     update_version: QString,
     update_url: QString,
     screenshot_spec: QString,
@@ -492,6 +517,8 @@ impl qobject::App {
         self.as_mut().set_backup_json(q(&s.backup_json));
         self.as_mut().set_placeholders_json(q(&s.placeholders_json));
         self.as_mut().set_check_updates(s.check_updates);
+        self.as_mut().set_plugins_enabled(s.plugins_enabled);
+        self.as_mut().set_plugins_json(q(&s.plugins_json));
         self.as_mut().set_update_version(q(&s.update_version));
         self.as_mut().set_update_url(q(&s.update_url));
         self.as_mut().set_font_scale(s.font_scale);
@@ -696,6 +723,44 @@ impl qobject::App {
 
     pub fn set_check_updates_to(&self, on: bool) {
         send(Command::SetCheckUpdates(on));
+    }
+
+    pub fn set_plugins_enabled_to(&self, on: bool) {
+        send(Command::SetPluginsEnabled(on));
+    }
+
+    pub fn set_plugin_enabled_to(&self, name: &QString, on: bool) {
+        send(Command::SetPluginEnabled {
+            name: name.to_string(),
+            on,
+        });
+    }
+
+    pub fn grant_plugin(&self, name: &QString, permission: &QString, hosts: &QString) {
+        send(Command::GrantPlugin {
+            name: name.to_string(),
+            permission: permission.to_string(),
+            hosts: hosts.to_string(),
+        });
+    }
+
+    pub fn revoke_plugin(&self, name: &QString, permission: &QString) {
+        send(Command::RevokePlugin {
+            name: name.to_string(),
+            permission: permission.to_string(),
+        });
+    }
+
+    pub fn test_plugin(&self, name: &QString) {
+        send(Command::TestPlugin(name.to_string()));
+    }
+
+    pub fn retry_plugin(&self, name: &QString) {
+        send(Command::RetryPlugin(name.to_string()));
+    }
+
+    pub fn rescan_plugins(&self) {
+        send(Command::RescanPlugins);
     }
 
     pub fn dismiss_update(&self) {

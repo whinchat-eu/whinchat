@@ -134,6 +134,28 @@ fn image_decoder(demo: bool) -> Option<Arc<dyn core::decode::ImageDecoder>> {
     None
 }
 
+/// The EXPERIMENTAL plugins: the folder the person puts them in, the state of the switch and the
+/// permissions, and the plugin host program beside this one (without it the page says so).
+fn plugins_config(paths: &core::LocalPaths) -> Option<core::plugins::PluginsConfig> {
+    #[cfg(unix)]
+    {
+        let (plugin_dir, state_dir) = (paths.plugin_dir.clone()?, paths.plugin_state.clone()?);
+        let host_exe = whinchat_ipc::plugin::PluginProcess::default_exe().filter(|p| p.is_file());
+        Some(core::plugins::PluginsConfig {
+            plugin_dir,
+            state_dir,
+            host_exe,
+            fetch: Arc::new(core::plugins::HttpsFetch),
+            process: whinchat_ipc::plugin::PluginConfig::default(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = paths;
+        None
+    }
+}
+
 /// Seconds the local time is ahead of UTC, as Qt knows it.
 fn local_offset() -> i32 {
     cxx_qt_lib::QDateTime::current_date_time().offset_from_utc()
@@ -274,11 +296,12 @@ fn main() {
     // `WHINCHAT_NO_KEYRING`) there is no cache.
     let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
         .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
+    let paths = local_paths(&options, in_process);
     let core = core::Core::start(
         rt.handle(),
         CoreConfig {
             factories,
-            paths: local_paths(&options, in_process),
+            paths: paths.clone(),
             language_override: options.language,
             theme_override: options.theme,
             accent_override: options.accent,
@@ -300,6 +323,7 @@ fn main() {
             demo_process: options.demo.then(|| options.process.clone()).flatten(),
             staging: (!options.demo).then(staging_resolver),
             decoder: image_decoder(options.demo),
+            plugins: (!options.demo).then(|| plugins_config(&paths)).flatten(),
         },
         Arc::new(bridge::notify_change),
     );

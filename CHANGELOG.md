@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Experimental plugins (off by default) run in a sandboxed process of their own,
+  `whinchat-plugin-host` (one process per plugin, Landlock with no rules, a seccomp list of
+  about 40 calls without any file, socket or process call, no network). Wasmtime lives only in
+  that process; the interface no longer links it. A plugin's `http_get` is a request over the
+  pipe that the interface's broker answers after checking the permission, the host list, the URL
+  rules and the size (no redirect is followed, 128 KiB at most). The supervisor kills a process
+  that crashes, times out or breaks the protocol, marks the plugin failed and restarts it with an
+  exponential backoff (a user action after 5 failures in a row). New wire protocol
+  `whinchat_ipc::plugin` (fuzz target `plugin_ipc_frame`); `WIRE_VERSION` of the account hosts is
+  unchanged.
+- Settings page "Plugins" (experimental): master switch (off), the plugins of
+  `<data>/whinchat/plugins/`, per plugin a switch, its state (off, starts when used, running,
+  failed), permission dialog that lists exactly the requested servers, revoke, retry, and a
+  "Test plugin" action for the mock plugin (no network). Granted servers appear in the data sheet.
+  English, German and French texts.
+- Packaging builds and installs `whinchat-plugin-host` (`scripts/dev.sh install`, Flatpak,
+  Arch).
+
 ### Packaging
 
 - Flatpak and Arch package checked end to end: `scripts/package-check.sh` builds both from

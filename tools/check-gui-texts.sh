@@ -17,12 +17,12 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family account-state- connecting connected reconnecting offline blocked
   family process-state- starting running restarting failed stopped
   family category- account messages contacts presence files calendar metadata
-  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates
+  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates plugins
   family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint
   family verify-state- starting waiting requested ready emojis confirmed done cancelled failed
   family security-verification- not-applicable unverified verified unknown
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications security privacy cache backup connections
+  family settings-page- general accounts areas notifications security privacy cache plugins backup connections
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
@@ -40,6 +40,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family calendar-status- ok loading off blocked denied error
   family calendar-error- network rate-limited sign-in insecure service
   family calendar- tentative free oof elsewhere
+  family plugin-perm- log http-get
+  family plugin-grant- log http
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"

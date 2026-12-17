@@ -277,7 +277,11 @@ mod tests {
             Err(Error::UnknownPlugin)
         ));
         // The module changes (and the manifest is re-hashed): off again, nothing granted.
-        install(&plugins, "demo", r#","permissions":["log"],"description":"v2""#);
+        install(
+            &plugins,
+            "demo",
+            r#","permissions":["log"],"description":"v2""#,
+        );
         std::fs::write(plugins.join("demo/m.wasm"), b"\0asm other").unwrap();
         let bytes = std::fs::read(plugins.join("demo/m.wasm")).unwrap();
         let manifest = std::fs::read_to_string(plugins.join("demo/manifest.json")).unwrap();

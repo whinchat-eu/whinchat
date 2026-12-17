@@ -97,6 +97,8 @@ are the usual `<name>Changed`.
 | `backupJson` | string | state of the settings export and import, see "Settings export and import" below |
 | `placeholdersJson` | string | `[{"id","backend","label","color","abbr","server","area"}]`: accounts from an imported file that wait for a sign-in (`[]` when none) |
 | `checkUpdates` | bool | opt-in of the update check (default false); change: `setCheckUpdates` |
+| `pluginsEnabled` | bool | master switch of the EXPERIMENTAL plugins (default false); change: `setPluginsEnabled` |
+| `pluginsJson` | string | `{"available", "plugins": [{"name", "version", "description", "declared": [{"id": "log"\|"net.http_get", "granted"}], "hosts", "enabled", "state": "off"\|"idle"\|"running"\|"failed", "reason", "retryIn" (seconds, `null` when given up), "canTest", "test": {"state": ""\|"running"\|"ok"\|"error", "count", "first", "error"}}], "problems": [text]}`; `plugins` is `[]` while the switch is off; `available` is false without the plugin program (demo) |
 | `updateVersion`, `updateUrl` | string | a newer version (`0.2.0`) and its release page on GitHub; both `""` when none, when the check is off or when the notice was dismissed |
 | `fontScale` | int | scale of all text and spacing in percent, 80 to 200 (default 100); `setUi("fontScale", n)`. QML binds `Theme.scale` to `fontScale / 100`; every size derives from it (`Theme.px(n)`) |
 | `compact` | bool | compact view (denser rows and messages, smaller avatars); `setUi("compact", ...)` |
@@ -311,6 +313,12 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `removePlaceholder(accountId)` | removes a placeholder; a running account is never touched |
 | `setCheckUpdates(on)` | the opt-in of the update check; `loadDataSheet("app")` and `setFeatureEnabled("app", "updates", on)` do the same from the data sheet |
 | `dismissUpdate()` | hides the notice of the shown version |
+| `setPluginsEnabled(on)` | the master switch of the plugins; off ends every plugin process |
+| `setPluginEnabled(name, on)` | switches one plugin on or off (a new plugin is off; bound to its module hash) |
+| `grantPlugin(name, permission, hosts)` | the person agreed after the dialog listed `hosts` (comma separated); refused when the manifest's hosts differ now |
+| `revokePlugin(name, permission)` | takes a permission back; effective at the next call |
+| `testPlugin(name)` | for a plugin whose hosts are all `.invalid` names: a search for "cat" through the plugin process and the broker with a built-in mock provider (no network); the result is `test` in `pluginsJson` |
+| `retryPlugin(name)` | forgets the failures of a plugin; `rescanPlugins()` reads the plugin folder again |
 
 ### Message cache and search
 

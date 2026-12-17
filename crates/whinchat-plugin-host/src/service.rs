@@ -72,8 +72,11 @@ impl<R: Read + Send, W: Write + Send> HttpProvider for Broker<R, W> {
 }
 
 fn manifest_of(spec: &LoadSpec) -> Result<Manifest, String> {
-    let perms: Option<BTreeSet<Permission>> =
-        spec.permissions.iter().map(|p| Permission::parse(p)).collect();
+    let perms: Option<BTreeSet<Permission>> = spec
+        .permissions
+        .iter()
+        .map(|p| Permission::parse(p))
+        .collect();
     Ok(Manifest {
         name: spec.name.clone(),
         version: spec.version.clone(),
@@ -123,7 +126,9 @@ where
             let manifest = manifest_of(&spec)?;
             // The engine, its timer thread and the compile: all inside the sandbox.
             let rt = Runtime::new(limits).map_err(|e| e.to_string())?;
-            let plugin = rt.load_bytes(manifest, &spec.module).map_err(|e| e.to_string())?;
+            let plugin = rt
+                .load_bytes(manifest, &spec.module)
+                .map_err(|e| e.to_string())?;
             Ok((rt, plugin))
         })();
         let (rt, plugin): (Runtime, Plugin) = match loaded {
@@ -150,7 +155,10 @@ where
             };
             ch.call.store(id, Ordering::Relaxed);
             let ctx = CallContext {
-                granted: granted.iter().filter_map(|p| Permission::parse(p)).collect(),
+                granted: granted
+                    .iter()
+                    .filter_map(|p| Permission::parse(p))
+                    .collect(),
                 http: http.clone(),
             };
             let result = plugin

@@ -346,9 +346,52 @@ mod tests {
     }
 
     #[test]
+    fn the_plugin_host_list_has_no_file_socket_or_process_call_but_what_a_jit_needs() {
+        let r = rules(&SyscallSet::PluginHost, TargetArch::x86_64);
+        for nr in [
+            libc::SYS_socket,
+            libc::SYS_socketpair,
+            libc::SYS_connect,
+            libc::SYS_bind,
+            libc::SYS_sendto,
+            libc::SYS_openat,
+            libc::SYS_open,
+            libc::SYS_unlinkat,
+            libc::SYS_mkdirat,
+            libc::SYS_getdents64,
+            libc::SYS_memfd_create,
+            libc::SYS_pipe2,
+            libc::SYS_dup3,
+            libc::SYS_execve,
+            libc::SYS_fork,
+            libc::SYS_epoll_create1,
+        ] {
+            assert!(!r.contains_key(&nr), "{nr}");
+        }
+        for nr in [
+            libc::SYS_mmap,
+            libc::SYS_mprotect,
+            libc::SYS_rt_sigaction,
+            libc::SYS_sigaltstack,
+            libc::SYS_futex,
+            libc::SYS_clone,
+            libc::SYS_read,
+            libc::SYS_write,
+        ] {
+            assert!(r.contains_key(&nr), "{nr}");
+        }
+        // New processes are impossible: `clone` needs CLONE_THREAD.
+        assert_eq!(r[&libc::SYS_clone].len(), 1);
+        // No more than the common core and its argument-bound calls.
+        let host = rules(&SyscallSet::Host("talk".into()), TargetArch::x86_64);
+        assert!(r.len() + 40 < host.len(), "{} vs {}", r.len(), host.len());
+    }
+
+    #[test]
     fn no_list_has_a_dangerous_call() {
         for set in [
             SyscallSet::Decoder,
+            SyscallSet::PluginHost,
             SyscallSet::Host("corp".into()),
             SyscallSet::Host("talk".into()),
             SyscallSet::Host("matrix".into()),

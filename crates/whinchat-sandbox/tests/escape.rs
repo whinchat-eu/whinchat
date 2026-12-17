@@ -632,7 +632,10 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
 /// one timer thread; it has no file, no socket and no way to start a process.
 #[test]
 fn the_plugin_host_has_no_network_no_files_and_no_processes() {
-    if !can("the_plugin_host_has_no_network_no_files_and_no_processes", 1) {
+    if !can(
+        "the_plugin_host_has_no_network_no_files_and_no_processes",
+        1,
+    ) {
         return;
     }
     let w = World::new("plugin");

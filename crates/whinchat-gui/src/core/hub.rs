@@ -163,6 +163,8 @@ struct Inner {
     staging: Option<super::StagingResolver>,
     /// Turns previews into PNGs (the decoder process); `None` shows none.
     decoder: Option<Arc<dyn super::decode::ImageDecoder>>,
+    /// The EXPERIMENTAL plugins; `None` has none.
+    plugins: Option<super::plugins::Plugins>,
     /// At most this many previews are fetched at a time.
     previews: tokio::sync::Semaphore,
     /// What the person typed and did not send, sealed on disk.
@@ -1255,6 +1257,52 @@ impl Inner {
         });
     }
 
+    /// Hands the plugin page's state to the snapshot.
+    fn sync_plugins_view(&self) {
+        let Some(p) = &self.plugins else { return };
+        let (on, json, hosts) = (p.enabled(), p.view_json(), p.granted_hosts());
+        self.update(|s| s.set_plugins_view(on, json, hosts));
+    }
+
+    fn plugins_command(self: &Arc<Self>, c: Command) {
+        let Some(p) = &self.plugins else { return };
+        match c {
+            Command::SetPluginsEnabled(on) => {
+                let _ = p.set_enabled(on);
+            }
+            Command::SetPluginEnabled { name, on } => {
+                let _ = p.set_plugin_enabled(&name, on);
+            }
+            Command::GrantPlugin {
+                name,
+                permission,
+                hosts,
+            } => {
+                let _ = p.grant(&name, &permission, &hosts);
+            }
+            Command::RevokePlugin { name, permission } => {
+                let _ = p.revoke(&name, &permission);
+            }
+            Command::RetryPlugin(name) => p.retry(&name),
+            Command::RescanPlugins => p.rescan(),
+            Command::TestPlugin(name) => {
+                // The page shows "running" while the call is under way.
+                p.mark_testing(&name);
+                self.sync_plugins_view();
+                let inner = self.clone();
+                self.spawn(async move {
+                    if let Some(p) = &inner.plugins {
+                        p.test(&name).await;
+                    }
+                    inner.sync_plugins_view();
+                });
+                return;
+            }
+            _ => {}
+        }
+        self.sync_plugins_view();
+    }
+
     fn sync_update_view(&self) {
         let (available, dismissed) = {
             let st = lock(&self.update_stored);
@@ -2050,6 +2098,8 @@ impl Inner {
             } if account == super::state::APP_SHEET => {
                 if feature == update::FEATURE {
                     self.set_check_updates(enabled);
+                } else if feature == super::plugins::FEATURE {
+                    self.plugins_command(Command::SetPluginsEnabled(enabled));
                 }
             }
             Command::SetFeatureEnabled {
@@ -2145,6 +2195,13 @@ impl Inner {
                 conversation,
             } => self.load_older(&account, &conversation),
             Command::SetCheckUpdates(on) => self.set_check_updates(on),
+            c @ (Command::SetPluginsEnabled(_)
+            | Command::SetPluginEnabled { .. }
+            | Command::GrantPlugin { .. }
+            | Command::RevokePlugin { .. }
+            | Command::TestPlugin(_)
+            | Command::RetryPlugin(_)
+            | Command::RescanPlugins) => self.plugins_command(c),
             Command::DismissUpdate => {
                 lock(&self.update_stored).dismissed = self
                     .read(|s| s.update_notice().map(|a| a.version.clone()))
@@ -2279,6 +2336,9 @@ impl Core {
             demo_process: config.demo_process,
             staging: config.staging,
             decoder: config.decoder,
+            plugins: config
+                .plugins
+                .map(|c| super::plugins::Plugins::open(rt.clone(), c)),
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
@@ -2306,6 +2366,7 @@ impl Core {
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
         });
         inner.backup_view("idle", None, "", None);
+        inner.sync_plugins_view();
         inner.start_cache();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {

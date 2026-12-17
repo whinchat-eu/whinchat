@@ -20,6 +20,9 @@ whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }
 whinchat-backend-telegram = { path = "../whinchat-backend-telegram" }
 # The backends run in their own processes: the supervisor and the remote client.
 whinchat-ipc = { path = "../whinchat-ipc" }
+# The plugin interface without a WebAssembly engine: manifest, permissions, URL rules. The engine
+# lives in the plugin process (whinchat-plugin-host), never in this program.
+whinchat-plugins = { path = "../whinchat-plugins" }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
@@ -60,6 +63,10 @@ windows-native-keyring-store = "1"
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "notification"] }
 
 [dev-dependencies]
+# Hostile and sample plugin modules of the plugin tests are written in the text format.
+wat = "1"
+tempfile = "3"
+whinchat-sandbox = { path = "../whinchat-sandbox" }
 # The Talk backend's hooks for the integration test against the local instance.
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", features = ["test-support"] }
 

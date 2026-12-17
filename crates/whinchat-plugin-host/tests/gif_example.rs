@@ -15,7 +15,12 @@ use whinchat_plugins::{HttpError, MockHttp, Permission, PermissionStore, scan};
 
 /// A search the way the interface does it, with the module in-process (the process
 /// boundary is tested in `process.rs`).
-fn search(rt: &Runtime, plugin: &Plugin, ctx: &CallContext, q: &str) -> Result<Vec<GifHit>, GifError> {
+fn search(
+    rt: &Runtime,
+    plugin: &Plugin,
+    ctx: &CallContext,
+    q: &str,
+) -> Result<Vec<GifHit>, GifError> {
     let request = gif::request(q)?;
     let out = plugin
         .call(rt, &request, ctx)

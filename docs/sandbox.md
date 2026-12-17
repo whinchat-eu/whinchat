@@ -1,6 +1,7 @@
 # Sandbox
 
-Every backend host (`whinchat-host`) and the decoder (`whinchat-decoder`) put a
+Every backend host (`whinchat-host`), the decoder (`whinchat-decoder`) and the
+plugin host (`whinchat-plugin-host`, experimental) put a
 sandbox on themselves before they touch anything untrusted. The code is the
 crate `whinchat-sandbox`; the layer around it is described in `docs/ipc.md`.
 
@@ -192,6 +193,8 @@ Not on any list (so they end the process): `execve`, `execveat`, `fork`,
 `unshare`, `setns`, `perf_event_open`, `setrlimit`, `kill`, `listen`, `accept`,
 the `set*id` family. A unit test checks the list of these against both lists.
 
+The plugin host's list is the core of the host list (about 40 calls) plus the argument-bound
+`tgkill`, `prctl`, `clone`, `prlimit64` and `ioctl`: no file, socket, event or pipe call.
 The decoder's list is 12 calls: `read`, `write`, `mmap`, `munmap`, `mremap`,
 `mprotect`, `madvise`, `brk`, `rt_sigprocmask`, `getrandom`, `exit`, `exit_group`.
 
@@ -268,6 +271,7 @@ the sandbox's doing from a missing file or privilege.
 | name lookup (`localhost`, a name that does not exist) | works (not a kill) |
 | the first account reads or writes `profiles/<other>/`, lists `profiles/` | `EACCES` |
 | a named account reads another's folder or the base folder's files | `EACCES` |
+| plugin host: any `socket` (every family), `connect`, `listen`, name lookup, any file open or listing, `exec`, `fork`, a fork bomb, `ptrace`/`kill`/`/proc/<parent>/mem` of the supervisor, `mount`, `io_uring`, `bpf`, raising `RLIMIT_NOFILE` | killed; with Landlock alone (the plugin host's rules and the host's call list): `EACCES` for files, TCP connect and bind. Still works: a JIT's executable mapping, a timer thread, a handled fault, allocation below `RLIMIT_AS` (4 GiB) |
 | decoder: any `socket`, any file open | killed; with Landlock alone (the decoder's rules and the host's call list): `EACCES` for files, TCP connect and bind, other unix sockets |
 
 `crates/whinchat-host/tests/keyring.rs` runs a real Secret Service round trip
@@ -429,8 +433,35 @@ once the interface starts the host and the decoder.
   for memory and tasks (they need the service manager), a per-account Secret Service
   collection (needs the keyring side).
 
-## Plugins
+## The plugin host process
 
-The experimental plugin interface (`docs/plugins.md`) does not run in a sandboxed process
-yet: it needs its own process and a call list for a JIT. Until then WebAssembly is its only
-isolation; see "Why not in the sandbox process" there.
+`whinchat-plugin-host` (experimental, `docs/plugins.md`) runs one WebAssembly plugin in
+wasmtime. There is one process per plugin, started by `whinchat_ipc::plugin::PluginProcess`
+on the first call. Its profile (`Profile::plugin_host()`) is the decoder's with a longer
+call list:
+
+- No Landlock rule at all: no file, no folder, no unix socket, no TCP port. The module does
+  not come as a file: the interface reads it from the plugin folder, checks its SHA-256 and
+  sends the bytes over the pipe (the process checks the hash again). Wasmtime compiles it
+  inside the sandbox.
+- Calls: the common core of the host list (memory, futex, time, signals, exit) and nothing
+  of the file, socket, event and pipe groups. The additions over the decoder are what a JIT
+  needs: executable mappings (`mprotect`), signal handlers and an alternate stack for traps
+  (`rt_sigaction`, `rt_sigreturn`, `sigaltstack`), threads (`clone` with `CLONE_THREAD`:
+  the epoch timer; `clone3` answers `ENOSYS`) and `nanosleep`. Derived with the tracer
+  (`TRACE_BACKEND=plugin`) on the real process running every request type. Wasmtime is
+  configured without `memfd_create` (`memory_init_cow(false)`), so no anonymous file is
+  needed either.
+- Limits: `RLIMIT_NOFILE` 16, `RLIMIT_AS` 4 GiB (soft), no core files, not dumpable, dies
+  with its supervisor; inside it the runtime's own limits (fuel, epoch time, 16 MiB of
+  memory, output and log caps, 4 `http_get` calls).
+- The plugin's `http_get` is a request over the pipe. The interface's broker checks the
+  permission, the host list and the size and does the HTTPS request; the process never
+  opens a socket. See `docs/plugins.md`.
+- A crash, a kill by the filter, a timeout or a protocol violation ends the process and
+  marks the plugin failed; the next start waits for an exponential backoff (2 s, doubling,
+  at most 60 s) and after 5 failures in a row only the user's "Try again" starts it.
+
+Escape tests: `tests/escape.rs` (`the_plugin_host_*`) and
+`crates/whinchat-plugin-host/tests/process.rs` (the real process). A hostile process is
+simulated in `crates/whinchat-ipc/tests/plugin_hostile.rs`.

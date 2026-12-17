@@ -25,5 +25,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-
 name = "ipc-fake-host"
 path = "src/bin/ipc-fake-host.rs"
 
+[[bin]]
+name = "plugin-fake-host"
+path = "src/bin/plugin-fake-host.rs"
+
 [lints]
 workspace = true

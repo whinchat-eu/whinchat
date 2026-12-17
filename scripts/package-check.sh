@@ -69,7 +69,7 @@ if [ "$DO_FLATPAK" = 1 ]; then
 
     step "Flatpak: files installed"
     files=$(flatpak run --command=sh $ID -c 'ls /app/bin; ls /app/share/applications /app/share/metainfo /app/share/licenses/'$ID)
-    for f in whinchat whinchat-host whinchat-decoder $ID.desktop $ID.metainfo.xml LICENSE THIRD-PARTY-LICENSES.md; do
+    for f in whinchat whinchat-host whinchat-decoder whinchat-plugin-host $ID.desktop $ID.metainfo.xml LICENSE THIRD-PARTY-LICENSES.md; do
         grep -qx "$f" <<<"$files" && ok "has $f" || fail "missing $f in the Flatpak"
     done
 
@@ -103,6 +103,13 @@ if [ "$DO_FLATPAK" = 1 ]; then
         fail "decoder status $? (159 = killed by seccomp)"
     fi
 
+    # The plugin host the same way: ready, then a clean end on an empty input.
+    if "${FPRUN[@]}" --command=whinchat-plugin-host $ID </dev/null >"$SCRATCH/plugin-host.out"; then
+        ok "plugin host starts under its sandbox and ends cleanly"
+    else
+        fail "plugin host status $? (159 = killed by seccomp)"
+    fi
+
     if [ "$KEEP" = 0 ]; then
         flatpak uninstall --user -y $ID >/dev/null && ok "Flatpak uninstalled"
     fi
@@ -119,7 +126,7 @@ if [ "$DO_ARCH" = 1 ]; then
     PKG=$(ls "$WHINCHAT_PKG_WORK"/arch/build/*.pkg.tar.zst 2>/dev/null | grep -v debug | head -1 || true)
     if [ -n "$PKG" ]; then
         list=$(pacman -Qlp "$PKG")
-        for f in usr/bin/whinchat usr/bin/whinchat-host usr/bin/whinchat-decoder usr/bin/whinchat-cli \
+        for f in usr/bin/whinchat usr/bin/whinchat-host usr/bin/whinchat-decoder usr/bin/whinchat-plugin-host usr/bin/whinchat-cli \
             usr/share/applications/$ID.desktop usr/share/metainfo/$ID.metainfo.xml \
             usr/share/icons/hicolor/scalable/apps/$ID.svg usr/share/icons/hicolor/256x256/apps/$ID.png \
             usr/share/licenses/whinchat/LICENSE usr/share/licenses/whinchat/THIRD-PARTY-LICENSES.md; do

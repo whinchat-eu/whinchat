@@ -20,6 +20,7 @@ pub mod markdown;
 pub mod mention;
 pub mod notify;
 pub mod options;
+pub mod plugins;
 pub mod process;
 pub mod rows;
 pub use themes::builtin as builtin_theme;
@@ -186,6 +187,30 @@ pub enum Command {
     SetCheckUpdates(bool),
     /// Hides the notice of the shown version.
     DismissUpdate,
+    /// The master switch of the EXPERIMENTAL plugins (default off).
+    SetPluginsEnabled(bool),
+    /// Switches one plugin of the plugin folder on or off.
+    SetPluginEnabled {
+        name: String,
+        on: bool,
+    },
+    /// The person agreed to a permission after the dialog showed these hosts (comma separated).
+    GrantPlugin {
+        name: String,
+        permission: String,
+        hosts: String,
+    },
+    /// Takes a granted permission back.
+    RevokePlugin {
+        name: String,
+        permission: String,
+    },
+    /// Runs the mock search of a mock plugin through the sandbox and the broker.
+    TestPlugin(String),
+    /// Forgets the failures of a plugin and tries again.
+    RetryPlugin(String),
+    /// Reads the plugin folder again.
+    RescanPlugins,
     /// The retention of one account's message cache: `off`, `7d`, `30d`, `1y`, `forever`.
     SetCacheRetention(String, String),
     /// Deletes the cache of one account.
@@ -488,6 +513,10 @@ pub struct Snapshot {
     /// verification, see `docs/gui-contract.md`.
     pub verify_json: String,
     pub check_updates: bool,
+    /// The master switch of the plugins.
+    pub plugins_enabled: bool,
+    /// `{"available", "plugins": [...], "problems": [...]}`, see `docs/gui-contract.md`.
+    pub plugins_json: String,
     /// The newer version, `""` for none (or dismissed).
     pub update_version: String,
     /// The release page of `update_version`.
@@ -550,6 +579,11 @@ pub struct LocalPaths {
     pub cache_dir: Option<PathBuf>,
     /// `<data>/whinchat/drafts.bin`: the encrypted drafts; `delete_all` removes it.
     pub drafts: Option<PathBuf>,
+    /// `<data>/whinchat/plugins`: where the person puts plugins (never deleted by the program).
+    pub plugin_dir: Option<PathBuf>,
+    /// `<config>/plugin-state`: the plugin switch and the permission decisions; `delete_all`
+    /// removes it.
+    pub plugin_state: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -593,7 +627,7 @@ impl LocalPaths {
             // Not `accounts.json`: the corporate backend keeps its own list there.
             store: Some(dir.join("gui-accounts.json")),
             traffic: Some(dir.join("traffic.jsonl")),
-            extra: vec![dir.join("chat-names.json")],
+            extra: vec![dir.join("chat-names.json"), dir.join("plugin-state")],
             contents: Vec::new(),
             settings: Some(settings),
             roots,
@@ -602,6 +636,8 @@ impl LocalPaths {
             update_state: Some(dir.join("update-state.json")),
             cache_dir: None,
             drafts: None,
+            plugin_dir: None,
+            plugin_state: Some(dir.join("plugin-state")),
         }
     }
 
@@ -625,6 +661,7 @@ impl LocalPaths {
         }
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
+        self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));
@@ -679,6 +716,8 @@ pub struct CoreConfig {
     /// Turns the preview image of an attachment into a PNG the interface may show;
     /// `None` shows no previews (the decoder process is missing).
     pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
+    /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
+    pub plugins: Option<plugins::PluginsConfig>,
 }
 
 /// See [`CoreConfig::staging`].

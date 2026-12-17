@@ -5485,6 +5485,7 @@ dependencies = [
  "whinchat-backend-selfhosted",
  "whinchat-backend-telegram",
  "whinchat-ipc",
+ "whinchat-plugin-host",
  "whinchat-plugins",
  "whinchat-protocol",
  "zeroize",
@@ -5504,6 +5505,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "whinchat-plugin-host"
+version = "0.1.0"
+dependencies = [
+ "url",
+ "wasmtime",
+ "whinchat-ipc",
+ "whinchat-plugins",
+ "whinchat-sandbox",
+]
+
+[[package]]
 name = "whinchat-plugins"
 version = "0.1.0"
 dependencies = [
@@ -5511,7 +5523,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "url",
- "wasmtime",
 ]
 
 [[package]]

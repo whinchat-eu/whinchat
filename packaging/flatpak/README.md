@@ -58,7 +58,7 @@ Runtimes and the SDK extension are installed from flathub on first use
 
 ## Sandbox of the host and the decoder
 
-`whinchat-host` and `whinchat-decoder` put Landlock and seccomp on themselves
+`whinchat-host`, `whinchat-decoder` and `whinchat-plugin-host` put Landlock and seccomp on themselves
 (`docs/sandbox.md`). This sits inside the Flatpak sandbox, not instead of it: the
 packaging stage measured that Landlock (ABI 11 on the test machine) and seccomp
 filters stack on top of Flatpak's own, so the self-applied sandbox works in the
@@ -68,7 +68,7 @@ the account as failed; there is no silent fallback.
 
 What the manifest does for them (checked in a running Flatpak, see `docs/packaging.md`):
 
-- `whinchat-host` and `whinchat-decoder` are installed next to `/app/bin/whinchat`
+- `whinchat-host`, `whinchat-decoder` and `whinchat-plugin-host` are installed next to `/app/bin/whinchat`
   (`Decoder::default_exe` and the factory look for them beside the running binary).
 - Paths the profile names are read from the environment of the process: the session
   bus socket from `DBUS_SESSION_BUS_ADDRESS` (inside the Flatpak a proxy socket below

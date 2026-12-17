@@ -111,7 +111,9 @@ async fn wait_until_retry(p: &PluginProcess) {
             PluginState::Failed {
                 retry_in: Some(d), ..
             } if d.is_zero() => return,
-            PluginState::Failed { retry_in: Some(_), .. } => {
+            PluginState::Failed {
+                retry_in: Some(_), ..
+            } => {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             _ => return,
@@ -160,7 +162,10 @@ async fn http_get_goes_through_the_broker_and_the_process_has_no_socket() {
     let m = Mock::ok(b"hello");
     let out = p.call(&s, &g, b"{}", &m).await.unwrap();
     assert_eq!(rc(&out), 5);
-    assert_eq!(m.seen.lock().unwrap().as_slice(), ["https://gifs.example.invalid/x"]);
+    assert_eq!(
+        m.seen.lock().unwrap().as_slice(),
+        ["https://gifs.example.invalid/x"]
+    );
     // Not granted: the process denies it itself and never asks the broker.
     let m = Mock::ok(b"hello");
     let out = p.call(&s, &[], b"{}", &m).await.unwrap();
@@ -221,7 +226,10 @@ async fn a_hash_that_does_not_match_the_module_is_refused_inside_the_process() {
     let mut s = spec(ECHO, &[], &[]);
     s.sha256[0] ^= 1;
     let e = p.call(&s, &[], b"{}", &Mock::ok(b"")).await.unwrap_err();
-    assert!(matches!(e, PluginError::Rejected(ref w) if w.contains("hash")), "{e:?}");
+    assert!(
+        matches!(e, PluginError::Rejected(ref w) if w.contains("hash")),
+        "{e:?}"
+    );
 }
 
 #[tokio::test]
@@ -238,7 +246,13 @@ async fn a_killed_process_costs_one_call_then_backs_off_and_restarts() {
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
     let e = p.call(&s, &[], b"{}", &m).await.unwrap_err();
     assert_eq!(e, PluginError::Crashed);
-    assert!(matches!(p.state(), PluginState::Failed { retry_in: Some(_), .. }));
+    assert!(matches!(
+        p.state(),
+        PluginState::Failed {
+            retry_in: Some(_),
+            ..
+        }
+    ));
     // At once after: no new process before the backoff is over.
     assert!(matches!(
         p.call(&s, &[], b"{}", &m).await.unwrap_err(),
@@ -283,7 +297,10 @@ async fn a_call_that_takes_too_long_kills_the_process_and_fails_the_plugin() {
         p.call(&s, &g, b"{}", &slow).await.unwrap_err(),
         PluginError::GaveUp
     );
-    assert!(matches!(p.state(), PluginState::Failed { retry_in: None, .. }));
+    assert!(matches!(
+        p.state(),
+        PluginState::Failed { retry_in: None, .. }
+    ));
     p.reset().await;
     let out = p.call(&s, &g, b"{}", &Mock::ok(b"hi")).await.unwrap();
     assert_eq!(rc(&out), 2);

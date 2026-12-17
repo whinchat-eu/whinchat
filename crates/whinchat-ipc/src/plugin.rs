@@ -299,6 +299,9 @@ pub struct PluginConfig {
     pub backoff_max: Duration,
     /// This many failures in a row end in [`PluginError::GaveUp`].
     pub max_failures: u32,
+    /// Environment variables of the process (it gets an empty environment otherwise; for
+    /// tests).
+    pub env: Vec<(String, String)>,
 }
 
 impl Default for PluginConfig {
@@ -309,6 +312,7 @@ impl Default for PluginConfig {
             backoff_initial: Duration::from_secs(2),
             backoff_max: Duration::from_secs(60),
             max_failures: 5,
+            env: Vec::new(),
         }
     }
 }
@@ -344,7 +348,6 @@ struct Health {
 pub struct PluginProcess {
     exe: PathBuf,
     config: PluginConfig,
-    env: Vec<(String, String)>,
     session: Mutex<Option<Session>>,
     health: StdMutex<Health>,
     report: StdMutex<Option<SandboxReport>>,
@@ -362,7 +365,6 @@ impl PluginProcess {
         Arc::new(Self {
             exe: exe.into(),
             config,
-            env: Vec::new(),
             session: Mutex::new(None),
             health: StdMutex::new(Health::default()),
             report: StdMutex::new(None),
@@ -377,7 +379,9 @@ impl PluginProcess {
     }
 
     fn health(&self) -> std::sync::MutexGuard<'_, Health> {
-        self.health.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.health
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Idle, running or failed (with the time to the next try).
@@ -388,10 +392,9 @@ impl PluginProcess {
             let retry_in = if h.failures >= self.config.max_failures {
                 None
             } else {
-                Some(
-                    h.retry_at
-                        .map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now())),
-                )
+                Some(h.retry_at.map_or(Duration::ZERO, |t| {
+                    t.saturating_duration_since(Instant::now())
+                }))
             };
             return PluginState::Failed {
                 reason: h.last.clone(),
@@ -430,14 +433,22 @@ impl PluginProcess {
 
     /// The operating system's id of the running process, `None` while there is none.
     pub async fn process_id(&self) -> Option<u32> {
-        self.session.lock().await.as_ref().and_then(|s| s.child.id())
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|s| s.child.id())
     }
 
     fn fail(&self, reason: &str) {
         let mut h = self.health();
         h.failures += 1;
         h.running = false;
-        h.last = reason.chars().filter(|c| !c.is_control()).take(120).collect();
+        h.last = reason
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect();
         let exp = h.failures.saturating_sub(1).min(16);
         let wait = self
             .config
@@ -521,7 +532,7 @@ impl PluginProcess {
         if let Some(v) = std::env::var_os("WHINCHAT_SANDBOX") {
             cmd.env("WHINCHAT_SANDBOX", v);
         }
-        for (k, v) in &self.env {
+        for (k, v) in &self.config.env {
             cmd.env(k, v);
         }
         let mut cmd = tokio::process::Command::from(cmd);
@@ -737,7 +748,11 @@ mod tests {
     fn a_missing_program_is_unavailable_then_backs_off_then_gives_up() {
         struct Never;
         impl Broker for Never {
-            fn http_get<'a>(&'a self, _: &'a [u8], _: usize) -> BoxFuture<'a, Result<Vec<u8>, i32>> {
+            fn http_get<'a>(
+                &'a self,
+                _: &'a [u8],
+                _: usize,
+            ) -> BoxFuture<'a, Result<Vec<u8>, i32>> {
                 Box::pin(async { Err(-1) })
             }
         }
@@ -756,7 +771,13 @@ mod tests {
             let s = spec();
             let call = || p.call(&s, &[], b"{}", &Never);
             assert_eq!(call().await.unwrap_err(), PluginError::Unavailable);
-            assert!(matches!(p.state(), PluginState::Failed { retry_in: Some(_), .. }));
+            assert!(matches!(
+                p.state(),
+                PluginState::Failed {
+                    retry_in: Some(_),
+                    ..
+                }
+            ));
             // Inside the backoff nothing is started.
             assert!(matches!(call().await.unwrap_err(), PluginError::Backoff(_)));
             tokio::time::advance(Duration::from_secs(3)).await;
@@ -765,7 +786,10 @@ mod tests {
             assert_eq!(call().await.unwrap_err(), PluginError::Unavailable);
             // Three in a row: given up, until the user resets.
             assert_eq!(call().await.unwrap_err(), PluginError::GaveUp);
-            assert!(matches!(p.state(), PluginState::Failed { retry_in: None, .. }));
+            assert!(matches!(
+                p.state(),
+                PluginState::Failed { retry_in: None, .. }
+            ));
             p.reset().await;
             assert_eq!(p.state(), PluginState::Idle);
             assert_eq!(call().await.unwrap_err(), PluginError::Unavailable);
