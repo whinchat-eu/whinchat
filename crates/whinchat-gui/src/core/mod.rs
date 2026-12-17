@@ -212,6 +212,9 @@ pub enum Command {
     Notify(NotifyCommand),
     /// Message actions, files and drafts, see [`MessageCommand`].
     Message(MessageCommand),
+    /// Verification of people, the people of a conversation and the key
+    /// backup, see [`KeyCommand`].
+    Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
     /// Starts the host process of an account again (after it failed).
@@ -221,6 +224,33 @@ pub enum Command {
         account: String,
         conversation: String,
     },
+}
+
+/// A user action on the keys of end-to-end encryption: verifying people, the
+/// people of a conversation, the key backup. Ids are the ones the models hand out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyCommand {
+    /// Asks another person (their account id) to verify the keys.
+    StartPersonVerification {
+        account: String,
+        person: String,
+    },
+    LoadMembers {
+        account: String,
+        conversation: String,
+    },
+    CloseMembers,
+    /// Reads where the key backup of the account stands.
+    RefreshBackup(String),
+    /// Sets up the key backup (the person asked for it); the recovery key
+    /// waits for `Core::take_recovery_key`.
+    EnableBackup(String),
+    /// Restores from the backup with the recovery key the person typed.
+    RestoreBackup {
+        account: String,
+        key: Password,
+    },
+    CloseBackup,
 }
 
 /// A user action on messages, files and drafts. Ids are the ones the models hand out.
@@ -487,6 +517,12 @@ pub struct Snapshot {
     /// `{"state", "account", "emojis", "reason", "error"}` of the device
     /// verification, see `docs/gui-contract.md`.
     pub verify_json: String,
+    /// `{"state", "account", "conversation", "members", "error"}`: the people
+    /// of a conversation with the verification state of their keys.
+    pub members_json: String,
+    /// `{"state", "account", "working", "keyWaiting", "restored", "error"}`: the
+    /// key backup of an account (never the recovery key).
+    pub key_backup_json: String,
     pub check_updates: bool,
     /// The newer version, `""` for none (or dismissed).
     pub update_version: String,

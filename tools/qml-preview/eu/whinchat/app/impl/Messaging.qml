@@ -17,7 +17,7 @@ QtObject {
             const corp = a.backend === "corp"
             out[a.accountId] = Object.assign({
                 replies: true, mentions: true, peopleSearch: true, edit: corp, delete: corp,
-                reactions: a.capReactions !== false, attachments: true, maxAttachmentBytes: 25 * 1024 * 1024,
+                reactions: a.capReactions !== false, attachments: true, verification: a.capVerification === true, maxAttachmentBytes: 25 * 1024 * 1024,
                 reactionSet: corp ? ["\u{1F44D}", "❤️", "\u{1F606}", "\u{1F62E}", "\u{1F622}", "\u{1F620}"] : null
             }, capsOverride[a.accountId] || {})
         }

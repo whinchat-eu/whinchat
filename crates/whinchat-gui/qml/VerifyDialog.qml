@@ -3,33 +3,44 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Device verification of an account by comparing emoji (Matrix). `show(accountId)` opens it;
-// what it shows follows App.verifyJson (docs/gui-contract.md). Closing the dialog ends a
-// verification that still runs. Only the account's own other devices are verified here.
+// Verification by comparing emoji (Matrix): another device of the account (`show(accountId)`)
+// or another person (`show(accountId, personId)`). What it shows follows App.verifyJson
+// (docs/gui-contract.md). Closing the dialog ends a verification that still runs. Nothing is
+// accepted or confirmed without a click: the request, the emoji and the answer are the person's.
 AppDialog {
     id: root
     property string accountId: ""
+    // The person this dialog is about; "" for another device of the own account.
+    property string person: ""
+    readonly property bool aboutPerson: person !== ""
     readonly property var view: Util.parseObject(App.verifyJson) || { state: "idle", account: "", emojis: [], reason: "", error: "" }
     // The dialog shows the verification of its own account only.
-    readonly property string phase: view.account === accountId || view.state === "idle" ? view.state : "idle"
+    readonly property string phase: (view.account === accountId && (view.with || "") === person) || view.state === "idle" ? view.state : "idle"
+    // The text of a state: the person's own wording where it names them.
+    readonly property var personPhases: ["waiting", "requested", "emojis", "confirmed", "done"]
+    readonly property string stateText: aboutPerson && personPhases.indexOf(phase) >= 0
+        ? App.trArgs("verify-person-" + phase, JSON.stringify({ person: person }), App.revision)
+        : App.tr("verify-state-" + phase, App.revision)
     readonly property bool running: ["starting", "waiting", "requested", "ready", "emojis", "confirmed"].indexOf(phase) >= 0
     readonly property bool over: phase === "done" || phase === "cancelled" || phase === "failed"
 
-    title: App.tr("verify-title", App.revision)
+    title: App.tr(aboutPerson ? "verify-person-title" : "verify-title", App.revision)
 
-    function show(account) {
+    function show(account, personId) {
         accountId = account
+        person = personId || ""
         open()
     }
     onClosed: App.closeVerification()
 
     Txt {
         visible: root.phase === "idle"
-        text: App.tr("verify-intro", App.revision)
+        text: root.aboutPerson ? App.trArgs("verify-person-intro", JSON.stringify({ person: root.person }), App.revision)
+                               : App.tr("verify-intro", App.revision)
         Layout.fillWidth: true
     }
     Txt {
-        visible: root.phase === "idle"
+        visible: root.phase === "idle" && !root.aboutPerson
         text: App.tr("verify-limits", App.revision)
         color: Theme.muted
         font.pixelSize: Theme.fontSmall
@@ -37,7 +48,7 @@ AppDialog {
     }
     Txt {
         visible: root.phase !== "idle"
-        text: App.tr("verify-state-" + root.phase, App.revision)
+        text: root.stateText
         font.bold: root.phase === "done"
         Layout.fillWidth: true
         Accessible.role: root.phase === "failed" ? Accessible.AlertMessage : Accessible.StaticText
@@ -95,7 +106,8 @@ AppDialog {
             kind: "primary"
             text: App.tr(root.phase === "idle" ? "verify-start" : "verify-retry", App.revision)
             enabled: !App.busy
-            onClicked: App.startVerification(root.accountId)
+            onClicked: root.aboutPerson ? App.startPersonVerification(root.accountId, root.person)
+                                        : App.startVerification(root.accountId)
         }
         AppButton {
             visible: root.phase === "requested"
@@ -120,7 +132,7 @@ AppDialog {
         }
         AppButton {
             visible: root.running && root.phase !== "emojis"
-            text: App.tr("verify-cancel", App.revision)
+            text: App.tr(root.phase === "requested" ? "verify-decline" : "verify-cancel", App.revision)
             onClicked: App.cancelVerification(root.accountId)
         }
         AppButton {

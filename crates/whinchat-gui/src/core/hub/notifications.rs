@@ -2,6 +2,7 @@
 //! that decides to the sink (with translated texts), keeps the pause and the settings, and
 //! tells the tray and the launcher how many messages are unread.
 
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -79,6 +80,33 @@ impl Inner {
             n.handle(incoming, now, offset)
         };
         self.deliver(outs);
+    }
+
+    /// Tells that someone asked to verify keys. It is a security matter, so it
+    /// does not wait for the pause or the quiet hours; with hidden content the
+    /// text does not name the person.
+    pub(super) fn notify_verification(&self, account: &str, person: &str) {
+        let hide = self.read(|s| s.notification_hide_content);
+        let body = self.read(|s| {
+            if person.is_empty() {
+                s.tr("notify-verify-device", None)
+            } else if hide {
+                s.tr("notify-verify-person-hidden", None)
+            } else {
+                s.tr(
+                    "notify-verify-person",
+                    Some(&json!({ "person": person }).to_string()),
+                )
+            }
+        });
+        self.notify.sink.send(&Notification {
+            id: format!("verify:{account}"),
+            title: self.read(|s| s.tr("notify-verify-title", None)),
+            body,
+            account: account.to_string(),
+            conversation: String::new(),
+        });
+        (self.on_change)();
     }
 
     /// Translates what was decided and gives it to the sink.

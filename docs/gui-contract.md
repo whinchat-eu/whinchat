@@ -74,7 +74,9 @@ are the usual `<name>Changed`.
 | `signInCode` | string | device code to type there (empty for the browser flow) |
 | `signInBackend` | string | backend id of the running sign-in, `""` when idle |
 | `signInStep` | string | while `signInState` is `step`: the input asked for, `phone`, `code` or `password` (a step the interface does not know ends the sign-in with `Unsupported`); `""` otherwise |
-| `verifyJson` | string | `{"state","account","emojis","reason","error"}` of the device verification, see "Device verification" |
+| `verifyJson` | string | `{"state","account","with","emojis","reason","error"}` of the verification of a device or person, see "Verification of devices and people" |
+| `membersJson` | string | `{"state","account","conversation","members","error"}`: the people of a conversation with the state of their keys, see "People of a conversation" |
+| `keyBackupJson` | string | `{"state","account","working","keyWaiting","restored","error"}` of the key backup of an account (never the key), see "Key backup" |
 | `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
 | `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]},{"id":"telegram","needsServer":false,"needsPassword":false,"stepwise":true,"experimental":true,"kinds":[]}]` backends that can be added (`stepwise` and `experimental` are always present, `true` for Telegram only); `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice; `stepwise` means the account is added with `beginStepwiseSignIn` and `continueSignIn`; `experimental` means the service was not yet tried against the real thing: the account chooser shows the word "Experimental" on its card |
 | `currentArea` | string | selected area id, `""` = All |
@@ -151,7 +153,8 @@ of range). They fill lazily when QML first touches them.
 | `processText` | string | translated, plain-language message about the process; `""` while it runs (for `restarting` it names the seconds until the next try and the attempt, for `failed` that the account sends and receives nothing until a restart) |
 | `processTip` | string | translated tooltip: restarts since the app started, and for `failed` the supervisor's reason |
 | `processRestarts` | int | restarts since the app started |
-| `capVerification` | bool | the backend can verify devices by comparing emoji (`Capabilities::device_verification`); the account settings then offer "Verify device" |
+| `capVerification` | bool | the backend can verify devices and people by comparing emoji (`Capabilities::device_verification`); the account settings then offer "Verify device", conversations a people list |
+| `capKeyBackup` | bool | the backend offers the opt-in backup of the encryption keys (`Capabilities::key_backup`); the account settings then have a "Key backup" section |
 | `sandboxSummary` | string | what the host reported about its sandbox (one line); `""` for nothing known. **Placeholder:** the host's `Hello` does not carry the sandbox state yet, so this is always empty until the sandbox stage is wired (`State::set_sandbox` is the hook; the account settings then show it under "Sandbox") |
 
 ### `AreasModel` (order: as created; without "All")
@@ -246,7 +249,9 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `beginPasswordSignIn(backendId, server, user, password)` | adds an account of a backend with `needsPassword` (Matrix). The password goes to the backend once, in this call (`Backend::sign_in_with_password`); the core does not keep it, print it or put it in any property, and the form empties its field at once. A wrong password or server ends in `signInState` `failed` with the error text, like `beginSignIn`; success gives `done` and `lastAddedAccount`. A backend without `needsPassword` fails with `Unsupported` |
 | `beginStepwiseSignIn(backendId)` | adds an account of a backend with `stepwise` (Telegram): `Backend::begin_sign_in`, then `signInState` is `step` and `signInStep` names the first input (`phone`). Failure ends in `failed`: `SignInBlocked` (not set up: no API id and hash, or a step the backend does not offer) shows a text that names `docs/telegram.md`, `Unsupported` (TDLib not found) a text that says so. A backend without `stepwise` fails with `Unsupported` |
 | `continueSignIn(input)` | the input of the current step (`Backend::continue_sign_in`). It travels as a `Password` (prints as nothing), goes to the backend once and is dropped; it is not kept in the state, a property, a log, the traffic log or a file, and the form empties its field at once. The answer is the next `signInStep`, or `done` with `lastAddedAccount`. A wrong input (`InvalidInput`), a flood wait (`RateLimited`) or no network keep the same step with an error text; any other error ends the sign-in in `failed`. An input while another is under way, or without a sign-in, is ignored. `cancelSignIn` ends it at any step |
-| `startVerification(accountId)`, `acceptVerification(accountId)`, `confirmVerification(accountId, matches)`, `cancelVerification(accountId)`, `closeVerification()` | device verification, see "Device verification" |
+| `startVerification(accountId)`, `startPersonVerification(accountId, personId)`, `acceptVerification(accountId)`, `confirmVerification(accountId, matches)`, `cancelVerification(accountId)`, `closeVerification()` | verification of a device or person, see "Verification of devices and people" |
+| `loadMembers(accountId, convId)`, `closeMembers()` | the people list, see "People of a conversation" |
+| `refreshKeyBackup(accountId)`, `enableKeyBackup(accountId)`, `restoreKeyBackup(accountId, key)`, `closeKeyBackup()`, `takeRecoveryKey(accountId)` | the key backup, see "Key backup" |
 | `beginSignIn(backendId, kind, browser, server)` | adds an account. `kind`: `personal`, `work` (or `""` for backends without a choice). `browser`: false = device code, true = browser address flow. `server`: server address for backends with `needsServer`, else `""`. Sets `signInState` |
 | `completeSignIn(address)` | browser flow: the address the person pasted; device code: `""` |
 | `cancelSignIn()` | back to `idle`; the half-created account is dropped |
@@ -633,7 +638,7 @@ backend lacks it; none is disabled with an explanation.
 
 | Property | Meaning |
 |---|---|
-| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
+| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","verification","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
 | `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
@@ -718,40 +723,88 @@ when `externalUnlocked || !App.loadExternalOnClick` (this equals
 `externalContentAllowed`). Link previews are shown only if
 `currentCapLinkPreviews`.
 
-## Device verification
+## Verification of devices and people
 
-For backends with `capVerification` (Matrix): a dialog "Verify device" in the settings of the account
-(`VerifyDialog.qml`, opened from `AccountDetail.qml`) compares emoji with another device of the same
-account. The core keeps one verification at a time; `App.verifyJson` is
+For backends with `capVerification` (Matrix): `VerifyDialog.qml` compares emoji with another device
+of the same account (opened from `AccountDetail.qml`) or with another person (opened from
+`MembersDialog.qml`, or by an incoming request). The core keeps one verification at a time;
+`App.verifyJson` is
 
 ```json
-{"state": "waiting", "account": "matrix:acct-1", "emojis": [], "reason": "", "error": ""}
+{"state": "waiting", "account": "matrix:acct-1", "with": "", "emojis": [], "reason": "", "error": ""}
 ```
 
 `state`: `idle` (nothing runs), `starting` (the request is going out), `waiting` (asked, the other
-device has not accepted), `requested` (the other device asked: `acceptVerification`), `ready`
+side has not accepted), `requested` (the other side asked: `acceptVerification`), `ready`
 (accepted, the emoji follow), `emojis` (`emojis` is `[{"symbol","description"}]`, seven entries:
 compare and answer with `confirmVerification(accountId, true|false)`), `confirmed` (this side
 confirmed, waiting for the other), `done`, `cancelled` (`reason` is the backend's short text, English,
 may be empty), `failed` (a call failed before the verification existed). `account` is the `accountId`
-the state belongs to; the dialog shows only its own account's. `error` is the translated text of the
+the state belongs to, `with` the person the flow is with (`""` for another device of the own account);
+a dialog shows only the flow of its own account and person. `error` is the translated text of the
 last call that failed while the verification went on (for example `confirmVerification` without
 network); `""` for none.
 
 - `startVerification(accountId)` calls `Backend::start_verification(own account, own account)`: it
-  asks the account's other devices. Refused (`failed`, `Unsupported`) without the capability. Only one
-  verification runs; a second start while one is active is ignored.
-- Progress comes from `Event::Verification` only. An incoming request (`Requested`) is taken when
-  nothing runs; the settings of that account then say "Another device asked to verify" next to the
-  button. Events of another flow or account are ignored while one runs.
+  asks the account's other devices. `startPersonVerification(accountId, personId)` asks another
+  person (their Matrix id; the person needs a direct chat with the account, the request travels in
+  it). Both are refused (`failed`, `Unsupported`) without the capability. Only one verification
+  runs; a second start while one is active is ignored.
+- Strictly the person's decision, no automatic step: an incoming request is shown in the dialog and
+  announced by a notification (title "Verification request"; with hidden notification content the
+  text does not name the person; it ignores the pause and the quiet hours because it is a security
+  matter), but it is accepted only by `acceptVerification`, and the emoji are confirmed only by
+  `confirmVerification`. `Main.qml` opens the dialog for an incoming request of a person; a request
+  of another device of the account is shown in that account's settings. A request that arrives
+  while another verification runs is ignored.
+- Progress comes from `Event::Verification` only. Events of another flow or account are ignored
+  while one runs.
 - `cancelVerification` and `closeVerification` (the dialog closed) end a running verification at the
   backend; `closeVerification` also resets the state to `idle`. A finished one is not cancelled.
 - Signing the account out drops its verification.
 
-Gaps (the trait and the wire protocol are enough for the dialog, these are interface limits): there is
-no entry point to verify another person (`start_verification` with another account id; it needs a
-member list in the interface), and an incoming request is visible only in the settings of the
-account, not as a notification. Neither needs a change of the trait or of `WIRE_VERSION`.
+### People of a conversation
+
+`MembersDialog.qml` (the people button in the header of a conversation of an account with
+`capVerification`; `Messaging.capsJson` has `verification`) lists the people with the state of their
+keys. `App.membersJson`:
+
+```json
+{"state": "ready", "account": "matrix:acct-1", "conversation": "!room:example.org",
+ "members": [{"id": "@bob:example.org", "name": "Demo Bob", "detail": "@bob:example.org",
+              "verification": "unverified"}], "error": ""}
+```
+
+`state`: `idle`, `loading`, `ready`, `failed` (`error` is a translated sentence). `verification`:
+`verified` (shield with a check mark), `unverified` (plain shield, with a "Verify" button) or
+`notApplicable` (the conversation is not end-to-end encrypted: no shield, no button). The own
+account is not listed. `loadMembers(accountId, convId)` asks (a newer ask wins), `closeMembers()`
+resets. The list is read again when a verification of that account ends as `done`.
+
+### Key backup
+
+For backends with `capKeyBackup` (Matrix) the settings of the account have a "Key backup" section
+(`AccountDetail.qml`, `KeyBackupDialog.qml`). The backup is opt-in: nothing is backed up until the
+person sets it up. `App.keyBackupJson`:
+
+```json
+{"state": "disabled", "account": "matrix:acct-1", "working": "", "keyWaiting": false,
+ "restored": false, "error": ""}
+```
+
+`state`: `idle` (nothing asked), `checking`, `unknown`, `disabled`, `incomplete` (a backup exists but
+this device lacks its secrets: restore), `enabled`. `working`: `""`, `checking`, `enabling`,
+`restoring`. `error` as above. `refreshKeyBackup(accountId)` reads the state (the settings page does
+it when it opens), `enableKeyBackup(accountId)` sets the backup up, `restoreKeyBackup(accountId,
+key)` restores with the recovery key the person typed, `closeKeyBackup()` resets.
+
+The recovery key is never part of `keyBackupJson` or of any log. After `enableKeyBackup` the core
+holds it only until QML calls `takeRecoveryKey(accountId)`, which returns it once (`""` afterwards, or
+when none waits) and forgets it; `keyWaiting` says that one waits. The dialog shows it on screen
+without a copy button, and the dialog cannot be closed by a stray click or Escape while it shows
+the key. Closing the dialog drops a key nobody took. The typed key travels as a `Password` (prints
+as nothing) and is erased after the call. A second `enableKeyBackup` on an account that has a
+backup is refused by the backend (`Conflict`): it would replace the recovery key.
 
 ## Blocked connections
 

@@ -16,7 +16,14 @@ SettingsPage {
     readonly property var verifyView: Util.parseObject(App.verifyJson) || ({ state: "idle", account: "" })
     readonly property bool verifyPending: verifyView.state === "requested" && verifyView.account === accountId
 
+    // The key backup of this account (App.keyBackupJson), when the backend has one.
+    readonly property var backupView: Util.parseObject(App.keyBackupJson) || ({ state: "idle", account: "", working: "" })
+    readonly property bool backupMine: backupView.account === accountId
+    readonly property string backupState: backupMine && backupView.state !== "idle" ? backupView.state : "checking"
+    Component.onCompleted: if (model.capKeyBackup === true) App.refreshKeyBackup(accountId)
+
     function closePopups() {
+        keyBackup.close()
         verify.close()
         allow.close()
         signOut.close()
@@ -34,6 +41,9 @@ SettingsPage {
     }
     VerifyDialog {
         id: verify
+    }
+    KeyBackupDialog {
+        id: keyBackup
     }
     ConfirmDialog {
         id: signOut
@@ -190,6 +200,44 @@ SettingsPage {
             glyph: "check"
             text: App.tr("account-verify", App.revision)
             onClicked: verify.show(root.accountId)
+        }
+    }
+
+    ColumnLayout {
+        visible: root.model.capKeyBackup === true
+        spacing: Theme.s2
+        Layout.fillWidth: true
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
+        Txt {
+            text: App.tr("keybackup-title", App.revision)
+            font.bold: true
+            Layout.fillWidth: true
+        }
+        Txt {
+            text: App.tr("keybackup-hint", App.revision)
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+        }
+        Txt {
+            text: App.tr("keybackup-state-" + root.backupState, App.revision)
+            Layout.fillWidth: true
+        }
+        Flow {
+            spacing: Theme.s2
+            Layout.fillWidth: true
+            AppButton {
+                visible: root.backupState === "disabled"
+                glyph: "shield"
+                text: App.tr("keybackup-enable", App.revision)
+                onClicked: keyBackup.show(root.accountId, "enable")
+            }
+            AppButton {
+                visible: root.backupState === "incomplete"
+                glyph: "shield"
+                text: App.tr("keybackup-restore", App.revision)
+                onClicked: keyBackup.show(root.accountId, "restore")
+            }
         }
     }
 

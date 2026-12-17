@@ -36,6 +36,8 @@ pub mod qobject {
         #[qproperty(QString, sign_in_backend, cxx_name = "signInBackend")]
         #[qproperty(QString, sign_in_step, cxx_name = "signInStep")]
         #[qproperty(QString, verify_json, cxx_name = "verifyJson")]
+        #[qproperty(QString, members_json, cxx_name = "membersJson")]
+        #[qproperty(QString, key_backup_json, cxx_name = "keyBackupJson")]
         #[qproperty(QString, last_added_account, cxx_name = "lastAddedAccount")]
         #[qproperty(QString, backends_json, cxx_name = "backendsJson")]
         #[qproperty(QString, current_area, cxx_name = "currentArea")]
@@ -139,6 +141,30 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "closeVerification"]
         fn close_verification(self: &App);
+        #[qinvokable]
+        #[cxx_name = "startPersonVerification"]
+        fn start_person_verification(self: &App, account_id: &QString, person_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadMembers"]
+        fn load_members(self: &App, account_id: &QString, conv_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeMembers"]
+        fn close_members(self: &App);
+        #[qinvokable]
+        #[cxx_name = "refreshKeyBackup"]
+        fn refresh_key_backup(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "enableKeyBackup"]
+        fn enable_key_backup(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "restoreKeyBackup"]
+        fn restore_key_backup(self: &App, account_id: &QString, recovery_key: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeKeyBackup"]
+        fn close_key_backup(self: &App);
+        #[qinvokable]
+        #[cxx_name = "takeRecoveryKey"]
+        fn take_recovery_key(self: &App, account_id: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "completeSignIn"]
         fn complete_sign_in(self: &App, address: &QString);
@@ -325,7 +351,7 @@ use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use whinchat_protocol::AccountKind;
 
-use crate::core::{Command, Snapshot};
+use crate::core::{Command, KeyCommand, Snapshot};
 
 /// JSON of the `--screenshot` test hook (empty in normal runs).
 static SCREENSHOT: OnceLock<String> = OnceLock::new();
@@ -356,6 +382,8 @@ pub struct AppRust {
     sign_in_backend: QString,
     sign_in_step: QString,
     verify_json: QString,
+    members_json: QString,
+    key_backup_json: QString,
     last_added_account: QString,
     backends_json: QString,
     current_area: QString,
@@ -451,6 +479,8 @@ impl qobject::App {
         self.as_mut().set_sign_in_backend(q(&s.sign_in_backend));
         self.as_mut().set_sign_in_step(q(&s.sign_in_step));
         self.as_mut().set_verify_json(q(&s.verify_json));
+        self.as_mut().set_members_json(q(&s.members_json));
+        self.as_mut().set_key_backup_json(q(&s.key_backup_json));
         self.as_mut()
             .set_last_added_account(q(&s.last_added_account));
         self.as_mut().set_backends_json(q(&s.backends_json));
@@ -600,6 +630,55 @@ impl qobject::App {
 
     pub fn close_verification(&self) {
         send(Command::CloseVerification);
+    }
+
+    pub fn start_person_verification(&self, account_id: &QString, person_id: &QString) {
+        send(Command::Keys(KeyCommand::StartPersonVerification {
+            account: account_id.to_string(),
+            person: person_id.to_string(),
+        }));
+    }
+
+    pub fn load_members(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::Keys(KeyCommand::LoadMembers {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        }));
+    }
+
+    pub fn close_members(&self) {
+        send(Command::Keys(KeyCommand::CloseMembers));
+    }
+
+    pub fn refresh_key_backup(&self, account_id: &QString) {
+        send(Command::Keys(KeyCommand::RefreshBackup(
+            account_id.to_string(),
+        )));
+    }
+
+    pub fn enable_key_backup(&self, account_id: &QString) {
+        send(Command::Keys(KeyCommand::EnableBackup(
+            account_id.to_string(),
+        )));
+    }
+
+    /// The typed recovery key travels as a `Password`, which prints as nothing.
+    pub fn restore_key_backup(&self, account_id: &QString, recovery_key: &QString) {
+        send(Command::Keys(KeyCommand::RestoreBackup {
+            account: account_id.to_string(),
+            key: crate::core::Password(recovery_key.to_string()),
+        }));
+    }
+
+    pub fn close_key_backup(&self) {
+        send(Command::Keys(KeyCommand::CloseBackup));
+    }
+
+    /// The recovery key of a backup that was just set up, once; `""` for none.
+    pub fn take_recovery_key(&self, account_id: &QString) -> QString {
+        q(&super::core().map_or_else(String::new, |c| {
+            c.take_recovery_key(&account_id.to_string())
+        }))
     }
 
     pub fn complete_sign_in(&self, address: &QString) {

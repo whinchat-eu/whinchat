@@ -27,7 +27,10 @@ QtObject {
     // The input a "step" sign-in (Telegram) asks for: phone, code or password.
     property string signInStep: ""
     // The device verification the dialog shows (docs/gui-contract.md).
-    property string verifyJson: JSON.stringify({ state: "idle", account: "", emojis: [], reason: "", error: "" })
+    property string verifyJson: JSON.stringify({ state: "idle", account: "", with: "", emojis: [], reason: "", error: "" })
+    // The people of a conversation and the key backup of an account (docs/gui-contract.md).
+    property string membersJson: JSON.stringify({ state: "idle", account: "", conversation: "", members: [], error: "" })
+    property string keyBackupJson: JSON.stringify({ state: "idle", account: "", working: "", keyWaiting: false, restored: false, error: "" })
     property string lastAddedAccount: ""
     readonly property string backendsJson: JSON.stringify([
         { id: "corp", needsServer: false, needsPassword: false, kinds: ["work", "personal"] },
@@ -153,7 +156,7 @@ QtObject {
             kind: kind, state: "connected", errorText: "", presence: "available", level: level, unread: 0,
             allowUnprotected: false, readReceipts: true, typingIndicator: true, syncOut: false, syncIn: false,
             capCalendar: true, capCalls: true, capReactions: true, capAttachments: true, capReadReceipts: true,
-            capTypingIndicator: true, capPresence: true, capLinkPreviews: true, capVerification: false,
+            capTypingIndicator: true, capPresence: true, capLinkPreviews: true, capVerification: false, capKeyBackup: false,
             processState: "", processText: "", processTip: "", processRestarts: 0, sandboxSummary: ""
         }, extra || {})
     }
@@ -396,20 +399,52 @@ QtObject {
     // --- device verification: the calls a test can follow, and `verifyEmit` plays the service
     property var verifyCalls: []
     function verifyView(state, props) {
-        return Object.assign({ state: state, account: "", emojis: [], reason: "", error: "" }, props || {})
+        return Object.assign({ state: state, account: "", with: "", emojis: [], reason: "", error: "" }, props || {})
     }
     function verifyEmit(state, props) { verifyJson = JSON.stringify(verifyView(state, props)) }
+    // The person the running flow is with; "" for another device of the own account.
+    function verifyWith() { return JSON.parse(verifyJson).with || "" }
     function startVerification(accountId) {
         verifyCalls = verifyCalls.concat(["start " + accountId])
         verifyEmit("waiting", { account: accountId })
     }
-    function acceptVerification(accountId) { verifyCalls = verifyCalls.concat(["accept " + accountId]); verifyEmit("ready", { account: accountId }) }
+    function startPersonVerification(accountId, personId) {
+        verifyCalls = verifyCalls.concat(["start " + accountId + " " + personId])
+        verifyEmit("waiting", { account: accountId, with: personId })
+    }
+    function acceptVerification(accountId) { verifyCalls = verifyCalls.concat(["accept " + accountId]); verifyEmit("ready", { account: accountId, with: verifyWith() }) }
     function confirmVerification(accountId, matches) {
         verifyCalls = verifyCalls.concat(["confirm " + accountId + " " + matches])
-        verifyEmit(matches ? "confirmed" : "cancelled", { account: accountId, reason: matches ? "" : "Mismatch" })
+        verifyEmit(matches ? "confirmed" : "cancelled", { account: accountId, with: verifyWith(), reason: matches ? "" : "Mismatch" })
     }
-    function cancelVerification(accountId) { verifyCalls = verifyCalls.concat(["cancel " + accountId]); verifyEmit("cancelled", { account: accountId }) }
+    function cancelVerification(accountId) { verifyCalls = verifyCalls.concat(["cancel " + accountId]); verifyEmit("cancelled", { account: accountId, with: verifyWith() }) }
     function closeVerification() { verifyCalls = verifyCalls.concat(["close"]); verifyEmit("idle") }
+
+    // --- people and key backup: `membersEmit` / `keyBackupEmit` play the service
+    property var keyCalls: []
+    property string recoveryKeyOnce: ""
+    function membersEmit(state, props) {
+        membersJson = JSON.stringify(Object.assign({ state: state, account: "", conversation: "", members: [], error: "" }, props || {}))
+    }
+    function keyBackupEmit(state, props) {
+        keyBackupJson = JSON.stringify(Object.assign({ state: state, account: "", working: "", keyWaiting: false, restored: false, error: "" }, props || {}))
+    }
+    function loadMembers(accountId, convId) {
+        keyCalls = keyCalls.concat(["members " + accountId + " " + convId])
+        membersEmit("loading", { account: accountId, conversation: convId })
+    }
+    function closeMembers() { keyCalls = keyCalls.concat(["members-close"]); membersEmit("idle") }
+    function refreshKeyBackup(accountId) { keyCalls = keyCalls.concat(["backup-refresh " + accountId]) }
+    function enableKeyBackup(accountId) { keyCalls = keyCalls.concat(["backup-enable " + accountId]) }
+    function restoreKeyBackup(accountId, key) { keyCalls = keyCalls.concat(["backup-restore " + accountId + " " + key.length]) }
+    function closeKeyBackup() { keyCalls = keyCalls.concat(["backup-close"]); recoveryKeyOnce = ""; keyBackupEmit("idle") }
+    // The real core hands the key out once; so does the mock.
+    function takeRecoveryKey(accountId) {
+        keyCalls = keyCalls.concat(["backup-take " + accountId])
+        const k = recoveryKeyOnce
+        recoveryKeyOnce = ""
+        return k
+    }
     function signOut(accountId) {
         accounts = accounts.filter(a => a.accountId !== accountId)
         convs = convs.filter(c => c.accountId !== accountId)

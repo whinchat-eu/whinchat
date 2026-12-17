@@ -21,6 +21,7 @@ use whinchat_protocol::{
 };
 
 mod calendar;
+mod keys;
 mod messaging;
 mod notifications;
 
@@ -669,7 +670,7 @@ impl Inner {
                 let resync = matches!(event, Event::Connection(ConnectionState::Connected))
                     && inner.was_down(&k);
                 if let Event::Verification(info) = &event {
-                    inner.update(|s| s.verify_event(&k, info));
+                    inner.verification_event(&k, info);
                 }
                 inner.cache_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
@@ -1490,7 +1491,7 @@ impl Inner {
         else {
             return;
         };
-        if !self.update(|s| s.verify_begin(key)) {
+        if !self.update(|s| s.verify_begin(key, "")) {
             return;
         }
         if !self.read(|s| s.slot(key).is_some_and(|x| x.caps.device_verification)) {
@@ -1815,6 +1816,7 @@ impl Inner {
                     inner.update(|s| {
                         s.remove_slot(&key);
                         s.verify_forget_account(&key);
+                        s.kb_forget_account(&key);
                         s.sign_in_reset();
                     });
                     inner.stop_events(&key);
@@ -2139,6 +2141,7 @@ impl Inner {
             | Command::ClearJump) => self.cache_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
             Command::Message(c) => self.message_command(c),
+            Command::Keys(c) => self.keys_command(c),
             Command::Calendar(c) => self.calendar_command(c),
             Command::LoadOlder {
                 account,

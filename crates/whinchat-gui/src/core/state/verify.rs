@@ -13,6 +13,8 @@ use super::{State, error_key};
 pub struct VerifyView {
     /// The account key; `""` while nothing runs.
     pub account: String,
+    /// The person the flow is with; `""` for another device of the own account.
+    pub with: String,
     pub id: Option<VerificationId>,
     /// `""` (idle), `starting`, `waiting`, `requested`, `ready`, `emojis`,
     /// `confirmed`, `done`, `cancelled` or `failed`.
@@ -36,13 +38,15 @@ impl VerifyView {
 }
 
 impl State {
-    /// The person asked to verify the account's other devices.
-    pub fn verify_begin(&mut self, key: &str) -> bool {
+    /// The person asked to verify the account's other devices (`with` is
+    /// `""`) or another person (`with` is the person's id).
+    pub fn verify_begin(&mut self, key: &str, with: &str) -> bool {
         if self.verify.active() {
             return false;
         }
         self.verify = VerifyView {
             account: key.to_string(),
+            with: with.to_string(),
             state: "starting",
             ..VerifyView::default()
         };
@@ -71,8 +75,11 @@ impl State {
 
     /// The state of the dialog's verification, from the service's side.
     /// Another account's or another flow's events are not shown while one
-    /// runs; an incoming request is taken when nothing runs.
-    pub fn verify_event(&mut self, key: &str, info: &VerificationInfo) {
+    /// runs; an incoming request is taken when nothing runs, and then the
+    /// person it came from is returned (`""` for another device of the own
+    /// account).
+    pub fn verify_event(&mut self, key: &str, info: &VerificationInfo) -> Option<String> {
+        let own = self.account_of(key).is_some_and(|a| a == info.with);
         let v = &mut self.verify;
         let ours = v.account == key
             && match &v.id {
@@ -83,11 +90,16 @@ impl State {
         let free = !v.active();
         let incoming = free && matches!(info.state, VerificationState::Requested);
         if !(ours || incoming) {
-            return;
+            return None;
         }
         if !ours {
             *v = VerifyView {
                 account: key.to_string(),
+                with: if own {
+                    String::new()
+                } else {
+                    info.with.0.clone()
+                },
                 ..VerifyView::default()
             };
         }
@@ -112,6 +124,7 @@ impl State {
             }
             _ => {}
         }
+        (incoming && !ours).then(|| v.with.clone())
     }
 
     /// The flow the dialog shows, when it belongs to `key`.
@@ -157,6 +170,7 @@ impl State {
         json!({
             "state": if v.state.is_empty() { "idle" } else { v.state },
             "account": v.account,
+            "with": v.with,
             "emojis": v.emojis.iter()
                 .map(|e| json!({"symbol": e.symbol, "description": e.description}))
                 .collect::<Vec<_>>(),
