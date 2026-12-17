@@ -241,13 +241,14 @@ fn merging_a_large_history_is_not_quadratic() {
 
 /// Polls for up to 30 s: a process takes longer than the in-process fakes.
 async fn until_ok(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..6000 {
-        if done() {
-            return;
-        }
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < end,
+            "timeout waiting for: {what}"
+        );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    panic!("timeout waiting for: {what}");
 }
 
 /// `ipc-fake-host`, built next to the test binary when it is not there yet.

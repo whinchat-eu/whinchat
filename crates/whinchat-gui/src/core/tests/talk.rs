@@ -224,13 +224,14 @@ fn unique(what: &str) -> String {
 
 /// Like `until_ok`, for the real server (seconds, not milliseconds).
 async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..600 {
-        if done() {
-            return;
-        }
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < end,
+            "timeout waiting for: {what}"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("timeout waiting for: {what}");
 }
 
 /// The snapshot once `done` holds (it needs the real server, so it takes seconds).
