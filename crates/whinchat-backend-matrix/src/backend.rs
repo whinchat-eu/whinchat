@@ -11,9 +11,10 @@ use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
-    DataFlow, DataSheet, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
-    Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInPrompt, VerificationEmoji, VerificationId, option,
+    DataFlow, DataSheet, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
+    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
+    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, VerificationEmoji,
+    VerificationId, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -140,6 +141,7 @@ impl Backend for MatrixBackend {
             max_attachment_bytes: MAX_ATTACHMENT,
             password_sign_in: true,
             device_verification: true,
+            key_backup: true,
             ..Capabilities::default()
         }
     }
@@ -179,6 +181,8 @@ impl Backend for MatrixBackend {
                 flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
                 flow("people-search", vec![DataCategory::Contacts], true),
+                // Only when the person sets up or restores a key backup.
+                flow("key-backup", vec![DataCategory::Account], false),
             ],
         }
     }
@@ -485,6 +489,48 @@ impl Backend for MatrixBackend {
         Box::pin(async move {
             let (c, _) = self.inner.ready(account).await?;
             self.inner.search_people(&c, query, limit).await
+        })
+    }
+
+    fn list_members<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Member>>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.list_members(&c, conversation).await
+        })
+    }
+
+    fn key_backup_state<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<KeyBackupState>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.key_backup_state(&c).await
+        })
+    }
+
+    fn enable_key_backup<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<RecoveryKey>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.enable_key_backup(&c).await
+        })
+    }
+
+    fn restore_key_backup<'a>(
+        &'a self,
+        account: &'a AccountId,
+        recovery_key: &'a RecoveryKey,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.restore_key_backup(&c, recovery_key).await
         })
     }
 

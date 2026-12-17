@@ -45,9 +45,10 @@ fn instance() -> Option<Instance> {
         .filter_map(|l| l.split_once('='))
         .collect();
     let ca = std::fs::read(vars.get("WHINCHAT_MATRIX_CA")?).ok()?;
-    let users = ["alice", "bob", "carol", "dave"]
+    // erin (the key backup test) is optional: an older instance has none.
+    let users = ["alice", "bob", "carol", "dave", "erin"]
         .into_iter()
-        .map(|u| {
+        .filter_map(|u| {
             let k = u.to_uppercase();
             let get = |f: &str| {
                 vars.get(format!("WHINCHAT_MATRIX_{k}_{f}").as_str())
@@ -55,7 +56,10 @@ fn instance() -> Option<Instance> {
             };
             Some((u.to_string(), (get("USER")?, get("PASSWORD")?, get("ID")?)))
         })
-        .collect::<Option<_>>()?;
+        .collect::<HashMap<_, _>>();
+    if users.len() < 4 {
+        return None;
+    }
     Some(Instance {
         url: (*vars.get("WHINCHAT_MATRIX_URL")?).to_string(),
         ca,
@@ -458,6 +462,11 @@ async fn encrypted_room_round_trip_and_verification() {
     let hist = b.messages(&bme, &secret, 10).await.unwrap();
     assert!(hist.iter().any(|x| x.text == hello) && hist.iter().any(|x| x.text == back));
 
+    // The member list shows dave with unverified keys, the own account not.
+    let members = a.list_members(&ame, &secret).await.unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].person.id, bme);
+    assert_eq!(members[0].verification, Verification::Unverified);
     // Emoji verification of alice and bob.
     let id = a.start_verification(&ame, &bme).await.unwrap();
     let ev = wait_for(
@@ -522,11 +531,79 @@ async fn encrypted_room_round_trip_and_verification() {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     assert_eq!(seen, Verification::Verified);
+    let members = a.list_members(&ame, &secret).await.unwrap();
+    assert_eq!(members[0].verification, Verification::Verified);
     // Unknown verification ids.
     let nope = whinchat_protocol::VerificationId("nope".into());
     assert_eq!(
         a.cancel_verification(&ame, &nope).await.unwrap_err().kind(),
         ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn the_key_backup_is_opt_in_and_restores_on_a_second_device() {
+    use whinchat_protocol::{KeyBackupState, RecoveryKey};
+    let i = instance!();
+    if !i.users.contains_key("erin") {
+        eprintln!("skipped: the instance has no user erin (run `down`, `up`)");
+        return;
+    }
+    let (a, ame) = i.login("erin").await;
+    assert!(a.capabilities().key_backup);
+    // Nothing is backed up until the person asks.
+    assert_eq!(
+        a.key_backup_state(&ame).await.unwrap(),
+        KeyBackupState::Disabled
+    );
+    let key = a.enable_key_backup(&ame).await.unwrap();
+    assert!(key.expose().len() > 20);
+    assert!(!format!("{key:?}").contains(key.expose()));
+    assert_eq!(
+        a.key_backup_state(&ame).await.unwrap(),
+        KeyBackupState::Enabled
+    );
+    // A second backup would replace the first: refused.
+    assert_eq!(
+        a.enable_key_backup(&ame).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+
+    // A new device lacks the secrets until the recovery key restores them.
+    let b = i.backend("it-erin-2", SecurityPolicy::default());
+    let (user, pw, _) = &i.users["erin"];
+    b.sign_in_with_password(user, pw, AccountKind::Personal)
+        .await
+        .unwrap();
+    // The event stream keeps the sync running (and the recovery state fresh).
+    let _events = stream(&b, &ame).await;
+    let mut state = KeyBackupState::Unknown;
+    for _ in 0..40 {
+        state = b.key_backup_state(&ame).await.unwrap();
+        if state == KeyBackupState::Incomplete {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(state, KeyBackupState::Incomplete);
+    let wrong =
+        RecoveryKey::new("EsTc 1234 5678 9abc def0 1234 5678 9abc def0 1234 5678 9abc".into());
+    assert_eq!(
+        b.restore_key_backup(&ame, &wrong).await.unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        b.restore_key_backup(&ame, &RecoveryKey::new(String::new()))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    b.restore_key_backup(&ame, &key).await.unwrap();
+    assert_eq!(
+        b.key_backup_state(&ame).await.unwrap(),
+        KeyBackupState::Enabled
     );
 }
 

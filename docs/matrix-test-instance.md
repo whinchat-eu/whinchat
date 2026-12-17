@@ -14,7 +14,7 @@ sh scripts/matrix-integration.sh   # up, run the ignored tests, down (also on fa
 
 Variables: `CONTAINER=podman|docker` (default podman), `MATRIX_PORT` (default
 8448), `MATRIX_STATE_DIR` (default `target/matrix-instance`), `SYNAPSE_IMAGE`
-(pinned tag, digest printed by `up`), `MATRIX_USERS` (default `alice bob carol dave`).
+(pinned tag, digest printed by `up`), `MATRIX_USERS` (default `alice bob carol dave erin`).
 
 ## What it creates
 

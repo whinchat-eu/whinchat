@@ -28,8 +28,8 @@ use serde_json::{Value, json};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentSource, AttachmentUpload,
     CHUNK_BYTES, Conversation, ConversationId, ConversationKind, DataCategory, EndToEndInfo, Error,
-    ErrorKind, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction, Result,
-    SecurityInfo, TransportInfo, Verification,
+    ErrorKind, KeyBackupState, Member, Message, MessageId, OutgoingMessage, Person, Presence,
+    ReactionAction, RecoveryKey, Result, SecurityInfo, TransportInfo, Verification,
 };
 
 use crate::client::{Inner, Session, lock, map_err, map_http};
@@ -45,6 +45,8 @@ const MAX_TEXT_BYTES: usize = 32 * 1024;
 const SYNC_WAIT: Duration = Duration::from_secs(60);
 /// The most rooms looked at for the list of conversations.
 const MAX_ROOMS: usize = 500;
+/// The most members `list_members` returns.
+const MAX_MEMBERS: usize = 500;
 
 fn invalid(text: &str) -> Error {
     Error::new(ErrorKind::InvalidInput, text)
@@ -607,6 +609,144 @@ impl Inner {
                 id: AccountId(u.user_id.to_string()),
             })
             .collect())
+    }
+
+    // ----- members and key backup -----
+
+    /// The joined members of a room except the own account, each with the
+    /// verification state of their keys (`NotApplicable` in a room without
+    /// encryption).
+    pub async fn list_members(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+    ) -> Result<Vec<Member>> {
+        let room = room_of(client, conversation)?;
+        let encrypted = matches!(room.encryption_state(), EncryptionState::Encrypted);
+        let me = client.user_id().map(ToOwned::to_owned);
+        let members = room
+            .members_no_sync(RoomMemberships::JOIN)
+            .await
+            .map_err(|e| map_err(&e))?;
+        let mut out = Vec::new();
+        for m in members
+            .iter()
+            .filter(|m| Some(m.user_id()) != me.as_deref())
+            .take(MAX_MEMBERS)
+        {
+            let verification = if !encrypted {
+                Verification::NotApplicable
+            } else if let Ok(Some(identity)) =
+                client.encryption().get_user_identity(m.user_id()).await
+                && identity.is_verified()
+            {
+                Verification::Verified
+            } else {
+                Verification::Unverified
+            };
+            out.push(Member {
+                person: Person {
+                    id: AccountId(m.user_id().to_string()),
+                    display_name: m.display_name().map_or_else(
+                        || crate::decode::local_part(m.user_id().as_str()),
+                        str::to_string,
+                    ),
+                    detail: Some(m.user_id().to_string()),
+                },
+                verification,
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn key_backup_state(&self, client: &Client) -> Result<KeyBackupState> {
+        use matrix_sdk::encryption::recovery::RecoveryState;
+        let enc = client.encryption();
+        Ok(match enc.recovery().state() {
+            RecoveryState::Enabled => KeyBackupState::Enabled,
+            RecoveryState::Disabled => KeyBackupState::Disabled,
+            RecoveryState::Incomplete => KeyBackupState::Incomplete,
+            // Not looked at yet: a recovery set up on another device means
+            // this one still lacks the secrets.
+            RecoveryState::Unknown => {
+                if enc
+                    .secret_storage()
+                    .is_enabled()
+                    .await
+                    .map_err(|e| map_err(&e))?
+                {
+                    KeyBackupState::Incomplete
+                } else {
+                    KeyBackupState::Disabled
+                }
+            }
+        })
+    }
+
+    /// Sets up the backup and secret storage. The recovery key is returned
+    /// to the caller and nowhere else: not stored, not logged, not recorded.
+    pub async fn enable_key_backup(&self, client: &Client) -> Result<RecoveryKey> {
+        use matrix_sdk::encryption::recovery::RecoveryError;
+        // Enabling again would silently replace the recovery key the person
+        // wrote down; the SDK does not stop that.
+        if self.key_backup_state(client).await? != KeyBackupState::Disabled {
+            return Err(Error::new(
+                ErrorKind::Conflict,
+                "A key backup exists already: restore it with its recovery key",
+            ));
+        }
+        let key = client
+            .encryption()
+            .recovery()
+            .enable()
+            .await
+            .map_err(|e| match e {
+                RecoveryError::BackupExistsOnServer => Error::new(
+                    ErrorKind::Conflict,
+                    "A key backup exists already: restore it with its recovery key",
+                ),
+                RecoveryError::Sdk(e) => map_err(&e),
+                RecoveryError::SecretStorage(_) => {
+                    Error::new(ErrorKind::Service, "The key backup could not be set up")
+                }
+            })?;
+        self.record("key-backup", DataCategory::Account, 0, 0);
+        Ok(RecoveryKey::new(key))
+    }
+
+    /// Restores the secrets with the recovery key, then asks for the room
+    /// keys of the encrypted rooms.
+    pub async fn restore_key_backup(&self, client: &Client, key: &RecoveryKey) -> Result<()> {
+        use matrix_sdk::encryption::recovery::RecoveryError;
+        use matrix_sdk::encryption::secret_storage::SecretStorageError;
+        if key.expose().trim().is_empty() {
+            return Err(invalid("The recovery key is empty"));
+        }
+        client
+            .encryption()
+            .recovery()
+            .recover(key.expose().trim())
+            .await
+            .map_err(|e| match e {
+                RecoveryError::SecretStorage(
+                    SecretStorageError::SecretStorageKey(_)
+                    | SecretStorageError::MissingKeyInfo { .. },
+                ) => Error::new(
+                    ErrorKind::PermissionDenied,
+                    "The recovery key does not fit this account",
+                ),
+                RecoveryError::Sdk(e) => map_err(&e),
+                _ => Error::new(ErrorKind::Service, "The keys could not be restored"),
+            })?;
+        self.record("key-backup", DataCategory::Account, 0, 0);
+        let backups = client.encryption().backups();
+        for room in client.rooms() {
+            if matches!(room.encryption_state(), EncryptionState::Encrypted) {
+                // Best effort: a room without keys in the backup is not an error.
+                let _ = backups.download_room_keys_for_room(room.room_id()).await;
+            }
+        }
+        Ok(())
     }
 
     // ----- attachments -----
