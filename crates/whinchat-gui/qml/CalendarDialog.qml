@@ -3,12 +3,16 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 import "CalendarGrid.js" as G
+import "CalendarEdit.js" as E
 
 // The calendar of all accounts that offer one: a week as a time grid or an agenda. Accounts
 // keep the colour and abbreviation of the account list; appointments of different accounts that
 // overlap are marked in the grid and in the list. Keys (the grid or the list has the focus):
 // Left and Right change the period, Up and Down move through the appointments, T is today, W
-// and A switch the view, F5 refreshes (docs/calendar.md).
+// and A switch the view, F5 refreshes (docs/calendar.md). Where the person allowed editing an
+// account (privacy settings of the account, off by default), N makes a new appointment, Enter
+// changes the selected one and Delete deletes it; every such action shows a question that names
+// the account, the title and the time, and nothing is written before it is confirmed.
 AppDialog {
     id: root
     title: App.tr("calendar-title", App.revision)
@@ -29,6 +33,12 @@ AppDialog {
     readonly property int overlapCount: data.conflicts.length
     // The list of appointments (the tests drive it with the keys).
     readonly property alias list: view
+    // The state of editing: { accounts: { key: { allowed, canWrite, scope, editable } }, pending, result }.
+    readonly property var edit: parseEdit(Calendar.editJson)
+    // The accounts that can be edited, as the form takes them.
+    readonly property var editAccounts: accounts.filter(a => (edit.accounts[a.key] || {}).editable === true)
+    readonly property alias editor: eventDialog
+    readonly property alias confirmDialog: confirmDialog
     // The week grid (the tests drive it with the keys).
     readonly property alias grid: weekGrid
 
@@ -40,6 +50,39 @@ AppDialog {
         } catch (e) {
         }
         return { accounts: [], events: [], conflicts: [], loading: false }
+    }
+    function parseEdit(json) {
+        try {
+            const v = JSON.parse(json)
+            if (v && v.accounts)
+                return v
+        } catch (e) {
+        }
+        return { accounts: {}, pending: null, result: null }
+    }
+    // The appointment of the agenda JSON with this id.
+    function eventById(id) {
+        return data.events.find(e => e.id === id) || null
+    }
+    // The appointment that is selected in the grid or the list.
+    function currentEvent() {
+        if (mode === "week")
+            return weekGrid.current
+        return view.currentIndex >= 0 && view.currentIndex < rows.count ? eventById(rows.get(view.currentIndex).eventId) : null
+    }
+    function newAppointment(ms) {
+        if (editAccounts.length === 0)
+            return
+        const day = ms !== undefined ? ms : (anchor <= Date.now() && Date.now() < periodEnd ? Date.now() : anchor)
+        eventDialog.startNew(editAccounts[0].key, day)
+    }
+    function changeAppointment(e) {
+        if (e && E.canEditEvent(e, edit.accounts))
+            eventDialog.startChange(e)
+    }
+    function deleteAppointment(e) {
+        if (e && E.canEditEvent(e, edit.accounts))
+            Calendar.proposeEdit("delete", e.account, e.id, "{}")
     }
     function startOfDay(ms) {
         const d = new Date(ms)
@@ -87,6 +130,19 @@ AppDialog {
             return App.tr("calendar-all-day", App.revision)
         return Util.clockTime(e.startMs) + " – " + Util.clockTime(e.endMs)
     }
+    // The text for the result of a write; the refusals and errors have texts of their own.
+    function resultText(r) {
+        const args = JSON.stringify({ account: r.accountLabel, title: r.title, scope: r.scope })
+        if (r.state === "done")
+            return App.trArgs("calendar-result-" + r.op, args, App.revision)
+        if (r.state === "conflict")
+            return App.trArgs("calendar-result-conflict", args, App.revision)
+        if (r.state === "denied")
+            return App.trArgs("calendar-result-denied", args, App.revision)
+        if (r.state === "refused")
+            return App.tr("calendar-refused-" + r.reason, App.revision)
+        return App.trArgs("calendar-error-" + (r.reason === "" ? "service" : r.reason), args, App.revision)
+    }
     function titleText(e) {
         return e.mirrored ? App.tr("calendar-mirrored", App.revision)
              : e.title === "" ? App.tr("calendar-hidden-title", App.revision) : e.title
@@ -124,7 +180,7 @@ AppDialog {
                 if (!(b[0] < d1 && b[1] > d0))
                     continue
                 list.push({ dayMs: d0, dayText: dayLabel(d0), abbr: e.abbr, swatch: e.color, account: e.account,
-                            title: titleText(e), time: timeText(e), status: statusText(e), location: e.location,
+                            eventId: e.id, title: titleText(e), time: timeText(e), status: statusText(e), location: e.location,
                             overlap: overlapText(e), hasOverlap: e.conflict >= 0, allDay: e.allDay })
             }
         }
@@ -155,6 +211,12 @@ AppDialog {
             setMode("agenda")
         else if (k === Qt.Key_F5)
             refresh()
+        else if (k === Qt.Key_N && editAccounts.length > 0)
+            newAppointment(currentEvent() ? currentEvent().startMs : undefined)
+        else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && currentEvent() && editAccounts.length > 0)
+            changeAppointment(currentEvent())
+        else if (k === Qt.Key_Delete && currentEvent() && editAccounts.length > 0)
+            deleteAppointment(currentEvent())
         else
             return false
         return true
@@ -229,11 +291,51 @@ AppDialog {
             onClicked: root.refresh()
         }
     }
-    Txt {
-        text: App.tr("calendar-readonly", App.revision)
-        color: Theme.muted
-        font.pixelSize: Theme.fontSmall
+    RowLayout {
         Layout.fillWidth: true
+        spacing: Theme.s2
+        Txt {
+            text: App.tr(root.editAccounts.length > 0 ? "calendar-editable-note" : "calendar-readonly", App.revision)
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+        }
+        AppButton {
+            visible: root.editAccounts.length > 0
+            glyph: "plus"
+            text: App.tr("calendar-new", App.revision)
+            onClicked: root.newAppointment()
+        }
+    }
+    // What happened to the last write.
+    Rectangle {
+        id: resultBox
+        readonly property var r: root.edit.result
+        visible: r !== null && r !== undefined
+        Layout.fillWidth: true
+        implicitHeight: resultRow.implicitHeight + 2 * Theme.s2
+        radius: Theme.radiusM
+        color: r && r.state === "done" ? Theme.card : Theme.warnBg
+        border.width: 1
+        border.color: r && r.state === "done" ? Theme.success : Theme.warn
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: resultText.text
+        RowLayout {
+            id: resultRow
+            anchors.fill: parent
+            anchors.margins: Theme.s2
+            spacing: Theme.s2
+            Txt {
+                id: resultText
+                Layout.fillWidth: true
+                text: resultBox.r ? root.resultText(resultBox.r) : ""
+                Accessible.ignored: true
+            }
+            AppButton {
+                text: App.tr("calendar-result-dismiss", App.revision)
+                onClicked: Calendar.dismissEditResult()
+            }
+        }
     }
 
     // --- the accounts, each with its colour and what it shows
@@ -315,6 +417,8 @@ AppDialog {
         days: root.weekDays
         events: root.weekEvents
         onUnhandledKey: event => event.accepted = root.handleKey(event)
+        onActivated: event => root.changeAppointment(event)
+        onCreateRequested: ms => root.newAppointment(ms)
     }
     Txt {
         visible: root.mode === "week" && root.accounts.length > 0 && weekGrid.shown.length === 0
@@ -459,5 +563,22 @@ AppDialog {
         color: Theme.muted
         font.pixelSize: Theme.fontSmall
         Layout.fillWidth: true
+    }
+    Txt {
+        visible: root.editAccounts.length > 0
+        text: App.tr("calendar-edit-keys-hint", App.revision)
+        color: Theme.muted
+        font.pixelSize: Theme.fontSmall
+        Layout.fillWidth: true
+    }
+
+    CalendarEventDialog {
+        id: eventDialog
+        accounts: root.editAccounts
+        onDeleteAsked: (account, id) => root.deleteAppointment(root.eventById(id))
+    }
+    CalendarConfirmDialog {
+        id: confirmDialog
+        pending: root.edit.pending
     }
 }

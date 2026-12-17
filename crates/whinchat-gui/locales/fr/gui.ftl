@@ -400,14 +400,71 @@ calendar-conflicts-count = { $n ->
         [one] { $n } chevauchement entre comptes dans cette période
        *[other] { $n } chevauchements entre comptes dans cette période
     }
-calendar-day-count = { $day } : { $n ->
-        [0] aucun rendez-vous
-        [one] { $n } rendez-vous
-       *[other] { $n } rendez-vous
-    }
-calendar-day-overlap = chevauchement
 calendar-event-name = { $account } : { $title }, { $when }
 calendar-period = du { $from } au { $to }
+calendar-editable-note = Les modifications de rendez-vous vous sont d’abord montrées et ne sont envoyées qu’après votre confirmation. Les blocs « Occupé » créés par Whinchat ne se modifient pas ici.
+calendar-new = Nouveau rendez-vous
+calendar-edit-keys-hint = N crée un rendez-vous, Entrée modifie celui qui est sélectionné, Suppr le supprime. Chaque modification demande d’abord votre confirmation.
+calendar-edit-heading = Modifier les rendez-vous
+calendar-edit-allow = Autoriser la modification des rendez-vous de ce compte
+calendar-edit-allow-hint = Vous permet de créer, modifier et supprimer les rendez-vous de ce compte dans la vue du calendrier. Chaque modification vous est d’abord montrée et n’est envoyée qu’après votre confirmation. Désactivé par défaut ; ce réglage n’est jamais exporté.
+calendar-edit-needs-write-scope = Ce compte ne peut pas écrire dans son calendrier : un administrateur doit accorder à cette application l’autorisation { $scope }.
+calendar-edit-needs-write = Le service de ce compte n’autorise pas l’écriture dans son calendrier.
+calendar-edit-title-new = Nouveau rendez-vous
+calendar-edit-title-change = Modifier le rendez-vous
+calendar-edit-account = Compte
+calendar-edit-title = Titre
+calendar-edit-place = Lieu (facultatif)
+calendar-edit-all-day = Toute la journée
+calendar-edit-start-date = Date de début
+calendar-edit-start-time = Heure de début
+calendar-edit-end-date = Date de fin
+calendar-edit-last-day = Dernier jour
+calendar-edit-end-time = Heure de fin
+calendar-edit-date-hint = AAAA-MM-JJ
+calendar-edit-time-hint = HH:MM
+calendar-edit-review = Vérifier
+calendar-edit-review-note = Rien n’est encore envoyé : l’étape suivante montre ce qui sera écrit, et vous le confirmez là.
+calendar-edit-delete = Supprimer…
+calendar-edit-error-title = Saisissez un titre sans saut de ligne.
+calendar-edit-error-date = Saisissez les dates au format AAAA-MM-JJ.
+calendar-edit-error-time = Saisissez les heures au format HH:MM.
+calendar-edit-error-order = La fin doit être après le début.
+calendar-confirm-title-create = Créer ce rendez-vous ?
+calendar-confirm-title-update = Enregistrer cette modification ?
+calendar-confirm-title-delete = Supprimer ce rendez-vous ?
+calendar-confirm-account = Compte : { $account }
+calendar-confirm-calendar = Calendrier : { $calendar }
+calendar-confirm-what = Titre : { $title }
+calendar-confirm-when = Heure : { $when }
+calendar-confirm-place = Lieu : { $place }
+calendar-confirm-before = Actuellement : { $title }, { $when }
+calendar-confirm-note-create = Rien n’est envoyé avant que vous appuyiez sur le bouton. Le rendez-vous est créé dans { $account } ; ce service et toutes les personnes qui voient le calendrier le verront.
+calendar-confirm-note-update = Rien n’est envoyé avant que vous appuyiez sur le bouton. Si le rendez-vous a été modifié ailleurs entre-temps, rien n’est écrasé.
+calendar-confirm-note-delete = Rien n’est envoyé avant que vous appuyiez sur le bouton. Le rendez-vous est supprimé dans { $account } et ne peut pas être rétabli d’ici.
+calendar-confirm-create = Créer
+calendar-confirm-update = Enregistrer la modification
+calendar-confirm-delete = Supprimer
+calendar-result-create = Le rendez-vous a été créé dans { $account }.
+calendar-result-update = Le rendez-vous a été modifié dans { $account }.
+calendar-result-delete = Le rendez-vous a été supprimé dans { $account }.
+calendar-result-conflict = Le rendez-vous dans { $account } a été modifié ailleurs entre-temps. Rien n’a été écrasé. Le calendrier a été relu ; regardez-le et réessayez si vous voulez toujours la modification.
+calendar-result-denied = { $account } : le service refuse la modification. L’autorisation { $scope } est nécessaire. Rien n’a été modifié.
+calendar-result-dismiss = Fermer
+calendar-refused-off = La modification des rendez-vous est désactivée pour ce compte (réglages du compte). Rien n’a été envoyé.
+calendar-refused-no-write = Ce compte ne peut pas écrire dans son calendrier. Rien n’a été envoyé.
+calendar-refused-unavailable = Le compte n’est pas connecté, ou son calendrier est désactivé ou bloqué. Rien n’a été envoyé.
+calendar-refused-no-calendar = Le compte n’a aucun calendrier dans lequel Whinchat peut écrire. Rien n’a été envoyé.
+calendar-refused-unknown = Le rendez-vous n’est plus dans la vue du calendrier. Actualisez et réessayez. Rien n’a été envoyé.
+calendar-refused-mirrored = C’est un bloc « Occupé » issu de la copie de Whinchat ; il ne se modifie pas ici. Rien n’a été envoyé.
+calendar-refused-series = Un seul rendez-vous d’une série ne peut pas être modifié ici. Rien n’a été envoyé.
+calendar-refused-hidden = Le service masque les détails de ce rendez-vous, il n’est donc pas modifié ici. Rien n’a été envoyé.
+calendar-refused-no-version = Le service n’a donné aucune version de ce rendez-vous, une modification n’a donc pas pu être vérifiée. Rien n’a été envoyé.
+calendar-refused-title = Le titre est vide ou contient des sauts de ligne ou des caractères de contrôle. Rien n’a été envoyé.
+calendar-refused-place = Le lieu contient des sauts de ligne ou des caractères de contrôle. Rien n’a été envoyé.
+calendar-refused-too-long = Le titre ou le lieu est trop long. Rien n’a été envoyé.
+calendar-refused-time = Les heures ne sont pas valides : la fin doit être après le début, entre les années 1970 et 2100, et durer au plus un an. Rien n’a été envoyé.
+calendar-refused-token = Cette confirmation n’est plus valable. Rien n’a été envoyé.
 calsync-title = Bloqueur « Occupé »
 calsync-intro = Facultatif. Whinchat peut inscrire les horaires des rendez-vous de ce compte sous forme de blocs « Occupé » dans le calendrier d'un autre compte, afin que personne ne vous réserve deux fois. Tout est désactivé tant que vous ne l'activez pas. La fiche de données de ce compte (bouton ci-dessous) indique les serveurs concernés.
 calsync-explain = Ce qui se passe : seul l'horaire est copié (début, fin, journée entière), jamais le titre, le lieu, les personnes ni les notes. Chaque bloc est marqué comme créé par Whinchat. Whinchat ne modifie ou ne supprime que les blocs qu'il a créés lui-même, jamais vos propres rendez-vous, et un bloc n'est jamais recopié en retour.

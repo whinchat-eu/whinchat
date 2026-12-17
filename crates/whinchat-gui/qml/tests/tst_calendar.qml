@@ -19,10 +19,18 @@ Item {
             Calendar.pairOverride = ({})
             Calendar.pairState = ({})
             Calendar.calls = []
+            Calendar.editAllowed = ({})
+            Calendar.editOverride = ({})
+            Calendar.editPending = null
+            Calendar.editResult = null
+            Calendar.userEvents = []
+            Calendar.changed = ({})
+            Calendar.deleted = ({})
+            Calendar.conflictNext = false
             Calendar.touch()
             dlg.mode = "week"
         }
-        function cleanup() { dlg.close(); card.confirmDialog.close() }
+        function cleanup() { dlg.editor.close(); dlg.confirmDialog.answered = true; dlg.confirmDialog.close(); dlg.close(); card.confirmDialog.close() }
 
         // Every item below `root` (including the content of lists) that has this predicate true.
         function all(root, pred) {
@@ -336,6 +344,219 @@ Item {
                 unchanged: 0, stop: "marker", failed: 0, atMs: 0 } })
             tryVerify(() => texts(card, "does not keep the mark").length > 0)
         }
+        // ---- changing appointments
+
+        function writes() { return Calendar.calls.filter(c => c.indexOf("write") === 0 || c.indexOf("confirm") === 0) }
+        function allowAlpha() { Calendar.setEditAllowed("corp:alpha", true); Calendar.calls = [] }
+        function titleOf(name) { return dlg.data.events.find(e => e.title === name) }
+        function fill(field, text) { field.forceActiveFocus(); field.text = text }
+
+        function test_nothing_can_be_changed_until_the_account_allows_it() {
+            openWeekFromToday()
+            verify(findButton(dlg.contentItem, "New appointment") === undefined || !findButton(dlg.contentItem, "New appointment").visible)
+            compare(dlg.editAccounts.length, 0)
+            verify(texts(dlg.contentItem, "Read only").length > 0)
+            dlg.grid.select(0)
+            for (const k of [Qt.Key_N, Qt.Key_Return, Qt.Key_Delete])
+                keyClick(k)
+            verify(!dlg.editor.visible && !dlg.confirmDialog.visible)
+            compare(Calendar.calls.filter(c => c.indexOf("propose") === 0).length, 0)
+            // asked anyway (a bug in the view): the core refuses and says why
+            Calendar.proposeEdit("create", "corp:alpha", "", JSON.stringify({ title: "x", location: "", startMs: 1, endMs: 2, allDay: false }))
+            tryVerify(() => texts(dlg.contentItem, "switched off for this account").length > 0)
+            compare(writes().length, 0)
+        }
+        function test_the_switch_of_the_account_allows_editing_and_is_off_by_default() {
+            const sw = switchRow("Allow changing appointments")
+            verify(sw)
+            verify(!sw.value)
+            verify(sw.hint.indexOf("shown to you first") > 0 && sw.hint.indexOf("Off by default") > 0, sw.hint)
+            flip(sw)
+            compare(Calendar.calls[0], "allow corp:alpha true")
+            tryVerify(() => switchRow("Allow changing appointments").value)
+            flip(switchRow("Allow changing appointments"))
+            tryVerify(() => !switchRow("Allow changing appointments").value)
+            Calendar.editOverride = ({ "corp:alpha": { canWrite: false, scope: "Calendars.ReadWrite" } })
+            Calendar.touch()
+            tryVerify(() => texts(card, "Calendars.ReadWrite").length > 0)
+            verify(!switchRow("Allow changing appointments").enabled, "no permission, no switch")
+        }
+        function test_a_new_appointment_is_reviewed_and_written_only_after_the_confirmation() {
+            allowAlpha()
+            openWeekFromToday()
+            tryVerify(() => dlg.editAccounts.length === 1)
+            const button = findButton(dlg.contentItem, "New appointment")
+            verify(button && button.visible)
+            button.clicked()
+            tryCompare(dlg.editor, "opened", true)
+            const ed = dlg.editor
+            compare(ed.op, "create")
+            compare(ed.account, "corp:alpha")
+            // an empty title is not sent
+            ed.reviewButton.clicked()
+            compare(ed.error, "title")
+            verify(ed.visible)
+            compare(Calendar.calls.filter(c => c.indexOf("propose") === 0).length, 0)
+            fill(ed.titleInput, "Design workshop")
+            fill(ed.placeInput, "Room Lighthouse")
+            fill(ed.startDateInput, "2026-06-10")
+            fill(ed.startTimeInput, "09:00")
+            fill(ed.endDateInput, "2026-06-10")
+            fill(ed.endTimeInput, "10:30")
+            ed.reviewButton.clicked()
+            // Reviewing asks for a proposal and writes nothing.
+            verify(Calendar.calls.indexOf("propose create corp:alpha") >= 0)
+            compare(writes().length, 0)
+            tryCompare(dlg.confirmDialog, "opened", true)
+            // The question names the account, the title and the time.
+            const q = dlg.confirmDialog
+            verify(texts(q.contentItem, "Demo Alpha").length > 0)
+            verify(texts(q.contentItem, "Design workshop").length > 0)
+            verify(texts(q.contentItem, "9:00").length > 0 || texts(q.contentItem, "09:00").length > 0)
+            verify(texts(q.contentItem, "Room Lighthouse").length > 0)
+            verify(texts(q.contentItem, "Nothing is sent before you press the button").length > 0)
+            compare(q.title, "Create this appointment?")
+            compare(q.confirmButton.text, "Create")
+            compare(writes().length, 0)
+            // Cancel: nothing is written.
+            q.cancelButton.clicked()
+            verify(Calendar.calls.indexOf("cancel") >= 0)
+            compare(writes().length, 0)
+            compare(Calendar.userEvents.length, 0)
+            // Once more, and confirm.
+            Calendar.proposeEdit("create", "corp:alpha", "", JSON.stringify({ title: "Design workshop", location: "", startMs: Date.now() + 3600000, endMs: Date.now() + 7200000, allDay: false }))
+            tryCompare(dlg.confirmDialog, "opened", true)
+            compare(writes().length, 0)
+            dlg.confirmDialog.confirmButton.clicked()
+            verify(writes().some(c => c.indexOf("confirm tok") === 0))
+            verify(Calendar.calls.indexOf("write create") >= 0)
+            tryVerify(() => titleOf("Design workshop") !== undefined)
+            tryVerify(() => texts(dlg.contentItem, "The appointment was created in Demo Alpha").length > 0)
+        }
+        function test_escape_on_the_question_drops_the_proposal() {
+            allowAlpha()
+            openWeekFromToday()
+            Calendar.proposeEdit("create", "corp:alpha", "", JSON.stringify({ title: "Maybe", location: "", startMs: Date.now() + 3600000, endMs: Date.now() + 7200000, allDay: false }))
+            tryCompare(dlg.confirmDialog, "opened", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(dlg.confirmDialog, "visible", false)
+            verify(Calendar.calls.indexOf("cancel") >= 0)
+            compare(writes().length, 0)
+            verify(titleOf("Maybe") === undefined)
+        }
+        function test_an_appointment_is_changed_with_enter_and_the_question_shows_before_and_after() {
+            allowAlpha()
+            openWeekFromToday()
+            const g = dlg.grid
+            g.select(g.shown.findIndex(e => e.title === "Team sync"))
+            keyClick(Qt.Key_Return)
+            tryCompare(dlg.editor, "opened", true)
+            compare(dlg.editor.op, "update")
+            compare(dlg.editor.titleInput.text, "Team sync")
+            compare(dlg.editor.placeInput.text, "Room Lighthouse")
+            compare(dlg.editor.startTimeInput.text, "09:00")
+            fill(dlg.editor.titleInput, "Team sync (moved)")
+            fill(dlg.editor.startTimeInput, "11:00")
+            fill(dlg.editor.endTimeInput, "12:00")
+            dlg.editor.reviewButton.clicked()
+            tryCompare(dlg.confirmDialog, "opened", true)
+            compare(dlg.confirmDialog.title, "Save this change?")
+            verify(texts(dlg.confirmDialog.contentItem, "Team sync (moved)").length > 0)
+            verify(texts(dlg.confirmDialog.contentItem, "Now: Team sync").length > 0, "what it is now")
+            compare(writes().length, 0)
+            dlg.confirmDialog.confirmButton.clicked()
+            tryVerify(() => titleOf("Team sync (moved)") !== undefined)
+            verify(titleOf("Team sync") === undefined)
+        }
+        function test_the_appointments_of_an_account_that_is_not_allowed_are_not_editable() {
+            allowAlpha()
+            openWeekFromToday()
+            const g = dlg.grid
+            g.select(g.shown.findIndex(e => e.title === "Lunch with Sam"))
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Delete)
+            verify(!dlg.editor.visible && !dlg.confirmDialog.visible)
+            compare(Calendar.calls.filter(c => c.indexOf("propose") === 0).length, 0)
+        }
+        function test_delete_asks_in_red_and_deletes_only_after_the_confirmation() {
+            allowAlpha()
+            openWeekFromToday()
+            const g = dlg.grid
+            g.select(g.shown.findIndex(e => e.title === "Planning"))
+            keyClick(Qt.Key_Delete)
+            tryCompare(dlg.confirmDialog, "opened", true)
+            compare(dlg.confirmDialog.title, "Delete this appointment?")
+            compare(dlg.confirmDialog.confirmButton.kind, "danger")
+            verify(texts(dlg.confirmDialog.contentItem, "Planning").length > 0)
+            verify(texts(dlg.confirmDialog.contentItem, "Demo Alpha").length > 0)
+            verify(titleOf("Planning") !== undefined, "still there")
+            compare(writes().length, 0)
+            dlg.confirmDialog.confirmButton.clicked()
+            tryVerify(() => titleOf("Planning") === undefined)
+            verify(Calendar.calls.indexOf("write delete") >= 0)
+        }
+        function test_delete_from_the_form() {
+            allowAlpha()
+            openWeekFromToday()
+            const g = dlg.grid
+            g.select(g.shown.findIndex(e => e.title === "Customer call"))
+            keyClick(Qt.Key_Return)
+            tryCompare(dlg.editor, "opened", true)
+            findButton(dlg.editor.contentItem, "Delete…").clicked()
+            tryCompare(dlg.confirmDialog, "opened", true)
+            compare(dlg.confirmDialog.op, "delete")
+            compare(writes().length, 0)
+        }
+        function test_a_conflict_is_reported_and_nothing_is_overwritten() {
+            allowAlpha()
+            Calendar.conflictNext = true
+            openWeekFromToday()
+            const g = dlg.grid
+            g.select(g.shown.findIndex(e => e.title === "Team sync"))
+            keyClick(Qt.Key_Return)
+            tryCompare(dlg.editor, "opened", true)
+            fill(dlg.editor.titleInput, "Mine")
+            dlg.editor.reviewButton.clicked()
+            tryCompare(dlg.confirmDialog, "opened", true)
+            dlg.confirmDialog.confirmButton.clicked()
+            tryVerify(() => texts(dlg.contentItem, "was changed elsewhere in the meantime").length > 0)
+            verify(texts(dlg.contentItem, "Nothing was overwritten").length > 0)
+            verify(titleOf("Mine") === undefined && titleOf("Team sync") !== undefined)
+            verify(Calendar.calls.indexOf("write update") < 0)
+            findButton(dlg.contentItem, "Dismiss").clicked()
+            tryVerify(() => texts(dlg.contentItem, "was changed elsewhere").length === 0)
+        }
+        function test_the_form_and_the_question_have_names_for_assistive_technology() {
+            allowAlpha()
+            openWeekFromToday()
+            dlg.newAppointment(Date.now())
+            tryCompare(dlg.editor, "opened", true)
+            for (const f of [dlg.editor.titleInput, dlg.editor.placeInput, dlg.editor.startDateInput, dlg.editor.startTimeInput,
+                             dlg.editor.endDateInput, dlg.editor.endTimeInput])
+                verify(String(f.Accessible.name) !== "", "a field without a name: " + f.placeholderText)
+            for (const b of all(dlg.editor.contentItem, it => it instanceof AbstractButton && it.visible))
+                verify(String(b.Accessible.name || b.text) !== "", "a button without a name")
+            dlg.editor.close()
+            Calendar.proposeEdit("create", "corp:alpha", "", JSON.stringify({ title: "Named", location: "", startMs: Date.now() + 3600000, endMs: Date.now() + 7200000, allDay: false }))
+            tryCompare(dlg.confirmDialog, "opened", true)
+            const q = dlg.confirmDialog
+            verify(named(q.contentItem, "Account: Demo Alpha").length > 0)
+            verify(named(q.contentItem, "Title: Named").length > 0)
+            verify(named(q.contentItem, "Time: ").length > 0)
+            verify(all(q.contentItem, it => it instanceof AbstractButton && it.visible).every(b => String(b.Accessible.name || b.text) !== ""))
+        }
+        function test_the_texts_of_editing_come_in_german() {
+            allowAlpha()
+            App.setLanguage("de")
+            wait(30)
+            openWeekFromToday()
+            dlg.newAppointment(Date.now())
+            tryCompare(dlg.editor, "opened", true)
+            compare(dlg.editor.title, "Neuer Termin")
+            verify(findButton(dlg.editor.contentItem, "Prüfen"))
+            App.setLanguage("en")
+        }
+
         function test_the_shortcuts_are_in_the_list() {
             const help = createTemporaryObject(helpComp, this)
             help.open()

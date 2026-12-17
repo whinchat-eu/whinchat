@@ -39,6 +39,12 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family attach-kind- image document audio video other
   family calendar-status- ok loading off blocked denied error
   family calendar-error- network rate-limited sign-in insecure service
+  family calendar-refused- off no-write unavailable no-calendar unknown mirrored series hidden no-version title place too-long time token
+  family calendar-result- create update delete
+  family calendar-confirm-note- create update delete
+  family calendar-confirm-title- create update delete
+  family calendar-confirm- create update delete
+  family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
 } >> "$tmp/used"
