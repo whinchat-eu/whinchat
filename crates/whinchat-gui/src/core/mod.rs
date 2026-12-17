@@ -39,6 +39,7 @@ pub mod tray;
 mod trayicon;
 pub mod ui;
 pub mod update;
+pub mod update_parse;
 mod vault;
 mod wipe;
 

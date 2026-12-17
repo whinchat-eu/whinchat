@@ -12,6 +12,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | Release: checksum into `PKGBUILD`, regenerate `.SRCINFO` | `scripts/pkgbuild-checksum.sh` |
 | Everything above in one run, with checks (about 30 minutes) | `scripts/package-check.sh` |
 | Replace the placeholder repository URL (one command) | `scripts/set-repository-url.sh URL` |
+| Release tarball, checksums, signatures; readiness check | see `docs/releasing.md` |
 
 ## Flatpak (`packaging/flatpak`)
 

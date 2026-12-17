@@ -59,7 +59,10 @@ is a finding here.
 CI (`fuzz-smoke` in `.github/workflows/ci.yml`) builds the fuzz crate and runs
 every target for 30 seconds from its seeds on each push and pull request. A
 finding fails that job only; the job is `continue-on-error`, so it does not
-block a release. The long runs (10 minutes per target) are made by hand.
+block a release. The long runs (10 minutes per target, every night) are `.github/workflows/fuzz-nightly.yml`: a
+matrix of all targets, three at a time, with the corpus kept in the Actions cache and crashing
+inputs uploaded as artifacts (`fuzz-artifacts-<target>`); nothing is committed. Start it by
+hand with `workflow_dispatch` (seconds and a single target can be given).
 
 ## Hooks into private parsers
 
@@ -103,6 +106,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `gui_store` | The front end's account store file. |
 | `gui_traffic` | The front end's traffic log file (JSON lines). |
 | `gui_settings` | The front end's settings file. |
+| `update_release_json` | The update check's reading of the GitHub releases answer (`core/update_parse.rs`): versions and `newest_above`. The offered version must be above the running one, a stable build is never offered a pre-release, and the link stays on the project's release pages. |
 | `cache_segment` | A segment file of the encrypted message cache under a fixed key: header and frame parsing, authentication failures, replay and cut-off frames; plus a well-formed segment made from the input, which must read back with no bad frame. |
 | `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
 | `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
