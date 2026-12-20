@@ -23,7 +23,7 @@
     <binary>whinchat</binary>
   </provides>
   <url type="homepage">https://whinchat.eu/</url>
-  <url type="bugtracker">https://github.com/whinchat/whinchat/issues</url>
+  <url type="bugtracker">https://github.com/whinchat-eu/whinchat/issues</url>
   <!-- Screenshots: the two entries are drafts to be replaced before the first release.
        Their addresses do not exist yet. Take the real pictures from the released build,
        publish them, and replace the URLs (scripts/set-repository-url.sh covers the

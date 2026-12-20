@@ -77,7 +77,7 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
 
 ## Arch (`packaging/arch/PKGBUILD`)
 
-- `source` is the release tarball `https://github.com/whinchat/whinchat/archive/v$_tag.tar.gz`
+- `source` is the release tarball `https://github.com/whinchat-eu/whinchat/archive/v$_tag.tar.gz`
   (placeholder owner). `WHINCHAT_SOURCE_URL` replaces the URL for local tests.
 - The committed `sha256sums=('REPLACE_AT_RELEASE')` makes a build fail until the release
   step ran: tag, then `scripts/pkgbuild-checksum.sh`; commit `PKGBUILD` and `.SRCINFO`.

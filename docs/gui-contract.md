@@ -577,8 +577,7 @@ update". Every request is a line in the traffic log (host `api.github.com`,
 feature `updates`, category `metadata`, account `""`), and the flow is the
 optional third-party flow `updates` of the application's own data sheet
 (`loadDataSheet("app")`; its switch is the opt-in). The repository slug is a
-constant (`chrweiss123/whinchat`, the private repository today); the public
-slug is set there when the project is released. Tests use a mock
+constant (`whinchat-eu/whinchat`, the public repository). Tests use a mock
 `ReleaseProvider`; the real one is only built by a normal (not demo) start.
 
 ## `securityDetails` JSON

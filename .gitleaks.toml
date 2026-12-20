@@ -27,6 +27,8 @@ regexes = [
   # Fixture of the Teams channel mail gateway and a keyring account name (not mailboxes).
   '''(?i)@amer\.teams\.ms$''',
   '''@org\.whinchat\.Whinchat$''',
+  # The project's public security contact (SECURITY.md); no other address of the domain.
+  '''(?i)(?:^|[^a-z0-9._%+-])contact@whinchat\.eu$''',
   # Teams/Skype identifiers (e.g. "...@thread.v2") look like addresses but are not.
   '''(?i)@(?:thread\.(?:skype|v2|tacv2)|unq\.gbl\.spaces)$''',
 ]

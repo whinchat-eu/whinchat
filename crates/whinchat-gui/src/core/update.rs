@@ -22,7 +22,7 @@ pub use super::update_parse::{Available, Version, newest_above, release_url_ok};
 /// repository of the project today; its releases are not visible without
 /// sign-in, so GitHub answers 404, which counts as "no update". The public
 /// slug is set here when the project is released.
-pub const UPDATE_REPO: &str = "chrweiss123/whinchat";
+pub const UPDATE_REPO: &str = "whinchat-eu/whinchat";
 /// The only host the check contacts.
 pub const API_HOST: &str = "api.github.com";
 /// The only identification the request carries.

@@ -9,7 +9,7 @@ pkgrel=1
 pkgdesc='Multi-protocol desktop messenger (Qt Quick, Rust)'
 arch=('x86_64')
 url='https://whinchat.eu'
-_repo=https://github.com/whinchat/whinchat
+_repo=https://github.com/whinchat-eu/whinchat
 license=('GPL-3.0-or-later')
 # Checked with readelf -d on the built binaries: Qt (Gui, Qml, WebEngineQuick) and sqlite are
 # linked dynamically; TLS and libdbus are built in (vendored), so no openssl or libdbus.

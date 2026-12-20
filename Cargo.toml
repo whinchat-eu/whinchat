@@ -6,7 +6,7 @@ members = ["crates/whinchat-protocol", "crates/whinchat-keyring", "crates/whinch
 version = "0.1.0-alpha.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/chrweiss123/whinchat"
+repository = "https://github.com/whinchat-eu/whinchat"
 publish = false
 
 [workspace.lints.rust]

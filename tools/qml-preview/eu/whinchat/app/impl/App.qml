@@ -565,7 +565,7 @@ QtObject {
     function setCheckUpdates(on) {
         checkUpdates = on
         updateVersion = on ? "0.2.0" : ""
-        updateUrl = on ? "https://github.com/chrweiss123/whinchat/releases/tag/v0.2.0" : ""
+        updateUrl = on ? "https://github.com/whinchat-eu/whinchat/releases/tag/v0.2.0" : ""
         const r = (sheets["app"] || [])[0]
         if (r)
             r.enabled = on
