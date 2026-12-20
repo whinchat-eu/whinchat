@@ -11,8 +11,6 @@
 # Immutable data from constants.
 i18n.rs::MAP | message ids to catalogue keys, built from a constant table
 i18n.rs::ENGLISH | the English localizer, built from constant sources
-redact.rs::RES | regexes compiled once from constant patterns
-redact.rs::RE | regex compiled once from a constant pattern
 api/reader_text.rs::SPAN | regex compiled once from a constant pattern
 api/reader_text.rs::SWIFT | regex compiled once from a constant pattern
 

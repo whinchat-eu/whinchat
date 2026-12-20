@@ -6,7 +6,8 @@
 > program you install: the sandbox below makes a bad plugin hard to exploit, not
 > harmless to trust.
 
-The crate is `whinchat-plugins`. A plugin is a WebAssembly core module that runs inside
+The crates are `whinchat-plugins` (manifest, permissions, URL rules, answer checks; no
+WebAssembly engine) and `whinchat-plugin-host` (the engine and the sandboxed process). A plugin is a WebAssembly core module that runs inside
 [wasmtime](https://wasmtime.dev) with **no** file access, **no** network access, no clock
 and no environment. The only things it can do beyond computing are the two functions of the
 host API below, and every one of them is checked against a permission the user granted to
@@ -52,10 +53,13 @@ refused without it (lower-case names, at least two labels, no IP literals, no po
 * The manifest **declares**; it never grants.
 * The **user** grants or revokes each permission per plugin
   (`PluginManager::grant` / `revoke`; the UI shows the declared permissions and the
-  hosts and asks). The default is **denied**.
+  hosts and asks). The default is **denied**. A plugin must also be switched on
+  (`set_plugin_enabled`, bound to the module hash too); one that is not gets no permission
+  at a call.
 * The decision is stored in `permissions.json` (mode 0600, replaced atomically) and is
-  **bound to the module's SHA-256**: a plugin whose module changed starts again with
-  nothing granted. A damaged file means nothing granted.
+  **bound to the module's SHA-256 and to the manifest's `hosts`**: a plugin whose module or
+  host list changed starts again with nothing granted (a file written before the host list
+  was recorded grants nothing to a plugin that has hosts). A damaged file means nothing granted.
 * A grant for a permission the manifest does not declare is refused when made, ignored
   when read from the file, and ignored again at call time.
 * A revoke takes effect on the next call (each call reads the current decisions).
@@ -77,11 +81,10 @@ fail to instantiate:
 
 `http_get` allows only: scheme `https`, no user name or password, port 443, a DNS name
 (never an IP literal) that equals one of the manifest's `hosts`, at most 2048 bytes.
-At most 4 calls per run, and a response of at most 128 KiB. The `HttpProvider` is supplied
-by the application (`NoNetwork` by default; `MockHttp` in tests). A real provider must use
-TLS 1.2 or newer with the system trust store, must **not follow redirects** to hosts
-that are not on the allowlist, and must carry its own connect and read timeouts (the
-runtime cannot interrupt a host function).
+At most 4 calls per run, and a response of at most 128 KiB. In the plugin process the `HttpProvider` is the pipe to the interface (see "The plugin
+process and the broker"); `NoNetwork` and `MockHttp` remain for the in-process tests. The
+interface's fetch must use TLS 1.2 or newer with the system trust store, must **not follow
+redirects**, and carries its own connect and read timeouts.
 
 ## Limits (`Limits`, defaults)
 
@@ -90,6 +93,7 @@ runtime cannot interrupt a host function).
 | Fuel (about one unit per instruction) | 50 000 000 | trap, `Error::OutOfFuel` |
 | Wall-clock time (epoch interrupt, 10 ms ticks) | 2 s | trap, `Error::Timeout` |
 | Linear memory, tables | 16 MiB, 10 000 elements | the grow traps, `Error::Trap` |
+| Functions per module | 10 000 | `Error::Module`, before compiling |
 | Stack | 256 KiB | trap |
 | Request / answer size | 16 KiB / 64 KiB | `InputTooLarge` / `OutputTooLarge` |
 | `http_get` calls / response size | 4 / 128 KiB | `-3` / `-5` |
@@ -127,12 +131,69 @@ m.grant("gif-search-mock", Permission::HttpGet)?;   // after the user said yes
 let hits = m.search_gifs("gif-search-mock", "cat")?;
 ```
 
-**Not wired into the GUI yet.** There is no settings switch, no permission dialog and no
-GIF button; adding them needs a persisted setting, a bridge property and a composer
-control, and a real `HttpProvider` (HTTPS through `whinchat-tls`). When they are added,
-the switch and every plugin screen must carry the "experimental" label, the data sheet
-must list the hosts of every plugin that holds `net.http_get`, and the settings export
-must not carry the switch (as for the update check).
+The application does not link wasmtime. It uses `whinchat-plugins` (manifest, permissions,
+URL rules, answer checks) and talks to `whinchat-plugin-host`, the process that does:
+
+```rust
+let mut m = PluginManager::open(&plugin_dir, &state_dir);   // off by default
+m.set_enabled(true)?;          // the user's choice; nothing is read from disk before this
+m.set_plugin_enabled("gif-search-mock", true)?;             // per plugin, bound to the module hash
+for p in m.plugins() { /* show name, declared permissions, hosts, granted, enabled */ }
+m.grant("gif-search-mock", Permission::HttpGet)?;           // after the user said yes
+// one process per plugin, supervised, with the broker answering http_get:
+let process = PluginProcess::new(PluginProcess::default_exe().unwrap());
+let out = process.call(&spec, &granted, &request, &broker).await?;
+let hits = gif::parse_response(&out.response)?;
+```
+
+## The plugin process and the broker
+
+```
+GUI process                              whinchat-plugin-host (one per plugin)
+-----------                              -------------------------------------
+PluginManager: folder, hash, grants      Landlock (no rules) + seccomp + rlimits
+PluginProcess: start, timeout, backoff   wasmtime: compile, fuel, epoch, memory caps
+Broker: permission, hosts, size, HTTPS   http_get import = a request on the pipe
+```
+
+* **Process**: `crates/whinchat-plugin-host`, one process per plugin, started on the first
+  call, killed after a crash, a timeout or a protocol violation. The sandbox is
+  `Profile::plugin_host()` (`docs/sandbox.md`): no file, no socket, no network, no new
+  process. It refuses to run (exit status 3) when the system cannot enforce it.
+* **Wire** (`whinchat_ipc::plugin`, frames as the decoder's: `u32` length and `postcard`;
+  fuzz target `plugin_ipc_frame`). Interface to process: `Load` (name, version, SHA-256,
+  declared permissions, hosts, the module bytes; up to 4 MiB), `Call` (request, the
+  permissions granted now), `HttpReply`. Process to interface: `Ready` (the sandbox report),
+  `Loaded` or `LoadFailed`, `HttpGet` (URL, size the plugin can take), `Done`. This is a
+  protocol of its own: `WIRE_VERSION` of the account hosts is unchanged.
+* **Broker** (`core/plugins.rs`, interface side): for each `HttpGet` it checks, from its
+  own record and not from the process, that `net.http_get` is granted, that the URL is
+  `https`, port 443, no credentials, a DNS name that is one of the manifest's hosts, at most
+  2048 bytes, and then makes the request: TLS 1.2 or newer, **no redirect is followed** (a
+  redirect is a failure), at most 128 KiB read (an announced length above it is refused
+  before reading), 10 s limit. At most 4 requests per call reach the broker; the process's
+  claim of how much it can take is capped at 128 KiB.
+* **Supervision**: a failed plugin shows `failed` in the settings with the reason; the
+  next start waits 2 s, then 4 s, doubling to 60 s; after 5 failures in a row the interface
+  stops trying until the user presses "Try again". A plugin that fails by its own rules (a
+  trap, out of fuel) is an error of that call, not a failure of the process. A crashing or
+  compromised plugin process costs one failed call; the interface does not share an address
+  space with it.
+
+## The settings page
+
+Settings, "Plugins" (labelled experimental): the master switch (**off by default**; while
+off nothing is read from the plugin folder and no process exists), the list of the plugins
+in `<data>/whinchat/plugins/`, and for each one its state (off, on and starting when used,
+running, failed), the switch for this plugin (a new plugin is **off**, bound to the module
+hash like the grants), its declared permissions with allow and take back, and, for a plugin
+whose hosts are all `.invalid` names (the mock), a **Test plugin** action: a search for
+"cat" through the real process and broker with a built-in mock provider, so no network is
+used. The permission dialog lists exactly the hosts of the manifest and what the plugin
+receives; the core refuses the grant when the hosts changed after the dialog showed them.
+Granted hosts appear in the data sheet of the application (`plugins`, optional, third party,
+message texts) and the switch is not part of the settings export. The GIF button in the
+composer is not built; `Plugins::search_gifs` is what it will call.
 
 ## Threat model
 
@@ -158,34 +219,37 @@ What the design stops:
   and log caps. A fresh instance per call.
 * **Hostile answers**: parsed strictly, bounded, URLs checked. A bad answer is an error.
 * **Hostile files**: manifest, permission file and plugin answer are fuzzed
-  (`plugin_manifest`, `plugin_host_api`).
+  (`plugin_manifest`, `plugin_host_api`, `plugin_ipc_frame`).
 
 What it does **not** stop (residual risks, the reason for "experimental"):
 
-* A bug in wasmtime or Cranelift could allow an escape. The code runs in the application's
-  own process, so an escape has the application's rights. Keep wasmtime current
+* A bug in wasmtime or Cranelift could allow an escape. The code runs in a sandboxed process of its own, so an
+  escape has that process's (very few) rights: it can use the pipe to the interface and
+  nothing else. Keep wasmtime current
   (`cargo audit`/`cargo deny` run in CI); the version is pinned in `Cargo.lock`.
-* **Compiling** a module is not covered by fuel or the epoch clock. The 4 MiB size cap and
-  the rule that nothing is compiled while the feature is off bound it, but a crafted module
-  can still cost seconds of CPU and a few hundred MiB while it is compiled.
-* A host function is not interrupted: a slow `HttpProvider` holds the call. The provider
-  must have its own timeouts.
+* **Compiling** a module is not covered by fuel or the epoch clock. The 4 MiB size cap, a
+  cap of 10 000 functions per module (300 000 empty functions took 15 s to compile on a
+  release build; the function section is read before anything is compiled) and the rule that
+  nothing is compiled while the feature is off bound it, but a crafted module can still
+  cost seconds of CPU while it is compiled. Call `PluginManager::search_gifs` (the first
+  call compiles) from a worker thread, never from the interface thread.
+* A host function is not interrupted: a slow fetch holds the call. The broker's fetch has a
+  10 s limit and the supervisor's call timeout (15 s) ends the process in any case.
 * Timing and cache side channels (Spectre class) are as good as wasmtime's defaults.
 * The SHA-256 protects the integrity of the file, not its origin. There is no signature
   and no registry: whoever can write the manifest can write its hash.
 
-### Why not in the sandbox process
+### The process boundary
 
-The process sandbox (`whinchat-sandbox`, `docs/sandbox.md`) is applied by the backend host
-and the decoder, each with its own call list. Running plugins there was not done:
-the plugin needs a process of its own (a plugin must not share the address space of a
-backend that holds tokens, and the GUI process has no sandbox), a request protocol to it, and
-a call list that allows what a JIT needs (executable mappings, signal handlers for traps, a
-timer thread). The decoder's list is the closest (memory and pipes only, no files, no
-sockets). That is the planned hardening step: a `whinchat-plugin-host` process with the
-decoder profile plus signals and one thread, and `http_get` forwarded to the supervisor over
-the existing IPC. Until then the WebAssembly boundary is the only isolation, which is
-one more reason the feature is experimental and off.
+The plugin runs in a process of its own (`whinchat-plugin-host`) with Landlock and seccomp
+(`docs/sandbox.md`), so an escape from wasmtime ends in a process with no file, no socket
+and no way to start anything, not in the application. What an escape still gets: the pipe
+to the interface (every frame it sends is checked by `whinchat_ipc::plugin`: sizes, ids,
+request counts, URL length, and the broker's own permission check), the plugin's own module
+and the CPU and memory limits of `RLIMIT_AS`. The limits that remain: a compromised process
+can burn CPU until the call timeout (15 s) kills it, and it can lie in its answers, which
+are validated as before. Compiling is done inside that process, so the compile-time
+exposure listed above is now confined there too.
 
 ## Build and size cost
 
@@ -204,18 +268,24 @@ Measured on the build machine (16 cores, 6 build jobs), release profile with thi
 
 Winch is not smaller (it still pulls in Cranelift's code generator crates) and builds slower, and
 Cranelift is the better tested compiler, so Cranelift stays. A debug build of the crate and its
-tests is about 20 s on top of a warm cache. The 11 MB are added to every binary that links the
-crate; for that reason the GUI does not depend on it yet. `cargo deny check` passes (licences
+tests is about 20 s on top of a warm cache. The 11 MB are in `whinchat-plugin-host` only; the GUI links `whinchat-plugins`, which has no engine. `cargo deny check` passes (licences
 in `THIRD-PARTY-LICENSES.md`).
 
 ## Tests and fuzzing
 
-* `crates/whinchat-plugins/tests/security.rs`: endless loop (fuel and time), memory bombs
+* `crates/whinchat-plugin-host/tests/security.rs`: endless loop (fuel and time), memory bombs
   (grow, initial size, tables), recursion, traps, oversized and out-of-range output, file and
   network imports (WASI, `env`, wrong signatures), non-binary modules, missing exports,
   `http_get` without or beyond a grant, off-allowlist URLs, bad pointers, call limits,
   failing and panicking providers, `log` limits.
-* `tests/gif_example.rs`: the sample through scan, hash check, grant, revoke, hostile answers.
+* `crates/whinchat-plugin-host/tests/process.rs`: the real process behind `PluginProcess`
+  (sandbox on, `http_get` through a broker, a plugin that traps, a killed process, backoff and
+  restart, a call that times out, give-up and reset). `crates/whinchat-ipc/tests/plugin_hostile.rs`:
+  a compromised process (request flood, huge size claims, long URLs, wrong ids, junk).
+  `crates/whinchat-sandbox/tests/escape.rs`: the profile. `crates/whinchat-gui/src/core/plugins.rs`:
+  the broker (no grant, wrong host, redirect, oversize, status) against a loopback server, the
+  permission dialog rule and the Test action. `qml/tests/tst_plugins.qml`: the page.
+* `crates/whinchat-plugin-host/tests/gif_example.rs`: the sample through scan, hash check, grant, revoke, hostile answers.
 * Unit tests in each module (manifest, URL rules, permission store, scan, manager).
 * Fuzz targets `plugin_manifest` and `plugin_host_api` (`docs/fuzzing.md`).
 

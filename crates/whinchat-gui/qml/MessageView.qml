@@ -16,6 +16,7 @@ Rectangle {
     signal backRequested
     signal closeRequested
     signal securityRequested(string accountId, string convId, string subject)
+    signal membersRequested(string accountId, string convId)
 
     readonly property bool second: pane === 1
     readonly property var info: second ? Util.parseObject(App.second) : null
@@ -327,6 +328,13 @@ Rectangle {
                             Layout.fillWidth: true
                         }
                     }
+                }
+                IconButton {
+                    // Backends that can verify keys list the people with the state of their keys.
+                    visible: root.hasConversation && root.caps.verification === true
+                    glyph: "users-three"
+                    tip: App.tr("members-button", App.revision)
+                    onClicked: root.membersRequested(root.accountId, root.convId)
                 }
                 SecurityIcon {
                     visible: root.hasConversation

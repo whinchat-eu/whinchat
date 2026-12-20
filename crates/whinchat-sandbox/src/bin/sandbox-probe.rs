@@ -3,11 +3,13 @@
 //! escape tests (`tests/escape.rs`) run it and check the answer.
 //!
 //! ```text
-//! sandbox-probe <host|decoder|decoder-landlock> <enforce|off|log> <action> [args]
+//! sandbox-probe <host|decoder|decoder-landlock|plugin|plugin-landlock> <enforce|off|log> <action> [args]
 //! ```
 //!
 //! It prints `APPLIED <summary>`, then `ALLOWED`, `DENIED <errno>` or
 //! nothing at all when the filter killed it (the test sees the signal).
+//! `PROBE_BACKEND` is the backend whose host profile is applied (default `talk`),
+//! `PROBE_SYMBOL` a function without arguments that `dlopen` calls after loading,
 //! `PROBE_PORTS=1,2` lists the TCP ports the host profile may connect to,
 //! `PROBE_PROFILE` is the profile the host serves (empty: the first account),
 //! `PROBE_PARENT` is the id of the process that started it.
@@ -58,12 +60,20 @@ fn raw(nr: libc::c_long) -> ExitCode {
 fn main() -> ExitCode {
     let a: Vec<String> = std::env::args().collect();
     let (Some(kind), Some(mode), Some(action)) = (a.get(1), a.get(2), a.get(3)) else {
-        eprintln!("usage: sandbox-probe <host|decoder> <enforce|off> <action> [args]");
+        eprintln!("usage: sandbox-probe <host|decoder|plugin> <enforce|off> <action> [args]");
         return ExitCode::from(2);
     };
     let arg = a.get(4).cloned().unwrap_or_default();
     let profile = match kind.as_str() {
+        // Not applied: the filter alone is (below).
+        "seccomp-only" => Profile::decoder(),
         "decoder" => Profile::decoder(),
+        "plugin" => Profile::plugin_host(),
+        // The plugin host's Landlock rules with the host's system call list.
+        "plugin-landlock" => Profile {
+            syscalls: whinchat_sandbox::SyscallSet::Host("talk".into()),
+            ..Profile::plugin_host()
+        },
         // The decoder's Landlock rules with the host's system call list: what
         // Landlock alone refuses, because the filter would kill first.
         "decoder-landlock" => Profile {
@@ -77,7 +87,7 @@ fn main() -> ExitCode {
                 .filter_map(|p| p.parse().ok())
                 .collect();
             let setup = HostSetup {
-                backend: "talk".into(),
+                backend: std::env::var("PROBE_BACKEND").unwrap_or_else(|_| "talk".into()),
                 server: None,
                 extra_ports,
                 profile: std::env::var("PROBE_PROFILE").unwrap_or_default(),
@@ -97,8 +107,16 @@ fn main() -> ExitCode {
         "log" => Mode::Log,
         _ => Mode::Enforce,
     };
-    match profile.apply_in(mode) {
-        Ok(r) => say(&format!("APPLIED {}", r.summary())),
+    // `seccomp-only`: the host's filter without Landlock, as on a kernel before
+    // ABI 9, where the filter closes the unix sockets itself.
+    let applied = if kind == "seccomp-only" {
+        whinchat_sandbox::apply_seccomp_only(&whinchat_sandbox::SyscallSet::Host("talk".into()))
+            .map(|()| "seccomp only".to_string())
+    } else {
+        profile.apply_in(mode).map(|r| r.summary())
+    };
+    match applied {
+        Ok(summary) => say(&format!("APPLIED {summary}")),
         Err(e) => {
             say(&format!("APPLY-FAILED {e}"));
             return ExitCode::from(99);
@@ -136,6 +154,34 @@ fn main() -> ExitCode {
             // SAFETY: socket() with numbers from the command line.
             let fd = unsafe { libc::socket(d, t, p) };
             outcome(fd >= 0)
+        }
+        "dlopen" => {
+            // What the Telegram backend does with TDLib: `dlopen` with the same flags,
+            // then a call into the library. A name without a slash is looked up by the loader.
+            let name = CString::new(arg.as_str()).unwrap();
+            // SAFETY: loads a library named by the test (a constructor of it runs).
+            let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+            if handle.is_null() {
+                say("NOT-LOADED");
+                return ExitCode::SUCCESS;
+            }
+            say("LOADED");
+            if let Ok(symbol) = std::env::var("PROBE_SYMBOL") {
+                let symbol = CString::new(symbol).unwrap();
+                // SAFETY: `handle` is the library just loaded.
+                let f = unsafe { libc::dlsym(handle, symbol.as_ptr()) };
+                if f.is_null() {
+                    say("NO-SYMBOL");
+                    return ExitCode::SUCCESS;
+                }
+                // SAFETY: the test names a function of the type `char *(void)`.
+                let f: unsafe extern "C" fn() -> *const libc::c_char =
+                    unsafe { std::mem::transmute(f) };
+                // SAFETY: as above; the answer is a static string.
+                let answer = unsafe { f() };
+                say(&format!("CALLED {}", !answer.is_null()));
+            }
+            ExitCode::SUCCESS
         }
         "exec" => {
             let sh = CString::new(arg.as_str()).unwrap();
@@ -211,6 +257,76 @@ fn main() -> ExitCode {
         "open-parent-fd" => io_outcome(std::fs::File::open(format!("/proc/{parent}/fd/{arg}"))),
         "open-parent-mem" => io_outcome(std::fs::File::open(format!("/proc/{parent}/mem"))),
         "open-parent-environ" => io_outcome(std::fs::read(format!("/proc/{parent}/environ"))),
+        // What a JIT does: map memory writable, write code, make it executable, run it.
+        "jit" => {
+            // SAFETY: maps one page, writes `ret` (x86-64) or `ret` (aarch64) and calls it.
+            unsafe {
+                let page = libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                );
+                if page == libc::MAP_FAILED {
+                    return outcome(false);
+                }
+                #[cfg(target_arch = "x86_64")]
+                let code: [u8; 1] = [0xc3];
+                #[cfg(target_arch = "aarch64")]
+                let code: [u8; 4] = [0xc0, 0x03, 0x5f, 0xd6];
+                std::ptr::copy_nonoverlapping(code.as_ptr(), page.cast::<u8>(), code.len());
+                if libc::mprotect(page, 4096, libc::PROT_READ | libc::PROT_EXEC) != 0 {
+                    return outcome(false);
+                }
+                let f: extern "C" fn() = std::mem::transmute(page);
+                f();
+            }
+            outcome(true)
+        }
+        // A thread (the epoch timer of the plugin host) and a trap handler (a wasm trap).
+        "thread" => io_outcome(
+            std::thread::Builder::new()
+                .spawn(|| 7)
+                .map(std::thread::JoinHandle::join),
+        ),
+        "trap-handler" => {
+            extern "C" fn on_segv(_: libc::c_int) {
+                // SAFETY: leaves at once; async-signal-safe.
+                unsafe { libc::_exit(0) };
+            }
+            // SAFETY: installs a handler and then faults on purpose; the handler exits 0.
+            unsafe {
+                let mut act: libc::sigaction = std::mem::zeroed();
+                act.sa_sigaction = on_segv as *const () as usize;
+                if libc::sigaction(libc::SIGSEGV, &raw const act, std::ptr::null_mut()) != 0 {
+                    return outcome(false);
+                }
+                std::ptr::write_volatile(std::ptr::null_mut::<u8>(), 1);
+            }
+            outcome(false)
+        }
+        // Many processes at once: the first fork is the end of it.
+        "fork-bomb" => {
+            for _ in 0..64 {
+                // SAFETY: the child (if there is one) leaves at once.
+                let pid = unsafe { libc::fork() };
+                if pid == 0 {
+                    // SAFETY: leaving the child.
+                    unsafe { libc::_exit(0) };
+                }
+                if pid < 0 {
+                    return outcome(false);
+                }
+            }
+            outcome(true)
+        }
+        // Memory beyond the cap of the profile.
+        "alloc" => {
+            let n: usize = arg.parse().unwrap_or(0);
+            outcome(std::panic::catch_unwind(|| vec![1u8; n].len()).is_ok())
+        }
         "state" => {
             // SAFETY: queries.
             let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE) };

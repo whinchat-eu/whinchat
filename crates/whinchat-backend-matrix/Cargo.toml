@@ -12,7 +12,6 @@ whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-tls = { path = "../whinchat-tls" }
 directories = "6"
 futures = "0.3"
-keyring-core = "1"
 # No default features: native TLS is never pulled in; rustls (aws-lc-rs) is the
 # only TLS stack, the sqlite store (with the crypto store) is the only store.
 matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] }
@@ -24,15 +23,6 @@ tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 tower-layer = "0.3"
 tower-service = "0.3"
 url = "2"
-
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = "1"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = "1"
 
 [features]
 # Hooks for the integration tests against a local test instance (a trusted

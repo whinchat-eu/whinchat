@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    Account, AccountId, AccountKind, Backend, BackendFactory, BoxFuture, BoxStream, Capabilities,
-    Conversation, ConversationId, DataCategory, DataFlow, DataSheet, Error, ErrorKind, Event,
-    Mention, Message, MessageId, OutgoingMessage, Presence, PrivacySettings, ReactionAction,
-    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
+    Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
+    BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
+    DataFlow, DataSheet, Error, ErrorKind, Event, MAX_ATTACHMENT_BYTES, Mention, Message,
+    MessageId, OutgoingMessage, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo,
+    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
 use crate::core::{Core, Env, Timing};
@@ -83,6 +84,19 @@ impl TelegramBackend {
         Self::with_env(profile, system_env(profile), SecurityPolicy::default())
     }
 
+    /// The folder `AttachmentSource::Path` must lie in
+    /// (`<data dir>/whinchat/staging/<profile>`, made owner-only): the
+    /// interface copies a file here first. `Unsupported` without a data folder.
+    pub fn staging_dir(&self) -> Result<std::path::PathBuf> {
+        self.core.staging_dir()
+    }
+
+    /// The staging folder of `profile`; it need not exist yet.
+    pub fn staging_path(profile: &str) -> Option<std::path::PathBuf> {
+        // The same rule the front end uses to name the folder (`whinchat_protocol::paths`).
+        whinchat_protocol::paths::staging_path(ID, profile)
+    }
+
     pub(crate) fn with_env(profile: &str, env: Env, policy: SecurityPolicy) -> Result<Self> {
         let core = Core::new(profile, env)?;
         core.set_policy(policy);
@@ -97,6 +111,7 @@ impl Backend for TelegramBackend {
 
     fn capabilities(&self) -> Capabilities {
         let privacy = self.core.privacy();
+        let files = privacy.feature_enabled(feature::ATTACHMENTS);
         Capabilities {
             read_receipts: true,
             replies: true,
@@ -105,8 +120,10 @@ impl Backend for TelegramBackend {
             edit_messages: privacy.feature_enabled(feature::EDIT),
             delete_messages: privacy.feature_enabled(feature::EDIT),
             stepwise_sign_in: true,
-            // Not offered: attachments (files are not moved yet), people
-            // search, typing, own presence, link previews, calendar, calls.
+            // EXPERIMENTAL, never run against a real TDLib.
+            attachments: files,
+            max_attachment_bytes: if files { MAX_ATTACHMENT_BYTES } else { 0 },
+            // Not offered: people search, typing, own presence, link previews, calendar, calls.
             ..Capabilities::default()
         }
     }
@@ -137,6 +154,7 @@ impl Backend for TelegramBackend {
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
                 flow(feature::REACTIONS, vec![DataCategory::Messages], true),
                 flow(feature::EDIT, vec![DataCategory::Messages], true),
+                flow(feature::ATTACHMENTS, vec![DataCategory::Files], true),
                 DataFlow {
                     feature: "config-fallback".into(),
                     hosts: CONFIG_FALLBACK_HOSTS
@@ -348,6 +366,44 @@ impl Backend for TelegramBackend {
     ) -> BoxFuture<'a, Result<()>> {
         self.core.set_policy(*policy);
         Box::pin(async { Ok(()) })
+    }
+
+    fn send_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        upload: &'a AttachmentUpload,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.send_attachment(account, conversation, upload).await })
+    }
+
+    fn fetch_attachment<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            core.fetch_attachment(account, conversation, attachment, max_bytes, false)
+                .await
+        })
+    }
+
+    fn fetch_thumbnail<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        attachment: &'a AttachmentId,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, Result<AttachmentChunk>>>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            core.fetch_attachment(account, conversation, attachment, max_bytes, true)
+                .await
+        })
     }
 }
 

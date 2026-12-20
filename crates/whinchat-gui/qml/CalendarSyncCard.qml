@@ -24,8 +24,20 @@ ColumnLayout {
     // The question before the automatic mirroring is switched on (the tests answer it).
     readonly property alias confirmDialog: confirm
 
+    // Whether editing appointments is allowed for this account, and whether it could work.
+    readonly property var editInfo: parseEdit(Calendar.editJson)[root.accountId] || ({})
+
     visible: model.capCalendar
     spacing: Theme.s3
+
+    function parseEdit(json) {
+        try {
+            const v = JSON.parse(json)
+            return v && v.accounts ? v.accounts : ({})
+        } catch (e) {
+            return ({})
+        }
+    }
 
     function parsePairs(json) {
         try {
@@ -65,6 +77,33 @@ ColumnLayout {
         danger: true
         onConfirmed: Calendar.setRealtime(root.accountId, root.askTarget, true, true)
     }
+
+    // Writing appointments from the calendar view: off until switched on here.
+    Txt {
+        text: App.tr("calendar-edit-heading", App.revision)
+        font.bold: true
+        Layout.fillWidth: true
+        Accessible.role: Accessible.Heading
+    }
+    SwitchRow {
+        id: editSwitch
+        Layout.fillWidth: true
+        enabled: root.editInfo.canWrite === true || root.editInfo.allowed === true
+        label: App.tr("calendar-edit-allow", App.revision)
+        hint: App.tr("calendar-edit-allow-hint", App.revision)
+        value: root.editInfo.allowed === true
+        onToggledTo: on => Calendar.setEditAllowed(root.accountId, on)
+    }
+    Txt {
+        visible: root.editInfo.canWrite === false
+        color: Theme.warn
+        font.pixelSize: Theme.fontSmall
+        Layout.fillWidth: true
+        text: root.editInfo.scope
+            ? App.trArgs("calendar-edit-needs-write-scope", JSON.stringify({ scope: root.editInfo.scope }), App.revision)
+            : App.tr("calendar-edit-needs-write", App.revision)
+    }
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
 
     Txt {
         text: App.tr("calsync-title", App.revision)

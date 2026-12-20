@@ -3,8 +3,8 @@
 //! Derived with `examples/syscall-trace.rs` (a ptrace tracer, because `strace`
 //! is not on every machine) from: the real `whinchat-host` for both backends
 //! (start, serve, stop), the mock-server tests of both backends (TLS, HTTP,
-//! WebSocket, files, retries), a Secret Service round trip over a private D-Bus
-//! (`crates/whinchat-host/tests/keyring.rs`) and a name lookup. The traces list
+//! WebSocket, files, retries), the secret broker's round trip against a private Secret Service
+//! (`crates/whinchat-host/tests/keyring.rs`; the traced version still asked D-Bus itself) and a name lookup. The traces list
 //! what is needed; the lists below add the sibling calls that another libc or
 //! kernel picks for the same job (`open` and `openat`, `stat` and `statx`), so
 //! a different distribution does not kill the host. What the host never needs
@@ -61,7 +61,6 @@ const CORE: &[i64] = &[
     libc::SYS_exit_group,
     libc::SYS_gettid,
     libc::SYS_getpid,
-    libc::SYS_tgkill,
     libc::SYS_rt_sigaction,
     libc::SYS_rt_sigprocmask,
     libc::SYS_rt_sigreturn,
@@ -184,9 +183,9 @@ const ARCH_ONLY: &[i64] = &[];
 const HOST_LEGACY: &[i64] = &[];
 
 /// What a backend needs beyond the common host list. Matrix (traced against a
-/// local Synapse) takes the common list; Telegram too, but it has not been
-/// traced with a real `TDLib` (the library is loaded at run time): see
-/// `docs/telegram.md`.
+/// local Synapse) takes the common list; Telegram too. The host start and the
+/// `dlopen` mechanics are tested under it, but it has not been traced with a
+/// real `TDLib` (the library is loaded at run time): see `docs/telegram.md`.
 fn host_extras(backend: &str) -> &'static [i64] {
     match backend {
         // Seen only with the Teams backend: its cache handling.
@@ -240,6 +239,8 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         allow(DECODER);
         return r;
     }
+    // The plugin host is CORE without the host's file and socket calls: its
+    // pipes are standard input and output, which it holds already.
     allow(CORE);
     allow(ARCH_ONLY);
     if let SyscallSet::Host(backend) = set {
@@ -248,6 +249,13 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         allow(host_extras(backend));
     }
     // Calls with arguments that matter.
+    // tgkill: only to a thread of this process. `kill` is not on the list, but
+    // `tgkill(pid, tid, sig)` signals any process of the user; Landlock's
+    // signal scope (ABI 6) closes that only on newer kernels.
+    r.insert(
+        libc::SYS_tgkill,
+        vec![when_eq(0, u64::from(std::process::id()))],
+    );
     // prctl: the thread name, the name of an anonymous mapping (glibc), and a
     // read of the dumpable flag. Nothing that changes the process.
     r.insert(libc::SYS_prctl, any_of(0, &[15, 16, 3, 39, 0x5356_4d41]));
@@ -286,7 +294,7 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         any_of(1, &[0x5421, 0x5450, 0x5451, 0x541b, 0x5401]),
     );
     if let SyscallSet::Host(_) = set {
-        // Unix sockets (the session bus, a local resolver) and IP; no raw,
+        // Unix sockets (a local resolver; Landlock names the paths) and IP; no raw,
         // packet, bluetooth, vsock or key sockets.
         let mut sockets = any_of(
             0,
@@ -338,9 +346,52 @@ mod tests {
     }
 
     #[test]
+    fn the_plugin_host_list_has_no_file_socket_or_process_call_but_what_a_jit_needs() {
+        let r = rules(&SyscallSet::PluginHost, TargetArch::x86_64);
+        for nr in [
+            libc::SYS_socket,
+            libc::SYS_socketpair,
+            libc::SYS_connect,
+            libc::SYS_bind,
+            libc::SYS_sendto,
+            libc::SYS_openat,
+            libc::SYS_open,
+            libc::SYS_unlinkat,
+            libc::SYS_mkdirat,
+            libc::SYS_getdents64,
+            libc::SYS_memfd_create,
+            libc::SYS_pipe2,
+            libc::SYS_dup3,
+            libc::SYS_execve,
+            libc::SYS_fork,
+            libc::SYS_epoll_create1,
+        ] {
+            assert!(!r.contains_key(&nr), "{nr}");
+        }
+        for nr in [
+            libc::SYS_mmap,
+            libc::SYS_mprotect,
+            libc::SYS_rt_sigaction,
+            libc::SYS_sigaltstack,
+            libc::SYS_futex,
+            libc::SYS_clone,
+            libc::SYS_read,
+            libc::SYS_write,
+        ] {
+            assert!(r.contains_key(&nr), "{nr}");
+        }
+        // New processes are impossible: `clone` needs CLONE_THREAD.
+        assert_eq!(r[&libc::SYS_clone].len(), 1);
+        // No more than the common core and its argument-bound calls.
+        let host = rules(&SyscallSet::Host("talk".into()), TargetArch::x86_64);
+        assert!(r.len() + 40 < host.len(), "{} vs {}", r.len(), host.len());
+    }
+
+    #[test]
     fn no_list_has_a_dangerous_call() {
         for set in [
             SyscallSet::Decoder,
+            SyscallSet::PluginHost,
             SyscallSet::Host("corp".into()),
             SyscallSet::Host("talk".into()),
             SyscallSet::Host("matrix".into()),
@@ -375,6 +426,16 @@ mod tests {
                 assert!(!r.contains_key(&nr), "{set:?}: {nr}");
             }
         }
+    }
+
+    #[test]
+    fn tgkill_is_bound_to_the_own_process() {
+        let r = rules(&SyscallSet::Host("talk".into()), TargetArch::x86_64);
+        assert_eq!(
+            r[&libc::SYS_tgkill].len(),
+            1,
+            "tgkill needs its argument rule"
+        );
     }
 
     #[test]

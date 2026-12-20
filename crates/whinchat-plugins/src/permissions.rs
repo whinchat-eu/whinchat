@@ -1,7 +1,8 @@
 //! The user's decisions: which permission of which plugin is granted. Default: none.
 //!
-//! A grant is tied to the module's SHA-256. A plugin whose module changed (an update, or
-//! a swapped file) starts again with nothing granted. A grant can only name a permission
+//! A grant is tied to the module's SHA-256 and to the manifest's host list. A plugin whose
+//! module or hosts changed (an update, or a swapped or edited file) starts again with
+//! nothing granted. A grant can only name a permission
 //! the manifest declares. The decision is stored in a file (0600, replaced atomically).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +47,10 @@ struct File {
 struct Entry {
     /// Hex SHA-256 of the module the grants were given for.
     sha256: String,
+    /// The hosts the user saw when granting; a manifest with other hosts starts again.
+    /// A file from before this field existed reads as "no hosts" (fail closed).
+    #[serde(default)]
+    hosts: Vec<String>,
     granted: BTreeSet<String>,
 }
 
@@ -98,7 +103,7 @@ impl PermissionStore {
         let Some(e) = self.file.plugins.get(&manifest.name) else {
             return BTreeSet::new();
         };
-        if e.sha256 != hex(&manifest.sha256) {
+        if e.sha256 != hex(&manifest.sha256) || e.hosts != manifest.hosts {
             return BTreeSet::new();
         }
         e.granted
@@ -114,8 +119,9 @@ impl PermissionStore {
         }
         let digest = hex(&manifest.sha256);
         let e = self.file.plugins.entry(manifest.name.clone()).or_default();
-        if e.sha256 != digest {
+        if e.sha256 != digest || e.hosts != manifest.hosts {
             e.sha256 = digest;
+            e.hosts.clone_from(&manifest.hosts);
             e.granted.clear();
         }
         e.granted.insert(permission.as_str().to_string());
@@ -153,7 +159,7 @@ pub fn fuzz_parse(bytes: &[u8]) -> bool {
 }
 
 /// Temp file with mode 0600 in the same folder, then rename.
-fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension("tmp");
     let _ = std::fs::remove_file(&tmp);
@@ -216,12 +222,43 @@ mod tests {
     }
 
     #[test]
+    fn a_grant_is_lost_when_the_manifest_hosts_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("perm.json");
+        let m = manifest(1, &[Permission::HttpGet]);
+        let mut s = PermissionStore::open(&path).unwrap();
+        s.grant(&m, Permission::HttpGet).unwrap();
+        let mut other = m.clone();
+        other.hosts.push("evil.example.invalid".into());
+        assert!(s.granted(&other).is_empty());
+        assert!(
+            PermissionStore::open(&path)
+                .unwrap()
+                .granted(&other)
+                .is_empty()
+        );
+        // A file written before hosts were recorded grants nothing to a plugin with hosts.
+        let sha = hex(&m.sha256);
+        std::fs::write(
+            &path,
+            format!(r#"{{"plugins":{{"p":{{"sha256":"{sha}","granted":["net.http_get"]}}}}}}"#),
+        )
+        .unwrap();
+        assert!(PermissionStore::open(&path).unwrap().granted(&m).is_empty());
+        // Granting again for the new hosts replaces the old decision.
+        let mut s = PermissionStore::open(&path).unwrap();
+        s.grant(&other, Permission::HttpGet).unwrap();
+        assert_eq!(s.granted(&other), BTreeSet::from([Permission::HttpGet]));
+        assert!(s.granted(&m).is_empty());
+    }
+
+    #[test]
     fn a_grant_in_the_file_for_an_undeclared_permission_is_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("perm.json");
         let m = manifest(1, &[Permission::Log]);
         let sha = hex(&m.sha256);
-        std::fs::write(&path, format!(r#"{{"plugins":{{"p":{{"sha256":"{sha}","granted":["net.http_get","log","bogus"]}}}}}}"#)).unwrap();
+        std::fs::write(&path, format!(r#"{{"plugins":{{"p":{{"sha256":"{sha}","hosts":["a.example.invalid"],"granted":["net.http_get","log","bogus"]}}}}}}"#)).unwrap();
         assert_eq!(
             PermissionStore::open(&path).unwrap().granted(&m),
             BTreeSet::from([Permission::Log])

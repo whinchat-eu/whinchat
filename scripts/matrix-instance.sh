@@ -15,8 +15,8 @@
 #   CONTAINER=podman|docker   container engine (default: podman)
 #   MATRIX_PORT=8448          HTTPS port on 127.0.0.1
 #   MATRIX_STATE_DIR=...      state directory (default: <repo>/target/matrix-instance)
-#   SYNAPSE_IMAGE, MATRIX_USERS (default: alice bob carol dave; the first two
-#   and the last two are pairs that share rooms)
+#   SYNAPSE_IMAGE, MATRIX_USERS (default: alice bob carol dave erin; the first two
+#   and the next two are pairs that share rooms; the fifth has no rooms)
 #
 # Host networking is used on purpose: it needs no tun device, bridge or NAT
 # (rootless podman networking is unavailable on some machines).
@@ -26,7 +26,7 @@ PREFIX=whinchat-matrix-test
 CONTAINER=${CONTAINER:-podman}
 MATRIX_PORT=${MATRIX_PORT:-8448}
 SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-docker.io/matrixdotorg/synapse:v1.167.0}
-MATRIX_USERS=${MATRIX_USERS:-alice bob carol dave}
+MATRIX_USERS=${MATRIX_USERS:-alice bob carol dave erin}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)

@@ -9,6 +9,7 @@ mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
+pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
@@ -20,6 +21,7 @@ pub mod markdown;
 pub mod mention;
 pub mod notify;
 pub mod options;
+pub mod plugins;
 pub mod process;
 pub mod rows;
 pub use themes::builtin as builtin_theme;
@@ -39,6 +41,7 @@ pub mod tray;
 mod trayicon;
 pub mod ui;
 pub mod update;
+pub mod update_parse;
 mod vault;
 mod wipe;
 
@@ -185,6 +188,30 @@ pub enum Command {
     SetCheckUpdates(bool),
     /// Hides the notice of the shown version.
     DismissUpdate,
+    /// The master switch of the EXPERIMENTAL plugins (default off).
+    SetPluginsEnabled(bool),
+    /// Switches one plugin of the plugin folder on or off.
+    SetPluginEnabled {
+        name: String,
+        on: bool,
+    },
+    /// The person agreed to a permission after the dialog showed these hosts (comma separated).
+    GrantPlugin {
+        name: String,
+        permission: String,
+        hosts: String,
+    },
+    /// Takes a granted permission back.
+    RevokePlugin {
+        name: String,
+        permission: String,
+    },
+    /// Runs the mock search of a mock plugin through the sandbox and the broker.
+    TestPlugin(String),
+    /// Forgets the failures of a plugin and tries again.
+    RetryPlugin(String),
+    /// Reads the plugin folder again.
+    RescanPlugins,
     /// The retention of one account's message cache: `off`, `7d`, `30d`, `1y`, `forever`.
     SetCacheRetention(String, String),
     /// Deletes the cache of one account.
@@ -211,6 +238,9 @@ pub enum Command {
     Notify(NotifyCommand),
     /// Message actions, files and drafts, see [`MessageCommand`].
     Message(MessageCommand),
+    /// Verification of people, the people of a conversation and the key
+    /// backup, see [`KeyCommand`].
+    Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
     /// Starts the host process of an account again (after it failed).
@@ -220,6 +250,33 @@ pub enum Command {
         account: String,
         conversation: String,
     },
+}
+
+/// A user action on the keys of end-to-end encryption: verifying people, the
+/// people of a conversation, the key backup. Ids are the ones the models hand out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyCommand {
+    /// Asks another person (their account id) to verify the keys.
+    StartPersonVerification {
+        account: String,
+        person: String,
+    },
+    LoadMembers {
+        account: String,
+        conversation: String,
+    },
+    CloseMembers,
+    /// Reads where the key backup of the account stands.
+    RefreshBackup(String),
+    /// Sets up the key backup (the person asked for it); the recovery key
+    /// waits for `Core::take_recovery_key`.
+    EnableBackup(String),
+    /// Restores from the backup with the recovery key the person typed.
+    RestoreBackup {
+        account: String,
+        key: Password,
+    },
+    CloseBackup,
 }
 
 /// A user action on messages, files and drafts. Ids are the ones the models hand out.
@@ -320,6 +377,25 @@ pub enum CalendarCommand {
     DryRun { source: String, target: String },
     /// Mirrors now (needs the mirroring to be on for the pair).
     MirrorNow { source: String, target: String },
+    /// Allows or forbids creating, changing and deleting appointments of `account`
+    /// from the calendar view. Off by default, never exported.
+    SetEditAllowed { account: String, on: bool },
+    /// Asks to create (`event` empty), change or delete an appointment of
+    /// `account` (`event` is the id the agenda JSON gave). This only makes a
+    /// proposal, which `CalendarView::edit_json` shows; nothing is written until
+    /// [`CalendarCommand::ConfirmEdit`] brings back its token.
+    ProposeEdit {
+        op: CalendarEditOp,
+        account: String,
+        event: String,
+        draft: CalendarDraft,
+    },
+    /// The person confirmed the waiting proposal; `token` is the one it carries.
+    ConfirmEdit { token: String },
+    /// Drops the waiting proposal.
+    CancelEdit,
+    /// The person has read the result of the last write.
+    DismissEditResult,
 }
 
 /// What the `Calendar` singleton shows.
@@ -333,6 +409,9 @@ pub struct CalendarView {
     pub agenda_json: String,
     /// `[{"source","target","busyBlock","realtime",...}]`, see `docs/gui-contract.md`.
     pub pairs_json: String,
+    /// `{"accounts":{key:{allowed,canWrite,scope}},"pending":null|{...},"result":null|{...}}`,
+    /// see `docs/gui-contract.md`.
+    pub edit_json: String,
 }
 
 /// What the `Messaging` singleton shows.
@@ -486,7 +565,17 @@ pub struct Snapshot {
     /// `{"state", "account", "emojis", "reason", "error"}` of the device
     /// verification, see `docs/gui-contract.md`.
     pub verify_json: String,
+    /// `{"state", "account", "conversation", "members", "error"}`: the people
+    /// of a conversation with the verification state of their keys.
+    pub members_json: String,
+    /// `{"state", "account", "working", "keyWaiting", "restored", "error"}`: the
+    /// key backup of an account (never the recovery key).
+    pub key_backup_json: String,
     pub check_updates: bool,
+    /// The master switch of the plugins.
+    pub plugins_enabled: bool,
+    /// `{"available", "plugins": [...], "problems": [...]}`, see `docs/gui-contract.md`.
+    pub plugins_json: String,
     /// The newer version, `""` for none (or dismissed).
     pub update_version: String,
     /// The release page of `update_version`.
@@ -549,6 +638,11 @@ pub struct LocalPaths {
     pub cache_dir: Option<PathBuf>,
     /// `<data>/whinchat/drafts.bin`: the encrypted drafts; `delete_all` removes it.
     pub drafts: Option<PathBuf>,
+    /// `<data>/whinchat/plugins`: where the person puts plugins (never deleted by the program).
+    pub plugin_dir: Option<PathBuf>,
+    /// `<config>/plugin-state`: the plugin switch and the permission decisions; `delete_all`
+    /// removes it.
+    pub plugin_state: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -592,7 +686,7 @@ impl LocalPaths {
             // Not `accounts.json`: the corporate backend keeps its own list there.
             store: Some(dir.join("gui-accounts.json")),
             traffic: Some(dir.join("traffic.jsonl")),
-            extra: vec![dir.join("chat-names.json")],
+            extra: vec![dir.join("chat-names.json"), dir.join("plugin-state")],
             contents: Vec::new(),
             settings: Some(settings),
             roots,
@@ -601,6 +695,8 @@ impl LocalPaths {
             update_state: Some(dir.join("update-state.json")),
             cache_dir: None,
             drafts: None,
+            plugin_dir: None,
+            plugin_state: Some(dir.join("plugin-state")),
         }
     }
 
@@ -624,6 +720,7 @@ impl LocalPaths {
         }
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
+        self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));
@@ -678,6 +775,8 @@ pub struct CoreConfig {
     /// Turns the preview image of an attachment into a PNG the interface may show;
     /// `None` shows no previews (the decoder process is missing).
     pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
+    /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
+    pub plugins: Option<plugins::PluginsConfig>,
 }
 
 /// See [`CoreConfig::staging`].

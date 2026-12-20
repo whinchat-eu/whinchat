@@ -1,0 +1,4 @@
+# Placeholder: the public key that verifies the release signatures goes here.
+# The owner replaces this file at the first release (minisign public key, or the
+# armoured OpenPGP public key). Never put a secret key in this repository.
+# See docs/releasing.md.

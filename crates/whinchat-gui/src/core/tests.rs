@@ -28,6 +28,8 @@ use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapsh
 
 mod cache;
 mod calendar;
+mod calendar_edit;
+mod keys;
 mod messaging;
 mod notify;
 mod process;
@@ -885,6 +887,9 @@ struct Fake {
     inputs: Mutex<Vec<(String, String)>>,
     /// What the verification methods fail with instead of success.
     verification_error: Mutex<Option<ErrorKind>>,
+    /// The people `list_members` knows, the key backup state and the key it hands out.
+    members: Mutex<Vec<whinchat_protocol::Member>>,
+    backup: Mutex<whinchat_protocol::KeyBackupState>,
     caps: Mutex<Capabilities>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
@@ -956,6 +961,8 @@ impl Fake {
             steps: Mutex::new(std::collections::VecDeque::new()),
             inputs: Mutex::new(Vec::new()),
             verification_error: Mutex::new(None),
+            members: Mutex::new(Vec::new()),
+            backup: Mutex::new(whinchat_protocol::KeyBackupState::Disabled),
             caps: Mutex::new(all_caps()),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
@@ -1247,6 +1254,57 @@ impl Backend for Fake {
         Box::pin(async move {
             self.log(format!("cancel_verification {}", v.0));
             self.verification_result()
+        })
+    }
+    fn list_members<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::Member>>> {
+        Box::pin(async move {
+            self.log(format!("list_members {conversation}"));
+            self.verification_result()?;
+            Ok(self.members.lock().unwrap().clone())
+        })
+    }
+    fn key_backup_state<'a>(
+        &'a self,
+        _: &'a AccountId,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::KeyBackupState>> {
+        Box::pin(async move {
+            self.log("key_backup_state");
+            self.verification_result()?;
+            Ok(*self.backup.lock().unwrap())
+        })
+    }
+    fn enable_key_backup<'a>(
+        &'a self,
+        _: &'a AccountId,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::RecoveryKey>> {
+        Box::pin(async move {
+            self.log("enable_key_backup");
+            self.verification_result()?;
+            *self.backup.lock().unwrap() = whinchat_protocol::KeyBackupState::Enabled;
+            Ok(whinchat_protocol::RecoveryKey::new(
+                "EsTc DEMO 0000 1111".into(),
+            ))
+        })
+    }
+    fn restore_key_backup<'a>(
+        &'a self,
+        _: &'a AccountId,
+        key: &'a whinchat_protocol::RecoveryKey,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            // The call log never holds the key, only whether it fits.
+            let fits = key.expose() == "EsTc DEMO 0000 1111";
+            self.log(format!("restore_key_backup {fits}"));
+            self.verification_result()?;
+            if !fits {
+                return Err(Error::new(ErrorKind::PermissionDenied, "x"));
+            }
+            *self.backup.lock().unwrap() = whinchat_protocol::KeyBackupState::Enabled;
+            Ok(())
         })
     }
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
@@ -1706,14 +1764,19 @@ fn start_in(
     }
 }
 
+/// How long a test waits for something that runs on its own; the deadline is
+/// time, not a count of polls, so a starved machine cannot shorten it.
+const WAIT: Duration = Duration::from_secs(5);
+
 async fn until_ok(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..10_000 {
-        if done() {
-            return;
-        }
+    let end = std::time::Instant::now() + WAIT;
+    while !done() {
+        assert!(
+            std::time::Instant::now() < end,
+            "timeout waiting for: {what}"
+        );
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    panic!("timeout waiting for: {what}");
 }
 
 impl Harness {

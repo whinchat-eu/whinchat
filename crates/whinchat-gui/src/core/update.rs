@@ -10,19 +10,19 @@
 //! restart does not ask again. Failures are quiet. The request is made by a
 //! [`ReleaseProvider`]; tests use a mock, so no test ever reaches the network.
 
-use std::cmp::Ordering;
 use std::path::Path;
 
 use serde_json::{Value, json};
 use whinchat_protocol::{BoxFuture, DataCategory, DataFlow, DataSheet};
 
 use super::fsutil;
+pub use super::update_parse::{Available, Version, newest_above, release_url_ok};
 
 /// The repository whose releases are asked, `owner/name`. It is the private
 /// repository of the project today; its releases are not visible without
 /// sign-in, so GitHub answers 404, which counts as "no update". The public
 /// slug is set here when the project is released.
-pub const UPDATE_REPO: &str = "chrweiss123/whinchat";
+pub const UPDATE_REPO: &str = "whinchat-eu/whinchat";
 /// The only host the check contacts.
 pub const API_HOST: &str = "api.github.com";
 /// The only identification the request carries.
@@ -63,196 +63,6 @@ pub fn data_sheet() -> DataSheet {
             optional: true,
         }],
     }
-}
-
-// ---- versions ----
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Pre {
-    Num(u64),
-    Text(String),
-}
-
-impl Ord for Pre {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self, other) {
-            (Self::Num(a), Self::Num(b)) => a.cmp(b),
-            (Self::Text(a), Self::Text(b)) => a.cmp(b),
-            // Numbers rank below text.
-            (Self::Num(_), Self::Text(_)) => Ordering::Less,
-            (Self::Text(_), Self::Num(_)) => Ordering::Greater,
-        }
-    }
-}
-
-impl PartialOrd for Pre {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-/// A semantic version (`1.2.3`, `1.2.3-alpha.1`); build metadata is ignored.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Version {
-    core: [u64; 3],
-    pre: Vec<Pre>,
-}
-
-impl Version {
-    /// `v1.2.3-rc.1+build5` and `1.2.3` parse; anything else does not.
-    pub fn parse(text: &str) -> Option<Self> {
-        let t = text.trim();
-        let t = t.strip_prefix('v').unwrap_or(t);
-        let t = t.split('+').next()?;
-        let (core, pre) = match t.split_once('-') {
-            Some((c, p)) => (c, Some(p)),
-            None => (t, None),
-        };
-        let mut nums = core.split('.');
-        let mut core3 = [0u64; 3];
-        for slot in &mut core3 {
-            let part = nums.next()?;
-            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            *slot = part.parse().ok()?;
-        }
-        if nums.next().is_some() {
-            return None;
-        }
-        let pre = match pre {
-            None => Vec::new(),
-            Some(p) => p
-                .split('.')
-                .map(|id| {
-                    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    {
-                        None
-                    } else if id.bytes().all(|b| b.is_ascii_digit()) {
-                        id.parse().ok().map(Pre::Num)
-                    } else {
-                        Some(Pre::Text(id.to_string()))
-                    }
-                })
-                .collect::<Option<Vec<_>>>()?,
-        };
-        Some(Self { core: core3, pre })
-    }
-
-    pub fn is_prerelease(&self) -> bool {
-        !self.pre.is_empty()
-    }
-
-    /// `1.2.3` or `1.2.3-alpha.1`, as shown.
-    pub fn text(&self) -> String {
-        let mut s = format!("{}.{}.{}", self.core[0], self.core[1], self.core[2]);
-        if !self.pre.is_empty() {
-            s.push('-');
-            let ids: Vec<String> = self
-                .pre
-                .iter()
-                .map(|p| match p {
-                    Pre::Num(n) => n.to_string(),
-                    Pre::Text(t) => t.clone(),
-                })
-                .collect();
-            s.push_str(&ids.join("."));
-        }
-        s
-    }
-}
-
-impl Ord for Version {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.core.cmp(&other.core).then_with(|| {
-            match (self.pre.is_empty(), other.pre.is_empty()) {
-                // A release is above its own pre-releases.
-                (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => self.pre.cmp(&other.pre),
-            }
-        })
-    }
-}
-
-impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-// ---- reading the answer ----
-
-/// A newer version that exists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Available {
-    pub version: String,
-    /// The page of the release on GitHub: always `https://github.com/<repo>/releases/...`.
-    pub url: String,
-}
-
-fn safe_tag(tag: &str) -> bool {
-    !tag.is_empty()
-        && tag.len() <= 64
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
-}
-
-/// `url` when it is a page of the project's releases, else `None`.
-pub fn release_url_ok(url: &str, repo: &str) -> bool {
-    let prefix = format!("https://github.com/{repo}/releases");
-    url.strip_prefix(&prefix).is_some_and(|rest| {
-        (rest.is_empty() || rest.starts_with('/')) && !url.chars().any(char::is_control)
-    }) && url.len() <= 300
-}
-
-/// The newest release above `current` in the answer of the releases API.
-/// Pre-releases count only for a program that is a pre-release itself;
-/// drafts never. Anything unreadable gives `None`.
-pub fn newest_above(current: &Version, body: &str, repo: &str) -> Option<Available> {
-    let v: Value = serde_json::from_str(body).ok()?;
-    let list = match &v {
-        Value::Array(a) => a.as_slice(),
-        Value::Object(_) => std::slice::from_ref(&v),
-        _ => return None,
-    };
-    let mut best: Option<(Version, String, String)> = None;
-    for r in list.iter().take(100) {
-        let flag = |k: &str| r.get(k).and_then(Value::as_bool).unwrap_or(false);
-        let Some(tag) = r
-            .get("tag_name")
-            .and_then(Value::as_str)
-            .filter(|t| safe_tag(t))
-        else {
-            continue;
-        };
-        let Some(ver) = Version::parse(tag) else {
-            continue;
-        };
-        if flag("draft")
-            || ((flag("prerelease") || ver.is_prerelease()) && !current.is_prerelease())
-        {
-            continue;
-        }
-        if ver <= *current || best.as_ref().is_some_and(|(b, _, _)| ver <= *b) {
-            continue;
-        }
-        let url = r
-            .get("html_url")
-            .and_then(Value::as_str)
-            .filter(|u| release_url_ok(u, repo))
-            .map_or_else(
-                || format!("https://github.com/{repo}/releases/tag/{tag}"),
-                str::to_string,
-            );
-        best = Some((ver, tag.to_string(), url));
-    }
-    best.map(|(ver, _, url)| Available {
-        version: ver.text(),
-        url,
-    })
 }
 
 // ---- what is kept between runs ----
@@ -348,41 +158,45 @@ pub struct Github;
 impl ReleaseProvider for Github {
     fn releases(&self, repo: &str) -> BoxFuture<'_, Result<String, FetchError>> {
         let url = releases_url(repo);
-        Box::pin(async move {
-            let url = url.ok_or(FetchError::Failed)?;
-            // reqwest builds its TLS from the process default.
-            whinchat_tls::install_default();
-            let client = reqwest::Client::builder()
-                // Read as sent, whichever crate of the build turns reqwest's `gzip` on.
-                .no_gzip()
-                .user_agent(USER_AGENT)
-                .https_only(true)
-                .tls_version_min(reqwest::tls::Version::TLS_1_2)
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .map_err(|_| FetchError::Failed)?;
-            let mut response = client
-                .get(url)
-                .header("Accept", "application/vnd.github+json")
-                .send()
-                .await
-                .map_err(|_| FetchError::Failed)?;
-            match response.status().as_u16() {
-                200 => {}
-                404 => return Err(FetchError::NotFound),
-                _ => return Err(FetchError::Failed),
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Failed)? {
-                if body.len() + chunk.len() > MAX_BODY {
-                    return Err(FetchError::Failed);
-                }
-                body.extend_from_slice(&chunk);
-            }
-            String::from_utf8(body).map_err(|_| FetchError::Failed)
-        })
+        Box::pin(async move { fetch(url.ok_or(FetchError::Failed)?, true).await })
     }
+}
+
+/// One GET of `url`, never following a redirect, reading at most [`MAX_BODY`].
+/// `https_only` is `false` for the tests' loopback server only.
+async fn fetch(url: String, https_only: bool) -> Result<String, FetchError> {
+    // reqwest builds its TLS from the process default.
+    whinchat_tls::install_default();
+    let client = reqwest::Client::builder()
+        // Read as sent, whichever crate of the build turns reqwest's `gzip` on.
+        .no_gzip()
+        .user_agent(USER_AGENT)
+        .https_only(https_only)
+        .tls_version_min(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|_| FetchError::Failed)?;
+    let mut response = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| FetchError::Failed)?;
+    match response.status().as_u16() {
+        200 => {}
+        404 => return Err(FetchError::NotFound),
+        // Rate limit (403, 429), a redirect (3xx) and the rest: quiet failure.
+        _ => return Err(FetchError::Failed),
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Failed)? {
+        if body.len() + chunk.len() > MAX_BODY {
+            return Err(FetchError::Failed);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| FetchError::Failed)
 }
 
 #[cfg(test)]
@@ -600,5 +414,216 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Stored::load(&path), Stored::default());
+    }
+
+    // ---- the request against a local mock server (127.0.0.1, any free port) ----
+
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+    /// A server on loopback: `reply` gets the request line and writes the
+    /// answer to the stream. Returns the base URL and the number of requests.
+    fn serve(
+        reply: impl Fn(&str, &mut std::net::TcpStream) + Send + 'static,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                count.fetch_add(1, AtomicOrdering::SeqCst);
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut b).is_ok_and(|n| n == 1) {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                reply(head.lines().next().unwrap_or(""), &mut stream);
+            }
+        });
+        (base, hits)
+    }
+
+    fn respond(stream: &mut std::net::TcpStream, status: &str, extra: &str, body: &[u8]) {
+        let head = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n{extra}\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(body);
+    }
+
+    fn list(tags: &[(&str, bool)]) -> String {
+        let l: Vec<Value> = tags
+            .iter()
+            .map(|(t, pre)| release(t, *pre, false))
+            .collect();
+        Value::Array(l).to_string()
+    }
+
+    #[tokio::test]
+    async fn a_normal_answer_is_read_and_stable_builds_skip_pre_releases() {
+        let body = list(&[
+            ("v0.2.0-alpha.1", true),
+            ("v0.1.5", false),
+            ("v0.1.0", false),
+        ]);
+        let (base, hits) = serve(move |line, s| {
+            assert!(line.starts_with("GET /repos/"), "{line}");
+            respond(
+                s,
+                "200 OK",
+                "content-type: application/json\r\n",
+                body.as_bytes(),
+            );
+        });
+        let text = fetch(format!("{base}/repos/o/r/releases"), false)
+            .await
+            .unwrap();
+        assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
+        // A stable build is offered the stable release only.
+        let a = newest_above(&v("0.1.0"), &text, UPDATE_REPO).unwrap();
+        assert_eq!(a.version, "0.1.5");
+        // An alpha build sees the newer alpha.
+        let a = newest_above(&v("0.1.0-alpha.1"), &text, UPDATE_REPO).unwrap();
+        assert_eq!(a.version, "0.2.0-alpha.1");
+    }
+
+    #[tokio::test]
+    async fn rate_limit_not_found_and_server_errors_fail_quietly() {
+        for (status, extra, want) in [
+            (
+                "403 Forbidden",
+                "x-ratelimit-remaining: 0\r\n",
+                FetchError::Failed,
+            ),
+            (
+                "429 Too Many Requests",
+                "retry-after: 60\r\n",
+                FetchError::Failed,
+            ),
+            ("500 Internal Server Error", "", FetchError::Failed),
+            ("404 Not Found", "", FetchError::NotFound),
+        ] {
+            let (base, hits) = serve(move |_, s| respond(s, status, extra, b"{\"message\":\"x\"}"));
+            assert_eq!(
+                fetch(format!("{base}/x"), false).await,
+                Err(want),
+                "{status}"
+            );
+            assert_eq!(hits.load(AtomicOrdering::SeqCst), 1, "no retry");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_malformed_answer_gives_no_notice() {
+        for junk in [
+            &b"{not json"[..],
+            b"[{\"tag_name\":",
+            b"\xff\xfe",
+            b"<html>",
+        ] {
+            let (base, _) = serve(move |_, s| respond(s, "200 OK", "", junk));
+            match fetch(format!("{base}/x"), false).await {
+                Ok(text) => assert!(newest_above(&v("0.1.0"), &text, UPDATE_REPO).is_none()),
+                Err(e) => assert_eq!(e, FetchError::Failed),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_huge_answer_is_refused_without_reading_it_all() {
+        let (base, _) = serve(|_, s| {
+            let head = "HTTP/1.1 200 OK\r\ncontent-length: 1073741824\r\nconnection: close\r\n\r\n";
+            let _ = s.write_all(head.as_bytes());
+            let chunk = vec![b' '; 64 * 1024];
+            // The client hangs up after MAX_BODY; the write then fails and ends the loop.
+            for _ in 0..16_384 {
+                if s.write_all(&chunk).is_err() {
+                    return;
+                }
+            }
+        });
+        assert_eq!(
+            fetch(format!("{base}/x"), false).await,
+            Err(FetchError::Failed)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_host_is_not_followed() {
+        let (other, other_hits) = serve(|_, s| respond(s, "200 OK", "", b"[]"));
+        let target = format!("{other}/stolen");
+        let (base, hits) = serve(move |_, s| {
+            respond(s, "302 Found", &format!("location: {target}\r\n"), b"");
+        });
+        assert_eq!(
+            fetch(format!("{base}/x"), false).await,
+            Err(FetchError::Failed)
+        );
+        assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
+        assert_eq!(
+            other_hits.load(AtomicOrdering::SeqCst),
+            0,
+            "the other host is never asked"
+        );
+    }
+
+    #[tokio::test]
+    async fn plain_http_is_refused_before_any_connection() {
+        let (base, hits) = serve(|_, s| respond(s, "200 OK", "", b"[]"));
+        assert_eq!(
+            fetch(format!("{base}/x"), true).await,
+            Err(FetchError::Failed)
+        );
+        assert_eq!(hits.load(AtomicOrdering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_real_provider_asks_one_https_url_on_the_one_host() {
+        let url = releases_url(UPDATE_REPO).unwrap();
+        assert!(url.starts_with("https://api.github.com/repos/"));
+        // The notice carries a link to read, nothing to download or run.
+        let a = newest_above(&v("0.1.0"), &list(&[("v0.2.0", false)]), UPDATE_REPO).unwrap();
+        assert!(a.url.starts_with("https://github.com/") && a.url.contains("/releases"));
+    }
+
+    #[test]
+    fn alpha_versions_order_numerically_below_the_release() {
+        let order = [
+            "0.1.0-alpha.1",
+            "0.1.0-alpha.2",
+            "0.1.0-alpha.10",
+            "0.1.0-beta.1",
+            "0.1.0",
+        ];
+        for p in order.windows(2) {
+            assert!(v(p[0]) < v(p[1]), "{} < {}", p[0], p[1]);
+        }
+        // Offered in that order, too.
+        let b = list(&[
+            ("v0.1.0", false),
+            ("v0.1.0-alpha.2", true),
+            ("v0.1.0-alpha.1", true),
+        ]);
+        assert_eq!(
+            newest_above(&v("0.1.0-alpha.1"), &b, UPDATE_REPO)
+                .unwrap()
+                .version,
+            "0.1.0"
+        );
+        let b = list(&[("v0.1.0-alpha.2", true), ("v0.1.0-alpha.1", true)]);
+        assert_eq!(
+            newest_above(&v("0.1.0-alpha.1"), &b, UPDATE_REPO)
+                .unwrap()
+                .version,
+            "0.1.0-alpha.2"
+        );
+        assert!(newest_above(&v("0.1.0-alpha.2"), &b, UPDATE_REPO).is_none());
+        assert!(newest_above(&v("0.1.0"), &b, UPDATE_REPO).is_none());
     }
 }

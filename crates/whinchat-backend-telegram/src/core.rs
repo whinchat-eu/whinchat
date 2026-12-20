@@ -28,6 +28,10 @@ use crate::decode::{self, AuthState, kind, num};
 use crate::secret::{CredentialSource, SecretStore};
 use crate::td::{TdClient, TdFactory};
 
+mod attachments;
+#[cfg(test)]
+pub use attachments::staging_path;
+
 /// The oldest TDLib whose JSON interface this code was written for
 /// (1.8.21 introduced `reply_to` as an object and flat `setTdlibParameters`
 /// was in place since 1.8.6).
@@ -53,6 +57,8 @@ pub struct Timing {
     pub confirm: Duration,
     /// How long the reader thread blocks in one `receive`.
     pub poll: Duration,
+    /// A file going up (until Telegram confirmed it) or coming down.
+    pub transfer: Duration,
 }
 
 impl Default for Timing {
@@ -62,6 +68,7 @@ impl Default for Timing {
             step: Duration::from_secs(60),
             confirm: Duration::from_secs(20),
             poll: Duration::from_millis(250),
+            transfer: Duration::from_mins(30),
         }
     }
 }
@@ -361,12 +368,17 @@ impl Core {
     }
 
     async fn call(&self, request: Value) -> Result<Value> {
+        self.call_for(request, self.env.timing.request).await
+    }
+
+    /// Like [`call`](Self::call), waiting up to `wait` for the answer.
+    async fn call_for(&self, request: Value, wait: Duration) -> Result<Value> {
         let run = self
             .st()
             .run
             .clone()
             .ok_or_else(|| word(ErrorKind::NotSignedIn, "Telegram is not running"))?;
-        run.call(&self.seq, request, self.env.timing.request).await
+        run.call(&self.seq, request, wait).await
     }
 
     // ---- what comes in ----
@@ -421,6 +433,10 @@ impl Core {
                         let run = run.clone();
                         let first = state == AuthState::WaitParameters;
                         tokio::spawn(async move { core.init(&run, first).await });
+                    }
+                    AuthState::Ready => {
+                        let core = self.clone();
+                        tokio::spawn(async move { core.no_auto_download().await });
                     }
                     AuthState::Closed => {
                         self.st().run = None;
@@ -847,6 +863,7 @@ impl Core {
     pub fn forget(&self) {
         if let Some(root) = &self.env.root {
             crate::profile::remove_profile(root, &self.profile);
+            let _ = std::fs::remove_dir_all(attachments::staging_path(root, &self.profile));
         }
         let _ = self.env.key_store.delete();
         let mut st = self.st();
@@ -1005,29 +1022,39 @@ impl Core {
             request["reply_to"] = json!({"@type": "inputMessageReplyToMessage",
                 "message_id": message_id(reply)?});
         }
+        self.deliver(request, self.env.timing.confirm).await?;
+        Ok(())
+    }
+
+    /// Hands a `sendMessage` to TDLib and waits up to `wait` for Telegram to
+    /// confirm it. `Ok(true)`: sent. `Ok(false)`: not confirmed yet (offline):
+    /// TDLib keeps the message and sends it as soon as it can, and it then
+    /// arrives as an event.
+    async fn deliver(&self, request: Value, wait: Duration) -> Result<bool> {
         let sent = self.call(request).await?;
         let (Some(temp), true) = (
             num(&sent["id"]),
             kind(&sent["sending_state"]) == "messageSendingStatePending",
         ) else {
-            return Ok(());
+            return Ok(true);
         };
         let rx = {
             let mut st = self.st();
             if let Some(i) = st.done.iter().position(|(id, _)| *id == temp) {
-                return st.done.remove(i).map_or(Ok(()), |(_, r)| r);
+                return st
+                    .done
+                    .remove(i)
+                    .map_or(Ok(true), |(_, r)| r.map(|()| true));
             }
             let (tx, rx) = oneshot::channel();
             st.sends.insert(temp, tx);
             rx
         };
-        if let Ok(Ok(result)) = tokio::time::timeout(self.env.timing.confirm, rx).await {
-            return result;
+        if let Ok(Ok(result)) = tokio::time::timeout(wait, rx).await {
+            return result.map(|()| true);
         }
-        // Not confirmed yet (offline): TDLib keeps the message and sends it as
-        // soon as it can; it then arrives as an event.
         self.st().sends.remove(&temp);
-        Ok(())
+        Ok(false)
     }
 
     fn allow(&self, key: &str) -> Result<()> {

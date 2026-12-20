@@ -138,6 +138,7 @@ fn desired(src: &CalendarEvent, marker: &str, calendar: &CalendarId) -> Calendar
         online_meeting_url: None,
         etag: None,
         origin_marker: Some(marker.to_string()),
+        recurring: false,
     }
 }
 

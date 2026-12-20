@@ -577,10 +577,7 @@ impl TalkFactory {
     /// not a profile's. A front end copies a file there before it sends it by path.
     #[must_use]
     pub fn staging_path(&self, profile: &str) -> Option<PathBuf> {
-        profile::valid_name(profile)
-            .then_some(self.state_dir.as_deref())
-            .flatten()
-            .map(|d| d.join("staging").join(profile))
+        whinchat_protocol::paths::talk_staging_in(self.state_dir.as_deref()?, profile)
     }
 
     fn env(&self, profile: &str) -> Env {

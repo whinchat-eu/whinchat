@@ -287,9 +287,66 @@ fn an_old_copy_of_the_directory_is_noticed_through_the_keyring_counter() {
     for (p, bytes) in old {
         std::fs::write(p, bytes).unwrap();
     }
+    let counter = rig.keys.counter("a:1").unwrap();
     let c = rig.open();
-    assert_eq!(texts(&c, "a:1", "c"), ["one"]);
+    assert!(
+        texts(&c, "a:1", "c").is_empty(),
+        "an older copy is not used (docs/cache.md)"
+    );
     assert_eq!(c.status(&["a:1".into()])["a:1"].state, "rolled-back");
+    // Neither a checkpoint nor new records lower the keyring's counter, and what is stored
+    // after the rollback is kept at the next start instead of being taken for another one.
+    c.checkpoint();
+    c.tick();
+    assert_eq!(rig.keys.counter("a:1"), Some(counter));
+    c.store_messages("a:1", &[msg("5", "c", "five", T0 + 4)]);
+    c.checkpoint();
+    assert!(rig.keys.counter("a:1").unwrap() > counter);
+    drop(c);
+    let c = rig.open();
+    assert_eq!(texts(&c, "a:1", "c"), ["five"]);
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "ok");
+}
+
+#[test]
+fn a_frame_cut_out_of_the_middle_of_the_log_is_reported() {
+    let rig = Rig::new("cache-gap");
+    let c = rig.open();
+    for i in 0..5 {
+        c.store_messages(
+            "a:1",
+            &[msg(&i.to_string(), "c", &format!("message {i}"), T0 + i)],
+        );
+    }
+    c.checkpoint();
+    drop(c);
+    let seg = rig.segments("a:1").remove(0);
+    let mut raw = std::fs::read(&seg).unwrap();
+    let flen = (raw.len() - segment::HEADER_LEN) / 5;
+    // Remove the third frame whole: every other frame still opens.
+    let from = segment::HEADER_LEN + 2 * flen;
+    raw.drain(from..from + flen);
+    std::fs::write(&seg, raw).unwrap();
+    let c = rig.open();
+    assert_eq!(texts(&c, "a:1", "c").len(), 4);
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "altered");
+}
+
+#[test]
+fn a_whole_segment_removed_from_the_middle_is_reported() {
+    let rig = Rig::new("cache-gap-segment");
+    let c = rig.open();
+    let big = "x".repeat(1 << 20);
+    for i in 0..30 {
+        c.store_messages("a:1", &[msg(&i.to_string(), "c", &big, T0 + i)]);
+    }
+    c.checkpoint();
+    drop(c);
+    let segs = rig.segments("a:1");
+    assert!(segs.len() >= 3, "{}", segs.len());
+    std::fs::remove_file(&segs[1]).unwrap();
+    let c = rig.open();
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "altered");
 }
 
 #[test]

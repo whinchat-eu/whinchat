@@ -36,6 +36,8 @@ pub mod qobject {
         #[qproperty(QString, sign_in_backend, cxx_name = "signInBackend")]
         #[qproperty(QString, sign_in_step, cxx_name = "signInStep")]
         #[qproperty(QString, verify_json, cxx_name = "verifyJson")]
+        #[qproperty(QString, members_json, cxx_name = "membersJson")]
+        #[qproperty(QString, key_backup_json, cxx_name = "keyBackupJson")]
         #[qproperty(QString, last_added_account, cxx_name = "lastAddedAccount")]
         #[qproperty(QString, backends_json, cxx_name = "backendsJson")]
         #[qproperty(QString, current_area, cxx_name = "currentArea")]
@@ -69,6 +71,8 @@ pub mod qobject {
         #[qproperty(QString, backup_json, cxx_name = "backupJson")]
         #[qproperty(QString, placeholders_json, cxx_name = "placeholdersJson")]
         #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
+        #[qproperty(bool, plugins_enabled, cxx_name = "pluginsEnabled")]
+        #[qproperty(QString, plugins_json, cxx_name = "pluginsJson")]
         #[qproperty(QString, update_version, cxx_name = "updateVersion")]
         #[qproperty(QString, update_url, cxx_name = "updateUrl")]
         #[qproperty(i32, font_scale, cxx_name = "fontScale")]
@@ -139,6 +143,30 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "closeVerification"]
         fn close_verification(self: &App);
+        #[qinvokable]
+        #[cxx_name = "startPersonVerification"]
+        fn start_person_verification(self: &App, account_id: &QString, person_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadMembers"]
+        fn load_members(self: &App, account_id: &QString, conv_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeMembers"]
+        fn close_members(self: &App);
+        #[qinvokable]
+        #[cxx_name = "refreshKeyBackup"]
+        fn refresh_key_backup(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "enableKeyBackup"]
+        fn enable_key_backup(self: &App, account_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "restoreKeyBackup"]
+        fn restore_key_backup(self: &App, account_id: &QString, recovery_key: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeKeyBackup"]
+        fn close_key_backup(self: &App);
+        #[qinvokable]
+        #[cxx_name = "takeRecoveryKey"]
+        fn take_recovery_key(self: &App, account_id: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "completeSignIn"]
         fn complete_sign_in(self: &App, address: &QString);
@@ -285,6 +313,27 @@ pub mod qobject {
         #[cxx_name = "dismissUpdate"]
         fn dismiss_update(self: &App);
         #[qinvokable]
+        #[cxx_name = "setPluginsEnabled"]
+        fn set_plugins_enabled_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setPluginEnabled"]
+        fn set_plugin_enabled_to(self: &App, name: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "grantPlugin"]
+        fn grant_plugin(self: &App, name: &QString, permission: &QString, hosts: &QString);
+        #[qinvokable]
+        #[cxx_name = "revokePlugin"]
+        fn revoke_plugin(self: &App, name: &QString, permission: &QString);
+        #[qinvokable]
+        #[cxx_name = "testPlugin"]
+        fn test_plugin(self: &App, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "retryPlugin"]
+        fn retry_plugin(self: &App, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "rescanPlugins"]
+        fn rescan_plugins(self: &App);
+        #[qinvokable]
         #[cxx_name = "setCacheRetention"]
         fn set_cache_retention(self: &App, account_id: &QString, retention: &QString);
         #[qinvokable]
@@ -325,7 +374,7 @@ use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use whinchat_protocol::AccountKind;
 
-use crate::core::{Command, Snapshot};
+use crate::core::{Command, KeyCommand, Snapshot};
 
 /// JSON of the `--screenshot` test hook (empty in normal runs).
 static SCREENSHOT: OnceLock<String> = OnceLock::new();
@@ -356,6 +405,8 @@ pub struct AppRust {
     sign_in_backend: QString,
     sign_in_step: QString,
     verify_json: QString,
+    members_json: QString,
+    key_backup_json: QString,
     last_added_account: QString,
     backends_json: QString,
     current_area: QString,
@@ -385,6 +436,8 @@ pub struct AppRust {
     backup_json: QString,
     placeholders_json: QString,
     check_updates: bool,
+    plugins_enabled: bool,
+    plugins_json: QString,
     update_version: QString,
     update_url: QString,
     screenshot_spec: QString,
@@ -451,6 +504,8 @@ impl qobject::App {
         self.as_mut().set_sign_in_backend(q(&s.sign_in_backend));
         self.as_mut().set_sign_in_step(q(&s.sign_in_step));
         self.as_mut().set_verify_json(q(&s.verify_json));
+        self.as_mut().set_members_json(q(&s.members_json));
+        self.as_mut().set_key_backup_json(q(&s.key_backup_json));
         self.as_mut()
             .set_last_added_account(q(&s.last_added_account));
         self.as_mut().set_backends_json(q(&s.backends_json));
@@ -492,6 +547,8 @@ impl qobject::App {
         self.as_mut().set_backup_json(q(&s.backup_json));
         self.as_mut().set_placeholders_json(q(&s.placeholders_json));
         self.as_mut().set_check_updates(s.check_updates);
+        self.as_mut().set_plugins_enabled(s.plugins_enabled);
+        self.as_mut().set_plugins_json(q(&s.plugins_json));
         self.as_mut().set_update_version(q(&s.update_version));
         self.as_mut().set_update_url(q(&s.update_url));
         self.as_mut().set_font_scale(s.font_scale);
@@ -602,6 +659,55 @@ impl qobject::App {
         send(Command::CloseVerification);
     }
 
+    pub fn start_person_verification(&self, account_id: &QString, person_id: &QString) {
+        send(Command::Keys(KeyCommand::StartPersonVerification {
+            account: account_id.to_string(),
+            person: person_id.to_string(),
+        }));
+    }
+
+    pub fn load_members(&self, account_id: &QString, conv_id: &QString) {
+        send(Command::Keys(KeyCommand::LoadMembers {
+            account: account_id.to_string(),
+            conversation: conv_id.to_string(),
+        }));
+    }
+
+    pub fn close_members(&self) {
+        send(Command::Keys(KeyCommand::CloseMembers));
+    }
+
+    pub fn refresh_key_backup(&self, account_id: &QString) {
+        send(Command::Keys(KeyCommand::RefreshBackup(
+            account_id.to_string(),
+        )));
+    }
+
+    pub fn enable_key_backup(&self, account_id: &QString) {
+        send(Command::Keys(KeyCommand::EnableBackup(
+            account_id.to_string(),
+        )));
+    }
+
+    /// The typed recovery key travels as a `Password`, which prints as nothing.
+    pub fn restore_key_backup(&self, account_id: &QString, recovery_key: &QString) {
+        send(Command::Keys(KeyCommand::RestoreBackup {
+            account: account_id.to_string(),
+            key: crate::core::Password(recovery_key.to_string()),
+        }));
+    }
+
+    pub fn close_key_backup(&self) {
+        send(Command::Keys(KeyCommand::CloseBackup));
+    }
+
+    /// The recovery key of a backup that was just set up, once; `""` for none.
+    pub fn take_recovery_key(&self, account_id: &QString) -> QString {
+        q(&super::core().map_or_else(String::new, |c| {
+            c.take_recovery_key(&account_id.to_string())
+        }))
+    }
+
     pub fn complete_sign_in(&self, address: &QString) {
         let a = address.to_string();
         send(Command::CompleteSignIn((!a.is_empty()).then_some(a)));
@@ -696,6 +802,44 @@ impl qobject::App {
 
     pub fn set_check_updates_to(&self, on: bool) {
         send(Command::SetCheckUpdates(on));
+    }
+
+    pub fn set_plugins_enabled_to(&self, on: bool) {
+        send(Command::SetPluginsEnabled(on));
+    }
+
+    pub fn set_plugin_enabled_to(&self, name: &QString, on: bool) {
+        send(Command::SetPluginEnabled {
+            name: name.to_string(),
+            on,
+        });
+    }
+
+    pub fn grant_plugin(&self, name: &QString, permission: &QString, hosts: &QString) {
+        send(Command::GrantPlugin {
+            name: name.to_string(),
+            permission: permission.to_string(),
+            hosts: hosts.to_string(),
+        });
+    }
+
+    pub fn revoke_plugin(&self, name: &QString, permission: &QString) {
+        send(Command::RevokePlugin {
+            name: name.to_string(),
+            permission: permission.to_string(),
+        });
+    }
+
+    pub fn test_plugin(&self, name: &QString) {
+        send(Command::TestPlugin(name.to_string()));
+    }
+
+    pub fn retry_plugin(&self, name: &QString) {
+        send(Command::RetryPlugin(name.to_string()));
+    }
+
+    pub fn rescan_plugins(&self) {
+        send(Command::RescanPlugins);
     }
 
     pub fn dismiss_update(&self) {

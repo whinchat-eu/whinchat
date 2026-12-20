@@ -14,7 +14,9 @@ futures = "0.3"
 libc = "0.2"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["rt", "sync", "time", "net", "io-util", "process", "macros"] }
+tracing = "0.1"
+zeroize = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "net", "io-util", "process", "macros"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
@@ -24,6 +26,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-
 [[bin]]
 name = "ipc-fake-host"
 path = "src/bin/ipc-fake-host.rs"
+
+[[bin]]
+name = "plugin-fake-host"
+path = "src/bin/plugin-fake-host.rs"
 
 [lints]
 workspace = true

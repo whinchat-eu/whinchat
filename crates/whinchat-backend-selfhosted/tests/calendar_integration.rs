@@ -161,7 +161,8 @@ async fn the_calendars_of_a_new_user() {
         .find(|c| c.id.0 == "personal")
         .expect("personal");
     assert!(personal.writable && personal.primary);
-    assert_eq!(personal.name, "Personal");
+    // Newer Nextcloud versions name it in lower case.
+    assert_eq!(personal.name.to_lowercase(), "personal");
 }
 
 #[tokio::test]
@@ -207,11 +208,14 @@ async fn create_read_update_delete_with_etags() {
         .await
         .unwrap();
     assert!(find(&b, &me, &title).await.is_empty());
+    // The event is gone, but the request carries a precondition (`If-Match`): the
+    // server answers 412 for it, which means "changed since you read it" and is
+    // handled the same way (reload), so a Conflict is the right answer here.
     let err = b
-        .delete_event(&me, &got[0].calendar_id, &got[0].id, None)
+        .delete_event(&me, &got[0].calendar_id, &got[0].id, got[0].etag.as_deref())
         .await
         .unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotFound);
+    assert_eq!(err.kind(), ErrorKind::Conflict);
 }
 
 #[tokio::test]
@@ -228,7 +232,7 @@ async fn all_day_events_and_the_free_status() {
     assert_eq!(got.len(), 1);
     assert!(got[0].all_day && got[0].busy_status == BusyStatus::Free);
     assert_eq!((got[0].start_ms, got[0].end_ms), (t(5, 0), t(7, 0)));
-    b.delete_event(&me, &made.calendar_id, &made.id, None)
+    b.delete_event(&me, &made.calendar_id, &made.id, made.etag.as_deref())
         .await
         .unwrap();
 }
@@ -262,7 +266,7 @@ async fn the_origin_marker_is_stored_and_a_second_create_is_a_conflict() {
     change.end_ms = t(10, 11);
     let updated = b.update_event(&me, &change).await.unwrap();
     assert_eq!(updated.origin_marker.as_deref(), Some(marker.as_str()));
-    b.delete_event(&me, &made.calendar_id, &made.id, None)
+    b.delete_event(&me, &made.calendar_id, &made.id, updated.etag.as_deref())
         .await
         .unwrap();
 }
@@ -292,7 +296,7 @@ async fn series_zones_and_cancelled_events_written_by_another_client() {
     assert!(find(&b, &me, &format!("{tag} cancelled")).await.is_empty());
     // One instance of a series cannot be deleted on its own.
     let err = b
-        .delete_event(&me, &got[0].calendar_id, &got[0].id, None)
+        .delete_event(&me, &got[0].calendar_id, &got[0].id, got[0].etag.as_deref())
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput);
@@ -315,21 +319,24 @@ async fn another_user_cannot_touch_the_calendar() {
     // Bob sees nothing of it in his own calendar, and cannot delete it by id.
     assert!(find(&bob, &b_me, &title).await.is_empty());
     let err = bob
-        .delete_event(&b_me, &made.calendar_id, &made.id, None)
+        .delete_event(&b_me, &made.calendar_id, &made.id, made.etag.as_deref())
         .await
         .unwrap_err();
-    assert_eq!(
-        err.kind(),
-        ErrorKind::NotFound,
-        "his own calendar has no such event"
+    // The request carries `If-Match`, and his calendar has no such event: the
+    // server answers 412 (a Conflict for us), 404 would do as well. Either way
+    // nothing of Alice's was touched, which the next lines check.
+    assert!(
+        matches!(err.kind(), ErrorKind::NotFound | ErrorKind::Conflict),
+        "his own calendar has no such event: {err:?}"
     );
+    assert_eq!(find(&alice, &a, &title).await.len(), 1);
     // Straight to Alice's address: refused.
     let path = format!("/remote.php/dav/calendars/alice/personal/{}", made.id.0);
     let (code, _) = i.raw("bob", "DELETE", &path, "");
     assert!(matches!(code, 403 | 404), "{code}");
     assert_eq!(find(&alice, &a, &title).await.len(), 1);
     alice
-        .delete_event(&a, &made.calendar_id, &made.id, None)
+        .delete_event(&a, &made.calendar_id, &made.id, made.etag.as_deref())
         .await
         .unwrap();
 }
@@ -355,7 +362,7 @@ async fn a_wrong_password_is_a_session_error_and_ids_cannot_escape() {
             &me,
             &CalendarId("../bob".into()),
             &CalendarEventId("x.ics".into()),
-            None,
+            Some("\"x\""),
         )
         .await
         .unwrap_err();

@@ -553,6 +553,23 @@ impl Ctx {
                 account,
                 verification,
             } => unit(b.cancel_verification(&account, &verification).await),
+            Request::ListMembers {
+                account,
+                conversation,
+            } => answer(b.list_members(&account, &conversation).await, |mut v| {
+                v.truncate(MAX_LIST_ITEMS);
+                Response::Members(v)
+            }),
+            Request::KeyBackupState { account } => {
+                answer(b.key_backup_state(&account).await, Response::KeyBackupState)
+            }
+            Request::EnableKeyBackup { account } => {
+                answer(b.enable_key_backup(&account).await, Response::RecoveryKey)
+            }
+            Request::RestoreKeyBackup {
+                account,
+                recovery_key,
+            } => unit(b.restore_key_backup(&account, &recovery_key).await),
             Request::ListCalendars { account } => {
                 answer(b.list_calendars(&account).await, Response::Calendars)
             }

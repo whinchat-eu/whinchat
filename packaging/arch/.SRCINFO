@@ -20,7 +20,7 @@ pkgbase = whinchat
 	optdepends = keepassxc: Secret Service provider instead of gnome-keyring
 	optdepends = qt6-wayland: native Wayland window (otherwise X11 through XWayland)
 	options = !lto
-	source = whinchat-0.1.0-alpha.1.tar.gz::https://github.com/whinchat/whinchat/archive/v0.1.0-alpha.1.tar.gz
+	source = whinchat-0.1.0-alpha.1.tar.gz::https://github.com/whinchat-eu/whinchat/archive/v0.1.0-alpha.1.tar.gz
 	sha256sums = REPLACE_AT_RELEASE
 
 pkgname = whinchat

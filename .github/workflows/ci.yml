@@ -95,6 +95,17 @@ jobs:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
 
+  # Lists what still stands between this state and a release (docs/releasing.md). It only
+  # reports: --warn-only turns every finding into a warning and never fails the build.
+  release-ready:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test the release scripts
+        run: tools/test-release-scripts.sh
+      - run: scripts/check-release-ready.sh --warn-only
+
   secrets:
     runs-on: ubuntu-latest
     steps:

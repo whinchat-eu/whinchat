@@ -158,6 +158,26 @@ methods name the account and fail with `Unsupported` by default.
   `Confirmed`, `Done`, `Cancelled { reason }`.
 - A finished verification shows in `SecurityInfo::end_to_end.verification`
   (`Verified`; `Partial` when only some keys of a group are verified).
+- `list_members(account, conversation)` returns the people of a conversation
+  except the own account as `Member { person, verification }`
+  (`NotApplicable` when the conversation is not encrypted).
+- Nothing is accepted or confirmed on its own: the interface calls
+  `accept_verification` and `confirm_verification` only on the person's click.
+
+## Key backup (`Capabilities::key_backup`)
+
+Opt-in backup of the encryption keys with a recovery key.
+
+- `key_backup_state(account)` returns `KeyBackupState`: `Disabled`,
+  `Incomplete` (a backup exists, this device lacks its secrets), `Enabled` or
+  `Unknown`.
+- `enable_key_backup(account)` sets it up and returns the `RecoveryKey` once.
+  It fails with `Conflict` when a backup exists (a second key would replace
+  the one the person wrote down). The key is never stored by Whinchat, never
+  logged and never recorded in the traffic log; `RecoveryKey` prints as
+  `RecoveryKey(<redacted>)` and erases its text on drop.
+- `restore_key_backup(account, key)` opens the backup with the key the person
+  typed; a wrong key is `PermissionDenied`.
 
 ## Stepwise sign-in (`Capabilities::stepwise_sign_in`)
 

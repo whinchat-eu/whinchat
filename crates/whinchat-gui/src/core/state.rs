@@ -308,6 +308,7 @@ pub struct Applied {
 
 mod actions;
 mod extras;
+mod keys;
 mod notices;
 mod offline;
 mod process;
@@ -315,6 +316,7 @@ mod transfers;
 mod verify;
 
 use extras::Extras;
+use keys::{KeyBackupView, MembersView};
 use process::Procs;
 use transfers::Transfers;
 pub use transfers::file_key;
@@ -364,6 +366,10 @@ pub struct State {
     sign_in_step: &'static str,
     /// The device verification the dialog shows.
     verify: VerifyView,
+    /// The people of the conversation the dialog shows.
+    members: MembersView,
+    /// The key backup of the account the settings show.
+    kb: KeyBackupView,
     /// Fluent key of the shown error (`""` for none), translated when shown.
     error: &'static str,
     busy: u32,
@@ -410,6 +416,8 @@ impl State {
             sign_in_backend: String::new(),
             sign_in_step: "",
             verify: VerifyView::default(),
+            members: MembersView::default(),
+            kb: KeyBackupView::default(),
             error: "",
             busy: 0,
             language: init.language.to_string(),
@@ -1468,6 +1476,7 @@ impl State {
                     sync_in: s.meta.sync_in,
                     caps: caps_array(c),
                     cap_verification: c.device_verification,
+                    cap_key_backup: c.key_backup,
                 }
             })
             .collect()
@@ -1745,6 +1754,8 @@ impl State {
             sign_in_backend: self.sign_in_backend.clone(),
             sign_in_step: self.sign_in_step.into(),
             verify_json: self.verify_json(),
+            members_json: self.members_json(),
+            key_backup_json: self.kb_json(),
             last_added_account: self.last_added.clone(),
             backends_json: Value::Array(backends).to_string(),
             current_area: self.current_area.clone(),
@@ -1776,6 +1787,8 @@ impl State {
             backup_json: self.extra.backup_json.clone(),
             placeholders_json: self.placeholders_json(),
             check_updates: self.extra.check_updates,
+            plugins_enabled: self.extra.plugins_enabled,
+            plugins_json: self.extra.plugins_json.clone(),
             update_version: self
                 .update_notice()
                 .map_or_else(String::new, |a| a.version.clone()),

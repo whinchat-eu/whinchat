@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use whinchat_ipc::{ProcessControl, ProcessState};
+use whinchat_sandbox::{SandboxReport, SeccompState};
 
 /// What the hub needs of the supervisor of one backend (the factory implements it).
 pub type Control = Arc<dyn ProcessControl + Send + Sync>;
@@ -66,15 +67,67 @@ fn whole_seconds(d: Duration) -> u32 {
     u32::try_from(d.as_secs() + u64::from(d.subsec_nanos() > 0)).unwrap_or(u32::MAX)
 }
 
+/// What the host's sandbox enforces, in the words the interface shows: a class,
+/// never the report's numbers or paths (the text is translated from the class).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxStatus {
+    /// File access and system calls are restricted.
+    Active,
+    /// Only the file access is restricted.
+    FilesOnly,
+    /// Only the system calls are restricted.
+    CallsOnly,
+    /// Nothing is restricted: the system gives no enforcement.
+    Unsupported,
+    /// Nothing is restricted although the system could.
+    Off,
+    /// A developer switch weakened the sandbox.
+    Developer,
+}
+
+impl SandboxStatus {
+    /// The class of a report; `None` for a report that names no profile (the
+    /// host has not reported yet).
+    pub fn of(report: &SandboxReport) -> Option<Self> {
+        if report.profile.is_empty() {
+            return None;
+        }
+        let files = report.fs_rules;
+        let calls = report.seccomp == SeccompState::Kill;
+        Some(if report.developer_override {
+            Self::Developer
+        } else {
+            match (files, calls) {
+                (true, true) => Self::Active,
+                (true, false) => Self::FilesOnly,
+                (false, true) => Self::CallsOnly,
+                (false, false) if report.landlock_abi == 0 => Self::Unsupported,
+                (false, false) => Self::Off,
+            }
+        })
+    }
+
+    /// The key of its text in `gui.ftl`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Active => "process-sandbox-active",
+            Self::FilesOnly => "process-sandbox-files-only",
+            Self::CallsOnly => "process-sandbox-calls-only",
+            Self::Unsupported => "process-sandbox-unsupported",
+            Self::Off => "process-sandbox-off",
+            Self::Developer => "process-sandbox-developer",
+        }
+    }
+}
+
 /// The process of one account, as shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcView {
     pub phase: Phase,
     /// How often the process was started again since the interface started.
     pub restarts: u32,
-    /// What the host reported about its sandbox, one line; empty for nothing
-    /// known (the sandbox stage wires it, see `docs/gui-contract.md`).
-    pub sandbox: String,
+    /// What the host reported about its sandbox; `None` for nothing known.
+    pub sandbox: Option<SandboxStatus>,
 }
 
 impl ProcView {
@@ -82,7 +135,7 @@ impl ProcView {
         Self {
             phase,
             restarts: 0,
-            sandbox: String::new(),
+            sandbox: None,
         }
     }
 
@@ -95,6 +148,50 @@ impl ProcView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn report(f: impl FnOnce(&mut SandboxReport)) -> Option<SandboxStatus> {
+        let mut r = SandboxReport {
+            profile: "talk".into(),
+            landlock_abi: 6,
+            fs_rules: true,
+            seccomp: SeccompState::Kill,
+            hardened: true,
+            ..SandboxReport::default()
+        };
+        f(&mut r);
+        SandboxStatus::of(&r)
+    }
+
+    #[test]
+    fn a_sandbox_report_is_classified_without_its_details() {
+        assert_eq!(report(|_| {}), Some(SandboxStatus::Active));
+        assert_eq!(
+            report(|r| r.seccomp = SeccompState::Log),
+            Some(SandboxStatus::FilesOnly)
+        );
+        assert_eq!(
+            report(|r| r.fs_rules = false),
+            Some(SandboxStatus::CallsOnly)
+        );
+        let none = |r: &mut SandboxReport| {
+            r.fs_rules = false;
+            r.seccomp = SeccompState::Off;
+        };
+        assert_eq!(report(none), Some(SandboxStatus::Off));
+        assert_eq!(
+            report(|r| {
+                none(r);
+                r.landlock_abi = 0;
+            }),
+            Some(SandboxStatus::Unsupported)
+        );
+        assert_eq!(
+            report(|r| r.developer_override = true),
+            Some(SandboxStatus::Developer)
+        );
+        // Nothing reported yet.
+        assert_eq!(SandboxStatus::of(&SandboxReport::default()), None);
+    }
 
     #[test]
     fn the_supervisors_states_map_to_phases() {

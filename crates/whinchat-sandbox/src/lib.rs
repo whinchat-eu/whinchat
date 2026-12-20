@@ -1,7 +1,8 @@
 //! A sandbox that a process puts on itself, before it touches untrusted data.
 //!
-//! Used by `whinchat-host` (one profile per backend) and by
-//! `whinchat-decoder` (no files, no network). On Linux it combines:
+//! Used by `whinchat-host` (one profile per backend), by
+//! `whinchat-decoder` (no files, no network) and by `whinchat-plugin-host`
+//! (no files, no network, a JIT's memory and signal needs). On Linux it combines:
 //!
 //! - Landlock: file system access only below the listed paths, TCP connect only
 //!   to the listed ports, no abstract-socket and no signal contact outside the
@@ -154,6 +155,70 @@ pub unsafe fn scrub_env(keep: &[&str], prefixes: &[&str]) {
             unsafe { std::env::remove_var(&k) };
         }
     }
+}
+
+/// Closes every inherited descriptor above 2 except `keep` (one descriptor). A parent that
+/// leaks a descriptor (a library that forgot `O_CLOEXEC`: an X11 or session
+/// bus socket, an open file) would otherwise hand it to the host or decoder,
+/// and the sandbox does not take open descriptors away: `read`/`write`/`send`
+/// on them stay allowed. The one descriptor the process was given on purpose is
+/// `keep`.
+///
+/// # Safety
+/// Call it first thing in `main`, before the process opened a descriptor of its
+/// own or started a thread: every other descriptor above 2 is gone afterwards.
+pub unsafe fn close_inherited_fds(keep: Option<i32>) {
+    // SAFETY: the same contract.
+    unsafe { close_inherited_fds_except(keep.as_slice()) }
+}
+
+/// Like [`close_inherited_fds`] for several descriptors the process was given
+/// on purpose (the host's connection and its secret channel).
+///
+/// # Safety
+/// As [`close_inherited_fds`].
+pub unsafe fn close_inherited_fds_except(keep: &[i32]) {
+    #[cfg(target_os = "linux")]
+    {
+        let close_range = |first: u32, last: u32| {
+            // SAFETY: closes descriptors; the caller guarantees nothing else owns them.
+            unsafe { libc::syscall(libc::SYS_close_range, first, last, 0u32) }
+        };
+        let mut keep: Vec<u32> = keep
+            .iter()
+            .filter_map(|k| u32::try_from(*k).ok())
+            .filter(|k| *k >= 3)
+            .collect();
+        keep.sort_unstable();
+        keep.dedup();
+        // The gaps between the descriptors to keep.
+        let mut ok = true;
+        let mut next = 3u32;
+        for k in &keep {
+            if *k > next {
+                ok &= close_range(next, k - 1) == 0;
+            }
+            next = k + 1;
+        }
+        ok &= close_range(next, u32::MAX) == 0;
+        if !ok {
+            // A kernel before 5.9: walk `/proc/self/fd`.
+            let open: Vec<i32> = std::fs::read_dir("/proc/self/fd")
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().to_str()?.parse().ok())
+                .collect();
+            for fd in open {
+                if fd >= 3 && !keep.contains(&(fd as u32)) {
+                    // SAFETY: as above; the directory's own descriptor fails with EBADF.
+                    unsafe { libc::close(fd) };
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = keep;
 }
 
 #[cfg(test)]

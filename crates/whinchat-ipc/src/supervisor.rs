@@ -6,7 +6,9 @@
 //! starts the host (`whinchat-host`) behind it. The task
 //!
 //! - gives the host one end of a socket pair as an inherited descriptor (no
-//!   path in the file system),
+//!   path in the file system), and, when the factory has a secret store, the
+//!   end of a second pair on which the host asks for its secrets
+//!   (`crate::secrets`: the host has no session bus),
 //! - answers a crash or a silent host (heartbeat) with a restart after an
 //!   exponential backoff, and gives up with `Failed` when the restarts of a
 //!   window exceed the limit,
@@ -29,6 +31,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
+use whinchat_protocol::secrets::SecretStore;
 use whinchat_protocol::{Backend, BackendFactory, BoxFuture, Error, ErrorKind, Result};
 
 use whinchat_sandbox::SandboxReport;
@@ -250,14 +253,15 @@ async fn read_log(stream: impl AsyncRead + Unpin, ring: Arc<LogRing>) {
 // --- the environment ------------------------------------------------------
 
 /// Whether the host gets the environment variable `name`: the XDG
-/// directories, `HOME`, the session bus (the keyring), the language and the
-/// proxies. Nothing else leaks into the process.
+/// directories, `HOME`, the language and the proxies. Nothing else leaks into
+/// the process; in particular not the session bus address (the host gets its
+/// secrets from the interface, not from the Secret Service).
 #[must_use]
 pub fn env_allowed(name: &str) -> bool {
     name.starts_with("XDG_")
         || matches!(
             name,
-            "HOME" | "DBUS_SESSION_BUS_ADDRESS" | "LANG" | "LC_ALL"
+            "HOME" | "LANG" | "LC_ALL"
                 // Read by the host in debug builds only (`whinchat-sandbox`).
                 | "WHINCHAT_SANDBOX"
         )
@@ -333,6 +337,54 @@ impl Link for ProcLink {
     }
 }
 
+/// The secret channel of one host process: a socket pair, the child's end
+/// given to the host as `--secret-fd`, the other end served by a thread of the
+/// interface for the keys of this account only.
+struct SecretChannel {
+    parent: std::os::unix::net::UnixStream,
+    child: std::os::unix::net::UnixStream,
+    broker: crate::secrets::Broker,
+}
+
+impl SecretChannel {
+    fn open(
+        cmd: &mut std::process::Command,
+        store: &Arc<dyn SecretStore>,
+        backend: &str,
+        profile: &str,
+    ) -> io::Result<Self> {
+        let (parent, child) = std::os::unix::net::UnixStream::pair()?;
+        let fd = child.as_raw_fd();
+        cmd.arg("--secret-fd").arg(fd.to_string());
+        // SAFETY: the closure runs in the child between fork and exec and calls
+        // only `fcntl`, which is async-signal-safe: it keeps the child's end of
+        // the secret channel open across exec.
+        unsafe {
+            use std::os::unix::process::CommandExt as _;
+            cmd.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Ok(Self {
+            parent,
+            child,
+            // The namespace comes from what the supervisor started, not from
+            // anything the host says.
+            broker: crate::secrets::Broker::new(store.clone(), backend, profile),
+        })
+    }
+
+    /// After the host was spawned: closes our copy of the child's end and
+    /// serves the host's requests until it closes its end.
+    fn serve(self) {
+        drop(self.child);
+        let _ = crate::secrets::spawn(self.parent, self.broker);
+    }
+}
+
 /// Stops the process when the `RemoteBackend` is dropped.
 struct StopOnDrop(mpsc::UnboundedSender<Cmd>);
 
@@ -361,6 +413,8 @@ struct Spec {
     env: Vec<(String, String)>,
     data_dir: Option<PathBuf>,
     allow_rw: Vec<PathBuf>,
+    /// The keyring the hosts' secret requests are answered from.
+    secrets: Option<Arc<dyn SecretStore>>,
 }
 
 /// A `BackendFactory` whose backends run in their own host process.
@@ -382,6 +436,7 @@ impl ProcessBackendFactory {
                 env: Vec::new(),
                 data_dir: None,
                 allow_rw: Vec::new(),
+                secrets: None,
             }),
             entries: Mutex::new(HashMap::new()),
         }
@@ -430,6 +485,15 @@ impl ProcessBackendFactory {
     pub fn with_allowed_rw(self, path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         self.edit(|s| s.allow_rw.push(path))
+    }
+
+    /// The store that answers the hosts' secret requests (the interface's
+    /// keyring). Every host gets a secret channel and may use the keys of its
+    /// own account only. Without a store the hosts have none and keep their
+    /// secrets in memory.
+    #[must_use]
+    pub fn with_secret_store(self, store: Arc<dyn SecretStore>) -> Self {
+        self.edit(|s| s.secrets = Some(store))
     }
 
     /// Gives the hosts a separate data directory (`--data-dir`).
@@ -512,10 +576,21 @@ impl ProcessBackendFactory {
     /// Runs `whinchat-host` once for a factory operation that needs no
     /// process of its own account (listing, removing), and returns what it
     /// printed.
-    fn one_shot(&self, args: &[&str]) -> Result<String> {
+    ///
+    /// `secrets_of` is the profile whose secrets the host may use (removing a
+    /// profile deletes its keyring entry); without it the host gets no secret
+    /// channel.
+    fn one_shot(&self, args: &[&str], secrets_of: Option<&str>) -> Result<String> {
         let fail = |why: &str| Error::new(ErrorKind::Service, why.to_string());
         let mut cmd = std::process::Command::new(&self.spec.host_exe);
         cmd.arg("--backend").arg(self.spec.id).args(args);
+        let channel = match (secrets_of, &self.spec.secrets) {
+            (Some(profile), Some(store)) => Some(
+                SecretChannel::open(&mut cmd, store, self.spec.id, profile)
+                    .map_err(|_| fail("The backend host program cannot be started"))?,
+            ),
+            _ => None,
+        };
         if let Some(d) = &self.spec.data_dir {
             cmd.arg("--data-dir").arg(d);
         }
@@ -526,6 +601,9 @@ impl ProcessBackendFactory {
         let mut child = cmd
             .spawn()
             .map_err(|_| fail("The backend host program cannot be started"))?;
+        if let Some(channel) = channel {
+            channel.serve();
+        }
         let deadline = std::time::Instant::now() + Duration::from_secs(15);
         let status = loop {
             match child.try_wait() {
@@ -583,12 +661,12 @@ impl BackendFactory for ProcessBackendFactory {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        self.one_shot(&["--profile", profile, "--remove-profile"])
+        self.one_shot(&["--profile", profile, "--remove-profile"], Some(profile))
             .map(|_| ())
     }
 
     fn profiles(&self) -> Vec<String> {
-        self.one_shot(&["--list-profiles"]).map_or_else(
+        self.one_shot(&["--list-profiles"], None).map_or_else(
             |_| Vec::new(),
             |out| out.lines().take(1000).map(str::to_string).collect(),
         )
@@ -745,6 +823,15 @@ impl Actor {
         if let Some(dir) = &self.spec.data_dir {
             cmd.arg("--data-dir").arg(dir);
         }
+        let channel = match &self.spec.secrets {
+            Some(store) => Some(SecretChannel::open(
+                &mut cmd,
+                store,
+                self.spec.id,
+                &self.profile,
+            )?),
+            None => None,
+        };
         for p in &self.spec.allow_rw {
             cmd.arg("--allow-rw").arg(p);
         }
@@ -772,6 +859,9 @@ impl Actor {
         self.spec.sandbox.apply(&mut cmd)?;
         let mut child = cmd.spawn()?;
         drop(child_end);
+        if let Some(channel) = channel {
+            channel.serve();
+        }
         if let Some(stderr) = child.stderr.take() {
             tokio::spawn(read_log(stderr, self.log.clone()));
         }

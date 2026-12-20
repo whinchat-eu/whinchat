@@ -107,6 +107,13 @@ ApplicationWindow {
     function openSecurity(accountId, convId, subject) {
         security.show(accountId, convId, subject)
     }
+    function openMembers(accountId, convId) {
+        members.show(accountId, convId)
+    }
+    function openPersonVerification(accountId, personId) {
+        members.close()
+        personVerify.show(accountId, personId)
+    }
     function openAddAccount() {
         settings.close()
         addingAccount = true
@@ -356,6 +363,7 @@ ApplicationWindow {
                         width: win.splitActive ? Math.round(panes.width * panes.ratio) - Math.floor(divider.width / 2) : panes.width
                         onBackRequested: win.chatOpen = false
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
+                        onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
                     }
                     // The divider: drag it, or focus it and press Left or Right.
                     Rectangle {
@@ -402,6 +410,7 @@ ApplicationWindow {
                         width: panes.width - x
                         onCloseRequested: win.closeSplit()
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
+                        onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
                     }
                 }
             }
@@ -413,6 +422,23 @@ ApplicationWindow {
     }
     SecurityDialog {
         id: security
+    }
+    MembersDialog {
+        id: members
+        onVerifyRequested: (accountId, personId) => win.openPersonVerification(accountId, personId)
+    }
+    // Verification of another person: opened by the person's click, or by a request of someone
+    // else (never accepted for them: the dialog only offers to accept or decline).
+    VerifyDialog {
+        id: personVerify
+    }
+    Connections {
+        target: App
+        function onVerifyJsonChanged() {
+            const v = Util.parseObject(App.verifyJson)
+            if (v && v.state === "requested" && v.with && !personVerify.opened)
+                personVerify.show(v.account, v.with)
+        }
     }
     QuickSwitcher {
         id: switcher

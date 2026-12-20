@@ -13,15 +13,17 @@ use futures::StreamExt as _;
 use serde_json::json;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    AccountId, Backend, BackendFactory, BoxStream, ConnectionState, ConversationId,
-    ConversationKind, ErrorKind, Event, Mention, MessageId, OutgoingMessage, PrivacySettings,
-    ProtectionLevel, ReactionAction, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt,
-    Verification,
+    AccountId, AttachmentChunk, AttachmentId, AttachmentKind, AttachmentSource, AttachmentUpload,
+    Backend, BackendFactory, BoxStream, ConnectionState, ConversationId, ConversationKind,
+    ErrorKind, Event, Mention, MessageId, OutgoingMessage, PrivacySettings, ProtectionLevel,
+    ReactionAction, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, Verification,
 };
 
 use crate::backend::{TelegramBackend, TelegramFactory};
 use crate::core::{Env, Timing};
-use crate::fake::{ALICE, CHAT, CODE, Fake, PASSWORD, PHONE, SECRET_CHAT, STEP, TestKeyring};
+use crate::fake::{
+    ALICE, CHAT, CODE, Fake, Media, PASSWORD, PHONE, SECRET_CHAT, STEP, TestKeyring,
+};
 use crate::secret::{
     CredentialSource, Credentials, FixedCredentials, MemoryStore, SecretStore as _,
 };
@@ -34,6 +36,7 @@ fn timing() -> Timing {
         step: Duration::from_secs(5),
         confirm: Duration::from_millis(300),
         poll: Duration::from_millis(10),
+        transfer: Duration::from_millis(400),
     }
 }
 
@@ -984,22 +987,14 @@ async fn the_backend_offers_only_what_the_tests_prove() {
     let (b, acc) = rig.signed_in().await;
     let c = b.capabilities();
     assert!(c.stepwise_sign_in && c.read_receipts);
-    assert!(!c.attachments && c.max_attachment_bytes == 0);
+    assert!(c.attachments && c.max_attachment_bytes == whinchat_protocol::MAX_ATTACHMENT_BYTES);
     assert!(!c.calendar && !c.calendar_read && !c.calendar_write);
     assert!(!c.people_search && !c.typing_indicator && !c.presence && !c.calls && !c.link_previews);
-    let conv = ConversationId(CHAT.to_string());
     assert_eq!(
         kind(b.search_people(&acc, "a", 5).await),
         ErrorKind::Unsupported
     );
     assert_eq!(kind(b.list_calendars(&acc).await), ErrorKind::Unsupported);
-    assert_eq!(
-        kind(
-            b.fetch_attachment(&acc, &conv, &whinchat_protocol::AttachmentId("a".into()), 1)
-                .await
-        ),
-        ErrorKind::Unsupported
-    );
     assert_eq!(
         kind(b.set_presence(&acc, None).await),
         ErrorKind::Unsupported
@@ -1026,6 +1021,12 @@ fn the_data_sheet_lists_every_host_and_no_key() {
         );
     }
     assert!(sheet.lists("web.telegram.org") && sheet.lists("dns.google"));
+    let files = sheet
+        .flows
+        .iter()
+        .find(|f| f.feature == feature::ATTACHMENTS)
+        .unwrap();
+    assert!(files.optional && files.categories == [whinchat_protocol::DataCategory::Files]);
     assert!(!sheet.lists("example.invalid"));
     let fallback = sheet
         .flows
@@ -1159,4 +1160,738 @@ async fn an_unreadable_keyring_leaves_the_database_alone() {
     assert_eq!(e.kind(), ErrorKind::Service);
     assert!(db.join("td.binlog").is_file(), "nothing was deleted");
     assert_eq!(rig.fake.world().clients, 0);
+}
+
+// ---- files (EXPERIMENTAL) ----
+
+const MIB: usize = 1024 * 1024;
+
+/// A recognisable body of `n` bytes that starts like a PDF.
+fn pdf(n: usize) -> Vec<u8> {
+    let mut v = b"%PDF-1.7\n".to_vec();
+    v.extend((0..n.saturating_sub(v.len())).map(|i| u8::try_from(i % 251).unwrap()));
+    v
+}
+
+const JPEG: &[u8] = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00 synthetic preview";
+
+fn upload(name: &str, source: AttachmentSource, size: u64) -> AttachmentUpload {
+    AttachmentUpload {
+        name: name.into(),
+        mime: "application/pdf".into(),
+        size,
+        bytes_source: source,
+    }
+}
+
+/// A file in the profile's staging folder.
+fn staged(b: &TelegramBackend, name: &str, data: &[u8]) -> PathBuf {
+    let p = b.staging_dir().unwrap().join(name);
+    std::fs::write(&p, data).unwrap();
+    p
+}
+
+fn by_path(p: &std::path::Path) -> AttachmentSource {
+    AttachmentSource::Path(p.to_string_lossy().into_owned())
+}
+
+async fn collect(
+    mut s: BoxStream<'static, Result<AttachmentChunk, whinchat_protocol::Error>>,
+) -> Result<Vec<AttachmentChunk>, whinchat_protocol::Error> {
+    let mut out = Vec::new();
+    while let Some(c) = tokio::time::timeout(Duration::from_secs(5), s.next())
+        .await
+        .expect("a chunk in time")
+    {
+        out.push(c?);
+    }
+    Ok(out)
+}
+
+/// Waits until `check` holds (the work of a dropped stream runs in a task).
+async fn eventually(what: &str, check: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("not in time: {what}");
+}
+
+fn leftovers(b: &TelegramBackend) -> Vec<String> {
+    std::fs::read_dir(b.staging_dir().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".send-"))
+        .collect()
+}
+
+#[tokio::test]
+async fn files_follow_the_privacy_switch() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let up = upload("a.pdf", AttachmentSource::Inline(pdf(20)), 20);
+    let mut settings = PrivacySettings::default();
+    settings
+        .disabled_features
+        .insert(feature::ATTACHMENTS.into());
+    b.set_privacy(&acc, &settings).await.unwrap();
+    let caps = b.capabilities();
+    assert!(!caps.attachments && caps.max_attachment_bytes == 0);
+    let before = rig.fake.world().requests.len();
+    assert_eq!(
+        kind(b.send_attachment(&acc, &conv, &up).await),
+        ErrorKind::PermissionDenied
+    );
+    let id = AttachmentId("m1".into());
+    assert_eq!(
+        kind(b.fetch_attachment(&acc, &conv, &id, MIB as u64).await),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        kind(b.fetch_thumbnail(&acc, &conv, &id, MIB as u64).await),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(rig.fake.world().requests.len(), before);
+}
+
+#[tokio::test]
+async fn a_file_is_sent_from_the_staging_folder_under_a_safe_name() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let mut events = b.events(&acc).await.unwrap();
+    let data = pdf(150_000);
+    let path = staged(&b, "picked.tmp", &data);
+    b.send_attachment(
+        &acc,
+        &conv,
+        &upload("../q1: plan?.pdf", by_path(&path), data.len() as u64),
+    )
+    .await
+    .unwrap();
+    let req = rig.fake.requests_of("sendMessage").pop().unwrap();
+    assert_eq!(req["chat_id"], CHAT);
+    assert_eq!(
+        req["input_message_content"]["@type"],
+        "inputMessageDocument"
+    );
+    let (name, sent) = rig.fake.world().uploads[0].clone();
+    assert_eq!(sent, data);
+    assert_eq!(
+        name,
+        whinchat_protocol::sanitize_filename("../q1: plan?.pdf")
+    );
+    assert!(!name.contains(['/', ':', '?']));
+    // Telegram's confirmation arrives as the own message, with its file.
+    let Event::Message(m) = next_content(&mut events).await else {
+        panic!("a message")
+    };
+    assert!(m.from_me);
+    assert_eq!(m.attachment_info.len(), 1);
+    assert_eq!(m.attachment_info[0].name, name);
+    assert_eq!(m.attachment_info[0].size, Some(data.len() as u64));
+    // The copy is gone, the person's staged file is not.
+    assert!(leftovers(&b).is_empty());
+    assert!(path.exists());
+    // Small files may come inline.
+    b.send_attachment(
+        &acc,
+        &conv,
+        &upload("note.txt", AttachmentSource::Inline(b"hello".to_vec()), 5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rig.fake.world().uploads[1],
+        ("note.txt".to_string(), b"hello".to_vec())
+    );
+    assert!(leftovers(&b).is_empty());
+    // The staging folder is private.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(b.staging_dir().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_is_too_large_is_refused_before_it_is_read_or_requested() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let max = whinchat_protocol::MAX_ATTACHMENT_BYTES;
+    let before = rig.fake.world().requests.len();
+    // Announced above the limit: even a path that does not exist is not looked at.
+    let ghost = by_path(&b.staging_dir().unwrap().join("ghost.bin"));
+    assert_eq!(
+        kind(
+            b.send_attachment(&acc, &conv, &upload("a.bin", ghost, max + 1))
+                .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    // A sparse file above the limit, announced as such, and announced as small.
+    let big = staged(&b, "big.bin", b"");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&big)
+        .unwrap()
+        .set_len(max + 1)
+        .unwrap();
+    assert_eq!(
+        kind(
+            b.send_attachment(&acc, &conv, &upload("a.bin", by_path(&big), max + 1))
+                .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        kind(
+            b.send_attachment(&acc, &conv, &upload("a.bin", by_path(&big), 10))
+                .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    // Inline above 1 MiB, and inline that is not the size announced.
+    let inline = vec![0u8; MIB + 1];
+    assert_eq!(
+        kind(
+            b.send_attachment(
+                &acc,
+                &conv,
+                &upload("a.bin", AttachmentSource::Inline(inline), (MIB + 1) as u64)
+            )
+            .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        kind(
+            b.send_attachment(
+                &acc,
+                &conv,
+                &upload("a.bin", AttachmentSource::Inline(vec![1, 2, 3]), 2)
+            )
+            .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    // Nothing reached Telegram, nothing was copied.
+    assert_eq!(rig.fake.world().requests.len(), before);
+    assert!(rig.fake.world().uploads.is_empty());
+    assert!(leftovers(&b).is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_files_inside_the_staging_folder_are_sent() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let staging = b.staging_dir().unwrap();
+    let outside = rig.dir.0.join("outside-secret.txt");
+    std::fs::write(&outside, b"synthetic secret").unwrap();
+    std::os::unix::fs::symlink(&outside, staging.join("link-out.txt")).unwrap();
+    std::os::unix::fs::symlink(&rig.dir.0, staging.join("dir-out")).unwrap();
+    let dotdot = format!("{}/../../outside-secret.txt", staging.display());
+    for p in [
+        outside.to_string_lossy().into_owned(),
+        dotdot,
+        staging.join("link-out.txt").to_string_lossy().into_owned(),
+        staging
+            .join("dir-out/outside-secret.txt")
+            .to_string_lossy()
+            .into_owned(),
+        "/etc/hostname".to_string(),
+    ] {
+        let r = b
+            .send_attachment(&acc, &conv, &upload("x.txt", AttachmentSource::Path(p), 16))
+            .await;
+        assert_eq!(kind(r), ErrorKind::PermissionDenied);
+    }
+    // A folder is not a file; a file that is not there is not found.
+    assert_eq!(
+        kind(
+            b.send_attachment(
+                &acc,
+                &conv,
+                &upload(
+                    "x.txt",
+                    AttachmentSource::Path(staging.to_string_lossy().into_owned()),
+                    0
+                )
+            )
+            .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        kind(
+            b.send_attachment(
+                &acc,
+                &conv,
+                &upload("x.txt", AttachmentSource::Path("missing.txt".into()), 0)
+            )
+            .await
+        ),
+        ErrorKind::NotFound
+    );
+    assert!(rig.fake.requests_of("sendMessage").is_empty());
+    // A relative path is taken from the staging folder.
+    staged(&b, "in.txt", b"0123456789abcdef");
+    b.send_attachment(
+        &acc,
+        &conv,
+        &upload("x.txt", AttachmentSource::Path("in.txt".into()), 16),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rig.fake.world().uploads[0].1, b"0123456789abcdef");
+}
+
+#[tokio::test]
+async fn a_refused_or_queued_file_is_handled_cleanly() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let up = || upload("a.pdf", AttachmentSource::Inline(pdf(64)), 64);
+    // Telegram refuses: the error is reported and the copy is gone.
+    rig.fake.world().knobs.reject_send = Some((400, "CHAT_WRITE_FORBIDDEN"));
+    assert_eq!(
+        kind(b.send_attachment(&acc, &conv, &up()).await),
+        ErrorKind::PermissionDenied
+    );
+    assert!(leftovers(&b).is_empty());
+    // Offline: TDLib keeps the upload, so its copy stays for it.
+    {
+        let mut w = rig.fake.world();
+        w.knobs.reject_send = None;
+        w.knobs.offline = true;
+    }
+    b.send_attachment(&acc, &conv, &up()).await.unwrap();
+    assert_eq!(leftovers(&b).len(), 1);
+    // Signing out removes the staging folder with it.
+    b.sign_out(&acc).await.unwrap();
+    assert!(!rig.dir.0.join("staging/acct-1").exists());
+}
+
+#[tokio::test]
+async fn a_received_file_shows_name_size_and_kind_and_downloads_nothing() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let mut events = b.events(&acc).await.unwrap();
+    let doc = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan/../q1.pdf",
+            mime: "application/pdf",
+            bytes: pdf(1000),
+            thumbnail: Some(JPEG.to_vec()),
+        },
+    );
+    let Event::Message(m) = next_content(&mut events).await else {
+        panic!("a message")
+    };
+    assert_eq!(m.id.0, doc["id"].to_string());
+    let [a] = &m.attachment_info[..] else {
+        panic!("one attachment")
+    };
+    assert_eq!(a.id.0, format!("m{}", m.id.0));
+    assert_eq!(
+        a.name,
+        whinchat_protocol::sanitize_filename("plan/../q1.pdf")
+    );
+    assert!(!a.name.contains('/'));
+    assert_eq!(a.mime, "application/pdf");
+    assert_eq!(a.size, Some(1000));
+    assert_eq!(a.kind, AttachmentKind::Document);
+    assert!(a.thumbnail_available);
+    assert_eq!(m.attachments, vec![a.name.clone()]);
+    // A photo: the large size is the file, the small one the preview.
+    rig.fake.incoming_media(
+        CHAT,
+        Media::Photo {
+            small: JPEG.to_vec(),
+            large: vec![0xff; 5000],
+        },
+    );
+    let Event::Message(p) = next_content(&mut events).await else {
+        panic!("a message")
+    };
+    let [a] = &p.attachment_info[..] else {
+        panic!("one attachment")
+    };
+    assert_eq!(
+        (a.kind, a.size, a.thumbnail_available),
+        (AttachmentKind::Image, Some(5000), true)
+    );
+    assert_eq!(a.name, "photo.jpg");
+    // The history lists both; a text message has none.
+    let list = b.messages(&acc, &conv, 10).await.unwrap();
+    assert_eq!(
+        list.iter()
+            .filter(|m| !m.attachment_info.is_empty())
+            .count(),
+        2
+    );
+    assert!(list[0].attachment_info.is_empty());
+    // Nothing was downloaded, and TDLib's own auto-download is switched off.
+    eventually("auto-download off", || {
+        rig.fake.requests_of("setAutoDownloadSettings").len() == 4
+    })
+    .await;
+    for r in rig.fake.requests_of("setAutoDownloadSettings") {
+        assert_eq!(r["settings"]["is_auto_download_enabled"], false);
+    }
+    for t in ["downloadFile", "getFile"] {
+        assert!(rig.fake.requests_of(t).is_empty(), "{t}");
+    }
+}
+
+#[tokio::test]
+async fn a_click_downloads_the_file_as_a_stream_of_chunks() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let data = pdf(150_000);
+    let m = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: data.clone(),
+            thumbnail: None,
+        },
+    );
+    let list = b.messages(&acc, &conv, 10).await.unwrap();
+    let id = list.last().unwrap().attachment_info[0].id.clone();
+    assert!(rig.fake.requests_of("downloadFile").is_empty());
+    let stream = b
+        .fetch_attachment(&acc, &conv, &id, 10 * MIB as u64)
+        .await
+        .unwrap();
+    let req = rig.fake.requests_of("downloadFile");
+    assert_eq!(req.len(), 1);
+    let file_id = m["content"]["document"]["document"]["id"].clone();
+    assert_eq!(req[0]["file_id"], file_id);
+    let chunks = collect(stream).await.unwrap();
+    assert_eq!(chunks.len(), 3);
+    let mut offset = 0u64;
+    let mut got = Vec::new();
+    for c in &chunks {
+        assert_eq!(c.offset, offset);
+        assert!(c.data.len() <= whinchat_protocol::CHUNK_BYTES && !c.data.is_empty());
+        offset += c.data.len() as u64;
+        got.extend_from_slice(&c.data);
+    }
+    assert_eq!(got, data);
+    // TDLib's plaintext copy is deleted once the stream is over.
+    eventually("the copy deleted", || {
+        !rig.fake.requests_of("deleteFile").is_empty()
+    })
+    .await;
+    let files = rig.fake.files_dir().unwrap();
+    eventually("the copy gone", || {
+        std::fs::read_dir(files.join("documents")).is_ok_and(|d| d.count() == 0)
+    })
+    .await;
+    // A second click works the same.
+    let again = collect(
+        b.fetch_attachment(&acc, &conv, &id, u64::MAX)
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.len(), 3);
+}
+
+#[tokio::test]
+async fn a_dropped_stream_still_cleans_up() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let m = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: pdf(300_000),
+            thumbnail: None,
+        },
+    );
+    let id = AttachmentId(format!("m{}", m["id"]));
+    let mut stream = b
+        .fetch_attachment(&acc, &conv, &id, u64::MAX)
+        .await
+        .unwrap();
+    assert!(stream.next().await.unwrap().is_ok());
+    drop(stream);
+    eventually("the copy deleted", || {
+        !rig.fake.requests_of("deleteFile").is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_above_the_limit_is_not_requested() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let m = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: pdf(2000),
+            thumbnail: None,
+        },
+    );
+    let id = AttachmentId(format!("m{}", m["id"]));
+    assert_eq!(
+        kind(b.fetch_attachment(&acc, &conv, &id, 1999).await),
+        ErrorKind::InvalidInput
+    );
+    assert!(rig.fake.requests_of("downloadFile").is_empty());
+    assert!(b.fetch_attachment(&acc, &conv, &id, 2000).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_download_that_is_not_what_was_announced_fails() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let page = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: b"<html><script>synthetic</script></html>".to_vec(),
+            thumbnail: None,
+        },
+    );
+    // HTML that claims to be a PDF.
+    let id = AttachmentId(format!("m{}", page["id"]));
+    let r = collect(
+        b.fetch_attachment(&acc, &conv, &id, u64::MAX)
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(kind(r), ErrorKind::InvalidInput);
+    // A file that is shorter than the message said.
+    rig.fake.world().knobs.short_download = true;
+    let m = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "b.pdf",
+            mime: "application/pdf",
+            bytes: pdf(500),
+            thumbnail: None,
+        },
+    );
+    let id = AttachmentId(format!("m{}", m["id"]));
+    assert_eq!(
+        kind(b.fetch_attachment(&acc, &conv, &id, u64::MAX).await),
+        ErrorKind::Service
+    );
+}
+
+#[tokio::test]
+async fn a_download_outside_tdlibs_folder_is_refused_and_left_alone() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    rig.fake.world().knobs.download_outside = true;
+    let m = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: pdf(500),
+            thumbnail: None,
+        },
+    );
+    let id = AttachmentId(format!("m{}", m["id"]));
+    assert_eq!(
+        kind(b.fetch_attachment(&acc, &conv, &id, u64::MAX).await),
+        ErrorKind::PermissionDenied
+    );
+    // Not ours: TDLib is not asked to delete it.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(rig.fake.requests_of("deleteFile").is_empty());
+}
+
+#[tokio::test]
+async fn the_preview_is_a_small_picture_and_only_a_picture() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let with = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: pdf(3000),
+            thumbnail: Some(JPEG.to_vec()),
+        },
+    );
+    let id = AttachmentId(format!("m{}", with["id"]));
+    let chunks = collect(
+        b.fetch_thumbnail(&acc, &conv, &id, MIB as u64)
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(chunks.concat_data(), JPEG);
+    let asked = rig.fake.requests_of("downloadFile");
+    assert_eq!(
+        asked[0]["file_id"],
+        with["content"]["document"]["thumbnail"]["file"]["id"]
+    );
+    // The preview of a photo is its small size.
+    let photo = rig.fake.incoming_media(
+        CHAT,
+        Media::Photo {
+            small: JPEG.to_vec(),
+            large: vec![0xff; 5000],
+        },
+    );
+    let id = AttachmentId(format!("m{}", photo["id"]));
+    let chunks = collect(
+        b.fetch_thumbnail(&acc, &conv, &id, MIB as u64)
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(chunks.concat_data(), JPEG);
+    // A preview that is not a bitmap is refused.
+    let bad = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: pdf(3000),
+            thumbnail: Some(b"<svg onload=synthetic()>".to_vec()),
+        },
+    );
+    let id = AttachmentId(format!("m{}", bad["id"]));
+    let r = collect(
+        b.fetch_thumbnail(&acc, &conv, &id, MIB as u64)
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(kind(r), ErrorKind::InvalidInput);
+    // No preview: not found.
+    let none = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: pdf(3000),
+            thumbnail: None,
+        },
+    );
+    let id = AttachmentId(format!("m{}", none["id"]));
+    assert_eq!(
+        kind(b.fetch_thumbnail(&acc, &conv, &id, MIB as u64).await),
+        ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_attachment_is_not_found() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let before = rig.fake.requests_of("getMessage").len();
+    // Not an id of this backend: no request at all.
+    for bad in [
+        "",
+        "x",
+        "m",
+        "m0",
+        "m-1",
+        "m+5",
+        "m1x",
+        "5",
+        "m99999999999999999999",
+    ] {
+        let id = AttachmentId(bad.into());
+        assert_eq!(
+            kind(b.fetch_attachment(&acc, &conv, &id, u64::MAX).await),
+            ErrorKind::NotFound,
+            "{bad}"
+        );
+    }
+    assert_eq!(rig.fake.requests_of("getMessage").len(), before);
+    // A message that is not there, a message without a file, and a file of
+    // another chat's message.
+    for id in ["m123".to_string(), format!("m{STEP}")] {
+        let id = AttachmentId(id);
+        assert_eq!(
+            kind(b.fetch_attachment(&acc, &conv, &id, u64::MAX).await),
+            ErrorKind::NotFound
+        );
+        assert_eq!(
+            kind(b.fetch_thumbnail(&acc, &conv, &id, u64::MAX).await),
+            ErrorKind::NotFound
+        );
+    }
+    let m = rig.fake.incoming_media(
+        CHAT,
+        Media::Document {
+            name: "plan.pdf",
+            mime: "application/pdf",
+            bytes: pdf(100),
+            thumbnail: None,
+        },
+    );
+    let id = AttachmentId(format!("m{}", m["id"]));
+    let other = ConversationId(SECRET_CHAT.to_string());
+    assert_eq!(
+        kind(b.fetch_attachment(&acc, &other, &id, u64::MAX).await),
+        ErrorKind::NotFound
+    );
+    assert!(rig.fake.requests_of("downloadFile").is_empty());
+}
+
+trait ConcatData {
+    fn concat_data(&self) -> Vec<u8>;
+}
+
+impl ConcatData for Vec<AttachmentChunk> {
+    fn concat_data(&self) -> Vec<u8> {
+        self.iter().flat_map(|c| c.data.clone()).collect()
+    }
+}
+
+#[test]
+fn the_staging_folder_is_the_one_the_front_end_names() {
+    // The interface copies a file to `paths::staging_path("telegram", p)`; the backend
+    // must accept paths in exactly that folder, whatever the root.
+    let root = std::path::Path::new("/x/data/whinchat");
+    assert_eq!(
+        crate::core::staging_path(root, "home_1"),
+        whinchat_protocol::paths::telegram_staging_in(root, "home_1").unwrap()
+    );
+    assert_eq!(
+        TelegramBackend::staging_path("home_1"),
+        whinchat_protocol::paths::staging_path("telegram", "home_1")
+    );
+    for bad in ["", "..", "a/b", "a b"] {
+        assert_eq!(TelegramBackend::staging_path(bad), None, "{bad:?}");
+    }
 }

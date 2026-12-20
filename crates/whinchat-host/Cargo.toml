@@ -20,11 +20,12 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 futures = "0.3"
+libc = "0.2"
 
-# For tests/keyring.rs: the same Secret Service client the backends use.
+# For tests/keyring.rs: the interface's side of the secret broker, a direct keyring
+# (the host program itself links none: its sandbox has no session bus).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-keyring-core = "1"
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
+whinchat-keyring = { path = "../whinchat-keyring" }
 
 [[test]]
 name = "keyring"

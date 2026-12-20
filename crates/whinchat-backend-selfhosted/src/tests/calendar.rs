@@ -422,7 +422,7 @@ async fn path_tricks_in_ids_do_not_reach_the_server() {
                 &me,
                 &CalendarId(cal.into()),
                 &CalendarEventId(id.into()),
-                None,
+                Some("\"v1\""),
             )
             .await
             .unwrap_err();
@@ -529,6 +529,7 @@ async fn series_and_instances_cannot_be_changed_here() {
         calendar_id: CalendarId("personal".into()),
         start_ms: 1,
         end_ms: 2,
+        etag: Some("\"v1\"".into()),
         ..CalendarEvent::default()
     };
     assert_eq!(
@@ -542,11 +543,119 @@ async fn series_and_instances_cannot_be_changed_here() {
     );
     let cal = CalendarId("personal".into());
     assert_eq!(
-        b.delete_event(&me, &cal, &ev.id, None)
+        b.delete_event(&me, &cal, &ev.id, Some("\"v1\""))
             .await
             .unwrap_err()
             .kind(),
         ErrorKind::InvalidInput
+    );
+}
+
+#[tokio::test]
+async fn an_update_without_a_usable_etag_sends_nothing() {
+    let mock = Mock::http();
+    script_discovery(&mock);
+    let (b, me, _) = signed_in(&mock);
+    let before = mock.requests().len();
+    for etag in [None, Some(""), Some("\"v1\"\r\nX-Evil: 1")] {
+        let ev = CalendarEvent {
+            id: CalendarEventId("u1.ics".into()),
+            calendar_id: CalendarId("personal".into()),
+            start_ms: 1,
+            end_ms: 2,
+            etag: etag.map(str::to_string),
+            ..CalendarEvent::default()
+        };
+        assert_eq!(
+            b.update_event(&me, &ev).await.unwrap_err().kind(),
+            ErrorKind::InvalidInput,
+            "{etag:?}"
+        );
+    }
+    assert_eq!(mock.requests().len(), before, "no blind overwrite");
+}
+
+#[tokio::test]
+async fn an_update_whose_server_copy_has_no_etag_is_a_conflict() {
+    let mock = Mock::http();
+    script_discovery(&mock);
+    let path = format!("{PERSONAL}u1.ics");
+    mock.on("GET", &path, vec![resp(200, &stored_object())]);
+    mock.on("PUT", &path, vec![resp(204, "")]);
+    let (b, me, _) = signed_in(&mock);
+    let ev = CalendarEvent {
+        id: CalendarEventId("u1.ics".into()),
+        calendar_id: CalendarId("personal".into()),
+        start_ms: 1,
+        end_ms: 2,
+        etag: Some("\"v1\"".into()),
+        ..CalendarEvent::default()
+    };
+    assert_eq!(
+        b.update_event(&me, &ev).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+    assert!(mock.requests_to(&path).iter().all(|r| r.method == "GET"));
+}
+
+/// What a person types must stay inside its property: the object that goes to the
+/// server holds one event with the properties this program writes and nothing else.
+#[tokio::test]
+async fn hostile_text_cannot_add_properties_or_events() {
+    let mock = Mock::http();
+    script_discovery(&mock);
+    let (b, me, _) = signed_in(&mock);
+    let evil = "x\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:evil\r\nATTENDEE:mailto:a@example.invalid\r\n\u{2028}ORGANIZER:mailto:o@example.invalid";
+    let ev = CalendarEvent {
+        calendar_id: CalendarId("personal".into()),
+        title: Some(evil.into()),
+        location: Some(format!("{evil};X=1:y")),
+        start_ms: ms(2026, 12, 16, 9),
+        end_ms: ms(2026, 12, 16, 10),
+        origin_marker: Some(format!("wcb1.{evil}")),
+        ..CalendarEvent::default()
+    };
+    // The marker has characters a resource name cannot hold: it is written escaped, and the
+    // name falls back to a random one.
+    let _ = b.create_event(&me, &ev).await;
+    let put = mock
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "PUT")
+        .expect("a PUT");
+    assert!(
+        put.path.starts_with(PERSONAL) && put.path.rsplit('.').next() == Some("ics"),
+        "{}",
+        put.path
+    );
+    assert!(!put.path.contains("evil"));
+    let root = crate::ical::parse(&put.body).unwrap();
+    let cal = &root.children[0];
+    let events: Vec<_> = cal.children.iter().filter(|c| c.name == "VEVENT").collect();
+    assert_eq!(events.len(), 1, "{}", put.body);
+    let names: std::collections::BTreeSet<&str> =
+        events[0].props.iter().map(|p| p.name.as_str()).collect();
+    for n in &names {
+        assert!(
+            [
+                "UID",
+                "DTSTART",
+                "DTEND",
+                "SUMMARY",
+                "LOCATION",
+                "TRANSP",
+                "DTSTAMP",
+                "LAST-MODIFIED",
+                "X-WHINCHAT-ORIGIN"
+            ]
+            .contains(n),
+            "unexpected property {n}"
+        );
+    }
+    assert!(!put.body.contains("\r\nATTENDEE") && !put.body.contains("\r\nORGANIZER"));
+    assert_eq!(
+        events[0].prop("SUMMARY").unwrap().text(),
+        evil.replace('\r', "").replace('\u{2028}', "\n")
     );
 }
 
@@ -575,13 +684,31 @@ async fn delete_sends_the_etag_and_maps_the_answers() {
         ErrorKind::Conflict
     );
     assert_eq!(
-        b.delete_event(&me, &cal, &id("c.ics"), None)
+        b.delete_event(&me, &cal, &id("c.ics"), Some("\"v3\""))
             .await
             .unwrap_err()
             .kind(),
         ErrorKind::NotFound
     );
-    assert!(mock.requests_to(&gone)[0].header("if-match").is_none());
+    assert_eq!(
+        mock.requests_to(&gone)[0].header("if-match"),
+        Some("\"v3\"")
+    );
+    // No tag, or one that cannot go into a header: nothing is sent (no blind delete).
+    let before = mock.requests().len();
+    for bad in [
+        None,
+        Some(""),
+        Some("\"v\"\r\nX-Evil: 1"),
+        Some("\"\u{e4}\""),
+    ] {
+        let err = b
+            .delete_event(&me, &cal, &id("a.ics"), bad)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput, "{bad:?}");
+    }
+    assert_eq!(mock.requests().len(), before);
 }
 
 #[tokio::test]

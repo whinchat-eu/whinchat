@@ -23,7 +23,11 @@
     <binary>whinchat</binary>
   </provides>
   <url type="homepage">https://whinchat.eu/</url>
-  <url type="bugtracker">https://github.com/whinchat/whinchat/issues</url>
+  <url type="bugtracker">https://github.com/whinchat-eu/whinchat/issues</url>
+  <!-- Screenshots: the two entries are drafts to be replaced before the first release.
+       Their addresses do not exist yet. Take the real pictures from the released build,
+       publish them, and replace the URLs (scripts/set-repository-url.sh covers the
+       repository URL; the screenshot URLs and captions are edited by hand). -->
   <screenshots>
     <screenshot type="default">
       <image type="source" width="1280" height="800">https://whinchat.eu/screenshots/main-window.png</image>
@@ -49,8 +53,11 @@
     <control>pointing</control>
     <control>keyboard</control>
   </supports>
+  <!-- Releases: newest first. The date is a draft; the owner sets it to the day of the
+       release when tagging (docs/releasing.md). scripts/check-release-ready.sh checks
+       that the entry for the version exists and that its date is a real YYYY-MM-DD date. -->
   <releases>
-    <release version="0.1.0-alpha.1" date="2026-12-16" type="development">
+    <release version="0.1.0-alpha.1" date="2026-12-17" type="development">
       <description>
         <p>First alpha release (draft).</p>
       </description>

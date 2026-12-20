@@ -47,7 +47,7 @@ Item {
         function test_idle_explains_and_starts() {
             open()
             verify(texts().indexOf("Open this account on your other device") >= 0)
-            verify(texts().indexOf("Verifying other people is not available yet") >= 0, "the limit is said")
+            verify(texts().indexOf("Other people are verified from the people list") >= 0, "the limit is said")
             press(findButton("Start verification"))
             compare(App.verifyCalls.join(), "start matrix:alpha")
             tryCompare(dlg, "phase", "waiting")

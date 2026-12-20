@@ -265,6 +265,16 @@ fn requests() -> Vec<Request> {
             account: a.clone(),
             verification: VerificationId("v1".into()),
         },
+        Request::ListMembers {
+            account: a.clone(),
+            conversation: ConversationId("c1".into()),
+        },
+        Request::KeyBackupState { account: a.clone() },
+        Request::EnableKeyBackup { account: a.clone() },
+        Request::RestoreKeyBackup {
+            account: a.clone(),
+            recovery_key: RecoveryKey::new("k".into()),
+        },
         Request::ListCalendars { account: a.clone() },
         Request::ListEvents {
             account: a.clone(),
@@ -336,6 +346,10 @@ fn request_name(r: &Request) -> &'static str {
         VerificationEmojis { .. } => "VerificationEmojis",
         ConfirmVerification { .. } => "ConfirmVerification",
         CancelVerification { .. } => "CancelVerification",
+        ListMembers { .. } => "ListMembers",
+        KeyBackupState { .. } => "KeyBackupState",
+        EnableKeyBackup { .. } => "EnableKeyBackup",
+        RestoreKeyBackup { .. } => "RestoreKeyBackup",
         ListCalendars { .. } => "ListCalendars",
         ListEvents { .. } => "ListEvents",
         CreateEvent { .. } => "CreateEvent",
@@ -369,6 +383,12 @@ fn responses() -> Vec<Response> {
             symbol: "D".into(),
             description: "Dog".into(),
         }]),
+        Response::Members(vec![Member {
+            person: Person::default(),
+            verification: Verification::Verified,
+        }]),
+        Response::KeyBackupState(KeyBackupState::Enabled),
+        Response::RecoveryKey(RecoveryKey::new("k".into())),
         Response::Calendars(vec![Calendar {
             id: CalendarId("k".into()),
             name: "n".into(),
@@ -396,6 +416,9 @@ fn response_name(r: &Response) -> &'static str {
         Presence(_) => "Presence",
         Security(_) => "Security",
         VerificationEmojis(_) => "VerificationEmojis",
+        Members(_) => "Members",
+        KeyBackupState(_) => "KeyBackupState",
+        RecoveryKey(_) => "RecoveryKey",
         Calendars(_) => "Calendars",
         CalendarEvent(_) => "CalendarEvent",
         Done { .. } => "Done",
@@ -587,10 +610,10 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        41,
+        45,
         "one Request per Backend and BackendFactory method"
     );
-    assert_eq!(distinct(&responses(), response_name), 16);
+    assert_eq!(distinct(&responses(), response_name), 19);
     assert_eq!(distinct(&datas(), data_name), 6);
     assert_eq!(distinct(&frames(), frame_name), 11);
     // Event is `non_exhaustive`: ten variants today (the verification one twice,

@@ -4,6 +4,7 @@ use whinchat_protocol::{BusyStatus, CalendarEvent, TimeRange};
 
 mod agenda;
 mod conflicts;
+mod edit;
 mod marker;
 mod nextcloud;
 mod settings;

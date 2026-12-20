@@ -16,9 +16,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, CHUNK_BYTES,
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
-    ConversationId, DataSheet, Error, Event, MAX_INLINE_BYTES, Mention, Message, MessageId,
-    OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
+    ConversationId, DataSheet, Error, Event, KeyBackupState, MAX_INLINE_BYTES, Member, Mention,
+    Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
+    VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -26,7 +27,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 4;
+pub const WIRE_VERSION: u32 = 6;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -267,6 +268,20 @@ pub enum Request {
         account: AccountId,
         verification: VerificationId,
     },
+    ListMembers {
+        account: AccountId,
+        conversation: ConversationId,
+    },
+    KeyBackupState {
+        account: AccountId,
+    },
+    EnableKeyBackup {
+        account: AccountId,
+    },
+    RestoreKeyBackup {
+        account: AccountId,
+        recovery_key: RecoveryKey,
+    },
     ListCalendars {
         account: AccountId,
     },
@@ -333,6 +348,10 @@ impl Request {
             | VerificationEmojis { account, .. }
             | ConfirmVerification { account, .. }
             | CancelVerification { account, .. }
+            | ListMembers { account, .. }
+            | KeyBackupState { account }
+            | EnableKeyBackup { account }
+            | RestoreKeyBackup { account, .. }
             | ListCalendars { account }
             | ListEvents { account, .. }
             | CreateEvent { account, .. }
@@ -370,6 +389,9 @@ pub enum Response {
     Presence(Presence),
     Security(SecurityInfo),
     VerificationEmojis(Vec<VerificationEmoji>),
+    Members(Vec<Member>),
+    KeyBackupState(KeyBackupState),
+    RecoveryKey(RecoveryKey),
     Calendars(Vec<Calendar>),
     CalendarEvent(CalendarEvent),
     /// A chunked list is complete; `total` items came in the data frames.

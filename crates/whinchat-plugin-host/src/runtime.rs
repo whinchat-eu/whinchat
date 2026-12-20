@@ -5,7 +5,7 @@
 //! * exports `memory`, `alloc(size: i32) -> i32` and `handle(ptr: i32, len: i32) -> i64`;
 //! * the host calls `alloc`, writes the request there, calls `handle`; the result packs
 //!   the response as `(ptr << 32) | len`;
-//! * imports are only those of [`crate::host`]; a module that imports anything else (WASI
+//! * imports are only those of [`whinchat_plugins::host`]; a module that imports anything else (WASI
 //!   included) does not instantiate.
 //!
 //! Every call gets a fresh instance (no state leaks between calls) with a fuel budget, an
@@ -23,12 +23,12 @@ use wasmtime::{
     Trap, TypedFunc,
 };
 
-use crate::host::{
+use whinchat_plugins::host::{
     ERR_DENIED, ERR_LIMIT, ERR_MEMORY, ERR_PROVIDER, ERR_TOO_LARGE, ERR_URL, HttpProvider,
     MAX_URL_BYTES, check_url,
 };
-use crate::manifest::{Manifest, Permission};
-use crate::registry::LoadedPlugin;
+use whinchat_plugins::manifest::{Manifest, Permission};
+use whinchat_plugins::registry::LoadedPlugin;
 
 const TICK: Duration = Duration::from_millis(10);
 
@@ -115,8 +115,16 @@ impl Runtime {
         // Small virtual reservation: the memory cap is the reservation, bounds are checked in code.
         c.memory_reservation(limits.memory_bytes as u64);
         c.memory_guard_size(64 * 1024);
+        // No memfd_create: the sandbox's call list has no use for an anonymous file.
+        c.memory_init_cow(false);
         c.wasm_multi_memory(false);
         c.wasm_memory64(false);
+        // Nothing the ABI needs: less compiler surface for a hostile module to reach (threads,
+        // exceptions and function references are not compiled into this build at all).
+        c.wasm_simd(false);
+        c.wasm_relaxed_simd(false);
+        c.wasm_tail_call(false);
+        c.wasm_gc(false);
         let engine = Engine::new(&c).map_err(|e| Error::Module(e.to_string()))?;
         let stop = Arc::new(AtomicBool::new(false));
         let ticker = {
@@ -143,13 +151,19 @@ impl Runtime {
         &self.limits
     }
 
-    /// Compiles the module of a plugin whose hash was checked by [`crate::scan`]. Binary
+    /// Compiles the module of a plugin whose hash was checked by [`whinchat_plugins::scan`]. Binary
     /// modules only (the text format is not compiled in).
     pub fn load(&self, plugin: &LoadedPlugin) -> Result<Plugin, Error> {
         self.load_bytes(plugin.manifest.clone(), &plugin.module)
     }
 
     pub fn load_bytes(&self, manifest: Manifest, module: &[u8]) -> Result<Plugin, Error> {
+        // Compiling costs about 50 us per function whatever its size (300 000 empty
+        // functions took 15 s), and cannot be interrupted: refuse before it starts.
+        match function_count(module) {
+            Some(n) if n <= MAX_FUNCTIONS => {}
+            _ => return Err(Error::Module("too many functions or not a module".into())),
+        }
         let module = Module::new(&self.engine, module).map_err(|e| Error::Module(short(&e)))?;
         Ok(Plugin { manifest, module })
     }
@@ -290,6 +304,44 @@ impl Plugin {
             fuel_used,
         })
     }
+}
+
+/// Most functions a module may define (a Rust plugin with a JSON parser has a few thousand).
+const MAX_FUNCTIONS: u32 = 10_000;
+
+/// The number of functions the module's function section declares (0 when it has none).
+/// `None` when the section headers do not parse as a binary module.
+fn function_count(wasm: &[u8]) -> Option<u32> {
+    fn leb(b: &[u8], at: &mut usize) -> Option<u32> {
+        let (mut v, mut shift) = (0u64, 0);
+        loop {
+            let byte = *b.get(*at)?;
+            *at += 1;
+            v |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return u32::try_from(v).ok();
+            }
+            shift += 7;
+            if shift >= 35 {
+                return None;
+            }
+        }
+    }
+    if wasm.get(..8)? != b"\0asm\x01\0\0\0" {
+        return None;
+    }
+    let mut at = 8;
+    while at < wasm.len() {
+        let id = wasm[at];
+        at += 1;
+        let size = leb(wasm, &mut at)? as usize;
+        let end = at.checked_add(size).filter(|e| *e <= wasm.len())?;
+        if id == 3 {
+            return leb(&wasm[..end], &mut at);
+        }
+        at = end;
+    }
+    Some(0)
 }
 
 fn short(e: &wasmtime::Error) -> String {

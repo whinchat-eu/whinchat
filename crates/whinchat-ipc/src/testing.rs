@@ -16,10 +16,10 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, CHUNK_BYTES, Calendar, CalendarEvent, CalendarEventId,
     CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
-    DataSheet, EndToEndInfo, Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage,
-    Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy,
-    Sender, SignInMethod, SignInOutcome, SignInPrompt, TimeRange, TransportInfo, Verification,
-    VerificationEmoji, VerificationId,
+    DataSheet, EndToEndInfo, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
+    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
+    Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInOutcome, SignInPrompt,
+    TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
 /// The account of [`FakeBackend`].
@@ -601,6 +601,65 @@ impl Backend for FakeBackend {
         Box::pin(async move {
             self.check(account)?;
             self.optional("cancel_verification", ())
+        })
+    }
+
+    fn list_members<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Member>>> {
+        self.note("list_members");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "list_members",
+                vec![Member {
+                    person: Person {
+                        id: AccountId("p0@example.invalid".into()),
+                        display_name: "Demo Person 0".into(),
+                        detail: None,
+                    },
+                    verification: Verification::Unverified,
+                }],
+            )
+        })
+    }
+
+    fn key_backup_state<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<KeyBackupState>> {
+        self.note("key_backup_state");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("key_backup_state", KeyBackupState::Disabled)
+        })
+    }
+
+    fn enable_key_backup<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<RecoveryKey>> {
+        self.note("enable_key_backup");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "enable_key_backup",
+                RecoveryKey::new("DEMO KEY 0000".into()),
+            )
+        })
+    }
+
+    fn restore_key_backup<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a RecoveryKey,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("restore_key_backup");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("restore_key_backup", ())
         })
     }
 

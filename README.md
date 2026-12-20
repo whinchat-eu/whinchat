@@ -56,9 +56,11 @@ What exists today:
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
-- Experimental and off by default: a shared read-only calendar view with an optional
-  Busy blocker and real-time sync between accounts (`docs/calendar.md`), a
-  WebAssembly plugin core without an interface (`docs/plugins.md`).
+- Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
+  Busy blocker and real-time sync between accounts, and optional editing of appointments
+  after a confirmation (`docs/calendar.md`), and
+  WebAssembly plugins that run in a sandboxed process of their own, with a settings page and a
+  permission dialog (`docs/plugins.md`).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English
@@ -151,8 +153,8 @@ and watches (`docs/ipc.md`); the interface holds no sign-in or token. Install
 packages and `cargo build` do): it is looked for there and never through `PATH`.
 Debug builds only: `WHINCHAT_HOST=<absolute path>` names it when it is somewhere
 else (for `cargo run -p whinchat-gui` without a workspace build), and `--in-process`
-(or `WHINCHAT_IN_PROCESS=1`) keeps the backends in the interface process for
-debugging. `whinchat --demo` always uses synthetic backends inside the process;
+(or `WHINCHAT_IN_PROCESS=1`, with `cargo run -p whinchat-gui --features in-process`)
+keeps the backends in the interface process for debugging. `whinchat --demo` always uses synthetic backends inside the process;
 `--demo --process starting|running|restarting|failed|stopped|mixed` shows the
 process states.
 

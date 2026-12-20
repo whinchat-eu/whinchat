@@ -12,6 +12,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | Release: checksum into `PKGBUILD`, regenerate `.SRCINFO` | `scripts/pkgbuild-checksum.sh` |
 | Everything above in one run, with checks (about 30 minutes) | `scripts/package-check.sh` |
 | Replace the placeholder repository URL (one command) | `scripts/set-repository-url.sh URL` |
+| Release tarball, checksums, signatures; readiness check | see `docs/releasing.md` |
 
 ## Flatpak (`packaging/flatpak`)
 
@@ -25,7 +26,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
   all `libQt6*` of both into one directory and a small `qmake-wrapper` script answers
   `QT_INSTALL_LIBS` with it (`CXXFLAGS=-I/app/include` adds the WebEngine headers). The crates
   `libdbus-sys` (vendored libdbus) and `openssl-sys` (system OpenSSL of the runtime) need
-  nothing else. `whinchat-gui`, `whinchat-host` and `whinchat-decoder` are built and installed (the
+  nothing else. `whinchat-gui`, `whinchat-host`, `whinchat-decoder` and `whinchat-plugin-host` (experimental plugins, off by default; wasmtime makes it about 11 MB) are built and installed (the
   GUI starts the other two from `/app/bin`); the CLI is not in the Flatpak.
 - Cargo runs offline from `cargo-sources.json` (vendored from `Cargo.lock`).
 
@@ -57,7 +58,7 @@ chosen by the user must come through the document portal.
 ### The app's own sandbox inside Flatpak
 
 Checked on the build machine inside a running Flatpak sandbox (kernel 7.x, Landlock
-ABI 11; the processes of `whinchat-host` and `whinchat-decoder` apply it to themselves,
+ABI 11; the processes of `whinchat-host`, `whinchat-decoder` and `whinchat-plugin-host` apply it to themselves,
 see `docs/sandbox.md`): `landlock_create_ruleset` works, and a `seccomp(SECCOMP_SET_MODE_FILTER)` filter
 installs on top of Flatpak's own filter (filters stack; the stricter result wins).
 Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `keyctl`,
@@ -76,7 +77,7 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
 
 ## Arch (`packaging/arch/PKGBUILD`)
 
-- `source` is the release tarball `https://github.com/whinchat/whinchat/archive/v$_tag.tar.gz`
+- `source` is the release tarball `https://github.com/whinchat-eu/whinchat/archive/v$_tag.tar.gz`
   (placeholder owner). `WHINCHAT_SOURCE_URL` replaces the URL for local tests.
 - The committed `sha256sums=('REPLACE_AT_RELEASE')` makes a build fail until the release
   step ran: tag, then `scripts/pkgbuild-checksum.sh`; commit `PKGBUILD` and `.SRCINFO`.

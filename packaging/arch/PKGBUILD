@@ -9,7 +9,7 @@ pkgrel=1
 pkgdesc='Multi-protocol desktop messenger (Qt Quick, Rust)'
 arch=('x86_64')
 url='https://whinchat.eu'
-_repo=https://github.com/whinchat/whinchat
+_repo=https://github.com/whinchat-eu/whinchat
 license=('GPL-3.0-or-later')
 # Checked with readelf -d on the built binaries: Qt (Gui, Qml, WebEngineQuick) and sqlite are
 # linked dynamically; TLS and libdbus are built in (vendored), so no openssl or libdbus.
@@ -45,7 +45,7 @@ prepare() {
 build() {
     cd "$(_dir)"
     _rustenv
-    cargo build --frozen --release -p whinchat-gui -p whinchat-host -p whinchat-decoder -p whinchat-cli
+    cargo build --frozen --release -p whinchat-gui -p whinchat-host -p whinchat-decoder -p whinchat-plugin-host -p whinchat-cli
 }
 
 check() {
@@ -63,6 +63,7 @@ package() {
     # The backends run in their own processes; whinchat looks for this next to itself.
     install -Dm755 target/release/whinchat-host "$pkgdir/usr/bin/whinchat-host"
     install -Dm755 target/release/whinchat-decoder "$pkgdir/usr/bin/whinchat-decoder"
+    install -Dm755 target/release/whinchat-plugin-host "$pkgdir/usr/bin/whinchat-plugin-host"
     install -Dm755 target/release/whinchat-cli "$pkgdir/usr/bin/whinchat-cli"
     install -Dm644 assets/linux/eu.whinchat.Whinchat.desktop \
         "$pkgdir/usr/share/applications/eu.whinchat.Whinchat.desktop"

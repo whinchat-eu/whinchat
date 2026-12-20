@@ -12,21 +12,10 @@ whinchat-protocol = { path = "../whinchat-protocol" }
 base64 = "0.23"
 directories = "6"
 futures = "0.3"
-keyring-core = "1"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
-
-# The credential store per platform, as in whinchat-backend-selfhosted.
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))'.dependencies]
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust", "vendored"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = "1"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-native-keyring-store = "1"
 
 [lints]
 workspace = true

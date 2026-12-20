@@ -9,8 +9,10 @@ Revision:  63b4564 (the state taken over from)
 Copyright: (c) 2026 Randy Northrup
 Licence:   MIT
 
-Where the code lives: `crates/whinchat-backend-corp/`. The files keep their
-original `SPDX-FileCopyrightText` and `SPDX-License-Identifier` lines.
+Where the code lives: `crates/whinchat-backend-corp/` (and `redact.rs` as the crate
+`crates/whinchat-redact/`, so the interface scrubs its log without linking the
+backend). The files keep their original `SPDX-FileCopyrightText` and
+`SPDX-License-Identifier` lines.
 
 ### Taken over
 

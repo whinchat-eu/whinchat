@@ -1,0 +1,301 @@
+//! Where the backends keep what they store, and which profile names they accept.
+//!
+//! These are plain path rules (no backend code runs): the front end names the
+//! staging folder of a backend's profile without linking that backend, and the
+//! backends use the same functions, so both always agree. The layout on disk is
+//! part of the contract with existing installations; `tests` pins it for every
+//! backend kind.
+//!
+//! | backend    | what                         | folder                                        |
+//! |------------|------------------------------|-----------------------------------------------|
+//! | `corp`     | config of a profile          | `<config>/whinchat[/profiles/<p>]`            |
+//! | `corp`     | staging                      | `<config>/whinchat[/profiles/<p>]/staging`    |
+//! | `talk`     | profile files                | `<config>/whinchat/talk/<p>.json`             |
+//! | `talk`     | staging                      | `<config>/whinchat/talk/staging/<p>`          |
+//! | `matrix`   | profile files                | `<config>/whinchat/matrix/<p>.json`           |
+//! | `matrix`   | stores and staging           | `<data>/whinchat/matrix/<p>`, `.../staging/<p>` |
+//! | `telegram` | markers and databases        | `<data>/whinchat/telegram/<p>.json`           |
+//! | `telegram` | staging                      | `<data>/whinchat/staging/<p>`                 |
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use directories::ProjectDirs;
+
+/// The name of the folder of the app below the config, data and state folders.
+pub const APP_DIR: &str = "whinchat";
+
+/// The folder below a profile's folder that holds the files a front end
+/// copies there before it sends them by path.
+pub const STAGING_DIR: &str = "staging";
+
+/// The longest profile name accepted.
+pub const MAX_PROFILE_LEN: usize = 64;
+
+fn project() -> Option<ProjectDirs> {
+    ProjectDirs::from("", "", APP_DIR)
+}
+
+// ---- profile names ----
+
+/// A corporate profile's name: lower-case letters, digits, `-` and `_` only, at
+/// most [`MAX_PROFILE_LEN`] long, and not a name Windows reserves for devices
+/// (it names a folder, a keyring entry and files, so never a path). Upper
+/// case is refused: file systems that ignore case (macOS, Windows) would
+/// give `Foo` and `foo` one folder but two keyring entries.
+#[must_use]
+pub fn valid_profile_name(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= MAX_PROFILE_LEN
+        && p.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && !is_device_name(p)
+}
+
+/// `CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9` and `LPT1`..`LPT9`: names
+/// Windows reserves, whatever their case (names here are lower case).
+fn is_device_name(p: &str) -> bool {
+    matches!(p, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|d| {
+            p.strip_prefix(d)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+        })
+}
+
+/// A Talk or Matrix profile's name: letters, digits, `-` and `_` (it names a file).
+#[must_use]
+pub fn valid_file_profile_name(p: &str) -> bool {
+    !p.is_empty()
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+// ---- the folders of the backends ----
+
+/// The corporate backend's config folder: `<config>/whinchat`.
+#[must_use]
+pub fn corp_base_dir() -> Option<PathBuf> {
+    project().map(|d| d.config_dir().to_path_buf())
+}
+
+/// A corporate profile's folder below `base` (`""` is the first account's: `base`
+/// itself). `None` for a name that is not a profile's, so nothing outside the
+/// profiles folder is ever named.
+#[must_use]
+pub fn corp_profile_dir_in(base: &Path, profile: &str) -> Option<PathBuf> {
+    if profile.is_empty() {
+        Some(base.to_path_buf())
+    } else {
+        valid_profile_name(profile).then(|| base.join("profiles").join(profile))
+    }
+}
+
+/// The folder where the Talk backend keeps its profile files: `<config>/whinchat/talk`.
+#[must_use]
+pub fn talk_dir() -> Option<PathBuf> {
+    project().map(|d| d.config_dir().join("talk"))
+}
+
+/// The folder where the Matrix backend keeps its profile files: `<config>/whinchat/matrix`.
+#[must_use]
+pub fn matrix_dir() -> Option<PathBuf> {
+    project().map(|d| d.config_dir().join("matrix"))
+}
+
+/// The parent of the Matrix stores of all profiles: `<data>/whinchat/matrix`.
+#[must_use]
+pub fn matrix_data_dir() -> Option<PathBuf> {
+    project().map(|d| d.data_dir().join("matrix"))
+}
+
+/// The Telegram backend's root: `<data>/whinchat`.
+#[must_use]
+pub fn telegram_root() -> Option<PathBuf> {
+    project().map(|d| d.data_dir().to_path_buf())
+}
+
+// ---- staging ----
+
+/// The staging folder of a Talk profile below the Talk folder `dir`:
+/// `<dir>/staging/<profile>`. `None` for a name that is not a profile's.
+#[must_use]
+pub fn talk_staging_in(dir: &Path, profile: &str) -> Option<PathBuf> {
+    valid_file_profile_name(profile).then(|| dir.join(STAGING_DIR).join(profile))
+}
+
+/// The staging folder of a Matrix profile below the Matrix data folder `data`:
+/// `<data>/staging/<profile>`. `None` for a name that is not a profile's.
+#[must_use]
+pub fn matrix_staging_in(data: &Path, profile: &str) -> Option<PathBuf> {
+    valid_file_profile_name(profile).then(|| data.join(STAGING_DIR).join(profile))
+}
+
+/// The staging folder of a Telegram profile below the Telegram root `root`:
+/// `<root>/staging/<profile>`. `None` for a name that is not a profile's.
+#[must_use]
+pub fn telegram_staging_in(root: &Path, profile: &str) -> Option<PathBuf> {
+    (valid_file_profile_name(profile) && profile.len() <= MAX_PROFILE_LEN)
+        .then(|| root.join(STAGING_DIR).join(profile))
+}
+
+/// The staging folder of `profile` of the backend `backend` (`corp`, `talk`,
+/// `matrix`, `telegram`; it need not exist), `None` for a backend without one or a name
+/// that is not a profile's. A front end copies a file there before it sends it
+/// by path, where the (sandboxed) host may read it.
+#[must_use]
+pub fn staging_path(backend: &str, profile: &str) -> Option<PathBuf> {
+    match backend {
+        "corp" => corp_profile_dir_in(&corp_base_dir()?, profile).map(|d| d.join(STAGING_DIR)),
+        "talk" => talk_staging_in(&talk_dir()?, profile),
+        "matrix" => matrix_staging_in(&matrix_data_dir()?, profile),
+        "telegram" => telegram_staging_in(&telegram_root()?, profile),
+        _ => None,
+    }
+}
+
+// ---- the state and runtime folders ----
+
+type Env<'a> = &'a dyn Fn(&str) -> Option<OsString>;
+
+fn var(env: Env, name: &str) -> Option<PathBuf> {
+    env(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// `$XDG_STATE_HOME/whinchat`, else `~/.local/state/whinchat`. None without either:
+/// The app never falls back to the shared temp folder for its state.
+#[must_use]
+pub fn state_dir() -> Option<PathBuf> {
+    state_dir_from(&|n| std::env::var_os(n))
+}
+
+/// `$XDG_RUNTIME_DIR/whinchat` (per-user, cleared at logout), else
+/// `state_dir()/run`: never the shared temp folder.
+#[must_use]
+pub fn runtime_dir() -> Option<PathBuf> {
+    runtime_dir_from(&|n| std::env::var_os(n))
+}
+
+/// [`state_dir`] for an environment given as a function.
+#[must_use]
+pub fn state_dir_from(env: Env) -> Option<PathBuf> {
+    var(env, "XDG_STATE_HOME")
+        .or_else(|| var(env, "HOME").map(|h| h.join(".local").join("state")))
+        .map(|b| b.join(APP_DIR))
+}
+
+/// [`runtime_dir`] for an environment given as a function.
+#[must_use]
+pub fn runtime_dir_from(env: Env) -> Option<PathBuf> {
+    var(env, "XDG_RUNTIME_DIR")
+        .map(|r| r.join(APP_DIR))
+        .or_else(|| state_dir_from(env).map(|d| d.join("run")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `f` with the XDG folders of this process pointed at fixed names; the
+    /// `directories` crate reads them at each call. One test only (the
+    /// environment is process-wide, so every test that reads it lives in it).
+    fn with_xdg<T>(f: impl FnOnce() -> T) -> T {
+        // SAFETY: the only test of this crate that touches these variables, and it
+        // puts them back; no other thread of this test binary reads them.
+        let keys = ["XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+        let old: Vec<_> = keys.iter().map(std::env::var_os).collect();
+        unsafe {
+            std::env::set_var("XDG_CONFIG_HOME", "/x/config");
+            std::env::set_var("XDG_DATA_HOME", "/x/data");
+        }
+        let r = f();
+        for (k, v) in keys.iter().zip(old) {
+            match v {
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
+            }
+        }
+        r
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_paths_of_every_backend_kind_are_pinned() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        with_xdg(|| {
+            // corp: the first account's folder, a named profile's, and their staging.
+            assert_eq!(corp_base_dir(), p("/x/config/whinchat"));
+            assert_eq!(staging_path("corp", ""), p("/x/config/whinchat/staging"));
+            assert_eq!(
+                staging_path("corp", "work-2"),
+                p("/x/config/whinchat/profiles/work-2/staging")
+            );
+            // talk
+            assert_eq!(talk_dir(), p("/x/config/whinchat/talk"));
+            assert_eq!(
+                staging_path("talk", "Home_1"),
+                p("/x/config/whinchat/talk/staging/Home_1")
+            );
+            // matrix: profile files in the config folder, stores and staging in the data folder.
+            assert_eq!(matrix_dir(), p("/x/config/whinchat/matrix"));
+            assert_eq!(matrix_data_dir(), p("/x/data/whinchat/matrix"));
+            assert_eq!(
+                staging_path("matrix", "Home_1"),
+                p("/x/data/whinchat/matrix/staging/Home_1")
+            );
+            // telegram keeps its markers, databases and staging below the data folder.
+            assert_eq!(telegram_root(), p("/x/data/whinchat"));
+            assert_eq!(
+                staging_path("telegram", "Home_1"),
+                p("/x/data/whinchat/staging/Home_1")
+            );
+            assert_eq!(
+                staging_path("telegram", &"a".repeat(MAX_PROFILE_LEN + 1)),
+                None
+            );
+            assert_eq!(staging_path("unknown", "a"), None);
+            // A name that is not a profile's names no path at all.
+            for bad in ["..", "a/b", "A", "con", "a.b", "x\0"] {
+                assert_eq!(staging_path("corp", bad), None, "{bad:?}");
+            }
+            for bad in ["", "..", "a/b", "a b", "a.b"] {
+                assert_eq!(staging_path("talk", bad), None, "{bad:?}");
+                assert_eq!(staging_path("matrix", bad), None, "{bad:?}");
+                assert_eq!(staging_path("telegram", bad), None, "{bad:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn profile_names_follow_their_rules() {
+        assert!(valid_profile_name("work_1-a"));
+        assert!(valid_profile_name(&"a".repeat(MAX_PROFILE_LEN)));
+        assert!(!valid_profile_name(&"a".repeat(MAX_PROFILE_LEN + 1)));
+        assert!(!valid_profile_name("Work"));
+        assert!(!valid_profile_name("com1"));
+        assert!(valid_file_profile_name("Work_1"));
+        assert!(!valid_file_profile_name(""));
+    }
+
+    #[test]
+    fn the_state_and_runtime_folders_follow_xdg() {
+        let none = |_: &str| None;
+        assert_eq!(state_dir_from(&none), None);
+        assert_eq!(runtime_dir_from(&none), None);
+        let home = |n: &str| (n == "HOME").then(|| OsString::from("/h"));
+        assert_eq!(
+            state_dir_from(&home),
+            Some(PathBuf::from("/h/.local/state/whinchat"))
+        );
+        assert_eq!(
+            runtime_dir_from(&home),
+            Some(PathBuf::from("/h/.local/state/whinchat/run"))
+        );
+        let xdg = |n: &str| match n {
+            "XDG_STATE_HOME" => Some(OsString::from("/s")),
+            "XDG_RUNTIME_DIR" => Some(OsString::from("/r")),
+            _ => None,
+        };
+        assert_eq!(state_dir_from(&xdg), Some(PathBuf::from("/s/whinchat")));
+        assert_eq!(runtime_dir_from(&xdg), Some(PathBuf::from("/r/whinchat")));
+    }
+}
