@@ -41,6 +41,7 @@ mod quick;
 mod rules;
 mod sched;
 mod searchwho;
+mod settingsage;
 mod settingsio;
 mod stepwise;
 mod sync;

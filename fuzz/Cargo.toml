@@ -21,6 +21,12 @@ url = "2"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 getrandom = "0.4"
 zeroize = "1"
+# The encrypted settings file (core/agefile.rs and the reader of core/backup.rs).
+sha2 = "0.11"
+base64 = "0.23"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+hkdf = "0.13"
+hmac = "0.13"
 whinchat-protocol = { path = "../crates/whinchat-protocol" }
 whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
@@ -160,6 +166,13 @@ bench = false
 [[bin]]
 name = "search_query"
 path = "fuzz_targets/search_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "age_import"
+path = "fuzz_targets/age_import.rs"
 test = false
 doc = false
 bench = false

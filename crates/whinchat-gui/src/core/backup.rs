@@ -9,6 +9,12 @@
 //! a file become placeholders that wait for a sign-in), remove or sign out an
 //! account, or switch on `allowUnprotected`.
 //!
+//! The file can be written as plain JSON or encrypted: the same JSON inside an age file
+//! (`agefile.rs`, passphrase mode, opens with the `age` tool). The importer tells the two
+//! apart by the first line. A file is parsed in two layers: [`FileInfo`] (its version, the
+//! entries this program does not know, which are ignored and listed), and [`select`] (which
+//! sections of the preview the person wants).
+//!
 //! An import is two steps: [`plan`] works out what would change (and shows
 //! it), applying it is the caller's business, in one step, after the person
 //! agreed. The previous state is kept as a [`Backup`] for one undo.
@@ -19,13 +25,20 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::agefile::{self, Passphrase};
 use super::settings::Settings;
 use super::store::{self, AccountMeta, Area, StoreData};
 
 pub const FORMAT: &str = "whinchat-settings";
 pub const VERSION: u64 = 1;
-/// The most an import reads.
+/// The most an import reads of the settings themselves (the JSON text).
 pub const MAX_BYTES: u64 = 256 * 1024;
+/// The most an import reads of a file: the settings plus what the age format adds.
+pub const MAX_FILE_BYTES: u64 = MAX_BYTES + 16 * 1024;
+/// The steps that bring an older file up to [`VERSION`]: entry `n` changes the JSON of version
+/// `n + 1` into version `n + 2`. There is no older version yet.
+const MIGRATIONS: &[fn(&mut Value)] = &[];
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 const BACKUP_FORMAT: &str = "whinchat-settings-backup";
 
 /// Why a file was not used; the interface shows `settings-io-error-<key>`.
@@ -43,6 +56,38 @@ pub enum Error {
     NoBackup,
     /// Writing failed.
     Write,
+    /// An encrypted file and no passphrase yet.
+    NeedPassphrase,
+    /// The passphrase does not open the file.
+    WrongPassphrase,
+    /// A new file asks for a passphrase of at least [`agefile::MIN_PASSPHRASE_CHARS`] characters.
+    WeakPassphrase,
+    /// An age file this program cannot read (not a passphrase file, damaged header).
+    AgeFormat,
+    /// The file asks for more key work than an import allows.
+    WorkFactor,
+    /// The encrypted file is damaged or was changed.
+    Corrupt,
+    /// Not enough memory for the key work, or no random numbers.
+    Resources,
+    /// Every section of the preview is switched off.
+    NothingSelected,
+}
+
+impl From<agefile::Error> for Error {
+    fn from(e: agefile::Error) -> Self {
+        match e {
+            agefile::Error::NotAge | agefile::Error::Unsupported | agefile::Error::BadHeader => {
+                Self::AgeFormat
+            }
+            agefile::Error::WorkFactor => Self::WorkFactor,
+            agefile::Error::WrongPassphrase => Self::WrongPassphrase,
+            agefile::Error::Corrupt => Self::Corrupt,
+            agefile::Error::TooBig => Self::TooBig,
+            agefile::Error::WeakPassphrase => Self::WeakPassphrase,
+            agefile::Error::Resources => Self::Resources,
+        }
+    }
 }
 
 impl Error {
@@ -54,6 +99,14 @@ impl Error {
             Self::TooNew => "too-new",
             Self::NoBackup => "no-backup",
             Self::Write => "write",
+            Self::NeedPassphrase => "need-passphrase",
+            Self::WrongPassphrase => "wrong-passphrase",
+            Self::WeakPassphrase => "weak-passphrase",
+            Self::AgeFormat => "age-format",
+            Self::WorkFactor => "work-factor",
+            Self::Corrupt => "corrupt",
+            Self::Resources => "resources",
+            Self::NothingSelected => "nothing-selected",
         }
     }
 }
@@ -92,6 +145,17 @@ pub fn export(settings: &Settings, store: &StoreData) -> String {
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
+/// An export as an age file under the passphrase (at least
+/// [`agefile::MIN_PASSPHRASE_CHARS`] characters). The JSON text is wiped after use.
+pub fn export_encrypted(
+    settings: &Settings,
+    store: &StoreData,
+    passphrase: &Passphrase,
+) -> Result<Vec<u8>, Error> {
+    let text = zeroize::Zeroizing::new(export(settings, store));
+    Ok(agefile::encrypt(text.as_bytes(), passphrase.as_str())?)
+}
+
 // ---- import: reading ----
 
 /// What a file holds, checked and cleaned. Accounts are metadata only.
@@ -109,7 +173,9 @@ pub struct FileAccount {
     pub meta: AccountMeta,
 }
 
-/// Reads at most [`MAX_BYTES`] of a file.
+/// Reads at most [`MAX_BYTES`] of a file (the plain-text reader; the program reads with
+/// [`read_bytes`]).
+#[cfg(test)]
 pub fn read_file(path: &Path) -> Result<String, Error> {
     let f = std::fs::File::open(path).map_err(|_| Error::Unreadable)?;
     if !f.metadata().is_ok_and(|m| m.is_file()) {
@@ -125,10 +191,140 @@ pub fn read_file(path: &Path) -> Result<String, Error> {
     String::from_utf8(buf).map_err(|_| Error::NotOurs)
 }
 
+/// Reads at most [`MAX_FILE_BYTES`] of a file, whatever it is.
+pub fn read_bytes(path: &Path) -> Result<Vec<u8>, Error> {
+    let f = std::fs::File::open(path).map_err(|_| Error::Unreadable)?;
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(Error::Unreadable);
+    }
+    let mut buf = Vec::new();
+    f.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| Error::Unreadable)?;
+    if buf.len() as u64 > MAX_FILE_BYTES {
+        return Err(Error::TooBig);
+    }
+    Ok(buf)
+}
+
+/// Whether the bytes are an encrypted export (an age file).
+pub fn is_encrypted(bytes: &[u8]) -> bool {
+    agefile::is_age(bytes)
+}
+
+/// Reads a file's bytes, plain or encrypted. An encrypted file needs the passphrase
+/// (`NeedPassphrase` without one); the decrypted text is wiped after it was parsed.
+pub fn parse_bytes(
+    bytes: &[u8],
+    passphrase: Option<&Passphrase>,
+    lang: Option<&str>,
+) -> Result<(Parsed, FileInfo), Error> {
+    if is_encrypted(bytes) {
+        let Some(p) = passphrase else {
+            return Err(Error::NeedPassphrase);
+        };
+        // The work factor of the file is bounded before any key is derived.
+        let plain = agefile::decrypt(bytes, p.as_str(), agefile::MAX_LOG_N, MAX_BYTES as usize)?;
+        let text = std::str::from_utf8(&plain).map_err(|_| Error::NotOurs)?;
+        let (parsed, mut info) = parse_with_info(text, lang)?;
+        info.encrypted = true;
+        return Ok((parsed, info));
+    }
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(Error::TooBig);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::NotOurs)?;
+    parse_with_info(text, lang)
+}
+
+/// What a file says about itself besides its settings.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileInfo {
+    /// The version the file was written as (before it was brought up to [`VERSION`]).
+    pub version: u64,
+    /// Arrived as an encrypted file.
+    pub encrypted: bool,
+    /// How many entries the file has that this program does not know (they are ignored).
+    pub unknown: usize,
+    /// The first of their names, as `where.name`, shortened and without control characters.
+    pub unknown_names: Vec<String>,
+}
+
+const KNOWN_TOP: &[&str] = &["format", "version", "gui", "areas", "accounts"];
+const KNOWN_ACCOUNT: &[&str] = &[
+    "ref",
+    "backend",
+    "server",
+    "label",
+    "abbr",
+    "color",
+    "area",
+    "allowUnprotected",
+    "readReceipts",
+    "typingIndicator",
+    "disabledFeatures",
+    "syncOut",
+    "syncIn",
+];
+/// The names of the unknown entries that are kept for display.
+const MAX_UNKNOWN_NAMES: usize = 8;
+
+fn unknown_entries(v: &Value, known_gui: &Value) -> (usize, Vec<String>) {
+    let (mut n, mut names) = (0, Vec::new());
+    let mut note = |scope: &str, key: &str| {
+        n += 1;
+        if names.len() < MAX_UNKNOWN_NAMES {
+            let key: String = key.chars().filter(|c| !c.is_control()).take(40).collect();
+            names.push(format!("{scope}.{key}"));
+        }
+    };
+    if let Some(o) = v.as_object() {
+        for k in o.keys().filter(|k| !KNOWN_TOP.contains(&k.as_str())) {
+            note("file", k);
+        }
+    }
+    if let (Some(o), Some(known)) = (
+        v.get("gui").and_then(Value::as_object),
+        known_gui.as_object(),
+    ) {
+        // `alarm` and `focus` are known but never imported: they count as ignored too.
+        for k in o
+            .keys()
+            .filter(|k| !known.contains_key(*k) || matches!(k.as_str(), "alarm" | "focus"))
+        {
+            note("gui", k);
+        }
+    }
+    for a in array(v, "accounts") {
+        if let Some(o) = a.as_object() {
+            for k in o.keys().filter(|k| !KNOWN_ACCOUNT.contains(&k.as_str())) {
+                note("accounts", k);
+            }
+        }
+    }
+    (n, names)
+}
+
+/// Brings the JSON of an older version up to the current one, one step at a time.
+fn migrate_with(v: &mut Value, from: u64, steps: &[fn(&mut Value)]) {
+    for step in steps
+        .iter()
+        .skip(usize::try_from(from.saturating_sub(1)).unwrap_or(usize::MAX))
+    {
+        step(v);
+    }
+}
+
 /// Tolerant: unknown keys are ignored, a broken item is skipped, a wrong
 /// value falls back to its default. Strict about identity: the format name
 /// and the version.
+#[cfg(test)]
 pub fn parse(text: &str, lang: Option<&str>) -> Result<Parsed, Error> {
+    parse_with_info(text, lang).map(|(p, _)| p)
+}
+
+/// [`parse`], and what the file says about itself.
+pub fn parse_with_info(text: &str, lang: Option<&str>) -> Result<(Parsed, FileInfo), Error> {
     if text.len() as u64 > MAX_BYTES {
         return Err(Error::TooBig);
     }
@@ -144,6 +340,9 @@ pub fn parse(text: &str, lang: Option<&str>) -> Result<Parsed, Error> {
     if version > VERSION {
         return Err(Error::TooNew);
     }
+    let mut v = v;
+    migrate_with(&mut v, version, MIGRATIONS);
+    let (unknown, unknown_names) = unknown_entries(&v, &Settings::defaults(None).to_value());
     let settings = Settings::from_value(v.get("gui").unwrap_or(&Value::Null), lang);
     let mut areas: Vec<Area> = Vec::new();
     for a in array(&v, "areas") {
@@ -173,11 +372,19 @@ pub fn parse(text: &str, lang: Option<&str>) -> Result<Parsed, Error> {
             accounts.push(acc);
         }
     }
-    Ok(Parsed {
-        settings,
-        areas,
-        accounts,
-    })
+    Ok((
+        Parsed {
+            settings,
+            areas,
+            accounts,
+        },
+        FileInfo {
+            version,
+            encrypted: false,
+            unknown,
+            unknown_names,
+        },
+    ))
 }
 
 fn array<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
@@ -511,6 +718,101 @@ fn account_item(m: &AccountMeta, change: Change, fields: &str) -> Item {
     }
 }
 
+// ---- the sections of an import ----
+
+/// Which of the three sections of a file the person wants to apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sections {
+    pub settings: bool,
+    pub areas: bool,
+    pub accounts: bool,
+}
+
+impl Default for Sections {
+    fn default() -> Self {
+        Self {
+            settings: true,
+            areas: true,
+            accounts: true,
+        }
+    }
+}
+
+impl Sections {
+    /// Sets one section by its group name; `false` for an unknown name.
+    pub fn set(&mut self, name: &str, on: bool) -> bool {
+        match name {
+            "settings" => self.settings = on,
+            "areas" => self.areas = on,
+            "accounts" => self.accounts = on,
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn any(self) -> bool {
+        self.settings || self.areas || self.accounts
+    }
+
+    fn has(self, group: &str) -> bool {
+        match group {
+            "settings" => self.settings,
+            "areas" => self.areas,
+            "accounts" => self.accounts,
+            _ => false,
+        }
+    }
+}
+
+/// The file with the sections that are switched off replaced by what exists now, so that
+/// [`plan`] finds nothing to change there. Accounts that are switched off are left out
+/// (an import never removes one).
+pub fn select(file: &Parsed, current: (&Settings, &StoreData), sections: Sections) -> Parsed {
+    Parsed {
+        settings: if sections.settings {
+            file.settings.clone()
+        } else {
+            current.0.clone()
+        },
+        areas: if sections.areas {
+            file.areas.clone()
+        } else {
+            current.1.areas.clone()
+        },
+        accounts: if sections.accounts {
+            file.accounts.clone()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// A file that was read and waits for the person to apply it or cancel.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub name: String,
+    pub parsed: Parsed,
+    pub info: FileInfo,
+    pub sections: Sections,
+}
+
+/// What the preview shows besides the list: the file's own facts, which sections are on, and
+/// how many changes each one has in the whole file.
+pub struct Extra<'a> {
+    pub info: &'a FileInfo,
+    pub sections: Sections,
+    /// Changes per section in the whole file: settings, areas, accounts.
+    pub available: [usize; 3],
+}
+
+impl Plan {
+    /// The number of changes per group: settings, areas, accounts.
+    pub fn per_group(&self) -> [usize; 3] {
+        ["settings", "areas", "accounts"]
+            .map(|g| self.items.iter().filter(|i| i.group == g).count())
+    }
+}
+
 // ---- what the interface is told ----
 
 /// The JSON of `App.backupJson`. `state` is `idle`, `exported`, `preview`,
@@ -521,6 +823,19 @@ pub fn view_json(
     file: &str,
     plan: Option<&Plan>,
     can_undo: bool,
+) -> String {
+    view_json_with(state, error, file, plan, can_undo, None)
+}
+
+/// [`view_json`] with the facts of the file and its sections (`encrypted`, `fileVersion`,
+/// `currentVersion`, `unknown`, `unknownNames`, `sections`).
+pub fn view_json_with(
+    state: &str,
+    error: Option<Error>,
+    file: &str,
+    plan: Option<&Plan>,
+    can_undo: bool,
+    extra: Option<&Extra<'_>>,
 ) -> String {
     let items: Vec<Value> = plan.map_or_else(Vec::new, |p| {
         p.items
@@ -534,7 +849,19 @@ pub fn view_json(
             .collect()
     });
     let count = |c| plan.map_or(0, |p| p.count(c));
+    let facts = extra.map_or(Value::Null, |e| {
+        let sec = |name: &str, i: usize| json!({"name": name, "on": e.sections.has(name), "changes": e.available[i]});
+        json!({
+            "encrypted": e.info.encrypted, "fileVersion": e.info.version,
+            "currentVersion": VERSION, "unknown": e.info.unknown,
+            "unknownNames": e.info.unknown_names,
+            "sections": [sec("settings", 0), sec("areas", 1), sec("accounts", 2)],
+        })
+    });
     json!({
+        // Every view differs from the one before, so the interface sees a repeated answer.
+        "seq": SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        "facts": facts,
         "state": state, "error": error.map_or("", Error::key), "file": file,
         "counts": {
             "added": count(Change::Added), "changed": count(Change::Changed),
@@ -663,6 +990,15 @@ mod tests {
             (v["format"].as_str(), v["version"].as_u64()),
             (Some("whinchat-settings"), Some(1))
         );
+        assert_only_allowed_keys(&text);
+        // An export does not hold what this program does not know.
+        assert_eq!(parse_with_info(&text, None).unwrap().1.unknown, 0);
+    }
+
+    /// Every key of an export, at every depth, is on the allow list, and none smells like a secret
+    /// or like content (tokens, passwords, keys, caches, messages, drafts).
+    fn assert_only_allowed_keys(text: &str) {
+        let v: Value = serde_json::from_str(text).unwrap();
         // Every key of the file, at every depth, is on the allow list.
         let allowed: BTreeSet<&str> = [
             "format",
@@ -998,5 +1334,305 @@ mod tests {
             undone.accounts[0], st.accounts[0],
             "area and flags as before"
         );
+    }
+
+    const PASS: &str = "correct horse battery staple";
+
+    fn pass(p: &str) -> Passphrase {
+        Passphrase::new(p.to_string())
+    }
+
+    #[test]
+    fn an_encrypted_export_is_an_age_file_with_the_same_content_and_only_allowed_keys() {
+        let (s, st) = sample();
+        let bytes = export_encrypted(&s, &st, &pass(PASS)).unwrap();
+        assert!(is_encrypted(&bytes) && !is_encrypted(export(&s, &st).as_bytes()));
+        // Nothing of the content shows in the file.
+        let raw = String::from_utf8_lossy(&bytes).to_lowercase();
+        for word in ["work", "dark", "chat.example.invalid", "gifs", "theme"] {
+            assert!(!raw.contains(word), "{word}");
+        }
+        let plain = agefile::decrypt(&bytes, PASS, agefile::MAX_LOG_N, 1 << 20).unwrap();
+        assert_eq!(std::str::from_utf8(&plain).unwrap(), export(&s, &st));
+        assert_only_allowed_keys(std::str::from_utf8(&plain).unwrap());
+        // Reading it back gives the settings that were written.
+        let (parsed, info) = parse_bytes(&bytes, Some(&pass(PASS)), Some("en")).unwrap();
+        assert_eq!(parsed.settings, s);
+        assert!(info.encrypted && info.version == 1 && info.unknown == 0);
+        // Too weak a passphrase makes no file.
+        for weak in ["", "short", "12345678901"] {
+            assert_eq!(
+                export_encrypted(&s, &st, &pass(weak)),
+                Err(Error::WeakPassphrase)
+            );
+        }
+    }
+
+    #[test]
+    fn an_encrypted_file_needs_the_right_passphrase_and_is_never_read_as_text() {
+        let (s, st) = sample();
+        let bytes = export_encrypted(&s, &st, &pass(PASS)).unwrap();
+        assert_eq!(
+            parse_bytes(&bytes, None, None).unwrap_err(),
+            Error::NeedPassphrase
+        );
+        assert_eq!(
+            parse_bytes(&bytes, Some(&pass("another passphrase")), None).unwrap_err(),
+            Error::WrongPassphrase
+        );
+        // Anything that is damaged is refused, not half read.
+        for cut in [10, 60, bytes.len() / 2, bytes.len() - 1] {
+            assert!(
+                parse_bytes(&bytes[..cut], Some(&pass(PASS)), None).is_err(),
+                "{cut}"
+            );
+        }
+        for at in 0..bytes.len() {
+            let mut t = bytes.clone();
+            t[at] ^= 0x01;
+            // The work factor digit may now ask for more than a test wants: cap it by the file.
+            if let Ok(h) = agefile::parse_header(&t)
+                && h.log_n > 12
+            {
+                assert_eq!(
+                    parse_bytes(&t, Some(&pass(PASS)), None).unwrap_err(),
+                    Error::WorkFactor
+                );
+                continue;
+            }
+            assert!(
+                parse_bytes(&t, Some(&pass(PASS)), None).is_err(),
+                "byte {at}"
+            );
+        }
+        // The text inside must be ours: a foreign or too new file in a valid age file is refused.
+        let inside = |text: &str| {
+            let b = agefile::encrypt(text.as_bytes(), PASS).unwrap();
+            parse_bytes(&b, Some(&pass(PASS)), None).unwrap_err()
+        };
+        assert_eq!(inside("{}"), Error::NotOurs);
+        assert_eq!(
+            inside(r#"{"format":"whinchat-settings","version":2}"#),
+            Error::TooNew
+        );
+        assert_eq!(inside("not json"), Error::NotOurs);
+        let huge = format!(
+            r#"{{"format":"whinchat-settings","version":1,"x":"{}"}}"#,
+            "a".repeat(300_000)
+        );
+        assert_eq!(
+            inside(&huge),
+            Error::TooBig,
+            "the plain text is bounded too"
+        );
+        // The plain path: too big, and not text.
+        assert_eq!(
+            parse_bytes(&vec![b' '; MAX_BYTES as usize + 1], None, None).unwrap_err(),
+            Error::TooBig
+        );
+        assert_eq!(
+            parse_bytes(&[0xff, 0xfe], None, None).unwrap_err(),
+            Error::NotOurs
+        );
+        // A work factor of 23 is refused as it is read, without the key work.
+        let mut t = bytes.clone();
+        let h = agefile::parse_header(&t).unwrap();
+        let text =
+            String::from_utf8_lossy(&t[..h.body]).replacen(&format!(" {}\n", h.log_n), " 23\n", 1);
+        let mut patched = text.into_bytes();
+        patched.extend_from_slice(&t.split_off(h.body));
+        assert_eq!(
+            parse_bytes(&patched, Some(&pass(PASS)), None).unwrap_err(),
+            Error::WorkFactor
+        );
+    }
+
+    #[test]
+    fn files_are_read_with_a_bound() {
+        let dir =
+            std::env::temp_dir().join(format!("whinchat-backup-bound-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big");
+        std::fs::write(&big, vec![0u8; MAX_FILE_BYTES as usize + 1]).unwrap();
+        assert_eq!(read_bytes(&big).unwrap_err(), Error::TooBig);
+        let ok = dir.join("ok");
+        std::fs::write(&ok, vec![0u8; MAX_FILE_BYTES as usize]).unwrap();
+        assert_eq!(read_bytes(&ok).unwrap().len() as u64, MAX_FILE_BYTES);
+        assert_eq!(read_bytes(&dir).unwrap_err(), Error::Unreadable);
+        assert_eq!(
+            read_bytes(&dir.join("missing")).unwrap_err(),
+            Error::Unreadable
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn entries_this_program_does_not_know_are_counted_and_named() {
+        let text = r#"{"format":"whinchat-settings","version":1,"extra":1,"other":{},
+            "gui":{"theme":"dark","newPref":true,"alarm":{},"na\nme":1},
+            "accounts":[{"backend":"corp","token":"x","label":"A"},{"backend":"corp","password":"y","server":"s.example.invalid"}]}"#;
+        let (parsed, info) = parse_with_info(text, None).unwrap();
+        assert_eq!(parsed.settings.theme, "dark");
+        assert_eq!(info.version, 1);
+        // extra, other, newPref, alarm (known but never imported), na\nme, token, password.
+        assert_eq!(info.unknown, 7);
+        assert!(info.unknown_names.contains(&"file.extra".to_string()));
+        assert!(info.unknown_names.contains(&"accounts.token".to_string()));
+        assert!(
+            info.unknown_names.contains(&"gui.name".to_string()),
+            "control characters are dropped"
+        );
+        // The values of unknown entries are never read.
+        assert_eq!(parsed.accounts.len(), 2);
+        assert!(
+            !format!("{parsed:?}").contains("\"x\"") && !format!("{parsed:?}").contains("password")
+        );
+        // The list of names is bounded.
+        let many: String = (0..100).map(|i| format!(r#","k{i}":1"#)).collect();
+        let big = format!(r#"{{"format":"whinchat-settings","version":1{many}}}"#);
+        let (_, info) = parse_with_info(&big, None).unwrap();
+        assert_eq!(
+            (info.unknown, info.unknown_names.len()),
+            (100, MAX_UNKNOWN_NAMES)
+        );
+    }
+
+    #[test]
+    fn older_versions_are_brought_up_step_by_step() {
+        fn one(v: &mut Value) {
+            let mut steps = v["steps"].as_array().cloned().unwrap_or_default();
+            steps.push(json!("one"));
+            v["steps"] = Value::Array(steps);
+        }
+        fn two(v: &mut Value) {
+            let mut steps = v["steps"].as_array().cloned().unwrap_or_default();
+            steps.push(json!("two"));
+            v["steps"] = Value::Array(steps);
+        }
+        let run = |from: u64| {
+            let mut v = json!({});
+            migrate_with(&mut v, from, &[one, two]);
+            v["steps"].clone()
+        };
+        assert_eq!(run(1), json!(["one", "two"]));
+        assert_eq!(run(2), json!(["two"]));
+        assert_eq!(run(3), Value::Null);
+        assert_eq!(run(0), json!(["one", "two"]));
+        assert_eq!(run(u64::MAX), Value::Null);
+        // The table matches the version the program writes.
+        assert_eq!(MIGRATIONS.len() as u64 + 1, VERSION);
+    }
+
+    #[test]
+    fn sections_switch_whole_groups_of_the_preview_off() {
+        let (cur_s, cur_st) = sample();
+        let mut file_s = cur_s.clone();
+        file_s.theme = "light".into();
+        let file = Parsed {
+            settings: file_s,
+            areas: vec![Area {
+                id: "n".into(),
+                name: "New".into(),
+            }],
+            accounts: vec![FileAccount {
+                source_ref: String::new(),
+                meta: {
+                    let mut m = account("x", "Newcomer");
+                    m.backend = "talk".into();
+                    m.server = Some("other.example.invalid".into());
+                    m
+                },
+            }],
+        };
+        let plan_of = |s: Sections| {
+            let chosen = select(&file, (&cur_s, &cur_st), s);
+            plan((&cur_s, &cur_st), &chosen, &mut counter())
+        };
+        let all = plan_of(Sections::default());
+        let [settings, areas, accounts] = all.per_group();
+        assert!(settings > 0 && areas > 0 && accounts > 0);
+        let only = |on: &str| {
+            let mut s = Sections {
+                settings: false,
+                areas: false,
+                accounts: false,
+            };
+            s.set(on, true);
+            plan_of(s)
+        };
+        assert_eq!(only("settings").per_group(), [settings, 0, 0]);
+        assert_eq!(only("accounts").per_group()[0..2], [0, 0]);
+        // Without the areas, the areas that exist stay (and the accounts keep theirs).
+        let no_areas = plan_of(Sections {
+            areas: false,
+            ..Sections::default()
+        });
+        assert_eq!(no_areas.store.areas, cur_st.areas);
+        assert_eq!(no_areas.per_group()[1], 0);
+        // Without the accounts the existing ones are untouched and no placeholder is made.
+        // (With the areas on, an account of a removed area loses it, as in any import.)
+        let no_accounts = plan_of(Sections {
+            accounts: false,
+            areas: false,
+            ..Sections::default()
+        });
+        assert_eq!(no_accounts.store.accounts, cur_st.accounts);
+        assert_eq!(no_accounts.per_group()[2], 0);
+        // Nothing on means nothing to do.
+        let none = plan_of(Sections {
+            settings: false,
+            areas: false,
+            accounts: false,
+        });
+        assert!(none.items.is_empty());
+        assert_eq!(none.settings, cur_s);
+        assert_eq!(none.store, cur_st);
+        let mut s = Sections::default();
+        assert!(!s.set("nonsense", false) && s.any());
+    }
+
+    #[test]
+    fn the_view_tells_the_file_and_the_sections() {
+        let (s, st) = sample();
+        let (parsed, mut info) = parse_with_info(&export(&s, &st), None).unwrap();
+        info.encrypted = true;
+        let plan = plan((&s, &st), &parsed, &mut counter());
+        let extra = Extra {
+            info: &info,
+            sections: Sections {
+                areas: false,
+                ..Sections::default()
+            },
+            available: plan.per_group(),
+        };
+        let v: Value = serde_json::from_str(&view_json_with(
+            "preview",
+            None,
+            "f.age",
+            Some(&plan),
+            false,
+            Some(&extra),
+        ))
+        .unwrap();
+        assert_eq!(v["facts"]["encrypted"], true);
+        assert_eq!(
+            v["facts"]["sections"][1],
+            json!({"name": "areas", "on": false, "changes": 0})
+        );
+        let plain: Value = serde_json::from_str(&view_json("idle", None, "", None, false)).unwrap();
+        assert_eq!(plain["facts"], Value::Null);
+        // Every new error has a key the interface knows.
+        for e in [
+            Error::NeedPassphrase,
+            Error::WrongPassphrase,
+            Error::WeakPassphrase,
+            Error::AgeFormat,
+            Error::WorkFactor,
+            Error::Corrupt,
+            Error::Resources,
+            Error::NothingSelected,
+        ] {
+            assert!(!e.key().is_empty() && !e.key().contains(' '));
+        }
     }
 }

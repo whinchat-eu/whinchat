@@ -72,6 +72,10 @@ keyring-core = "1"
 # The app-lock passphrase (core/applock.rs): PBKDF2-HMAC-SHA-256, already in the tree through
 # the keyring stores; no new crate. Argon2 is not in the tree.
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+# The encrypted settings export (core/agefile.rs): the age v1 passphrase format by hand, from parts
+# that are in the tree already (ChaCha20-Poly1305, SHA-2, PBKDF2 above); scrypt is written in the file.
+hkdf = "0.13"
+hmac = "0.13"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # The credential store per platform, as the backends use it (see their Cargo.toml).

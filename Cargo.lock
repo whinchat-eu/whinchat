@@ -7123,6 +7123,8 @@ dependencies = [
  "flate2",
  "futures",
  "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
  "keyring-core",
  "pbkdf2",
  "reqwest",

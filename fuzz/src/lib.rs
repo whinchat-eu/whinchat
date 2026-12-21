@@ -142,6 +142,43 @@ pub fn fuzz_search(data: &[u8]) {
     let _ = idx.people(&f.accounts, query, 10);
 }
 
+/// The encrypted settings file (`core/agefile.rs`) and the reader of settings files
+/// (`core/backup.rs`); the latter reaches `settings`, `store` and `agefile` as `super::`.
+pub mod age_import;
+
+/// One run of the settings-import fuzz target. Plain input goes to the settings reader; an age
+/// header goes to the header parser and to `decrypt` with a small work limit (a header with a
+/// big work factor must be refused before any key work, and the run itself must stay cheap); and
+/// the input as plain text is sealed with a cheap factor and must come back unchanged and
+/// then be read by the settings reader like any file.
+pub fn fuzz_age_import(data: &[u8]) {
+    use age_import::{agefile, backup};
+    const PASS: &str = "fuzz passphrase, long enough";
+    let _ = agefile::parse_header(data);
+    let _ = agefile::is_age(data);
+    // Limit 6: a header asking for more is refused without work; a smaller one costs little.
+    let limited = agefile::decrypt(data, PASS, 6, 1 << 20);
+    if let Ok(plain) = &limited {
+        assert!(plain.len() <= 1 << 20);
+    }
+    if !agefile::is_age(data) {
+        let _ = backup::parse_bytes(data, None, None);
+    }
+    if data.len() <= 200 * 1024 {
+        let sealed = agefile::encrypt_with(data, PASS, 4, &[7; 16], &[9; 16], &[3; 16])
+            .expect("a small work factor seals");
+        let opened = agefile::decrypt(&sealed, PASS, 6, 1 << 20).expect("what was sealed opens");
+        assert_eq!(&opened[..], data);
+        let pass = agefile::Passphrase::new(PASS.to_string());
+        let _ = backup::parse_bytes(&sealed, Some(&pass), None);
+        // One flipped bit anywhere is never accepted.
+        let mut bad = sealed;
+        let at = data.len() % bad.len();
+        bad[at] ^= 1;
+        assert!(agefile::decrypt(&bad, PASS, 6, 1 << 20).is_err());
+    }
+}
+
 use std::path::PathBuf;
 
 /// The input as text; `None` for bytes that are not UTF-8 (the parsers take `&str`).
