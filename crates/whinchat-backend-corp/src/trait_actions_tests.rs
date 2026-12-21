@@ -148,6 +148,7 @@ async fn a_reply_with_a_mention_carries_quote_and_mention() {
     let b = backend();
     let text = "yes, @Ann Demo <i>said</i>";
     let m = OutgoingMessage {
+        format: None,
         text: text.into(),
         reply_to: Some(msg("1700")),
         mentions: vec![mention(5, 9, ANN)],
@@ -193,6 +194,7 @@ async fn a_send_that_cannot_be_right_sends_nothing() {
         }
     };
     let with = |text: &str, mentions: Vec<Mention>| OutgoingMessage {
+        format: None,
         text: text.into(),
         reply_to: None,
         mentions,
@@ -215,6 +217,7 @@ async fn a_send_that_cannot_be_right_sends_nothing() {
         ErrorKind::InvalidInput
     );
     let reply = OutgoingMessage {
+        format: None,
         text: "x".into(),
         reply_to: Some(msg("")),
         mentions: vec![],
@@ -239,6 +242,7 @@ async fn a_reply_to_a_missing_or_deleted_message_is_not_sent() {
     server.json("POST", CONV_URL, 201, json!({}));
     let b = backend();
     let reply = |id: &str| OutgoingMessage {
+        format: None,
         text: "answer".into(),
         reply_to: Some(msg(id)),
         mentions: vec![],
@@ -275,6 +279,7 @@ async fn failures_are_classified_for_every_action() {
     let server = MockServer::start();
     let b = backend();
     let m = OutgoingMessage {
+        format: None,
         text: "hello".into(),
         reply_to: None,
         mentions: vec![mention(0, 2, ANN)],

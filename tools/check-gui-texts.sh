@@ -107,6 +107,9 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family feature- pgp-wkd pgp-keyserver
   family pgp-state- valid expired revoked invalid
   family pgp-source- file wkd keyserver
+  family format-color- red orange green teal blue purple pink gray
+  family format-kind- bold italic underline strike code code-block quote lists links color headings
+  family format- bold italic underline strike code code-block quote bullets numbers heading link color
   family pgp-status- memory unreadable rolled-back
   family pgp-badge- pending locked token no-key invalid too-large not-text multiple
   family pgp-badge-sig- none bad unknown-key expired revoked weak

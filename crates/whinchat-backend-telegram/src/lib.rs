@@ -59,6 +59,7 @@ mod core;
 mod decode;
 mod profile;
 mod proxy;
+mod rich;
 mod secret;
 mod td;
 mod tdjson;

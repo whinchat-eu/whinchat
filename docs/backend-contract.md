@@ -71,8 +71,11 @@ Rules that hold for everything below:
 ## Message actions
 
 - `send_message_with(account, conversation, &OutgoingMessage { text, reply_to,
-  mentions })`. A plain message is routed to `send_message` by default. Flags:
-  `replies`, `mentions`.
+  mentions, format })`. A plain message is routed to `send_message` by default. Flags:
+  `replies`, `mentions`. `format` is the formatted text (`richtext::Document`) when the
+  message uses formatting; `text` and `mentions` then already hold the degraded text for
+  the capabilities `rich_text` of the backend, so a backend that ignores `format` sends
+  readable plain text. `edit_message_with` is the same for an edit. Details: `docs/formatting.md`.
 - `edit_message`, `delete_message` (flags `edit_messages`, `delete_messages`),
   `react(.., emoji, ReactionAction::Add | Remove)` (flag `reactions`).
 - `Message` carries `reactions`, `edited`, `deleted`, `reply_to` and
@@ -97,6 +100,7 @@ way in both backends: 401 `SessionExpired`, 403 `PermissionDenied`, 404
 | Reply (`reply_to`) | yes; the quoted message is fetched and sent as a quote | yes (`replyTo`), needs server feature `chat-replies` |
 | Mentions on send | yes; markup `<span itemtype="http://schema.skype.com/Mention" itemscope itemid="N">` plus the `mentions` property, text escaped, at most 100 per message | yes; written as `@"<user id>"`, ids and ranges validated, at most 100 |
 | Mentions on `Message` | yes; read from the span form and from Graph style `<at id="N">` | yes; from `{mention-userN}` placeholders, users and guests (not `@all`/calls) |
+| Formatting | HTML through the same sanitizer as received HTML; everything (`docs/formatting.md`) | Markdown; no underline, colour or headings (a heading is a bold line) |
 | Edit | own, not deleted, not voice messages; a quote stays in place | `PUT`, needs `edit-messages` |
 | Delete | soft delete; own tombstones are not listed, `deleted` arrives with the event | `DELETE` (200 and 202); tombstones are listed with `deleted` set and no text |
 | Reactions | the six standard ones (like, heart, laugh, surprised, sad, angry), other emoji give `InvalidInput` | the server's `supported-reactions` list; adding twice is fine (409 is success) |

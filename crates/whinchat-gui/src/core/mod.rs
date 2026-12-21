@@ -44,6 +44,7 @@ pub use privlock::{KeyRotator, LockEvent, LockHook, PrivacyCommand, PrivacyView}
 mod privprefs;
 pub mod process;
 pub mod quick;
+mod richsend;
 pub mod rows;
 mod rules;
 mod sched;
@@ -1085,6 +1086,8 @@ pub struct Snapshot {
     pub font_scale: i32,
     pub compact: bool,
     pub show_abbr: bool,
+    /// The formatting bar of the composer is shown.
+    pub format_bar: bool,
     pub split: bool,
     pub split_ratio: i32,
     pub send_mode: String,

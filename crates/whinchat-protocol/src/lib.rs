@@ -17,6 +17,7 @@ pub mod layout;
 pub mod model;
 pub mod paths;
 pub mod privacy;
+pub mod richtext;
 pub mod secrets;
 pub mod security;
 pub mod spaces;
@@ -202,6 +203,11 @@ mod wire_tests {
                 len: 2,
                 account_or_user_id: AccountId("a".into()),
             }],
+            format: Some(richtext::Document::parse(
+                "**hi** {color:red}@a{/color}\n- x",
+                &[],
+                false,
+            )),
         });
         round_trip(&Message {
             mentions_me: true,

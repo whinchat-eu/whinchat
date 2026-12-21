@@ -2153,3 +2153,45 @@ poll-votes =
         [one] { $n } vote
        *[other] { $n } votes
     }
+
+# Formatting bar, preview and notice of the composer.
+format-bar = Mise en forme
+format-bold = Gras (Ctrl+B)
+format-italic = Italique (Ctrl+I)
+format-underline = Souligné (Ctrl+U)
+format-strike = Barré (Ctrl+Maj+X)
+format-code = Code (Ctrl+Maj+C)
+format-code-block = Bloc de code
+format-quote = Citation
+format-bullets = Liste à puces
+format-numbers = Liste numérotée
+format-heading = Titre (appuie à nouveau pour un plus petit)
+format-link = Lien
+format-color = Couleur du texte
+format-color-red = Rouge
+format-color-orange = Orange
+format-color-green = Vert
+format-color-teal = Turquoise
+format-color-blue = Bleu
+format-color-purple = Violet
+format-color-pink = Rose
+format-color-gray = Gris
+format-preview = Aperçu
+format-preview-tip = Montrer le message tel que l'autre côté le recevra
+format-preview-title = Aperçu du message
+format-show = Afficher la barre de mise en forme
+format-hide = Masquer la barre de mise en forme
+format-notice = Mise en forme non prise en charge ici : { $kinds } sera envoyé en texte brut
+format-kind-bold = gras
+format-kind-italic = italique
+format-kind-underline = souligné
+format-kind-strike = barré
+format-kind-code = code
+format-kind-code-block = bloc de code
+format-kind-quote = citation
+format-kind-lists = listes
+format-kind-links = liens
+format-kind-color = couleur
+format-kind-headings = titres
+shortcut-format = Gras, italique, souligné, code autour de la sélection
+shortcut-format-more = Barré et code autour de la sélection (Ctrl+Maj+C est du code, pas les contacts, pendant que tu écris)

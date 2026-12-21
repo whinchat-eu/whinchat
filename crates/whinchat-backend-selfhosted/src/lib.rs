@@ -81,6 +81,7 @@ mod observe;
 mod ops;
 mod polls;
 mod profile;
+mod rich;
 mod secret;
 mod server;
 mod talk;

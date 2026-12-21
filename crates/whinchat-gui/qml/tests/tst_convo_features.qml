@@ -19,6 +19,9 @@ Item {
             App.language = "en"; App.init()
             Theme.scale = 1.0; Theme.compact = false
             Messaging.capsOverride = ({})
+            // The formatting bar of the composer grows the composer (and shrinks the list) a moment
+            // after the capabilities arrive, which would rebuild the bubbles under the test.
+            App.setUi("formatBar", "false")
             Messaging.calls = []
             Convo.calls = []
             Convo.pinsMap = ({})
@@ -28,7 +31,7 @@ Item {
             App.selectConversation("corp:alpha", "c2")
             wait(80)
         }
-        function cleanup() { view.actionMenu.close() }
+        function cleanup() { view.actionMenu.close(); App.setUi("formatBar", "true") }
         function caps(extra) { Messaging.capsOverride = ({ "corp:alpha": extra }) }
         function bubble(id) {
             const list = view.messageList

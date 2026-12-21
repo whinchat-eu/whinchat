@@ -546,6 +546,7 @@ async fn replies_and_mentions_are_sent_with_utf16_offsets() {
     let (b, acc) = rig.signed_in().await;
     let conv = ConversationId(CHAT.to_string());
     let msg = OutgoingMessage {
+        format: None,
         text: "😀 hi @Alice".into(),
         reply_to: Some(MessageId(STEP.to_string())),
         mentions: vec![Mention {

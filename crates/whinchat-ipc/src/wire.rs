@@ -395,6 +395,13 @@ pub enum Request {
         root: MessageId,
         message: OutgoingMessage,
     },
+    /// `Backend::edit_message_with`: an edit with formatting.
+    EditMessageWith {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+        edit: OutgoingMessage,
+    },
 }
 
 impl Request {
@@ -420,6 +427,7 @@ impl Request {
             | FetchThumbnail { account, .. }
             | SendMessageWith { account, .. }
             | EditMessage { account, .. }
+            | EditMessageWith { account, .. }
             | DeleteMessage { account, .. }
             | React { account, .. }
             | SearchPeople { account, .. }
@@ -615,7 +623,14 @@ impl Frame {
             },
             Frame::Request { request, .. } => match request {
                 Request::SendMessageWith { message, .. }
-                | Request::SendInThread { message, .. } => message.mentions.len(),
+                | Request::SendInThread { message, .. }
+                | Request::EditMessageWith { edit: message, .. } => {
+                    message.mentions.len()
+                        + message
+                            .format
+                            .as_ref()
+                            .map_or(0, whinchat_protocol::richtext::Document::node_count)
+                }
                 Request::EditMessage { mentions, .. } => mentions.len(),
                 Request::CreatePoll { poll, .. } => poll.options.len(),
                 Request::VotePoll { options, .. } => options.len(),

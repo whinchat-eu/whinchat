@@ -525,6 +525,15 @@ impl Ctx {
                 b.edit_message(&account, &conversation, &message, &text, &mentions)
                     .await,
             ),
+            Request::EditMessageWith {
+                account,
+                conversation,
+                message,
+                edit,
+            } => unit(
+                b.edit_message_with(&account, &conversation, &message, &edit)
+                    .await,
+            ),
             Request::DeleteMessage {
                 account,
                 conversation,

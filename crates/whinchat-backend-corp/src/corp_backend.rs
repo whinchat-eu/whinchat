@@ -392,7 +392,7 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         conversation: conversation.clone(),
         from_me: is_me(&m.sender_mri, me),
         sender: sender_of(&m.sender, &m.sender_mri),
-        text: m.content,
+        text: crate::rich_out::display_text(&m.html, &m.content),
         sent_at_ms: iso_to_ms(&m.timestamp),
         attachments: m.files.iter().map(|n| sanitize_filename(n)).collect(),
         attachment_info: crate::attachments::infos(&m.file_records),
@@ -703,6 +703,7 @@ impl Backend for CorpBackend {
             password_sign_in: false,
             device_verification: false,
             key_backup: false,
+            rich_text: whinchat_protocol::RichText::all(),
             ..Capabilities::default()
         }
     }
@@ -1101,6 +1102,16 @@ impl Backend for CorpBackend {
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
         self.act_edit(account, conversation, message, text, mentions)
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_edit_with(account, conversation, message, edit)
     }
 
     fn delete_message<'a>(

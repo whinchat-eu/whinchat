@@ -305,6 +305,37 @@ impl BackendFactory for DemoFactory {
     }
 }
 
+/// The text and mentions the demo shows for something sent: a formatted message keeps its
+/// formatting (as source text, which the interface renders), so the demo shows what the
+/// service would show; a plain one is its text.
+fn shown(message: &OutgoingMessage) -> (String, Vec<Mention>) {
+    let Some(doc) = &message.format else {
+        return (message.text.clone(), message.mentions.clone());
+    };
+    let source = doc.to_source();
+    // The mentions move with their words: each is found again, in order.
+    let chars: Vec<char> = message.text.chars().collect();
+    let mut from = 0;
+    let mut mentions = Vec::new();
+    for m in &message.mentions {
+        let Some(words) = chars.get(m.start..m.start + m.len) else {
+            continue;
+        };
+        let words: String = words.iter().collect();
+        let rest: String = source.chars().skip(from).collect();
+        if let Some(at) = rest.find(&words) {
+            let start = from + rest[..at].chars().count();
+            mentions.push(Mention {
+                start,
+                len: m.len,
+                account_or_user_id: m.account_or_user_id.clone(),
+            });
+            from = start + m.len;
+        }
+    }
+    (source, mentions)
+}
+
 /// Gives a few messages of the second and the fifth conversation what the
 /// message functions show: formatting, a quote, reactions, files, an edited
 /// and a deleted message.
@@ -364,6 +395,12 @@ fn decorate(messages: &mut [Message], index: usize) {
                 messages[9].text = "Could you look at the release notes before noon?".to_string();
                 messages[9].mentions_me = true;
             }
+            messages[1].text = "# Plan for Friday\n\
+                - **Build** the release, ~~skip~~ *check* the notes\n\
+                - <u>Underlined</u> and {color:green}green{/color} on the first two accounts only\n\
+                > A quote from the notes\n\
+                1. Tag it\n2. Announce it"
+                .to_string();
         }
         4 => {
             messages[3].text = "@Demo Bravo can you take the notes today?".to_string();
@@ -519,6 +556,19 @@ impl Shared {
             mark_unread: self.level != DemoLevel::Unprotected,
             // A recording is sent as a voice message; the demo plays and hears nothing real.
             voice_messages: true,
+            rich_text: match self.level {
+                DemoLevel::Quantum => whinchat_protocol::RichText::all(),
+                // Like a chat service with a small set: marks, code and links only.
+                DemoLevel::Encrypted => whinchat_protocol::RichText {
+                    bold: true,
+                    italic: true,
+                    code: true,
+                    links: true,
+                    ..whinchat_protocol::RichText::default()
+                },
+                // No formatting at all: everything is sent as plain text.
+                DemoLevel::Unprotected => whinchat_protocol::RichText::default(),
+            },
             ..Capabilities::default()
         }
     }
@@ -1094,8 +1144,7 @@ impl Backend for DemoBackend {
                 return Err(Error::new(ErrorKind::InvalidInput, "empty message"));
             }
             self.shared.push_own(conversation, |m, quoted| {
-                m.text.clone_from(&message.text);
-                m.mentions.clone_from(&message.mentions);
+                (m.text, m.mentions) = shown(message);
                 m.reply_to = message.reply_to.as_ref().map(|id| {
                     let q = quoted.iter().find(|q| q.id == *id);
                     ReplyRef {
@@ -1110,14 +1159,32 @@ impl Backend for DemoBackend {
 
     fn edit_message<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
         message: &'a MessageId,
         text: &'a str,
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
+        let edit = OutgoingMessage {
+            text: text.to_string(),
+            mentions: mentions.to_vec(),
+            ..OutgoingMessage::default()
+        };
         Box::pin(async move {
-            if text.trim().is_empty() {
+            self.edit_message_with(account, conversation, message, &edit)
+                .await
+        })
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if edit.text.trim().is_empty() {
                 return Err(Error::new(ErrorKind::InvalidInput, "empty message"));
             }
             let mut d = lock(&self.shared.data);
@@ -1126,8 +1193,7 @@ impl Backend for DemoBackend {
             if !m.from_me {
                 return Err(Error::new(ErrorKind::PermissionDenied, "not your message"));
             }
-            m.text = text.to_string();
-            m.mentions = mentions.to_vec();
+            (m.text, m.mentions) = shown(edit);
             m.edited = true;
             Ok(())
         })
@@ -1551,6 +1617,44 @@ mod tests {
             b.send_message(&acct(), &c, "  ").await.unwrap_err().kind(),
             ErrorKind::InvalidInput
         );
+    }
+
+    #[test]
+    fn the_accounts_differ_in_formatting() {
+        let f = DemoFactory;
+        let caps: Vec<_> = f
+            .profiles()
+            .iter()
+            .map(|p| f.create(p).unwrap().capabilities().rich_text)
+            .collect();
+        assert_eq!(caps[0], whinchat_protocol::RichText::all());
+        assert!(caps[1].bold && caps[1].links && !caps[1].underline && !caps[1].color);
+        assert_eq!(caps[2], whinchat_protocol::RichText::default());
+    }
+
+    #[tokio::test]
+    async fn a_formatted_message_and_its_edit_keep_their_formatting() {
+        let b = demo();
+        let c = b.conversations(&acct(), 1).await.unwrap().remove(0).id;
+        let source = "**bold** and <u>under</u>";
+        let doc = whinchat_protocol::richtext::Document::parse(source, &[], false);
+        let msg = OutgoingMessage {
+            text: doc.to_plain(),
+            format: Some(doc),
+            ..OutgoingMessage::default()
+        };
+        b.send_message_with(&acct(), &c, &msg).await.unwrap();
+        let last = b.messages(&acct(), &c, 100).await.unwrap().pop().unwrap();
+        assert_eq!(last.text, source);
+        let edit = OutgoingMessage {
+            text: "now plain".to_string(),
+            ..OutgoingMessage::default()
+        };
+        b.edit_message_with(&acct(), &c, &last.id, &edit)
+            .await
+            .unwrap();
+        let last = b.messages(&acct(), &c, 100).await.unwrap().pop().unwrap();
+        assert!(last.edited && last.text == "now plain");
     }
 
     #[tokio::test]

@@ -251,14 +251,24 @@ pub enum MuteSetting {
 /// A message to send: the text plus what makes it more than plain text.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutgoingMessage {
+    /// The text without markup; what a service that shows no formatting gets. When
+    /// `format` is set it is the plain text of that document, and `mentions` count
+    /// characters of it.
     pub text: String,
     /// Quote this message.
     pub reply_to: Option<MessageId>,
     pub mentions: Vec<Mention>,
+    /// The formatted message, already reduced to what the service shows
+    /// (`Document::degrade`); `None` for plain text. A backend that takes formatting
+    /// (`Capabilities::rich_text`) writes this in its own form and sends `text` as the
+    /// fallback; every other backend ignores it.
+    #[serde(default)]
+    pub format: Option<crate::richtext::Document>,
 }
 
 impl OutgoingMessage {
-    /// Nothing but text: what `send_message` can carry.
+    /// Nothing but text: what `send_message` can carry. (`format` is an extra the
+    /// text already stands in for.)
     #[must_use]
     pub fn is_plain(&self) -> bool {
         self.reply_to.is_none() && self.mentions.is_empty()

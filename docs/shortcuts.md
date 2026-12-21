@@ -28,7 +28,8 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | L, B | On the message cursor: reply later, bookmark that message |
 | Q | On the message cursor: quote the message (or the part you selected) into the composer |
 | Up | In an empty composer: edit your last message (Esc cancels); with text in the field Up moves the cursor |
-| Ctrl+B, Ctrl+I, Ctrl+E | In the composer: bold, italic and code around the selection (or an empty pair to type into) |
+| Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+E | In the composer: bold, italic, underline and code around the selection (or an empty pair to type into) |
+| Ctrl+Shift+X, Ctrl+Shift+C | In the composer: strike-through and code around the selection; here Ctrl+Shift+C is not the contacts (`docs/formatting.md`) |
 | @ and a name | In the composer: a list of people appears; Up and Down choose, Enter or Tab inserts the name, Esc closes the list |
 | Esc | In the composer while you answer or edit a message: cancel it |
 | Ctrl+Alt+Right | Open the highlighted conversation of the list in the split view (second pane) |

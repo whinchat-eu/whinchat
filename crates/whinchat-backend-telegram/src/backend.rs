@@ -123,6 +123,7 @@ impl Backend for TelegramBackend {
             edit_messages: privacy.feature_enabled(feature::EDIT),
             delete_messages: privacy.feature_enabled(feature::EDIT),
             stepwise_sign_in: true,
+            rich_text: crate::rich::TELEGRAM_RICH_TEXT,
             // EXPERIMENTAL, never run against a real TDLib.
             mark_unread: true,
             mute_chats: true,
@@ -272,10 +273,23 @@ impl Backend for TelegramBackend {
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
         let core = self.core.clone();
-        Box::pin(async move {
-            core.edit(account, conversation, message, text, mentions)
-                .await
-        })
+        let edit = OutgoingMessage {
+            text: text.to_string(),
+            mentions: mentions.to_vec(),
+            ..OutgoingMessage::default()
+        };
+        Box::pin(async move { core.edit(account, conversation, message, &edit).await })
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.edit(account, conversation, message, edit).await })
     }
 
     fn delete_message<'a>(

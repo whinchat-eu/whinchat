@@ -261,12 +261,34 @@ pub fn formatted(v: &Value) -> (String, Vec<Mention>) {
             });
         }
     }
+    // With formatting entities the text is shown as source syntax; the mentions are found
+    // again in it.
+    if let Some(entities) = v["entities"].as_array()
+        && let Some(source) = crate::rich::source_of(&text, entities)
+    {
+        let mentions = crate::rich::relocate(&source, &text, &mentions);
+        return (source, mentions);
+    }
     (text, mentions)
 }
 
 /// The `formattedText` that sends `text` with `mentions`; `None` when a
 /// mention does not fit the text or its user id is not a Telegram user id.
+#[cfg(any(test, fuzzing))]
 pub fn to_formatted(text: &str, mentions: &[Mention]) -> Option<Value> {
+    to_formatted_message(&whinchat_protocol::OutgoingMessage {
+        text: text.to_string(),
+        mentions: mentions.to_vec(),
+        ..Default::default()
+    })
+}
+
+/// As [`to_formatted`], for a message that may carry formatting.
+pub fn to_formatted_message(msg: &whinchat_protocol::OutgoingMessage) -> Option<Value> {
+    if let Some(doc) = &msg.format {
+        return crate::rich::formatted(doc);
+    }
+    let (text, mentions) = (msg.text.as_str(), msg.mentions.as_slice());
     if mentions.len() > MAX_MENTIONS {
         return None;
     }

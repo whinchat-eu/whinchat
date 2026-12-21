@@ -279,15 +279,20 @@ pub struct SendJob {
     pub text: String,
     pub reply_to: Option<MessageId>,
     pub mentions: Vec<Mention>,
+    /// The formatting the backend of the account shows.
+    pub rich: whinchat_protocol::RichText,
 }
 
 impl SendJob {
+    /// The text as typed (source syntax), reduced to what the backend shows.
     pub fn outgoing(&self) -> OutgoingMessage {
-        OutgoingMessage {
-            text: self.text.clone(),
-            reply_to: self.reply_to.clone(),
-            mentions: self.mentions.clone(),
-        }
+        super::richsend::outgoing(
+            &self.text,
+            &self.mentions,
+            self.reply_to.clone(),
+            &self.rich,
+        )
+        .0
     }
 }
 
@@ -1343,6 +1348,7 @@ impl State {
             .slot(&account_key)
             .filter(|s| s.state != AccState::Blocked)?;
         let (account, sender) = (slot.account.id.clone(), slot.account.display_name.clone());
+        let rich = slot.caps.rich_text;
         self.next_local += 1;
         let local_id = format!("{LOCAL_PREFIX}{}", self.next_local);
         let now = now_ms();
@@ -1401,6 +1407,7 @@ impl State {
             text: text.to_string(),
             reply_to: reply_to.map(|id| MessageId(id.to_string())),
             mentions,
+            rich,
         })
     }
 
@@ -1934,6 +1941,7 @@ impl State {
             font_scale: i32::from(self.ui.font_scale),
             compact: self.ui.compact,
             show_abbr: self.ui.show_abbr,
+            format_bar: self.ui.format_bar,
             split: self.ui.split,
             split_ratio: i32::from(self.ui.split_ratio),
             send_mode: self.ui.send_mode.clone(),

@@ -11,7 +11,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use whinchat_protocol::attachment::MAX_ATTACHMENT_BYTES;
 use whinchat_protocol::{
-    AccountId, Backend, Capabilities, ConversationId, ErrorKind, MessageId, ReactionAction,
+    AccountId, Backend, Capabilities, ConversationId, ErrorKind, MessageId, OutgoingMessage,
+    ReactionAction,
 };
 
 use super::{Inner, lock};
@@ -252,14 +253,18 @@ impl Inner {
                 Ok(w) => w,
                 Err(reason) => return inner.update(|s| s.set_error_key(reason)),
             };
-            let on_wire = if wire == text {
-                mentions.clone()
+            // The formatting goes along unless the text is armor.
+            let edit = if wire == text {
+                crate::core::richsend::outgoing(&text, &mentions, None, &t.caps.rich_text).0
             } else {
-                Vec::new()
+                OutgoingMessage {
+                    text: wire,
+                    ..OutgoingMessage::default()
+                }
             };
             match t
                 .instance
-                .edit_message(&t.account, &t.conversation, &id, &wire, &on_wire)
+                .edit_message_with(&t.account, &t.conversation, &id, &edit)
                 .await
             {
                 Ok(()) => {
@@ -623,6 +628,16 @@ impl super::Core {
                 json!({"text": d.text, "picked": d.picked, "replyTo": d.reply_to.unwrap_or_default()})
                     .to_string()
             })
+    }
+
+    /// What the composer shows before sending (`richsend::preview_json`): the text as the
+    /// backend of the account will get it, and the formatting that becomes plain text.
+    pub fn format_preview(&self, account: &str, text: &str) -> String {
+        let caps = self
+            .inner
+            .read(|s| s.caps_of(account))
+            .map_or_else(Default::default, |c| c.rich_text);
+        crate::core::richsend::preview_json(text, &caps)
     }
 
     /// An own message to edit as JSON `{"text","picked"}`; `""` when it is not one.

@@ -249,6 +249,7 @@ async fn an_older_talk_offers_less() {
     let e = b.delete_message(&me, &room(), &msg(5)).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Unsupported);
     let reply = OutgoingMessage {
+        format: None,
         text: "a".into(),
         reply_to: Some(msg(5)),
         mentions: vec![],
@@ -292,6 +293,7 @@ async fn a_reply_with_a_mention_goes_out_as_reply_to_and_a_quoted_id() {
     mock.on("POST", &format!("{CHAT}/r1"), vec![resp(201, "{}")]);
     let (b, me) = signed_in(&mock);
     let m = OutgoingMessage {
+        format: None,
         text: "thanks @Bob Demo!".into(),
         reply_to: Some(msg(20)),
         mentions: vec![mention(7, 9, "bob")],
@@ -322,6 +324,7 @@ async fn a_send_that_cannot_be_right_sends_nothing() {
     mock.on("POST", &format!("{CHAT}/r1"), vec![resp(201, "{}")]);
     let (b, me) = signed_in(&mock);
     let with = |text: &str, reply: Option<MessageId>, mentions: Vec<Mention>| OutgoingMessage {
+        format: None,
         text: text.into(),
         reply_to: reply,
         mentions,
@@ -449,6 +452,7 @@ async fn failures_are_classified_for_every_action() {
                     &me,
                     &room(),
                     &OutgoingMessage {
+                        format: None,
                         text: "x".into(),
                         reply_to: Some(msg(9)),
                         mentions: vec![],

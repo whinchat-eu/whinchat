@@ -241,6 +241,7 @@ mod tests {
                 reduced_motion: "on".into(),
                 show_abbr: true,
                 restore_windows: false,
+                format_bar: false,
                 system_reduced_motion: false,
             },
             notifications: {

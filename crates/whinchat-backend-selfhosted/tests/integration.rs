@@ -550,6 +550,7 @@ async fn reply_edit_react_and_delete_round_trip() {
     let first_id = id_of(&a, &me, &g, &first).await;
     let answer = unique("answer");
     let reply = OutgoingMessage {
+        format: None,
         text: answer.clone(),
         reply_to: Some(first_id.clone()),
         mentions: vec![],
@@ -641,6 +642,7 @@ async fn people_are_found_and_mentioned() {
     let text = format!("{} {shown}", unique("hello"));
     let start = text.chars().count() - shown.chars().count();
     let m = OutgoingMessage {
+        format: None,
         text: text.clone(),
         reply_to: None,
         mentions: vec![Mention {

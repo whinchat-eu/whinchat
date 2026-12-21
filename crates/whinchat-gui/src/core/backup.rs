@@ -1033,6 +1033,7 @@ mod tests {
             "compact",
             "showAbbr",
             "restoreWindows",
+            "formatBar",
             "split",
             "splitRatio",
             "sendMode",

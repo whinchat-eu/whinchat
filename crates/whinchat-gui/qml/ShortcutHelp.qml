@@ -32,6 +32,8 @@ AppDialog {
             { keys: "Enter", text: App.tr("shortcut-send", App.revision) },
             { keys: "Shift+Enter", text: App.tr("shortcut-newline", App.revision) },
             { keys: "Ctrl+Enter", text: App.tr("shortcut-send-ctrl", App.revision) },
+            { keys: "Ctrl+B / I / U / E", text: App.tr("shortcut-format", App.revision) },
+            { keys: "Ctrl+Shift+X / C", text: App.tr("shortcut-format-more", App.revision) },
             { keys: "Up", text: App.tr("shortcut-edit-last", App.revision) },
             { keys: "Q", text: App.tr("shortcut-quote", App.revision) } ] },
         { head: App.tr("shortcut-group-calendar", App.revision), items: [

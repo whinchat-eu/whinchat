@@ -327,6 +327,19 @@ pub trait Backend: Send + Sync {
         unsupported("edit_message")
     }
 
+    /// Like [`edit_message`](Self::edit_message), with the formatting of the new
+    /// text (`OutgoingMessage::format`; `reply_to` is not used). A backend that takes
+    /// formatting overrides this; the default edits with the plain text.
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.edit_message(account, conversation, message, &edit.text, &edit.mentions)
+    }
+
     /// Deletes a message (`Capabilities::delete_messages`).
     fn delete_message<'a>(
         &'a self,

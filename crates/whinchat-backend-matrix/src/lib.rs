@@ -14,6 +14,7 @@ mod observe;
 mod ops;
 mod poll;
 mod profile;
+mod rich;
 mod secret;
 mod server;
 mod spaces;
@@ -131,7 +132,7 @@ pub mod fuzzing {
             // A range found is a range of the text.
             assert!(m.start + m.len <= input.chars().count());
         }
-        let content = edit_content("$t:example.invalid", input, &[a.to_string()]);
+        let content = edit_content("$t:example.invalid", input, &[a.to_string()], None);
         let ev = serde_json::json!({
             "type": "m.room.message",
             "event_id": "$e:example.invalid",
