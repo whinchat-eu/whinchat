@@ -16,9 +16,9 @@ Message text is the most sensitive data the application holds, so the rules are 
 - Translations and summaries live in memory only. They are never written to disk, to the
   message cache or to the search index, and they are forgotten on lock, panic lock, "delete all
   local data" and when the feature is switched off.
-- Both flows are rows of the data sheet (`translation-models-download`,
-  `summary-local-server`) and every request shows up in the connection log (host and sizes,
-  never content).
+- Both flows are rows of the application's data sheet (`translation-models-download`,
+  `summary-local-server`) while their switch is on, and every request shows up in the connection
+  log (host and sizes, never content).
 
 ## Translation
 

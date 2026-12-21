@@ -196,9 +196,32 @@ async fn with_model(r: &Rig) {
     .await;
 }
 
-fn app_sheet(h: &Harness) -> Vec<crate::core::rows::SheetRow> {
+/// The rows of the application's data sheet without the update check's own row.
+async fn app_sheet(h: &Harness) -> Vec<crate::core::rows::SheetRow> {
     h.send(Command::LoadDataSheet("app".into()));
-    h.core.sheet_rows()
+    h.until("sheet", |s| s.data_sheet_account == "app").await;
+    let mut rows = h.core.sheet_rows();
+    rows.retain(|r| r.feature != "updates");
+    rows
+}
+
+/// Polls the data sheet until `done` holds (the settings change reaches it a moment later).
+async fn sheet_until(
+    h: &Harness,
+    done: impl Fn(&[crate::core::rows::SheetRow]) -> bool,
+) -> Vec<crate::core::rows::SheetRow> {
+    let end = std::time::Instant::now() + WAIT;
+    loop {
+        let rows = app_sheet(h).await;
+        if done(&rows) {
+            return rows;
+        }
+        assert!(
+            std::time::Instant::now() < end,
+            "timeout waiting for the data sheet"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
 }
 
 #[tokio::test]
@@ -228,18 +251,24 @@ async fn everything_is_off_by_default_and_nothing_runs() {
     assert!(r.echo.calls.lock().unwrap().is_empty());
     assert!(r.files.asked.lock().unwrap().is_empty(), "no download");
     assert!(!r.h.dir.join("models").exists());
-    // The data sheet names both flows, both switched off.
-    let rows = app_sheet(&r.h);
-    for feature in ["translation-models-download", "summary-local-server"] {
-        let row = rows.iter().find(|x| x.feature == feature).expect(feature);
-        assert!(!row.enabled && row.optional, "{feature}");
-    }
+    // Nothing is listed in the data sheet while both switches are off; a flow appears with its switch.
+    assert!(app_sheet(&r.h).await.is_empty());
+    cmd(&r.h, AiCommand::SetSummaryEnabled(true));
+    let rows = sheet_until(&r.h, |rows| {
+        rows.iter().any(|x| x.feature == "summary-local-server")
+    })
+    .await;
     let summary_row = rows
         .iter()
         .find(|x| x.feature == "summary-local-server")
         .unwrap();
     assert_eq!(summary_row.hosts, "localhost");
-    assert!(!summary_row.third_party);
+    assert!(summary_row.enabled && summary_row.optional && !summary_row.third_party);
+    assert!(
+        !rows
+            .iter()
+            .any(|x| x.feature == "translation-models-download")
+    );
 }
 
 #[tokio::test]
@@ -270,8 +299,12 @@ async fn a_model_is_downloaded_only_on_command_and_checked_before_it_counts() {
     })
     .await;
     assert!(!r.h.dir.join("models").join(MODEL).exists());
-    // The download appears in the connection log's data sheet row as enabled.
-    let rows = app_sheet(&r.h);
+    // The download is a row of the data sheet while translation is on.
+    let rows = sheet_until(&r.h, |rows| {
+        rows.iter()
+            .any(|x| x.feature == "translation-models-download")
+    })
+    .await;
     let row = rows
         .iter()
         .find(|x| x.feature == "translation-models-download")
@@ -402,13 +435,8 @@ async fn forget_and_the_policy_clear_the_memory_and_refuse_new_work() {
     assert_eq!(translations(&r.h), serde_json::json!({}));
     assert_eq!(r.echo.calls.lock().unwrap().len(), calls);
     assert_eq!(state(&r.h)["summary"]["enabled"], false);
-    // The rows of the data sheet show both flows as off while the policy forbids them.
-    assert!(
-        app_sheet(&r.h)
-            .iter()
-            .filter(|x| x.feature.ends_with("-download") || x.feature.starts_with("summary-"))
-            .all(|x| !x.enabled)
-    );
+    // The data sheet lists none of the flows while the policy forbids them.
+    sheet_until(&r.h, <[_]>::is_empty).await;
     r.h.core.set_ai_policy_forbidden(false);
     assert!(r.h.core.ai_allowed());
 }

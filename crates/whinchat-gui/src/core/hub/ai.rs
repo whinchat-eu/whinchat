@@ -494,7 +494,7 @@ impl Inner {
             Endpoint::parse(&st.summary_url, st.summary_allow_lan)
                 .map_or_else(|_| "localhost".to_string(), |e| e.host)
         };
-        let rows = vec![
+        let mut rows = vec![
             SheetRow {
                 feature: FEATURE_MODELS.into(),
                 hosts: if hosts.is_empty() {
@@ -516,6 +516,8 @@ impl Inner {
                 enabled: st.summary_enabled && self.ai.allowed(),
             },
         ];
+        // Like the plugins' row: a flow is listed while its switch is on (and the policy leaves it).
+        rows.retain(|r| r.enabled);
         self.update(|s| s.set_ai_sheet(rows));
     }
 
