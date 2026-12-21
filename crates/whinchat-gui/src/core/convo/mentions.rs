@@ -33,10 +33,10 @@ pub struct Entry {
     pub sent_ms: i64,
 }
 
-/// The one-line text of a message for the list: control characters become spaces, at most
-/// [`SNIPPET_CHARS`] characters.
+/// The one-line text of a message for the list: its markup taken away, control characters
+/// become spaces, at most [`SNIPPET_CHARS`] characters.
 pub fn snippet_of(text: &str) -> String {
-    let one: String = text
+    let one: String = crate::core::markdown::strip(text)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
@@ -320,6 +320,11 @@ mod tests {
         assert_eq!(snippet_of("a\n\tb\u{7}  c"), "a b c");
         assert_eq!(snippet_of(&"x".repeat(1000)).chars().count(), SNIPPET_CHARS);
         assert_eq!(snippet_of(""), "");
+        // The markup is not part of what the list shows.
+        assert_eq!(
+            snippet_of(r"**bold** server\_down \[URGENT\] [a link](https://x.invalid)"),
+            "bold server_down [URGENT] a link (https://x.invalid)"
+        );
         assert_eq!(snippet_of(&"ä".repeat(1000)).chars().count(), SNIPPET_CHARS);
     }
 

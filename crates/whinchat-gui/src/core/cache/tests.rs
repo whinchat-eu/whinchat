@@ -273,6 +273,33 @@ fn mentions_of_the_account_are_kept_and_listed_newest_first() {
 }
 
 #[test]
+fn the_search_reads_the_text_not_the_source_syntax() {
+    let rig = Rig::new("cache-plain-search");
+    let c = rig.open();
+    c.store_messages(
+        "a:1",
+        &[msg(
+            "1",
+            "c1",
+            r"**server\_down** \[URGENT\] please **confirm**",
+            T0,
+        )],
+    );
+    let first = |q: &str| {
+        let (found, _) = c.search(q, &Filters::default(), 10);
+        found
+            .hits
+            .into_iter()
+            .map(|h| h.snippet)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(first("server_down").len(), 1);
+    assert_eq!(first("\"please confirm\"").len(), 1);
+    let hit = &first("urgent")[0];
+    assert!(!hit.contains('*') && !hit.contains('\\'), "{hit}");
+}
+
+#[test]
 fn a_flipped_byte_is_reported_and_the_rest_stays_readable() {
     let rig = Rig::new("cache-tamper");
     let c = rig.open();
