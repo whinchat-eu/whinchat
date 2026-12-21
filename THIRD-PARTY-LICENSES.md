@@ -174,6 +174,15 @@ GPL-3.0, and the LLVM exception only widens it:
   (MIT)
 - for tests only: `wat` and `wast` (Apache-2.0 WITH LLVM-exception OR
   Apache-2.0 OR MIT)
+## Local AI (Rust crates, EXPERIMENTAL feature)
+
+`whinchat-ai` links `whatlang` (MIT, https://github.com/greyblake/whatlang-rs), a pure Rust
+language detector with its data compiled in, and its dependency `hashbrown` (MIT OR
+Apache-2.0) with `foldhash` (Zlib). The translation engine (`bergamot`, bergamot-translator,
+MPL-2.0) and the translation models are **not** part of Whinchat: the user installs and
+downloads them, and Whinchat ships neither. `cargo deny check` checks the licences against
+`deny.toml`.
+
 ## matrix-rust-sdk and the Matrix test instance
 
 `whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and

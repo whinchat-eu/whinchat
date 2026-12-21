@@ -669,6 +669,37 @@ existing `calendar-mirror-notice` and `calendar-sync-warning` explain the
 switches. Features `calendar` and `calendar-sync` appear in the account data
 sheet as optional flows.
 
+## Local AI: translation and summary (EXPERIMENTAL)
+
+The singleton `Ai` (beside `App`) mirrors `Core::ai_view`. Everything is off by default and the
+policy can forbid it (`allowed` false: every command except the forgetting ones is ignored).
+`docs/ai.md` has the rules. Properties: `allowed`, `stateJson`, `translationsJson`, `summaryJson`.
+
+- `stateJson`: `{allowed, installable, languages[], translation: {enabled, target ("" = interface
+  language), engine ("ready" | "missing-engine" | "missing-worker"), usageBytes, auto[] (keys
+  `account|conversation`), models[{id, from, to, version, licence, host, size, files[{name,
+  sha256, size}], installed, bytes, progress ({done, total} or null), error ("" or a reason)}]},
+  summary: {enabled, url, allowLan, model, tokenSet, endpointError ("" | "syntax" | "not-local"),
+  maxMessages, maxChars}}`.
+- `translationsJson`: an object from key `account` U+001F `conversation` U+001F `message` to
+  `{state: "pending"}`, `{state: "done", text, from, to}`, `{state: "error", error}` or
+  `{state: "needs-source", sources[]}`. In memory only; plain text.
+- `summaryJson`: `{stage: "idle" | "ready" | "running" | "done" | "error", prepared: {url, host,
+  messages, chars, truncated, mode} or null, text, error}`. `ready` is the state in which the
+  dialog shows what would be sent; nothing has been sent yet.
+- Invokables: `init()`, `refresh()`, `setTranslationEnabled(on)`, `setTarget(code)`,
+  `setAuto(account, conversation, on)`, `translate(account, conversation, message, source,
+  automatic)` (`source` may be empty; the core reads the text of the open conversation itself,
+  and an `automatic` request needs the toggle of that conversation), `clearTranslation(key)`,
+  `downloadModel(id)` (the interface must have shown the confirmation dialog first),
+  `cancelDownload(id)`, `deleteModel(id)`, `setSummaryEnabled(on)`, `setSummaryServer(url,
+  allowLan, model)`, `setSummaryToken(token)`, `clearSummaryToken()`, `prepareSummary(account,
+  conversation, mode ("last" | "since"), count, sinceMs)`, `runSummary()`, `cancelSummary()`,
+  `closeSummary()` (forgets the result).
+- Texts: `ai-*` (the `ai-lang-<code>`, `ai-error-<reason>`, `ai-model-error-<reason>`,
+  `ai-summary-error-<reason>` families), `settings-page-translation`, `settings-page-summary`,
+  `feature-translation-models-download`, `feature-summary-local-server`.
+
 ## Messages: replies, editing, reactions, files, emoji and drafts
 
 The singleton `Messaging` (`bridge/messaging.rs`) carries everything beyond plain
