@@ -37,7 +37,7 @@ Rectangle {
             id: text
             text: !root.mark ? "" : root.mark.dueMs <= 0 ? App.tr("later-bar-marked", App.revision)
                 : App.trArgs(root.mark.due ? "later-bar-due" : "later-bar-at",
-                    JSON.stringify({ time: Qt.formatDateTime(new Date(root.mark.dueMs), Locale.ShortFormat) }), App.revision)
+                    JSON.stringify({ time: Util.dateTime(root.mark.dueMs) }), App.revision)
             font.pixelSize: Theme.fontSmall
             font.bold: root.mark ? root.mark.due : false
             elide: Text.ElideRight

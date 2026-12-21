@@ -1374,6 +1374,7 @@ mute-until = Until { $time }
 mute-until-off = Until you turn it on
 mute-this-computer = this computer only
 mute-lift = Unmute
+mute-lift-named = Unmute { $title }
 mute-clear = Unmute all
 later-set-title = Reply later
 later-snooze-title = Snooze the reminder
@@ -1484,6 +1485,7 @@ lock-shortcut = Shortcut
 lock-shortcut-press = Press the new keys … (Esc cancels)
 lock-shortcut-change = Change
 lock-shortcut-hint = Works while a Whinchat window has the focus. Use Ctrl, Alt or Meta with a letter or digit, or a function key. The tray menu has "Lock now" too.
+lock-shortcut-reserved = { $keys } is used for writing or by the app. Choose another combination.
 lock-pass-heading = Passphrase of the lock screen
 lock-pass-is-set = A passphrase is set. It is stored only as a salted hash.
 lock-pass-is-none = No passphrase is set: the lock screen unlocks with a click.
@@ -2062,6 +2064,7 @@ shortcut-window-close = In a chat window: close it
 shortcut-window-cycle = Go through the windows of the app
 shortcut-window-focus = In a chat window: messages and composer in turn
 settings-io-key-restore-windows = Restore chat windows
+settings-io-key-format-bar = Formatting bar
 
 # Pictures, files and voice messages (docs/media.md)
 viewer-position = { $n } of { $total }
@@ -2198,3 +2201,18 @@ format-kind-color = colour
 format-kind-headings = headings
 shortcut-format = Bold, italic, underline, code around the selection
 shortcut-format-more = Strike-through and code around the selection (Ctrl+Shift+C is code, not contacts, while you write)
+
+# Keys of the message cursor, the picture viewer and the panic lock in the shortcut list
+shortcut-group-messages = Messages
+shortcut-message-cursor = Choose the previous or next message (the message cursor)
+shortcut-message-menu = Open the menu of the message on the cursor
+shortcut-message-reply = Reply to, or edit your own, message on the cursor
+shortcut-message-later = Reply later, or bookmark, the message on the cursor
+shortcut-group-media = Pictures and voice messages
+shortcut-viewer-zoom = In the picture viewer: zoom in or out
+shortcut-viewer-fit = In the picture viewer: show the picture whole, or at 100 %
+shortcut-viewer-step = In the picture viewer: previous or next picture (Left and Right when it fits)
+shortcut-viewer-ends = In the picture viewer: first or last picture
+shortcut-viewer-close = Close the picture viewer
+shortcut-voice-seek = On the waveform of a voice message: five seconds back or forward
+shortcut-panic = Panic lock (the key can be changed in the settings under Security)

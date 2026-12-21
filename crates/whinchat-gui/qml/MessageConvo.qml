@@ -21,7 +21,7 @@ Column {
         id: chip
         objectName: "threadChip"
         visible: root.visible
-        focusPolicy: Qt.ClickFocus
+        focusPolicy: Qt.StrongFocus
         hoverEnabled: true
         implicitHeight: Theme.touchMin
         implicitWidth: chipRow.implicitWidth + 2 * Theme.s2

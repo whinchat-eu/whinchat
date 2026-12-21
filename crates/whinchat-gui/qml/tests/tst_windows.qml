@@ -156,5 +156,62 @@ Item {
             verify(!cl.canDetach("a1", "c9"), "full")
             verify(cl.canDetach("a1", "c3"), "its window comes to the front")
         }
+
+        // ---- dialogs, the lock and the thread entries of a window of its own ----
+        function test_a_window_of_its_own_offers_no_thread_entries() {
+            App.init()
+            Messaging.capsOverride = ({ "corp:alpha": { threads: true } })
+            Windows.open("corp:alpha", "c2")
+            const w = chat(0)
+            compare(w.messages.caps.threads, true)
+            compare(w.messages.bubbleCaps.threads, false, "the thread panel is in the main window")
+            compare(w.messages.bubbleCaps.pins, w.messages.caps.pins)
+            Messaging.capsOverride = ({})
+        }
+        function test_the_keys_of_the_window_rest_under_every_dialog() {
+            Windows.open("a1", "c1")
+            const w = chat(0)
+            verify(!w.modalOpen)
+            w.messages.pictureViewer.open()
+            tryVerify(() => w.modalOpen)
+            w.messages.pictureViewer.close()
+            tryVerify(() => !w.modalOpen)
+            w.messages.fileGallery.open()
+            tryVerify(() => w.modalOpen)
+            w.messages.fileGallery.close()
+            tryVerify(() => !w.modalOpen)
+            w.messages.pollAsk.ask("a1", "c1")
+            tryVerify(() => w.modalOpen)
+            w.messages.pollAsk.close()
+            tryVerify(() => !w.modalOpen)
+        }
+        function test_the_panic_lock_closes_what_a_window_of_its_own_has_open() {
+            Windows.open("a1", "c1")
+            const w = chat(0)
+            w.messages.pollAsk.ask("a1", "c1")
+            w.messages.fileGallery.open()
+            tryVerify(() => w.modalOpen)
+            Privacy.locked = true
+            tryVerify(() => !w.messages.pollAsk.visible && !w.messages.fileGallery.visible)
+            Privacy.locked = false
+            wait(50)
+            verify(!w.modalOpen, "nothing comes back with the unlock")
+        }
+        function test_a_pin_of_a_window_never_selects_in_the_main_window() {
+            Windows.open("a1", "c1")
+            App.clearJump()
+            const key = App.currentKey
+            chat(0).messages.jumpToPin("not-loaded")
+            compare(App.jumpMessage, "")
+            compare(App.currentKey, key)
+        }
+        function test_a_picture_closes_when_the_conversation_changes() {
+            Windows.open("a1", "c1")
+            const w = chat(0)
+            w.messages.pictureViewer.open()
+            tryVerify(() => w.messages.pictureViewer.visible)
+            Windows.list = [Object.assign({}, Windows.list[0], { convId: "c2", key: "a1|c2" })]
+            tryVerify(() => !w.messages.pictureViewer.visible)
+        }
     }
 }

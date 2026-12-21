@@ -67,8 +67,9 @@ What exists today:
   voice messages that play and, with Matrix and Telegram, record (Opus in Ogg; the microphone
   opens only after a click and a consent text). `docs/media.md`.
 - Conversations (`docs/conversations.md`): an "@ me" view of everything that mentions you across
-  all accounts, pinned messages, threads and polls, each shown only where the account's service
-  offers it (Matrix, Talk, Telegram, the demo; Teams has none of them).
+  all accounts, and, shown only where the account's service offers them: pinned messages
+  (Matrix, Telegram), threads (Matrix) and polls (Matrix, Talk with the server feature
+  `talk-polls`, Telegram); the demo has all three, Teams none.
 - Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
   with a status on all accounts and an alarm mode that lets chosen people and words through
   do not disturb; all local (`docs/contacts-focus.md`).
@@ -76,8 +77,9 @@ What exists today:
   snippets and a command palette (Ctrl+K), all local and encrypted.
 - Small comforts (`docs/comfort.md`): recently used emoji, Up edits your last message, quote
   from the message menu, drafts that keep their quote, "Mark as unread" and "Mute…" for an
-  hour, a day, a week or until you turn it on (kept on this computer; sent to Matrix,
-  Telegram, Talk and Teams where they can hold it).
+  hour, a day, a week or until you turn it on (kept on this computer; "Mute" is also sent to
+  Matrix, Telegram, Talk and Teams where they can hold it, "Mark as unread" to Matrix and
+  Telegram).
 - Scheduled messages with files (kept encrypted, sent only while the program runs, never
   silently after a missed time) and local rules that mute, sort or route incoming messages
   (`docs/scheduling-rules.md`).
@@ -91,8 +93,8 @@ What exists today:
   a cloud service), see `docs/ai.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
-  unread markers, history, sending, live incoming messages, presence, English
-  and German texts (Fluent), light and dark theme. `whinchat --demo` starts
+  unread markers, history, sending, live incoming messages, presence, English,
+  German and French (machine translated) texts (Fluent), light and dark theme. `whinchat --demo` starts
   with synthetic data and no network. See the next section for accounts,
   protection levels and privacy.
 

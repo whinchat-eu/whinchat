@@ -50,6 +50,8 @@ Item {
             const list = findChild(page, "muteList")
             verify(list.visible)
             compare(all(n => n.objectName === "mute-row").length, 2)
+            const name = findChild(page, "mute-lift").Accessible.name
+            verify(name.indexOf("Unmute ") === 0 && name.length > 7, "the button names its conversation: " + name)
             findChild(page, "mute-lift").clicked()
             compare(Comfort.mutes.length, 1)
             findChild(page, "mute-clear").clicked()

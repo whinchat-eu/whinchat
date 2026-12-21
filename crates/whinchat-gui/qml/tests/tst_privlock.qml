@@ -158,13 +158,29 @@ Item {
             verify(panic.capturing)
             keyClick(Qt.Key_L)   // a letter alone is not accepted
             verify(panic.capturing)
-            keyClick(Qt.Key_K, Qt.ControlModifier | Qt.ShiftModifier)
+            keyClick(Qt.Key_J, Qt.ControlModifier | Qt.ShiftModifier)
             verify(!panic.capturing)
-            compare(Privacy.view.panicShortcut, "Ctrl+Shift+K")
+            compare(Privacy.view.panicShortcut, "Ctrl+Shift+J")
             press(findButton(panic, "Change"))
             keyClick(Qt.Key_Escape)
             verify(!panic.capturing)
-            compare(Privacy.view.panicShortcut, "Ctrl+Shift+K", "Esc keeps it")
+            compare(Privacy.view.panicShortcut, "Ctrl+Shift+J", "Esc keeps it")
+        }
+        function test_a_combination_of_the_app_is_refused_as_the_panic_shortcut() {
+            for (const s of ["Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "Ctrl+W", "Ctrl+Shift+X", "Ctrl+Shift+C", "Ctrl+Shift+N", "Ctrl+1", "F6"])
+                verify(PanicKeys.isReserved(s), s)
+            verify(!PanicKeys.isReserved("Ctrl+Alt+L"))
+            verify(!PanicKeys.isReserved("F9"))
+            press(findButton(panic, "Change"))
+            keyClick(Qt.Key_B, Qt.ControlModifier)
+            verify(panic.capturing, "the person can try again")
+            compare(Privacy.view.panicShortcut, "Ctrl+Alt+L", "unchanged")
+            const note = findChild(panic, "shortcutRefused")
+            verify(note.visible)
+            compare(note.text, "Ctrl+B is used for writing or by the app. Choose another combination.")
+            keyClick(Qt.Key_J, Qt.ControlModifier | Qt.ShiftModifier)
+            compare(Privacy.view.panicShortcut, "Ctrl+Shift+J")
+            verify(!note.visible)
         }
         function test_setting_changing_and_removing_the_passphrase() {
             const fields = findFields(panic, [])

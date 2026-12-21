@@ -24,7 +24,7 @@ AppDialog {
     onClosed: Convo.mentionsClose()
 
     function timeText(ms) {
-        return ms > 0 ? Qt.formatDateTime(new Date(ms), Locale.ShortFormat) : ""
+        return ms > 0 ? Util.dateTime(ms) : ""
     }
 
     Txt {
@@ -124,9 +124,12 @@ AppDialog {
                         implicitHeight: line.implicitHeight + 2 * Theme.s2
                         radius: Theme.radiusS
                         color: itemArea.containsMouse || activeFocus ? Theme.hover : "transparent"
+                        border.width: activeFocus ? 2 : 0
+                        border.color: Theme.focus
                         activeFocusOnTab: true
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData.sender + ": " + modelData.snippet
+                        Accessible.onPressAction: itemArea.clicked(null)
                         Keys.onReturnPressed: itemArea.clicked(null)
                         Keys.onEnterPressed: itemArea.clicked(null)
                         Keys.onSpacePressed: itemArea.clicked(null)

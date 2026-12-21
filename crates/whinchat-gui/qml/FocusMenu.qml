@@ -11,7 +11,7 @@ Button {
     readonly property bool running: Focus.activeId !== ""
     readonly property string label: running
         ? (Focus.endMs > 0
-            ? App.trArgs("focus-active-until", JSON.stringify({ name: Focus.activeName, time: Qt.formatTime(new Date(Focus.endMs), Locale.ShortFormat) }), App.revision)
+            ? App.trArgs("focus-active-until", JSON.stringify({ name: Focus.activeName, time: Util.clockTime(Focus.endMs) }), App.revision)
             : App.trArgs("focus-active", JSON.stringify({ name: Focus.activeName }), App.revision))
         : App.tr("focus-off", App.revision)
     readonly property color fg: night ? Theme.sidebarText : Theme.text
