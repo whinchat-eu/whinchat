@@ -689,12 +689,12 @@ async fn files_are_sealed_and_sent_from_the_staging_folder_which_is_emptied_afte
         !staging.exists() || std::fs::read_dir(&staging).unwrap().next().is_none(),
         "staging not empty"
     );
-    assert_eq!(
-        std::fs::read_dir(r.h.dir.join("scheduled"))
-            .unwrap()
-            .count(),
-        0
-    );
+    // The item leaves the list before its sealed copies are deleted: wait for them.
+    let sealed = r.h.dir.join("scheduled");
+    until_ok("sealed copies deleted", || {
+        std::fs::read_dir(&sealed).unwrap().count() == 0
+    })
+    .await;
 }
 
 #[tokio::test]
