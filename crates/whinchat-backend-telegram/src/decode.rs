@@ -281,13 +281,20 @@ pub fn to_formatted(text: &str, mentions: &[Mention]) -> Option<Value> {
         mentions: mentions.to_vec(),
         ..Default::default()
     })
+    .ok()
 }
 
 /// As [`to_formatted`], for a message that may carry formatting.
-pub fn to_formatted_message(msg: &whinchat_protocol::OutgoingMessage) -> Option<Value> {
+pub fn to_formatted_message(
+    msg: &whinchat_protocol::OutgoingMessage,
+) -> Result<Value, crate::rich::Refused> {
     if let Some(doc) = &msg.format {
         return crate::rich::formatted(doc);
     }
+    mentions_formatted(msg).ok_or(crate::rich::Refused::Mention)
+}
+
+fn mentions_formatted(msg: &whinchat_protocol::OutgoingMessage) -> Option<Value> {
     let (text, mentions) = (msg.text.as_str(), msg.mentions.as_slice());
     if mentions.len() > MAX_MENTIONS {
         return None;

@@ -44,18 +44,35 @@ pub fn safe_url(s: &str) -> Option<String> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let host = authority.rsplit_once(':').map_or(authority, |(h, port)| {
-        if port.chars().all(|c| c.is_ascii_digit()) {
-            h
-        } else {
-            authority
-        }
-    });
-    let ok_host = !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':'));
-    ok_host.then(|| s.to_string())
+    // A port is up to five digits; a colon inside brackets belongs to an IPv6 address.
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.contains(']') => (h, p),
+        _ => (authority, ""),
+    };
+    let port_ok = port.len() <= 5
+        && port.bytes().all(|c| c.is_ascii_digit())
+        && (port.is_empty() || port.parse::<u32>().is_ok_and(|n| n <= 65535));
+    (port_ok && host_ok(host)).then(|| s.to_string())
+}
+
+/// A host name of letters, digits and hyphens in labels (a hyphen not at the end of a
+/// label, ASCII only so that no look-alike letter passes), or an IP address in brackets.
+fn host_ok(host: &str) -> bool {
+    if let Some(ip) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return !ip.is_empty()
+            && ip
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+    }
+    // One dot at the end (a fully qualified name) is fine.
+    let name = host.strip_suffix('.').unwrap_or(host);
+    !name.is_empty()
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 /// [`safe_url`], or a `mailto:` address: the links a message may carry.
@@ -68,6 +85,8 @@ pub fn safe_link(s: &str) -> Option<String> {
     let ok = !addr.is_empty()
         && s.chars().count() <= MAX_MAIL_CHARS
         && addr.contains('@')
+        // No query: `?bcc=` and `&body=` would fill in a mail the reader did not see.
+        && !addr.contains('?')
         && !addr.chars().any(|c| {
             c.is_control() || c.is_whitespace() || is_bidi(c) || "<>\"'`\\^{}|[]()".contains(c)
         });
@@ -77,6 +96,15 @@ pub fn safe_link(s: &str) -> Option<String> {
 /// Characters that reorder text or hide it.
 pub(crate) fn is_bidi(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// The characters a backslash protects: the marks, the brackets of links, and the first
+/// character of a block (`> `, `# `, `- `, `+ `, `1. `). Any other backslash is text.
+pub(super) fn is_markup(c: char) -> bool {
+    matches!(
+        c,
+        '\\' | '`' | '*' | '_' | '~' | '[' | ']' | '<' | '{' | '>' | '#' | '+' | '-' | '.'
+    )
 }
 
 fn is_word(c: char) -> bool {
@@ -99,6 +127,23 @@ impl Parser<'_> {
             }
         }
         true
+    }
+
+    /// Whether the backslash at `i` protects the character after it. It protects a
+    /// character the syntax uses ([`is_markup`]); the marks of a block (`> `, `# `, `- `,
+    /// `+ `, `1. `) only where a block starts (`from` is the start of the line), so
+    /// `C:\-x` stays as typed. Two backslashes stand for one only before such a character
+    /// again (or a mention or the end), so a path like `\\server\share` goes out as typed.
+    fn escapes(&self, i: usize, from: usize, to: usize) -> bool {
+        if i + 1 >= to || self.mention[i + 1] != 0 {
+            return false;
+        }
+        match self.chars[i + 1] {
+            '\\' => i + 2 >= to || self.mention[i + 2] != 0 || is_markup(self.chars[i + 2]),
+            '>' | '#' | '+' | '-' => i == from,
+            '.' => i > from && self.chars[i - 1].is_ascii_digit(),
+            c => is_markup(c),
+        }
     }
 
     fn inline(&self, from: usize, to: usize, depth: usize, links: bool) -> Vec<Inline> {
@@ -134,11 +179,7 @@ impl Parser<'_> {
                 i = j;
                 continue;
             }
-            if c == '\\'
-                && i + 1 < to
-                && self.chars[i + 1].is_ascii_punctuation()
-                && self.mention[i + 1] == 0
-            {
+            if c == '\\' && self.escapes(i, from, to) {
                 text.push(self.chars[i + 1]);
                 i += 2;
                 continue;
@@ -307,6 +348,10 @@ impl Parser<'_> {
         for exact in [true, false] {
             let mut j = start;
             while j < to {
+                if self.mention[j] != 0 {
+                    j += 1;
+                    continue;
+                }
                 match self.chars[j] {
                     '`' => {
                         // Code spans inside emphasis hide their markers.
@@ -349,7 +394,7 @@ impl Parser<'_> {
     fn link(&self, i: usize, to: usize, depth: usize) -> Option<(Inline, usize)> {
         // The label ends at the first `]` that is followed by `(`.
         let mut close = i + 1;
-        while close < to && self.chars[close] != ']' {
+        while close < to && (self.mention[close] != 0 || self.chars[close] != ']') {
             if self.chars[close] == '\\' {
                 close += 1;
             }
@@ -368,6 +413,10 @@ impl Parser<'_> {
                 ')' => depth_paren -= 1,
                 c if c.is_whitespace() => return None,
                 _ => {}
+            }
+            // A person's name is no part of an address.
+            if self.mention[end] != 0 {
+                return None;
             }
             end += 1;
         }

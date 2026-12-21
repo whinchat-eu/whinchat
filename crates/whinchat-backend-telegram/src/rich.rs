@@ -44,9 +44,19 @@ fn entity(offset: usize, length: usize, ty: Value) -> Value {
     json!({"@type": "textEntity", "offset": offset, "length": length, "type": ty})
 }
 
+/// Why a message with formatting is not sent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A mention is not a Telegram user or lies outside the text.
+    Mention,
+    /// More formatting than [`MAX_ENTITIES`]: the text would go out partly unformatted, and
+    /// with the cut at the end of the list a mention could be lost, so it is refused.
+    TooMuchFormatting,
+}
+
 /// The `formattedText` of a message with a document: its text without markup, the
-/// formatting and the mentions as entities. `None` when a mention is not a Telegram user.
-pub fn formatted(doc: &Document) -> Option<Value> {
+/// formatting and the mentions as entities.
+pub fn formatted(doc: &Document) -> Result<Value, Refused> {
     let flat = doc.flat(false);
     // UTF-16 offset of every character boundary.
     let mut units = Vec::with_capacity(flat.text.chars().count() + 1);
@@ -78,20 +88,24 @@ pub fn formatted(doc: &Document) -> Option<Value> {
             list.push(entity(off, length, ty));
         }
     }
+    if list.len() > MAX_ENTITIES {
+        return Err(Refused::TooMuchFormatting);
+    }
     if flat.mentions.len() > MAX_MENTIONS {
-        return None;
+        return Err(Refused::Mention);
     }
     for m in &flat.mentions {
-        let user: i64 = m.account_or_user_id.0.parse().ok().filter(|u| *u > 0)?;
-        let (off, length) = range(m.start, m.len)?;
+        let user: i64 = (m.account_or_user_id.0.parse().ok())
+            .filter(|u| *u > 0)
+            .ok_or(Refused::Mention)?;
+        let (off, length) = range(m.start, m.len).ok_or(Refused::Mention)?;
         list.push(entity(
             off,
             length,
             json!({"@type": "textEntityTypeMentionName", "user_id": user}),
         ));
     }
-    list.truncate(MAX_ENTITIES + MAX_MENTIONS);
-    Some(json!({"@type": "formattedText", "text": flat.text, "entities": list}))
+    Ok(json!({"@type": "formattedText", "text": flat.text, "entities": list}))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -360,7 +374,34 @@ mod tests {
             ..people[0].clone()
         }];
         let (d, _) = Document::parse("@Bob **hi**", &bad, false).degrade(&TELEGRAM_RICH_TEXT);
-        assert!(formatted(&d).is_none());
+        assert_eq!(formatted(&d), Err(Refused::Mention));
+    }
+
+    #[test]
+    fn too_much_formatting_is_refused_and_no_mention_is_cut() {
+        let people = [Mention {
+            start: 0,
+            len: 4,
+            account_or_user_id: AccountId("42".into()),
+        }];
+        let many = |n: usize| {
+            let src = format!("@Bob {}", "**a** ".repeat(n));
+            Document::parse(&src, &people, false)
+                .degrade(&TELEGRAM_RICH_TEXT)
+                .0
+        };
+        assert_eq!(
+            formatted(&many(MAX_ENTITIES + 100)),
+            Err(Refused::TooMuchFormatting)
+        );
+        // At the limit it goes out whole, the mention with it.
+        let v = formatted(&many(MAX_ENTITIES)).unwrap();
+        let list = v["entities"].as_array().unwrap();
+        assert_eq!(list.len(), MAX_ENTITIES + 1);
+        assert!(
+            list.iter()
+                .any(|e| kind(&e["type"]) == "textEntityTypeMentionName")
+        );
     }
 
     #[test]

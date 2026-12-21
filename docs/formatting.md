@@ -30,9 +30,14 @@ buttons and shortcuts of the formatting bar only type these marks for you.
 | `[text](https://example.com/)` | a link with its own text |
 | `https://example.com/` | an address; shown as a link, sent as plain text where links with text are not possible |
 | `{color:red}text{/color}` | coloured text (palette below) |
-| `\*` | a literal `*` (backslash before any mark) |
+| `\*` | a literal `*` (a backslash protects a character the syntax uses: `` ` * _ ~ [ ] < { \ ``, and `> # - +` or the dot of `1.` where a line starts) |
 
-A mark that is not closed stays plain text. Nesting stops at 6 levels. Only the first 8000
+Any other backslash is text: `\\server\share` and `C:\Users` are sent as typed. Two
+backslashes in a row stand for one only before a character the syntax uses (or at the end
+of the text).
+
+A mark that is not closed stays plain text. A mention is one unit: a mark inside its name
+neither opens nor closes anything. Nesting stops at 6 levels. Only the first 8000
 characters of a message are read as formatting; the rest is plain lines. An address is cut at
 2000 characters. Raw HTML is never read from the composer: `<b>` is the text `<b>`, only
 `<u>` and `</u>` are marks.
@@ -111,6 +116,10 @@ A kind the service cannot show is rewritten into plain characters, in a form peo
 | heading | a bold line when the service shows bold, else a plain line |
 | underline, colour | the text alone (there is no readable plain form) |
 
+Formatting that is too large for a service is refused with a message and never sent
+without it: Matrix allows 24 KiB of HTML, Telegram 500 entities (Teams has its own
+limit). OpenPGP: an edit encrypts the same plain text a send does.
+
 The note under the field lists every kind that took part. Nothing is dropped: the words,
 addresses and mentions are all in the sent text. The marks that were kept as text are the
 same ones typed, so the other side can read them as Markdown; the backslash that protects
@@ -127,7 +136,10 @@ blockquote ul ol li p br a h1 h2 h3 span`, links with `http`, `https` or `mailto
 match the palette. Everything else, its attributes, scripts, styles, images, tables and
 unknown tags, is dropped and the text inside stays. Matrix reply fallbacks are removed. The
 reader is bounded: 256 KiB of HTML, 200 open elements, 8 open marks, 20000
-blocks. Text from messages without formatting is shown as received.
+blocks, 64 KiB of link addresses and 2048 marks written again on a following line. A link
+or mark that runs over a line break (`<br>`) is written once for its first line, so the
+text never grows beyond a small multiple of the HTML. Addresses need an ASCII host name
+(letters, digits, hyphens), a port up to 65535 and, for `mailto:`, no `?query`. Text from messages without formatting is shown as received.
 
 The interface renders the document with underline, headings, ordered lists and palette
 colours; links open only after the confirmation that shows the real address.

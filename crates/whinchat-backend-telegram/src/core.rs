@@ -1203,8 +1203,15 @@ impl Core {
     }
 
     fn content(msg: &OutgoingMessage) -> Result<Value> {
-        let formatted = decode::to_formatted_message(msg)
-            .ok_or_else(|| word(ErrorKind::InvalidInput, "A mention does not fit the text"))?;
+        let formatted = decode::to_formatted_message(msg).map_err(|e| match e {
+            crate::rich::Refused::Mention => {
+                word(ErrorKind::InvalidInput, "A mention does not fit the text")
+            }
+            crate::rich::Refused::TooMuchFormatting => word(
+                ErrorKind::InvalidInput,
+                "The message has too much formatting for Telegram",
+            ),
+        })?;
         Self::check_text(formatted["text"].as_str().unwrap_or_default())?;
         Ok(json!({"@type": "inputMessageText", "text": formatted}))
     }

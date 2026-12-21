@@ -11,12 +11,12 @@
 //! palette. The message text of the interface is the source syntax of the result.
 
 use serde_json::{Value, json};
-use whinchat_protocol::OutgoingMessage;
 use whinchat_protocol::richtext::{Dialect, Document, MAX_HTML_BYTES};
+use whinchat_protocol::{Error, ErrorKind, OutgoingMessage, Result};
 
 /// The format name of Matrix's HTML subset.
 pub const HTML_FORMAT: &str = "org.matrix.custom.html";
-/// The most bytes of `formatted_body` sent; a bigger one goes as plain text only.
+/// The most bytes of `formatted_body` sent; a message with more is refused.
 const MAX_FORMATTED_BYTES: usize = 24 * 1024;
 /// The prefix of the address a person's "pill" links to.
 const PILL: &str = "https://matrix.to/#/";
@@ -34,10 +34,12 @@ fn escape_attr(t: &str) -> String {
         .collect()
 }
 
-/// The `formatted_body` of a message, when it has formatting and fits.
-#[must_use]
-pub fn formatted_body(msg: &OutgoingMessage) -> Option<String> {
-    let doc = msg.format.as_ref()?;
+/// The `formatted_body` of a message: `None` without formatting. Formatting that does not fit
+/// is an error and not a message that goes out without it (`~~no~~ yes` would read "no yes").
+pub fn formatted_body(msg: &OutgoingMessage) -> Result<Option<String>> {
+    let Some(doc) = msg.format.as_ref() else {
+        return Ok(None);
+    };
     let html = doc.to_html(Dialect::Matrix, &mut |text, id, out| {
         // A mention is a link to the person, as the clients write it.
         out.push_str("<a href=\"");
@@ -47,15 +49,22 @@ pub fn formatted_body(msg: &OutgoingMessage) -> Option<String> {
         out.push_str(&escape_attr(text));
         out.push_str("</a>");
     });
-    (!html.is_empty() && html.len() <= MAX_FORMATTED_BYTES).then_some(html)
+    if html.len() > MAX_FORMATTED_BYTES {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "The message has too much formatting",
+        ));
+    }
+    Ok((!html.is_empty()).then_some(html))
 }
 
 /// Adds `format` and `formatted_body` to `content` when `msg` has formatting.
-pub fn apply(content: &mut Value, msg: &OutgoingMessage) {
-    if let Some(html) = formatted_body(msg) {
+pub fn apply(content: &mut Value, msg: &OutgoingMessage) -> Result<()> {
+    if let Some(html) = formatted_body(msg)? {
         content["format"] = json!(HTML_FORMAT);
         content["formatted_body"] = json!(html);
     }
+    Ok(())
 }
 
 /// The text of an event's `content` as the interface shows it: the source syntax of the
@@ -97,7 +106,7 @@ mod tests {
     fn formatting_goes_out_as_custom_html_with_a_plain_body() {
         let msg = rich("**b** ~~s~~ {color:red}c{/color}\n- a");
         let mut c = json!({ "msgtype": "m.text", "body": msg.text });
-        apply(&mut c, &msg);
+        apply(&mut c, &msg).unwrap();
         assert_eq!(c["format"], HTML_FORMAT);
         assert_eq!(
             c["formatted_body"],
@@ -113,15 +122,19 @@ mod tests {
             ..OutgoingMessage::default()
         };
         let mut c = json!({ "body": "hi" });
-        apply(&mut c, &msg);
+        apply(&mut c, &msg).unwrap();
         assert!(c.get("formatted_body").is_none() && c.get("format").is_none());
     }
 
     #[test]
-    fn an_oversized_html_part_is_left_out_but_the_text_goes() {
+    fn an_oversized_html_part_is_refused_and_not_sent_without_formatting() {
         let msg = rich(&format!("**{}**", "x".repeat(MAX_FORMATTED_BYTES)));
-        assert!(formatted_body(&msg).is_none());
-        assert!(msg.text.len() > MAX_FORMATTED_BYTES);
+        assert!(formatted_body(&msg).is_err());
+        // Dense formatting needs few characters: the text is far below the limit.
+        let msg = rich(&"**a** ".repeat(1400));
+        assert!(msg.text.len() < MAX_FORMATTED_BYTES);
+        assert!(formatted_body(&msg).is_err());
+        assert!(crate::ops::message_content(&msg).is_err());
     }
 
     #[test]
@@ -137,7 +150,7 @@ mod tests {
             format: Some(doc),
             ..OutgoingMessage::default()
         };
-        let html = formatted_body(&msg).unwrap();
+        let html = formatted_body(&msg).unwrap().unwrap();
         assert!(
             html.starts_with(
                 "<a href=\"https://matrix.to/#/@bo&quot;b:example.invalid\">@Bob</a> "

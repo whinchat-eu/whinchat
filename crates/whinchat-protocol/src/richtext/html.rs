@@ -27,6 +27,11 @@ const MAX_BLOCKS: usize = 20_000;
 const MAX_ATTRS: usize = 16;
 /// The longest attribute value kept, in bytes.
 const MAX_ATTR_BYTES: usize = 4096;
+/// The addresses of all links of one text together.
+const MAX_LINK_BYTES: usize = 64 * 1024;
+/// How often an open mark is opened again on the next line; a line break inside a long
+/// element would otherwise write its marks once per line.
+const MAX_REOPEN: usize = 2048;
 
 /// The HTML dialect written by [`Document::to_html`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,6 +384,8 @@ enum MarkKind {
     Code,
     Link(String),
     Color(Color),
+    /// A mark that is not written again (see `MAX_REOPEN`): its text stays, unformatted.
+    Inert,
 }
 
 struct Mark {
@@ -419,6 +426,8 @@ struct Builder {
     pre: Option<String>,
     skip: Option<(String, usize)>,
     overflow: usize,
+    link_bytes: usize,
+    reopened: usize,
 }
 
 const DROP: [&str; 14] = [
@@ -569,6 +578,10 @@ impl Builder {
             MarkKind::Strike => Inline::Strike(c),
             MarkKind::Color(color) => Inline::Color { color, inner: c },
             MarkKind::Link(url) => Inline::Link { url, label: c },
+            MarkKind::Inert => {
+                self.target().extend(c);
+                return;
+            }
             MarkKind::Code => {
                 let mut t = String::new();
                 plain_text(&c, &mut t);
@@ -587,6 +600,15 @@ impl Builder {
         let mut line = std::mem::take(&mut self.cur);
         trim_line(&mut line);
         for kind in kinds {
+            // A link stays on its first line, so its address is not copied per line.
+            let kind = if matches!(kind, MarkKind::Link(_) | MarkKind::Inert)
+                || self.reopened >= MAX_REOPEN
+            {
+                MarkKind::Inert
+            } else {
+                self.reopened += 1;
+                kind
+            };
             self.marks.push(Mark {
                 kind,
                 children: Vec::new(),
@@ -743,7 +765,10 @@ impl Builder {
                     .iter()
                     .any(|m| matches!(m.kind, MarkKind::Link(_)));
                 match attr(attrs, "href").map(str::trim).and_then(safe_link) {
-                    Some(url) if !in_link => mark(self, MarkKind::Link(url)),
+                    Some(url) if !in_link && self.link_bytes + url.len() <= MAX_LINK_BYTES => {
+                        self.link_bytes += url.len();
+                        mark(self, MarkKind::Link(url))
+                    }
                     _ => Role::Plain,
                 }
             }

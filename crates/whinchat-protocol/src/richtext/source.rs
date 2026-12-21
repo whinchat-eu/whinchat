@@ -5,6 +5,7 @@
 //! allowlist, is shown by the same renderer as everything else. Text is escaped, so a
 //! plain `*` of the sender is not a mark.
 
+use super::parse::is_markup;
 use super::{Block, Document, Inline};
 
 fn escape_text(t: &str, out: &mut String) {
@@ -14,7 +15,10 @@ fn escape_text(t: &str, out: &mut String) {
         let next = chars.get(i + 1).copied();
         let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
         let escape = match c {
-            '\\' | '`' | '[' | ']' | '*' => true,
+            // Only a backslash a mark could follow is doubled: the end of the text (a mark
+            // may come after it) or before a character the syntax uses.
+            '\\' => next.is_none_or(is_markup),
+            '`' | '[' | ']' | '*' => true,
             '_' => !(word(prev) && word(next)),
             '~' => !(prev.is_some() && next.is_some() && prev != Some('~') && next != Some('~')),
             '<' => next == Some('u') || next.is_none(),
@@ -89,7 +93,16 @@ fn inline(nodes: &[Inline], out: &mut String, links: bool, m: &mut Mention) {
                 out.push('[');
                 inline(label, out, false, m);
                 out.push_str("](");
-                out.push_str(&url.replace('(', "%28").replace(')', "%29"));
+                // The characters of the syntax are written as the escapes they stand for.
+                for c in url.chars() {
+                    match c {
+                        '(' => out.push_str("%28"),
+                        ')' => out.push_str("%29"),
+                        '*' => out.push_str("%2A"),
+                        '~' => out.push_str("%7E"),
+                        _ => out.push(c),
+                    }
+                }
                 out.push(')');
             }
             Inline::Link { label, .. } => inline(label, out, false, m),
