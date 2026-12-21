@@ -76,9 +76,16 @@ pub fn export(settings: &Settings, store: &StoreData) -> String {
             })
         })
         .collect();
+    // The alarm and the focus profiles name people, accounts and conversations of this
+    // installation: they stay here, like the contact book.
+    let mut gui = settings.to_value();
+    if let Some(o) = gui.as_object_mut() {
+        o.remove("alarm");
+        o.remove("focus");
+    }
     let v = json!({
         "format": FORMAT, "version": VERSION,
-        "gui": settings.to_value(),
+        "gui": gui,
         "areas": store.areas.iter().map(|a| json!({"id": a.id, "name": a.name})).collect::<Vec<_>>(),
         "accounts": accounts,
     });
@@ -332,7 +339,13 @@ pub fn plan(
     let mut items = Vec::new();
 
     // GUI settings: the file's, key by key.
-    let (old, new) = (cur_settings.to_value(), file.settings.to_value());
+    // What a file never carries (alarm, focus) stays as it is here.
+    let file_settings = Settings {
+        alarm: cur_settings.alarm.clone(),
+        focus: cur_settings.focus.clone(),
+        ..file.settings.clone()
+    };
+    let (old, new) = (cur_settings.to_value(), file_settings.to_value());
     if let (Some(o), Some(n)) = (old.as_object(), new.as_object()) {
         for (k, nv) in n {
             let ov = o.get(k).unwrap_or(&Value::Null);
@@ -463,7 +476,7 @@ pub fn plan(
     }
     Plan {
         items,
-        settings: file.settings.clone(),
+        settings: file_settings,
         store: StoreData {
             areas: file.areas.clone(),
             accounts,

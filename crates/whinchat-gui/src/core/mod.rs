@@ -5,15 +5,18 @@
 //! callback fires. Nothing in here depends on Qt; everything is
 //! unit-testable.
 
+mod alarm;
 mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
+pub mod contacts;
 pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;
+mod focus;
 mod fsutil;
 mod hub;
 mod i18n;
@@ -243,6 +246,10 @@ pub enum Command {
     Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
+    /// The contact book, see [`ContactsCommand`].
+    Contacts(ContactsCommand),
+    /// Focus profiles and alarm mode, see [`FocusCommand`].
+    Focus(FocusCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -396,6 +403,101 @@ pub enum CalendarCommand {
     CancelEdit,
     /// The person has read the result of the last write.
     DismissEditResult,
+}
+
+/// A user action on the contact book (see `core::contacts`). `a`, `b` and `id` are the ids of
+/// the entries `ContactsView::json` lists. Nothing is merged unless one of these is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContactsCommand {
+    Merge {
+        a: String,
+        b: String,
+    },
+    /// Takes the identity at `part` out of a contact, with its own name and notes.
+    Unmerge {
+        id: String,
+        part: usize,
+    },
+    /// Gives every identity of a contact back.
+    SplitAll(String),
+    /// Makes a lone identity a contact of the book.
+    Keep(String),
+    Rename {
+        id: String,
+        name: String,
+    },
+    SetNotes {
+        id: String,
+        notes: String,
+    },
+    SetAvatar {
+        id: String,
+        avatar: String,
+    },
+    /// "Not the same person": the pair is not suggested again.
+    Dismiss {
+        a: String,
+        b: String,
+    },
+    ClearDismissed,
+}
+
+/// What the `Contacts` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContactsView {
+    /// `{"status","dismissed","entries","suggestions"}`, see `docs/gui-contract.md`.
+    pub json: String,
+    /// `stored`, `memory` or `unreadable`: how the book is kept.
+    pub status: String,
+}
+
+/// A user action on the focus profiles and the alarm mode (see `core::focus`, `core::alarm`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FocusCommand {
+    /// Starts a profile; `minutes` 0 uses the end the profile has. Ends the one that is on first
+    /// without putting the presences back in between.
+    Start {
+        id: String,
+        minutes: u32,
+    },
+    /// Ends the profile that is on and puts the presences back.
+    End,
+    /// Saves a profile (JSON); an empty or unknown `id` makes a new one.
+    Save(String),
+    Delete(String),
+    SetAlarmEnabled(bool),
+    SetAlarmSound(bool),
+    SetAlarmContact {
+        id: String,
+        on: bool,
+    },
+    SetAlarmSender {
+        account: String,
+        person: String,
+        name: String,
+        on: bool,
+    },
+    AddKeyword {
+        text: String,
+        whole_word: bool,
+    },
+    RemoveKeyword(usize),
+    /// Shows a test notification the way an alarm looks.
+    TestAlarm,
+}
+
+/// What the `Focus` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FocusView {
+    /// `[{"id","name","presence","accounts",...}]`, see `docs/gui-contract.md`.
+    pub profiles_json: String,
+    /// `null` or `{"id","name","startedMs","endMs","bySchedule","ending","policy","presence","results"}`.
+    pub active_json: String,
+    /// The alarm settings, as in `gui.json`.
+    pub alarm_json: String,
+    pub active_id: String,
+    pub active_name: String,
+    pub end_ms: i64,
 }
 
 /// What the `Calendar` singleton shows.
@@ -638,6 +740,8 @@ pub struct LocalPaths {
     pub cache_dir: Option<PathBuf>,
     /// `<data>/whinchat/drafts.bin`: the encrypted drafts; `delete_all` removes it.
     pub drafts: Option<PathBuf>,
+    /// `<data>/whinchat/contacts.bin`: the encrypted contact book; `delete_all` removes it.
+    pub contacts: Option<PathBuf>,
     /// `<data>/whinchat/plugins`: where the person puts plugins (never deleted by the program).
     pub plugin_dir: Option<PathBuf>,
     /// `<config>/plugin-state`: the plugin switch and the permission decisions; `delete_all`
@@ -695,6 +799,7 @@ impl LocalPaths {
             update_state: Some(dir.join("update-state.json")),
             cache_dir: None,
             drafts: None,
+            contacts: None,
             plugin_dir: None,
             plugin_state: Some(dir.join("plugin-state")),
         }
@@ -720,6 +825,7 @@ impl LocalPaths {
         }
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
+        self.contacts = data.as_ref().map(|d| d.join("contacts.bin"));
         self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
         self.contents.extend(cache.clone());
         self.extra

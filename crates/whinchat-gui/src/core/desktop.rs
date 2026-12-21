@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ashpd::desktop::Icon;
 use ashpd::desktop::notification::{
-    Category, Notification as PortalNotification, NotificationProxy,
+    Category, Notification as PortalNotification, NotificationProxy, Priority,
 };
 use ashpd::zbus::{Connection, Proxy, wire::Variant};
 use futures::StreamExt;
@@ -185,6 +185,13 @@ impl Legacy {
         let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
         hints.insert("desktop-entry", Variant::new(APP_ID));
         hints.insert("category", Variant::new("im.received"));
+        if n.urgent {
+            // 2 is "critical" in the notification specification.
+            hints.insert("urgency", Variant::new(2u8));
+            if n.sound {
+                hints.insert("sound-name", Variant::new("message-new-instant"));
+            }
+        }
         let reply: Result<u32, _> = self
             .proxy
             .call(
@@ -269,7 +276,16 @@ async fn run(mut rx: mpsc::UnboundedReceiver<Work>, activate: Arc<Mutex<Option<A
                         let notification = PortalNotification::new(&n.title)
                             .body(n.body.as_str())
                             .icon(Icon::with_names([APP_ID]))
-                            .category(Category::ImMessage)
+                            .category(if n.urgent && n.sound {
+                                Category::AlarmRinging
+                            } else {
+                                Category::ImMessage
+                            })
+                            .priority(if n.urgent {
+                                Priority::Urgent
+                            } else {
+                                Priority::Normal
+                            })
                             .default_action(ACTION)
                             .default_action_target(Variant::new(target));
                         p.add_notification(&n.id, notification).await.is_ok()
@@ -327,6 +343,7 @@ mod tests {
             body: "b".into(),
             account: "corp:a1".into(),
             conversation: "room|1".into(),
+            ..Notification::default()
         };
         let target = target_of(&n);
         assert_eq!(split_target(&target), ("corp:a1", "room|1"));
@@ -382,6 +399,7 @@ mod tests {
             body: "b".into(),
             account: "a".into(),
             conversation: "c".into(),
+            ..Notification::default()
         };
         sink.send(&n);
         sink.withdraw("i");

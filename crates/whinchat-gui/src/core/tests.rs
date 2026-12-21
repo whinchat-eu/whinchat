@@ -29,6 +29,7 @@ use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapsh
 mod cache;
 mod calendar;
 mod calendar_edit;
+mod focus;
 mod keys;
 mod messaging;
 mod notify;
@@ -115,6 +116,7 @@ fn sheet() -> DataSheet {
             flow(feature::READ_RECEIPTS, true, false),
             flow(feature::CALENDAR, true, false),
             flow(feature::CALENDAR_SYNC, true, false),
+            flow(feature::PRESENCE, true, false),
         ],
     }
 }
@@ -620,8 +622,8 @@ fn the_data_sheet_reflects_the_privacy_settings_and_only_optional_features_toggl
     let (mut s, a, _) = two_accounts();
     s.set_sheet_account(&a);
     let rows = s.sheet_rows();
-    // messages, gifs, read receipts, calendar, calendar mirroring
-    assert_eq!(rows.len(), 5);
+    // messages, gifs, read receipts, calendar, calendar mirroring, presence
+    assert_eq!(rows.len(), 6);
     assert_eq!(rows[0].hosts, "messages.example.invalid, b.example.invalid");
     assert_eq!(rows[0].categories, "messages,metadata");
     assert!(rows[1].third_party && rows[1].optional && rows[1].enabled);

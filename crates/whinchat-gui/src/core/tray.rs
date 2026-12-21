@@ -19,6 +19,8 @@ pub enum TrayEvent {
     Open,
     /// A pause was chosen: `30m`, `1h`, `tomorrow` or `off`.
     Pause(&'static str),
+    /// A focus profile was chosen (its place in the list of the menu); `None` ends the one that is on.
+    Focus(Option<usize>),
     Quit,
     /// A tray host shows the icon (or does not any more).
     Available(bool),
@@ -39,6 +41,9 @@ pub struct TrayLabels {
     pub pause_tomorrow: String,
     pub resume: String,
     pub quit: String,
+    /// The submenu of the focus profiles, and its entry that ends the profile that is on.
+    pub focus: String,
+    pub focus_end: String,
 }
 
 /// Everything the tray shows.
@@ -47,6 +52,8 @@ pub struct TrayState {
     pub unread: u32,
     /// A manual pause of the notifications is on.
     pub paused: bool,
+    /// The focus profiles for the quick switch: `(name, is on)`; none hides the submenu.
+    pub focus: Vec<(String, bool)>,
     pub labels: TrayLabels,
 }
 
@@ -120,6 +127,10 @@ pub const PAUSE_30M: i32 = 21;
 pub const PAUSE_1H: i32 = 22;
 pub const PAUSE_TOMORROW: i32 = 23;
 pub const RESUME: i32 = 24;
+pub const FOCUS: i32 = 5;
+pub const FOCUS_END: i32 = 25;
+/// The id of the first focus profile; the others follow.
+pub const FOCUS_FIRST: i32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
@@ -140,9 +151,11 @@ pub fn menu(state: &TrayState) -> Vec<MenuItem> {
         separator: false,
         visible: true,
     };
-    vec![
-        item(OPEN, ROOT, &l.open),
-        item(PAUSE, ROOT, &l.pause),
+    let mut items = vec![item(OPEN, ROOT, &l.open), item(PAUSE, ROOT, &l.pause)];
+    if !state.focus.is_empty() {
+        items.push(item(FOCUS, ROOT, &l.focus));
+    }
+    items.extend([
         MenuItem {
             separator: true,
             ..item(SEPARATOR, ROOT, "")
@@ -155,7 +168,23 @@ pub fn menu(state: &TrayState) -> Vec<MenuItem> {
             visible: state.paused,
             ..item(RESUME, PAUSE, &l.resume)
         },
-    ]
+    ]);
+    if !state.focus.is_empty() {
+        for (i, (name, on)) in state.focus.iter().enumerate() {
+            let id = FOCUS_FIRST + i32::try_from(i).unwrap_or(0);
+            let label = if *on {
+                format!("\u{2713} {name}")
+            } else {
+                name.clone()
+            };
+            items.push(item(id, FOCUS, &label));
+        }
+        items.push(MenuItem {
+            visible: state.focus.iter().any(|(_, on)| *on),
+            ..item(FOCUS_END, FOCUS, &l.focus_end)
+        });
+    }
+    items
 }
 
 /// What choosing a menu entry does.
@@ -167,6 +196,8 @@ pub fn event_of(id: i32) -> Option<TrayEvent> {
         PAUSE_TOMORROW => TrayEvent::Pause("tomorrow"),
         RESUME => TrayEvent::Pause("off"),
         QUIT => TrayEvent::Quit,
+        FOCUS_END => TrayEvent::Focus(None),
+        FOCUS_FIRST.. => TrayEvent::Focus(Some(usize::try_from(id - FOCUS_FIRST).ok()?)),
         _ => return None,
     })
 }
@@ -179,6 +210,7 @@ mod tests {
         TrayState {
             unread: 3,
             paused,
+            focus: Vec::new(),
             labels: TrayLabels {
                 open: "Open".into(),
                 pause: "Pause".into(),

@@ -323,14 +323,24 @@ impl Inner {
         let Some(t) = self.target(account, "") else {
             return;
         };
-        if query.is_empty() || !t.caps.people_search {
+        // The contacts the person linked also answer here, for accounts that know the person.
+        let local = self.contacts_people(account, query);
+        if query.is_empty() || (!t.caps.people_search && local.is_empty()) {
             return self.update(State::people_clear);
         }
         let seq = self.update(|s| s.people_begin(query));
+        if !t.caps.people_search {
+            return self.update(|s| s.people_found(seq, local));
+        }
         let (inner, query) = (self.clone(), query.to_string());
         self.spawn(async move {
             // A failed search is quiet: the list stays as it was.
-            if let Ok(found) = t.instance.search_people(&t.account, &query, 8).await {
+            if let Ok(mut found) = t.instance.search_people(&t.account, &query, 8).await {
+                for p in local {
+                    if !found.iter().any(|f| f.id == p.id) {
+                        found.push(p);
+                    }
+                }
                 inner.update(|s| s.people_found(seq, found));
             }
         });
