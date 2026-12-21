@@ -760,6 +760,7 @@ settings-io-field-area = Bereich
 settings-io-field-privacy = Datenschutz
 settings-io-field-policy = Schutz
 settings-io-field-sync = Status-Abgleich
+settings-io-field-loosened = ⚠ weniger privat
 settings-io-error-unreadable = Die Datei konnte nicht gelesen werden.
 settings-io-error-too-big = Die Datei ist für eine Einstellungsdatei zu groß.
 settings-io-error-not-ours = Das ist keine Whinchat-Einstellungsdatei.

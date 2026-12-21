@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "rust/cxx.h"
 
@@ -49,6 +50,8 @@ private:
     int rate_ = 48000;
     int channels_ = 1;
     int format_ = 0;
+    // The bytes of a frame that a chunk ended in the middle of: they start the next chunk.
+    std::vector<char> pending_;
 };
 
 std::unique_ptr<AudioOut> new_audio_out();

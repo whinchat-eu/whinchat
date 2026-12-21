@@ -59,6 +59,26 @@ Item {
     onConvIdChanged: if (Media.recording && owner !== "") cancel()
     onAccountIdChanged: if (Media.recording && owner !== "") cancel()
     Component.onDestruction: if (Media.recording && owner !== "") Media.recordCancel()
+    // Nobody sees the red bar of a window that is hidden (to the tray) or covered by the lock
+    // screen: the microphone closes then, whatever the way the window went away.
+    function dropIfOpen() {
+        if (Media.recording && owner !== "")
+            cancel()
+    }
+    Connections {
+        target: root.Window.window
+        function onVisibleChanged() {
+            if (!root.Window.window.visible)
+                root.dropIfOpen()
+        }
+    }
+    Connections {
+        target: Privacy
+        function onLockedChanged() {
+            if (Privacy.locked)
+                root.dropIfOpen()
+        }
+    }
 
     Timer {
         interval: 100
