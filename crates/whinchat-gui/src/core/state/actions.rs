@@ -216,6 +216,17 @@ impl State {
     /// Whether the message is an own, confirmed one (the only kind that is edited
     /// or deleted).
     pub fn is_own_confirmed(&self, key: &str, conversation: &str, id: &str) -> bool {
+        self.own_confirmed(key, conversation, id).is_some()
+    }
+
+    /// An own, confirmed message whose text can be edited: not a poll, a voice note or a file
+    /// without text.
+    pub fn is_own_editable(&self, key: &str, conversation: &str, id: &str) -> bool {
+        self.own_confirmed(key, conversation, id)
+            .is_some_and(|m| !m.convo.no_edit)
+    }
+
+    fn own_confirmed(&self, key: &str, conversation: &str, id: &str) -> Option<&Msg> {
         let ck = conv_key(key, conversation);
         let list = if self.selected.as_ref().is_some_and(|s| s.key == ck) {
             &self.messages
@@ -224,10 +235,10 @@ impl State {
         } else if let Some(w) = self.win_by_key(&ck) {
             &w.pane.messages
         } else {
-            return false;
+            return None;
         };
         list.iter()
-            .any(|m| m.id == id && m.from_me && !m.is_local() && !m.deleted)
+            .find(|m| m.id == id && m.from_me && !m.is_local() && !m.deleted)
     }
 
     /// What the backend of the account offers now.

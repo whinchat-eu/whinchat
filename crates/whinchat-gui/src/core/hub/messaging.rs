@@ -233,7 +233,7 @@ impl Inner {
         };
         if text.is_empty()
             || !t.caps.edit_messages
-            || !self.read(|s| s.is_own_confirmed(account, conversation, message))
+            || !self.read(|s| s.is_own_editable(account, conversation, message))
         {
             return;
         }
@@ -639,7 +639,7 @@ impl super::Core {
     /// An own message to edit as JSON `{"text","picked"}`; `""` when it is not one.
     pub fn text_for_edit(&self, account: &str, conversation: &str, message: &str) -> String {
         self.inner.read(|s| {
-            if !s.is_own_confirmed(account, conversation, message) {
+            if !s.is_own_editable(account, conversation, message) {
                 return String::new();
             }
             s.text_for_edit(account, conversation, message)

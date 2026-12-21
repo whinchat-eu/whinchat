@@ -674,3 +674,59 @@ async fn quotes_in_the_history_become_rows() {
     assert!(!a[0]["name"].as_str().unwrap().contains('/'));
     assert_eq!(a[1]["thumb"], true);
 }
+
+#[tokio::test]
+async fn a_poll_a_voice_note_and_a_bare_file_are_not_edited() {
+    let factory = factory_with(caps());
+    let setup = factory.setup.lock().unwrap().take().unwrap();
+    *factory.setup.lock().unwrap() = Some(Box::new(move |f: &Fake| {
+        setup(f);
+        let mut list = f.history.lock().unwrap();
+        let c1 = list.get_mut("c1").unwrap();
+        let mut poll = msg("c1", "m5", "", true, 50);
+        poll.poll = Some(whinchat_protocol::Poll {
+            question: "Lunch?".into(),
+            ..Default::default()
+        });
+        let mut voice = msg("c1", "m6", "", true, 60);
+        voice.attachment_info = vec![Attachment {
+            kind: AttachmentKind::Audio,
+            mime: "audio/ogg".into(),
+            ..file("v1", "voice.ogg", 900, false)
+        }];
+        let mut bare = msg("c1", "m7", "", true, 70);
+        bare.attachment_info = vec![file("b1", "report.pdf", 900, false)];
+        c1.extend([poll, voice, bare]);
+    }));
+    let h = start("msg-edit-kinds", &factory);
+    h.ready(&["p1"]).await;
+    let f = h.factory.fake("p1");
+    h.select(ACCT, "c1");
+    until_ok("history", || h.core.message_rows().len() == 6).await;
+    for id in ["m5", "m6", "m7"] {
+        assert_eq!(
+            h.core.text_for_edit(ACCT, "c1", id),
+            "",
+            "{id} has no text to edit"
+        );
+        let convo = json(&row(&h, id).unwrap().convo_json);
+        assert_eq!(convo["editable"], false, "{id}");
+        h.send(Command::Message(MessageCommand::Edit {
+            account: ACCT.into(),
+            conversation: "c1".into(),
+            message: id.into(),
+            text: "x".into(),
+            picked_json: "[]".into(),
+        }));
+    }
+    // A text message of ours still is.
+    assert!(h.core.text_for_edit(ACCT, "c1", "m2").contains("two"));
+    assert_eq!(row(&h, "m2").unwrap().convo_json, "");
+    h.idle().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !f.calls().iter().any(|c| c.starts_with("edit")),
+        "{:?}",
+        f.calls()
+    );
+}
