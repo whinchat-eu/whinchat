@@ -203,7 +203,10 @@ impl Options {
                 }
                 "--view" => {
                     let v = value("a view name")?;
-                    if !VIEWS.contains(&v.as_str()) {
+                    let page = v.strip_prefix("settings:").is_some_and(|p| {
+                        !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase())
+                    });
+                    if !VIEWS.contains(&v.as_str()) && !page {
                         return Err(format!("--view: unknown view '{v}' ({})", VIEWS.join(", ")));
                     }
                     o.view = Some(v);
@@ -297,6 +300,13 @@ mod tests {
         assert_eq!((o.area, o.account), (Some(1), Some(2)));
         assert_eq!(o.view.as_deref(), Some("dataSheet"));
         assert!(parse(&["--view", "nope"]).is_err());
+        assert_eq!(
+            parse(&["--view", "settings:pgp"]).unwrap().view.as_deref(),
+            Some("settings:pgp")
+        );
+        assert!(
+            parse(&["--view", "settings:"]).is_err() && parse(&["--view", "settings:A"]).is_err()
+        );
         assert!(parse(&["--area", "x"]).is_err());
     }
 

@@ -3,12 +3,11 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Night-blue column: brand, settings, own presence, search, blocked accounts,
+// Night-blue column: brand, own presence, search, blocked accounts,
 // the shared conversation list and the accounts button.
 Rectangle {
     id: root
     signal chosen(string accountId, string convId)
-    signal settingsRequested
     signal accountsRequested(string accountId)
     signal splitRequested(string accountId, string convId)
     signal laterRequested(string accountId, string convId, string title)
@@ -57,12 +56,6 @@ Rectangle {
                 font.bold: true
                 font.pixelSize: Theme.fontTitle
                 Layout.fillWidth: true
-            }
-            IconButton {
-                glyph: "gear"
-                tip: App.tr("settings-open", App.revision)
-                night: true
-                onClicked: root.settingsRequested()
             }
         }
         PresenceMenu {

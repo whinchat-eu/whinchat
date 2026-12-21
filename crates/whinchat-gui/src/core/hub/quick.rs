@@ -31,7 +31,7 @@ const FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_SINGLE_NOTICES: usize = 3;
 /// The palette lists at most this many commands.
 pub const MAX_LISTED: usize = 12;
-const SETTINGS_PAGES: [&str; 21] = [
+const SETTINGS_PAGES: [&str; 22] = [
     "general",
     "accounts",
     "areas",
@@ -53,6 +53,7 @@ const SETTINGS_PAGES: [&str; 21] = [
     "summary",
     "backup",
     "connections",
+    "appearance",
 ];
 
 /// What the hub keeps for the quick-access features.

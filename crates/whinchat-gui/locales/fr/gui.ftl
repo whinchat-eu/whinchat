@@ -150,6 +150,15 @@ settings-page-areas = Espaces
 settings-page-security = Sécurité
 settings-page-privacy = Confidentialité
 settings-page-connections = Connexions
+settings-page-appearance = Apparence
+settings-cat-general = Général
+settings-cat-accounts = Comptes
+settings-cat-notifications = Notifications
+settings-cat-privacy = Confidentialité et sécurité
+settings-cat-appearance = Apparence
+settings-cat-ai = IA et traduction
+settings-cat-plugins = Plugins
+settings-cat-advanced = Avancé
 
 ## Machine translated: Paramètres du compte
 account-label = Nom
@@ -1238,6 +1247,7 @@ cmd-settings-summary = Ouvrir les réglages : Résumé
 cmd-panic-lock = Verrouiller maintenant (verrou d'urgence)
 cmd-settings-backup = Ouvrir les réglages : Sauvegarde
 cmd-settings-connections = Ouvrir les réglages : Connexions
+cmd-settings-appearance = Ouvrir les réglages : Apparence
 cmd-later-show = Afficher la liste « répondre plus tard »
 cmd-later-show-keywords = rappel rappels reporter répondre
 cmd-later-add = Répondre plus tard : marquer cette conversation

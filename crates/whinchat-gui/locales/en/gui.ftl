@@ -149,6 +149,15 @@ settings-page-areas = Areas
 settings-page-security = Security
 settings-page-privacy = Privacy
 settings-page-connections = Connections
+settings-page-appearance = Appearance
+settings-cat-general = General
+settings-cat-accounts = Accounts
+settings-cat-notifications = Notifications
+settings-cat-privacy = Privacy and security
+settings-cat-appearance = Appearance
+settings-cat-ai = AI and translation
+settings-cat-plugins = Plugins
+settings-cat-advanced = Advanced
 
 ## Account settings
 account-label = Name
@@ -1237,6 +1246,7 @@ cmd-settings-summary = Open settings: Summary
 cmd-panic-lock = Lock now (panic lock)
 cmd-settings-backup = Open settings: Backup
 cmd-settings-connections = Open settings: Connections
+cmd-settings-appearance = Open settings: Appearance
 cmd-later-show = Show the reply-later list
 cmd-later-show-keywords = reminders snooze answer later
 cmd-later-add = Reply later: mark this conversation

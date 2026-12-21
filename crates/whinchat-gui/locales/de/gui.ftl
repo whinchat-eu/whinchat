@@ -149,6 +149,15 @@ settings-page-areas = Bereiche
 settings-page-security = Sicherheit
 settings-page-privacy = Datenschutz
 settings-page-connections = Verbindungen
+settings-page-appearance = Darstellung
+settings-cat-general = Allgemein
+settings-cat-accounts = Konten
+settings-cat-notifications = Benachrichtigungen
+settings-cat-privacy = Datenschutz und Sicherheit
+settings-cat-appearance = Darstellung
+settings-cat-ai = KI und Übersetzung
+settings-cat-plugins = Plugins
+settings-cat-advanced = Erweitert
 
 ## Kontoeinstellungen
 account-label = Name
@@ -1237,6 +1246,7 @@ cmd-settings-summary = Einstellungen öffnen: Zusammenfassung
 cmd-panic-lock = Jetzt sperren (Panik-Sperre)
 cmd-settings-backup = Einstellungen öffnen: Sicherung
 cmd-settings-connections = Einstellungen öffnen: Verbindungen
+cmd-settings-appearance = Einstellungen öffnen: Darstellung
 cmd-later-show = „Später antworten“-Liste zeigen
 cmd-later-show-keywords = erinnerung erinnern schlummern antworten
 cmd-later-add = Später antworten: diese Unterhaltung markieren
