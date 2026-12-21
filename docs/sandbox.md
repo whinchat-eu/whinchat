@@ -480,6 +480,34 @@ once the interface starts the host and the decoder.
   for memory and tasks (they need the service manager), a per-account Secret Service
   collection (needs the keyring side).
 
+## The translation worker (experimental)
+
+`whinchat-translate` (`docs/ai.md`) reads one text at a time over a pipe, runs the external
+program `bergamot` on it and writes the translation back. Its profile is
+`Profile::translator(models, engine)`:
+
+- Landlock: read-only on the model folder and on the system library folders (the engine is a
+  dynamically linked C++ program), `Execute` only on the engine program and the dynamic
+  loader, no write right at all except `/dev/null`, and no TCP port, so no network. The
+  rules work without ABI 9 (the CI has ABI 8).
+- Seccomp, a **deny list** (`SyscallSet::Translator`): everything not listed is allowed,
+  because the third-party engine could not be traced in development and an allow list would
+  have to be guessed. The list refuses (`EPERM`) sockets, `ptrace`, `process_vm_*`, `mount`
+  and the other namespace and administration calls, `bpf`, `perf_event_open`, `kexec`,
+  `keyctl`, `io_uring` and similar. The engine child additionally gets `SyscallSet::TranslatorEngine`
+  (also no `kill`, `tkill`, `pidfd_*` and `socketpair`), installed between fork and exec.
+- `RLIMIT_AS` 8 GiB, `RLIMIT_NOFILE` 64, no core files, not dumpable, dies with its parent; the
+  environment is scrubbed and inherited descriptors are closed.
+- A request over 96 KiB, text over 64 KiB, an answer over 512 KiB, a wrong frame, a timeout or
+  a crash ends the process (the interface kills its process group) and the next request starts a
+  new one. A refusal of one request (no model, engine error) keeps it.
+
+Escape test: `crates/whinchat-translate/tests/process.rs` runs the real worker with a hostile
+program as the engine and checks that it cannot open a TCP, UDP or unix socket, read a file
+outside the model folder or `/etc`, write to the model folder or `/tmp`, start a program, or
+signal its parent or `init`. An allow list derived from a trace with the real engine is an open
+point (`docs/ai.md`, owner checklist).
+
 ## The plugin host process
 
 `whinchat-plugin-host` (experimental, `docs/plugins.md`) runs one WebAssembly plugin in

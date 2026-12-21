@@ -45,6 +45,7 @@ ApplicationWindow {
         CrashReports.setQtVersion(Qt.version)
         Scheduler.init()
         Rules.init()
+        Ai.init()
         Notifications.windowActive(inUse)
     }
 

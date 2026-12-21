@@ -68,7 +68,10 @@ What exists today:
   Busy blocker and real-time sync between accounts, and optional editing of appointments
   after a confirmation (`docs/calendar.md`), and
   WebAssembly plugins that run in a sandboxed process of their own, with a settings page and a
-  permission dialog (`docs/plugins.md`).
+  permission dialog (`docs/plugins.md`), and local translation (an installed `bergamot`
+  engine in a sandboxed helper; models only downloaded on a click, after seeing host, size and
+  checksum) and local summaries (a model server on your own machine or network; nothing goes to
+  a cloud service), see `docs/ai.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English

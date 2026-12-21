@@ -492,6 +492,7 @@ fn main() {
             pgp: (!options.demo).then(core::pgp::Wiring::system),
             link_previews: Some(link_previews_config(options.demo, &paths)),
             crash_reports: Some(crash_service),
+            ai: None,
         },
         Arc::new(bridge::notify_change),
     );

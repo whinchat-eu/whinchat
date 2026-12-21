@@ -6,6 +6,7 @@
     clippy::unnecessary_box_returns,
     clippy::unused_self
 )]
+pub mod ai;
 pub mod app;
 pub mod calendar;
 pub mod contacts;

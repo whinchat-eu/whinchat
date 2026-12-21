@@ -29,6 +29,10 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
   `libdbus-sys` (vendored libdbus) and `openssl-sys` (system OpenSSL of the runtime) need
   nothing else. `whinchat-gui`, `whinchat-host`, `whinchat-decoder` and `whinchat-plugin-host` (experimental plugins, off by default; wasmtime makes it about 11 MB) are built and installed (the
   GUI starts the other two from `/app/bin`); the CLI is not in the Flatpak.
+  `whinchat-translate` (the helper of the experimental local translation, `docs/ai.md`) is built and
+  installed next to `whinchat` in the Arch package and by `scripts/dev.sh install`; the Flatpak does
+  not contain it or the `bergamot` engine, so the translation page says the engine is not installed
+  there (adding it to the Flatpak needs `cargo-sources.json` regenerated for the new crates).
 - Cargo runs offline from `cargo-sources.json` (vendored from `Cargo.lock`).
 
 ### Permissions (`finish-args`)

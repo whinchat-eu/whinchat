@@ -64,7 +64,7 @@ impl SystemKeyStore {
 
 /// Sets the platform's default credential store when nobody did yet (the
 /// backends do the same).
-fn init_store() -> bool {
+pub(crate) fn init_store() -> bool {
     static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *STORE.get_or_init(|| {
         if keyring_core::get_default_store().is_some() {

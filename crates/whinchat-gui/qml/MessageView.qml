@@ -59,6 +59,13 @@ Rectangle {
     readonly property alias linkConfirm: linkDialog
     readonly property alias reactionPicker: picker
     readonly property alias transferBar: transfersBar
+    // The local translations (EXPERIMENTAL, in memory) and whether this conversation translates by itself.
+    readonly property var aiTranslations: Util.parseObject(Ai.translationsJson) || ({})
+    readonly property bool aiAuto: Ai.allowed && ((Util.parseObject(Ai.stateJson) || {}).translation || {}).enabled === true
+        && (((Util.parseObject(Ai.stateJson) || {}).translation || {}).auto || []).indexOf(accountId + "|" + convId) >= 0
+    function aiKey(id) {
+        return accountId + "\u001f" + convId + "\u001f" + id
+    }
 
     Component.onCompleted: rows = msgModel.rowCount()
     Connections {
@@ -191,6 +198,13 @@ Rectangle {
             height: visible ? implicitHeight : 0
             text: App.tr("message-react", App.revision)
             onTriggered: root.askReaction(msgMenu.b, msgMenu.b)
+        }
+        MenuItem {
+            objectName: "translateItem"
+            visible: msgMenu.b && !msgMenu.b.deleted && Ai.allowed && ((Util.parseObject(Ai.stateJson) || {}).translation || {}).enabled === true
+            height: visible ? implicitHeight : 0
+            text: App.tr("ai-translate-action", App.revision)
+            onTriggered: Ai.translate(root.accountId, root.convId, msgMenu.b.msgId, "", false)
         }
         MenuItem {
             visible: msgMenu.b && !msgMenu.b.deleted
@@ -386,6 +400,11 @@ Rectangle {
                             Layout.fillWidth: true
                         }
                     }
+                }
+                AiConversationButton {
+                    visible: root.hasConversation && (translationOn || summaryOn)
+                    accountId: root.accountId
+                    convId: root.convId
                 }
                 IconButton {
                     visible: root.hasConversation
@@ -607,6 +626,11 @@ Rectangle {
                     caps: root.caps
                     transfers: root.transfers
                     cursor: ListView.view.cursor === index
+                    translation: root.aiTranslations[root.aiKey(model.id)] || null
+                    Component.onCompleted: if (root.aiAuto && !fromMe && !deleted && translation === null)
+                        Ai.translate(root.accountId, root.convId, String(model.id), "", true)
+                    onTranslationSourcePicked: source => Ai.translate(root.accountId, root.convId, msgId, source, false)
+                    onTranslationHidden: Ai.clearTranslation(root.aiKey(model.id))
                     onMenuRequested: (b, x, y) => root.openMenu(b, x, y)
                     onLinkRequested: url => root.askLink(url)
                     onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)

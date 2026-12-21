@@ -26,6 +26,15 @@ pub enum SyscallSet {
     /// (executable mappings, signal handlers for traps, a timer thread). Still no
     /// file, no socket, no new process.
     PluginHost,
+    /// The translation worker, which starts one third-party engine program. Not an
+    /// allow-list (the engine is code nobody here could trace): a deny-list of everything
+    /// that reaches beyond the process (sockets, tracing, mounting, new privileges,
+    /// namespaces, kernel interfaces). Files and programs are Landlock's job: only the
+    /// model folder is readable, only the engine (and its dynamic loader) can be executed.
+    Translator,
+    /// The engine program the worker starts: the worker's list plus every way to signal
+    /// another process (the worker, which only has to end its own child, keeps `kill`).
+    TranslatorEngine,
 }
 
 /// What the profile of a host needs to know about its start.
@@ -64,6 +73,8 @@ pub struct Profile {
     pub list_dirs: Vec<PathBuf>,
     /// Unix sockets the process may connect to (a local resolver; never the session bus).
     pub unix_sockets: Vec<PathBuf>,
+    /// Programs that may be executed (Landlock `Execute`; everything else cannot be).
+    pub exec_paths: Vec<PathBuf>,
     pub net: NetPolicy,
     /// Abstract unix sockets of other processes are out of reach.
     pub scope_abstract_unix: bool,
@@ -174,6 +185,7 @@ impl Profile {
             rw_files,
             list_dirs,
             unix_sockets,
+            exec_paths: Vec::new(),
             net: NetPolicy::ConnectPorts(ports),
             scope_abstract_unix: true,
             syscalls: SyscallSet::Host(setup.backend.clone()),
@@ -193,6 +205,7 @@ impl Profile {
             rw_files: Vec::new(),
             list_dirs: Vec::new(),
             unix_sockets: Vec::new(),
+            exec_paths: Vec::new(),
             net: NetPolicy::None,
             scope_abstract_unix: true,
             syscalls: SyscallSet::Decoder,
@@ -213,6 +226,52 @@ impl Profile {
             name: "plugin-host".into(),
             syscalls: SyscallSet::PluginHost,
             address_space: 4 << 30,
+            ..Self::decoder()
+        }
+    }
+
+    /// The translation worker: reads the models folder (read-only, nothing else of the user's
+    /// data), the system's libraries, and may execute exactly the engine program and the
+    /// dynamic loader it needs; no write anywhere (`/dev/null` excepted), no network (no TCP
+    /// at all; the filter also refuses every socket), no other program.
+    #[must_use]
+    pub fn translator(models: &Path, engine: &Path) -> Self {
+        let mut exec = vec![engine.to_path_buf()];
+        // The dynamic loader is opened with the right to execute when the engine starts.
+        for loader in [
+            "/lib64/ld-linux-x86-64.so.2",
+            "/lib/ld-linux-aarch64.so.1",
+            "/lib/ld-linux.so.2",
+            "/lib/ld-musl-x86_64.so.1",
+            "/lib/ld-musl-aarch64.so.1",
+        ] {
+            if let Ok(real) = std::fs::canonicalize(loader) {
+                exec.push(real);
+            }
+        }
+        let mut ro: Vec<PathBuf> = [
+            "/usr",
+            "/lib",
+            "/lib64",
+            "/etc/ld.so.cache",
+            "/proc/self",
+            "/sys/devices/system/cpu",
+            "/dev/urandom",
+            "/dev/random",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        ro.push(models.to_path_buf());
+        Self {
+            name: "translator".into(),
+            ro_paths: ro,
+            rw_files: vec![PathBuf::from("/dev/null")],
+            exec_paths: exec,
+            syscalls: SyscallSet::Translator,
+            max_open_files: 64,
+            // Marian reserves its workspace and maps the model: generous, but a cap.
+            address_space: 8 << 30,
             ..Self::decoder()
         }
     }
@@ -266,6 +325,9 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "rules.json.rejected",
     "plugins",
     "plugin-state",
+    "models",
+    "ai.json",
+    "ai-models.json",
     "gui.json",
     "gui-accounts.json",
     "traffic.jsonl",

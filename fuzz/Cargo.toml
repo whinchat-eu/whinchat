@@ -30,6 +30,8 @@ whinchat-plugin-host = { path = "../crates/whinchat-plugin-host" }
 whinchat-plugin-net = { path = "../crates/whinchat-plugin-net" }
 whinchat-decoder = { path = "../crates/whinchat-decoder" }
 whinchat-crashreport = { path = "../crates/whinchat-crashreport" }
+whinchat-ai = { path = "../crates/whinchat-ai" }
+whinchat-translate = { path = "../crates/whinchat-translate" }
 # The probe module of plugin_host_api is written in the text format.
 wat = "1"
 whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
@@ -296,8 +298,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ai_settings"
+path = "fuzz_targets/ai_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "quick_snippet"
 path = "fuzz_targets/quick_snippet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_registry"
+path = "fuzz_targets/ai_registry.rs"
 test = false
 doc = false
 bench = false
@@ -310,8 +326,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ai_summary_json"
+path = "fuzz_targets/ai_summary_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "gui_alarm_focus"
 path = "fuzz_targets/gui_alarm_focus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_endpoint"
+path = "fuzz_targets/ai_endpoint.rs"
 test = false
 doc = false
 bench = false
@@ -368,6 +398,13 @@ bench = false
 [[bin]]
 name = "rules_json"
 path = "fuzz_targets/rules_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "translate_frame"
+path = "fuzz_targets/translate_frame.rs"
 test = false
 doc = false
 bench = false

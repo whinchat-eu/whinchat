@@ -42,6 +42,8 @@ pub struct Extras {
     pub crash_reports_enabled: bool,
     /// The host of the configured upload address; empty when there is none.
     pub crash_reports_host: String,
+    /// The rows of the local AI flows in the data sheet of the application.
+    pub ai_sheet: Vec<crate::core::rows::SheetRow>,
 }
 
 impl State {
@@ -316,6 +318,7 @@ impl State {
                 enabled: self.extra.crash_reports_enabled,
             });
         }
+        rows.extend(self.extra.ai_sheet.iter().cloned());
         rows
     }
 }

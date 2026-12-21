@@ -39,6 +39,11 @@ whinchat-plugins = { path = "../whinchat-plugins" }
 whinchat-plugin-net = { path = "../whinchat-plugin-net" }
 # What the organisation allows and fixes (core/policy.rs and the checks of the hub).
 whinchat-policy = { path = "../whinchat-policy" }
+# Local translation and summary (core/ai.rs, core/hub/ai.rs): the model registry and its
+# downloads (on a click), the summary client of a local model server, and the sandboxed
+# translation worker's client. Opt-in, offline, nothing leaves the machine but a model download.
+whinchat-ai = { path = "../whinchat-ai" }
+whinchat-translate = { path = "../whinchat-translate" }
 # The class of a host's sandbox report (core/process.rs).
 whinchat-sandbox = { path = "../whinchat-sandbox" }
 cxx = "1"

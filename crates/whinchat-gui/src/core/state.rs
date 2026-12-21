@@ -310,6 +310,7 @@ pub struct Applied {
 }
 
 mod actions;
+mod ai_view;
 mod extras;
 mod keys;
 mod notices;

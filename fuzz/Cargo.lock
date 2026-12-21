@@ -1839,6 +1839,8 @@ version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash 0.1.5",
 ]
 
@@ -6249,6 +6251,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
+name = "whatlang"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5e8f38b596e2a359b755342473520a99421e43658548c79489ee221b728c107"
+dependencies = [
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "whinchat-ai"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "url",
+ "whatlang",
+ "whinchat-plugin-net",
+ "whinchat-tls",
+]
+
+[[package]]
 name = "whinchat-backend-corp"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -6385,6 +6412,7 @@ dependencies = [
  "serde_json",
  "url",
  "wat",
+ "whinchat-ai",
  "whinchat-backend-corp",
  "whinchat-backend-matrix",
  "whinchat-backend-selfhosted",
@@ -6399,6 +6427,7 @@ dependencies = [
  "whinchat-policy",
  "whinchat-protocol",
  "whinchat-tls",
+ "whinchat-translate",
  "zeroize",
 ]
 
@@ -6512,6 +6541,18 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "whinchat-translate"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "whinchat-ipc",
+ "whinchat-sandbox",
 ]
 
 [[package]]

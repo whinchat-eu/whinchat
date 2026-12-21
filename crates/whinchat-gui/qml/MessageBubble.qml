@@ -23,6 +23,10 @@ Column {
     signal reactionToggled(string messageId, string emoji, bool add)
     signal reactionPickerRequested(var bubble, Item anchorItem)
     signal downloadRequested(var bubble, var attachment)
+    // The local translation of this message (an object of `Ai.translationsJson`), or null.
+    property var translation: null
+    signal translationSourcePicked(string source)
+    signal translationHidden
     // The conversation of the pane the message is in.
     property string accountId: App.currentAccountId
     property string convId: App.currentConvId
@@ -100,7 +104,7 @@ Column {
             x: root.mine ? root.width - width - Theme.s4 : Theme.s4
             width: Math.max(body.width, deletedText.visible ? deletedText.width : 0, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
                              root.externals.length > 0 ? root.extWidth : 0, root.cardWidth, root.reactionsWidth,
-                             quote.visible ? quote.implicitWidth : 0) + 2 * Theme.s3
+                             quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0) + 2 * Theme.s3
             height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
@@ -213,6 +217,16 @@ Column {
                     HoverHandler {
                         cursorShape: body.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                     }
+                }
+                TranslationNote {
+                    id: note
+                    entry: root.deleted ? null : root.translation
+                    maxWidth: root.maxWidth
+                    fg: root.fg
+                    fgMuted: root.fgMuted
+                    panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    onSourcePicked: source => root.translationSourcePicked(source)
+                    onHideRequested: root.translationHidden()
                 }
                 Repeater {
                     model: root.deleted ? [] : root.attachments

@@ -37,6 +37,7 @@ pub use index::{Filters, Found};
 pub use keystore::KeyStoreError;
 #[cfg(test)]
 pub use keystore::MemoryKeyStore;
+pub(crate) use keystore::init_store;
 pub use keystore::{KeyRecord, KeyStore, SystemKeyStore};
 use record::{CachedMsg, ConvMeta, Rec};
 pub use retention::Retention;

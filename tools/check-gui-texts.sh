@@ -75,6 +75,15 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family rules-error- too-big not-rules too-new too-many rule write read
   family notify-sched- sent-title sent-body sent-hidden failed-title failed-body failed-hidden missed-title missed-body
   family plugin-perm- log http-get
+  family settings-page- translation summary
+  family feature- translation-models-download summary-local-server
+  family ai-engine- ready missing-engine missing-worker
+  family ai-error- unavailable timeout too-long failed not-installed no-model same-language damaged missing-worker no-engine
+  family ai-lang- en de fr es it pt nl pl cs ru uk tr sv da fi nb ja zh ko ar
+  family ai-model-error- checksum size exists failed disk blocked status timeout network
+  family ai-summary-endpoint- syntax not-local
+  family ai-summary-range- last20 last50 last200 since1 since24 since168
+  family ai-summary-error- empty address unreachable timeout too-large unauthorized not-found rate-limited client server redirect malformed endpoint endpoint-not-local not-open failed
   family plugin-grant- log http
   family contacts-color- auto blue green orange pink purple teal red gray
   family contacts-why- same-name same-detail similar-id similar-name

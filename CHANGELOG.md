@@ -167,6 +167,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rules_json`).
 
 
+- Local translation and summary (EXPERIMENTAL, off by default, forced off by the policy,
+  `docs/ai.md`). Translation of single messages by the program `bergamot` (not part of
+  Whinchat; the settings page says when it is not installed), run by a new sandboxed helper
+  `whinchat-translate` (Landlock without network and read-only on exactly one model folder,
+  seccomp deny list, memory limit; escape tests with a hostile engine) over a framed protocol.
+  Language detection with `whatlang`, locally. Model manager: a versioned registry (the one
+  shipped is empty; the user adds their own entries in `ai-models.json`), a download only on a
+  click in a dialog that shows host, size and SHA-256 of every file (https, one host,
+  public addresses only and pinned, same-host redirects, size cap, SHA-256 and size verified
+  before the atomic install, no resume), delete and disk use. A message menu entry, a
+  per-conversation toggle for incoming messages and a settings page. Summary of a
+  conversation by an OpenAI-compatible server on this computer (or, after a confirmation,
+  in the user's own network, never a public address): the dialog shows the number of
+  messages and characters and the address before anything is sent; only the selected
+  messages go out, quoted as data; the answer is untrusted plain text, shown and not stored;
+  optional bearer token in the keyring; typed errors. Translations and summaries stay in
+  memory and are forgotten on lock and wipe. Data sheet flows
+  `translation-models-download` and `summary-local-server`. New crates `whinchat-ai`
+  and `whinchat-translate`; fuzz targets `ai_registry`, `ai_summary_json`, `ai_endpoint`,
+  `ai_settings`, `translate_frame`.
+
 ### Changed
 
 - The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed

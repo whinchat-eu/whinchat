@@ -20,6 +20,7 @@ use whinchat_protocol::{
     SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
+mod ai;
 mod calendar;
 mod contactbook;
 mod crashreport;
@@ -212,6 +213,8 @@ struct Inner {
     sched: sched::Sched,
     /// The rules that filter incoming messages, and what they did to conversations.
     rules: rules::RulesHub,
+    /// The local translation and summary (EXPERIMENTAL, off by default).
+    ai: ai::AiHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -236,6 +239,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     doomed.extend(privlock::priv_file(paths));
     doomed.extend(super::pgp::files_of(&paths.drafts));
     doomed.extend(paths.sched_doomed());
+    doomed.extend(paths.ai_state.iter().chain(&paths.ai_models).cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -2050,6 +2054,7 @@ impl Inner {
                 return inner.update(|s| s.set_error(ErrorKind::Service));
             }
             inner.calendar_clear();
+            inner.ai_forget();
             let io = inner.clone();
             let _ = inner
                 .rt
@@ -2336,6 +2341,7 @@ impl Inner {
             Command::Quick(c) => self.quick_command(c),
             Command::Sched(c) => self.sched_command(c),
             Command::Rules(c) => self.rules_command(c),
+            Command::Ai(c) => self.ai_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2454,6 +2460,7 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let ai_paths = paths.clone();
         let keys = config.key_store.clone();
         let contacts = contactbook::ContactBook::new(super::contacts::sealed::ContactStore::open(
             paths.contacts.clone(),
@@ -2549,6 +2556,7 @@ impl Core {
             pgp,
             sched,
             rules,
+            ai: ai::AiHub::new(&ai_paths, config.ai),
         });
         let traffic = Arc::downgrade(&inner);
         inner
@@ -2596,6 +2604,7 @@ impl Core {
         }
         inner.wire_link_previews();
         inner.wire_crash_reports();
+        inner.ai_start();
         inner.start_cache();
         inner.rules_init();
         inner.rotate_if_requested();
@@ -2708,6 +2717,23 @@ impl Core {
     #[cfg(test)]
     pub async fn calendar_tick(&self) {
         self.inner.calendar_tick().await;
+    }
+
+    /// What the `Ai` singleton shows.
+    pub fn ai_view(&self) -> super::AiView {
+        self.inner.ai_view()
+    }
+
+    /// The hook of the policy: `true` switches the local AI features off (they are refused and
+    /// their memory is cleared); `false` gives them back to the person's own switches.
+    #[allow(dead_code)] // called by the policy once merged
+    pub fn set_ai_policy_forbidden(&self, forbidden: bool) {
+        self.inner.ai_set_forbidden(forbidden);
+    }
+
+    /// Whether the local AI features may be used at all (the policy does not forbid them).
+    pub fn ai_allowed(&self) -> bool {
+        self.inner.ai_allowed()
     }
 
     /// What the `Calendar` singleton shows.

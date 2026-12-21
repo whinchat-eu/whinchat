@@ -228,7 +228,89 @@ pub fn allowed(set: &SyscallSet) -> Vec<i64> {
     rules(set, arch).into_keys().collect()
 }
 
+/// Whether the list of `set` names the calls to refuse (the rest is allowed).
+pub(crate) fn is_deny_list(set: &SyscallSet) -> bool {
+    matches!(set, SyscallSet::Translator | SyscallSet::TranslatorEngine)
+}
+
+/// What the translation worker and its engine may not do: reach other processes, other
+/// machines, the kernel's extra interfaces, or more privilege. Everything else is allowed
+/// (the engine is third-party code); the files and programs it can reach are Landlock's.
+fn translator_denied(engine: bool) -> Rules {
+    let mut r = Rules::new();
+    for nr in [
+        libc::SYS_socket,
+        libc::SYS_connect,
+        libc::SYS_bind,
+        libc::SYS_listen,
+        libc::SYS_accept,
+        libc::SYS_accept4,
+        libc::SYS_sendto,
+        libc::SYS_sendmsg,
+        libc::SYS_sendmmsg,
+        libc::SYS_ptrace,
+        libc::SYS_process_vm_readv,
+        libc::SYS_process_vm_writev,
+        libc::SYS_mount,
+        libc::SYS_umount2,
+        libc::SYS_pivot_root,
+        libc::SYS_chroot,
+        libc::SYS_bpf,
+        libc::SYS_io_uring_setup,
+        libc::SYS_io_uring_enter,
+        libc::SYS_io_uring_register,
+        libc::SYS_keyctl,
+        libc::SYS_add_key,
+        libc::SYS_request_key,
+        libc::SYS_personality,
+        libc::SYS_userfaultfd,
+        libc::SYS_perf_event_open,
+        libc::SYS_kexec_load,
+        libc::SYS_kexec_file_load,
+        libc::SYS_init_module,
+        libc::SYS_finit_module,
+        libc::SYS_delete_module,
+        libc::SYS_swapon,
+        libc::SYS_swapoff,
+        libc::SYS_reboot,
+        libc::SYS_unshare,
+        libc::SYS_setns,
+        libc::SYS_memfd_create,
+        libc::SYS_open_by_handle_at,
+        libc::SYS_setuid,
+        libc::SYS_setgid,
+        libc::SYS_setreuid,
+        libc::SYS_setregid,
+        libc::SYS_setresuid,
+        libc::SYS_setresgid,
+        libc::SYS_setgroups,
+        libc::SYS_capset,
+        libc::SYS_setrlimit,
+    ] {
+        r.insert(nr, Vec::new());
+    }
+    if engine {
+        for nr in [
+            // (The worker's own process start uses a socket pair of the standard library.)
+            libc::SYS_socketpair,
+            libc::SYS_kill,
+            libc::SYS_tkill,
+            libc::SYS_pidfd_open,
+            libc::SYS_pidfd_send_signal,
+            libc::SYS_pidfd_getfd,
+        ] {
+            r.insert(nr, Vec::new());
+        }
+    }
+    r
+}
+
 pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
+    match set {
+        SyscallSet::Translator => return translator_denied(false),
+        SyscallSet::TranslatorEngine => return translator_denied(true),
+        _ => {}
+    }
     let mut r = Rules::new();
     let mut allow = |list: &[i64]| {
         for nr in list {
@@ -425,6 +507,55 @@ mod tests {
             ] {
                 assert!(!r.contains_key(&nr), "{set:?}: {nr}");
             }
+        }
+    }
+
+    /// The translation worker's list is a deny-list: what it names is refused, the rest runs.
+    #[test]
+    fn the_translator_lists_refuse_sockets_tracing_and_signals() {
+        assert!(
+            is_deny_list(&SyscallSet::Translator) && is_deny_list(&SyscallSet::TranslatorEngine)
+        );
+        assert!(!is_deny_list(&SyscallSet::Decoder));
+        let worker = rules(&SyscallSet::Translator, TargetArch::x86_64);
+        let engine = rules(&SyscallSet::TranslatorEngine, TargetArch::x86_64);
+        for nr in [
+            libc::SYS_socket,
+            libc::SYS_connect,
+            libc::SYS_bind,
+            libc::SYS_ptrace,
+            libc::SYS_mount,
+            libc::SYS_bpf,
+            libc::SYS_io_uring_setup,
+            libc::SYS_unshare,
+            libc::SYS_memfd_create,
+            libc::SYS_setuid,
+            libc::SYS_setrlimit,
+        ] {
+            assert!(worker.contains_key(&nr), "{nr}");
+            assert!(engine.contains_key(&nr), "{nr}");
+        }
+        // The worker ends its own child; the engine may signal nobody.
+        assert!(!worker.contains_key(&libc::SYS_kill));
+        for nr in [
+            libc::SYS_kill,
+            libc::SYS_tkill,
+            libc::SYS_pidfd_open,
+            libc::SYS_socketpair,
+        ] {
+            assert!(engine.contains_key(&nr), "{nr}");
+        }
+        // Programs and files are not the filter's business (Landlock decides).
+        for nr in [
+            libc::SYS_execve,
+            libc::SYS_openat,
+            libc::SYS_read,
+            libc::SYS_clone,
+        ] {
+            assert!(
+                !worker.contains_key(&nr) && !engine.contains_key(&nr),
+                "{nr}"
+            );
         }
     }
 
