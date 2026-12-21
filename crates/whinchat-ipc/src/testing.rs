@@ -649,7 +649,7 @@ impl Backend for FakeBackend {
         provider: Option<&'a str>,
         redirect: &'a str,
     ) -> BoxFuture<'a, Result<SignInPrompt>> {
-        self.note(&format!("begin_sso_sign_in:{}", provider.unwrap_or("")));
+        self.note(format!("begin_sso_sign_in:{}", provider.unwrap_or("")));
         Box::pin(async move {
             self.optional(
                 "begin_sso_sign_in",

@@ -214,8 +214,7 @@ impl State {
             .rooms
             .iter()
             .find(|r| r.id.0 == room)
-            .map(|r| r.via.clone())
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |r| r.via.clone())
     }
 
     /// `App.spacesJson`.

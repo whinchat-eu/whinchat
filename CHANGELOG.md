@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conversation list, and a dialog with the rooms of the chosen space you have not joined, each
   with a "Join" button. Capability `spaces` (Matrix only); new trait methods `list_spaces`,
   `space_hierarchy` and `join_space_room`.
+- Matrix: the key backup dialog has a "Copy the key" button; the recovery key still reaches the
+  clipboard only on that click, is shown once, and is never stored or logged. Integration tests
+  for the verification of another device of the same account and for a mismatch; the local
+  Synapse test instance gets users `frank` and `grace` and `login_via_existing_session`.
 - IPC wire version 8: requests `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy`
   and `JoinSpaceRoom`, responses `SsoOptions`, `Spaces` and `SpaceRooms` (appended).
 - Plugin `http_get` now has a real provider, in the interface process (new crate
