@@ -36,7 +36,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-io-group- settings areas accounts
   family cache-retention- off 1h 1d 7d 30d 90d 1y forever
   family lock-pass-result- set removed wrong short wait
-  family preview-error- fetch blocked address limit parser empty
+  family preview-error- fetch blocked address limit proxy parser empty
   family crash-field- component kind time-utc version build-id build-profile os kernel arch qt-version sandbox panic-location signal exit-code stack log-tail states hosts
   family crash-url-error- long invalid https credentials query host
   family crash-send-error- url body status network
@@ -81,7 +81,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family ai-engine- ready missing-engine missing-worker
   family ai-error- unavailable timeout too-long failed not-installed no-model same-language damaged missing-worker no-engine
   family ai-lang- en de fr es it pt nl pl cs ru uk tr sv da fi nb ja zh ko ar
-  family ai-model-error- checksum size exists failed disk blocked status timeout network
+  family ai-model-error- checksum size exists failed disk blocked proxy status timeout network
   family ai-summary-endpoint- syntax not-local
   family ai-summary-range- last20 last50 last200 since1 since24 since168
   family ai-summary-error- empty address unreachable timeout too-large unauthorized not-found rate-limited client server redirect malformed endpoint endpoint-not-local not-open failed

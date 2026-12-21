@@ -270,11 +270,14 @@ pub fn client_config(extra_roots: &[Vec<u8>]) -> Result<Arc<ClientConfig>, Strin
 }
 
 pub mod netconf;
+pub mod route;
 
 #[cfg(feature = "test-server")]
 pub mod test_server;
 
 #[cfg(test)]
 mod netconf_tests;
+#[cfg(test)]
+mod route_tests;
 #[cfg(test)]
 mod tests;

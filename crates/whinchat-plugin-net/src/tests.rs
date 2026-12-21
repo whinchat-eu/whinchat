@@ -170,7 +170,7 @@ impl PluginHttp {
     /// A provider whose pinned connections go to `server`; the public test addresses map to
     /// 127.0.0.1. Test builds only.
     fn for_tests(resolver: Arc<dyn Resolve>, limits: Limits, server: &Server) -> Self {
-        let mut p = Self::with(resolver, limits);
+        let mut p = Self::with(resolver, limits).with_egress(direct());
         p.total = Duration::from_secs(5);
         p.knobs = Some(Knobs {
             port: server.port,
@@ -182,6 +182,18 @@ impl PluginHttp {
         });
         p
     }
+}
+
+/// Direct connections whatever the environment of the machine says.
+fn direct() -> Egress {
+    Egress::new(
+        whinchat_tls::netconf::NetConf {
+            proxy: whinchat_tls::netconf::ProxyMode::Direct,
+            ..Default::default()
+        },
+        None,
+        Vec::new(),
+    )
 }
 
 fn hosts() -> Vec<String> {
@@ -835,3 +847,6 @@ async fn open_mode_cuts_pages_refuses_big_pictures_and_checks_the_type() {
         Err(Fail::Failed)
     );
 }
+
+#[path = "proxy_tests.rs"]
+mod proxy;

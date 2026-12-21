@@ -155,3 +155,128 @@ pub fn server_config(authority: &Arc<Authority>, offer: Offer) -> Arc<ServerConf
     Arc::new(config)
 }
 pub use rustls;
+
+/// What a [`MockProxy`] does with a `CONNECT`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyBehaviour {
+    /// `200`, then the bytes go to the target both ways.
+    Tunnel,
+    /// This status line instead (407 comes with a `Proxy-Authenticate`), then the connection ends.
+    Status(u16),
+    /// Reads the request and never answers.
+    Hang,
+    /// `200` and then headers that never end (an answer that is too big).
+    Oversize,
+}
+
+/// An HTTP proxy on 127.0.0.1 for tests: understands `CONNECT` only, records what it was
+/// asked, and bridges to one fixed target whatever name the client asked for.
+pub struct MockProxy {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl MockProxy {
+    /// Starts it on a free port. `target` is where `Tunnel` connects to.
+    pub fn start(behaviour: ProxyBehaviour, target: std::net::SocketAddr) -> Self {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            while let Ok((mut client, _)) = listener.accept() {
+                let log = log.clone();
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut b = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        if !client.read(&mut b).is_ok_and(|n| n == 1) || head.len() > 16 * 1024 {
+                            return;
+                        }
+                        head.push(b[0]);
+                    }
+                    log.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(String::from_utf8_lossy(&head).into_owned());
+                    match behaviour {
+                        ProxyBehaviour::Hang => {
+                            std::thread::sleep(std::time::Duration::from_secs(30));
+                        }
+                        ProxyBehaviour::Status(code) => {
+                            let extra = if code == 407 {
+                                "Proxy-Authenticate: Basic realm=\"test\"\r\n"
+                            } else {
+                                ""
+                            };
+                            let _ = client.write_all(
+                                format!("HTTP/1.1 {code} X\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n")
+                                    .as_bytes(),
+                            );
+                        }
+                        ProxyBehaviour::Oversize => {
+                            let _ = client.write_all(b"HTTP/1.1 200 OK\r\n");
+                            let junk = [b'x'; 4096];
+                            for _ in 0..256 {
+                                if client.write_all(b"X-Junk: ").is_err()
+                                    || client.write_all(&junk).is_err()
+                                    || client.write_all(b"\r\n").is_err()
+                                {
+                                    return;
+                                }
+                            }
+                        }
+                        ProxyBehaviour::Tunnel => {
+                            let Ok(server) = std::net::TcpStream::connect(target) else {
+                                return;
+                            };
+                            if client
+                                .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                                .is_err()
+                            {
+                                return;
+                            }
+                            let (Ok(mut c2), Ok(mut s2)) = (client.try_clone(), server.try_clone())
+                            else {
+                                return;
+                            };
+                            let mut server = server;
+                            std::thread::spawn(move || {
+                                let _ = std::io::copy(&mut s2, &mut c2);
+                                let _ = c2.shutdown(std::net::Shutdown::Both);
+                            });
+                            let _ = std::io::copy(&mut client, &mut server);
+                            let _ = server.shutdown(std::net::Shutdown::Both);
+                        }
+                    }
+                });
+            }
+        });
+        Self { port, seen }
+    }
+
+    /// The address to put into the proxy setting.
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// The request heads received so far (`CONNECT host:port HTTP/1.1` and the headers).
+    pub fn requests(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The `host:port` of every `CONNECT` received.
+    pub fn connects(&self) -> Vec<String> {
+        self.requests()
+            .iter()
+            .filter_map(|r| {
+                r.strip_prefix("CONNECT ")
+                    .and_then(|r| r.split(' ').next())
+                    .map(str::to_string)
+            })
+            .collect()
+    }
+}

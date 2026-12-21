@@ -40,6 +40,8 @@ pub const OPT_EXTRA_CA: &str = "extra_ca";
 pub const OPT_PROXY: &str = "proxy";
 pub const OPT_NO_PROXY: &str = "no_proxy";
 pub const OPT_PROXY_AUTH: &str = "proxy_auth";
+/// The policy demands a proxy for the connections that go through [`crate::route`].
+pub const OPT_REQUIRE_PROXY: &str = "require_proxy";
 
 /// Why a certificate file was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +180,8 @@ pub enum ProxyMode {
 pub struct NetConf {
     pub extra_roots: Vec<Vec<u8>>,
     pub proxy: ProxyMode,
+    /// The policy (`require_proxy`): a connection that would go direct is refused instead.
+    pub require_proxy: bool,
 }
 
 /// Why a proxy setting is refused.
@@ -268,6 +272,9 @@ impl NetConf {
                 .collect();
             options.insert(OPT_EXTRA_CA.into(), list.join(","));
         }
+        if self.require_proxy {
+            options.insert(OPT_REQUIRE_PROXY.into(), "true".into());
+        }
         match &self.proxy {
             ProxyMode::System => {}
             // A value that no proxy check accepts: `from_options` reads it back as blocked.
@@ -344,6 +351,7 @@ impl NetConf {
         Self {
             extra_roots: roots,
             proxy,
+            require_proxy: options.get(OPT_REQUIRE_PROXY).is_some_and(|v| v == "true"),
         }
     }
 

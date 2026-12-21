@@ -233,6 +233,7 @@ pub fn conf_of(saved: &Saved, roots: Vec<Vec<u8>>, has_password: bool) -> NetCon
     NetConf {
         extra_roots: roots,
         proxy,
+        require_proxy: false,
     }
 }
 
@@ -347,6 +348,7 @@ static CURRENT: RwLock<Option<(NetConf, Option<String>)>> = RwLock::new(None);
 /// Sets what this process's own HTTP clients (the update check) use.
 pub fn set_current(conf: &NetConf, credentials: Option<String>) {
     whinchat_tls::netconf::set_extra_roots(conf.extra_roots.clone());
+    whinchat_tls::route::set_process(conf, credentials.clone());
     *CURRENT
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((conf.clone(), credentials));
