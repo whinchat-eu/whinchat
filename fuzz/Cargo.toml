@@ -259,3 +259,10 @@ path = "fuzz_targets/layout_journal.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rules_json"
+path = "fuzz_targets/rules_json.rs"
+test = false
+doc = false
+bench = false

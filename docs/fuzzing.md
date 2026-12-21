@@ -122,6 +122,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `markdown_render` | The Markdown reader of messages (`core/markdown.rs`) and the mention resolver (`core/mention.rs`): any text, with mention ranges that may be wrong, must give rich text with only the allowed tags, only `http(s)` links without user info or blanks, balanced tags, escaped text, and ranges that stay inside the text. |
 | `telegram_updates` | The Telegram decoders: the JSON objects TDLib sends (updates, messages, chats, reactions, errors, authorization states, formatted text with mention ranges, which must stay inside the text) and the cleaners for typed phone numbers and codes, with the UTF-16 offset mapping round trip. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
+| `rules_json` | The message rules (`core/rules.rs`): the rules file and one rule of the editor as untrusted JSON. What is read stays within the bounds (rules, conditions, values), what is written reads back as the same rules without a warning, and evaluating them on any text finishes (no pattern language). |
 | `layout_journal` | The journal of the move to one folder per profile (`layout`): text that a damaged or planted file could hold. What parses names only relative paths without `..`, only under the backend's own folders, and writes back to the same journal. |
 
 ### Not yet covered

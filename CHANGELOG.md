@@ -23,6 +23,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the connection log (host and sizes, feature `plugins:<name>`). The permission dialog says
   that redirects, addresses inside the user's network and credentials are never involved.
   Fuzz target `plugin_net`.
+- Scheduled messages ("Send later" in the composer, `docs/scheduling-rules.md`): text,
+  mentions, the quoted message and up to 10 files are kept encrypted on this computer
+  (XChaCha20-Poly1305, own keyring entry, rollback protection, covered by the key rotation and
+  by "Delete all local data") and sent through the normal send path at the chosen time, while
+  Whinchat is running; the dialog says so. Presets or a typed local time with the exact time
+  shown, summer time handled. A time that was missed by more than 5 minutes is never sent by
+  itself: one dialog asks per item (send now, later, discard). The state `sending` is written
+  before a send, so after a crash the item is asked about instead of sent twice. A list shows
+  every item with its state; an item of a removed account stays visible as "Cannot be sent".
+  Notices respect pause, quiet hours, do not disturb and "hide content".
+- Rules (Settings, Rules): if account, sender, conversation or a word in the text matches,
+  mute, bookmark, move to an area, sort lower, no notification, or never mute. In order, with a
+  stop flag, switch per rule, a test over the recent messages, and JSON import and export.
+  No regular expressions; the rules file is read strictly and with size limits (fuzz target
+  `rules_json`).
 
 ### Changed
 

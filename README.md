@@ -56,6 +56,9 @@ What exists today:
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+- Scheduled messages with files (kept encrypted, sent only while the program runs, never
+  silently after a missed time) and local rules that mute, sort or route incoming messages
+  (`docs/scheduling-rules.md`).
 - Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
   Busy blocker and real-time sync between accounts, and optional editing of appointments
   after a confirmation (`docs/calendar.md`), and

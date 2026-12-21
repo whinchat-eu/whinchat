@@ -85,3 +85,7 @@ pub fn file_with(name: &str, data: &[u8]) -> PathBuf {
 /// The PNG chunk filter of the decoder process (`whinchat-decoder/src/png_filter.rs`).
 #[path = "../../crates/whinchat-decoder/src/png_filter.rs"]
 pub mod png_filter;
+/// The rules of the message filter (`core/rules.rs`): the strict reader of a rules file, which
+/// depends on `serde_json` and `getrandom` only.
+#[path = "../../crates/whinchat-gui/src/core/rules.rs"]
+pub mod rules;

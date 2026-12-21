@@ -1,0 +1,1 @@
+{"version":1,"rules":[{"name":"a\u0000b\u202e","conditions":[{"field":"keyword","op":"word","values":["\ud83d\ude80 \u0301\u0301","ǅ","İ"]}],"actions":[{"type":"mute"}]},{"conditions":[],"actions":[]},{"id":"../x"},5,null,[[[[[]]]]]]}

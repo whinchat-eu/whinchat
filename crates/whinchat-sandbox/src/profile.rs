@@ -260,6 +260,10 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "telegram",
     "cache",
     "drafts.bin",
+    "scheduled.bin",
+    "scheduled",
+    "rules.json",
+    "rules.json.rejected",
     "plugins",
     "plugin-state",
     "gui.json",
@@ -487,9 +491,16 @@ mod tests {
         ] {
             std::fs::create_dir_all(base.join(d)).unwrap();
         }
-        for f in ["drafts.bin", "gui.json", "traffic.jsonl"] {
+        for f in [
+            "drafts.bin",
+            "gui.json",
+            "traffic.jsonl",
+            "scheduled.bin",
+            "rules.json",
+        ] {
             std::fs::write(base.join(f), "x").unwrap();
         }
+        std::fs::create_dir_all(base.join("scheduled")).unwrap();
         let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
         let setup = HostSetup {
             backend: "corp".into(),
@@ -510,9 +521,16 @@ mod tests {
         ] {
             assert!(!p.rw_dirs.contains(&base.join(name)), "{name}");
         }
-        for name in ["drafts.bin", "gui.json", "traffic.jsonl"] {
+        for name in [
+            "drafts.bin",
+            "gui.json",
+            "traffic.jsonl",
+            "scheduled.bin",
+            "rules.json",
+        ] {
             assert!(!p.rw_files.contains(&base.join(name)), "{name}");
         }
+        assert!(!p.rw_dirs.contains(&base.join("scheduled")));
         assert!(
             ![&p.rw_dirs, &p.rw_files]
                 .iter()
