@@ -34,6 +34,9 @@ pub struct Policy {
     pub crash_reports_forbidden: bool,
     pub ai_forbidden: bool,
     pub pgp_network_forbidden: bool,
+    pub calls_forbidden: bool,
+    pub call_video_forbidden: bool,
+    pub screen_share_forbidden: bool,
     pub backends_allow: Option<Vec<String>>,
     /// Per backend one list per file that names one; a server must be on every list.
     pub servers: BTreeMap<String, Vec<Vec<String>>>,
@@ -120,6 +123,19 @@ impl Policy {
                 l.pgp_network_forbidden,
                 &mut p.pgp_network_forbidden,
                 "pgp_network",
+                &mut p.sources,
+            );
+            or(l.calls_forbidden, &mut p.calls_forbidden, "calls", &mut p.sources);
+            or(
+                l.call_video_forbidden,
+                &mut p.call_video_forbidden,
+                "call_video",
+                &mut p.sources,
+            );
+            or(
+                l.screen_share_forbidden,
+                &mut p.screen_share_forbidden,
+                "screen_share",
                 &mut p.sources,
             );
             if let Some(allow) = &l.backends_allow {
@@ -330,6 +346,24 @@ impl PolicyView {
     #[must_use]
     pub fn deny_hosts(&self) -> Vec<String> {
         self.0.deny_hosts.clone()
+    }
+
+    /// Voice and video calls at all. A policy can only forbid; nothing here widens.
+    #[must_use]
+    pub fn calls_allowed(&self) -> bool {
+        !self.0.calls_forbidden
+    }
+
+    /// Video in calls: off when calls are off, or video alone is.
+    #[must_use]
+    pub fn call_video_allowed(&self) -> bool {
+        self.calls_allowed() && !self.0.call_video_forbidden
+    }
+
+    /// Screen sharing in calls: it is a video track, so it follows video as well.
+    #[must_use]
+    pub fn screen_share_allowed(&self) -> bool {
+        self.call_video_allowed() && !self.0.screen_share_forbidden
     }
 
     /// For the `OpenPGP` key lookups on the network (WKD, key servers).

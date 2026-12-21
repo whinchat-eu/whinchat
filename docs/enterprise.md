@@ -50,6 +50,9 @@ plugins = "forbidden"                 # "allowed" (default) or "forbidden"
 crash_reports = "forbidden"           # same, for the crash report feature
 ai = "forbidden"                      # same, for local AI features
 pgp_network = "forbidden"             # same, for OpenPGP key lookups (WKD, key servers)
+calls = "forbidden"                   # no voice or video calls at all
+call_video = "forbidden"              # voice only; no camera, no video from others
+screen_share = "forbidden"            # no screen sharing in calls
 require_proxy = true                  # plugins, link previews, model downloads and Telegram only through a proxy
 
 [network]
@@ -82,6 +85,7 @@ require_quantum_safe = true
 | `require_quantum_safe` | Same as the setting in Security. Telegram cannot report a post-quantum key exchange, so it cannot be added while this is on. |
 | `plugins` | `"forbidden"`: no plugin starts, the switch is off and disabled. |
 | `crash_reports`, `ai`, `pgp_network` | `"forbidden"` switches off the feature of that name where it exists. The core offers `PolicyView::crash_reports_allowed()`, `ai_allowed()` and `pgp_network_allowed()`; a feature has to ask before it starts. |
+| `calls`, `call_video`, `screen_share` | `"forbidden"` switches calls off at the core: a call is neither started nor answered (an incoming one is declined as blocked by the policy), no media process is started, no microphone or camera is opened. `call_video` keeps voice calls and removes video, and with it screen sharing; `screen_share` removes only the sharing. The core offers `PolicyView::calls_allowed()`, `call_video_allowed()` and `screen_share_allowed()`; a policy can only forbid, there is no value that allows what a backend or the person's settings do not. The proxy rules below (`require_proxy`, `network.deny_hosts`) also hold for the media route of a call (`docs/calls-architecture.md`). |
 | `require_proxy` | The paths that make their own connections (plugin HTTP, link previews, model downloads, PGP key lookup, crash report upload, update check, Telegram) never connect directly. With a proxy in force they use it; with none (or a host on the exception list) the connection is refused with a message. See "Proxy and SSRF". |
 | `network.deny_hosts` | Host names those paths never contact: an exact name or `*.suffix` (subdomains only, like `servers`). The lists of all files add up. It applies with and without a proxy. |
 | `backends.allow` | The backends that may be used. Accounts of other backends cannot be added, and stored ones are not started (they stay in the list, marked as blocked by the policy). |
