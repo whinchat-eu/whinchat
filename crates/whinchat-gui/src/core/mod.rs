@@ -1,0 +1,783 @@
+//! The Qt-free core: application state and the work with the backends.
+//!
+//! The bridge calls [`Core::dispatch`] for user actions and reads a
+//! [`Snapshot`] and the rows of the list models whenever the `on_change`
+//! callback fires. Nothing in here depends on Qt; everything is
+//! unit-testable.
+
+mod attach;
+mod backup;
+pub mod cache;
+mod calendar;
+pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
+pub mod decode;
+pub mod demo;
+#[cfg(target_os = "linux")]
+pub mod desktop;
+mod fsutil;
+mod hub;
+mod i18n;
+pub mod markdown;
+pub mod mention;
+pub mod notify;
+pub mod options;
+pub mod plugins;
+pub mod process;
+pub mod rows;
+pub use themes::builtin as builtin_theme;
+mod settings;
+#[cfg(target_os = "linux")]
+pub mod sni;
+mod state;
+pub use state::file_key;
+mod statussync;
+mod store;
+mod suggest;
+#[cfg(test)]
+mod tests;
+mod themes;
+mod traffic;
+pub mod tray;
+mod trayicon;
+pub mod ui;
+pub mod update;
+pub mod update_parse;
+mod vault;
+mod wipe;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub use hub::Core;
+pub use store::StoreData;
+use whinchat_protocol::{AccountKind, BackendFactory};
+
+/// A password on its way to a backend: printed as nothing, never cloned into
+/// the state, dropped (and overwritten) after the one call that needs it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Password(pub String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password")
+    }
+}
+
+impl Drop for Password {
+    fn drop(&mut self) {
+        // Best effort: the text is cleared before its memory is freed.
+        // shortcut: no zeroize crate; a copy made by the allocator on growth is not reached.
+        self.0.clear();
+        self.0.shrink_to_fit();
+    }
+}
+
+/// A user action. Never blocks; the work runs on the tokio runtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    BeginSignIn {
+        backend: String,
+        kind: AccountKind,
+        browser: bool,
+        /// Server address for backends that need one; `""` for none.
+        server: String,
+    },
+    /// Sign-in with a user name and a password (`needs_password` backends).
+    BeginPasswordSignIn {
+        backend: String,
+        server: String,
+        user: String,
+        password: Password,
+    },
+    CompleteSignIn(Option<String>),
+    /// Starts the sign-in of a backend that asks for one input after the
+    /// other (`stepwise` backends: Telegram).
+    BeginStepwiseSignIn {
+        backend: String,
+    },
+    /// The input of the current step (a phone number, a code, a password).
+    ContinueSignIn(Password),
+    CancelSignIn,
+    /// Device verification of an account (emoji comparison): asks the
+    /// account's other devices, answers a request, says whether the emoji
+    /// match, ends it, or closes the finished dialog.
+    StartVerification(String),
+    AcceptVerification(String),
+    ConfirmVerification(String, bool),
+    CancelVerification(String),
+    CloseVerification,
+    SignOut(String),
+    RenameAccount(String, String),
+    SetAccountColor(String, String),
+    SetAccountAbbr(String, String),
+    SetAccountArea(String, String),
+    SetAllowUnprotected(String, bool),
+    SetReadReceipts(String, bool),
+    SetTypingIndicator(String, bool),
+    /// `account` `""` is every account; `name` `None` hands the status back
+    /// to the service (`auto`).
+    SetPresence {
+        account: String,
+        name: Option<String>,
+    },
+    /// Status sync: share the presence set on this account with the accounts
+    /// that follow (default off).
+    SetSyncOut(String, bool),
+    /// Status sync: follow the presence set on accounts that share (default off).
+    SetSyncIn(String, bool),
+    RenameArea(String, String),
+    DeleteArea(String),
+    SelectArea(String),
+    Select {
+        account: String,
+        conversation: String,
+    },
+    /// A message for the conversation the draft was written in; refused when
+    /// that is not the selected one any more.
+    Send {
+        account: String,
+        conversation: String,
+        text: String,
+    },
+    UnlockExternal {
+        account: String,
+        conversation: String,
+        message: String,
+    },
+    LoadDataSheet(String),
+    SetFeatureEnabled {
+        account: String,
+        feature: String,
+        enabled: bool,
+    },
+    ClearTraffic,
+    DeleteAllLocalData,
+    SetRequireQuantumSafe(bool),
+    SetLoadExternalOnClick(bool),
+    SetNotificationHideContent(bool),
+    SetLanguage(String),
+    SetTheme(String),
+    /// `#rrggbb`, or empty for the theme's own accent.
+    SetAccent(String),
+    /// One display or input choice by name and value, see [`ui::Ui::set`].
+    SetUi(String, String),
+    /// A conversation in the second pane of the split view; an empty `conversation` closes it.
+    SelectSecond {
+        account: String,
+        conversation: String,
+    },
+    /// The pane the person works in: 0 first, 1 second. Only its conversation counts as read.
+    FocusPane(u8),
+    ClearError,
+    /// Settings export: writes the file at this absolute path.
+    ExportSettings(String),
+    /// Settings import, step 1: reads the file and shows what would change.
+    PreviewImport(String),
+    /// Settings import, step 2: applies what the preview showed.
+    ApplyImport,
+    /// Drops the preview; nothing changes.
+    CancelImport,
+    /// Takes the last import back.
+    UndoImport,
+    /// The next sign-in of this backend fills the placeholder (an imported
+    /// account) instead of making a new entry.
+    SignInAs(String),
+    /// Removes a placeholder of an imported account.
+    RemovePlaceholder(String),
+    /// The opt-in of the update check (default off).
+    SetCheckUpdates(bool),
+    /// Hides the notice of the shown version.
+    DismissUpdate,
+    /// The master switch of the EXPERIMENTAL plugins (default off).
+    SetPluginsEnabled(bool),
+    /// Switches one plugin of the plugin folder on or off.
+    SetPluginEnabled {
+        name: String,
+        on: bool,
+    },
+    /// The person agreed to a permission after the dialog showed these hosts (comma separated).
+    GrantPlugin {
+        name: String,
+        permission: String,
+        hosts: String,
+    },
+    /// Takes a granted permission back.
+    RevokePlugin {
+        name: String,
+        permission: String,
+    },
+    /// Runs the mock search of a mock plugin through the sandbox and the broker.
+    TestPlugin(String),
+    /// Forgets the failures of a plugin and tries again.
+    RetryPlugin(String),
+    /// Reads the plugin folder again.
+    RescanPlugins,
+    /// The retention of one account's message cache: `off`, `7d`, `30d`, `1y`, `forever`.
+    SetCacheRetention(String, String),
+    /// Deletes the cache of one account.
+    ClearCache(String),
+    /// Deletes the caches of all accounts.
+    ClearAllCaches,
+    /// Reads the cache numbers again (the settings page was opened).
+    RefreshCache,
+    /// The global search; `filters` is JSON, see `docs/gui-contract.md`.
+    Search {
+        query: String,
+        filters: String,
+    },
+    ClearSearch,
+    /// Opens a conversation at one message (from a search hit).
+    OpenMessage {
+        account: String,
+        conversation: String,
+        message: String,
+    },
+    /// The interface scrolled to the message of `jump_message`.
+    ClearJump,
+    /// Notification settings, the pause, and what the notifications need from the window.
+    Notify(NotifyCommand),
+    /// Message actions, files and drafts, see [`MessageCommand`].
+    Message(MessageCommand),
+    /// Verification of people, the people of a conversation and the key
+    /// backup, see [`KeyCommand`].
+    Keys(KeyCommand),
+    /// The calendar view and the mirroring settings, see [`CalendarCommand`].
+    Calendar(CalendarCommand),
+    /// Starts the host process of an account again (after it failed).
+    RestartProcess(String),
+    /// The upward scroll reached the top of the conversation: loads older messages.
+    LoadOlder {
+        account: String,
+        conversation: String,
+    },
+}
+
+/// A user action on the keys of end-to-end encryption: verifying people, the
+/// people of a conversation, the key backup. Ids are the ones the models hand out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyCommand {
+    /// Asks another person (their account id) to verify the keys.
+    StartPersonVerification {
+        account: String,
+        person: String,
+    },
+    LoadMembers {
+        account: String,
+        conversation: String,
+    },
+    CloseMembers,
+    /// Reads where the key backup of the account stands.
+    RefreshBackup(String),
+    /// Sets up the key backup (the person asked for it); the recovery key
+    /// waits for `Core::take_recovery_key`.
+    EnableBackup(String),
+    /// Restores from the backup with the recovery key the person typed.
+    RestoreBackup {
+        account: String,
+        key: Password,
+    },
+    CloseBackup,
+}
+
+/// A user action on messages, files and drafts. Ids are the ones the models hand out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageCommand {
+    /// A message with a quote and mentions. `picked_json` is the composer's list of
+    /// people (`[{"label","id"}]`), turned into ranges when the message goes out.
+    Send {
+        account: String,
+        conversation: String,
+        text: String,
+        reply_to: String,
+        picked_json: String,
+    },
+    Edit {
+        account: String,
+        conversation: String,
+        message: String,
+        text: String,
+        picked_json: String,
+    },
+    Delete {
+        account: String,
+        conversation: String,
+        message: String,
+    },
+    React {
+        account: String,
+        conversation: String,
+        message: String,
+        emoji: String,
+        add: bool,
+    },
+    SearchPeople {
+        account: String,
+        query: String,
+    },
+    ClearPeople,
+    /// Sends the file at `path` (a path or a `file://` address from a file chooser).
+    SendFile {
+        account: String,
+        conversation: String,
+        path: String,
+    },
+    /// Saves an attachment to `target` (a path or a `file://` address); only on this call.
+    Download {
+        account: String,
+        conversation: String,
+        message: String,
+        attachment: String,
+        target: String,
+    },
+    /// The preview of an image attachment.
+    Thumbnail {
+        account: String,
+        conversation: String,
+        message: String,
+        attachment: String,
+    },
+    CancelTransfer(u64),
+    DismissTransfer(u64),
+    SaveDraft {
+        account: String,
+        conversation: String,
+        text: String,
+        picked_json: String,
+        reply_to: String,
+    },
+    /// Writes the drafts now (the program ends).
+    FlushDrafts,
+}
+
+/// A user action of the calendar (see `core::calendar`). Accounts are the ids of
+/// `AccountsModel`. Every kind of mirroring is off until the person switches it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CalendarCommand {
+    /// The view shows this period (milliseconds since the epoch, UTC); the events
+    /// are fetched when they are not at hand.
+    SetRange { start_ms: i64, end_ms: i64 },
+    /// Fetches the events again; `force` also skips the time to live.
+    Refresh { force: bool },
+    /// Mirror the events of `source` as "Busy" blocks into `target` on request.
+    /// Switching it off switches real time off too.
+    SetBusyBlock {
+        source: String,
+        target: String,
+        on: bool,
+    },
+    /// Keep the blocks in step by itself. Switching it on needs `confirmed`
+    /// (the person saw the warning) and the mirroring being on.
+    SetRealtime {
+        source: String,
+        target: String,
+        on: bool,
+        confirmed: bool,
+    },
+    /// Works out what mirroring would do, without writing anything.
+    DryRun { source: String, target: String },
+    /// Mirrors now (needs the mirroring to be on for the pair).
+    MirrorNow { source: String, target: String },
+    /// Allows or forbids creating, changing and deleting appointments of `account`
+    /// from the calendar view. Off by default, never exported.
+    SetEditAllowed { account: String, on: bool },
+    /// Asks to create (`event` empty), change or delete an appointment of
+    /// `account` (`event` is the id the agenda JSON gave). This only makes a
+    /// proposal, which `CalendarView::edit_json` shows; nothing is written until
+    /// [`CalendarCommand::ConfirmEdit`] brings back its token.
+    ProposeEdit {
+        op: CalendarEditOp,
+        account: String,
+        event: String,
+        draft: CalendarDraft,
+    },
+    /// The person confirmed the waiting proposal; `token` is the one it carries.
+    ConfirmEdit { token: String },
+    /// Drops the waiting proposal.
+    CancelEdit,
+    /// The person has read the result of the last write.
+    DismissEditResult,
+}
+
+/// What the `Calendar` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CalendarView {
+    /// At least one account offers a calendar (or says what permission it lacks).
+    pub available: bool,
+    /// The events are being fetched.
+    pub loading: bool,
+    /// `{"startMs","endMs","accounts","events","conflicts"}`; `""` before the first fetch.
+    pub agenda_json: String,
+    /// `[{"source","target","busyBlock","realtime",...}]`, see `docs/gui-contract.md`.
+    pub pairs_json: String,
+    /// `{"accounts":{key:{allowed,canWrite,scope}},"pending":null|{...},"result":null|{...}}`,
+    /// see `docs/gui-contract.md`.
+    pub edit_json: String,
+}
+
+/// What the `Messaging` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessagingView {
+    /// What each account's backend offers, `{accountId: {...}}`.
+    pub caps_json: String,
+    /// `[{"id","direction","name","total","done","state","error",...}]`.
+    pub transfers_json: String,
+    /// Grows whenever a preview arrived.
+    pub thumbs_revision: i32,
+    /// `[{"id","name","detail"}]` found for `people_query`.
+    pub people_json: String,
+    pub people_query: String,
+    /// `stored`, `memory` or `unreadable`: how the drafts are kept.
+    pub drafts_status: String,
+}
+
+/// A user action of the notifications (see `core::notify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotifyCommand {
+    /// Notifications of an area on or off; `area` `""` is "All".
+    SetEnabled { area: String, on: bool },
+    /// The notifications of an area say that a message came, not what it says.
+    SetHideContent { area: String, on: bool },
+    /// The do-not-disturb rules of an area, a JSON array
+    /// `[{"days":[1..7],"start":"22:00","end":"07:00"}]`.
+    SetSchedule { area: String, rules_json: String },
+    /// Closing the window leaves the program in the tray.
+    SetCloseToTray(bool),
+    /// An area was deleted: its settings go too.
+    ForgetArea(String),
+    /// `30m`, `1h`, `tomorrow` or `off`.
+    Pause(String),
+    /// The window is shown and in use (or not).
+    WindowActive(bool),
+    /// The person clicked a notification (or the tray): show the window and open the conversation.
+    Open {
+        account: String,
+        conversation: String,
+    },
+    /// Show the window, without selecting anything (tray: Open).
+    Show,
+}
+
+/// What the `Notifications` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotifyView {
+    /// The saved settings, as in `gui.json`.
+    pub prefs_json: String,
+    /// The end of a manual pause in ms since the epoch, 0 for none.
+    pub paused_until_ms: i64,
+    pub close_to_tray: bool,
+    /// Unread messages of all accounts.
+    pub unread: u32,
+    /// A tray host shows the icon: closing the window may leave the program running.
+    pub tray_available: bool,
+    /// Closing the window leaves the program running: the person chose it and a tray host
+    /// shows the icon. Without the second, closing quits.
+    pub keep_in_tray: bool,
+    /// Grows whenever the window is to be shown.
+    pub show_request: i32,
+    /// Grows whenever the program is to quit (the tray menu).
+    pub quit_request: i32,
+    /// What a recording sink got (demo): `[{"title","body"}]`; `""` for a real sink.
+    pub recorded_json: String,
+}
+
+/// A backend the person can add an account of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendInfo {
+    pub id: String,
+    /// `beginSignIn` needs a server address.
+    pub needs_server: bool,
+    /// `beginPasswordSignIn` is how an account is added: a server address,
+    /// a user name and a password instead of `beginSignIn`.
+    pub needs_password: bool,
+    /// The account kinds to choose from; empty for no choice.
+    pub kinds: Vec<&'static str>,
+    /// `beginStepwiseSignIn` is how an account is added: one input after the
+    /// other (phone number, code, password).
+    pub stepwise: bool,
+    /// Offered with a warning: not yet tried against the real service.
+    pub experimental: bool,
+}
+
+impl BackendInfo {
+    /// What the interface knows about a backend by its id.
+    pub fn of(id: &str) -> Self {
+        let (needs_server, needs_password, kinds) = match id {
+            "talk" => (true, false, vec![]),
+            "matrix" => (true, true, vec![]),
+            "telegram" => (false, false, vec![]),
+            _ => (false, false, vec!["work", "personal"]),
+        };
+        Self {
+            id: id.to_string(),
+            needs_server,
+            needs_password,
+            kinds,
+            stepwise: id == "telegram",
+            experimental: id == "telegram",
+        }
+    }
+}
+
+/// Everything the scalar properties of `App` show, as the strings and values
+/// of `docs/gui-contract.md`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub signed_in: bool,
+    pub connection: String,
+    pub busy: bool,
+    pub error_text: String,
+    pub language: String,
+    pub theme: String,
+    pub accent: String,
+    pub revision: i32,
+    pub sign_in_state: String,
+    pub sign_in_url: String,
+    pub sign_in_code: String,
+    pub sign_in_backend: String,
+    /// The input a `step` sign-in asks for: `phone`, `code` or `password`.
+    pub sign_in_step: String,
+    pub last_added_account: String,
+    pub backends_json: String,
+    pub current_area: String,
+    pub all_unread: u32,
+    pub current_key: String,
+    pub current_account_id: String,
+    pub current_conv_id: String,
+    pub current_title: String,
+    pub current_account_name: String,
+    pub current_account_color: String,
+    pub current_account_abbr: String,
+    pub current_account_state: String,
+    pub current_level: String,
+    /// calendar, calls, reactions, attachments, readReceipts, typingIndicator,
+    /// presence, linkPreviews
+    pub current_caps: [bool; 8],
+    pub presence: String,
+    pub require_quantum_safe: bool,
+    pub load_external_on_click: bool,
+    pub notification_hide_content: bool,
+    pub data_sheet_account: String,
+    /// `{"state", "error", "items", ...}` of the settings export and import,
+    /// see `docs/gui-contract.md`.
+    pub backup_json: String,
+    /// `[{"id", "backend", "label", ...}]`: imported accounts that wait for a sign-in.
+    pub placeholders_json: String,
+    /// `{"state", "account", "emojis", "reason", "error"}` of the device
+    /// verification, see `docs/gui-contract.md`.
+    pub verify_json: String,
+    /// `{"state", "account", "conversation", "members", "error"}`: the people
+    /// of a conversation with the verification state of their keys.
+    pub members_json: String,
+    /// `{"state", "account", "working", "keyWaiting", "restored", "error"}`: the
+    /// key backup of an account (never the recovery key).
+    pub key_backup_json: String,
+    pub check_updates: bool,
+    /// The master switch of the plugins.
+    pub plugins_enabled: bool,
+    /// `{"available", "plugins": [...], "problems": [...]}`, see `docs/gui-contract.md`.
+    pub plugins_json: String,
+    /// The newer version, `""` for none (or dismissed).
+    pub update_version: String,
+    /// The release page of `update_version`.
+    pub update_url: String,
+    pub font_scale: i32,
+    pub compact: bool,
+    pub show_abbr: bool,
+    pub split: bool,
+    pub split_ratio: i32,
+    pub send_mode: String,
+    pub reduced_motion: String,
+    /// Animations are off, by choice or by the desktop.
+    pub motion_reduced: bool,
+    /// JSON of the second pane's conversation, `""` for none.
+    pub second: String,
+    pub focused_pane: i32,
+    /// `{"query", "building", "total", "hits": [...]}` of the global search, `""` for none.
+    pub search_json: String,
+    /// `{"available", "building", "indexed", "accounts": [...]}` of the message cache.
+    pub cache_json: String,
+    /// The message the interface scrolls to once, `""` for none.
+    pub jump_message: String,
+    /// The process of the selected conversation's account, see `AccountsModel.processState`;
+    /// `""` without a process.
+    pub current_process_state: String,
+    /// The message about that process, `""` while it runs.
+    pub current_process_text: String,
+    /// More history can be loaded by scrolling up.
+    pub current_has_older: bool,
+    /// Older history is being loaded.
+    pub current_loading_older: bool,
+}
+
+/// Where Whinchat keeps local files. `None` means: not stored at all.
+#[derive(Clone, Default)]
+pub struct LocalPaths {
+    /// `gui.json`: language, theme, global privacy switches.
+    pub settings: Option<PathBuf>,
+    /// The account store (accounts, areas, per-account choices).
+    pub store: Option<PathBuf>,
+    /// The log of outgoing connections (JSON lines).
+    pub traffic: Option<PathBuf>,
+    /// Further files and directories that `delete_all` removes (chat names,
+    /// download history).
+    pub extra: Vec<PathBuf>,
+    /// Directories whose entries `delete_all` removes (the cache); the
+    /// directory itself stays, as a root.
+    pub contents: Vec<PathBuf>,
+    /// Everything that is deleted lies strictly inside one of these.
+    pub roots: Vec<PathBuf>,
+    /// The directory of the stored state of a backend instance (`backend`,
+    /// `profile`), deleted by `delete_all`; `None` when it has none. Backends
+    /// sign out and remove their own sign-in; this removes what is left.
+    pub profile_dir: Option<ProfileDir>,
+    /// `settings-backup.json`: the state before the last import, for one undo.
+    pub backup: Option<PathBuf>,
+    /// `update-state.json`: the update check's opt-in, last request and notice.
+    pub update_state: Option<PathBuf>,
+    /// `<data>/whinchat/cache`: the encrypted message cache; `delete_all` removes it.
+    pub cache_dir: Option<PathBuf>,
+    /// `<data>/whinchat/drafts.bin`: the encrypted drafts; `delete_all` removes it.
+    pub drafts: Option<PathBuf>,
+    /// `<data>/whinchat/plugins`: where the person puts plugins (never deleted by the program).
+    pub plugin_dir: Option<PathBuf>,
+    /// `<config>/plugin-state`: the plugin switch and the permission decisions; `delete_all`
+    /// removes it.
+    pub plugin_state: Option<PathBuf>,
+}
+
+/// See [`LocalPaths::profile_dir`].
+pub type ProfileDir = Arc<dyn Fn(&str, &str) -> Option<PathBuf> + Send + Sync>;
+
+/// `<base>/whinchat`: `xdg` when it is an absolute path, else `<home>/<fallback>`.
+fn whinchat_dir(xdg: Option<&str>, home: Option<&str>, fallback: &str) -> Option<PathBuf> {
+    let base = match (xdg, home) {
+        (Some(x), _) if std::path::Path::new(x).is_absolute() => PathBuf::from(x),
+        (_, Some(h)) if !h.is_empty() => PathBuf::from(h).join(fallback),
+        _ => return None,
+    };
+    Some(base.join("whinchat"))
+}
+
+impl LocalPaths {
+    /// The places of a normal run, from the environment (`var` reads one
+    /// variable): `gui.json` and its siblings in the config directory; the
+    /// data, cache and state directories of Whinchat are deletable roots too.
+    pub fn standard(var: &dyn Fn(&str) -> Option<String>) -> Self {
+        let home = var("HOME");
+        let Some(config) = whinchat_dir(
+            var("XDG_CONFIG_HOME").as_deref(),
+            home.as_deref(),
+            ".config",
+        ) else {
+            return Self::default();
+        };
+        Self::beside(config.join("gui.json"), Vec::new()).with_app_dirs(var)
+    }
+
+    /// The files next to `settings`, which is the default `gui.json` or the
+    /// path of `--settings`. The roots are that directory and `roots`.
+    pub fn beside(settings: PathBuf, roots: Vec<PathBuf>) -> Self {
+        let dir = settings
+            .parent()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let mut roots = roots;
+        roots.push(dir.clone());
+        Self {
+            // Not `accounts.json`: the corporate backend keeps its own list there.
+            store: Some(dir.join("gui-accounts.json")),
+            traffic: Some(dir.join("traffic.jsonl")),
+            extra: vec![dir.join("chat-names.json"), dir.join("plugin-state")],
+            contents: Vec::new(),
+            settings: Some(settings),
+            roots,
+            profile_dir: None,
+            backup: Some(dir.join("settings-backup.json")),
+            update_state: Some(dir.join("update-state.json")),
+            cache_dir: None,
+            drafts: None,
+            plugin_dir: None,
+            plugin_state: Some(dir.join("plugin-state")),
+        }
+    }
+
+    /// Adds what the backends keep outside the config directory, found by the
+    /// XDG variables `var` reads: the data directory, the cache (its entries
+    /// go) and the state directory with the download history.
+    #[must_use]
+    pub fn with_app_dirs(mut self, var: &dyn Fn(&str) -> Option<String>) -> Self {
+        let home = var("HOME");
+        let dir = |xdg: &str, fallback: &str| {
+            whinchat_dir(var(xdg).as_deref(), home.as_deref(), fallback)
+        };
+        let (data, cache, state) = (
+            dir("XDG_DATA_HOME", ".local/share"),
+            dir("XDG_CACHE_HOME", ".cache"),
+            dir("XDG_STATE_HOME", ".local/state"),
+        );
+        // The backup of the last import is data, not configuration.
+        if let Some(d) = &data {
+            self.backup = Some(d.join("settings-backup.json"));
+        }
+        self.cache_dir = data.as_ref().map(|d| d.join("cache"));
+        self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
+        self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
+        self.contents.extend(cache.clone());
+        self.extra
+            .extend(state.as_ref().map(|d| d.join("downloads.json")));
+        self.roots
+            .extend([data, cache, state].into_iter().flatten());
+        self
+    }
+}
+
+/// How the core starts.
+#[derive(Clone, Default)]
+pub struct CoreConfig {
+    /// The backends the person can add accounts of; one line per backend.
+    pub factories: Vec<Arc<dyn BackendFactory>>,
+    pub paths: LocalPaths,
+    /// Language (`en`, `de`, `fr`) for this run only; never saved.
+    pub language_override: Option<String>,
+    /// Theme (see `settings::THEMES`) for this run only; never saved.
+    pub theme_override: Option<String>,
+    /// Accent (`#rrggbb`, or empty for the theme's own) for this run only; never saved.
+    pub accent_override: Option<String>,
+    /// Font scale in percent for this run only; never saved.
+    pub font_scale_override: Option<u16>,
+    /// Compact view on or off for this run only; never saved.
+    pub compact_override: Option<bool>,
+    /// Split view on or off for this run only; never saved.
+    pub split_override: Option<bool>,
+    /// Stored accounts and areas instead of reading the store (demo).
+    pub initial_store: Option<StoreData>,
+    /// Asks for the latest releases when the person switched the update
+    /// check on; `None` never asks (demo, tests).
+    pub release_provider: Option<Arc<dyn update::ReleaseProvider>>,
+    /// The version the update check compares with; `None` is this program's own.
+    pub app_version: Option<String>,
+    /// Where the message cache keeps its keys; `None` has no cache (demo, tests). The
+    /// real one is the OS keyring, tests hand in a fake.
+    pub key_store: Option<Arc<dyn cache::KeyStore>>,
+    /// Where notifications go; `None` shows none (tests).
+    pub notify_sink: Option<Arc<dyn notify::NotificationSink>>,
+    /// The time and the zone of the local time; `None` is the system's time in UTC.
+    pub clock: Option<Arc<dyn notify::Clock>>,
+    /// The tray icon; `None` shows none (tests, demo).
+    pub tray: Option<Arc<dyn tray::TrayHost>>,
+    /// The supervisors of the backends that run in their own processes, by backend
+    /// id. Empty for in-process and demo runs.
+    pub controls: Vec<(String, process::Control)>,
+    /// Demo only: the process state every demo account shows, see `--process`.
+    pub demo_process: Option<String>,
+    /// Where a backend reads the files that go out by path: `(backend, profile)` to its
+    /// staging folder. `None`: only files up to 1 MiB can be sent.
+    pub staging: Option<StagingResolver>,
+    /// Turns the preview image of an attachment into a PNG the interface may show;
+    /// `None` shows no previews (the decoder process is missing).
+    pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
+    /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
+    pub plugins: Option<plugins::PluginsConfig>,
+}
+
+/// See [`CoreConfig::staging`].
+pub type StagingResolver = Arc<dyn Fn(&str, &str) -> Option<PathBuf> + Send + Sync>;

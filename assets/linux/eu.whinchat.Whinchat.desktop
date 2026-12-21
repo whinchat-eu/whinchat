@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Whinchat
+GenericName=Messenger
+Comment=Multi-protocol desktop messenger
+Exec=whinchat
+Icon=eu.whinchat.Whinchat
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=chat;teams;
+StartupWMClass=eu.whinchat.Whinchat

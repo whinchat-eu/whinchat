@@ -1,0 +1,1 @@
+{"id":"5","chat_id":1,"reply_to_message_id":3,"sender_id":{"@type":"messageSenderChat","chat_id":1},"content":{"@type":"messageDocument","document":{"file_name":"a.pdf"},"caption":{"text":""}},"interaction_info":{"reactions":[{"reaction":"❤","total_count":1,"is_chosen":false}]}}

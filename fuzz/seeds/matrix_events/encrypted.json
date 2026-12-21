@@ -1,0 +1,1 @@
+{"type":"m.room.encrypted","event_id":"$e1:example.invalid","sender":"@b:example.invalid","content":{"algorithm":"m.megolm.v1.aes-sha2","ciphertext":"AAAA","device_id":"DEMO","session_id":"S"}}

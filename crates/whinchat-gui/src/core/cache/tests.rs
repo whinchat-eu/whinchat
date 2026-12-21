@@ -1,0 +1,763 @@
+//! Tests of the cache as a whole: the files on disk, the keyring fake, the clock.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use whinchat_protocol::{
+    Conversation, ConversationId, ConversationKind, Event, Message, MessageId, Sender,
+};
+
+use super::*;
+use crate::core::settings::temp_dir;
+
+const DAY: i64 = DAY_MS;
+const T0: i64 = 2_000 * DAY;
+
+struct Rig {
+    dir: PathBuf,
+    keys: Arc<MemoryKeyStore>,
+    clock: Arc<AtomicI64>,
+}
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        Self {
+            dir: temp_dir(name).join("cache"),
+            keys: Arc::new(MemoryKeyStore::default()),
+            clock: Arc::new(AtomicI64::new(T0)),
+        }
+    }
+
+    /// A cache over the same directory, keys and clock: a new start of the program.
+    fn open(&self) -> Cache {
+        self.open_with(DEFAULT_MAX_INDEXED)
+    }
+
+    fn open_with(&self, max: usize) -> Cache {
+        let clock = self.clock.clone();
+        let c = Cache::new(Config {
+            dir: self.dir.clone(),
+            keys: self.keys.clone(),
+            clock: Arc::new(move || clock.load(Ordering::SeqCst)),
+            max_indexed: max,
+        });
+        c.load_all();
+        c
+    }
+
+    fn set_time(&self, ms: i64) {
+        self.clock.store(ms, Ordering::SeqCst);
+    }
+
+    fn segments(&self, account: &str) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(self.dir.join(encode_name(account)))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "wcs"))
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn size(&self, account: &str) -> u64 {
+        self.segments(account)
+            .iter()
+            .map(|p| std::fs::metadata(p).unwrap().len())
+            .sum()
+    }
+}
+
+fn msg(id: &str, conv: &str, text: &str, sent: i64) -> Message {
+    Message {
+        id: MessageId(id.into()),
+        conversation: ConversationId(conv.into()),
+        sender: Sender {
+            id: None,
+            name: "Ada Lovelace".into(),
+        },
+        text: text.into(),
+        sent_at_ms: Some(sent),
+        ..Message::default()
+    }
+}
+
+fn conv(id: &str, title: &str) -> Conversation {
+    Conversation {
+        id: ConversationId(id.into()),
+        title: title.into(),
+        kind: ConversationKind::Group,
+        last_activity_ms: Some(T0),
+        preview: Some("p".into()),
+        muted: false,
+        unread: 3,
+    }
+}
+
+fn texts(c: &Cache, account: &str, conv: &str) -> Vec<String> {
+    c.messages(account, conv, 1000)
+        .into_iter()
+        .map(|m| m.text)
+        .collect()
+}
+
+#[test]
+fn messages_and_conversations_survive_a_restart() {
+    let rig = Rig::new("cache-roundtrip");
+    let c = rig.open();
+    assert_eq!(
+        c.store_messages(
+            "a:1",
+            &[
+                msg("1", "c", "first", T0 - 2000),
+                msg("2", "c", "second ä", T0 - 1000)
+            ]
+        ),
+        2
+    );
+    c.store_conversations("a:1", &[conv("c", "Team")]);
+    drop(c);
+    let again = rig.open();
+    assert_eq!(texts(&again, "a:1", "c"), ["first", "second ä"]);
+    let convs = again.conversations("a:1");
+    assert_eq!((convs[0].title.as_str(), convs[0].unread), ("Team", 0));
+    assert_eq!(again.indexed(), 2);
+}
+
+#[test]
+fn nothing_readable_is_on_disk_and_the_key_is_only_in_the_keyring() {
+    let rig = Rig::new("cache-ciphertext");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "very secret words", T0)]);
+    c.store_conversations("a:1", &[conv("c", "Secret Title")]);
+    for path in std::fs::read_dir(rig.dir.join(encode_name("a:1")))
+        .unwrap()
+        .flatten()
+    {
+        let raw = std::fs::read(path.path()).unwrap();
+        let hay = String::from_utf8_lossy(&raw);
+        assert!(
+            !hay.contains("secret") && !hay.contains("Secret Title") && !hay.contains("Ada"),
+            "{:?}",
+            path.path()
+        );
+    }
+    assert_eq!(rig.keys.accounts(), ["a:1"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [rig.dir.clone(), rig.dir.join(encode_name("a:1"))] {
+            assert_eq!(
+                std::fs::metadata(d).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        for p in rig.segments("a:1") {
+            assert_eq!(
+                std::fs::metadata(p).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+}
+
+#[test]
+fn storing_the_same_page_again_writes_nothing() {
+    let rig = Rig::new("cache-dedupe");
+    let c = rig.open();
+    let page = [msg("1", "c", "one", T0), msg("2", "c", "two", T0)];
+    assert_eq!(c.store_messages("a:1", &page), 2);
+    let size = rig.size("a:1");
+    assert_eq!(c.store_messages("a:1", &page), 0);
+    c.store_conversations("a:1", &[conv("c", "T")]);
+    let with_conv = rig.size("a:1");
+    c.store_conversations("a:1", &[conv("c", "T")]);
+    assert_eq!(rig.size("a:1"), with_conv);
+    assert!(with_conv > size);
+}
+
+#[test]
+fn edits_and_deletes_are_mirrored_and_stay_so_after_a_restart() {
+    let rig = Rig::new("cache-events");
+    let c = rig.open();
+    c.store_messages(
+        "a:1",
+        &[
+            msg("1", "c", "original", T0),
+            msg("2", "c", "to delete", T0 + 1),
+            msg("3", "c", "stays", T0 + 2),
+        ],
+    );
+    let mut edited = msg("1", "c", "changed text", T0);
+    edited.edited = true;
+    c.apply_event("a:1", &Event::MessageEdited(edited));
+    c.apply_event(
+        "a:1",
+        &Event::MessageDeleted {
+            conversation: ConversationId("c".into()),
+            message: MessageId("2".into()),
+        },
+    );
+    c.apply_event("a:1", &Event::Message(msg("4", "c", "new one", T0 + 3)));
+    let check = |c: &Cache| {
+        assert_eq!(texts(c, "a:1", "c"), ["changed text", "stays", "new one"]);
+        let (f, _) = c.search("original", &Filters::default(), 10);
+        assert!(f.hits.is_empty());
+        let (f, _) = c.search("changed", &Filters::default(), 10);
+        assert_eq!(f.hits.len(), 1);
+        assert!(c.messages("a:1", "c", 10)[0].edited);
+    };
+    check(&c);
+    drop(c);
+    check(&rig.open());
+    // A tombstone message (the backend keeps a deleted message) removes it too.
+    let c = rig.open();
+    let mut gone = msg("3", "c", "", T0 + 2);
+    gone.deleted = true;
+    c.store_messages("a:1", &[gone]);
+    drop(c);
+    assert_eq!(texts(&rig.open(), "a:1", "c"), ["changed text", "new one"]);
+}
+
+#[test]
+fn a_flipped_byte_is_reported_and_the_rest_stays_readable() {
+    let rig = Rig::new("cache-tamper");
+    let c = rig.open();
+    for i in 0..5 {
+        c.store_messages(
+            "a:1",
+            &[msg(&i.to_string(), "c", &format!("message {i}"), T0 + i)],
+        );
+    }
+    drop(c);
+    let seg = rig.segments("a:1").remove(0);
+    let mut raw = std::fs::read(&seg).unwrap();
+    let flen = (raw.len() - segment::HEADER_LEN) / 5;
+    raw[segment::HEADER_LEN + 2 * flen + 60] ^= 1;
+    std::fs::write(&seg, raw).unwrap();
+    let c = rig.open();
+    assert_eq!(texts(&c, "a:1", "c").len(), 4);
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "altered");
+}
+
+#[test]
+fn a_directory_copied_to_another_account_gives_nothing() {
+    let rig = Rig::new("cache-swap");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "alice only", T0)]);
+    c.store_messages("b:2", &[msg("1", "c", "bob only", T0)]);
+    drop(c);
+    let (a, b) = (
+        rig.dir.join(encode_name("a:1")),
+        rig.dir.join(encode_name("b:2")),
+    );
+    std::fs::remove_dir_all(&b).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    for e in std::fs::read_dir(&a).unwrap().flatten() {
+        std::fs::copy(e.path(), b.join(e.file_name())).unwrap();
+    }
+    let c = rig.open();
+    assert!(
+        texts(&c, "b:2", "c").is_empty(),
+        "alice's records do not open as bob's"
+    );
+    assert_eq!(texts(&c, "a:1", "c"), ["alice only"]);
+}
+
+#[test]
+fn an_old_copy_of_the_directory_is_noticed_through_the_keyring_counter() {
+    let rig = Rig::new("cache-rollback");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "one", T0)]);
+    c.checkpoint();
+    let old: Vec<(PathBuf, Vec<u8>)> = rig
+        .segments("a:1")
+        .into_iter()
+        .map(|p| (p.clone(), std::fs::read(p).unwrap()))
+        .collect();
+    c.store_messages(
+        "a:1",
+        &[msg("2", "c", "two", T0 + 1), msg("3", "c", "three", T0 + 2)],
+    );
+    c.store_messages("a:1", &[msg("4", "c", "four", T0 + 3)]);
+    c.checkpoint();
+    drop(c);
+    for (p, bytes) in old {
+        std::fs::write(p, bytes).unwrap();
+    }
+    let counter = rig.keys.counter("a:1").unwrap();
+    let c = rig.open();
+    assert!(
+        texts(&c, "a:1", "c").is_empty(),
+        "an older copy is not used (docs/cache.md)"
+    );
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "rolled-back");
+    // Neither a checkpoint nor new records lower the keyring's counter, and what is stored
+    // after the rollback is kept at the next start instead of being taken for another one.
+    c.checkpoint();
+    c.tick();
+    assert_eq!(rig.keys.counter("a:1"), Some(counter));
+    c.store_messages("a:1", &[msg("5", "c", "five", T0 + 4)]);
+    c.checkpoint();
+    assert!(rig.keys.counter("a:1").unwrap() > counter);
+    drop(c);
+    let c = rig.open();
+    assert_eq!(texts(&c, "a:1", "c"), ["five"]);
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "ok");
+}
+
+#[test]
+fn a_frame_cut_out_of_the_middle_of_the_log_is_reported() {
+    let rig = Rig::new("cache-gap");
+    let c = rig.open();
+    for i in 0..5 {
+        c.store_messages(
+            "a:1",
+            &[msg(&i.to_string(), "c", &format!("message {i}"), T0 + i)],
+        );
+    }
+    c.checkpoint();
+    drop(c);
+    let seg = rig.segments("a:1").remove(0);
+    let mut raw = std::fs::read(&seg).unwrap();
+    let flen = (raw.len() - segment::HEADER_LEN) / 5;
+    // Remove the third frame whole: every other frame still opens.
+    let from = segment::HEADER_LEN + 2 * flen;
+    raw.drain(from..from + flen);
+    std::fs::write(&seg, raw).unwrap();
+    let c = rig.open();
+    assert_eq!(texts(&c, "a:1", "c").len(), 4);
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "altered");
+}
+
+#[test]
+fn a_whole_segment_removed_from_the_middle_is_reported() {
+    let rig = Rig::new("cache-gap-segment");
+    let c = rig.open();
+    let big = "x".repeat(1 << 20);
+    for i in 0..30 {
+        c.store_messages("a:1", &[msg(&i.to_string(), "c", &big, T0 + i)]);
+    }
+    c.checkpoint();
+    drop(c);
+    let segs = rig.segments("a:1");
+    assert!(segs.len() >= 3, "{}", segs.len());
+    std::fs::remove_file(&segs[1]).unwrap();
+    let c = rig.open();
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "altered");
+}
+
+#[test]
+fn a_truncated_log_keeps_what_is_whole_and_continues() {
+    let rig = Rig::new("cache-truncated");
+    let c = rig.open();
+    for i in 0..3 {
+        c.store_messages("a:1", &[msg(&i.to_string(), "c", &format!("m{i}"), T0 + i)]);
+    }
+    drop(c);
+    let seg = rig.segments("a:1").remove(0);
+    let raw = std::fs::read(&seg).unwrap();
+    std::fs::write(&seg, &raw[..raw.len() - 20]).unwrap();
+    let c = rig.open();
+    assert_eq!(texts(&c, "a:1", "c"), ["m0", "m1"]);
+    assert_eq!(
+        c.status(&["a:1".into()])["a:1"].state,
+        "ok",
+        "a crash is no tampering"
+    );
+    c.store_messages("a:1", &[msg("9", "c", "after", T0 + 9)]);
+    drop(c);
+    assert_eq!(texts(&rig.open(), "a:1", "c"), ["m0", "m1", "after"]);
+}
+
+#[test]
+fn a_wrong_key_starts_over_with_a_fresh_one() {
+    let rig = Rig::new("cache-wrongkey");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "old data", T0)]);
+    drop(c);
+    rig.keys
+        .store(
+            "a:1",
+            &KeyRecord {
+                key: DataKey::generate().unwrap(),
+                counter: 0,
+            },
+        )
+        .unwrap();
+    let c = rig.open();
+    assert!(texts(&c, "a:1", "c").is_empty());
+    c.store_messages("a:1", &[msg("2", "c", "new data", T0)]);
+    drop(c);
+    assert_eq!(texts(&rig.open(), "a:1", "c"), ["new data"]);
+}
+
+#[test]
+fn a_missing_key_means_the_old_data_is_dropped() {
+    let rig = Rig::new("cache-nokey");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "old data", T0)]);
+    drop(c);
+    rig.keys.delete("a:1").unwrap();
+    let c = rig.open();
+    assert!(texts(&c, "a:1", "c").is_empty());
+    assert!(rig.segments("a:1").is_empty() || rig.size("a:1") <= 16);
+}
+
+#[test]
+fn without_a_keyring_nothing_is_stored_and_the_state_says_so() {
+    let rig = Rig::new("cache-nokeyring");
+    rig.keys.down.store(true, Ordering::SeqCst);
+    let c = rig.open();
+    assert_eq!(c.store_messages("a:1", &[msg("1", "c", "plain", T0)]), 0);
+    assert!(
+        !rig.dir.join(encode_name("a:1")).exists(),
+        "no file, no unencrypted fallback"
+    );
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "no-keyring");
+    // Asked again only after a while.
+    rig.keys.down.store(false, Ordering::SeqCst);
+    assert_eq!(c.store_messages("a:1", &[msg("1", "c", "plain", T0)]), 0);
+    rig.set_time(T0 + KEYRING_RETRY_MS + 1);
+    assert_eq!(c.store_messages("a:1", &[msg("1", "c", "plain", T0)]), 1);
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "ok");
+}
+
+#[test]
+fn existing_data_is_kept_when_the_keyring_is_down_at_start() {
+    let rig = Rig::new("cache-keyring-late");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "kept", T0)]);
+    drop(c);
+    let size = rig.size("a:1");
+    rig.keys.down.store(true, Ordering::SeqCst);
+    let c = rig.open();
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "no-keyring");
+    assert_eq!(rig.size("a:1"), size);
+    rig.keys.down.store(false, Ordering::SeqCst);
+    rig.set_time(T0 + KEYRING_RETRY_MS + 1);
+    assert_eq!(texts(&c, "a:1", "c"), ["kept"]);
+}
+
+#[test]
+fn retention_prunes_with_the_injected_clock_and_stays_pruned() {
+    let rig = Rig::new("cache-retention");
+    let c = rig.open();
+    c.set_retention("a:1", Retention::Days7);
+    c.store_messages(
+        "a:1",
+        &[
+            msg("old", "c", "old news", T0 - 6 * DAY),
+            msg("new", "c", "fresh", T0 - DAY),
+        ],
+    );
+    // A message that is already too old is not stored at all.
+    assert_eq!(
+        c.store_messages("a:1", &[msg("ancient", "c", "ancient", T0 - 20 * DAY)]),
+        0
+    );
+    assert_eq!(texts(&c, "a:1", "c"), ["old news", "fresh"]);
+    rig.set_time(T0 + 2 * DAY);
+    c.tick();
+    assert_eq!(texts(&c, "a:1", "c"), ["fresh"]);
+    drop(c);
+    assert_eq!(
+        texts(&rig.open(), "a:1", "c"),
+        ["fresh"],
+        "the prune is in the log"
+    );
+    // Pruning at the start, too.
+    rig.set_time(T0 + 30 * DAY);
+    assert!(texts(&rig.open(), "a:1", "c").is_empty());
+}
+
+#[test]
+fn the_default_is_30_days_and_forever_keeps_everything() {
+    let rig = Rig::new("cache-default");
+    let c = rig.open();
+    assert_eq!(c.retention("a:1"), Retention::Days30);
+    assert_eq!(
+        c.store_messages("a:1", &[msg("1", "c", "old", T0 - 40 * DAY)]),
+        0
+    );
+    c.set_retention("a:1", Retention::Forever);
+    assert_eq!(
+        c.store_messages("a:1", &[msg("1", "c", "old", T0 - 4000 * DAY)]),
+        1
+    );
+    rig.set_time(T0 + 5000 * DAY);
+    c.tick();
+    assert_eq!(texts(&c, "a:1", "c"), ["old"]);
+    // The setting is remembered.
+    drop(c);
+    assert_eq!(rig.open().retention("a:1"), Retention::Forever);
+}
+
+#[test]
+fn off_stores_nothing_and_wipes_what_exists_at_once() {
+    let rig = Rig::new("cache-off");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "stored", T0)]);
+    assert!(rig.dir.join(encode_name("a:1")).exists());
+    c.set_retention("a:1", Retention::Off);
+    assert!(!rig.dir.join(encode_name("a:1")).exists());
+    assert!(rig.keys.accounts().is_empty(), "the key goes too");
+    assert_eq!(c.indexed(), 0);
+    assert_eq!(c.store_messages("a:1", &[msg("2", "c", "more", T0)]), 0);
+    assert!(!rig.dir.join(encode_name("a:1")).exists());
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "off");
+}
+
+#[test]
+fn a_shorter_retention_prunes_at_once() {
+    let rig = Rig::new("cache-shorter");
+    let c = rig.open();
+    c.set_retention("a:1", Retention::Year);
+    c.store_messages(
+        "a:1",
+        &[
+            msg("1", "c", "ten days", T0 - 10 * DAY),
+            msg("2", "c", "one day", T0 - DAY),
+        ],
+    );
+    c.set_retention("a:1", Retention::Days7);
+    assert_eq!(texts(&c, "a:1", "c"), ["one day"]);
+}
+
+#[test]
+fn clearing_one_account_leaves_the_others() {
+    let rig = Rig::new("cache-clear");
+    let c = rig.open();
+    c.set_retention("a:1", Retention::Days7);
+    c.store_messages("a:1", &[msg("1", "c", "alpha", T0)]);
+    c.store_messages("b:2", &[msg("1", "c", "beta", T0)]);
+    c.wipe_account("a:1");
+    assert!(texts(&c, "a:1", "c").is_empty());
+    assert_eq!(texts(&c, "b:2", "c"), ["beta"]);
+    assert_eq!(rig.keys.accounts(), ["b:2"]);
+    assert_eq!(c.retention("a:1"), Retention::Days7, "the setting stays");
+    c.clear_all();
+    assert!(rig.keys.accounts().is_empty());
+    assert_eq!(c.indexed(), 0);
+}
+
+#[test]
+fn removing_an_account_forgets_its_setting_and_wiping_everything_leaves_no_trace() {
+    let rig = Rig::new("cache-wipe");
+    let c = rig.open();
+    c.set_retention("gone:1", Retention::Year);
+    c.store_messages("a:1", &[msg("1", "c", "alpha", T0)]);
+    c.store_messages("b:2", &[msg("1", "c", "beta", T0)]);
+    c.remove_account("a:1");
+    assert!(!rig.dir.join(encode_name("a:1")).exists());
+    assert_eq!(c.retention("a:1"), Retention::DEFAULT);
+    // An account with a key but no directory (and one the cache never saw).
+    rig.keys
+        .store(
+            "x:3",
+            &KeyRecord {
+                key: DataKey::generate().unwrap(),
+                counter: 0,
+            },
+        )
+        .unwrap();
+    c.wipe_everything(&["x:3".into(), "unknown:4".into()]);
+    assert!(rig.keys.accounts().is_empty());
+    assert!(!rig.dir.exists());
+    assert_eq!(c.indexed(), 0);
+    assert!(c.search("beta", &Filters::default(), 10).0.hits.is_empty());
+}
+
+#[test]
+fn account_names_cannot_escape_the_directory() {
+    for name in ["../x", "a/b", "a:1", "..", ".hidden", "ä", "settings.json"] {
+        let enc = encode_name(name);
+        assert!(!enc.contains(['/', '.', ':']), "{enc}");
+        assert_eq!(decode_name(&enc).as_deref(), Some(name));
+    }
+    assert_eq!(decode_name("%zz"), None);
+    assert_eq!(decode_name(""), None);
+}
+
+#[test]
+fn the_memory_bound_holds_across_restarts() {
+    let rig = Rig::new("cache-bound");
+    let c = rig.open_with(100);
+    c.set_retention("a:1", Retention::Forever);
+    let page: Vec<Message> = (0..150)
+        .map(|i| msg(&i.to_string(), "c", &format!("word{i}"), T0 - 1000 + i))
+        .collect();
+    c.store_messages("a:1", &page);
+    assert!(c.indexed() <= 100, "{}", c.indexed());
+    let newest = texts(&c, "a:1", "c").last().cloned();
+    assert_eq!(newest.as_deref(), Some("word149"));
+    drop(c);
+    let c = rig.open_with(100);
+    assert!(c.indexed() <= 100);
+    assert_eq!(
+        texts(&c, "a:1", "c").last().map(String::as_str),
+        Some("word149")
+    );
+    assert!(
+        c.search("word0", &Filters::default(), 5).0.hits.is_empty(),
+        "the oldest are gone for good"
+    );
+}
+
+#[test]
+fn compaction_shrinks_the_log_and_keeps_the_state() {
+    let rig = Rig::new("cache-compact");
+    let c = rig.open();
+    let big = "x".repeat(200);
+    let mut one_round = 0;
+    for round in 0..40 {
+        let page: Vec<Message> = (0..50)
+            .map(|i| msg(&i.to_string(), "c", &format!("{big} round{round}"), T0 + i))
+            .collect();
+        c.store_messages("a:1", &page);
+        if round == 0 {
+            one_round = rig.size("a:1");
+        }
+    }
+    let after = rig.size("a:1");
+    assert!(
+        after < 30 * one_round,
+        "compacted: {after} of {one_round} per round"
+    );
+    assert_eq!(c.messages("a:1", "c", 100).len(), 50);
+    assert!(texts(&c, "a:1", "c")[0].ends_with("round39"));
+    drop(c);
+    let c = rig.open();
+    assert_eq!(c.messages("a:1", "c", 100).len(), 50);
+    assert!(texts(&c, "a:1", "c")[7].ends_with("round39"));
+    assert_eq!(c.status(&["a:1".into()])["a:1"].state, "ok");
+}
+
+#[test]
+fn the_keyring_counter_follows_the_log() {
+    let rig = Rig::new("cache-counter");
+    let c = rig.open();
+    c.store_messages("a:1", &[msg("1", "c", "one", T0)]);
+    let at_start = rig.keys.counter("a:1").unwrap();
+    c.store_messages("a:1", &[msg("2", "c", "two", T0 + 1)]);
+    c.tick();
+    assert!(rig.keys.counter("a:1").unwrap() > at_start);
+}
+
+#[test]
+fn search_spans_accounts_and_honours_the_account_filter() {
+    let rig = Rig::new("cache-search");
+    let c = rig.open();
+    c.store_messages(
+        "a:1",
+        &[msg("1", "c", "Quarterly budget review", T0 - 1000)],
+    );
+    c.store_messages("b:2", &[msg("7", "k", "Budget für das Büro", T0 - 2000)]);
+    let (all, building) = c.search("budget", &Filters::default(), 10);
+    assert!(!building);
+    assert_eq!(all.hits.len(), 2);
+    assert_eq!(all.hits[0].account, "a:1");
+    let only_b = Filters {
+        accounts: vec!["b:2".into()],
+        ..Filters::default()
+    };
+    let (f, _) = c.search("buro", &only_b, 10);
+    assert_eq!((f.hits.len(), f.hits[0].conversation.as_str()), (1, "k"));
+}
+
+#[test]
+fn around_gives_the_neighbours_of_a_message() {
+    let rig = Rig::new("cache-around");
+    let c = rig.open();
+    let page: Vec<Message> = (0..30)
+        .map(|i| msg(&format!("m{i:02}"), "c", "x", T0 + i))
+        .collect();
+    c.store_messages("a:1", &page);
+    let ids: Vec<String> = c
+        .around("a:1", "c", "m10", 3, 2)
+        .into_iter()
+        .map(|m| m.id.0)
+        .collect();
+    assert_eq!(ids, ["m07", "m08", "m09", "m10", "m11", "m12"]);
+}
+
+/// 100k synthetic messages: how long the index takes and how fast a query is.
+/// Run with `cargo test -p whinchat-gui --release -- cache::tests::large --nocapture`.
+#[test]
+fn a_large_corpus_builds_and_answers_fast_enough() {
+    const N: usize = 100_000;
+    let words: Vec<String> = (0..4000)
+        .map(|i| {
+            format!(
+                "{}{}",
+                ["alpha", "beta", "gamma", "delta", "omega", "süd", "école"][i % 7],
+                i
+            )
+        })
+        .collect();
+    let mut seed = 12345u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut ix = index::Index::new(DEFAULT_MAX_INDEXED);
+    let t = std::time::Instant::now();
+    for n in 0..N {
+        let len = 6 + (next() % 12) as usize;
+        let text: Vec<&str> = (0..len)
+            .map(|_| {
+                // A skewed choice: few words are common.
+                let r = (next() % 1000) as usize;
+                &words[(r * r / 250) % words.len()][..]
+            })
+            .collect();
+        let acct = ["a:1", "b:2", "c:3"][n % 3];
+        ix.upsert(
+            acct,
+            &record::CachedMsg {
+                id: n.to_string(),
+                conv: format!("conv{}", n % 40),
+                sender: format!("Person {}", n % 25),
+                sender_id: None,
+                text: text.join(" "),
+                sent_ms: T0 - (n as i64) * 60_000,
+                seen_ms: T0,
+                attachments: vec![],
+                from_me: false,
+                edited: false,
+            },
+        );
+    }
+    let build = t.elapsed();
+    assert_eq!(ix.live(), N);
+    let queries = [
+        "alpha0",
+        "alpha0 beta1",
+        "\"alpha0 beta\"",
+        "gam",
+        "süd5 école6",
+        "omega",
+        "zzzz",
+    ];
+    let mut worst = std::time::Duration::ZERO;
+    for q in queries {
+        let t = std::time::Instant::now();
+        let f = ix.search(q, &Filters::default(), 50, T0);
+        let took = t.elapsed();
+        worst = worst.max(took);
+        println!(
+            "cache perf: query {q:?}: {} of {} hits in {:?}",
+            f.hits.len(),
+            f.total,
+            took
+        );
+    }
+    println!("cache perf: {N} messages indexed in {build:?}, worst query {worst:?}");
+    // Generous bounds: this also runs in a debug build on a busy machine.
+    assert!(build.as_secs() < 120, "{build:?}");
+    assert!(worst.as_millis() < 2000, "{worst:?}");
+}

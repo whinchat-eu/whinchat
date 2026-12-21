@@ -1,11 +1,18 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/svg/whinchat-logo-dark.svg">
+    <img src="assets/branding/svg/whinchat-logo-light.svg" alt="Whinchat" height="96">
+  </picture>
+</p>
+
 # Whinchat
 
 A multi-protocol desktop messenger for Linux, written in Rust.
 
 Whinchat brings conversations from several services together in one
-place. Microsoft Teams is the first supported backend; Nextcloud Talk
-is planned. The protocol layer is kept separate from the interface so
-that further services can be added without touching the UI.
+place. Microsoft Teams, Nextcloud Talk (on a server you run yourself) and Matrix (on
+any homeserver) are supported. The protocol layer is kept separate from the interface so that
+further services can be added without touching the UI.
 
 Whinchat is an independent project. It is not affiliated with,
 endorsed by, or supported by Microsoft or any other service provider
@@ -15,6 +22,173 @@ respective owners.
 ## Status
 
 Early development. Not ready for daily use.
+
+What exists today:
+
+- `whinchat-protocol`: the `Backend` trait, its error, event and data
+  types, and the Fluent localisation scaffold. A UI talks to this crate only.
+- `whinchat-backend-corp`: the Microsoft Teams backend, implementing the trait
+  (accounts, conversations, messages, presence, live events). Its state is kept
+  per instance, so several Teams accounts can run in one process.
+- `whinchat-backend-selfhosted`: the Nextcloud Talk backend (backend id `talk`):
+  sign-in with Login Flow v2, rooms, messages, presence. It asks for the
+  server address before sign-in.
+- `whinchat-backend-matrix`: the Matrix backend (backend id `matrix`) on
+  matrix-rust-sdk with rustls: password sign-in, rooms, messages with edit,
+  delete, reactions, replies and mentions, attachments, typing, read receipts,
+  presence, end-to-end encrypted rooms with emoji verification of devices and
+  people. It asks for the homeserver address; the sign-in is kept in the system
+  keyring and the SDK's encrypted store. Limits: no single sign-on (SSO/OIDC),
+  no key backup or recovery key, verification of a person needs an existing
+  direct chat. The interface asks for server, user name and password (no
+  browser step). The interface has a dialog to verify your own devices; verifying
+  other people has no entry point yet.
+- `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
+  TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
+  library; sign-in is stepwise (phone number, code, password). Tested against a
+  fake client only so far: `docs/telegram.md`.
+- `whinchat-cli`: a small command-line client on top of the trait.
+- Each account runs in its own backend process (`whinchat-host`) under Landlock and
+  seccomp; images are decoded by `whinchat-decoder` with no network and no files
+  (`docs/ipc.md`, `docs/sandbox.md`). TLS is rustls with a post-quantum hybrid
+  key exchange (`docs/tls.md`).
+- Messages: replies with quotes, edit, delete, reactions, mentions, Markdown, emoji,
+  encrypted drafts, attachments (download only on click). An encrypted local cache
+  with full-text search across accounts (`docs/cache.md`), notifications with a tray
+  icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+- Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
+  Busy blocker and real-time sync between accounts, and optional editing of appointments
+  after a confirmation (`docs/calendar.md`), and
+  WebAssembly plugins that run in a sandboxed process of their own, with a settings page and a
+  permission dialog (`docs/plugins.md`).
+- `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
+  trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
+  unread markers, history, sending, live incoming messages, presence, English
+  and German texts (Fluent), light and dark theme. `whinchat --demo` starts
+  with synthetic data and no network. See the next section for accounts,
+  protection levels and privacy.
+
+### Accounts, protection and privacy
+
+- **Several accounts at once.** Any number of accounts of both backends, for
+  example two Teams accounts of different tenants next to a Nextcloud Talk
+  account. Each account has its own name, colour and abbreviation, shown as a
+  badge in the merged conversation list.
+- **Areas.** Accounts can be grouped into areas (for example Work and Private)
+  that you create yourself. An area shows only the conversations of its
+  accounts; "All" shows everything.
+- **Protection levels.** Every account and conversation shows one of four
+  levels, each with its own padlock icon, a label and a tooltip: unprotected,
+  encrypted (protected in transit, the provider can read messages), end-to-end
+  encrypted, and quantum-safe (end-to-end encrypted, with post-quantum
+  cryptography in the end-to-end method and in the transport). The level
+  is taken from what the real connection negotiated (TLS version, key exchange,
+  read from the connection itself), not from configuration; a details dialog shows the facts. A backend that
+  reports nothing shows "unknown".
+- **Unprotected connections are blocked by default.** The account is marked as
+  blocked until you allow it for that account, behind a warning. Certificate
+  checks cannot be switched off, and the lowest TLS version accepted is 1.2.
+  TLS is rustls (aws-lc-rs) with the system's trust store and the
+  post-quantum hybrid X25519MLKEM768 offered first; see [docs/tls.md](docs/tls.md).
+- **Optional quantum-safe-only mode.** A global setting that refuses every
+  connection without a post-quantum key exchange (off by default). The
+  handshake is checked before any request data is sent, also through a proxy.
+- **Privacy settings.** Per account: read receipts and typing indicator, and
+  every optional feature of the data sheet (for example link previews, GIFs, external
+  images, presence). Globally: load external content only on click (on by
+  default), notifications without message text, and "delete all local data".
+- **Data sheet.** For each account, which feature talks to which hosts, which
+  kinds of data it sends, whether a host belongs to a third party and whether
+  you can switch the feature off.
+- **Message cache and search.** Messages you have seen are kept encrypted on this
+  computer (the key is in the system keyring; without a keyring the cache stays off) so
+  you can read them offline and search all accounts. The cache is local only and never
+  sent anywhere; retention per account, and it is deleted by sign-out and "delete all
+  local data". See [docs/cache.md](docs/cache.md).
+- **Local connection log.** The outgoing connections of the last 24 hours
+  (time, host, feature, data category, bytes sent and received, account),
+  kept on this machine. It never holds message content.
+
+<p align="center">
+  <img src="docs/screenshots/demo-light.png" alt="Whinchat with demo data, light theme" width="48%">
+  <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
+</p>
+
+Known limits: no calls yet; the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
+typing indicator, reactions, link previews or calls, and its rooms are not
+end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
+homeserver you enter (media live there too; other homeservers in a federated
+room are the homeserver's business, not a Whinchat connection). The transport
+report for a Matrix account comes from the real connection of the SDK's HTTP
+client (see `docs/tls.md`). The command line client works with one Teams account
+(`--profile` keeps separate sign-ins).
+
+## Build and test
+
+Rust (edition 2024), a C++ compiler, Qt 6 with Quick and Quick Controls
+(`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine` on Arch) and libdbus are needed.
+Secret storage needs a running Secret Service (GNOME Keyring, KeePassXC and
+similar).
+
+```sh
+scripts/dev.sh build     # build the workspace
+scripts/dev.sh test      # run the tests
+scripts/dev.sh check     # fmt, clippy, cargo audit, cargo deny, gitleaks
+scripts/dev.sh install   # install whinchat, whinchat-host and whinchat-cli to
+                         # ~/.local/bin, the desktop entry and the icons under
+                         # ~/.local/share
+scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
+```
+
+## Graphical client
+
+After `scripts/dev.sh install` Whinchat is in the application menu, or run
+`whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,
+`dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark`),
+`--accent <#rrggbb>`, `--settings <file>`. Themes: `docs/themes.md`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
+
+Every account runs in its own process, `whinchat-host`, which the interface starts
+and watches (`docs/ipc.md`); the interface holds no sign-in or token. Install
+`whinchat-host` in the same directory as `whinchat` (`scripts/dev.sh install`, the
+packages and `cargo build` do): it is looked for there and never through `PATH`.
+Debug builds only: `WHINCHAT_HOST=<absolute path>` names it when it is somewhere
+else (for `cargo run -p whinchat-gui` without a workspace build), and `--in-process`
+(or `WHINCHAT_IN_PROCESS=1`, with `cargo run -p whinchat-gui --features in-process`)
+keeps the backends in the interface process for debugging. `whinchat --demo` always uses synthetic backends inside the process;
+`--demo --process starting|running|restarting|failed|stopped|mixed` shows the
+process states.
+
+The QML unit tests run headless with `tools/run-gui-tests.sh` (needs Qt 6's
+`qmltestrunner`; extra options such as `-input <file>` go to the runner).
+
+## Test instance for Nextcloud Talk
+
+`scripts/talk-instance.sh up` starts a throw-away Nextcloud with Talk in a
+container on `127.0.0.1` for integration tests, with synthetic users and a
+self-signed certificate; `down` removes it. Details and the facts verified
+against it are in `docs/talk-test-instance.md`.
+
+## Test instance for Matrix
+
+`scripts/matrix-instance.sh up` starts a throw-away Synapse in a container on
+`127.0.0.1` with synthetic users and its own certificate;
+`scripts/matrix-integration.sh` runs the ignored integration tests against it
+and removes it again. See `docs/matrix-test-instance.md`.
+
+## Command line
+
+```sh
+whinchat-cli login                 # personal account; --kind work, --browser
+whinchat-cli accounts
+whinchat-cli chats --limit 10
+whinchat-cli read notes            # `notes` is your notes chat
+whinchat-cli send notes "hello"
+whinchat-cli presence busy         # or: presence, presence auto
+whinchat-cli watch                 # live events, Ctrl+C ends
+```
+
+`--json` prints JSON, `--profile NAME` keeps a separate sign-in. Tokens are
+stored in the desktop keyring only; without one the CLI refuses to work with an account.
 
 ## Priorities
 
@@ -40,8 +214,31 @@ before using it. If you find a problem, please open an issue.
 
 ## Licence
 
-GPL-3.0-or-later. See LICENSE.
+Whinchat is licensed under GPL-3.0-or-later. The full text is in `LICENSE`.
 
-Portions derived from OST (https://github.com/RandyNorthrup/ost),
-Copyright (c) 2026 Randy Northrup, MIT licence. See
-THIRD-PARTY-LICENSES.md.
+Parts of the code come from other projects under other licences:
+
+- Parts of the protocol layer in `crates/whinchat-backend-corp` are derived
+  from OST (https://github.com/RandyNorthrup/ost), Copyright (c) 2026 Randy
+  Northrup, MIT licence. The files keep their SPDX lines. The list of derived
+  files, the changes made and the MIT text are in `THIRD-PARTY-LICENSES.md`.
+
+Artwork and fonts shipped with the program:
+
+- The logo and branding files in `assets/branding` (also copied to
+  `crates/whinchat-gui/qml/assets/brand`) are an original work of the project,
+  licensed under CC BY-SA 4.0. The text is in `assets/branding/CC-BY-SA-4.0.txt`,
+  the notice in `assets/branding/LICENSE`. The name "Whinchat" and the logo are
+  reserved as trademarks; the licence grants no right to use them in a way that
+  suggests an official or endorsed product.
+- The icons in `crates/whinchat-gui/qml/assets/icons` are Phosphor Icons,
+  Copyright (c) 2023 Phosphor Icons, MIT licence, except the four
+  `security-*.svg` files for the protection levels: they are original drawings
+  of the project and fall under the licence of this repository
+  (GPL-3.0-or-later).
+- The fonts in `crates/whinchat-gui/qml/assets/fonts` are Atkinson Hyperlegible
+  (Regular and Bold), Copyright 2020 Braille Institute of America, Inc., SIL
+  Open Font License 1.1.
+
+The MIT text for the icons and the OFL text for the fonts are in
+`THIRD-PARTY-LICENSES.md`.

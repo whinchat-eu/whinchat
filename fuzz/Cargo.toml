@@ -1,0 +1,239 @@
+[package]
+name = "whinchat-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Fuzz targets for the parsers of Whinchat (cargo-fuzz); not part of the workspace"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not a member of the main workspace: `cargo build --workspace` never sees it.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde = { version = "1", features = ["derive"] }
+jiff = "=1.0.3"
+serde_json = "1"
+url = "2"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
+zeroize = "1"
+whinchat-protocol = { path = "../crates/whinchat-protocol" }
+whinchat-ipc = { path = "../crates/whinchat-ipc" }
+whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
+whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+whinchat-plugins = { path = "../crates/whinchat-plugins" }
+whinchat-plugin-host = { path = "../crates/whinchat-plugin-host" }
+# The probe module of plugin_host_api is written in the text format.
+wat = "1"
+whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
+whinchat-backend-telegram = { path = "../crates/whinchat-backend-telegram" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "html_safe"
+path = "fuzz_targets/html_safe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "messages_html"
+path = "fuzz_targets/messages_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_message"
+path = "fuzz_targets/teams_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "trouter_frame"
+path = "fuzz_targets/trouter_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "guard_target"
+path = "fuzz_targets/guard_target.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "contact_url"
+path = "fuzz_targets/contact_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_serde"
+path = "fuzz_targets/protocol_serde.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_store"
+path = "fuzz_targets/gui_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_traffic"
+path = "fuzz_targets/gui_traffic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_release_json"
+path = "fuzz_targets/update_release_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_settings"
+path = "fuzz_targets/gui_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "talk_json"
+path = "fuzz_targets/talk_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_utils"
+path = "fuzz_targets/text_utils.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cache_segment"
+path = "fuzz_targets/cache_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teams_mentions"
+path = "fuzz_targets/teams_mentions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "filename_sanitize"
+path = "fuzz_targets/filename_sanitize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_frame"
+path = "fuzz_targets/wire_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_message"
+path = "fuzz_targets/wire_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secret_frame"
+path = "fuzz_targets/secret_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decoder_frame"
+path = "fuzz_targets/decoder_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_ipc_frame"
+path = "fuzz_targets/plugin_ipc_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ical_parse"
+path = "fuzz_targets/ical_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ical_generate"
+path = "fuzz_targets/ical_generate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "caldav_multistatus"
+path = "fuzz_targets/caldav_multistatus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markdown_render"
+path = "fuzz_targets/markdown_render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_manifest"
+path = "fuzz_targets/plugin_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_host_api"
+path = "fuzz_targets/plugin_host_api.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "matrix_events"
+path = "fuzz_targets/matrix_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "telegram_updates"
+path = "fuzz_targets/telegram_updates.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,300 @@
+//! The settings file: language, theme, accent colour and the global privacy switches, as
+//! JSON (private file). No secrets in there.
+
+use std::path::Path;
+
+use serde::Serialize;
+
+pub const LANGUAGES: &[&str] = &["en", "de", "fr"];
+/// `system` follows the desktop (light or dark); the others are the built-in
+/// theme files in `qml/themes/` and are named like them.
+pub const THEMES: &[&str] = &[
+    "system",
+    "light",
+    "dark",
+    "high-contrast-light",
+    "high-contrast-dark",
+    "solarized-light",
+    "solarized-dark",
+];
+/// The settings file is a few lines; a bigger one is not ours.
+const MAX_FILE: u64 = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub language: String,
+    pub theme: String,
+    /// The accent colour as `#rrggbb`; empty keeps the theme's own.
+    pub accent: String,
+    /// Only connections with a post-quantum key exchange (default off).
+    pub require_quantum_safe: bool,
+    /// Images, link previews and GIFs from other hosts load only on click.
+    pub load_external_on_click: bool,
+    /// Notifications show no message text.
+    pub notification_hide_content: bool,
+    /// Font size, compact and split view, how Enter sends, reduced motion.
+    pub ui: super::ui::Ui,
+    /// Notifications per area, the do-not-disturb schedule, closing to the tray.
+    pub notifications: super::notify::NotifyPrefs,
+}
+
+/// What the file holds, as a writer sees it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    language: Option<String>,
+    theme: Option<String>,
+    accent: Option<String>,
+    require_quantum_safe: Option<bool>,
+    load_external_on_click: Option<bool>,
+    notification_hide_content: Option<bool>,
+    #[serde(flatten)]
+    ui: super::ui::Ui,
+    notifications: serde_json::Value,
+}
+
+pub fn valid_language(code: &str) -> bool {
+    LANGUAGES.contains(&code)
+}
+
+pub fn valid_theme(name: &str) -> bool {
+    THEMES.contains(&name)
+}
+
+/// The accent in its stored form: `#rrggbb` in lower case (`#abc` and a missing
+/// `#` are accepted), or empty for the theme's own. `None` when it is neither.
+pub fn normalize_accent(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(String::new());
+    }
+    let h = t.strip_prefix('#').unwrap_or(t);
+    if !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match h.len() {
+        3 => Some(format!(
+            "#{}",
+            h.chars()
+                .flat_map(|c| [c, c])
+                .collect::<String>()
+                .to_ascii_lowercase()
+        )),
+        6 => Some(format!("#{}", h.to_ascii_lowercase())),
+        _ => None,
+    }
+}
+
+/// `de_DE.UTF-8` gives `de`; anything unknown or unset gives `en`.
+pub fn language_from_locale(lang: Option<&str>) -> &'static str {
+    let code = lang.unwrap_or("").split(['_', '.', '-', '@']).next();
+    LANGUAGES
+        .iter()
+        .copied()
+        .find(|l| Some(*l) == code)
+        .unwrap_or("en")
+}
+
+impl Settings {
+    pub fn defaults(lang: Option<&str>) -> Self {
+        Self {
+            language: language_from_locale(lang).into(),
+            theme: "system".into(),
+            accent: String::new(),
+            require_quantum_safe: false,
+            load_external_on_click: true,
+            notification_hide_content: false,
+            ui: super::ui::Ui::default(),
+            notifications: super::notify::NotifyPrefs::default(),
+        }
+    }
+
+    /// Reads the file; a missing, broken or incomplete file gives defaults,
+    /// and so does each value that is wrong on its own.
+    pub fn load(path: &Path, lang: Option<&str>) -> Self {
+        super::fsutil::read_bounded(path, MAX_FILE)
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .map_or_else(|| Self::defaults(lang), |v| Self::from_value(&v, lang))
+    }
+
+    /// The settings of a JSON object (the file, or the `gui` part of an
+    /// exported file); every value that is missing or wrong gives its default.
+    pub fn from_value(v: &serde_json::Value, lang: Option<&str>) -> Self {
+        let mut s = Self::defaults(lang);
+        let text = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
+        let flag = |k: &str, d: bool| v.get(k).and_then(serde_json::Value::as_bool).unwrap_or(d);
+        if let Some(l) = text("language").filter(|l| valid_language(l)) {
+            s.language = l.to_string();
+        }
+        if let Some(t) = text("theme").filter(|t| valid_theme(t)) {
+            s.theme = t.to_string();
+        }
+        if let Some(a) = text("accent").and_then(normalize_accent) {
+            s.accent = a;
+        }
+        s.require_quantum_safe = flag("requireQuantumSafe", s.require_quantum_safe);
+        s.load_external_on_click = flag("loadExternalOnClick", s.load_external_on_click);
+        s.notification_hide_content = flag("notificationHideContent", s.notification_hide_content);
+        s.ui = super::ui::Ui::from_json(v);
+        s.notifications = super::notify::NotifyPrefs::from_value(
+            v.get("notifications").unwrap_or(&serde_json::Value::Null),
+        );
+        s
+    }
+
+    /// What the file holds, as a JSON object.
+    pub fn to_value(&self) -> serde_json::Value {
+        let file = File {
+            language: Some(self.language.clone()),
+            theme: Some(self.theme.clone()),
+            accent: Some(self.accent.clone()),
+            require_quantum_safe: Some(self.require_quantum_safe),
+            load_external_on_click: Some(self.load_external_on_click),
+            notification_hide_content: Some(self.notification_hide_content),
+            ui: self.ui.clone(),
+            notifications: self.notifications.to_value(),
+        };
+        serde_json::to_value(file).unwrap_or_default()
+    }
+
+    /// Writes the file atomically (private, temporary file then rename).
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let mut text = serde_json::to_string_pretty(&self.to_value())?;
+        text.push('\n');
+        super::fsutil::write_private_atomic(path, text.as_bytes())
+    }
+}
+
+#[cfg(test)]
+pub fn temp_dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("whinchat-gui-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_comes_from_the_locale() {
+        assert_eq!(language_from_locale(Some("de_DE.UTF-8")), "de");
+        assert_eq!(language_from_locale(Some("de")), "de");
+        assert_eq!(language_from_locale(Some("en_US.UTF-8")), "en");
+        assert_eq!(language_from_locale(Some("fr_FR.UTF-8")), "fr");
+        assert_eq!(language_from_locale(Some("fr")), "fr");
+        assert_eq!(language_from_locale(Some("es_ES.UTF-8")), "en");
+        assert_eq!(language_from_locale(Some("C")), "en");
+        assert_eq!(language_from_locale(None), "en");
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let dir = temp_dir("settings-roundtrip");
+        let path = dir.join("sub").join("gui.json");
+        let s = Settings {
+            language: "de".into(),
+            theme: "dark".into(),
+            accent: "#3a6593".into(),
+            require_quantum_safe: true,
+            load_external_on_click: false,
+            notification_hide_content: true,
+            ui: super::super::ui::Ui {
+                font_scale: 140,
+                compact: true,
+                split: true,
+                split_ratio: 40,
+                send_mode: "ctrl-enter".into(),
+                reduced_motion: "on".into(),
+                show_abbr: true,
+                system_reduced_motion: false,
+            },
+            notifications: {
+                let mut n = super::super::notify::NotifyPrefs {
+                    close_to_tray: true,
+                    ..Default::default()
+                };
+                n.set_enabled("w", false);
+                n
+            },
+        };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path, Some("en")), s);
+        assert!(!dir.join("sub").join("gui.json.tmp").exists());
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["language"], "de");
+        assert_eq!(json["theme"], "dark");
+        assert_eq!(json["accent"], "#3a6593");
+        assert_eq!(json["requireQuantumSafe"], true);
+    }
+
+    #[test]
+    fn theme_names_are_validated() {
+        assert!(valid_theme("high-contrast-dark") && valid_theme("system"));
+        assert!(!valid_theme("hc-dark") && !valid_theme(""));
+    }
+
+    #[test]
+    fn the_accent_is_a_hex_colour_or_empty() {
+        let n = |t: &str| normalize_accent(t);
+        assert_eq!(n("#A8430A").as_deref(), Some("#a8430a"));
+        assert_eq!(n("abc").as_deref(), Some("#aabbcc"));
+        assert_eq!(n("  ").as_deref(), Some(""));
+        for bad in ["#12345", "#12345g", "red", "#1234567", "##aabbcc", "#ÄÄÄ"] {
+            assert!(n(bad).is_none(), "{bad}");
+        }
+        let dir = temp_dir("settings-accent");
+        let path = dir.join("gui.json");
+        std::fs::write(&path, r##"{"accent":"#C2570C"}"##).unwrap();
+        assert_eq!(Settings::load(&path, None).accent, "#c2570c");
+        std::fs::write(&path, r#"{"accent":"orange"}"#).unwrap();
+        assert_eq!(Settings::load(&path, None).accent, "");
+    }
+
+    #[test]
+    fn privacy_defaults_are_the_careful_ones() {
+        let s = Settings::defaults(None);
+        assert!(
+            !s.require_quantum_safe && s.load_external_on_click && !s.notification_hide_content
+        );
+        let dir = temp_dir("settings-privacy");
+        let path = dir.join("gui.json");
+        std::fs::write(
+            &path,
+            r#"{"loadExternalOnClick":false,"requireQuantumSafe":"yes"}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&path, None);
+        assert!(!s.load_external_on_click && !s.require_quantum_safe);
+    }
+
+    #[test]
+    fn missing_broken_or_invalid_files_give_defaults() {
+        let dir = temp_dir("settings-broken");
+        let path = dir.join("gui.json");
+        assert_eq!(
+            Settings::load(&path, Some("de_DE")),
+            Settings::defaults(Some("de"))
+        );
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(Settings::load(&path, None), Settings::defaults(None));
+        std::fs::write(&path, r#"{"language":"xx","theme":"dark"}"#).unwrap();
+        let s = Settings::load(&path, Some("de"));
+        assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
+        std::fs::write(&path, r#"{"theme":"neon"}"#).unwrap();
+        assert_eq!(Settings::load(&path, None).theme, "system");
+    }
+
+    #[test]
+    fn a_file_over_the_bound_is_not_read() {
+        let dir = temp_dir("settings-big");
+        let path = dir.join("gui.json");
+        let pad = " ".repeat(usize::try_from(MAX_FILE).unwrap());
+        std::fs::write(&path, format!(r#"{{"theme":"dark"{pad}}}"#)).unwrap();
+        assert_eq!(Settings::load(&path, None).theme, "system");
+        std::fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(Settings::load(&path, None).theme, "dark");
+    }
+}

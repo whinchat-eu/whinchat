@@ -1,0 +1,11 @@
+#!/bin/sh
+# Block commits that add secrets. Enable with scripts/install-hooks.sh.
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks not found in PATH; install it (https://github.com/gitleaks/gitleaks) and retry." >&2
+    exit 1
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+exec gitleaks git --staged --redact --no-banner --verbose

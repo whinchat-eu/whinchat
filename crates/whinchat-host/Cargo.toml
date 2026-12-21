@@ -1,0 +1,35 @@
+[package]
+name = "whinchat-host"
+description = "The backend host process: runs one backend for one account behind the IPC wire protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+whinchat-ipc = { path = "../whinchat-ipc" }
+whinchat-sandbox = { path = "../whinchat-sandbox" }
+whinchat-backend-corp = { path = "../whinchat-backend-corp" }
+whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted" }
+whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }
+whinchat-backend-telegram = { path = "../whinchat-backend-telegram" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+futures = "0.3"
+libc = "0.2"
+
+# For tests/keyring.rs: the interface's side of the secret broker, a direct keyring
+# (the host program itself links none: its sandbox has no session bus).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+whinchat-keyring = { path = "../whinchat-keyring" }
+
+[[test]]
+name = "keyring"
+harness = false
+
+[lints]
+workspace = true

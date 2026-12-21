@@ -1,0 +1,42 @@
+# Statics of this crate that are not `Scoped` (one value for each backend
+# instance). Format: `file::NAME | reason`. With one process for each account
+# nothing here may hold state of an account; every entry is one of
+#   - immutable data derived from constants (tables, regexes compiled once),
+#   - the instance machinery itself,
+#   - code that only exists in tests or in `test-support` builds (no release),
+#   - a developer aid of the `dev-hooks` feature (no release).
+# A new entry needs a review of that reason. The test is
+# `static_state_tests.rs`.
+
+# Immutable data from constants.
+i18n.rs::MAP | message ids to catalogue keys, built from a constant table
+i18n.rs::ENGLISH | the English localizer, built from constant sources
+api/reader_text.rs::SPAN | regex compiled once from a constant pattern
+api/reader_text.rs::SWIFT | regex compiled once from a constant pattern
+
+# The instance machinery (what `Scoped` is made of): ids, the registry of
+# live instances by profile (weak handles only), the default instance, the
+# instance current on a thread.
+instance.rs::NEXT_INSTANCE | counter of instance numbers; holds no account data
+instance.rs::NEXT_KEY | counter of `Scoped` slot keys; holds no account data
+instance.rs::MADE | weak handles of the live instances by profile name
+instance.rs::DEFAULT | the process-wide default instance (the command line's and the tests')
+instance.rs::CURRENT | the instance current on this thread (set by scope and run)
+
+# Test code and `test-support` builds only (never in a release).
+api/downloads.rs::FILE | cfg(test): a thread's download history file
+auth/oauth.rs::CLEAR_ACCOUNT_CACHES | test-support: a test thread's switch, thread-local
+auth/token_hosts.rs::ROUTE | test-support: a test thread's local server, thread-local
+auth/token_hosts.rs::PROCESS | test-support: the mock services' address read from the environment
+config/mod.rs::CONFIG | test-support: a test thread's configuration, thread-local
+config/mod.rs::DIR | cfg(test): the tests' config folder
+corp_backend.rs::N | cfg(test): numbers test profiles
+test_support.rs::WS_ROUTE | test-support: a test thread's WebSocket route, thread-local
+test_support.rs::WS_OPENED | test-support: a test thread's opened sockets, thread-local
+trouter/mod.rs::ENDPOINT | test-support: a test thread's endpoint, thread-local
+trouter/mod.rs::WAIT | test-support: a test thread's wait, thread-local
+trouter/mod.rs::PARSES | cfg(test): a test thread's counter, thread-local
+trouter/mod.rs::GUNZIPS | cfg(test): a test thread's counter, thread-local
+
+# Developer aid of the `dev-hooks` feature.
+trouter/mod.rs::N | dev-hooks: numbers the frame dump files; holds no account data

@@ -1,0 +1,354 @@
+# Telegram
+
+`whinchat-backend-telegram` (backend id `telegram`) talks to Telegram through
+[TDLib](https://github.com/tdlib/td), Telegram's own client library. This page
+says what you need, what works, what does not, and what has not been tested
+against the real thing yet.
+
+**Status.** Everything is tested against a scripted fake of TDLib
+(`crates/whinchat-backend-telegram/src/fake.rs`). Nothing in the repository has
+ever talked to a Telegram server, and the `dlopen` layer has not been run
+against a real `libtdjson`. The first real sign-in is a manual test: see
+"First real test" below.
+
+## What you need
+
+1. **TDLib 1.8.21 or newer** as a shared library, `libtdjson.so`. On Arch Linux
+   the package is `tdlib`. Whinchat does not link against it: it opens the
+   library when a Telegram account is used (`dlopen`, looked up by the dynamic
+   loader as `libtdjson.so`, or at the absolute path in `WHINCHAT_TDJSON`). A
+   machine without it builds, tests and runs everything else; a Telegram
+   account then fails with "TDLib (libtdjson) could not be loaded". Older
+   versions are refused (`getOption version` is checked before anything is
+   sent). TDLib is licensed under the Boost Software License 1.0 (see
+   `THIRD-PARTY-LICENSES.md`); it is not part of this repository or of the
+   binaries.
+2. **Your own API id and API hash.** Telegram gives every application a key
+   pair. Whinchat ships none, on purpose: a key pair shared by all users would
+   be rate limited together and could be revoked for all of them. Get yours for
+   free:
+   1. Open <https://my.telegram.org> and sign in with your phone number.
+   2. Choose "API development tools" and create an application (any title, a
+      short name, the platform "Desktop").
+   3. Copy `api_id` (a number) and `api_hash` (32 hexadecimal digits).
+
+   Give them to Whinchat in the environment of the program:
+
+   ```sh
+   export WHINCHAT_TELEGRAM_API_ID=<the number from Telegram>
+   export WHINCHAT_TELEGRAM_API_HASH=<the 32 hexadecimal digits from Telegram>
+   ```
+
+   or store them in the system keyring (service `whinchat`, entry
+   `telegram-api`, value `{"api_id": <number>, "api_hash": "<hash>"}`). The
+   environment wins. The host process of a backend keeps `WHINCHAT_*`
+   variables through its sandbox clean-up. Without a valid pair the backend is
+   "not configured": every sign-in fails with `SignInBlocked` and a text that
+   names these two variables. The values are checked for their shape only, are
+   never printed, never put into an error or a log line, and the API hash is
+   dropped from memory after it went to TDLib.
+
+Do not share the pair and do not put it into a file of a repository (the
+repository's secret scan would refuse it).
+
+## Sign-in
+
+Telegram asks for one input after the other, so it uses the stepwise sign-in
+that this backend added to the trait (`Capabilities::stepwise_sign_in`,
+`Backend::continue_sign_in`, wire request `ContinueSignIn`; see
+`docs/backend-contract.md`):
+
+| Step | `SignInPrompt::user_code` | Input | TDLib request |
+|---|---|---|---|
+| 1 | `phone` | the phone number with country code (spaces, dashes and brackets are dropped) | `setAuthenticationPhoneNumber` |
+| 2 | `code` | the code Telegram sent to your other Telegram app (or SMS) | `checkAuthenticationCode` |
+| 3, if the account has one | `password` | the two-step password (the hint is not shown) | `checkAuthenticationPassword` |
+
+A wrong input fails with `InvalidInput` and the same prompt stays valid; a
+flood wait is `RateLimited` (the text gives the seconds); an expired code is
+`SignInExpired`. Steps this backend does not offer end the sign-in with
+`SignInBlocked` and a text: the e-mail code step, the registration of a new
+account (create the account in the official app first) and the confirmation
+on another device (QR). The `begin_sign_in` and `complete_sign_in` calls of the
+trait are not how Telegram signs in (`complete_sign_in` is `Unsupported`).
+
+After the sign-in the account id is Telegram's user id and the name is the
+one on the Telegram profile. Sign-out calls `logOut` (the session ends on Telegram's side if
+the network is there) and always removes the local database, the keyring entry
+and the profile file.
+
+**Interface.** The Qt front end offers Telegram in the account chooser, marked "Experimental" (en,
+de, fr; fr is machine translated). Choosing it starts `begin_sign_in`; the sign-in page then asks for
+one input after the other, with a label that follows `SignInPrompt::user_code` (`phone`, `code`,
+`password`): the phone number and the code are shown while typed, the two-step password is masked.
+Each input goes to the backend once (`continue_sign_in`, wire request `ContinueSignIn`) and is dropped
+at once; the front end keeps it in no property, log, traffic log or file. A wrong input or a flood
+wait keeps the same step with a message. A backend that is "not configured" (no API id or hash) or
+needs a step it does not offer ends the sign-in with a text that names this page; a missing
+`libtdjson` ends it with a text that says TDLib was not found. The account's data sheet and security
+information are shown like those of any other account. See `docs/gui-contract.md`
+(`beginStepwiseSignIn`, `continueSignIn`, `signInStep`). Tests use a scripted fake backend only.
+
+## What works
+
+Tested against the fake, and offered in `Capabilities` only for that reason:
+
+- Conversations: private chats, groups, channels, "Saved Messages" (the chat
+  with yourself, kind `Notes`), secret chats (kind `Direct`), with title,
+  unread count, mute state, last activity and a short preview.
+- Messages: the history of a chat, oldest first. TDLib answers the first
+  history request with fewer messages than asked while it loads; the backend
+  asks again from the oldest one until the window is full. Media shows a
+  bracketed label (`[Photo]`, `[File]`, ...), the caption if there is one, and
+  the file name in `Message::attachments`.
+- Sending text, with a quote (`reply_to`) and mentions. A mention is a
+  `textEntityTypeMentionName` with the user id; the ranges are converted
+  between Whinchat's Unicode scalar values and TDLib's UTF-16 units in both
+  directions. The call returns when Telegram confirmed the message. A message
+  that stays pending (no network) is not an error: TDLib keeps it and sends it
+  as soon as it can, and it arrives as an event then.
+- Edit, delete (for everybody, `revoke`) and emoji reactions on own and other
+  messages as far as Telegram allows them. These follow the privacy switches
+  `edit` and `reactions`; switched off they are hidden and refused before any
+  request.
+- **Files (EXPERIMENTAL).** Send and receive of files through the attachment
+  functions of the backend trait (see "Files" below).
+- Read marks (`mark_read` is `viewMessages`) only while the read receipts
+  switch is on.
+- Events: new, edited and deleted messages (a deletion that only leaves
+  TDLib's cache is not reported), reaction changes, unread counts, other
+  people's presence (while the `presence` switch is on) and the connection
+  state (`Connected` for ready and updating, `Reconnecting` for connecting and
+  waiting for the network). A client that TDLib closed is started again by
+  the next call; the database opens without a prompt.
+
+## What does not work, and why
+
+| | |
+|---|---|
+| Albums, stickers, locations, contacts, polls as files | Shown as a bracketed label only; an album is several messages with one file each. Sending a picture sends it as a file (`disable_content_type_detection`), not as a compressed photo. |
+| Files above 100 MiB | Refused (the contract's ceiling, `MAX_ATTACHMENT_BYTES`), though Telegram takes up to 2 GB. |
+| People search, typing indicator, own presence, link previews, calendar, calls | `Unsupported`, flags off. |
+| Starting a secret chat | Not offered. Existing secret chats are shown and sent to like others; TDLib handles their keys. |
+| E-mail code, registration, QR confirmation at sign-in | End the sign-in with a clear error. |
+| Proxies, test data centers | Not configured (the environment's proxy variables are not used by TDLib). |
+| Window of history | At most 200 messages and 200 chats per call. |
+
+## Files
+
+**EXPERIMENTAL.** The Telegram backend itself is experimental, and the file
+functions more so: they are tested against the scripted fake of TDLib only
+(`downloadFile`, `updateFile`, `deleteFile`, `cancelDownloadFile`,
+`setAutoDownloadSettings` and `sendMessage` with `inputMessageDocument` are
+simulated from TDLib's documentation). **They have never run against a real
+`libtdjson` or a real Telegram server**; the JSON shapes (the `file` objects of
+`messageDocument`, `messagePhoto`, ..., `local.path`, the thumbnail formats)
+may differ between TDLib versions. Check them in the first real test below.
+
+- **Capability.** `Capabilities::attachments` is on, with
+  `max_attachment_bytes` = 100 MiB (the contract's ceiling). The privacy switch
+  `attachments` turns all three calls off (`PermissionDenied`, no request) and
+  hides the function. The data sheet has the flow `attachments` (category
+  `Files`, optional) with the same hosts as the rest of the backend: **nothing
+  new is contacted**, files travel to Telegram's data centers (and, for a
+  download, possibly `*.telegram-cdn.org`, both already listed).
+- **Receive.** A message with a document, photo, video, audio, animation, voice
+  note or video note carries `Message::attachment_info`: name (made safe), type
+  as the sender said it, size, kind and whether there is a preview. The
+  attachment id is `m<message id>` (a Telegram message holds one file).
+  **Nothing is downloaded by listing or receiving a message**, and TDLib's own
+  auto-download is switched off at the start of each client
+  (`setAutoDownloadSettings`, best effort). Only `fetch_attachment` and
+  `fetch_thumbnail` (the person's click) call `downloadFile`.
+- **Fetch.** The message is read again, its size is checked against the limit
+  (the smaller of the caller's and 100 MiB) **before** `downloadFile` is sent,
+  then TDLib downloads the file below its files folder
+  (`<profile>/telegram-db/files`). The backend opens it there (a path outside
+  that folder is `PermissionDenied`, links are not followed), checks that its
+  size is the one announced, and hands it out in chunks of at most 64 KiB
+  through the common download guard (limit, announced size, content against
+  claimed type; a preview must be a bitmap). It then asks TDLib to delete its
+  copy, because TDLib's file folder is not encrypted; a stream that is dropped
+  cancels a running download and deletes what came. A preview is the small
+  size of a photo or the thumbnail of a document or video (JPEG, PNG or WebP,
+  at most 8 MiB).
+- **Send.** The file comes by `AttachmentSource::Path` (it must lie in the
+  staging folder `<data dir>/whinchat/staging/<profile>`, owner-only; the
+  interface copies it there first; `TelegramBackend::staging_dir` and
+  `staging_path`) or inline (up to 1 MiB). `upload.size` above the limit, an
+  inline buffer above 1 MiB and a file whose real size is not the declared one
+  are `InvalidInput` **before** the file is read or any request is made. A path
+  that leads out of the staging folder (`..`, a link, an absolute path
+  elsewhere) is `PermissionDenied`; a file that is not there is `NotFound`.
+  TDLib takes the name from the path, so the file is copied (counted while
+  copying) to `staging/<profile>/.send-<unique>/<safe name>` and sent from
+  there; the copy is removed when Telegram confirmed or refused the message.
+  A message that stays pending (offline) keeps its copy for TDLib to upload;
+  signing out removes the whole staging folder. The call waits up to 30 minutes
+  for the confirmation.
+- **Logs.** No file name, path or content is in an error text or a log.
+- **Not wired yet.** The Qt front end resolves the staging folder per backend
+  in its own code (`staging_resolver`); Telegram is not added there by this
+  change, so until it is the front end sends only files up to 1 MiB (inline)
+  to a Telegram account.
+
+## Data at rest
+
+TDLib's database (and its file cache) lives in
+`<data dir>/whinchat/profiles/<profile>/telegram-db`, mode 0700, in the folder
+that the host's sandbox already allows for exactly this profile. TDLib encrypts
+the database with a key that Whinchat makes (32 random bytes from the system)
+and keeps in the keyring (service `whinchat`, entry `telegram:<profile>`).
+`<data dir>/whinchat/telegram/<profile>.json` is a marker without any secret
+or content: it tells the host which profiles were signed in (the host can list
+a shared folder, not the inside of the profile folders).
+
+Without a working keyring there is no way to open the database again, so the
+key stays in memory, nothing is marked as signed in and the old database is
+removed at the next start: you sign in again each time. A keyring that is
+there but cannot be read does not delete anything; the sign-in fails with
+`Service`. TDLib's own log is switched off at start (`logStreamEmpty`, level
+0), because its lines can hold names and numbers.
+
+Telegram's own protection is MTProto 2.0: cloud chats are encrypted between
+your app and Telegram's servers, and Telegram can read them. `security()` says
+so: transport `secure`, "MTProto 2.0" (not TLS), not post-quantum, level
+`Encrypted`. Secret chats are end-to-end encrypted by TDLib and are reported as
+`EndToEnd` with verification `Unverified` (the key picture is not shown).
+Telegram's key exchange is not post-quantum, so a person who sets
+`require_quantum_safe` gets no Telegram connection at all: the backend refuses
+every call with `InsecureConnection` before TDLib is started, and closes a
+client that was already up when the rule is set.
+
+## Hosts (data sheet)
+
+The data sheet lists, per feature, the networks Telegram publishes for its data
+centers (`149.154.160.0/20`, `91.108.4.0/22`, `91.108.8.0/22`,
+`91.108.12.0/22`, `91.108.16.0/22`, `91.108.20.0/22`, `91.108.56.0/22`,
+`95.161.64.0/20`, `185.76.151.0/24`) and `*.telegram.org`,
+`*.telegram-cdn.org`. TDLib connects to those addresses directly. The CIDR
+entries are matched by a person reading the sheet; `DataSheet::lists` matches
+names only.
+
+A second flow, `config-fallback`, marked third party, lists what TDLib asks for
+a fresh list of data-center addresses when it cannot reach any (a blocked
+network): `dns.google`, `mozilla.cloudflare-dns.com`,
+`firebaseremoteconfig.googleapis.com`, `firestore.googleapis.com`,
+`software-download.microsoft.com`. TDLib has no switch to turn this off. The
+list comes from reading TDLib's source (`ConfigManager`), not from a capture:
+check it against the TDLib version in use (see the checklist).
+
+## Sandbox
+
+The host of the `telegram` backend runs under the common profile of
+`whinchat-sandbox` (Landlock and seccomp, see `docs/sandbox.md`) with its
+profile folder and the shared `telegram` folder as the only writable places.
+
+- **Network.** Landlock filters TCP by port, not by host. TDLib connects to
+  Telegram's data centers on port 443 as far as known (other ports are not
+  expected; the trace in the checklist shows it), so the profile's port 443
+  is what matters; **nothing
+  restricts the hosts**. A compromised host process could connect to any
+  address on port 443. The data sheet and this page are the documentation, not
+  a guard; the connection guard that the HTTP backends have does not apply,
+  because TDLib opens its own sockets.
+- **Library.** `dlopen` happens after the sandbox is applied: the library must
+  lie below `/usr`, `/lib` or `/lib64` (the read-only places), or at such a path
+  in `WHINCHAT_TDJSON`. A library elsewhere is not readable.
+- **System calls.** The common host list is used, unchanged: nothing was
+  added for Telegram and the profile was not widened. A call that TDLib needs
+  and the list lacks ends the host, which the supervisor shows as a failed
+  process.
+
+### What is verified under the sandbox, and what is not
+
+Verified by tests that run on every machine that can enforce the sandbox (no
+TDLib, no network, no real profile; they skip loudly where Landlock or seccomp is
+missing, and fail with `WHINCHAT_REQUIRE_SANDBOX=1`):
+
+- `crates/whinchat-host/tests/host.rs`: the real `whinchat-host --backend telegram`
+  starts under the full profile (Landlock rules, seccomp in kill mode, no new
+  privileges), says so in the handshake (`each_host_sandboxes_itself_and_says_so`),
+  sends its data sheet and answers `accounts` without any TDLib present
+  (`each_registered_backend_runs_in_its_own_process`). The library is loaded
+  lazily, so starting the host does not call `dlopen`.
+- `crates/whinchat-sandbox/tests/escape.rs`
+  (`the_telegram_host_can_dlopen_a_library_below_the_system_folders`): under the
+  profile of the `telegram` host, `dlopen` (the flags the backend uses) of a
+  system library succeeds by absolute path (`WHINCHAT_TDJSON`) and by name through
+  the loader's cache (`libtdjson.so`), and a call into the loaded library works, so
+  the system call list carries the loader (open, map with execute, protect, close).
+  A library that does not exist and a library outside `/usr`, `/lib`, `/lib64`
+  are errors (`ErrorKind::Unsupported` in the backend), not the end of the host.
+
+Not verified, because it needs a real `libtdjson` and a Telegram account:
+
+- Every system call TDLib makes after it is loaded (its threads, its event loop, its
+  SQLite database with locking and syncing, TLS, DNS). The list has the usual
+  candidates (`flock`, `fcntl`, `fsync`, `fdatasync`, `fallocate`, `ftruncate`,
+  `pread64`, `pwrite64`, `epoll_*`, `eventfd2`, `sendmmsg`, `recvmmsg`); calls it does
+  not have and TDLib might use are, for example, `sysinfo`, `timerfd_create`,
+  `msync`, `fadvise64`, `copy_file_range`, `membarrier`. That is a guess, not a trace.
+- That the data centers use port 443 only (see Network above).
+- That TDLib finds its database folder and the CA store inside the allowed paths.
+
+**Open point (not changed here):** run the checklist step 6 with a real TDLib and
+trace it (`TRACE_ALL=1 TRACE_BACKEND=telegram syscall-trace <test>`). If calls are
+missing, add them to `host_extras("telegram")` in
+`crates/whinchat-sandbox/src/syscalls.rs` for the Telegram profile only, each with its
+reason, and record the trace here. The common list and the other backends stay as
+they are.
+
+## Tests
+
+`cargo test -p whinchat-backend-telegram` (about 65 tests, no network, no
+library): the sign-in state machine with wrong and right inputs, the errors of
+TDLib classified, keys and secrets (never in an error or a `Debug` output),
+restart with the same key, no keyring, a lost session, sign-out cleaning up,
+conversations, history with a short first answer, sending with quotes and
+mentions (UTF-16 offsets), queued and refused sends, edit, delete, reactions
+and the privacy switches, every event, connection changes, a closed client,
+security levels, the post-quantum refusal, capabilities, the data sheet, the
+factory, and the files: send (by path and inline, safe names, the copy
+removed), a file too large or of the wrong size refused before a read or a
+request, paths outside the staging folder (`..`, links) refused, received
+files listed without any download, the download streamed in chunks and
+cleaned up (also when the stream is dropped), limits, content that is not what
+was claimed, a download outside TDLib's folder, previews, unknown attachment
+ids and the privacy switch. The fake keeps one small world and records every request. The
+decoders are fuzzed (`telegram_updates`, `docs/fuzzing.md`).
+
+## First real test (the morning checklist)
+
+Do this once, by hand, on a machine with TDLib and your own key pair. Use a
+scratch profile so nothing of your daily setup is touched: set `XDG_CONFIG_HOME`,
+`XDG_DATA_HOME` and `XDG_CACHE_HOME` to empty folders, and use a Telegram
+account you do not mind testing with.
+
+1. `pacman -Q tdlib` (or build TDLib 1.8.21 or newer); `ls /usr/lib/libtdjson.so`.
+2. Export `WHINCHAT_TELEGRAM_API_ID` and `WHINCHAT_TELEGRAM_API_HASH`.
+3. Start the host or a small test program that creates `TelegramBackend::new("test")`,
+   calls `begin_sign_in`, then `continue_sign_in` with the phone number, the
+   code and, if set, the password. Expect the prompts `phone`, `code`,
+   (`password`) and then the account.
+4. `conversations`, `messages`, `send_message` to "Saved Messages" (the chat
+   with yourself), `edit_message`, `react`, `delete_message`; watch `events`.
+   Files (experimental): put a small file in `staging/<profile>` and
+   `send_attachment` it to "Saved Messages"; check the name and that
+   `.send-*` is empty afterwards; list the messages and check that
+   `telegram-db/files` stays empty (no auto-download); `fetch_attachment` the
+   file and `fetch_thumbnail` of a photo, compare the bytes, and check that
+   TDLib's copy is gone afterwards.
+5. Check that the database folder is 0700, that the keyring has the entry
+   `telegram:test`, and that no `api_hash` is anywhere on disk or in the log.
+6. Run the host under the sandbox (`whinchat-host --backend telegram ...`) and
+   look at what it reports; if it dies on a system call, trace it as above.
+7. With a packet capture (your own machine, your own account) compare the
+   hosts and ports against the data sheet.
+8. Things that differ between TDLib versions and that the fake cannot show:
+   the shape of `reply_to`, `interaction_info.reactions`, the way
+   `sendMessage` reports a pending message, `viewMessages`' `source` argument,
+   the `file` objects and `local.path` of media messages, the thumbnail
+   formats, and `setAutoDownloadSettings`.
+   The decoders accept the shapes of 1.8.2x and older; a failure shows as a
+   missing quote or reaction, not a crash.

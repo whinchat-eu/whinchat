@@ -1,0 +1,153 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import eu.whinchat.app
+
+// Night-blue column: brand, settings, own presence, search, blocked accounts,
+// the shared conversation list and the accounts button.
+Rectangle {
+    id: root
+    signal chosen(string accountId, string convId)
+    signal settingsRequested
+    signal accountsRequested(string accountId)
+    signal splitRequested(string accountId, string convId)
+    signal messageRequested(string accountId, string convId, string messageId)
+
+    readonly property alias conversationList: list
+    readonly property alias searchResults: results
+    // More than two characters in the field search the messages of all accounts; fewer filter the list.
+    readonly property bool searching: search.text.trim().length > 2
+
+    function focusSearch() {
+        search.forceActiveFocus()
+        search.selectAll()
+    }
+    function openPresence() {
+        presenceMenu.openMenu()
+    }
+    function closePopups() {
+        presenceMenu.closeMenu()
+    }
+
+    color: Theme.sidebar
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Theme.s3
+        spacing: Theme.s2
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.s2
+            Brand {
+                size: Theme.px(36)
+                night: true
+                small: true
+            }
+            Txt {
+                text: App.tr("app-name", App.revision)
+                color: Theme.sidebarText
+                font.bold: true
+                font.pixelSize: Theme.fontTitle
+                Layout.fillWidth: true
+            }
+            IconButton {
+                glyph: "gear"
+                tip: App.tr("settings-open", App.revision)
+                night: true
+                onClicked: root.settingsRequested()
+            }
+        }
+        PresenceMenu {
+            id: presenceMenu
+            night: true
+            visible: App.currentKey === "" || App.currentCapPresence
+        }
+        InputField {
+            id: search
+            glyph: "magnifying-glass"
+            clearable: true
+            night: true
+            placeholderText: App.tr("conversations-search", App.revision)
+            Accessible.name: App.tr("conversations-search", App.revision)
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.s1
+            Keys.onEscapePressed: clear()
+            Keys.onDownPressed: root.searching ? results.focusList() : list.focusList()
+        }
+        BlockedBanner {
+            Layout.fillWidth: true
+            onDetailsRequested: id => root.accountsRequested(id)
+        }
+        SearchResults {
+            id: results
+            visible: root.searching
+            query: search.text
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            onOpened: (accountId, convId, messageId) => root.messageRequested(accountId, convId, messageId)
+        }
+        ConversationList {
+            id: list
+            visible: !root.searching
+            filter: search.text
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            onChosen: (accountId, convId) => root.chosen(accountId, convId)
+            onSplitRequested: (accountId, convId) => root.splitRequested(accountId, convId)
+        }
+        Rectangle {
+            color: Theme.sidebarLine
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+        }
+        Button {
+            id: accountsButton
+            hoverEnabled: true
+            focusPolicy: Qt.StrongFocus
+            Layout.fillWidth: true
+            implicitHeight: Theme.px(48)
+            Accessible.name: App.tr("accounts-title", App.revision)
+            onClicked: root.accountsRequested("")
+            background: Rectangle {
+                radius: Theme.radiusM
+                color: accountsButton.hovered ? Theme.sidebarHover : "transparent"
+                border.width: accountsButton.visualFocus ? 2 : 0
+                border.color: Theme.sidebarFocus
+            }
+            contentItem: RowLayout {
+                spacing: Theme.s3
+                Row {
+                    spacing: -Theme.s1
+                    Repeater {
+                        model: AccountsModel
+                        delegate: AccountDot {
+                            required property var model
+                            accountColor: model.color
+                            abbr: model.abbr
+                            label: model.label
+                            size: Theme.px(22)
+                            showAbbr: true
+                            night: true
+                            tip: false
+                        }
+                    }
+                }
+                Txt {
+                    text: App.tr("accounts-title", App.revision)
+                    color: Theme.sidebarText
+                    font.bold: true
+                    elide: Text.ElideRight
+                    wrapMode: Text.NoWrap
+                    Layout.fillWidth: true
+                }
+                Icon {
+                    name: "caret-left"
+                    rotation: 180
+                    size: Theme.px(14)
+                    color: Theme.sidebarMuted
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "whinchat-sandbox"
+description = "Self-applied process sandbox for the backend hosts and the decoder: Landlock, seccomp, resource limits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+seccompiler = "0.5"
+
+[lints]
+workspace = true
+
+[features]
+# Reads WHINCHAT_SANDBOX=off|log in release builds too (debug builds always do).
+developer = []

@@ -1,0 +1,551 @@
+//! The real `whinchat-decoder` process behind the `Decoder` handle: every
+//! format, hostile input, crash and timeout handling, and the sandbox state.
+
+use std::io::Cursor;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use image::{DynamicImage, ImageFormat as F, RgbaImage};
+use whinchat_ipc::decoder::{
+    DecodeError, Decoder, ImageFormat, MAX_RESPONSE_BYTES, MAX_THUMBNAIL_SIDE, Refusal, Response,
+    ResponseFrame, encode,
+};
+use whinchat_protocol::AttachmentKind;
+use whinchat_sandbox::SeccompState;
+
+const EXE: &str = env!("CARGO_BIN_EXE_whinchat-decoder");
+
+fn sandbox_possible() -> bool {
+    let ok = whinchat_sandbox::landlock_abi() >= 1 && whinchat_sandbox::seccomp_available();
+    if !ok {
+        eprintln!("NOTE: no Landlock or seccomp here: the decoder tests run WITHOUT the sandbox");
+        assert!(
+            std::env::var_os("WHINCHAT_REQUIRE_SANDBOX").is_none(),
+            "WHINCHAT_REQUIRE_SANDBOX is set, but the sandbox is not available"
+        );
+    }
+    ok
+}
+
+fn decoder() -> Decoder {
+    let d = Decoder::new(EXE);
+    // BENCH_NO_SANDBOX (with the feature `whinchat-sandbox/developer` in a
+    // release build) measures without the sandbox.
+    if sandbox_possible() && std::env::var_os("BENCH_NO_SANDBOX").is_none() {
+        d
+    } else {
+        d.with_env("WHINCHAT_SANDBOX", "off")
+    }
+}
+
+/// A synthetic picture: a gradient with a hard edge.
+fn picture(w: u32, h: u32) -> DynamicImage {
+    DynamicImage::ImageRgba8(RgbaImage::from_fn(w, h, |x, y| {
+        image::Rgba([
+            (x * 255 / w) as u8,
+            (y * 255 / h) as u8,
+            ((x ^ y) & 255) as u8,
+            255,
+        ])
+    }))
+}
+
+fn encoded(img: &DynamicImage, f: F) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    // JPEG has no alpha channel.
+    let img = if f == F::Jpeg {
+        DynamicImage::ImageRgb8(img.to_rgb8())
+    } else {
+        img.clone()
+    };
+    img.write_to(&mut out, f).unwrap();
+    out.into_inner()
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for b in data {
+        crc ^= u32::from(*b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                0xedb8_8320 ^ (crc >> 1)
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// A PNG that claims `w` x `h` pixels and carries no pixel data.
+fn png_bomb(w: u32, h: u32) -> Vec<u8> {
+    let mut ihdr = Vec::new();
+    ihdr.extend(w.to_be_bytes());
+    ihdr.extend(h.to_be_bytes());
+    ihdr.extend([8, 6, 0, 0, 0]); // 8 bit RGBA
+    let chunk = |kind: &[u8; 4], data: &[u8], out: &mut Vec<u8>| {
+        out.extend((data.len() as u32).to_be_bytes());
+        let mut body = kind.to_vec();
+        body.extend(data);
+        out.extend(&body);
+        out.extend(crc32(&body).to_be_bytes());
+    };
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(b"IHDR", &ihdr, &mut png);
+    // A zlib stream of nothing, then the end.
+    chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0, 0, 0, 0, 1], &mut png);
+    chunk(b"IEND", &[], &mut png);
+    png
+}
+
+#[tokio::test]
+async fn every_format_comes_back_as_a_small_png() {
+    let d = decoder();
+    let img = picture(400, 200);
+    for (f, want) in [
+        (F::Png, ImageFormat::Png),
+        (F::Jpeg, ImageFormat::Jpeg),
+        (F::Gif, ImageFormat::Gif),
+        (F::WebP, ImageFormat::WebP),
+    ] {
+        let out = d
+            .decode_image(&encoded(&img, f), 100)
+            .await
+            .unwrap_or_else(|e| panic!("{f:?}: {e}"));
+        assert_eq!(out.format, want);
+        assert_eq!((out.source_width, out.source_height), (400, 200), "{f:?}");
+        assert_eq!(
+            (out.width, out.height),
+            (100, 50),
+            "{f:?}: aspect ratio kept"
+        );
+        // What came back is a plain PNG of that size.
+        let back = image::load_from_memory_with_format(&out.png, F::Png).unwrap();
+        assert_eq!((back.width(), back.height()), (100, 50));
+        assert_eq!(&out.png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+    // A picture that fits is not enlarged.
+    let small = d
+        .decode_image(&encoded(&picture(30, 20), F::Png), 512)
+        .await
+        .unwrap();
+    assert_eq!((small.width, small.height), (30, 20));
+    // A tall one is limited by its height.
+    let tall = d
+        .decode_image(&encoded(&picture(50, 400), F::Png), 100)
+        .await
+        .unwrap();
+    assert_eq!((tall.width, tall.height), (13, 100));
+}
+
+#[tokio::test]
+async fn what_is_not_a_supported_image_is_refused_and_the_decoder_lives_on() {
+    let d = decoder();
+    for junk in [
+        &b""[..],
+        b"hello, this is text",
+        b"<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>",
+        b"BM\0\0\0\0\0\0\0\0\0\0\0\0",
+        b"\x89PNG\r\n\x1a\n",
+        &[0xff; 64],
+    ] {
+        let e = d.decode_image(junk, 64).await.unwrap_err();
+        assert!(
+            matches!(
+                e,
+                DecodeError::Refused(Refusal::Unsupported | Refusal::Malformed)
+            ),
+            "{e:?}"
+        );
+    }
+    // A cut-off picture and one with flipped bytes.
+    let png = encoded(&picture(64, 64), F::Png);
+    assert!(matches!(
+        d.decode_image(&png[..png.len() / 2], 64).await,
+        Err(DecodeError::Refused(Refusal::Malformed))
+    ));
+    let mut bad = encoded(&picture(64, 64), F::Jpeg);
+    for i in (200..bad.len()).step_by(7) {
+        bad[i] ^= 0x5a;
+    }
+    // Decodes to something or is refused; it never takes the decoder down.
+    let _ = d.decode_image(&bad, 64).await;
+    assert!(d.decode_image(&png, 64).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_decompression_bomb_is_refused_before_a_pixel_is_made() {
+    let d = decoder();
+    let t = Instant::now();
+    for (w, h) in [
+        (40_000, 40_000),
+        (100_000, 1),
+        (16_385, 16_385),
+        (9000, 9000),
+    ] {
+        let e = d.decode_image(&png_bomb(w, h), 64).await.unwrap_err();
+        assert_eq!(e, DecodeError::Refused(Refusal::TooLarge), "{w}x{h}");
+    }
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert!(
+        d.decode_image(&encoded(&picture(8, 8), F::Png), 8)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn bad_arguments_never_reach_the_process() {
+    let d = decoder();
+    assert_eq!(
+        d.decode_image(b"x", 0).await.unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert_eq!(
+        d.decode_image(b"x", MAX_THUMBNAIL_SIDE + 1)
+            .await
+            .unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert!(d.sandbox_report().await.is_none(), "no process was started");
+}
+
+#[tokio::test]
+async fn link_previews_and_attachment_checks() {
+    let d = decoder();
+    let p = d
+        .link_preview(
+            br#"<head><title>T</title><meta property="og:description" content="D">
+            <meta property="og:image" content="https://i.example.invalid/x.png"></head>"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(p.title.as_deref(), Some("T"));
+    assert_eq!(p.description.as_deref(), Some("D"));
+    assert_eq!(
+        p.image_url.as_deref(),
+        Some("https://i.example.invalid/x.png")
+    );
+    let a = d
+        .check_attachment("../../x/holiday.png", "image/png", b"MZ\x90\0", 5)
+        .await
+        .unwrap();
+    assert_eq!(a.safe_name, "holiday.png");
+    assert!(!a.matches_claim && a.executable && a.kind == AttachmentKind::Other);
+}
+
+#[tokio::test]
+async fn the_decoder_runs_in_its_sandbox() {
+    if !sandbox_possible() {
+        return;
+    }
+    let d = decoder();
+    d.decode_image(&encoded(&picture(8, 8), F::Png), 8)
+        .await
+        .unwrap();
+    let r = d.sandbox_report().await.unwrap();
+    assert_eq!(r.profile, "decoder");
+    assert!(r.fs_rules && r.hardened && !r.developer_override, "{r:?}");
+    assert_eq!(r.seccomp, SeccompState::Kill, "{r:?}");
+    assert!(r.net_ports.is_empty(), "no TCP port at all: {r:?}");
+    if r.landlock_abi >= 4 {
+        assert!(r.net_rules, "{r:?}");
+    }
+    let pid = d.process_id().await.unwrap();
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    for want in ["NoNewPrivs:\t1", "Seccomp:\t2"] {
+        assert!(status.contains(want), "{want} in\n{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_killed_decoder_is_started_again() {
+    let d = decoder();
+    let png = encoded(&picture(16, 16), F::Png);
+    d.decode_image(&png, 16).await.unwrap();
+    let pid = d.process_id().await.unwrap();
+    // SAFETY: SIGKILL to the decoder's own process id, which this test started.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    // The call that finds it dead fails; the next one starts a new process.
+    let mut crashed = false;
+    for _ in 0..20 {
+        match d.decode_image(&png, 16).await {
+            Err(DecodeError::Crashed) => crashed = true,
+            Ok(_) => break,
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+    assert!(crashed);
+    assert!(d.decode_image(&png, 16).await.is_ok());
+    assert_ne!(d.process_id().await.unwrap(), pid);
+}
+
+#[tokio::test]
+async fn parallel_calls_are_served_one_after_the_other() {
+    let d = std::sync::Arc::new(decoder());
+    let png = std::sync::Arc::new(encoded(&picture(200, 100), F::Png));
+    let mut tasks = Vec::new();
+    for i in 0..12u32 {
+        let (d, png) = (d.clone(), png.clone());
+        tasks.push(tokio::spawn(async move {
+            d.decode_image(&png, 20 + i).await.unwrap()
+        }));
+    }
+    for (i, t) in tasks.into_iter().enumerate() {
+        assert_eq!(t.await.unwrap().width, 20 + i as u32);
+    }
+}
+
+// --- a pretend decoder: timeouts, crashes and lies ------------------------
+
+/// A shell script that plays a decoder: it says `Ready` and then does
+/// `body`. The sandbox is not involved; this tests the handle's handling of a
+/// process that misbehaves.
+fn fake(name: &str, body: &str) -> (PathBuf, Decoder) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("fake-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ready = encode(
+        &ResponseFrame {
+            id: 0,
+            response: Response::Ready(whinchat_sandbox::SandboxReport::default()),
+        },
+        MAX_RESPONSE_BYTES,
+    )
+    .unwrap();
+    std::fs::write(dir.join("ready.bin"), ready).unwrap();
+    let script = dir.join("decoder.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ncat '{}/ready.bin'\n{body}\n", dir.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let d = Decoder::new(&script).with_timeout(Duration::from_millis(700));
+    (dir, d)
+}
+
+#[tokio::test]
+async fn a_silent_decoder_is_killed_after_the_time_limit() {
+    let (dir, d) = fake("hang", "exec sleep 30");
+    let png = encoded(&picture(8, 8), F::Png);
+    let t = Instant::now();
+    assert_eq!(
+        d.decode_image(&png, 8).await.unwrap_err(),
+        DecodeError::Timeout
+    );
+    assert!(t.elapsed() < Duration::from_secs(3));
+    assert!(d.process_id().await.is_none(), "the process is gone");
+    // The next request starts a new process (which hangs again).
+    assert_eq!(
+        d.decode_image(&png, 8).await.unwrap_err(),
+        DecodeError::Timeout
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_decoder_that_dies_or_lies_is_a_crash() {
+    let png = encoded(&picture(8, 8), F::Png);
+    for (name, body) in [
+        ("exits", "exit 1"),
+        // A frame length far above the limit, then silence.
+        ("hugelen", "printf '\\377\\377\\377\\377'; exec sleep 30"),
+        ("zerolen", "printf '\\000\\000\\000\\000'; exec sleep 30"),
+        // A frame of the right size with junk inside.
+        (
+            "junk",
+            "printf '\\000\\000\\000\\004\\377\\377\\377\\377'; exec sleep 30",
+        ),
+    ] {
+        let (dir, d) = fake(name, body);
+        // Each of these ends at once, so a long limit costs nothing; a short one
+        // would turn a slow start under load into a timeout.
+        let d = d.with_timeout(Duration::from_secs(20));
+        assert_eq!(
+            d.decode_image(&png, 8).await.unwrap_err(),
+            DecodeError::Crashed,
+            "{name}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tokio::test]
+async fn a_program_that_is_no_decoder_is_unavailable() {
+    for exe in ["/nonexistent/whinchat-decoder", "/bin/true", "/bin/cat"] {
+        let d = Decoder::new(exe).with_timeout(Duration::from_millis(500));
+        assert_eq!(
+            d.decode_image(b"x", 8).await.unwrap_err(),
+            DecodeError::Unavailable,
+            "{exe}"
+        );
+    }
+}
+
+/// Numbers for docs/sandbox.md.
+/// cargo test -p whinchat-decoder --release --test decoder -- --ignored --nocapture
+#[tokio::test]
+#[ignore = "benchmark: run by hand with --release"]
+async fn decode_throughput() {
+    // Spawn to first answer, on a new process each time.
+    let tiny = encoded(&picture(8, 8), F::Png);
+    let mut starts = Vec::new();
+    let mut idle_rss = String::new();
+    for _ in 0..10 {
+        let d = decoder();
+        let t = Instant::now();
+        d.decode_image(&tiny, 8).await.unwrap();
+        starts.push(t.elapsed());
+        let pid = d.process_id().await.unwrap();
+        idle_rss = std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with("VmRSS"))
+            .unwrap()
+            .to_string();
+    }
+    starts.sort();
+    println!(
+        "decoder start (spawn to first answer): median {:.2} ms, max {:.2} ms; idle {idle_rss}",
+        starts[5].as_secs_f64() * 1e3,
+        starts[9].as_secs_f64() * 1e3
+    );
+    let d = decoder();
+    let img = picture(1732, 1155); // 2.0 megapixels
+    let png = encoded(&img, F::Png);
+    let jpeg = encoded(&img, F::Jpeg);
+    d.decode_image(&png, 256).await.unwrap();
+    for (name, bytes) in [("PNG", &png), ("JPEG", &jpeg)] {
+        let mut times = Vec::new();
+        for _ in 0..10 {
+            let t = Instant::now();
+            d.decode_image(bytes, 256).await.unwrap();
+            times.push(t.elapsed());
+        }
+        times.sort();
+        let med = times[times.len() / 2];
+        println!(
+            "decode 2.0 MP {name} ({} KiB) to 256 px: median {:.1} ms ({:.0} MP/s), max {:.1} ms",
+            bytes.len() / 1024,
+            med.as_secs_f64() * 1e3,
+            2.0 / med.as_secs_f64(),
+            times[9].as_secs_f64() * 1e3
+        );
+    }
+    let pid = d.process_id().await.unwrap();
+    let rss = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .unwrap()
+        .lines()
+        .find(|l| l.starts_with("VmHWM"))
+        .unwrap()
+        .to_string();
+    println!("decoder after the runs: {rss}");
+}
+
+// --- answers that break the promises of the decoder ------------------------
+
+/// A fake decoder that says `Ready` and then answers its first request with
+/// `response` (request id 1).
+fn lying(name: &str, response: Response) -> (PathBuf, Decoder) {
+    let (dir, d) = fake(name, "");
+    let frame = encode(&ResponseFrame { id: 1, response }, MAX_RESPONSE_BYTES).unwrap();
+    std::fs::write(dir.join("reply.bin"), frame).unwrap();
+    let script = dir.join("decoder.sh");
+    let mut body = std::fs::read_to_string(&script).unwrap();
+    body.push_str(&format!(
+        "cat '{}/reply.bin'\nexec sleep 30\n",
+        dir.display()
+    ));
+    std::fs::write(&script, body).unwrap();
+    (dir, d)
+}
+
+#[tokio::test]
+async fn a_decoder_that_breaks_its_limits_is_not_believed() {
+    use whinchat_ipc::decoder::{AttachmentCheck, DecodedImage, LinkPreview};
+    let png = encoded(&picture(8, 8), F::Png);
+    let image = |width, height, bytes: Vec<u8>| {
+        Response::Image(DecodedImage {
+            format: ImageFormat::Png,
+            source_width: 8,
+            source_height: 8,
+            width,
+            height,
+            png: bytes,
+        })
+    };
+    // The honest answer passes (control); a different size than the PNG says,
+    // a size above `max_dim` and a file that is no PNG do not.
+    let (dir, d) = lying("img-ok", image(8, 8, png.clone()));
+    assert_eq!(d.decode_image(&png, 8).await.unwrap().width, 8);
+    let _ = std::fs::remove_dir_all(dir);
+    for (name, resp) in [
+        ("img-size", image(4, 4, png.clone())),
+        ("img-big", image(8, 8, png.clone())),
+        ("img-junk", image(8, 8, vec![0; 64])),
+    ] {
+        let max = if name == "img-big" { 4 } else { 8 };
+        let (dir, d) = lying(name, resp);
+        assert_eq!(
+            d.decode_image(&png, max).await.unwrap_err(),
+            DecodeError::Crashed,
+            "{name}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let (dir, d) = lying(
+        "preview",
+        Response::Preview(LinkPreview {
+            title: Some("t".repeat(100_000)),
+            ..LinkPreview::default()
+        }),
+    );
+    assert_eq!(
+        d.link_preview(b"<p>").await.unwrap_err(),
+        DecodeError::Crashed
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    let (dir, d) = lying(
+        "attachment",
+        Response::Attachment(AttachmentCheck {
+            sniffed_mime: "text/plain".into(),
+            kind: AttachmentKind::Other,
+            matches_claim: true,
+            executable: false,
+            safe_name: "../../.ssh/authorized_keys".into(),
+            size_ok: true,
+        }),
+    );
+    assert_eq!(
+        d.check_attachment("a", "text/plain", b"x", 1)
+            .await
+            .unwrap_err(),
+        DecodeError::Crashed
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn the_decoder_gets_no_descriptor_of_its_parent() {
+    // Leaks a descriptor without close-on-exec, as a careless library could.
+    // SAFETY: opens /dev/null; the descriptor lives as long as this test process.
+    let leaked = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
+    assert!(leaked >= 3);
+    // No sandbox: the process stays dumpable, so its descriptors can be listed.
+    let d = Decoder::new(EXE).with_env("WHINCHAT_SANDBOX", "off");
+    let png = encoded(&picture(8, 8), F::Png);
+    d.decode_image(&png, 8).await.unwrap();
+    let pid = d.process_id().await.expect("running");
+    let open: Vec<i32> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .collect();
+    assert!(
+        !open.contains(&leaked),
+        "leaked descriptor {leaked} in {open:?}"
+    );
+    d.shutdown().await;
+}

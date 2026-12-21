@@ -1,0 +1,130 @@
+# Fuzzing
+
+The parsers that read data from outside (a service's answers, pushed
+frames, files on disk, addresses) are fuzzed with
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) (libFuzzer with
+AddressSanitizer). The fuzz crate is `fuzz/`. It has its own `Cargo.toml`
+with an empty `[workspace]` table, so it is **not** a member of the main
+workspace: `cargo build --workspace --locked` never builds it, and it has
+its own committed `fuzz/Cargo.lock`.
+
+## Run
+
+One-time set-up (user area, no root needed):
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install cargo-fuzz --locked
+```
+
+System packages as for the normal build (`pkg-config`, `libssl-dev`,
+`libdbus-1-dev`); Qt is not needed (see `gui_*` below).
+
+From the repository root:
+
+```sh
+cargo +nightly fuzz list                       # the targets
+cargo +nightly fuzz build                      # all of them
+mkdir -p fuzz/corpus/html_safe
+cargo +nightly fuzz run html_safe fuzz/corpus/html_safe fuzz/seeds/html_safe -- \
+    -max_total_time=600 -max_len=16384 -timeout=10 -rss_limit_mb=2048
+```
+
+New inputs go to the first directory (the working corpus), the seeds are
+only read. A finding is written to `fuzz/artifacts/<target>/`; replay it with
+
+```sh
+cargo +nightly fuzz run html_safe fuzz/artifacts/html_safe/crash-<hash>
+```
+
+Fix the cause in the production code (the smallest change) and keep the input
+as a regression test in the crate that parses the bytes: a unit test with the
+input inline, or a file under `tests/data`. Name the artifact's hash in a
+comment of the test.
+
+Cargo-fuzz builds with `--cfg fuzzing`, `debug-assertions` and overflow
+checks on, so an arithmetic overflow that wraps silently in a release build
+is a finding here.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `fuzz/fuzz_targets/<target>.rs` | One file per target. |
+| `fuzz/seeds/<target>/` | Seed corpus, committed. Synthetic samples only (example.invalid, demo names); never real data. |
+| `fuzz/corpus/` | The grown working corpus; ignored by git. |
+| `fuzz/artifacts/` | Crashes, timeouts and out-of-memory inputs; ignored by git. |
+| `fuzz/src/lib.rs` | Helpers, and the front end's file readers (see below). |
+
+CI (`fuzz-smoke` in `.github/workflows/ci.yml`) builds the fuzz crate and runs
+every target for 30 seconds from its seeds on each push and pull request. A
+finding fails that job only; the job is `continue-on-error`, so it does not
+block a release. The long runs (10 minutes per target, every night) are `.github/workflows/fuzz-nightly.yml`: a
+matrix of all targets, three at a time, with the corpus kept in the Actions cache and crashing
+inputs uploaded as artifacts (`fuzz-artifacts-<target>`); nothing is committed. Start it by
+hand with `workflow_dispatch` (seconds and a single target can be given).
+
+## Hooks into private parsers
+
+A parser that is private gets a small public entry in a `fuzzing` module
+that exists only under `#[cfg(fuzzing)]` (set by cargo-fuzz, never by a normal
+build), marked `#[doc(hidden)]`, for example
+`whinchat_backend_corp::trouter::fuzzing`, `net::fuzzing`,
+`api::messages::fuzzing`, `whinchat_backend_selfhosted::fuzzing` and
+`whinchat_protocol::filename::fuzzing` (target `filename_sanitize`: the file name
+sanitiser, the unique-name helper, the content check and the download guard). There is
+no Cargo feature for it and no change to a shipped binary. The workspace
+lint config lists `cfg(fuzzing)` as a known cfg.
+
+The Qt front end cannot be built without Qt. Its three file readers
+(`core/store.rs`, `core/traffic.rs`, `core/settings.rs`, with `fsutil.rs`) have
+no other dependency, so the fuzz crate compiles them from their source files
+with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
+
+## Add a target
+
+1. If the parser is private, add an entry to the `fuzzing` module of its
+   crate (or a new one next to the parser, under `#[cfg(fuzzing)]`).
+2. Create `fuzz/fuzz_targets/<name>.rs` with `fuzz_target!(|data: &[u8]| { .. })`.
+   Call the parser; where there is an invariant (output is inert, a value
+   writes out and reads back the same, a bound holds) assert it.
+3. Add a `[[bin]]` entry for it to `fuzz/Cargo.toml`.
+4. Put a few synthetic seeds in `fuzz/seeds/<name>/`.
+5. Run it for ten minutes, fix what it finds, add the target to the list below.
+
+## Targets
+
+| Target | What it feeds |
+| --- | --- |
+| `html_safe` | The html5ever sanitiser of the corp backend (`html_safe`: message and card HTML, text extraction, link check); the output must hold no script or iframe. |
+| `messages_html` | The message body parsers that read HTML as text (`api::messages`: sanitiser with mentions and pictures, quotes, forwards, media, emoticons, recordings, swift cards, edit form). |
+| `teams_message` | Teams message JSON into the model (`message_view` and what it calls: events, cards, recaps, reactions, suggested actions); also the input as the content of each message type. |
+| `trouter_frame` | Trouter socket text: `3:::` data frames (plain, object, gzip + base64 bodies, `cp`/`gp` wrappers, call events), `5:` event frames, the negotiate reply and the socket address check. |
+| `guard_target` | What the connection guard decides from an address: the connector's printed target, URLs and public IP check, scheme/host against the data sheet, the token host lists and the redirect rules. |
+| `contact_url` | Contact records and candidates, link-unfurl apps and cards, URL previews, reader text of cards, phone numbers and URL helpers. |
+| `protocol_serde` | The wire types as untrusted JSON (`Event`, `Message`, `Capabilities`, `DataSheet`, accounts, conversations, security and privacy types, errors); a value that reads must write and read back the same. |
+| `gui_store` | The front end's account store file. |
+| `gui_traffic` | The front end's traffic log file (JSON lines). |
+| `gui_settings` | The front end's settings file. |
+| `update_release_json` | The update check's reading of the GitHub releases answer (`core/update_parse.rs`): versions and `newest_above`. The offered version must be above the running one, a stable build is never offered a pre-release, and the link stays on the project's release pages. |
+| `cache_segment` | A segment file of the encrypted message cache under a fixed key: header and frame parsing, authentication failures, replay and cut-off frames; plus a well-formed segment made from the input, which must read back with no bad frame. |
+| `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
+| `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
+| `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
+| `ical_generate` | The writer of the CalDAV calendar objects: an event made from the input (title, place and marker as any text, all-day or timed) is written and read back; the object must hold exactly that one event, as the writer keeps it, and no property or event made from the text. |
+| `caldav_multistatus` | The WebDAV `multistatus` reader of the CalDAV client (`dav_xml`), including documents with a DOCTYPE that must be refused. |
+| `plugin_manifest` | The plugin manifest (validation, consistency of permissions and hosts), the permission file and the answer a GIF plugin returns. |
+| `plugin_ipc_frame` | The frames between the interface and a plugin process, both directions (the process reads requests, the interface reads answers of a process that may be compromised); what decodes encodes again to the same value. |
+| `plugin_host_api` | The plugin host API: the URL check, and `http_get` called from a probe module with attacker chosen pointers, lengths, call counts and provider answers. |
+| `matrix_events` | What the Matrix backend parses itself: events as a homeserver sends them (messages, edits, redactions, reactions, media, mentions, undecryptable events, sync-like objects), applied twice to one timeline (the second time changes nothing), the text helpers (reply fallback, mentions, previews, the content of an edit), the homeserver address, the profile file and the stored sign-in. |
+| `markdown_render` | The Markdown reader of messages (`core/markdown.rs`) and the mention resolver (`core/mention.rs`): any text, with mention ranges that may be wrong, must give rich text with only the allowed tags, only `http(s)` links without user info or blanks, balanced tags, escaped text, and ranges that stay inside the text. |
+| `telegram_updates` | The Telegram decoders: the JSON objects TDLib sends (updates, messages, chats, reactions, errors, authorization states, formatted text with mention ranges, which must stay inside the text) and the cleaners for typed phone numbers and codes, with the UTF-16 offset mapping round trip. |
+| `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
+
+### Not yet covered
+
+<!-- PLACEHOLDER (to be added later): -->
+- **Wire protocol** (the interface between front end and backend processes):
+  targets are added with the wire protocol itself.
+- **Matrix sync responses** as the SDK's own types: the SDK parses them (ruma),
+  the backend decodes the event JSON, which `matrix_events` covers.

@@ -1,0 +1,456 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQml
+import eu.whinchat.app
+
+ApplicationWindow {
+    id: win
+
+    // Narrow windows show either the list or the history, with a back button.
+    readonly property bool narrow: width < Theme.narrowBelow
+    property bool chatOpen: false
+    property bool addingAccount: false
+    // The split view shows two conversations when it is on and the window is wide enough.
+    readonly property bool splitActive: App.split && width >= Theme.splitBelow && !showSignIn
+    // A dialog is open: the shortcuts of the main window rest.
+    readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible
+    readonly property string signInState: App.signInState
+    readonly property bool showSignIn: !App.signedIn || addingAccount
+        || signInState === "waiting" || signInState === "browser" || signInState === "failed"
+
+    visible: true
+    width: 1040
+    height: 680
+    minimumWidth: 360
+    minimumHeight: 480
+    title: Notifications.unread > 0
+        ? App.trArgs("window-title-unread", JSON.stringify({ n: Notifications.unread }), App.revision)
+        : App.tr("app-name", App.revision)
+    color: Theme.canvas
+    font.family: Theme.fontFamily
+    font.pixelSize: Theme.fontBody
+    Component.onCompleted: {
+        App.init()
+        Notifications.init()
+        Calendar.init()
+        Notifications.windowActive(inUse)
+    }
+
+    // The window is shown and the person works in it: no notification for what is open.
+    readonly property bool inUse: active && visible
+    onInUseChanged: Notifications.windowActive(inUse)
+    // Closing leaves the program in the tray when that is chosen and there is a tray.
+    onClosing: close => {
+        if (Notifications.keepInTray) {
+            close.accepted = false
+            win.hide()
+        }
+    }
+    // A click on a notification or on the tray icon.
+    function showFromTray() {
+        if (visibility === Window.Minimized)
+            showNormal()
+        else
+            show()
+        raise()
+        requestActivate()
+        if (App.currentKey !== "")
+            chatOpen = true
+    }
+    Connections {
+        target: Notifications
+        function onShowRequestChanged() {
+            win.showFromTray()
+        }
+        function onQuitRequestChanged() {
+            Qt.quit()
+        }
+        // The tray icon went (or the choice was switched off) while the window is hidden in
+        // the tray: the window must come back, or the program could not be reached any more.
+        function onKeepInTrayChanged() {
+            if (!Notifications.keepInTray && !win.visible)
+                win.showFromTray()
+        }
+    }
+
+    // Basic-style controls take their colours from the palette.
+    palette {
+        window: Theme.canvas
+        windowText: Theme.text
+        base: Theme.card
+        text: Theme.text
+        button: Theme.card
+        buttonText: Theme.text
+        highlight: Theme.accent
+        highlightedText: Theme.accentText
+        dark: Theme.muted
+        mid: Theme.line
+        light: Theme.card
+        toolTipBase: Theme.sidebar
+        toolTipText: Theme.sidebarText
+    }
+
+    Binding { target: Theme; property: "scale"; value: App.fontScale / 100 }
+    Binding { target: Theme; property: "compact"; value: App.compact }
+    Binding { target: Theme; property: "reducedMotion"; value: App.motionReduced }
+    Binding { target: Theme; property: "mode"; value: App.theme }
+    Binding { target: Theme; property: "accentChoice"; value: App.accent }
+    Binding { target: Theme; property: "themeText"; value: App.themeJson(Theme.themeId) }
+    Binding { target: Util; property: "language"; value: App.language || "en" }
+
+    // Opens the settings on a page ("general", "accounts", "areas", "security", "privacy",
+    // "connections"); `accountId` selects an account page or, for privacy, its data sheet.
+    function openSettings(page, accountId) {
+        settings.openPage(page || "general", accountId || "")
+    }
+    function openSecurity(accountId, convId, subject) {
+        security.show(accountId, convId, subject)
+    }
+    function openMembers(accountId, convId) {
+        members.show(accountId, convId)
+    }
+    function openPersonVerification(accountId, personId) {
+        members.close()
+        personVerify.show(accountId, personId)
+    }
+    function openAddAccount() {
+        settings.close()
+        addingAccount = true
+    }
+    function openPresence() {
+        sidebar.openPresence()
+    }
+    function openQuickSwitcher() {
+        switcher.show()
+    }
+    function openShortcutHelp() {
+        help.open()
+    }
+    // The read-only calendar of all accounts that offer one.
+    function openCalendar() {
+        if (Calendar.available)
+            calendarDialog.open()
+    }
+    // A conversation chosen in the list opens in the pane the person works in.
+    function openConversation(accountId, convId) {
+        if (splitActive && App.focusedPane === 1) {
+            App.selectSecond(accountId, convId)
+        } else {
+            App.selectConversation(accountId, convId)
+            chatOpen = true
+        }
+    }
+    // A search hit: the conversation opens in the first pane, scrolled to the message.
+    function openMessage(accountId, convId, messageId) {
+        App.openMessage(accountId, convId, messageId)
+        chatOpen = true
+    }
+    function openInSplit(accountId, convId) {
+        if (width < Theme.splitBelow)
+            return
+        App.setUi("split", "true")
+        App.selectSecond(accountId, convId)
+    }
+    function closeSplit() {
+        App.setUi("split", "false")
+        App.selectSecond("", "")
+    }
+    function switchArea(n) {
+        const id = n === 0 ? "" : AreasModel.idAt(n - 1)
+        if (n === 0 || id !== "")
+            App.selectArea(id)
+    }
+    function contains(root, item) {
+        for (let i = item; i; i = i.parent) {
+            if (i === root)
+                return true
+        }
+        return false
+    }
+    // F6 and Shift+F6: the areas, the list, the messages and the composer of each pane in turn.
+    function cycleFocus(delta) {
+        const zones = [
+            { item: rail, go: () => rail.focusFirst() },
+            { item: sidebar, go: () => sidebar.conversationList.focusList() },
+            { item: view0.messageList, go: () => view0.focusMessages() },
+            { item: view0.composerItem, go: () => view0.focusInput() },
+            { item: view1.messageList, go: () => view1.focusMessages() },
+            { item: view1.composerItem, go: () => view1.focusInput() }
+        ].filter(z => z.item.visible)
+        if (zones.length === 0)
+            return
+        let at = zones.findIndex(z => contains(z.item, activeFocusItem))
+        if (at < 0)
+            at = delta > 0 ? -1 : 0
+        zones[(at + delta + zones.length) % zones.length].go()
+    }
+    function closePopups() {
+        switcher.close()
+        help.close()
+        calendarDialog.close()
+        settings.closePopups()
+        security.close()
+        sidebar.closePopups()
+        rail.closePopups()
+    }
+
+    onSignInStateChanged: if (signInState === "done") {
+        addingAccount = false
+        // The core suggested label, colour, abbreviation and area: show them for adjusting.
+        if (App.lastAddedAccount !== "")
+            Qt.callLater(() => win.openSettings("accounts", App.lastAddedAccount))
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: win.narrow && win.chatOpen && !win.showSignIn
+        onActivated: win.chatOpen = false
+    }
+    // The shortcuts are fixed; docs/shortcuts.md and the help dialog list them.
+    Shortcut {
+        sequence: "Ctrl+,"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.openSettings("general")
+    }
+    Shortcut {
+        sequence: "Ctrl+K"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.openQuickSwitcher()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+K"
+        enabled: !win.showSignIn && !win.modalOpen && Calendar.available
+        onActivated: win.openCalendar()
+    }
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: {
+            win.chatOpen = false
+            sidebar.focusSearch()
+        }
+    }
+    Shortcut {
+        sequences: ["Ctrl+/", "?"]
+        enabled: !win.showSignIn && !switcher.visible && !help.visible
+        onActivated: win.openShortcutHelp()
+    }
+    Shortcut {
+        sequence: "Alt+Up"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: sidebar.conversationList.step(-1)
+    }
+    Shortcut {
+        sequence: "Alt+Down"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: sidebar.conversationList.step(1)
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+U"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: sidebar.conversationList.nextUnread()
+    }
+    Shortcut {
+        sequence: "F6"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.cycleFocus(1)
+    }
+    Shortcut {
+        sequence: "Shift+F6"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.cycleFocus(-1)
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+Right"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: {
+            const r = sidebar.conversationList.splitCandidate()
+            if (r)
+                win.openInSplit(r.accountId, r.convId)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+Left"
+        enabled: !win.showSignIn && !win.modalOpen && App.split
+        onActivated: win.closeSplit()
+    }
+    // Ctrl+1 is the area All, Ctrl+2 the first area, and so on.
+    Instantiator {
+        model: 9
+        delegate: Shortcut {
+            required property int index
+            sequence: "Ctrl+" + (index + 1)
+            enabled: !win.showSignIn && !win.modalOpen
+            onActivated: win.switchArea(index)
+        }
+    }
+
+    // The pane the focus is in is the one that counts as read.
+    onActiveFocusItemChanged: {
+        if (!splitActive)
+            return
+        if (contains(view1, activeFocusItem))
+            App.focusPane(1)
+        else if (contains(view0, activeFocusItem))
+            App.focusPane(0)
+    }
+    onSplitActiveChanged: if (!splitActive) App.focusPane(0)
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        ErrorBar {
+            Layout.fillWidth: true
+        }
+        UpdateNotice {
+            Layout.fillWidth: true
+        }
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            SignInView {
+                anchors.fill: parent
+                visible: win.showSignIn
+                canGoBack: win.addingAccount
+                onClosed: win.addingAccount = false
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                visible: !win.showSignIn
+                spacing: 0
+
+                Rail {
+                    id: rail
+                    visible: !win.narrow || !win.chatOpen
+                    compact: win.narrow
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: win.narrow ? Theme.railCompactWidth : Theme.railWidth
+                    onCalendarRequested: win.openCalendar()
+                }
+                Sidebar {
+                    id: sidebar
+                    visible: !win.narrow || !win.chatOpen
+                    Layout.fillHeight: true
+                    Layout.fillWidth: win.narrow
+                    Layout.preferredWidth: Theme.sidebarWidth
+                    onChosen: (accountId, convId) => win.openConversation(accountId, convId)
+                    onSplitRequested: (accountId, convId) => win.openInSplit(accountId, convId)
+                    onMessageRequested: (accountId, convId, messageId) => win.openMessage(accountId, convId, messageId)
+                    onSettingsRequested: win.openSettings("general")
+                    onAccountsRequested: id => win.openSettings("accounts", id)
+                }
+                Item {
+                    id: panes
+                    visible: !win.narrow || win.chatOpen
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    property real dragRatio: -1
+                    // Share of the width of the first pane, kept so that both panes stay usable.
+                    readonly property real ratio: Math.min(1 - minShare, Math.max(minShare,
+                        dragRatio >= 0 ? dragRatio : App.splitRatio / 100))
+                    readonly property real minShare: Math.min(0.5, Theme.px(300) / Math.max(1, width))
+
+                    MessageView {
+                        id: view0
+                        pane: 0
+                        split: win.splitActive
+                        narrow: win.narrow
+                        height: parent.height
+                        width: win.splitActive ? Math.round(panes.width * panes.ratio) - Math.floor(divider.width / 2) : panes.width
+                        onBackRequested: win.chatOpen = false
+                        onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
+                        onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
+                    }
+                    // The divider: drag it, or focus it and press Left or Right.
+                    Rectangle {
+                        id: divider
+                        visible: win.splitActive
+                        x: view0.width
+                        width: Theme.px(8)
+                        height: parent.height
+                        color: dragArea.pressed || activeFocus ? Theme.accent : dragArea.containsMouse ? Theme.outline : Theme.line
+                        border.width: activeFocus ? 2 : 0
+                        border.color: Theme.focus
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Splitter
+                        Accessible.name: App.tr("view-split-divider", App.revision)
+                        Accessible.description: App.trArgs("view-split-ratio", JSON.stringify({ n: App.splitRatio }), App.revision)
+                        Keys.onLeftPressed: App.setUi("splitRatio", String(App.splitRatio - 5))
+                        Keys.onRightPressed: App.setUi("splitRatio", String(App.splitRatio + 5))
+                        MouseArea {
+                            id: dragArea
+                            anchors.fill: parent
+                            anchors.leftMargin: -Theme.s1
+                            anchors.rightMargin: -Theme.s1
+                            hoverEnabled: true
+                            cursorShape: Qt.SplitHCursor
+                            onPressed: divider.forceActiveFocus()
+                            onPositionChanged: mouse => {
+                                if (pressed)
+                                    panes.dragRatio = panes.mapFromItem(dragArea, mouse.x, 0).x / panes.width
+                            }
+                            onReleased: {
+                                if (panes.dragRatio >= 0)
+                                    App.setUi("splitRatio", String(Math.round(panes.ratio * 100)))
+                                panes.dragRatio = -1
+                            }
+                        }
+                    }
+                    MessageView {
+                        id: view1
+                        pane: 1
+                        split: true
+                        visible: win.splitActive
+                        x: divider.x + divider.width
+                        height: parent.height
+                        width: panes.width - x
+                        onCloseRequested: win.closeSplit()
+                        onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
+                        onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
+                    }
+                }
+            }
+        }
+    }
+    SettingsDialog {
+        id: settings
+        onAddAccountRequested: win.openAddAccount()
+    }
+    SecurityDialog {
+        id: security
+    }
+    MembersDialog {
+        id: members
+        onVerifyRequested: (accountId, personId) => win.openPersonVerification(accountId, personId)
+    }
+    // Verification of another person: opened by the person's click, or by a request of someone
+    // else (never accepted for them: the dialog only offers to accept or decline).
+    VerifyDialog {
+        id: personVerify
+    }
+    Connections {
+        target: App
+        function onVerifyJsonChanged() {
+            const v = Util.parseObject(App.verifyJson)
+            if (v && v.state === "requested" && v.with && !personVerify.opened)
+                personVerify.show(v.account, v.with)
+        }
+    }
+    QuickSwitcher {
+        id: switcher
+        onChosen: (accountId, convId) => win.openConversation(accountId, convId)
+    }
+    ShortcutHelp {
+        id: help
+    }
+    CalendarDialog {
+        id: calendarDialog
+    }
+    ScreenshotHook {
+        window: win
+    }
+}

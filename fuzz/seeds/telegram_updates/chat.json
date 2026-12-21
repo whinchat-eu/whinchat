@@ -1,0 +1,1 @@
+{"@type":"chat","id":-1001234,"title":"Demo channel","type":{"@type":"chatTypeSupergroup","supergroup_id":1,"is_channel":true},"unread_count":3,"notification_settings":{"mute_for":600},"last_message":{"id":1,"date":1700000000,"content":{"@type":"messagePhoto","caption":{"text":"look"}}}}

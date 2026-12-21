@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Checks that the repository is ready for the release of one version.
+#   scripts/check-release-ready.sh [--version X.Y.Z[-pre]] [--release] [--warn-only]
+# Default version: the workspace version. Prints ok / WARN / ERROR lines and exits 1 on
+# any ERROR, unless --warn-only (every ERROR is shown as WARN and the exit status is 0; this
+# is what CI runs, so the list stays visible without blocking). --release also turns the
+# known placeholders (repository URL, screenshot URLs, checksum) into ERRORs.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+VERSION= WARN_ONLY=0 RELEASE=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --version) VERSION=${2:?}; shift 2 ;;
+        --warn-only) WARN_ONLY=1; shift ;;
+        --release) RELEASE=1; shift ;;
+        *) echo "usage: $0 [--version X.Y.Z[-pre]] [--release] [--warn-only]" >&2; exit 2 ;;
+    esac
+done
+errors=0 warnings=0
+ok() { echo "ok     $*"; }
+warn() { echo "WARN   $*"; warnings=$((warnings + 1)); }
+err() {
+    if [ "$WARN_ONLY" = 1 ]; then echo "WARN   $*"; warnings=$((warnings + 1))
+    else echo "ERROR  $*"; errors=$((errors + 1)); fi
+}
+
+# ---- versions ----
+meta=$(cargo metadata --locked --no-deps --format-version 1 2>/dev/null) || meta=
+if [ -z "$meta" ]; then
+    err "cargo metadata --locked failed (Cargo.lock out of date or manifest broken)"
+else
+    versions=$(printf '%s' "$meta" | python3 -I -c '
+import json, sys
+m = json.load(sys.stdin)
+ids = set(m["workspace_members"])
+print("\n".join(sorted({p["version"] for p in m["packages"] if p["id"] in ids})))')
+    [ -n "$VERSION" ] || VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -1)
+    if [ "$(printf '%s\n' "$versions" | wc -l)" = 1 ] && [ "$versions" = "$VERSION" ]; then
+        ok "all workspace crates are at $VERSION"
+    else
+        err "workspace crate versions: $(echo $versions) (expected only $VERSION)"
+    fi
+fi
+[ -n "$VERSION" ] || { echo "no version" >&2; exit 2; }
+case $VERSION in *[!0-9A-Za-z.-]*|"") echo "bad version $VERSION" >&2; exit 2 ;; esac
+if cargo metadata --locked --format-version 1 >/dev/null 2>&1; then ok "Cargo.lock is up to date (cargo metadata --locked)"
+else err "cargo metadata --locked failed with dependencies (Cargo.lock out of date, or no registry access)"; fi
+
+# ---- changelog ----
+if grep -qE "^## \[$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')\]" CHANGELOG.md; then ok "CHANGELOG.md has a section for $VERSION"
+else err "CHANGELOG.md has no '## [$VERSION]' section"; fi
+
+# ---- AppStream ----
+MI=packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml
+rel=$(grep -E "<release [^>]*version=\"$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')\"" "$MI" || true)
+if [ -z "$rel" ]; then err "$MI has no <release> for $VERSION"
+else
+    date=$(printf '%s' "$rel" | sed -n 's/.*date="\([^"]*\)".*/\1/p')
+    if [[ $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$date" +%F 2>/dev/null | grep -qx "$date"; then
+        ok "metainfo release $VERSION dated $date"
+        [[ $date > $(date +%F) ]] && warn "metainfo release date $date is in the future (the owner sets it on release day)"
+    else err "metainfo release date is not a valid YYYY-MM-DD date: '$date'"; fi
+fi
+if command -v appstreamcli >/dev/null; then
+    if appstreamcli validate --no-net "$MI" >/dev/null 2>&1; then ok "appstreamcli validate --no-net"
+    else err "appstreamcli validate --no-net fails on $MI"; fi
+else warn "appstreamcli not installed: metainfo not validated"; fi
+
+# ---- Arch package ----
+PKG=packaging/arch/PKGBUILD
+want_pkgver=${VERSION//-/}
+got_tag=$(bash -c 'source "$1" >/dev/null 2>&1; echo "$_tag"' _ "$PKG")
+got_pkgver=$(bash -c 'source "$1" >/dev/null 2>&1; echo "$pkgver"' _ "$PKG")
+[ "$got_tag" = "$VERSION" ] && ok "PKGBUILD _tag is $VERSION" || err "PKGBUILD _tag is '$got_tag', expected $VERSION"
+[ "$got_pkgver" = "$want_pkgver" ] && ok "PKGBUILD pkgver is $want_pkgver" || err "PKGBUILD pkgver is '$got_pkgver', expected $want_pkgver"
+if grep -q "^sha256sums=('REPLACE_AT_RELEASE')" "$PKG"; then
+    [ "$RELEASE" = 1 ] && err "PKGBUILD checksum is still REPLACE_AT_RELEASE" || warn "PKGBUILD checksum is still REPLACE_AT_RELEASE (scripts/pkgbuild-checksum.sh after the upload)"
+else ok "PKGBUILD has a checksum"; fi
+if [ -f packaging/arch/.SRCINFO ]; then
+    grep -q "pkgver = $want_pkgver\$" packaging/arch/.SRCINFO && ok ".SRCINFO pkgver matches" || err ".SRCINFO pkgver is not $want_pkgver (regenerate: makepkg --printsrcinfo)"
+else err "packaging/arch/.SRCINFO is missing"; fi
+
+# ---- Flatpak ----
+FP=packaging/flatpak/eu.whinchat.Whinchat.yml
+if grep -qE "^[[:space:]]*tag: v?$(printf '%s' "$VERSION" | sed 's/[.]/\\./g')\$" "$FP"; then ok "Flatpak manifest source is the tag v$VERSION"
+else
+    msg="Flatpak manifest does not use a git source with tag v$VERSION (a dir source is for local builds only)"
+    [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"
+fi
+[ -s packaging/flatpak/cargo-sources.json ] && ok "cargo-sources.json present" || err "packaging/flatpak/cargo-sources.json missing"
+
+# ---- placeholders ----
+# Known ones are WARN (ERROR with --release); anything else that looks unfinished is an ERROR.
+scope=(packaging README.md CHANGELOG.md assets/linux)
+known='REPLACE_AT_RELEASE|github\.com/whinchat/whinchat|whinchat\.eu/screenshots'
+k=$(git grep -nIE "$known" -- "${scope[@]}" ':!packaging/arch/.SRCINFO' 2>/dev/null || true)
+if [ -n "$k" ]; then
+    n=$(printf '%s\n' "$k" | wc -l)
+    if [ "$RELEASE" = 1 ]; then err "$n known placeholders left:"; else warn "$n known placeholders left (owner: scripts/set-repository-url.sh, real screenshots, checksum):"; fi
+    printf '%s\n' "$k" | cut -c1-150 | sed 's/^/         /'
+else ok "no known placeholder left"; fi
+u=$(git grep -nIE 'TODO|FIXME|PLACEHOLDER|example\.org/owner' -- "${scope[@]}" 2>/dev/null || true)
+if [ -n "$u" ]; then err "unfinished markers:"; printf '%s\n' "$u" | cut -c1-150 | sed 's/^/         /'; else ok "no TODO/FIXME/PLACEHOLDER in the release files"; fi
+if grep -q 'UPDATE_REPO: &str = "' crates/whinchat-gui/src/core/update.rs; then
+    r=$(sed -n 's/.*UPDATE_REPO: &str = "\(.*\)";/\1/p' crates/whinchat-gui/src/core/update.rs)
+    warn "update check asks the releases of '$r' (UPDATE_REPO in crates/whinchat-gui/src/core/update.rs): set the public slug on release"
+fi
+
+# ---- licences and supply chain ----
+for f in LICENSE THIRD-PARTY-LICENSES.md assets/branding/LICENSE; do
+    [ -s "$f" ] && ok "$f present" || err "$f missing or empty"
+done
+[ -f packaging/release-signing-key.pub ] && ok "packaging/release-signing-key.pub present" || err "packaging/release-signing-key.pub missing"
+if [ -f packaging/release-signing-key.pub ] && ! grep -qvE '^[[:space:]]*(#|$)' packaging/release-signing-key.pub; then
+    msg="packaging/release-signing-key.pub is still the placeholder (the owner adds the public key)"
+    [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"
+fi
+[ -f deny.toml ] && ok "deny.toml present" || err "deny.toml missing"
+grep -q "cargo-deny-action" .github/workflows/ci.yml 2>/dev/null && grep -q "cargo audit" .github/workflows/ci.yml && ok "CI runs cargo deny and cargo audit" || err "CI does not run cargo deny and cargo audit"
+
+echo
+echo "release readiness for $VERSION: $errors error(s), $warnings warning(s)"
+[ "$errors" -eq 0 ]

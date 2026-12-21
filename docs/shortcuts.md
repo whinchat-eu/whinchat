@@ -1,0 +1,59 @@
+# Keyboard shortcuts
+
+The shortcuts are fixed (they cannot be changed). The same list is in the app:
+Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
+
+| Keys | What it does |
+|---|---|
+| Ctrl+K | Quick switcher: type a few letters of a conversation, its account or its last message (fuzzy, all accounts). Up and Down choose, Enter opens it in the pane you work in, Esc closes. While it is open it shows the area "All"; closing it without a choice puts your area back |
+| Ctrl+F | Search conversations and saved messages: type three or more characters to search the saved messages of all accounts (Down moves to the results, Enter opens the message); fewer filter the conversation list |
+| Ctrl+, | Open the settings |
+| Ctrl+/ or ? | Show the shortcuts (`?` only when no text field has the focus) |
+| Esc | Close a dialog or the quick switcher; in a narrow window leave the history and go back to the list |
+| Alt+Up, Alt+Down | Previous or next conversation in the list (in the pane you work in) |
+| Ctrl+Shift+U | Next conversation with unread messages (muted ones are skipped) |
+| Ctrl+1 to Ctrl+9 | Switch area: 1 is All, 2 the first area, and so on |
+| F6, Shift+F6 | Move the focus between areas, list, messages and composer (and the same of the second pane); Tab moves within a part |
+| Enter | Send the message (default) |
+| Shift+Enter | New line (default) |
+| Ctrl+Enter | Send the message; always works. With the setting "Ctrl+Enter sends" Enter breaks the line instead |
+| Ctrl+Up, Ctrl+Down | In the message list: choose the previous or next message (the message cursor). Then Enter or the menu key opens its menu (reply, edit, react, copy, save a file, open a link, delete), R replies, E edits your own message, Delete deletes it (after a question), Esc leaves the cursor |
+| Ctrl+B, Ctrl+I, Ctrl+E | In the composer: bold, italic and code around the selection (or an empty pair to type into) |
+| @ and a name | In the composer: a list of people appears; Up and Down choose, Enter or Tab inserts the name, Esc closes the list |
+| Esc | In the composer while you answer or edit a message: cancel it |
+| Ctrl+Alt+Right | Open the highlighted conversation of the list in the split view (second pane) |
+| Ctrl+Alt+Left | Close the split view |
+| Left, Right | Move the divider of the split view by 5 % (divider focused with Tab) |
+| Shift+F10 or Menu key | Context menu of the focused conversation ("Open in split view") |
+
+The buttons beside the composer (attach a file, emoji) and in the message list can be
+reached with Tab (composer) or through the message menu (list); the emoji picker has a
+search field, arrow keys in the grid, Enter inserts, Esc closes.
+
+New conversation (Ctrl+N) is not offered: the backend contract has no way to
+start a conversation yet.
+
+## Calendar
+
+The calendar view is read only and lists the appointments of all accounts that
+have a calendar. Open it with the calendar button in the rail or Ctrl+Shift+K.
+
+| Key | Action |
+|-----|--------|
+| Ctrl+Shift+K | Open the calendar |
+| Left, Right | Previous / next week or day range |
+| T | Jump to today |
+| W, A | Week view, agenda view |
+| Up, Down | Move through the appointments |
+| F5 | Read the calendars again |
+| Esc | Close the calendar (dialog default) |
+
+## Split view
+
+Two conversations side by side, also of different accounts. Open one with the
+context menu of a list row ("Open in split view") or Ctrl+Alt+Right. The pane you
+work in (focus, click, F6) carries an accent bar in its header; a conversation
+chosen in the list opens in that pane. Only the conversation in the pane you work
+in counts as read. Below a window width of 980 px (scaled with the text size) the
+window shows the single view again. The settings keep whether the split view is on
+and the width ratio, not the conversations.

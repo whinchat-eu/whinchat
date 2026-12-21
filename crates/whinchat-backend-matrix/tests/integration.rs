@@ -1,0 +1,1088 @@
+// SPDX-FileCopyrightText: Copyright the Whinchat contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Integration tests against the local Synapse test instance
+//! (`scripts/matrix-instance.sh`; run all with `sh scripts/matrix-integration.sh`).
+//! Ignored by default; without the instance's env file they skip. They trust
+//! only the instance's generated CA.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use futures::StreamExt;
+use whinchat_backend_matrix::MatrixBackend;
+use whinchat_backend_matrix::test_support::{TestFactory, backend};
+use whinchat_protocol::{
+    AccountId, AccountKind, AttachmentSource, AttachmentUpload, Backend, BackendFactory, BoxStream,
+    ConnectionState, ConversationId, ConversationKind, ErrorKind, Event, Mention, OutgoingMessage,
+    Presence, PrivacySettings, ReactionAction, SecurityPolicy, SignInMethod, Verification,
+    VerificationState, option,
+};
+
+struct Instance {
+    url: String,
+    ca: Vec<u8>,
+    users: HashMap<String, (String, String, String)>,
+}
+
+/// The instance's settings, or `None` (the test skips) without its env file.
+fn instance() -> Option<Instance> {
+    let path = std::env::var_os("WHINCHAT_MATRIX_ENV").map_or_else(
+        || {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/matrix-instance/matrix.env")
+        },
+        Into::into,
+    );
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("skipped: no Matrix test instance env file");
+        return None;
+    };
+    let vars: HashMap<&str, &str> = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .collect();
+    let ca = std::fs::read(vars.get("WHINCHAT_MATRIX_CA")?).ok()?;
+    // erin (the key backup test) is optional: an older instance has none.
+    let users = ["alice", "bob", "carol", "dave", "erin"]
+        .into_iter()
+        .filter_map(|u| {
+            let k = u.to_uppercase();
+            let get = |f: &str| {
+                vars.get(format!("WHINCHAT_MATRIX_{k}_{f}").as_str())
+                    .map(|v| (*v).to_string())
+            };
+            Some((u.to_string(), (get("USER")?, get("PASSWORD")?, get("ID")?)))
+        })
+        .collect::<HashMap<_, _>>();
+    if users.len() < 4 {
+        return None;
+    }
+    Some(Instance {
+        url: (*vars.get("WHINCHAT_MATRIX_URL")?).to_string(),
+        ca,
+        users,
+    })
+}
+
+macro_rules! instance {
+    () => {
+        match instance() {
+            Some(i) => i,
+            None => return,
+        }
+    };
+}
+
+fn scratch(what: &str) -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "matrix-it-{what}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+impl Instance {
+    fn backend(&self, profile: &str, policy: SecurityPolicy) -> MatrixBackend {
+        backend(
+            profile,
+            &self.url,
+            policy,
+            Some(&self.ca),
+            Some(scratch(profile)),
+        )
+        .unwrap()
+    }
+
+    /// A signed-in backend for alice or bob.
+    async fn login(&self, name: &str) -> (MatrixBackend, AccountId) {
+        let b = self.backend(&format!("it-{name}"), SecurityPolicy::default());
+        let (user, pw, _) = &self.users[name];
+        let acc = b
+            .sign_in_with_password(user, pw, AccountKind::Personal)
+            .await
+            .unwrap();
+        (b, acc.id)
+    }
+
+    async fn alice(&self) -> (MatrixBackend, AccountId) {
+        self.login("alice").await
+    }
+
+    async fn bob(&self) -> (MatrixBackend, AccountId) {
+        self.login("bob").await
+    }
+
+    fn id(&self, name: &str) -> AccountId {
+        AccountId(self.users[name].2.clone())
+    }
+}
+
+fn unique(what: &str) -> String {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    format!("{what} {}-{}", std::process::id(), t.as_nanos())
+}
+
+async fn room(b: &MatrixBackend, me: &AccountId, title: &str) -> ConversationId {
+    let list = b.conversations(me, 100).await.unwrap();
+    list.into_iter()
+        .find(|c| c.title == title)
+        .unwrap_or_else(|| panic!("no room {title}"))
+        .id
+}
+
+async fn wait_for(s: &mut BoxStream<'static, Event>, mut f: impl FnMut(&Event) -> bool) -> Event {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while let Some(e) = s.next().await {
+            if f(&e) {
+                return e;
+            }
+        }
+        panic!("the stream ended");
+    })
+    .await
+    .expect("event did not arrive in time")
+}
+
+/// Starts the event stream and waits until the first sync is done.
+async fn stream(b: &MatrixBackend, me: &AccountId) -> BoxStream<'static, Event> {
+    let mut s = b.events(me).await.unwrap();
+    wait_for(&mut s, |e| {
+        matches!(e, Event::Connection(ConnectionState::Connected))
+    })
+    .await;
+    s
+}
+
+fn text_event(text: &str) -> impl FnMut(&Event) -> bool + '_ {
+    move |e| matches!(e, Event::Message(m) if m.text == text)
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn sign_in_and_out() {
+    let i = instance!();
+    let b = i.backend("it-login", SecurityPolicy::default());
+    let (user, pw, id) = i.users["alice"].clone();
+    assert!(b.accounts().await.unwrap().is_empty());
+    // The browser and device-code methods are not offered.
+    let e = b
+        .begin_sign_in(SignInMethod::Browser, AccountKind::Personal)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Unsupported);
+    let e = b
+        .sign_in_with_password(&user, "not the password", AccountKind::Personal)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::PermissionDenied);
+    assert!(!e.message().contains("not the password"));
+    let acc = b
+        .sign_in_with_password(&user, &pw, AccountKind::Personal)
+        .await
+        .unwrap();
+    assert_eq!(
+        (acc.id.0.as_str(), acc.display_name.as_str()),
+        (id.as_str(), "Demo alice")
+    );
+    assert_eq!(b.accounts().await.unwrap(), vec![acc.clone()]);
+    // A second sign-in on the same instance is refused.
+    assert_eq!(
+        b.sign_in_with_password(&user, &pw, AccountKind::Personal)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Conflict
+    );
+    let caps = b.capabilities();
+    assert!(caps.password_sign_in && caps.device_verification && caps.edit_messages);
+    b.sign_out(&acc.id).await.unwrap();
+    assert!(b.accounts().await.unwrap().is_empty());
+    assert!(
+        b.conversations(&acc.id, 5)
+            .await
+            .unwrap_err()
+            .needs_sign_in()
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn rooms_and_history() {
+    let i = instance!();
+    let (a, me) = i.alice().await;
+    let list = a.conversations(&me, 100).await.unwrap();
+    let kind = |t: &str| list.iter().find(|c| c.title == t).unwrap().kind;
+    assert_eq!(kind("Demo Group"), ConversationKind::Group);
+    assert_eq!(kind("Demo direct"), ConversationKind::Direct);
+    assert_eq!(kind("Demo Secret"), ConversationKind::Group);
+    assert!(
+        list.windows(2)
+            .all(|w| w[0].last_activity_ms >= w[1].last_activity_ms)
+    );
+    assert_eq!(a.conversations(&me, 1).await.unwrap().len(), 1);
+    // A room without encryption says so; the encrypted one is checked in the
+    // verification test.
+    let sec = a
+        .security(&me, Some(&room(&a, &me, "Demo Group").await))
+        .await
+        .unwrap();
+    assert!(!sec.end_to_end.enabled);
+    assert_eq!(sec.end_to_end.verification, Verification::NotApplicable);
+
+    // Other tests keep adding to "Demo Group", so the seed messages fall out of
+    // the newest page: send three and look for those at its end.
+    let g = room(&a, &me, "Demo Group").await;
+    let sent = [
+        unique("history one"),
+        unique("history two"),
+        unique("history three"),
+    ];
+    for t in &sent {
+        a.send_message(&me, &g, t).await.unwrap();
+    }
+    let m = a.messages(&me, &g, 50).await.unwrap();
+    let texts: Vec<&str> = m.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts[texts.len() - 3..], [&*sent[0], &*sent[1], &*sent[2]]);
+    let last = &m[m.len() - 3];
+    assert!(last.from_me && last.sender.name == "Demo alice");
+    assert!(m.windows(2).all(|w| w[0].sent_at_ms <= w[1].sent_at_ms));
+    assert_eq!(a.messages(&me, &g, 2).await.unwrap().len(), 2);
+    let preview = list.iter().find(|c| c.id == g).unwrap().preview.clone();
+    assert!(preview.is_some());
+    // Unknown conversation and wrong account.
+    assert_eq!(
+        a.messages(&me, &ConversationId("!nope:localhost".into()), 5)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        a.conversations(&AccountId("@other:localhost".into()), 5)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn send_receive_reply_and_mention() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let gb = room(&b, &bme, "Demo Group").await;
+    assert_eq!(g, gb);
+    let mut sa = stream(&a, &ame).await;
+    let mut sb = stream(&b, &bme).await;
+
+    let ping = unique("ping");
+    b.send_message(&bme, &g, &ping).await.unwrap();
+    let Event::Message(m) = wait_for(&mut sa, text_event(&ping)).await else {
+        unreachable!()
+    };
+    assert_eq!((m.sender.name.as_str(), m.from_me), ("Demo bob", false));
+    assert_eq!(m.conversation, g);
+    // bob's own message comes back to him as his.
+    let Event::Message(own) = wait_for(&mut sb, text_event(&ping)).await else {
+        unreachable!()
+    };
+    assert!(own.from_me);
+
+    let answer = unique("pong");
+    a.send_message_with(
+        &ame,
+        &g,
+        &OutgoingMessage {
+            text: format!("{answer} Demo bob"),
+            reply_to: Some(m.id.clone()),
+            mentions: vec![Mention {
+                start: answer.chars().count() + 1,
+                len: 8,
+                account_or_user_id: i.id("bob"),
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    let Event::Message(r) = wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Message(m) if m.text.starts_with(&answer)),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    let q = r.reply_to.expect("a reply");
+    assert_eq!(q.id, m.id);
+    assert_eq!(q.sender_name.as_deref(), Some("Demo bob"));
+    assert!(q.preview.unwrap().starts_with("ping "));
+    assert_eq!(r.mentions.len(), 1);
+    assert_eq!(r.mentions[0].account_or_user_id, i.id("bob"));
+    // Bad requests.
+    assert_eq!(
+        a.send_message(&ame, &g, "  ").await.unwrap_err().kind(),
+        ErrorKind::InvalidInput
+    );
+    let outside = OutgoingMessage {
+        text: "x".into(),
+        mentions: vec![Mention {
+            start: 5,
+            len: 3,
+            account_or_user_id: i.id("bob"),
+        }],
+        ..OutgoingMessage::default()
+    };
+    assert_eq!(
+        a.send_message_with(&ame, &g, &outside)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn edit_redact_and_react() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let mut sa = stream(&a, &ame).await;
+    let mut sb = stream(&b, &bme).await;
+
+    let first = unique("draft");
+    a.send_message(&ame, &g, &first).await.unwrap();
+    let Event::Message(m) = wait_for(&mut sb, text_event(&first)).await else {
+        unreachable!()
+    };
+
+    let second = unique("final");
+    a.edit_message(&ame, &g, &m.id, &second, &[]).await.unwrap();
+    let Event::MessageEdited(e) = wait_for(&mut sb, |e| matches!(e, Event::MessageEdited(_))).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (e.id.clone(), e.text.as_str(), e.edited),
+        (m.id.clone(), second.as_str(), true)
+    );
+    // Someone else's message cannot be edited.
+    assert_eq!(
+        b.edit_message(&bme, &g, &m.id, "mine now", &[])
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
+
+    b.react(&bme, &g, &m.id, "👍", ReactionAction::Add)
+        .await
+        .unwrap();
+    let Event::ReactionsChanged { reactions, .. } =
+        wait_for(&mut sa, |e| matches!(e, Event::ReactionsChanged { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            reactions[0].emoji.as_str(),
+            reactions[0].count,
+            reactions[0].mine
+        ),
+        ("👍", 1, false)
+    );
+    // The reaction can only be taken back once bob's own sync has brought it in.
+    wait_for(
+        &mut sb,
+        |e| matches!(e, Event::ReactionsChanged { reactions, .. } if reactions.iter().any(|r| r.mine)),
+    )
+    .await;
+    // The history shows the edit and the reaction.
+    let hist = a.messages(&ame, &g, 20).await.unwrap();
+    let h = hist.iter().find(|x| x.id == m.id).unwrap();
+    assert_eq!(
+        (h.text.as_str(), h.edited, h.reactions.len()),
+        (second.as_str(), true, 1)
+    );
+    b.react(&bme, &g, &m.id, "👍", ReactionAction::Remove)
+        .await
+        .unwrap();
+    let Event::ReactionsChanged { reactions, .. } = wait_for(
+        &mut sa,
+        |e| matches!(e, Event::ReactionsChanged { reactions, .. } if reactions.is_empty()),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(reactions.is_empty());
+
+    a.delete_message(&ame, &g, &m.id).await.unwrap();
+    let Event::MessageDeleted { message, .. } =
+        wait_for(&mut sb, |e| matches!(e, Event::MessageDeleted { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(message, m.id);
+    let hist = b.messages(&bme, &g, 20).await.unwrap();
+    let h = hist.iter().find(|x| x.id == m.id).unwrap();
+    assert!(h.deleted && h.text.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn encrypted_room_round_trip_and_verification() {
+    let i = instance!();
+    let (a, ame) = i.login("carol").await;
+    let (b, bme) = i.login("dave").await;
+    let secret = room(&a, &ame, "Demo Secret").await;
+    let mut sa = stream(&a, &ame).await;
+    let mut sb = stream(&b, &bme).await;
+
+    // Encrypted at rest and in transit; the keys of bob are not verified yet.
+    let sec = a.security(&ame, Some(&secret)).await.unwrap();
+    assert!(sec.transport.secure && sec.transport.tls_version.as_deref() == Some("TLS 1.3"));
+    assert!(sec.end_to_end.enabled);
+    assert_eq!(sec.end_to_end.method.as_deref(), Some("Megolm/Olm"));
+    assert_eq!(sec.end_to_end.verification, Verification::Unverified);
+
+    let hello = unique("secret hello");
+    a.send_message(&ame, &secret, &hello).await.unwrap();
+    let Event::Message(m) = wait_for(&mut sb, text_event(&hello)).await else {
+        unreachable!()
+    };
+    assert_eq!(
+        (m.sender.name.as_str(), m.conversation.clone()),
+        ("Demo carol", secret.clone())
+    );
+    let back = unique("secret back");
+    b.send_message(&bme, &secret, &back).await.unwrap();
+    wait_for(&mut sa, text_event(&back)).await;
+    // The history of an encrypted room is readable by both.
+    let hist = b.messages(&bme, &secret, 10).await.unwrap();
+    assert!(hist.iter().any(|x| x.text == hello) && hist.iter().any(|x| x.text == back));
+
+    // The member list shows dave with unverified keys, the own account not.
+    let members = a.list_members(&ame, &secret).await.unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].person.id, bme);
+    assert_eq!(members[0].verification, Verification::Unverified);
+    // Emoji verification of alice and bob.
+    let id = a.start_verification(&ame, &bme).await.unwrap();
+    let ev = wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Verification(v) if v.state == VerificationState::Requested),
+    )
+    .await;
+    let Event::Verification(req) = ev else {
+        unreachable!()
+    };
+    assert_eq!(
+        (req.id.clone(), req.with.clone()),
+        (id.clone(), ame.clone())
+    );
+    b.accept_verification(&bme, &id).await.unwrap();
+    let Event::Verification(ea) = wait_for(&mut sa, |e| {
+        matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    let Event::Verification(eb) = wait_for(&mut sb, |e| {
+        matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    let (VerificationState::EmojisReady(xa), VerificationState::EmojisReady(xb)) =
+        (ea.state, eb.state)
+    else {
+        unreachable!()
+    };
+    assert_eq!(xa.len(), 7);
+    assert_eq!(xa, xb);
+    assert_eq!(a.verification_emojis(&ame, &id).await.unwrap(), xa);
+    a.confirm_verification(&ame, &id, true).await.unwrap();
+    b.confirm_verification(&bme, &id, true).await.unwrap();
+    wait_for(
+        &mut sa,
+        |e| matches!(e, Event::Verification(v) if v.state == VerificationState::Done),
+    )
+    .await;
+    wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Verification(v) if v.state == VerificationState::Done),
+    )
+    .await;
+    // The signature of dave's keys is uploaded and read back a moment later.
+    let mut seen = Verification::Unverified;
+    for _ in 0..40 {
+        seen = a
+            .security(&ame, Some(&secret))
+            .await
+            .unwrap()
+            .end_to_end
+            .verification;
+        if seen == Verification::Verified {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert_eq!(seen, Verification::Verified);
+    let members = a.list_members(&ame, &secret).await.unwrap();
+    assert_eq!(members[0].verification, Verification::Verified);
+    // Unknown verification ids.
+    let nope = whinchat_protocol::VerificationId("nope".into());
+    assert_eq!(
+        a.cancel_verification(&ame, &nope).await.unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn the_key_backup_is_opt_in_and_restores_on_a_second_device() {
+    use whinchat_protocol::{KeyBackupState, RecoveryKey};
+    let i = instance!();
+    if !i.users.contains_key("erin") {
+        eprintln!("skipped: the instance has no user erin (run `down`, `up`)");
+        return;
+    }
+    let (a, ame) = i.login("erin").await;
+    assert!(a.capabilities().key_backup);
+    // Nothing is backed up until the person asks.
+    assert_eq!(
+        a.key_backup_state(&ame).await.unwrap(),
+        KeyBackupState::Disabled
+    );
+    let key = a.enable_key_backup(&ame).await.unwrap();
+    assert!(key.expose().len() > 20);
+    assert!(!format!("{key:?}").contains(key.expose()));
+    assert_eq!(
+        a.key_backup_state(&ame).await.unwrap(),
+        KeyBackupState::Enabled
+    );
+    // A second backup would replace the first: refused.
+    assert_eq!(
+        a.enable_key_backup(&ame).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+
+    // A new device lacks the secrets until the recovery key restores them.
+    let b = i.backend("it-erin-2", SecurityPolicy::default());
+    let (user, pw, _) = &i.users["erin"];
+    b.sign_in_with_password(user, pw, AccountKind::Personal)
+        .await
+        .unwrap();
+    // The event stream keeps the sync running (and the recovery state fresh).
+    let _events = stream(&b, &ame).await;
+    let mut state = KeyBackupState::Unknown;
+    for _ in 0..40 {
+        state = b.key_backup_state(&ame).await.unwrap();
+        if state == KeyBackupState::Incomplete {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(state, KeyBackupState::Incomplete);
+    let wrong =
+        RecoveryKey::new("EsTc 1234 5678 9abc def0 1234 5678 9abc def0 1234 5678 9abc".into());
+    assert_eq!(
+        b.restore_key_backup(&ame, &wrong).await.unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        b.restore_key_backup(&ame, &RecoveryKey::new(String::new()))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    b.restore_key_backup(&ame, &key).await.unwrap();
+    assert_eq!(
+        b.key_backup_state(&ame).await.unwrap(),
+        KeyBackupState::Enabled
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn a_verification_can_be_declined() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let mut sa = stream(&a, &ame).await;
+    let mut sb = stream(&b, &bme).await;
+    let id = a.start_verification(&ame, &bme).await.unwrap();
+    wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Verification(v) if v.state == VerificationState::Requested),
+    )
+    .await;
+    b.cancel_verification(&bme, &id).await.unwrap();
+    wait_for(&mut sa, |e| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::Cancelled { .. }))).await;
+    assert_eq!(
+        a.verification_emojis(&ame, &id).await.unwrap_err().kind(),
+        ErrorKind::Conflict
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn unread_counts_and_mark_read() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let mut sa = stream(&a, &ame).await;
+    let before = a
+        .conversations(&ame, 50)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == g)
+        .unwrap()
+        .unread;
+    for n in 0..2 {
+        b.send_message(&bme, &g, &unique(&format!("unread {n}")))
+            .await
+            .unwrap();
+    }
+    let want = before + 2;
+    let Event::Unread { count, .. } = wait_for(
+        &mut sa,
+        |e| matches!(e, Event::Unread { conversation, count } if *conversation == g && *count >= want),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(count >= want);
+    // Read receipts are off by default (private receipt): the unread count
+    // still goes to zero.
+    a.mark_read(&ame, &g).await.unwrap();
+    wait_for(
+        &mut sa,
+        |e| matches!(e, Event::Unread { conversation, count: 0 } if *conversation == g),
+    )
+    .await;
+    let now = a.conversations(&ame, 50).await.unwrap();
+    assert_eq!(now.iter().find(|c| c.id == g).unwrap().unread, 0);
+    // With read receipts allowed the public receipt works as well.
+    a.set_privacy(
+        &ame,
+        &PrivacySettings {
+            read_receipts: true,
+            ..PrivacySettings::default()
+        },
+    )
+    .await
+    .unwrap();
+    b.send_message(&bme, &g, &unique("again")).await.unwrap();
+    wait_for(
+        &mut sa,
+        |e| matches!(e, Event::Unread { conversation, count } if *conversation == g && *count > 0),
+    )
+    .await;
+    a.mark_read(&ame, &g).await.unwrap();
+    wait_for(
+        &mut sa,
+        |e| matches!(e, Event::Unread { conversation, count: 0 } if *conversation == g),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn typing_is_reported() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let mut sa = stream(&a, &ame).await;
+    // bob types: the trait has no outgoing typing, so use the client API.
+    let (_, pw, bob_id) = i.users["bob"].clone();
+    let http = reqwest::Client::builder()
+        .add_root_certificate(reqwest::Certificate::from_pem(&i.ca).unwrap())
+        .no_proxy()
+        .build()
+        .unwrap();
+    let login: serde_json::Value = http
+        .post(format!("{}/_matrix/client/v3/login", i.url))
+        .json(&serde_json::json!({"type": "m.login.password",
+            "identifier": {"type": "m.id.user", "user": "bob"}, "password": pw}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = login["access_token"].as_str().unwrap().to_string();
+    let url = format!(
+        "{}/_matrix/client/v3/rooms/{}/typing/{}",
+        i.url,
+        g.0.replace('!', "%21").replace(':', "%3A"),
+        bob_id.replace('@', "%40").replace(':', "%3A")
+    );
+    for (typing, active) in [(true, true), (false, false)] {
+        let body = if typing {
+            serde_json::json!({"typing": true, "timeout": 10000})
+        } else {
+            serde_json::json!({"typing": false})
+        };
+        let r = http
+            .put(&url)
+            .bearer_auth(&token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success());
+        let Event::Typing {
+            sender,
+            conversation,
+            ..
+        } = wait_for(
+            &mut sa,
+            |e| matches!(e, Event::Typing { active: a, .. } if *a == active),
+        )
+        .await
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (sender.name.as_str(), conversation),
+            ("Demo bob", g.clone())
+        );
+    }
+    let _ = http
+        .post(format!("{}/_matrix/client/v3/logout", i.url))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn attachments_up_and_down() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let mut sb = stream(&b, &bme).await;
+    for title in ["Demo Group", "Demo Secret"] {
+        let g = room(&a, &ame, title).await;
+        // A small file inline.
+        let small: Vec<u8> = (0..5000u32).map(|n| (n % 251) as u8).collect();
+        let name = format!("small-{}.bin", std::process::id());
+        a.send_attachment(
+            &ame,
+            &g,
+            &AttachmentUpload {
+                name: name.clone(),
+                mime: "application/octet-stream".into(),
+                size: small.len() as u64,
+                bytes_source: AttachmentSource::Inline(small.clone()),
+            },
+        )
+        .await
+        .unwrap();
+        let Event::Message(m) = wait_for(
+            &mut sb,
+            |e| matches!(e, Event::Message(m) if m.attachments == [name.clone()]),
+        )
+        .await
+        else {
+            unreachable!()
+        };
+        let att = &m.attachment_info[0];
+        assert_eq!(
+            (att.size, att.mime.as_str()),
+            (Some(5000), "application/octet-stream")
+        );
+        let got = download(&b, &bme, &g, &att.id, u64::MAX).await.unwrap();
+        assert_eq!(got, small, "{title}");
+
+        // A larger file by path from the staging folder, several chunks.
+        let big: Vec<u8> = (0..200_000u32).map(|n| (n % 253) as u8).collect();
+        let dir = a.staging_dir().expect("a staging folder");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("big.bin");
+        std::fs::write(&file, &big).unwrap();
+        let bigname = format!("big-{}.bin", std::process::id());
+        a.send_attachment(
+            &ame,
+            &g,
+            &AttachmentUpload {
+                name: bigname.clone(),
+                mime: String::new(),
+                size: big.len() as u64,
+                bytes_source: AttachmentSource::Path(file.to_string_lossy().into_owned()),
+            },
+        )
+        .await
+        .unwrap();
+        let Event::Message(m) = wait_for(
+            &mut sb,
+            |e| matches!(e, Event::Message(m) if m.attachments == [bigname.clone()]),
+        )
+        .await
+        else {
+            unreachable!()
+        };
+        let id = &m.attachment_info[0].id;
+        assert_eq!(download(&b, &bme, &g, id, u64::MAX).await.unwrap(), big);
+        // The caller's limit applies before anything moves.
+        let e = b.fetch_attachment(&bme, &g, id, 1000).await.err().unwrap();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        // The message in the history carries the file as well.
+        let hist = b.messages(&bme, &g, 10).await.unwrap();
+        assert!(hist.iter().any(|x| x.attachments == [bigname.clone()]));
+    }
+}
+
+async fn download(
+    b: &MatrixBackend,
+    me: &AccountId,
+    conv: &ConversationId,
+    id: &whinchat_protocol::AttachmentId,
+    max: u64,
+) -> Result<Vec<u8>, whinchat_protocol::Error> {
+    let mut s = b.fetch_attachment(me, conv, id, max).await?;
+    let mut out = Vec::new();
+    while let Some(c) = s.next().await {
+        let c = c?;
+        assert_eq!(c.offset, out.len() as u64);
+        assert!(c.data.len() <= whinchat_protocol::CHUNK_BYTES);
+        out.extend_from_slice(&c.data);
+    }
+    Ok(out)
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn uploads_stay_inside_the_staging_folder() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let dir = a.staging_dir().unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let outside = scratch("outside").join("secret.txt");
+    std::fs::write(&outside, b"not for upload").unwrap();
+    let upload = |path: &std::path::Path, size: u64| AttachmentUpload {
+        name: "x.txt".into(),
+        mime: "text/plain".into(),
+        size,
+        bytes_source: AttachmentSource::Path(path.to_string_lossy().into_owned()),
+    };
+    let kind = |r: Result<(), whinchat_protocol::Error>| r.unwrap_err().kind();
+    assert_eq!(
+        kind(a.send_attachment(&ame, &g, &upload(&outside, 14)).await),
+        ErrorKind::PermissionDenied
+    );
+    // A link inside the folder that points out of it.
+    #[cfg(unix)]
+    {
+        let link = dir.join("link.txt");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert_eq!(
+            kind(a.send_attachment(&ame, &g, &upload(&link, 14)).await),
+            ErrorKind::PermissionDenied
+        );
+    }
+    assert_eq!(
+        kind(
+            a.send_attachment(&ame, &g, &upload(&dir.join("../../x"), 1))
+                .await
+        ),
+        ErrorKind::PermissionDenied
+    );
+    // Over the limit: refused before anything is read.
+    let over = AttachmentUpload {
+        size: a.capabilities().max_attachment_bytes + 1,
+        ..upload(&outside, 0)
+    };
+    assert_eq!(
+        kind(a.send_attachment(&ame, &g, &over).await),
+        ErrorKind::InvalidInput
+    );
+    let bad_name = AttachmentUpload {
+        name: "../evil".into(),
+        ..upload(&outside, 14)
+    };
+    assert_eq!(
+        kind(a.send_attachment(&ame, &g, &bad_name).await),
+        ErrorKind::InvalidInput
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn the_policy_blocks_plain_http() {
+    let i = instance!();
+    // http:// without the policy's permission: refused before anything is sent.
+    let http_url = i.url.replacen("https://", "http://", 1);
+    let e =
+        MatrixBackend::with_server("it-http", &http_url, SecurityPolicy::default()).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InsecureConnection);
+    // Allowed by the policy it builds, but a TLS port does not speak http.
+    let lax = SecurityPolicy {
+        allow_unprotected: true,
+        ..SecurityPolicy::default()
+    };
+    let b = backend("it-http", &http_url, lax, Some(&i.ca), None).unwrap();
+    let (user, pw, _) = &i.users["alice"];
+    let e = b
+        .sign_in_with_password(user, pw, AccountKind::Personal)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(e.kind(), ErrorKind::Network | ErrorKind::Service),
+        "{e:?}"
+    );
+    // The data sheet lists exactly the homeserver.
+    let sheet = b.data_sheet();
+    assert!(sheet.lists("localhost") && !sheet.lists("matrix.org"));
+    assert!(sheet.flows.iter().all(|f| !f.third_party));
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn transport_security_is_reported_and_enforced() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let info = a.security(&ame, None).await.unwrap();
+    assert!(info.transport.secure);
+    assert_eq!(info.transport.tls_version.as_deref(), Some("TLS 1.3"));
+    assert!(info.transport.key_exchange.is_some());
+    assert_eq!(info.transport.host, "localhost");
+    let quantum = SecurityPolicy {
+        require_quantum_safe: true,
+        ..SecurityPolicy::default()
+    };
+    a.set_security_policy(&ame, &quantum).await.unwrap();
+    let r = a.conversations(&ame, 5).await;
+    if info.transport.post_quantum {
+        assert!(r.is_ok());
+    } else {
+        assert_eq!(r.unwrap_err().kind(), ErrorKind::InsecureConnection);
+    }
+    a.set_security_policy(&ame, &SecurityPolicy::default())
+        .await
+        .unwrap();
+    assert!(a.conversations(&ame, 5).await.is_ok());
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn presence_follows_the_privacy_settings() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    // Until the settings arrive the backend is restrictive: no presence.
+    assert_eq!(
+        a.set_presence(&ame, Some(Presence::Available))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
+    a.set_privacy(&ame, &PrivacySettings::default())
+        .await
+        .unwrap();
+    // What reads back is the server's business: Synapse counts a syncing user as
+    // online whatever was set (it flips the state back on its own schedule), so
+    // only that every state is accepted and the answer is a known state is checked.
+    for p in [Presence::Offline, Presence::Away, Presence::Available] {
+        a.set_presence(&ame, Some(p)).await.unwrap();
+        assert_ne!(a.presence(&ame).await.unwrap(), Presence::Unknown);
+    }
+    let mut off = PrivacySettings::default();
+    off.disabled_features.insert("presence".into());
+    a.set_privacy(&ame, &off).await.unwrap();
+    assert_eq!(
+        a.set_presence(&ame, None).await.unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn people_are_found_by_name() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let found = a.search_people(&ame, "bob", 5).await.unwrap();
+    assert!(
+        found
+            .iter()
+            .any(|p| p.id == i.id("bob") && p.display_name == "Demo bob")
+    );
+    assert!(a.search_people(&ame, "  ", 5).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn a_restarted_instance_finds_its_sign_in() {
+    let i = instance!();
+    let dir = scratch("restart");
+    let f = TestFactory::new(dir.clone(), Some(&i.ca)).unwrap();
+    let mut opts = std::collections::BTreeMap::new();
+    opts.insert(option::SERVER.to_string(), i.url.clone());
+    let (user, pw, id) = i.users["alice"].clone();
+    let first = f.create_with("acct-1", &opts).unwrap();
+    let acc = first
+        .sign_in_with_password(&user, &pw, AccountKind::Personal)
+        .await
+        .unwrap();
+    assert_eq!(acc.id.0, id);
+    assert!(f.has_sign_in("acct-1"));
+    assert_eq!(f.profiles(), ["acct-1"]);
+    assert!(f.profile_file("acct-1").exists());
+    assert!(f.store_dir("acct-1").exists());
+    // The profile file holds the server address and nothing else.
+    let text = std::fs::read_to_string(f.profile_file("acct-1")).unwrap();
+    assert!(!text.contains("token") && !text.contains(&pw), "{text}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(f.profile_file("acct-1"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let before = first.conversations(&acc.id, 10).await.unwrap().len();
+    drop(first);
+
+    // A new instance of the same profile: no server option, no password.
+    let second = f.create("acct-1").unwrap();
+    assert_eq!(second.accounts().await.unwrap()[0].id.0, id);
+    assert_eq!(
+        second.conversations(&acc.id, 10).await.unwrap().len(),
+        before
+    );
+
+    // Another profile does not see it.
+    let other = f.create_with("acct-2", &opts).unwrap();
+    assert!(other.accounts().await.unwrap().is_empty());
+
+    f.remove_profile("acct-1").unwrap();
+    assert!(!f.has_sign_in("acct-1") && f.profiles().is_empty());
+    assert!(!f.store_dir("acct-1").exists());
+    f.remove_profile("acct-1").unwrap(); // nothing stored is no error
+}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 252 64" role="img" aria-label="whinchat">
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#14283F"/>
+  <g stroke-linejoin="round" stroke-width="0.4">
+    <polygon points="26,18 36,11 38,22" fill="#3A6593" stroke="#3A6593"/>
+    <polygon points="36,11 45,16 38,22" fill="#4F7FB3" stroke="#4F7FB3"/>
+    <polygon points="45,16 57,21 46,24" fill="#F3E6D6" stroke="#F3E6D6"/>
+    <polygon points="38,22 45,16 46,24" fill="#24456B" stroke="#24456B"/>
+    <polygon points="26,18 38,22 24,30" fill="#4775A6" stroke="#4775A6"/>
+    <polygon points="38,22 46,24 45,32" fill="#F59A4E" stroke="#F59A4E"/>
+    <polygon points="38,22 45,32 24,30" fill="#EF7A2E" stroke="#EF7A2E"/>
+    <polygon points="24,30 45,32 47,42" fill="#E36A1F" stroke="#E36A1F"/>
+    <polygon points="24,30 47,42 38,52" fill="#F2A766" stroke="#F2A766"/>
+    <polygon points="24,30 38,52 26,52" fill="#F3E6D6" stroke="#F3E6D6"/>
+    <polygon points="26,18 24,30 14,40" fill="#2F5785" stroke="#2F5785"/>
+    <polygon points="14,40 24,30 26,52" fill="#6A97C6" stroke="#6A97C6"/>
+    <polygon points="14,40 26,52 8,60" fill="#24456B" stroke="#24456B"/>
+  </g>
+  <polygon points="24.5,20 45,15.5 39.5,21" fill="#FFFFFF"/>
+  <circle cx="41" cy="20.5" r="1.8" fill="#FFF6EC"/>
+  <g transform="translate(80 22.5) scale(1.04)"><g fill="none" stroke="#F3E6D6" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"><path transform="translate(0 0)" d="M0 0 L4.5 20 L9 6 L13.5 20 L18 0"/><path transform="translate(24 0)" d="M0 -12 V20 M0 20 V9 A8 8 0 0 1 16 9 V20"/><path transform="translate(46 0)" d="M0 0 V20"/><path transform="translate(52 0)" d="M0 0 V20 M0 20 V9 A8 8 0 0 1 16 9 V20"/><path transform="translate(74 0)" d="M17.5 3.4 A10 10 0 1 0 17.5 16.6"/><path transform="translate(99 0)" d="M0 -12 V20 M0 20 V9 A8 8 0 0 1 16 9 V20"/><circle cx="131" cy="10" r="10"/><path d="M141 0 V20"/><path transform="translate(147 0)" d="M0 -10 V14 A6 6 0 0 0 6 20 M-4 0 H7"/></g><circle cx="46" cy="-7.5" r="2.6" fill="#EF7A2E"/></g>
+</svg>

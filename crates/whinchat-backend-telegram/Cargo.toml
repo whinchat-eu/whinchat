@@ -1,0 +1,21 @@
+[package]
+name = "whinchat-backend-telegram"
+description = "Whinchat backend for Telegram, over TDLib's JSON interface (loaded at run time)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+base64 = "0.23"
+directories = "6"
+futures = "0.3"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+
+[lints]
+workspace = true

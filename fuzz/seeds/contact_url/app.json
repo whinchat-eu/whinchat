@@ -1,0 +1,1 @@
+{"id": "app1", "name": "Demo App", "inputExtensions": [{"botId": "b", "messageHandlers": [{"type": "link", "value": {"domains": ["*.example.invalid", "example.invalid/path/*"]}}]}]}

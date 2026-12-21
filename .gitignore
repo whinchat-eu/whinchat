@@ -15,9 +15,20 @@ qrc_*.cpp
 /config.local.toml
 
 # Editor
+# qmlls writes an absolute local path into it
+/crates/whinchat-gui/.qmlls.ini
 .vscode/
 .idea/
 *.swp
 
 # Betriebssystem
 .directory
+
+# cargo-fuzz: build output, findings and the grown working corpus (seeds are in fuzz/seeds)
+/fuzz/target
+/fuzz/artifacts
+/fuzz/corpus
+
+# Plugins (EXPERIMENTAL): sample build output
+/plugins/dist
+/plugins/gif-search-mock/target

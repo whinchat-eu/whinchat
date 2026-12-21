@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Whinchat Polygon blau">
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#F3E6D6"/>
+  <g stroke-linejoin="round" stroke-width="0.4">
+    <polygon points="26,18 36,11 38,22" fill="#24456B" stroke="#24456B"/>
+    <polygon points="36,11 45,16 38,22" fill="#3A6593" stroke="#3A6593"/>
+    <polygon points="45,16 57,21 46,24" fill="#14233A" stroke="#14233A"/>
+    <polygon points="38,22 45,16 46,24" fill="#1A3150" stroke="#1A3150"/>
+    <polygon points="26,18 38,22 24,30" fill="#2F5785" stroke="#2F5785"/>
+    <polygon points="38,22 46,24 45,32" fill="#F59A4E" stroke="#F59A4E"/>
+    <polygon points="38,22 45,32 24,30" fill="#EF7A2E" stroke="#EF7A2E"/>
+    <polygon points="24,30 45,32 47,42" fill="#E36A1F" stroke="#E36A1F"/>
+    <polygon points="24,30 47,42 38,52" fill="#F2A766" stroke="#F2A766"/>
+    <polygon points="24,30 38,52 26,52" fill="#EBC9A6" stroke="#EBC9A6"/>
+    <polygon points="26,18 24,30 14,40" fill="#1D3A5E" stroke="#1D3A5E"/>
+    <polygon points="14,40 24,30 26,52" fill="#4775A6" stroke="#4775A6"/>
+    <polygon points="14,40 26,52 8,60" fill="#162D4A" stroke="#162D4A"/>
+  </g>
+  <polygon points="24.5,20 45,15.5 39.5,21" fill="#FFFFFF"/>
+  <circle cx="41" cy="20.5" r="1.8" fill="#FFF6EC"/>
+</svg>
