@@ -188,7 +188,22 @@ message, edit and deletion. It is never written to disk.
   (half life 60 days), and a bonus for a phrase.
 - A hit carries a snippet around the match, HTML-escaped with `<b>` around the
   matches (for `Text.StyledText`).
-- Filters: accounts, area, one conversation, sender, date range, has attachment.
+- Filters (all combine with AND): accounts, area, one conversation, sender text, **people**,
+  date range, has attachment, **attachment kind**.
+  - A person is an account and a stable key: the id the service gave the writer, or
+    `name:<lower case name>` for a writer without an id. The picker lists the writers the
+    index holds (most messages first) and joins the ones the contact book joined by hand
+    (`docs/contacts-focus.md`); the filter then names every identity of that contact. The same
+    name under another id is another person. A person the index does not know matches nothing.
+  - Dates are local days: the first day starts at midnight, the last ends at its last
+    millisecond. A start after the end finds nothing (the picker says so and does not apply
+    it). The relative presets (day, week, month, year) stay.
+  - The kind of an attachment comes from the ending of its file name (the cache keeps no
+    bytes): image, audio, video, document, archive, other. A kind implies "has attachment".
+  - The list of people is a count kept next to the index in memory (names and ids, zeroised
+    when dropped); it is not stored anywhere else.
+- A hit opens its conversation at the message: the cached neighbours are merged into the history
+  so an old message has its row, and the live history merges by id without dropping it.
 - The index holds at most 200,000 messages (default). Above that the oldest are
   dropped from the index and, through a `prune` record, from the cache. The
   bound is per Whinchat, over all accounts.

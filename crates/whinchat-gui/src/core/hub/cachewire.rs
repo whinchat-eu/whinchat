@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use whinchat_protocol::{Conversation, ConversationId, Event, Message};
 
 use super::{Arc, Command, Duration, Inner, Mutex, State, lock};
-use crate::core::cache::{Cache, Filters, Retention};
+use crate::core::cache::{Cache, Filters, Retention, parse_filters};
 
 /// A query shorter than this is the filter of the conversation list, not a search.
 pub const MIN_QUERY_CHARS: usize = 3;
@@ -76,52 +76,7 @@ impl Wire {
 }
 
 fn filters_from(json: &str, state: &State) -> Option<Filters> {
-    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
-    let strings = |k: &str| -> Vec<String> {
-        v[k].as_array().map_or_else(Vec::new, |a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-    };
-    let mut accounts = strings("accounts");
-    if let Some(area) = v["area"].as_str().filter(|a| !a.is_empty()) {
-        let in_area = state.accounts_in_area(area);
-        accounts = if accounts.is_empty() {
-            in_area
-        } else {
-            accounts
-                .into_iter()
-                .filter(|a| in_area.contains(a))
-                .collect()
-        };
-        if accounts.is_empty() {
-            return None;
-        }
-    }
-    let conversation = match (
-        v["conversation"]["accountId"].as_str(),
-        v["conversation"]["convId"].as_str(),
-    ) {
-        (Some(a), Some(c)) if !a.is_empty() && !c.is_empty() => {
-            Some((a.to_string(), c.to_string()))
-        }
-        _ => None,
-    };
-    let time = |k: &str| v[k].as_i64().filter(|t| *t > 0);
-    Some(Filters {
-        accounts,
-        conversation,
-        sender: v["sender"]
-            .as_str()
-            .unwrap_or("")
-            .chars()
-            .take(100)
-            .collect(),
-        from_ms: time("fromMs"),
-        to_ms: time("toMs"),
-        has_attachment: v["hasAttachment"].as_bool().unwrap_or(false),
-    })
+    parse_filters(json, &|area| state.accounts_in_area(area))
 }
 
 impl Inner {

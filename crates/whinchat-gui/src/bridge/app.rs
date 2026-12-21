@@ -316,6 +316,18 @@ pub mod qobject {
         #[cxx_name = "exportSettings"]
         fn export_settings(self: &App, path: &QString);
         #[qinvokable]
+        #[cxx_name = "exportSettingsEncrypted"]
+        fn export_settings_encrypted(self: &App, path: &QString, passphrase: &QString);
+        #[qinvokable]
+        #[cxx_name = "importPassphrase"]
+        fn import_passphrase(self: &App, passphrase: &QString);
+        #[qinvokable]
+        #[cxx_name = "setImportSection"]
+        fn set_import_section(self: &App, name: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "passphraseStrength"]
+        fn passphrase_strength(self: &App, text: &QString) -> i32;
+        #[qinvokable]
         #[cxx_name = "previewImport"]
         fn preview_import(self: &App, path: &QString);
         #[qinvokable]
@@ -399,6 +411,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "clearSearch"]
         fn clear_search(self: &App);
+        #[qinvokable]
+        #[cxx_name = "searchWho"]
+        fn search_who(self: &App, query: &QString, accounts_json: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "openMessage"]
         fn open_message(self: &App, account_id: &QString, conv_id: &QString, message_id: &QString);
@@ -886,6 +901,31 @@ impl qobject::App {
         send(Command::ExportSettings(path.to_string()));
     }
 
+    pub fn export_settings_encrypted(&self, path: &QString, passphrase: &QString) {
+        send(Command::ExportSettingsEncrypted {
+            path: path.to_string(),
+            passphrase: crate::core::Passphrase::new(passphrase.to_string()),
+        });
+    }
+
+    pub fn import_passphrase(&self, passphrase: &QString) {
+        send(Command::ImportPassphrase(crate::core::Passphrase::new(
+            passphrase.to_string(),
+        )));
+    }
+
+    pub fn set_import_section(&self, name: &QString, on: bool) {
+        send(Command::ImportSection {
+            name: name.to_string(),
+            on,
+        });
+    }
+
+    /// 0 empty, 1 too short, 2 long enough, 3 long and mixed (see `agefile::strength`).
+    pub fn passphrase_strength(&self, text: &QString) -> i32 {
+        i32::from(crate::core::passphrase_strength(&text.to_string()))
+    }
+
     pub fn preview_import(&self, path: &QString) {
         send(Command::PreviewImport(path.to_string()));
     }
@@ -1016,6 +1056,14 @@ impl qobject::App {
             query: query.to_string(),
             filters: filters_json.to_string(),
         });
+    }
+
+    /// The people the search can filter by (JSON, see `docs/gui-contract.md`).
+    pub fn search_who(&self, query: &QString, accounts_json: &QString) -> QString {
+        super::core().map_or_else(
+            || q("[]"),
+            |c| q(&c.search_who(&query.to_string(), &accounts_json.to_string())),
+        )
     }
 
     pub fn clear_search(&self) {

@@ -86,6 +86,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and goes with "Delete all local data". `--view chatWindow` for screenshots. See
   `docs/windows.md`.
 
+- Encrypted settings export and import (Settings → Backup): "Export encrypted…" writes the
+  settings as an age v1 passphrase file (scrypt 2^18, ChaCha20-Poly1305; `age -d` opens it, and a
+  file made by `age -p` opens here); the passphrase needs 12 characters, is asked twice and is
+  wiped after use. Import accepts `.json` and `.age`, refuses files over the size limit and work
+  factors above 2^22 before any key work, shows a preview (file version, encrypted or not, unknown
+  entries ignored), lets you switch the parts Settings, Areas and Accounts on or off, applies
+  atomically with a rollback copy and an undo, and migrates older file versions step by step.
+  Never in the file: tokens, passwords, keys, messages. age and scrypt are written in
+  `core/agefile.rs` from parts already in the tree (`hkdf` and `hmac` are now direct dependencies of
+  the interface, no new package). Fuzz target `age_import`; see `docs/backup.md`.
+- Global search: filter by person (picked from the people the encrypted index knows, by account and
+  stable id; a person you joined in the contact book counts as one entry over all their accounts),
+  by any two days with a keyboard-accessible calendar picker (the presets stay), and by kind of
+  attachment (image, audio, video, document, archive, other, or any). All filters combine; a
+  reversed date range or an unknown person finds nothing, never everything. Nothing new is written
+  to disk: the index stays in memory, the cache stays sealed. Fuzz target `search_query`.
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::filters::{self, AttachKind, PersonRow, Who};
 use super::record::CachedMsg;
 use super::text::{self, Tok};
 
@@ -48,9 +49,23 @@ pub struct Filters {
     pub conversation: Option<(String, String)>,
     /// Only messages whose sender contains this text (folded).
     pub sender: String,
+    /// Only messages written by these people (account and key, see `filters.rs`). A list
+    /// that names nobody the index knows matches nothing.
+    pub people: Vec<Who>,
+    /// Both ends count; a start after the end matches nothing.
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
     pub has_attachment: bool,
+    /// Only messages with an attached file of this kind.
+    pub attachment: Option<AttachKind>,
+}
+
+/// What the index knows of one writer of one account.
+struct PersonStat {
+    name: String,
+    /// The time of the message the name comes from.
+    named_at: i64,
+    messages: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +191,8 @@ pub struct Index {
     postings: BTreeMap<String, Vec<u32>>,
     by_time: BTreeSet<(i64, u32)>,
     by_conv: HashMap<u32, BTreeSet<(i64, u32)>>,
+    /// The writers, by account and key: for the person picker of the search.
+    people: HashMap<(u16, String), PersonStat>,
     live: usize,
     /// Removed documents whose numbers may still be in the posting lists.
     stale: usize,
@@ -191,6 +208,10 @@ impl Drop for Index {
         }
         for ((_, mut id), _) in std::mem::take(&mut self.lookup) {
             id.zeroize();
+        }
+        for ((_, mut key), mut stat) in std::mem::take(&mut self.people) {
+            key.zeroize();
+            stat.name.zeroize();
         }
     }
 }
@@ -223,6 +244,7 @@ impl Index {
             postings: BTreeMap::new(),
             by_time: BTreeSet::new(),
             by_conv: HashMap::new(),
+            people: HashMap::new(),
             live: 0,
             stale: 0,
             max_docs: max_docs.max(1),
@@ -302,6 +324,22 @@ impl Index {
             self.postings.entry(w).or_default().push(did);
         }
         let time = msg.time();
+        let stat = self
+            .people
+            .entry((
+                a,
+                filters::person_key(msg.sender_id.as_deref(), &msg.sender),
+            ))
+            .or_insert_with(|| PersonStat {
+                name: msg.sender.clone(),
+                named_at: i64::MIN,
+                messages: 0,
+            });
+        stat.messages += 1;
+        if time >= stat.named_at {
+            stat.named_at = time;
+            stat.name.clone_from(&msg.sender);
+        }
         self.by_time.insert((time, did));
         self.by_conv.entry(c).or_default().insert((time, did));
         self.lookup.insert((c, msg.id.clone()), did);
@@ -321,6 +359,16 @@ impl Index {
             set.remove(&(time, did));
         }
         self.lookup.remove(&(doc.conv, doc.msg.id.clone()));
+        let who = (
+            self.convs[doc.conv as usize].0,
+            filters::person_key(doc.msg.sender_id.as_deref(), &doc.msg.sender),
+        );
+        if let Some(stat) = self.people.get_mut(&who) {
+            stat.messages = stat.messages.saturating_sub(1);
+            if stat.messages == 0 {
+                self.people.remove(&who);
+            }
+        }
         self.live -= 1;
         self.stale += 1;
         if self.stale >= 1024 && self.stale > self.live / 2 {
@@ -501,6 +549,39 @@ impl Index {
         v
     }
 
+    /// The writers the index knows, for the person picker: those of `accounts` (all when
+    /// empty) whose name holds `query` (folded; empty means all), the most active first.
+    pub fn people(&self, accounts: &[String], query: &str, limit: usize) -> Vec<PersonRow> {
+        let wanted: Option<Vec<u16>> = (!accounts.is_empty()).then(|| {
+            accounts
+                .iter()
+                .filter_map(|a| self.account_ids.get(a).copied())
+                .collect()
+        });
+        let q = text::fold(query.trim());
+        let mut rows: Vec<PersonRow> = self
+            .people
+            .iter()
+            .filter(|((a, _), _)| wanted.as_ref().is_none_or(|w| w.contains(a)))
+            .filter(|(_, s)| q.is_empty() || text::fold(&s.name).contains(&q))
+            .map(|((a, key), s)| PersonRow {
+                account: self.accounts[*a as usize].clone(),
+                person: key.clone(),
+                name: s.name.clone(),
+                messages: s.messages,
+            })
+            .collect();
+        rows.sort_by(|x, y| {
+            y.messages
+                .cmp(&x.messages)
+                .then_with(|| x.name.to_lowercase().cmp(&y.name.to_lowercase()))
+                .then_with(|| x.account.cmp(&y.account))
+                .then_with(|| x.person.cmp(&y.person))
+        });
+        rows.truncate(limit);
+        rows
+    }
+
     /// Every message of an account, oldest first (for a compaction).
     pub fn all_of(&self, account: &str) -> Vec<CachedMsg> {
         let mut v: Vec<(i64, u32)> = self
@@ -583,6 +664,22 @@ impl Index {
             None => None,
         };
         let sender = text::fold(filters.sender.trim());
+        // A person the index does not know can match nothing: the filter is not dropped.
+        let people: Option<Vec<(u16, &str)>> = (!filters.people.is_empty()).then(|| {
+            filters
+                .people
+                .iter()
+                .filter_map(|w| Some((*self.account_ids.get(&w.account)?, w.person.as_str())))
+                .collect()
+        });
+        if people.as_ref().is_some_and(Vec::is_empty)
+            || filters
+                .from_ms
+                .zip(filters.to_ms)
+                .is_some_and(|(from, to)| from > to)
+        {
+            return Found::default();
+        }
         let phrases: Vec<&Vec<String>> = terms
             .iter()
             .filter_map(|t| {
@@ -609,10 +706,22 @@ impl Index {
             if conv.is_some_and(|c| c != doc.conv)
                 || filters.from_ms.is_some_and(|f| m.time() < f)
                 || filters.to_ms.is_some_and(|t| m.time() > t)
-                || (filters.has_attachment && m.attachments.is_empty())
+                || ((filters.has_attachment || filters.attachment.is_some())
+                    && m.attachments.is_empty())
+                || filters
+                    .attachment
+                    .is_some_and(|k| !m.attachments.iter().any(|n| AttachKind::of_file(n) == k))
                 || (!sender.is_empty() && !text::fold(&m.sender).contains(&sender))
             {
                 continue;
+            }
+            if let Some(p) = &people {
+                let a = self.convs[doc.conv as usize].0;
+                if !p.iter().any(|(pa, key)| {
+                    *pa == a && filters::key_matches(key, m.sender_id.as_deref(), &m.sender)
+                }) {
+                    continue;
+                }
             }
             let mut phrase_bonus = 0.0;
             if !phrases.is_empty() {

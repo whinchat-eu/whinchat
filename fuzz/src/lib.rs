@@ -88,6 +88,101 @@ pub mod crypto;
 pub mod record;
 #[path = "../../crates/whinchat-gui/src/core/cache/segment.rs"]
 pub mod segment;
+/// The search of the cache: the word index, the filters and the reader of the filters JSON
+/// (`core/cache/{text,filters,index}.rs`), pure data in memory.
+#[path = "../../crates/whinchat-gui/src/core/cache/text.rs"]
+pub mod text;
+#[path = "../../crates/whinchat-gui/src/core/cache/filters.rs"]
+pub mod filters;
+#[path = "../../crates/whinchat-gui/src/core/cache/index.rs"]
+pub mod index;
+
+/// One run of the search fuzz target: the first line of the input is the query, the rest the
+/// filters JSON of the interface. Over a small fixed index nothing may panic, the result stays
+/// within its limit, no filter ever widens the result, and a snippet holds no markup but its
+/// own `<b>` tags.
+pub fn fuzz_search(data: &[u8]) {
+    let Some(input) = text(data) else { return };
+    let (query, json) = split2(input);
+    let mut idx = index::Index::new(100);
+    let who = [
+        ("Ada Lovelace", Some("u-ada")),
+        ("Grace Hopper", Some("u-grace")),
+        ("Linus Idless", None),
+    ];
+    for n in 0..9_i64 {
+        let (name, id) = who[(n % 3) as usize];
+        idx.upsert(
+            if n % 2 == 0 { "a" } else { "b" },
+            &record::CachedMsg {
+                id: format!("m{n}"),
+                conv: format!("c{}", n % 2),
+                sender: name.into(),
+                sender_id: id.map(Into::into),
+                text: format!("budget <b>plan</b> & note {n} \"quoted\" Müller"),
+                sent_ms: 1_000_000 * (n + 1),
+                seen_ms: 1_000_000 * (n + 1),
+                attachments: if n % 3 == 0 {
+                    vec![format!("file{n}.pdf"), "pic.PNG".into()]
+                } else {
+                    vec![]
+                },
+                from_me: false,
+                edited: false,
+            },
+        );
+    }
+    let now = 100_000_000;
+    let all = idx.search(query, &index::Filters::default(), 20, now);
+    let Some(f) = filters::parse_filters(json, &|a| vec![a.to_string(), "a".to_string()]) else {
+        return;
+    };
+    let found = idx.search(query, &f, 20, now);
+    assert!(found.hits.len() <= 20 && found.hits.len() <= found.total);
+    assert!(found.total <= all.total, "a filter widened the result");
+    for h in &found.hits {
+        let plain = h.snippet.replace("<b>", "").replace("</b>", "");
+        assert!(!plain.contains('<') && !plain.contains('>'), "{}", h.snippet);
+    }
+    let _ = idx.people(&f.accounts, query, 10);
+}
+
+/// The encrypted settings file (`core/agefile.rs`) and the reader of settings files
+/// (`core/backup.rs`); the latter reaches `settings`, `store` and `agefile` as `super::`.
+pub mod age_import;
+
+/// One run of the settings-import fuzz target. Plain input goes to the settings reader; an age
+/// header goes to the header parser and to `decrypt` with a small work limit (a header with a
+/// big work factor must be refused before any key work, and the run itself must stay cheap); and
+/// the input as plain text is sealed with a cheap factor and must come back unchanged and
+/// then be read by the settings reader like any file.
+pub fn fuzz_age_import(data: &[u8]) {
+    use age_import::{agefile, backup};
+    const PASS: &str = "fuzz passphrase, long enough";
+    let _ = agefile::parse_header(data);
+    let _ = agefile::is_age(data);
+    // Limit 6: a header asking for more is refused without work; a smaller one costs little.
+    let limited = agefile::decrypt(data, PASS, 6, 1 << 20);
+    if let Ok(plain) = &limited {
+        assert!(plain.len() <= 1 << 20);
+    }
+    if !agefile::is_age(data) {
+        let _ = backup::parse_bytes(data, None, None);
+    }
+    if data.len() <= 200 * 1024 {
+        let sealed = agefile::encrypt_with(data, PASS, 4, &[7; 16], &[9; 16], &[3; 16])
+            .expect("a small work factor seals");
+        let opened = agefile::decrypt(&sealed, PASS, 6, 1 << 20).expect("what was sealed opens");
+        assert_eq!(&opened[..], data);
+        let pass = agefile::Passphrase::new(PASS.to_string());
+        let _ = backup::parse_bytes(&sealed, Some(&pass), None);
+        // One flipped bit anywhere is never accepted.
+        let mut bad = sealed;
+        let at = data.len() % bad.len();
+        bad[at] ^= 1;
+        assert!(agefile::decrypt(&bad, PASS, 6, 1 << 20).is_err());
+    }
+}
 
 use std::path::PathBuf;
 

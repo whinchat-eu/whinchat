@@ -116,6 +116,10 @@ What exists today:
   every optional feature of the data sheet (for example link previews, GIFs, external
   images, presence). Globally: load external content only on click (on by
   default), notifications without message text, and "delete all local data".
+- **Settings backup.** Export your settings (look, areas, account names and choices; never
+  passwords, tokens or messages) to a file, plain or **encrypted with a passphrase** in the age
+  format (`age -d` opens it), and import them with a preview, one switch per part, and an undo.
+  See [docs/backup.md](docs/backup.md).
 - **Data sheet.** For each account, which feature talks to which hosts, which
   kinds of data it sends, whether a host belongs to a third party and whether
   you can switch the feature off.
@@ -126,7 +130,8 @@ What exists today:
   Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so
-  you can read them offline and search all accounts. The cache is local only and never
+  you can read them offline and search all accounts (filters: accounts, area, person, days
+  from a calendar picker or presets, attachment kind, one conversation). The cache is local only and never
   sent anywhere; retention per account, and it is deleted by sign-out and "delete all
   local data". See [docs/cache.md](docs/cache.md).
 - **For organisations.** Policy files in `/etc/whinchat/policy.d` that can only

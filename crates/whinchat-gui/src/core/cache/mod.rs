@@ -10,6 +10,9 @@
 //! `docs/cache.md` has the format, the threat model and the limits.
 
 mod crypto;
+#[cfg(test)]
+mod filter_tests;
+mod filters;
 mod index;
 mod keystore;
 mod lock;
@@ -31,6 +34,7 @@ use whinchat_protocol::{Conversation, Event, Message};
 
 use crate::core::fsutil;
 pub use crypto::DataKey;
+pub use filters::{PersonRow, parse_filters};
 use index::{Change, Index};
 pub use index::{Filters, Found};
 #[cfg(test)]
@@ -746,6 +750,11 @@ impl Cache {
     pub fn search(&self, query: &str, filters: &Filters, limit: usize) -> (Found, bool) {
         let found = self.index_read().search(query, filters, limit, self.now());
         (found, self.building())
+    }
+
+    /// The writers the index knows (for the person filter of the search), see `Index::people`.
+    pub fn people(&self, accounts: &[String], query: &str, limit: usize) -> Vec<PersonRow> {
+        self.index_read().people(accounts, query, limit)
     }
 
     // ---- settings, deleting ----

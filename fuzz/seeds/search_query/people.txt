@@ -1,0 +1,2 @@
+budget
+{"people":[{"accountId":"a","person":"u-ada"},{"accountId":"b","person":"name:linus idless"}]}

@@ -21,6 +21,7 @@ use whinchat_protocol::{
 };
 
 mod ai;
+mod backupenc;
 mod calendar;
 mod comfort;
 mod contactbook;
@@ -42,7 +43,7 @@ mod support;
 mod windows;
 mod wiring;
 
-use super::backup::{self, Backup, Parsed};
+use super::backup::{self, Backup};
 use super::process::{Control, Phase, SandboxStatus};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
@@ -61,6 +62,7 @@ use super::{
 
 mod cachewire;
 mod rotatewire;
+mod searchwho;
 
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
@@ -159,7 +161,9 @@ struct Inner {
     started: std::time::Instant,
     /// The file the person chose for an import, read and checked, until
     /// applied or cancelled.
-    pending_import: Mutex<Option<(String, Parsed)>>,
+    pending_import: Mutex<Option<backup::Pending>>,
+    /// An encrypted file that waits for its passphrase: the name and the bytes (still sealed).
+    pending_age: Mutex<Option<(String, Vec<u8>)>>,
     /// The state before the last import, for one undo.
     undo: Mutex<Option<Backup>>,
     /// The placeholder the running sign-in fills.
@@ -1192,7 +1196,7 @@ impl Inner {
         }
     }
 
-    fn import_plan(&self, parsed: &Parsed) -> backup::Plan {
+    fn import_plan(&self, parsed: &backup::Parsed) -> backup::Plan {
         let settings = lock(&self.saved).clone();
         let store = self.read(State::store_data);
         backup::plan((&settings, &store), parsed, &mut || {
@@ -1228,20 +1232,25 @@ impl Inner {
         self.spawn(async move {
             let name = Self::file_name(&path);
             *lock(&inner.pending_import) = None;
+            *lock(&inner.pending_age) = None;
             let lang = inner.lang_env.clone();
             let read = inner
                 .rt
                 .spawn_blocking(move || {
-                    backup::read_file(std::path::Path::new(&path))
-                        .and_then(|t| backup::parse(&t, lang.as_deref()))
+                    let bytes = backup::read_bytes(std::path::Path::new(&path))?;
+                    if backup::is_encrypted(&bytes) {
+                        return Ok(Err(bytes));
+                    }
+                    backup::parse_bytes(&bytes, None, lang.as_deref()).map(Ok)
                 })
                 .await
                 .unwrap_or(Err(backup::Error::Unreadable));
             match read {
-                Ok(parsed) => {
-                    let plan = inner.import_plan(&parsed);
-                    *lock(&inner.pending_import) = Some((name.clone(), parsed));
-                    inner.backup_view("preview", None, &name, Some(&plan));
+                Ok(Ok((parsed, info))) => inner.show_preview(&name, parsed, info),
+                // An encrypted file: the interface asks for the passphrase.
+                Ok(Err(bytes)) => {
+                    *lock(&inner.pending_age) = Some((name.clone(), bytes));
+                    inner.backup_view("passphrase", None, &name, None);
                 }
                 Err(e) => inner.backup_view("failed", Some(e), &name, None),
             }
@@ -1249,13 +1258,22 @@ impl Inner {
     }
 
     fn apply_import(self: &Arc<Self>) {
-        let Some((name, parsed)) = lock(&self.pending_import).take() else {
+        let Some(pending) = lock(&self.pending_import).take() else {
             return;
         };
+        if !pending.sections.any() {
+            *lock(&self.pending_import) = Some(pending.clone());
+            return self.backup_view(
+                "failed",
+                Some(backup::Error::NothingSelected),
+                &pending.name,
+                None,
+            );
+        }
         let inner = self.clone();
         self.spawn(async move {
             // Worked out again: what the person saw may be a little old.
-            let plan = inner.import_plan(&parsed);
+            let plan = inner.selected_plan(&pending);
             let backup = Backup {
                 settings: lock(&inner.saved).clone(),
                 store: inner.read(State::store_data),
@@ -1264,8 +1282,8 @@ impl Inner {
                 .commit(plan.settings.clone(), plan.store.clone(), Some(backup))
                 .await
             {
-                Ok(()) => inner.backup_view("applied", None, &name, Some(&plan)),
-                Err(e) => inner.backup_view("failed", Some(e), &name, None),
+                Ok(()) => inner.backup_view("applied", None, &pending.name, Some(&plan)),
+                Err(e) => inner.backup_view("failed", Some(e), &pending.name, None),
             }
         });
     }
@@ -2354,8 +2372,14 @@ impl Inner {
             Command::ApplyImport => self.apply_import(),
             Command::CancelImport => {
                 *lock(&self.pending_import) = None;
+                *lock(&self.pending_age) = None;
                 self.backup_view("idle", None, "", None);
             }
+            Command::ExportSettingsEncrypted { path, passphrase } => {
+                self.export_settings_encrypted(path, passphrase);
+            }
+            Command::ImportPassphrase(passphrase) => self.import_passphrase(passphrase),
+            Command::ImportSection { name, on } => self.set_import_section(&name, on),
             Command::UndoImport => self.undo_import(),
             Command::SignInAs(id) => {
                 let exists = self.read(|s| s.placeholders_json().contains(&format!("\"{id}\"")));
@@ -2573,6 +2597,7 @@ impl Core {
             sync: Mutex::new(Guard::default()),
             started: std::time::Instant::now(),
             pending_import: Mutex::new(None),
+            pending_age: Mutex::new(None),
             undo: Mutex::new(backup),
             adopt: Mutex::new(None),
             update_provider: config.release_provider,
@@ -2823,6 +2848,11 @@ impl Core {
     /// What the `Contacts` singleton shows.
     pub fn contacts_view(&self) -> ContactsView {
         self.inner.contacts_view()
+    }
+
+    /// The people the search can filter by, as JSON (see `hub/searchwho.rs`).
+    pub fn search_who(&self, query: &str, accounts_json: &str) -> String {
+        self.inner.search_who(query, accounts_json)
     }
 
     /// The entries that match a search text, as JSON.

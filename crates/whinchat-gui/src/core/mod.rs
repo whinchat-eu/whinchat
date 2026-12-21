@@ -9,6 +9,8 @@ mod ai;
 mod alarm;
 mod applock;
 pub use ai::{AiCommand, AiConfig, AiView, SecretStore};
+mod agefile;
+pub use agefile::{Passphrase, strength as passphrase_strength};
 mod attach;
 mod backup;
 pub mod cache;
@@ -221,6 +223,19 @@ pub enum Command {
     CancelImport,
     /// Takes the last import back.
     UndoImport,
+    /// Settings export as an encrypted age file (passphrase mode): writes the file at this
+    /// absolute path.
+    ExportSettingsEncrypted {
+        path: String,
+        passphrase: Passphrase,
+    },
+    /// Settings import, step 1b: the passphrase of the encrypted file the preview asked for.
+    ImportPassphrase(Passphrase),
+    /// Switches one section of the preview (`settings`, `areas`, `accounts`) on or off.
+    ImportSection {
+        name: String,
+        on: bool,
+    },
     /// The next sign-in of this backend fills the placeholder (an imported
     /// account) instead of making a new entry.
     SignInAs(String),

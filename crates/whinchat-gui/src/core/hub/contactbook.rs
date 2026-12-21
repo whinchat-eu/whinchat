@@ -15,6 +15,9 @@ use crate::core::contacts::sealed::ContactStore;
 use crate::core::state::State;
 use crate::core::{ContactsCommand, ContactsView};
 
+/// A contact for the person filter: id, name, and its identities as (account, key, name).
+pub(super) type ContactParts = (String, String, Vec<(String, String, String)>);
+
 /// What was shown last, so an unchanged book and an unchanged list cost no work.
 #[derive(Default)]
 struct Shown {
@@ -170,6 +173,24 @@ impl Inner {
             }
             out.truncate(8);
             out
+        })
+    }
+
+    /// The contacts of the book as `(id, name, [(account, person key, name)])`, for the person
+    /// filter of the search.
+    pub(super) fn contact_parts(&self) -> Vec<ContactParts> {
+        self.contacts.store.read(|b| {
+            b.contacts
+                .iter()
+                .map(|c| {
+                    let parts = c
+                        .parts
+                        .iter()
+                        .map(|p| (p.key.account.clone(), p.key.person.clone(), p.name.clone()))
+                        .collect();
+                    (c.id.clone(), c.name.clone(), parts)
+                })
+                .collect()
         })
     }
 
