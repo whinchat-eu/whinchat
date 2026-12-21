@@ -345,6 +345,9 @@ fn decorate(messages: &mut [Message], index: usize) {
                 "build-logs.zip".to_string(),
             ];
             messages[6].text = "Notes and the logs of the last run.".to_string();
+            messages[9].attachment_info = vec![file("demo-voice")];
+            messages[9].attachments = vec!["voice-message.ogg".to_string()];
+            messages[9].text = String::new();
             messages[7].text = "This line was changed after it was sent.".to_string();
             messages[7].edited = true;
             messages[8].text = String::new();
@@ -488,6 +491,8 @@ impl Shared {
             typing_indicator: true,
             presence: true,
             link_previews: true,
+            // A recording is sent as a voice message; the demo plays and hears nothing real.
+            voice_messages: true,
             ..Capabilities::default()
         }
     }
@@ -1193,12 +1198,22 @@ impl Backend for DemoBackend {
                     d.counter
                 };
                 m.attachments = vec![upload.name.clone()];
+                // A voice message plays the demo's tone again; other files are invented text.
+                let voice = upload.voice.is_some();
                 m.attachment_info = vec![Attachment {
-                    id: AttachmentId(format!("demo-sent-{n}")),
+                    id: AttachmentId(if voice {
+                        "demo-voice".to_string()
+                    } else {
+                        format!("demo-sent-{n}")
+                    }),
                     name: upload.name.clone(),
                     mime: upload.mime.clone(),
                     size: Some(upload.size),
-                    kind: whinchat_protocol::AttachmentKind::Other,
+                    kind: if voice {
+                        whinchat_protocol::AttachmentKind::Audio
+                    } else {
+                        whinchat_protocol::AttachmentKind::Other
+                    },
                     thumbnail_available: false,
                 }];
             })

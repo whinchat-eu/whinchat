@@ -77,6 +77,8 @@ fn attachment_json(a: &Attachment) -> Value {
         "mime": a.mime,
         "kind": kind_name(a.kind),
         "thumb": a.thumbnail_available,
+        // A voice note: played in the app (docs/media.md).
+        "voice": super::is_voice(a.kind, &a.mime, &a.name),
     })
 }
 
@@ -261,6 +263,7 @@ impl State {
                     "attachments": c.attachments,
                     "verification": c.device_verification,
                     "maxAttachmentBytes": c.max_attachment_bytes,
+                    "voiceMessages": c.voice_messages,
                     "reactionSet": reaction_set(&s.meta.backend),
                 }),
             );

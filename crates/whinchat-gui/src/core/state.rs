@@ -313,6 +313,8 @@ mod actions;
 mod ai_view;
 mod extras;
 mod keys;
+mod media;
+pub use media::{Clip, is_voice};
 mod notices;
 mod offline;
 mod people;
@@ -395,6 +397,8 @@ pub struct State {
     procs: Procs,
     /// Files in flight, previews and the people found for a mention.
     mx: Transfers,
+    /// The viewer's pictures and the decoded voice messages (memory only).
+    media: media::MediaState,
     /// `OpenPGP` messages: what a row shows of a message with a block.
     pgp: Option<std::sync::Arc<super::pgp::Pgp>>,
     /// What the rules did to conversations (area, order, mute).
@@ -445,6 +449,7 @@ impl State {
             cache_ui: offline::CacheUi::default(),
             procs: Procs::default(),
             mx: Transfers::default(),
+            media: media::MediaState::default(),
             pgp: None,
             routes: sched::Routes::default(),
         }

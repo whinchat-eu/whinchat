@@ -44,8 +44,29 @@ pub fn blob(id: &str) -> Option<Blob> {
             size: 3 * 1024 * 1024,
             slow: true,
         },
+        "demo-voice" => Blob {
+            name: "voice-message.ogg",
+            mime: "audio/ogg",
+            kind: AttachmentKind::Audio,
+            image: false,
+            size: voice().len() as u64,
+            slow: false,
+        },
         _ => return None,
     })
+}
+
+/// The demo's voice message: `DEMO` and 3 seconds of a gliding tone as mono PCM at 24 kHz (the
+/// demo's decoder does not run a codec, see `core::decode::Passthrough`).
+pub fn voice() -> Vec<u8> {
+    let mut out = b"DEMO".to_vec();
+    for i in 0..72_000u32 {
+        let t = f64::from(i) / 24_000.0;
+        let swell = (t * std::f64::consts::PI / 3.0).sin().powi(2);
+        let tone = (t * (220.0 + 60.0 * t) * std::f64::consts::TAU).sin();
+        out.extend_from_slice(&((tone * swell * 9000.0) as i16).to_le_bytes());
+    }
+    out
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -118,6 +139,9 @@ pub fn content(b: &Blob) -> Vec<u8> {
     if b.image {
         return picture(96, 60);
     }
+    if b.kind == AttachmentKind::Audio {
+        return voice();
+    }
     let line = b"Synthetic demo content, nothing real is in this file.\n";
     line.iter()
         .copied()
@@ -170,7 +194,7 @@ mod tests {
 
     #[test]
     fn every_blob_has_the_size_it_says() {
-        for id in ["demo-picture", "demo-notes", "demo-archive"] {
+        for id in ["demo-picture", "demo-notes", "demo-archive", "demo-voice"] {
             let b = blob(id).unwrap();
             assert_eq!(content(&b).len() as u64, b.size, "{id}");
         }
