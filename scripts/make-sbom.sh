@@ -42,7 +42,7 @@ if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
     echo "refusing: the working tree is not clean (commit or stash first)" >&2
     exit 1
 fi
-if ! cargo cyclonedx --version 2>/dev/null | grep -qx "cargo-cyclonedx $CYCLONEDX_VERSION"; then
+if ! cargo cyclonedx --version 2>/dev/null | grep -qE " ${CYCLONEDX_VERSION//./\\.}$"; then
     echo "needs cargo-cyclonedx $CYCLONEDX_VERSION: cargo install cargo-cyclonedx --version $CYCLONEDX_VERSION --locked" >&2
     echo "found: $(cargo cyclonedx --version 2>&1 | head -1)" >&2
     exit 1
