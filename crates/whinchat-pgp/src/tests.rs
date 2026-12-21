@@ -408,6 +408,20 @@ fn the_token_path_with_a_fake_token_and_a_pin() {
         now: now(),
     };
     static NONE: NoSecrets = NoSecrets;
+    // Without a token offered, a message for the token key waits for an explicit request.
+    let no_token = Env {
+        keyring: &ring,
+        secrets: &NONE,
+        token: None,
+        now: now(),
+    };
+    assert_eq!(
+        engine::decrypt(&no_token, &m),
+        Outcome::NeedToken {
+            fingerprint: fp(&token_cert)
+        }
+    );
+    assert_eq!(token.calls.load(Ordering::SeqCst), 0);
     match engine::decrypt(&e(&NONE), &m) {
         Outcome::NeedSecret {
             kind: SecretKind::Pin,

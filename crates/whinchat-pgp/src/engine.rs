@@ -142,6 +142,12 @@ pub enum Outcome {
         kind: SecretKind,
         wrong: bool,
     },
+    /// The message is for an own key that lives in the agent or on a token, and no
+    /// token was offered: the person has to ask for this on purpose (a PIN prompt or a
+    /// touch should never be set off by an incoming message).
+    NeedToken {
+        fingerprint: String,
+    },
     /// Damaged, manipulated, unsupported or refused by the policy.
     Invalid,
     /// More plaintext than [`MAX_PLAINTEXT`].
@@ -392,6 +398,8 @@ enum Fail {
     NoKey,
     /// A key matched, but the message did not open with it (damaged or manipulated).
     Damaged,
+    /// The key is on a token and none was offered.
+    Token(String),
     Need(String, SecretKind, bool),
 }
 
@@ -412,6 +420,7 @@ struct Helper<'a> {
     certs: Vec<Cert>,
     own: Vec<(OwnKind, Cert)>,
     need: Option<(String, SecretKind, bool)>,
+    need_token: Option<String>,
     tried: bool,
     used: Option<String>,
     signature: Signature,
@@ -597,6 +606,7 @@ impl DecryptionHelper for Helper<'_> {
                         }
                         OwnKind::Agent => {
                             let Some(token) = self.env.token else {
+                                self.need_token = Some(owner.clone());
                                 continue;
                             };
                             let mut tk = TokenKey {
@@ -626,6 +636,8 @@ impl DecryptionHelper for Helper<'_> {
         }
         Err(anyhow!(match self.need.take() {
             Some((fp, kind, wrong)) => Fail::Need(fp, kind, wrong),
+            None if self.need_token.is_some() =>
+                Fail::Token(self.need_token.take().unwrap_or_default()),
             None if self.tried => Fail::Damaged,
             None => Fail::NoKey,
         }))
@@ -640,6 +652,7 @@ pub fn decrypt(env: &Env, armored: &str) -> Outcome {
         certs: env.keyring.all_public(),
         own: env.keyring.own_certs(),
         need: None,
+        need_token: None,
         tried: false,
         used: None,
         signature: Signature::None,
@@ -680,6 +693,9 @@ fn failure(e: &anyhow::Error) -> Outcome {
         },
         Some(Fail::NoKey) => Outcome::NoKey,
         Some(Fail::Damaged) => Outcome::Invalid,
+        Some(Fail::Token(fingerprint)) => Outcome::NeedToken {
+            fingerprint: fingerprint.clone(),
+        },
         None => Outcome::Invalid,
     }
 }
