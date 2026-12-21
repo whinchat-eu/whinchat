@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
+import "SchedText.js" as Sched
 
 // Message input: Enter sends and Shift+Enter inserts a line break, or with the setting
 // `sendMode` `ctrl-enter` Ctrl+Enter sends and Enter breaks the line. The chip inside the
@@ -38,6 +39,10 @@ Rectangle {
     property string stashedText: ""
     property var picked: []
     signal attachRequested
+    // "Send later": the text, the picked people and the quoted message go to the dialog.
+    signal sendLaterRequested(string text, string pickedJson, string replyId)
+    signal scheduledListRequested
+    readonly property var plannedHere: Util.parseObject(Scheduler.byConvJson) ? (Util.parseObject(Scheduler.byConvJson)[draftKey] || null) : null
     readonly property string draftKey: accountId + "|" + convId
     property string loadedKey: ""
     property string loadedAccount: ""
@@ -71,6 +76,22 @@ Rectangle {
         input.clear()
         loading = false
         Messaging.saveDraft(accountId, convId, "", "[]", "")
+    }
+    // The message was kept for later: the field is empty again, as after a send.
+    function scheduledNow() {
+        replyInfo = null
+        picked = []
+        loading = true
+        input.clear()
+        loading = false
+        Messaging.saveDraft(accountId, convId, "", "[]", "")
+    }
+    function sendLater() {
+        if (!usable || editing)
+            return
+        const t = input.text.trim()
+        const people = JSON.stringify(picked.filter(p => t.indexOf(p.label) >= 0))
+        sendLaterRequested(t, people, replyInfo ? replyInfo.id : "")
     }
     function startReply(info) {
         if (editing)
@@ -176,7 +197,7 @@ Rectangle {
     Component.onCompleted: swapDraft()
 
     color: Theme.panel
-    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height
+    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height + planned.height
 
     Rectangle {
         width: parent.width
@@ -289,12 +310,52 @@ Rectangle {
             font.pixelSize: Theme.fontSmall
         }
     }
+    // The marker: messages of this conversation wait for their time.
+    Item {
+        id: planned
+        objectName: "planned"
+        anchors.top: note.bottom
+        width: parent.width
+        visible: root.plannedHere !== null
+        height: visible ? plannedRow.implicitHeight + Theme.s2 : 0
+        Accessible.role: Accessible.StaticText
+        Accessible.name: plannedText.text
+        RowLayout {
+            id: plannedRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Theme.s3
+            anchors.rightMargin: Theme.s2
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.s2
+            Icon {
+                name: "clock"
+                color: Theme.muted
+                size: Theme.px(16)
+            }
+            Txt {
+                id: plannedText
+                text: root.plannedHere === null ? "" : App.trArgs("sched-marker", JSON.stringify({ n: root.plannedHere.count, when: Sched.whenText(root.plannedHere.nextMs, App.language) }), App.revision)
+                color: Theme.muted
+                font.pixelSize: Theme.fontSmall
+                elide: Text.ElideRight
+                wrapMode: Text.NoWrap
+                Layout.fillWidth: true
+            }
+            AppButton {
+                objectName: "plannedShow"
+                kind: "ghost"
+                text: App.tr("sched-show-list", App.revision)
+                onClicked: root.scheduledListRequested()
+            }
+        }
+    }
     RowLayout {
         id: row
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.top: note.bottom
+        anchors.top: planned.bottom
         anchors.margins: Theme.s3
         spacing: Theme.s2
 
@@ -305,6 +366,15 @@ Rectangle {
             glyph: "paperclip"
             tip: App.tr("composer-attach", App.revision)
             onClicked: root.attachRequested()
+        }
+        IconButton {
+            objectName: "sendLater"
+            visible: !root.editing
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable
+            glyph: "clock"
+            tip: App.tr("sched-send-later", App.revision)
+            onClicked: root.sendLater()
         }
         IconButton {
             id: emojiButton

@@ -34,6 +34,8 @@ ApplicationWindow {
         App.init()
         Notifications.init()
         Calendar.init()
+        Scheduler.init()
+        Rules.init()
         Notifications.windowActive(inUse)
     }
 
@@ -419,6 +421,7 @@ ApplicationWindow {
     SettingsDialog {
         id: settings
         onAddAccountRequested: win.openAddAccount()
+        onScheduledRequested: scheduledList.open()
     }
     SecurityDialog {
         id: security
@@ -449,6 +452,12 @@ ApplicationWindow {
     }
     CalendarDialog {
         id: calendarDialog
+    }
+    ScheduledList {
+        id: scheduledList
+    }
+    MissedScheduledDialog {
+        id: missedScheduled
     }
     ScreenshotHook {
         window: win
