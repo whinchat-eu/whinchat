@@ -84,6 +84,7 @@ pub fn export(settings: &Settings, store: &StoreData) -> String {
         o.remove("focus");
         // The recent emoji, the mutes and the unread marks of this computer stay here.
         o.remove("comfort");
+        o.remove("windows");
     }
     let v = json!({
         "format": FORMAT, "version": VERSION,
@@ -346,6 +347,7 @@ pub fn plan(
         alarm: cur_settings.alarm.clone(),
         focus: cur_settings.focus.clone(),
         comfort: cur_settings.comfort.clone(),
+        windows: cur_settings.windows.clone(),
         ..file.settings.clone()
     };
     let (old, new) = (cur_settings.to_value(), file_settings.to_value());
@@ -659,8 +661,11 @@ mod tests {
 
     #[test]
     fn an_export_has_the_format_and_never_a_secret() {
-        let (s, st) = sample();
+        let (mut s, st) = sample();
+        // The windows name conversations of this installation: they stay here.
+        s.windows.set_open("acct-1", "secret-conversation-id", true);
         let text = export(&s, &st);
+        assert!(!text.contains("secret-conversation-id") && !text.contains("windows"));
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             (v["format"].as_str(), v["version"].as_u64()),
@@ -691,6 +696,7 @@ mod tests {
             "fontScale",
             "compact",
             "showAbbr",
+            "restoreWindows",
             "split",
             "splitRatio",
             "sendMode",

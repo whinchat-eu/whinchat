@@ -347,6 +347,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "gui_windows"
+path = "fuzz_targets/gui_windows.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "gui_alarm_focus"
 path = "fuzz_targets/gui_alarm_focus.rs"
 test = false

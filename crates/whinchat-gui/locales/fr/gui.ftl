@@ -1988,3 +1988,18 @@ sign-in-sso-or = ou
 sign-in-sso-button = Se connecter avec l'authentification unique
 sign-in-sso-provider = Continuer avec { $name }
 sign-in-sso-hint = Ton navigateur ouvre la page de connexion de ton serveur d'accueil. Whinchat ne reçoit qu'un jeton à usage unique, sur cet ordinateur.
+
+# Fenêtres de discussion (docs/windows.md)
+window-open = Ouvrir dans une nouvelle fenêtre
+window-close = Fermer cette fenêtre
+window-chat-name = Discussion : { $name }
+window-restore = Rétablir les fenêtres de discussion
+window-restore-hint = Les discussions qui étaient dans leur propre fenêtre reviennent au prochain démarrage, au même endroit.
+cmd-window-open = Ouvrir cette conversation dans une nouvelle fenêtre
+shortcut-group-window = Fenêtres de discussion
+shortcut-window-open = Ouvrir la conversation dans une nouvelle fenêtre
+shortcut-window-back = Dans une fenêtre de discussion : remettre la discussion dans la fenêtre principale
+shortcut-window-close = Dans une fenêtre de discussion : la fermer
+shortcut-window-cycle = Passer d'une fenêtre de l'application à l'autre
+shortcut-window-focus = Dans une fenêtre de discussion : messages et zone de saisie tour à tour
+settings-io-key-restore-windows = Rétablir les fenêtres de discussion

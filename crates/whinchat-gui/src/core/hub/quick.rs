@@ -551,6 +551,10 @@ impl Inner {
                 .when(|c| c.has_conversation),
         );
         r.register(
+            Entry::new("window.open", "cmd-window-open", ui("window", ""))
+                .when(|c| c.has_conversation),
+        );
+        r.register(
             Entry::new("snippets.insert", "cmd-snippets-insert", ui("snippets", ""))
                 .when(|c| c.has_conversation),
         );

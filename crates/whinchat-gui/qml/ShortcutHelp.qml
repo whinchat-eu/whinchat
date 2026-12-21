@@ -42,7 +42,13 @@ AppDialog {
         { head: App.tr("shortcut-group-split", App.revision), items: [
             { keys: "Ctrl+Alt+Right", text: App.tr("shortcut-split-open", App.revision) },
             { keys: "Ctrl+Alt+Left", text: App.tr("shortcut-split-close", App.revision) },
-            { keys: "Left / Right", text: App.tr("shortcut-split-resize", App.revision) } ] }
+            { keys: "Left / Right", text: App.tr("shortcut-split-resize", App.revision) } ] },
+        { head: App.tr("shortcut-group-window", App.revision), items: [
+            { keys: "Ctrl+Shift+N", text: App.tr("shortcut-window-open", App.revision) },
+            { keys: "Ctrl+Shift+N", text: App.tr("shortcut-window-back", App.revision) },
+            { keys: "Ctrl+W", text: App.tr("shortcut-window-close", App.revision) },
+            { keys: "Ctrl+Tab / Ctrl+Shift+Tab", text: App.tr("shortcut-window-cycle", App.revision) },
+            { keys: "F6 / Shift+F6", text: App.tr("shortcut-window-focus", App.revision) } ] }
     ]
 
     Repeater {

@@ -10,6 +10,7 @@ Item {
     property string filter: ""
     signal chosen(string accountId, string convId)
     signal splitRequested(string accountId, string convId)
+    signal windowRequested(string accountId, string convId)
     // "Reply later" from the context menu; the window opens the dialog.
     signal laterRequested(string accountId, string convId, string title)
     // The conversations marked "reply later": {conversationKey: "set" | "due"}.
@@ -27,6 +28,14 @@ Item {
     readonly property bool multiAccount: accountCount.count > 1
     readonly property int shown: view.count
 
+    // "Open in new window" is offered while there is room, or when the chat has its window (it
+    // comes to the front then).
+    function canDetach(accountId, convId) {
+        const w = Util.parseObject(Windows.stateJson)
+        if (!w || !w.windows)
+            return false
+        return w.windows.length < w.max || w.windows.some(x => x.accountId === accountId && x.convId === convId)
+    }
     function focusList() {
         view.forceActiveFocus()
     }
@@ -164,6 +173,11 @@ Item {
         MenuItem {
             text: App.tr("view-split-open", App.revision)
             onTriggered: root.splitRequested(convMenu.accountId, convMenu.convId)
+        }
+        MenuItem {
+            text: App.tr("window-open", App.revision)
+            enabled: root.canDetach(menu.accountId, menu.convId)
+            onTriggered: root.windowRequested(menu.accountId, menu.convId)
         }
         MenuItem {
             text: App.tr("conversation-reply-later", App.revision)

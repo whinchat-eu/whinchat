@@ -190,6 +190,8 @@ impl State {
         let is = |s: &super::Selected| s.account == account && s.id == *conversation;
         if self.selected.as_ref().is_some_and(is) {
             Some(&self.messages)
+        } else if let Some(w) = self.wins.list.iter().find(|w| is(&w.pane.sel)) {
+            Some(&w.pane.messages)
         } else {
             self.second
                 .as_ref()
@@ -206,6 +208,8 @@ impl State {
         let is = |s: &super::Selected| s.account == account && s.id == *conversation;
         if self.selected.as_ref().is_some_and(is) {
             Some(&mut self.messages)
+        } else if let Some(w) = self.wins.list.iter_mut().find(|w| is(&w.pane.sel)) {
+            Some(&mut w.pane.messages)
         } else {
             self.second
                 .as_mut()
@@ -296,6 +300,7 @@ impl State {
                 account: slot.account.id.clone(),
                 conversation: sel.id.clone(),
             })
+            .chain(self.win_history_jobs(key))
             .collect()
     }
 

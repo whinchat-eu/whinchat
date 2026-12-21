@@ -367,6 +367,12 @@ impl Inner {
         if let Some((a, c)) = resume.open.second {
             self.select_second(&a, &c);
         }
+        // The windows stayed, their rows were dropped by the lock.
+        for (a, _) in &resume.open.windows {
+            for job in self.read(|s| s.win_history_jobs(a)) {
+                self.load_history(job);
+            }
+        }
         self.priv_changed();
     }
 

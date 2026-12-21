@@ -39,6 +39,7 @@ mod rules;
 mod sched;
 mod sso;
 mod support;
+mod windows;
 mod wiring;
 
 use super::backup::{self, Backup, Parsed};
@@ -55,7 +56,7 @@ use super::wipe;
 use super::{
     BackendInfo, CalendarView, ComfortView, Command, ContactsView, CoreConfig, FocusView,
     KeyRotator, LocalPaths, LockHook, NotifyCommand, NotifyView, PrivacyCommand, PrivacyView,
-    QuickView, Snapshot,
+    QuickView, Snapshot, WindowsView,
 };
 
 mod cachewire;
@@ -218,6 +219,8 @@ struct Inner {
     rules: rules::RulesHub,
     /// The local translation and summary (EXPERIMENTAL, off by default).
     ai: ai::AiHub,
+    /// Chats in windows of their own.
+    win: windows::WinHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -592,6 +595,7 @@ impl Inner {
             return;
         }
         self.reload_conversations(key).await;
+        self.windows_restore_pending(key);
         if self.read(|s| s.is_blocked(key)) {
             return;
         }
@@ -1280,6 +1284,7 @@ impl Inner {
                 alarm: current.alarm.clone(),
                 focus: current.focus.clone(),
                 comfort: current.comfort.clone(),
+                windows: current.windows.clone(),
                 ..backup.settings.clone()
             };
             match inner.commit(settings, target, None).await {
@@ -2011,6 +2016,7 @@ impl Inner {
                     inner.quick_forget_account(&key);
                     inner.comfort_forget_account(&key);
                     inner.sched_account_gone(&key);
+                    inner.windows_forget_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.calendar_forget(&key);
@@ -2123,6 +2129,7 @@ impl Inner {
                     io.ai_wipe();
                     io.reset_link_previews();
                     io.reset_crash_reports();
+                    io.windows_wipe();
                     io.update(|s| {
                         s.reset(&shown);
                         if wiped.is_err() {
@@ -2376,6 +2383,7 @@ impl Inner {
             Command::Calendar(c) => self.calendar_command(c),
             Command::Contacts(c) => self.contacts_command(c),
             Command::Focus(c) => self.focus_command(c),
+            Command::Window(c) => self.windows_command(c),
             Command::Quick(c) => self.quick_command(c),
             Command::Comfort(c) => self.comfort_command(c),
             Command::Sched(c) => self.sched_command(c),
@@ -2596,6 +2604,10 @@ impl Core {
             sched,
             rules,
             ai: ai::AiHub::new(&ai_paths, config.ai),
+            win: windows::WinHub::new(
+                saved_for_focus.ui.restore_windows,
+                saved_for_focus.windows.open_list(),
+            ),
         });
         let traffic = Arc::downgrade(&inner);
         inner
@@ -2641,6 +2653,7 @@ impl Core {
                 }
             }));
         }
+        inner.windows_init();
         inner.wire_link_previews();
         inner.wire_crash_reports();
         inner.wire_features();
@@ -2820,6 +2833,19 @@ impl Core {
     /// The contact of a writer of an account, as JSON; `""` for none.
     pub fn contacts_card(&self, account: &str, name: &str, sender_id: &str) -> String {
         self.inner.contacts_card(account, name, sender_id)
+    }
+
+    /// What the `Windows` singleton shows.
+    pub fn windows_view(&self) -> WindowsView {
+        self.inner.windows_view()
+    }
+
+    /// The rows of the window `id` (also empty while the panic lock is on).
+    pub fn window_message_rows(&self, id: u32) -> Vec<MsgRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
+        self.inner.read(|s| s.window_message_rows(id))
     }
 
     /// What the `Focus` singleton shows.

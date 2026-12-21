@@ -84,6 +84,7 @@ pub const VIEWS: &[&str] = &[
     "crashReports",
     "quickSwitcher",
     "shortcutHelp",
+    "chatWindow",
 ];
 
 impl Options {
@@ -323,7 +324,9 @@ mod tests {
         }
         assert!(parse(&["--split", "x"]).is_err());
         assert!(
-            parse(&["--view", "quickSwitcher"]).is_ok() && parse(&["--view=shortcutHelp"]).is_ok()
+            parse(&["--view", "quickSwitcher"]).is_ok()
+                && parse(&["--view=shortcutHelp"]).is_ok()
+                && parse(&["--view=chatWindow"]).is_ok()
         );
     }
 

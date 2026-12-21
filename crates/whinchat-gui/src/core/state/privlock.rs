@@ -11,6 +11,8 @@ pub struct Open {
     pub first: Option<(String, String)>,
     /// Account and conversation of the second pane.
     pub second: Option<(String, String)>,
+    /// Account and conversation of every window of its own.
+    pub windows: Vec<(String, String)>,
 }
 
 impl State {
@@ -27,11 +29,13 @@ impl State {
                 .second
                 .as_ref()
                 .map(|p| (p.sel.account.clone(), p.sel.id.0.clone())),
+            windows: self.win_open_list(),
         };
         self.messages = Vec::new();
         if let Some(p) = self.second.as_mut() {
             p.messages = Vec::new();
         }
+        self.win_clear_messages();
         self.cache_ui.search_json = String::new();
         self.cache_ui.jump = String::new();
         self.members = MembersView::default();

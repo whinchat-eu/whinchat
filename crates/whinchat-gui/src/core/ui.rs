@@ -28,6 +28,8 @@ pub struct Ui {
     pub reduced_motion: String,
     /// The account's abbreviation next to its colour dot (colour is never the only cue).
     pub show_abbr: bool,
+    /// Chats that were in windows of their own come back at the next start.
+    pub restore_windows: bool,
     /// What the desktop asks for; read at start, never saved.
     #[serde(skip)]
     pub system_reduced_motion: bool,
@@ -43,6 +45,7 @@ impl Default for Ui {
             send_mode: "enter".into(),
             reduced_motion: "system".into(),
             show_abbr: false,
+            restore_windows: true,
             system_reduced_motion: false,
         }
     }
@@ -64,6 +67,10 @@ impl Ui {
         }
         ui.compact = v.get("compact").and_then(Value::as_bool).unwrap_or(false);
         ui.show_abbr = v.get("showAbbr").and_then(Value::as_bool).unwrap_or(false);
+        ui.restore_windows = v
+            .get("restoreWindows")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         ui.split = v.get("split").and_then(Value::as_bool).unwrap_or(false);
         if let Some(n) = num("splitRatio") {
             ui.split_ratio =
@@ -96,6 +103,7 @@ impl Ui {
             "compact" => flag().map(|b| self.compact = b).is_some(),
             "split" => flag().map(|b| self.split = b).is_some(),
             "showAbbr" => flag().map(|b| self.show_abbr = b).is_some(),
+            "restoreWindows" => flag().map(|b| self.restore_windows = b).is_some(),
             "sendMode" if SEND_MODES.contains(&value) => {
                 self.send_mode = value.into();
                 true
@@ -156,6 +164,12 @@ mod tests {
         assert!(!ui.set("sendMode", "shift-enter") && ui.send_mode == "ctrl-enter");
         assert!(!ui.set("reducedMotion", "maybe") && ui.reduced_motion == "system");
         assert!(!ui.set("nope", "1"));
+        // Chat windows come back by default; the choice is a flag.
+        assert!(ui.restore_windows);
+        assert!(ui.set("restoreWindows", "false") && !ui.restore_windows);
+        assert!(!ui.set("restoreWindows", "off") && !ui.restore_windows);
+        assert!(!Ui::from_json(&json!({"restoreWindows": false})).restore_windows);
+        assert!(Ui::from_json(&json!({"restoreWindows": "no"})).restore_windows);
     }
 
     #[test]

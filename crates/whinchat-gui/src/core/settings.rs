@@ -42,6 +42,8 @@ pub struct Settings {
     pub focus: super::focus::FocusPrefs,
     /// Recent emoji, mutes and unread marks of this computer (never exported).
     pub comfort: super::comfort::Comfort,
+    /// Detached chat windows: what was open, where (never exported).
+    pub windows: super::winprefs::WinPrefs,
 }
 
 /// What the file holds, as a writer sees it.
@@ -60,6 +62,7 @@ struct File {
     alarm: serde_json::Value,
     focus: serde_json::Value,
     comfort: serde_json::Value,
+    windows: serde_json::Value,
 }
 
 pub fn valid_language(code: &str) -> bool {
@@ -118,6 +121,7 @@ impl Settings {
             alarm: super::alarm::AlarmPrefs::default(),
             focus: super::focus::FocusPrefs::default(),
             comfort: super::comfort::Comfort::default(),
+            windows: super::winprefs::WinPrefs::default(),
         }
     }
 
@@ -160,6 +164,9 @@ impl Settings {
         s.comfort = super::comfort::Comfort::from_value(
             v.get("comfort").unwrap_or(&serde_json::Value::Null),
         );
+        s.windows = super::winprefs::WinPrefs::from_value(
+            v.get("windows").unwrap_or(&serde_json::Value::Null),
+        );
         s
     }
 
@@ -177,6 +184,7 @@ impl Settings {
             alarm: self.alarm.to_value(),
             focus: self.focus.to_value(),
             comfort: self.comfort.to_value(),
+            windows: self.windows.to_value(),
         };
         serde_json::to_value(file).unwrap_or_default()
     }
@@ -232,6 +240,7 @@ mod tests {
                 send_mode: "ctrl-enter".into(),
                 reduced_motion: "on".into(),
                 show_abbr: true,
+                restore_windows: false,
                 system_reduced_motion: false,
             },
             notifications: {
@@ -262,6 +271,16 @@ mod tests {
                 let mut c = super::super::comfort::Comfort::default();
                 c.use_emoji("\u{1F44D}");
                 c
+            },
+            windows: {
+                let mut w = super::super::winprefs::WinPrefs::default();
+                w.set_open("a1", "c1", true);
+                w.set_geometry(
+                    "a1",
+                    "c1",
+                    super::super::winprefs::Geometry::checked(10, 20, 400, 500).unwrap(),
+                );
+                w
             },
         };
         s.save(&path).unwrap();

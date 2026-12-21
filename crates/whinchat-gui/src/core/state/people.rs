@@ -41,7 +41,12 @@ impl State {
                 .as_ref()
                 .map(|p| (&p.sel.account, &p.sel.id, &p.messages)),
         ];
-        for (account, conv, messages) in open.into_iter().flatten() {
+        let in_windows = self
+            .wins
+            .list
+            .iter()
+            .map(|w| Some((&w.pane.sel.account, &w.pane.sel.id, &w.pane.messages)));
+        for (account, conv, messages) in open.into_iter().chain(in_windows).flatten() {
             let Some(c) = self
                 .slot(account)
                 .and_then(|s| s.conversations.iter().find(|c| c.id == *conv))

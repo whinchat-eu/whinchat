@@ -66,6 +66,7 @@ pub mod ui;
 pub mod update;
 pub mod update_parse;
 mod vault;
+mod winprefs;
 mod wipe;
 
 use std::path::PathBuf;
@@ -316,6 +317,8 @@ pub enum Command {
     },
     /// Recent emoji, mute for a time and mark as unread, see [`ComfortCommand`].
     Comfort(ComfortCommand),
+    /// Chats in windows of their own, see [`WindowCommand`].
+    Window(WindowCommand),
 }
 
 /// A user action of the comfort features (see `core::comfort`, `docs/comfort.md`).
@@ -347,6 +350,41 @@ pub struct ComfortView {
     /// The mutes of this computer: `[{"key","account","conversation","title","accountName",
     /// "untilMs" (0: until turned off),"service" (the account's service takes mutes too)}]`.
     pub mutes_json: String,
+}
+
+/// A user action on the detached chat windows (docs/windows.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowCommand {
+    /// Opens the conversation in a window; one that has a window comes to the front.
+    Open {
+        account: String,
+        conversation: String,
+    },
+    /// The person closed the window (not while the program ends).
+    Close(u32),
+    /// The window became the one worked in (`on`) or lost that.
+    Focus { id: u32, on: bool },
+    /// The window was moved or resized (device independent pixels).
+    Geometry {
+        id: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    },
+    /// The program ends: windows that close from now on stay in the list of what to restore.
+    BeginQuit,
+}
+
+/// What the `Windows` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowsView {
+    /// `{"max","restore","windows":[...],"raise":{"id","n"},"focused"}`, see the contract.
+    pub state_json: String,
+    /// The ids of the windows, as a JSON array; changes only when a window comes or goes.
+    pub ids_json: String,
+    /// The window worked in, 0 for none.
+    pub focused: i32,
 }
 
 /// A user action on the keys of end-to-end encryption: verifying people, the

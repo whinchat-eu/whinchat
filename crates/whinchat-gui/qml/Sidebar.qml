@@ -10,6 +10,7 @@ Rectangle {
     signal chosen(string accountId, string convId)
     signal accountsRequested(string accountId)
     signal splitRequested(string accountId, string convId)
+    signal windowRequested(string accountId, string convId)
     signal laterRequested(string accountId, string convId, string title)
     signal messageRequested(string accountId, string convId, string messageId)
     signal spaceRoomsRequested(string accountId, string spaceId, string name, bool invited)
@@ -107,6 +108,7 @@ Rectangle {
             Layout.fillHeight: true
             onChosen: (accountId, convId) => root.chosen(accountId, convId)
             onSplitRequested: (accountId, convId) => root.splitRequested(accountId, convId)
+            onWindowRequested: (accountId, convId) => root.windowRequested(accountId, convId)
             onLaterRequested: (accountId, convId, title) => root.laterRequested(accountId, convId, title)
         }
         Rectangle {

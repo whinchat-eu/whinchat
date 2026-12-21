@@ -23,3 +23,5 @@ singleton Util 1.0 ../../../../../crates/whinchat-gui/qml/Util.qml
 singleton Contacts 1.0 impl/Contacts.qml
 singleton Focus 1.0 impl/Focus.qml
 singleton CrashReports 1.0 impl/CrashReports.qml
+singleton Windows 1.0 impl/Windows.qml
+WindowMessagesModel 1.0 impl/WindowMessagesModel.qml

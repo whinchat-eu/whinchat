@@ -90,6 +90,9 @@ impl State {
         if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
             p.messages.iter_mut().for_each(&mut f);
         }
+        if let Some(w) = self.win_by_key_mut(&ck) {
+            w.pane.messages.iter_mut().for_each(&mut f);
+        }
     }
 
     pub fn set_reactions(
@@ -170,6 +173,8 @@ impl State {
         let ck = conv_key(key, conversation);
         let list = if self.selected.as_ref().is_some_and(|s| s.key == ck) {
             &self.messages
+        } else if let Some(w) = self.win_by_key(&ck) {
+            &w.pane.messages
         } else {
             &self.second.as_ref().filter(|p| p.sel.key == ck)?.messages
         };
@@ -188,6 +193,8 @@ impl State {
         let ck = conv_key(key, conversation);
         let list = if self.selected.as_ref().is_some_and(|s| s.key == ck) {
             &self.messages
+        } else if let Some(w) = self.win_by_key(&ck) {
+            &w.pane.messages
         } else {
             &self.second.as_ref().filter(|p| p.sel.key == ck)?.messages
         };
@@ -212,6 +219,8 @@ impl State {
             &self.messages
         } else if let Some(p) = self.second.as_ref().filter(|p| p.sel.key == ck) {
             &p.messages
+        } else if let Some(w) = self.win_by_key(&ck) {
+            &w.pane.messages
         } else {
             return false;
         };

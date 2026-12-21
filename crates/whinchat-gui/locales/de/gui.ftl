@@ -1987,3 +1987,18 @@ sign-in-sso-or = oder
 sign-in-sso-button = Mit Single Sign-on anmelden
 sign-in-sso-provider = Weiter mit { $name }
 sign-in-sso-hint = Dein Browser öffnet die Anmeldeseite deines Homeservers. Whinchat erhält nur ein einmaliges Token, auf diesem Computer.
+
+# Chatfenster (docs/windows.md)
+window-open = In neuem Fenster öffnen
+window-close = Dieses Fenster schließen
+window-chat-name = Chat: { $name }
+window-restore = Chatfenster wiederherstellen
+window-restore-hint = Chats, die in einem eigenen Fenster waren, kommen beim nächsten Start an derselben Stelle zurück.
+cmd-window-open = Diese Unterhaltung in einem neuen Fenster öffnen
+shortcut-group-window = Chatfenster
+shortcut-window-open = Die Unterhaltung in einem neuen Fenster öffnen
+shortcut-window-back = Im Chatfenster: den Chat zurück ins Hauptfenster holen
+shortcut-window-close = Im Chatfenster: es schließen
+shortcut-window-cycle = Durch die Fenster der App wechseln
+shortcut-window-focus = Im Chatfenster: abwechselnd Nachrichten und Eingabefeld
+settings-io-key-restore-windows = Chatfenster wiederherstellen

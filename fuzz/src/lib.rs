@@ -32,6 +32,9 @@ pub mod mention;
 pub mod alarm;
 #[path = "../../crates/whinchat-gui/src/core/focus.rs"]
 pub mod focus;
+/// The detached chat windows of the settings file (`core/winprefs.rs`): pure data.
+#[path = "../../crates/whinchat-gui/src/core/winprefs.rs"]
+pub mod winprefs;
 /// The contact book and its suggestions (`core/contacts/{book,suggest}.rs`): pure data.
 #[path = "../../crates/whinchat-gui/src/core/contacts/book.rs"]
 pub mod book;

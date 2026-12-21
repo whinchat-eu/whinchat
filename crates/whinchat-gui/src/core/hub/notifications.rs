@@ -388,6 +388,18 @@ impl Inner {
                 conversation,
             } => {
                 if !account.is_empty() && !conversation.is_empty() {
+                    // A chat in a window of its own comes to the front there, and the main
+                    // window stays as it is.
+                    if self
+                        .read(|s| s.window_id_of(&account, &conversation))
+                        .is_some()
+                    {
+                        self.dispatch(Command::Window(crate::core::WindowCommand::Open {
+                            account,
+                            conversation,
+                        }));
+                        return;
+                    }
                     self.dispatch(Command::Select {
                         account,
                         conversation,
