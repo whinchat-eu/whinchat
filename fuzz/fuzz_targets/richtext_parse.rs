@@ -3,7 +3,8 @@
 //! of incoming messages, the degradation for a service and the writers. Any text, any
 //! mention ranges and capability sets. Nothing may panic, every link of a document passes
 //! the address check, a degraded document holds nothing the service cannot show, and the
-//! HTML written never holds a script, a frame or a `javascript:` address.
+//! HTML written never holds a script or a frame, and every address in it is `http`, `https`
+//! or `mailto`.
 use libfuzzer_sys::fuzz_target;
 use whinchat_protocol::richtext::{Block, Dialect, Document, Inline, safe_link};
 use whinchat_protocol::{AccountId, Mention, RichText};
@@ -36,11 +37,24 @@ fn doc_ok(doc: &Document) {
 }
 
 fn html_ok(html: &str) {
+    // Text is escaped, so a tag name in the output is a tag the writer made.
     let lower = html.to_ascii_lowercase();
-    assert!(
-        !lower.contains("<script") && !lower.contains("<iframe") && !lower.contains("javascript:"),
-        "{html}"
-    );
+    assert!(!lower.contains("<script") && !lower.contains("<iframe"), "{html}");
+    // Every address in a tag is one of the three allowed kinds (a `<` in text is escaped, so
+    // each one starts a tag).
+    for tag in lower.split('<').skip(1) {
+        let tag = tag.split('>').next().unwrap_or("");
+        // The writer makes one `href` per tag, first in the tag.
+        if let Some((_, rest)) = tag.split_once("href=\"") {
+            let url = rest.rsplit_once('"').map_or(rest, |(u, _)| u);
+            assert!(
+                ["http://", "https://", "mailto:"]
+                    .iter()
+                    .any(|p| url.starts_with(p)),
+                "{html}"
+            );
+        }
+    }
 }
 
 fn caps_of(bits: u16) -> RichText {

@@ -627,7 +627,7 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        45,
+        46,
         "one Request per Backend and BackendFactory method"
     );
     assert_eq!(distinct(&responses(), response_name), 19);
