@@ -1,0 +1,60 @@
+name: Reproducible build
+
+# Builds the release binaries twice, in two directories with different paths, and compares
+# them (scripts/repro-check.sh). A difference is shown as a warning and keeps both builds as
+# an artifact; it never blocks (docs/releasing.md, "Reproducible builds", says what is known
+# to differ). Separate from ci.yml: two release builds of the workspace take a while.
+on:
+  push:
+    branches: [main, dev]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repro-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 150
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libdbus-1-dev libsqlite3-dev qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools qt6-webengine-dev qt6-webengine-dev-tools libgl1-mesa-dev libvulkan-dev diffoscope-minimal
+      - uses: dtolnay/rust-toolchain@stable
+      # Only the downloaded crates are cached: both builds start from empty target directories.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: repro-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: repro-cargo-
+      - name: Build twice and compare
+        id: repro
+        continue-on-error: true
+        run: scripts/repro-check.sh --work "$RUNNER_TEMP/repro" --out "$RUNNER_TEMP/repro-out"
+      - name: Say so when the builds differ
+        if: steps.repro.outcome == 'failure'
+        run: |
+          echo "::warning title=Release build is not reproducible::The two builds differ. Both are in the artifact repro-binaries; scripts/repro-check.sh shows how."
+          echo "### The release build is not reproducible (warning, not blocking)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.repro.outcome == 'failure'
+        with:
+          name: repro-binaries
+          path: ${{ runner.temp }}/repro-out
+          if-no-files-found: ignore
+          retention-days: 14
