@@ -109,6 +109,45 @@ impl State {
         }
     }
 
+    /// The thread panel: the root and the shown messages that answer in it, oldest first, as
+    /// `{accountId, convId, rootId, root, replies, count}`. `root` is `null` while the root is
+    /// not among the shown messages (an old message the history has not loaded).
+    pub fn convo_thread_json(&self, key: &str, conversation: &str, root: &str) -> String {
+        let shown = self.convo_shown(key, conversation).unwrap_or(&[]);
+        let row = |m: &Msg| {
+            json!({
+                "id": m.id, "sender": m.sender, "text": m.text, "html": m.html,
+                "sentAtMs": m.sent_at_ms, "fromMe": m.from_me, "pending": m.pending,
+                "failed": m.failed, "edited": m.edited, "deleted": m.deleted,
+            })
+        };
+        let replies: Vec<Value> = shown
+            .iter()
+            .filter(|m| m.convo.thread_root.as_deref() == Some(root))
+            .map(row)
+            .collect();
+        json!({
+            "accountId": key, "convId": conversation, "rootId": root,
+            "root": shown.iter().find(|m| m.id == root).map(row),
+            "count": replies.len(), "replies": replies,
+        })
+        .to_string()
+    }
+
+    /// Marks a message just sent (still pending) as an answer in a thread, so the panel shows
+    /// it at once.
+    pub fn convo_mark_thread(&mut self, local_id: &str, root: &str) {
+        let mark = |list: &mut Vec<Msg>| {
+            if let Some(m) = list.iter_mut().find(|m| m.id == local_id) {
+                m.convo.thread_root = Some(root.to_string());
+            }
+        };
+        mark(&mut self.messages);
+        if let Some(p) = self.second.as_mut() {
+            mark(&mut p.messages);
+        }
+    }
+
     /// A shown message of a conversation.
     pub fn convo_message(&self, key: &str, conversation: &str, id: &str) -> Option<&Msg> {
         self.convo_shown(key, conversation)?

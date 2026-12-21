@@ -17,7 +17,9 @@ QtObject {
     property var seenAccounts: ({})
     property var seenConvs: ({})
     property bool mentionsOpened: false
-    property string pinnedJson: "[]"
+    // The pins by "account|conversation", oldest first (entries {id, sender, preview, sentAtMs}).
+    property var pinsMap: ({})
+    readonly property string pinnedJson: { stamp; return JSON.stringify(pinsMap) }
     property string threadJson: ""
 
     readonly property int revision: stamp
@@ -78,8 +80,23 @@ QtObject {
     // A test adds a mention as the core would after an incoming message.
     function addMention(e) { mentionList = mentionList.concat([e]); touch() }
 
-    function pin(account, convId, message) { log({ op: "pin", account: account, conv: convId, message: message }) }
-    function unpin(account, convId, message) { log({ op: "unpin", account: account, conv: convId, message: message }) }
+    // Like the core: the list of the conversation changes, the bar follows.
+    function pin(account, convId, message) {
+        log({ op: "pin", account: account, conv: convId, message: message })
+        const k = account + "|" + convId
+        const map = Object.assign({}, pinsMap)
+        map[k] = (map[k] || []).filter(p => p.id !== message).concat([{ id: message, sender: "Demo", preview: "pinned " + message, sentAtMs: Date.now() }])
+        pinsMap = map
+        touch()
+    }
+    function unpin(account, convId, message) {
+        log({ op: "unpin", account: account, conv: convId, message: message })
+        const k = account + "|" + convId
+        const map = Object.assign({}, pinsMap)
+        map[k] = (map[k] || []).filter(p => p.id !== message)
+        pinsMap = map
+        touch()
+    }
     function pinsLoad(account, convId) { log({ op: "pinsLoad", account: account, conv: convId }) }
     function threadOpen(account, convId, rootId) { log({ op: "threadOpen", account: account, conv: convId, root: rootId }) }
     function threadClose() { log({ op: "threadClose" }); threadJson = "" }

@@ -1933,3 +1933,21 @@ mentions-rail-unseen = Mentions of you ({ $n } unseen)
 cmd-mentions-show = Show the messages that mention you
 cmd-mentions-show-keywords = at mention tagged
 shortcut-mentions = Show the messages that mention you
+message-pin = Pin message
+message-unpin = Unpin message
+pins-bar = Pinned messages
+pins-jump = Pinned message { $n } of { $total } from { $sender }: { $preview }. Show it.
+pins-list = All pinned messages
+pins-unpin = Unpin this message
+thread-reply = Reply in thread
+thread-title = Thread
+thread-close = Close the thread
+thread-root-missing = The first message of this thread is not loaded.
+thread-placeholder = Reply in this thread
+thread-send = Send to the thread
+thread-in = In a thread
+thread-replies =
+    { $n ->
+        [one] { $n } reply
+       *[other] { $n } replies
+    }

@@ -23,6 +23,8 @@ Rectangle {
     signal replyLaterRequested(string accountId, string convId, string messageId, string title)
     signal bookmarkRequested(string accountId, string convId, string messageId, string title, string text, string sender, double sentMs)
     signal laterSnoozeRequested(string accountId, string convId, string title)
+    // "Reply in thread": the window shows the thread panel (docs/conversations.md).
+    signal threadRequested(string accountId, string convId, string rootId)
 
     readonly property bool second: pane === 1
     readonly property var info: second ? Util.parseObject(App.second) : null
@@ -109,6 +111,18 @@ Rectangle {
     onHasOlderChanged: Qt.callLater(requestOlder)
     onLoadingOlderChanged: if (!loadingOlder) Qt.callLater(requestOlder)
 
+    // Pinned messages and threads, where the account offers them (docs/conversations.md).
+    readonly property bool canPin: caps.pins === true
+    onCanPinChanged: loadPins()
+    onConvKeyChanged: loadPins()
+    function loadPins() {
+        if (hasConversation && canPin)
+            Convo.pinsLoad(accountId, convId)
+    }
+    function isPinned(id) {
+        return ((Util.parseObject(Convo.pinnedJson) || {})[accountId + "|" + convId] || []).some(p => p.id === id)
+    }
+
     function focusInput() {
         composer.focusInput()
     }
@@ -186,6 +200,21 @@ Rectangle {
             height: visible ? implicitHeight : 0
             text: App.tr("message-reply", App.revision)
             onTriggered: root.replyTo(msgMenu.b)
+        }
+        MenuItem {
+            objectName: "threadItem"
+            visible: msgMenu.b && msgMenu.b.canThread
+            height: visible ? implicitHeight : 0
+            text: App.tr("thread-reply", App.revision)
+            onTriggered: root.threadRequested(root.accountId, root.convId, msgMenu.b.threadRootId)
+        }
+        MenuItem {
+            objectName: "pinItem"
+            visible: msgMenu.b && msgMenu.b.canPin
+            height: visible ? implicitHeight : 0
+            text: App.tr(root.isPinned(msgMenu.b ? msgMenu.b.msgId : "") ? "message-unpin" : "message-pin", App.revision)
+            onTriggered: root.isPinned(msgMenu.b.msgId) ? Convo.unpin(root.accountId, root.convId, msgMenu.b.msgId)
+                                                        : Convo.pin(root.accountId, root.convId, msgMenu.b.msgId)
         }
         MenuItem {
             visible: msgMenu.b && msgMenu.b.canEdit
@@ -466,6 +495,14 @@ Rectangle {
             title: root.title
             onSnoozeRequested: (account, conv, name) => root.laterSnoozeRequested(account, conv, name)
         }
+        PinnedBar {
+            Layout.fillWidth: true
+            accountId: root.hasConversation ? root.accountId : ""
+            convId: root.convId
+            canPin: root.canPin
+            onJumpRequested: id => App.openMessage(root.accountId, root.convId, id)
+            onUnpinRequested: id => Convo.unpin(root.accountId, root.convId, id)
+        }
         ConnectionBanner {
             Layout.fillWidth: true
         }
@@ -632,6 +669,7 @@ Rectangle {
                     onTranslationSourcePicked: source => Ai.translate(root.accountId, root.convId, msgId, source, false)
                     onTranslationHidden: Ai.clearTranslation(root.aiKey(model.id))
                     onMenuRequested: (b, x, y) => root.openMenu(b, x, y)
+                    onThreadRequested: rootId => root.threadRequested(root.accountId, root.convId, rootId)
                     onLinkRequested: url => root.askLink(url)
                     onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)
                     onReactionPickerRequested: (b, item) => root.askReaction(b, item)

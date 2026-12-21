@@ -762,6 +762,7 @@ impl Inner {
                     inner.verification_event(&k, info);
                 }
                 inner.cache_event(&k, &event);
+                inner.convo_pins_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
                 if let Event::Unread {
                     conversation,

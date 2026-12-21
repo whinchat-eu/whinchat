@@ -238,3 +238,304 @@ async fn the_cache_brings_the_mentions_back_without_the_service() {
     })
     .await;
 }
+
+// ---- pinned messages ----
+
+fn caps_with(f: impl Fn(&mut Capabilities) + Send + 'static) -> Box<dyn Fn(&Fake) + Send> {
+    Box::new(move |fake: &Fake| f(&mut fake.caps.lock().unwrap()))
+}
+
+fn pinned(h: &Harness, conv: &str) -> Vec<serde_json::Value> {
+    let map: serde_json::Value = serde_json::from_str(&h.core.convo_view().pinned_json).unwrap();
+    map[format!("corp:p1|{conv}")]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn pinning_lists_and_unpinning_follow_the_backend() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(caps_with(|c| c.pins = true));
+    let h = start("convo-pins", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    convo(
+        &h,
+        ConvoCommand::PinsLoad {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+        },
+    );
+    until_ok("asked", || f.calls().contains(&"pinned c1".to_string())).await;
+    assert!(pinned(&h, "c1").is_empty());
+    convo(
+        &h,
+        ConvoCommand::Pin {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            message: "m2".into(),
+        },
+    );
+    until_ok("pinned", || pinned(&h, "c1").len() == 1).await;
+    let row = &pinned(&h, "c1")[0];
+    assert_eq!(row["id"], "m2");
+    assert_eq!(row["preview"], "two");
+    assert!(f.calls().contains(&"pin c1 m2".to_string()));
+    // The service tells that the pins changed (someone else pinned): the list is fetched again.
+    f.pinned
+        .lock()
+        .unwrap()
+        .push(msg("c1", "m1", "one", false, 10));
+    f.emit(Event::PinsChanged {
+        conversation: ConversationId("c1".into()),
+        pinned: vec![MessageId("m2".into()), MessageId("m1".into())],
+    });
+    until_ok("both", || pinned(&h, "c1").len() == 2).await;
+    convo(
+        &h,
+        ConvoCommand::Unpin {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            message: "m2".into(),
+        },
+    );
+    until_ok("one left", || pinned(&h, "c1").len() == 1).await;
+    assert_eq!(pinned(&h, "c1")[0]["id"], "m1");
+    // A conversation that is not watched is not fetched for a change.
+    let before = f.calls().iter().filter(|c| c.starts_with("pinned")).count();
+    f.emit(Event::PinsChanged {
+        conversation: ConversationId("c2".into()),
+        pinned: vec![],
+    });
+    h.idle().await;
+    let after = f.calls().iter().filter(|c| c.starts_with("pinned")).count();
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn an_account_without_pins_gets_no_calls_and_a_failure_shows_the_error() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("convo-nopins", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    for c in [
+        ConvoCommand::PinsLoad {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+        },
+        ConvoCommand::Pin {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            message: "m1".into(),
+        },
+        ConvoCommand::Unpin {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            message: "m1".into(),
+        },
+    ] {
+        convo(&h, c);
+    }
+    h.idle().await;
+    assert!(
+        !f.calls()
+            .iter()
+            .any(|c| c.starts_with("pin") || c.starts_with("unpin")),
+        "{:?}",
+        f.calls()
+    );
+    assert!(pinned(&h, "c1").is_empty());
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_service_is_shown_as_the_error() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(caps_with(|c| c.pins = true));
+    let h = start("convo-pin-refused", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    *f.action_error.lock().unwrap() = Some(ErrorKind::PermissionDenied);
+    convo(
+        &h,
+        ConvoCommand::Pin {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            message: "m1".into(),
+        },
+    );
+    until_ok("error", || !h.core.snapshot().error_text.is_empty()).await;
+}
+
+// ---- threads ----
+
+fn in_thread(conv: &str, id: &str, text: &str, root: &str, at: i64) -> Message {
+    let mut m = msg(conv, id, text, false, at);
+    m.thread_root = Some(MessageId(root.into()));
+    m
+}
+
+fn thread(h: &Harness) -> Option<serde_json::Value> {
+    let t = h.core.convo_view().thread_json;
+    (!t.is_empty()).then(|| serde_json::from_str(&t).unwrap())
+}
+
+#[tokio::test]
+async fn a_thread_shows_its_root_and_answers_and_the_root_counts_them() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(Box::new(|f: &Fake| {
+        f.caps.lock().unwrap().threads = true;
+        f.history.lock().unwrap().insert(
+            "c1".to_string(),
+            vec![
+                msg("c1", "m1", "the root", false, 10),
+                in_thread("c1", "t1", "first answer", "m1", 20),
+                msg("c1", "m9", "elsewhere", false, 25),
+                in_thread("c1", "t2", "second answer", "m1", 30),
+            ],
+        );
+    }));
+    let h = start("convo-thread", &factory);
+    h.ready(&["p1"]).await;
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 4).await;
+    let rows = h.core.message_rows();
+    let root: serde_json::Value = serde_json::from_str(&rows[0].convo_json).unwrap();
+    assert_eq!(root["replies"], 2);
+    let answer: serde_json::Value = serde_json::from_str(&rows[1].convo_json).unwrap();
+    assert_eq!(answer["threadRoot"], "m1");
+    assert_eq!(rows[2].convo_json, "", "a plain message has none");
+    assert!(thread(&h).is_none());
+    convo(
+        &h,
+        ConvoCommand::ThreadOpen {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+        },
+    );
+    until_ok("open", || thread(&h).is_some()).await;
+    let t = thread(&h).unwrap();
+    assert_eq!(t["root"]["text"], "the root");
+    assert_eq!(t["count"], 2);
+    assert_eq!(t["replies"][0]["id"], "t1");
+    assert_eq!(t["replies"][1]["id"], "t2");
+    // A live answer joins the open thread.
+    factory
+        .fake("p1")
+        .emit(Event::Message(in_thread("c1", "t3", "live", "m1", 40)));
+    until_ok("live", || thread(&h).is_some_and(|t| t["count"] == 3)).await;
+    convo(&h, ConvoCommand::ThreadClose);
+    until_ok("closed", || thread(&h).is_none()).await;
+}
+
+#[tokio::test]
+async fn a_thread_answer_goes_into_the_thread_and_shows_at_once() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(caps_with(|c| c.threads = true));
+    let h = start("convo-thread-send", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    convo(
+        &h,
+        ConvoCommand::ThreadOpen {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+        },
+    );
+    until_ok("open", || thread(&h).is_some()).await;
+    convo(
+        &h,
+        ConvoCommand::SendInThread {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+            text: "  in the thread ".into(),
+            picked_json: "[]".into(),
+        },
+    );
+    until_ok("sent", || {
+        f.calls()
+            .contains(&"thread c1 m1 in the thread".to_string())
+    })
+    .await;
+    until_ok("shown", || thread(&h).is_some_and(|t| t["count"] == 1)).await;
+    assert_eq!(thread(&h).unwrap()["replies"][0]["fromMe"], true);
+}
+
+#[tokio::test]
+async fn without_threads_the_answer_is_a_plain_quote_and_no_thread_opens() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(caps_with(|c| c.replies = true));
+    let h = start("convo-nothread", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    convo(
+        &h,
+        ConvoCommand::ThreadOpen {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+        },
+    );
+    convo(
+        &h,
+        ConvoCommand::SendInThread {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+            text: "answer".into(),
+            picked_json: "[]".into(),
+        },
+    );
+    until_ok("quoted", || {
+        f.calls()
+            .contains(&"send_with c1 reply=m1 mentions= answer".to_string())
+    })
+    .await;
+    assert!(thread(&h).is_none(), "the panel does not open");
+    assert!(!f.calls().iter().any(|c| c.starts_with("thread")));
+}
+
+#[tokio::test]
+async fn the_panic_lock_and_a_removed_account_close_the_panel_and_forget_the_pins() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(caps_with(|c| {
+        c.threads = true;
+        c.pins = true;
+    }));
+    let h = start("convo-forget-pins", &factory);
+    h.ready(&["p1"]).await;
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 2).await;
+    convo(
+        &h,
+        ConvoCommand::ThreadOpen {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            root: "m1".into(),
+        },
+    );
+    convo(
+        &h,
+        ConvoCommand::PinsLoad {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+        },
+    );
+    until_ok("open", || thread(&h).is_some()).await;
+    until_ok("watched", || {
+        h.core.convo_view().pinned_json.contains("corp:p1|c1")
+    })
+    .await;
+    h.send(Command::SignOut("corp:p1".into()));
+    until_ok("gone", || {
+        thread(&h).is_none() && h.core.convo_view().pinned_json == "{}"
+    })
+    .await;
+}

@@ -920,6 +920,8 @@ struct Fake {
     uploads: Mutex<Vec<(String, u64, bool)>>,
     /// The account's calendar (tests/calendar.rs); the capabilities say whether it is offered.
     cal: Arc<super::calendar::fake::Fake>,
+    /// The messages `list_pinned` answers with (tests/convo.rs).
+    pinned: Mutex<Vec<Message>>,
 }
 
 impl Fake {
@@ -985,6 +987,7 @@ impl Fake {
             chunk_wait: Mutex::new(Duration::ZERO),
             uploads: Mutex::new(Vec::new()),
             cal: Arc::new(super::calendar::fake::Fake::new()),
+            pinned: Mutex::new(Vec::new()),
         })
     }
 
@@ -1446,6 +1449,64 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("react {conversation} {message} {emoji} {action:?}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn pin_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("pin {conversation} {message}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => {
+                    let found = self.history.lock().unwrap()[&conversation.0]
+                        .iter()
+                        .find(|m| m.id == *message)
+                        .cloned();
+                    self.pinned.lock().unwrap().extend(found);
+                    Ok(())
+                }
+            }
+        })
+    }
+    fn unpin_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("unpin {conversation} {message}"));
+            self.pinned.lock().unwrap().retain(|m| m.id != *message);
+            Ok(())
+        })
+    }
+    fn list_pinned<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move {
+            self.log(format!("pinned {conversation}"));
+            Ok(self.pinned.lock().unwrap().clone())
+        })
+    }
+    fn send_in_thread<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("thread {conversation} {root} {}", message.text));
             match *self.action_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),

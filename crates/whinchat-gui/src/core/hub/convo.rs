@@ -4,6 +4,8 @@
 //! The backends decide what they can do and the capability flags say so; the core asks the flags
 //! again here. Nothing here logs a title, a name or a text.
 
+mod ops;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -27,6 +29,10 @@ pub(super) struct Convo {
     /// The "@ me" view is shown: the list is only built then.
     open: AtomicBool,
     revision: AtomicI32,
+    /// The pinned messages of the conversations shown.
+    pins: Mutex<ops::Pins>,
+    /// The thread shown in the side panel: account, conversation, root.
+    thread: Mutex<Option<(String, String, String)>>,
 }
 
 impl Convo {
@@ -38,6 +44,8 @@ impl Convo {
             seen_path,
             open: AtomicBool::new(false),
             revision: AtomicI32::new(1),
+            pins: Mutex::new(ops::Pins::default()),
+            thread: Mutex::new(None),
         }
     }
 
@@ -116,12 +124,21 @@ impl Inner {
         lock(&self.convo.log).drop_account(key);
         lock(&self.convo.seen).forget_account(key);
         self.convo.save_seen();
+        lock(&self.convo.pins).forget_account(key);
+        let gone = lock(&self.convo.thread)
+            .as_ref()
+            .is_some_and(|(a, _, _)| a == key);
+        if gone {
+            *lock(&self.convo.thread) = None;
+        }
         self.convo.bump();
     }
 
     /// The panic lock and "delete all": nothing of the list stays in memory.
     pub(super) fn convo_clear(&self) {
         lock(&self.convo.log).clear();
+        lock(&self.convo.pins).clear();
+        *lock(&self.convo.thread) = None;
         self.convo.open.store(false, Ordering::SeqCst);
         self.convo.bump();
     }
@@ -143,8 +160,41 @@ impl Inner {
                 account,
                 conversation,
             } => self.mentions_seen(&account, &conversation),
+            ConvoCommand::Pin {
+                account,
+                conversation,
+                message,
+            } => self.convo_pin(&account, &conversation, &message, true),
+            ConvoCommand::Unpin {
+                account,
+                conversation,
+                message,
+            } => self.convo_pin(&account, &conversation, &message, false),
+            ConvoCommand::PinsLoad {
+                account,
+                conversation,
+            } => self.convo_pins_load(&account, &conversation),
+            ConvoCommand::ThreadOpen {
+                account,
+                conversation,
+                root,
+            } => self.convo_thread_open(&account, &conversation, &root),
+            ConvoCommand::ThreadClose => self.convo_thread_close(),
+            ConvoCommand::SendInThread {
+                account,
+                conversation,
+                root,
+                text,
+                picked_json,
+            } => self.convo_send_in_thread(&account, &conversation, &root, &text, &picked_json),
             _ => {}
         }
+    }
+
+    /// Something the interface shows changed.
+    pub(super) fn convo_changed(&self) {
+        self.convo.bump();
+        (self.on_change)();
     }
 
     fn mentions_seen(&self, account: &str, conversation: &str) {
@@ -215,8 +265,8 @@ impl Inner {
             revision: self.convo.revision.load(Ordering::SeqCst),
             mentions_count: i32::try_from(count).unwrap_or(i32::MAX),
             mentions_json: json,
-            pinned_json: "[]".to_string(),
-            thread_json: String::new(),
+            pinned_json: lock(&self.convo.pins).json(),
+            thread_json: self.convo_thread_view(),
         }
     }
 }

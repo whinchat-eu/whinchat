@@ -487,7 +487,7 @@ ApplicationWindow {
                 }
                 Item {
                     id: panes
-                    visible: !win.narrow || win.chatOpen
+                    visible: (!win.narrow || win.chatOpen) && !(win.narrow && threadPanel.open)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     property real dragRatio: -1
@@ -510,6 +510,7 @@ ApplicationWindow {
                         onReplyLaterRequested: (accountId, convId, messageId, title) => win.markReplyLater(accountId, convId, messageId, title)
                         onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => win.bookmarkMessage(accountId, convId, messageId, title, text, sender, sentMs)
                         onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
+                        onThreadRequested: (accountId, convId, rootId) => Convo.threadOpen(accountId, convId, rootId)
                     }
                     // The divider: drag it, or focus it and press Left or Right.
                     Rectangle {
@@ -561,7 +562,15 @@ ApplicationWindow {
                         onReplyLaterRequested: (accountId, convId, messageId, title) => win.markReplyLater(accountId, convId, messageId, title)
                         onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => win.bookmarkMessage(accountId, convId, messageId, title, text, sender, sentMs)
                         onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
+                        onThreadRequested: (accountId, convId, rootId) => Convo.threadOpen(accountId, convId, rootId)
                     }
+                }
+                ThreadPanel {
+                    id: threadPanel
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: win.narrow ? parent.width : Theme.px(340)
+                    Layout.fillWidth: win.narrow
+                    onCloseRequested: Convo.threadClose()
                 }
             }
         }

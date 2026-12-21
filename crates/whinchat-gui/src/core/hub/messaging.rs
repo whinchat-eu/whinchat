@@ -163,7 +163,7 @@ impl Inner {
 
     // ---- sending, editing, deleting, reacting ----
 
-    fn send_rich(
+    pub(super) fn send_rich(
         self: &Arc<Self>,
         account: &str,
         conversation: &str,

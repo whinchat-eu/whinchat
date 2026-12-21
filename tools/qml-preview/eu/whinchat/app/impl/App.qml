@@ -338,7 +338,7 @@ QtObject {
     // A row with every role of the model of docs/gui-contract.md.
     function rowOf(m, unlockedNow) {
         const row = Object.assign({ edited: false, deleted: false, replyJson: "", reactionsJson: "[]",
-                                    attachmentsJson: "[]", mentionsJson: "[]" }, m, { externalUnlocked: unlockedNow })
+                                    attachmentsJson: "[]", mentionsJson: "[]", convoJson: "" }, m, { externalUnlocked: unlockedNow })
         row.html = m.html !== undefined ? m.html : htmlOf(m.text || "")
         row.plain = plainOf(m.text || "")
         return row

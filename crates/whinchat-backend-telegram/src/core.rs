@@ -29,6 +29,7 @@ use crate::secret::{CredentialSource, SecretStore};
 use crate::td::{TdClient, TdFactory};
 
 mod attachments;
+mod pins;
 #[cfg(test)]
 pub use attachments::staging_path;
 
@@ -45,6 +46,9 @@ const MAX_CHATS: usize = 200;
 
 /// The most messages read in one call.
 const MAX_MESSAGES: usize = 200;
+
+/// The most pinned messages read for one chat.
+const MAX_PINS: usize = 50;
 
 /// Waiting times; tests shorten them.
 #[derive(Clone, Copy, Debug)]

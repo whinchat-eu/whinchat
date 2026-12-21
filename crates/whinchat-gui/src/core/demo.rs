@@ -16,8 +16,10 @@ use whinchat_protocol::{
 };
 
 mod calendar;
+mod convo;
 mod files;
 
+use self::convo::{seed_thread, seeded_pins};
 use super::state::now_ms;
 use super::store::{AccountMeta, Area, StoreData};
 
@@ -94,6 +96,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Conv {
     info: Conversation,
     messages: Vec<Message>,
+    /// The pinned messages, oldest pin first (`demo/convo.rs`).
+    pins: Vec<MessageId>,
 }
 
 /// How well a demo account's connection is protected.
@@ -429,6 +433,9 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                 .collect();
             let mut messages = messages;
             decorate(&mut messages, i);
+            if i == 4 {
+                seed_thread(&mut messages);
+            }
             let latest = messages.last();
             Conv {
                 info: Conversation {
@@ -440,6 +447,7 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                     muted,
                     unread: [0, 0, 2, 0, 0, 1, 0, 0][i % 8],
                 },
+                pins: seeded_pins(&messages, i),
                 messages,
             }
         })
@@ -483,6 +491,8 @@ impl Shared {
             attachments: true,
             replies: true,
             mentions: true,
+            pins: true,
+            threads: true,
             people_search: true,
             // The unprotected demo account cannot change what it sent, so the
             // interface shows how it hides those functions.
@@ -1145,6 +1155,42 @@ impl Backend for DemoBackend {
             }
             Ok(())
         })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.pin(conversation, message, true) })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.pin(conversation, message, false) })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move { self.shared.pinned(conversation) })
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.send_in_thread(conversation, root, message) })
     }
 
     fn search_people<'a>(

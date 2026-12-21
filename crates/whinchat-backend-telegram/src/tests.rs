@@ -1914,3 +1914,76 @@ fn the_staging_folder_is_the_one_the_front_end_names() {
         assert_eq!(TelegramBackend::staging_path(bad), None, "{bad:?}");
     }
 }
+
+// ---- pinned messages ----
+
+#[tokio::test]
+async fn messages_are_pinned_listed_oldest_first_and_unpinned() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    assert!(b.capabilities().pins, "pinning is offered");
+    assert!(
+        b.list_pinned(&acc, &conv).await.unwrap().is_empty(),
+        "nothing is pinned at first"
+    );
+    let first = MessageId(STEP.to_string());
+    let second = MessageId((2 * STEP).to_string());
+    b.pin_message(&acc, &conv, &second).await.unwrap();
+    b.pin_message(&acc, &conv, &first).await.unwrap();
+    let req = rig.fake.requests_of("pinChatMessage").pop().unwrap();
+    assert_eq!(req["chat_id"], CHAT);
+    assert_eq!(req["message_id"], STEP);
+    assert_eq!(req["disable_notification"], true, "nobody is pinged");
+    assert_eq!(req["only_for_self"], false);
+    let pins = b.list_pinned(&acc, &conv).await.unwrap();
+    let ids: Vec<&str> = pins.iter().map(|m| m.id.0.as_str()).collect();
+    assert_eq!(ids, [first.0.as_str(), second.0.as_str()], "oldest first");
+    let asked = rig.fake.requests_of("searchChatMessages").pop().unwrap();
+    assert_eq!(asked["filter"]["@type"], "searchMessagesFilterPinned");
+    assert!(asked["limit"].as_i64().unwrap() <= 50);
+    b.unpin_message(&acc, &conv, &second).await.unwrap();
+    let req = rig.fake.requests_of("unpinChatMessage").pop().unwrap();
+    assert_eq!(req["message_id"], 2 * STEP);
+    let pins = b.list_pinned(&acc, &conv).await.unwrap();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].id, first);
+}
+
+#[tokio::test]
+async fn pinning_checks_its_input_and_shows_what_telegram_refuses() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    for bad in ["", "x", "-3", "0", "1.5"] {
+        let r = b.pin_message(&acc, &conv, &MessageId(bad.into())).await;
+        assert_eq!(kind(r), ErrorKind::InvalidInput, "{bad:?}");
+    }
+    let r = b
+        .pin_message(
+            &acc,
+            &ConversationId("not a chat".into()),
+            &MessageId("1".into()),
+        )
+        .await;
+    assert_eq!(kind(r), ErrorKind::InvalidInput);
+    assert!(rig.fake.requests_of("pinChatMessage").is_empty());
+    // A message that is not there.
+    let r = b
+        .pin_message(&acc, &conv, &MessageId("999999999".into()))
+        .await;
+    assert_eq!(kind(r), ErrorKind::NotFound);
+    // Only an administrator may pin in a group: Telegram's refusal is the error.
+    rig.fake
+        .world()
+        .knobs
+        .fail
+        .insert("pinChatMessage".into(), (400, "CHAT_ADMIN_REQUIRED"));
+    let r = b
+        .pin_message(&acc, &conv, &MessageId(STEP.to_string()))
+        .await;
+    assert_eq!(kind(r), ErrorKind::PermissionDenied);
+    // The list of a chat that does not exist.
+    let r = b.list_pinned(&acc, &ConversationId("99999".into())).await;
+    assert!(r.is_err() || r.unwrap().is_empty());
+}

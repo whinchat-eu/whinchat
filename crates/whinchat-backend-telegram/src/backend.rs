@@ -116,6 +116,7 @@ impl Backend for TelegramBackend {
             read_receipts: true,
             replies: true,
             mentions: true,
+            pins: true,
             reactions: privacy.feature_enabled(feature::REACTIONS),
             edit_messages: privacy.feature_enabled(feature::EDIT),
             delete_messages: privacy.feature_enabled(feature::EDIT),
@@ -293,6 +294,35 @@ impl Backend for TelegramBackend {
             core.react(account, conversation, message, emoji, action)
                 .await
         })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.pin(account, conversation, message, true).await })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.pin(account, conversation, message, false).await })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.pinned(account, conversation).await })
     }
 
     fn mark_read<'a>(

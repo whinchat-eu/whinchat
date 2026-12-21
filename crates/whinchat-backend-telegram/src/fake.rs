@@ -532,6 +532,36 @@ impl World {
                 );
                 Some(ok)
             }
+            "pinChatMessage" | "unpinChatMessage" => {
+                let pin = t == "pinChatMessage";
+                let Some(m) = self.find(chat, mid) else {
+                    return Some(Self::error(400, "MESSAGE_ID_INVALID"));
+                };
+                m["is_pinned"] = json!(pin);
+                self.push(&json!({"@type": "updateMessageIsPinned", "chat_id": chat,
+                    "message_id": mid, "is_pinned": pin}));
+                Some(ok)
+            }
+            "searchChatMessages" => {
+                if req["filter"]["@type"] != "searchMessagesFilterPinned" {
+                    return Some(Self::error(400, "FILTER_UNSUPPORTED"));
+                }
+                let limit = usize::try_from(req["limit"].as_i64().unwrap_or(0)).unwrap_or(0);
+                let list: Vec<Value> = self
+                    .messages
+                    .get(&chat)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .filter(|m| m["is_pinned"] == true)
+                    .take(limit)
+                    .cloned()
+                    .collect();
+                Some(
+                    json!({"@type": "foundChatMessages", "total_count": list.len(),
+                    "messages": list, "next_from_message_id": 0}),
+                )
+            }
             "viewMessages" => {
                 self.push(&json!({"@type": "updateChatReadInbox", "chat_id": chat,
                     "last_read_inbox_message_id": req["message_ids"][0], "unread_count": 0}));

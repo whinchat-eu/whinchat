@@ -23,6 +23,8 @@ Column {
     signal reactionToggled(string messageId, string emoji, bool add)
     signal reactionPickerRequested(var bubble, Item anchorItem)
     signal downloadRequested(var bubble, var attachment)
+    // The thread chip of the message was used.
+    signal threadRequested(string rootId)
     // The local translation of this message (an object of `Ai.translationsJson`), or null.
     property var translation: null
     signal translationSourcePicked(string source)
@@ -49,6 +51,9 @@ Column {
     readonly property var reactions: Util.parse(model.reactionsJson !== undefined ? model.reactionsJson : "")
     readonly property var attachments: Util.parse(model.attachmentsJson !== undefined ? model.attachmentsJson : "")
     readonly property string msgId: model ? String(model.id) : ""
+    // The conversation features of the message (the `convoJson` role; docs/conversations.md).
+    readonly property var convo: Util.parseObject(model.convoJson !== undefined ? model.convoJson : "")
+    readonly property string threadRootId: convo !== null && convo.threadRoot !== undefined ? String(convo.threadRoot) : msgId
     readonly property var links: Util.linksOf(html)
     // Links that get a "Preview" button (on click only, see LinkPreviewCard). A backend that delivers
     // its own server-side preview (`linkPreviews`) has its placeholder above; these are the others.
@@ -59,6 +64,8 @@ Column {
     readonly property bool canDelete: settled && mine && caps.delete === true
     readonly property bool canReact: settled && caps.reactions === true
     readonly property bool canDownload: caps.attachments === true
+    readonly property bool canThread: settled && caps.threads === true
+    readonly property bool canPin: settled && caps.pins === true
     readonly property bool hasMenu: !deleted || links.length > 0
     readonly property real maxWidth: Math.min(Theme.bubbleMax, root.width - 2 * Theme.s4 - 2 * Theme.s3)
     readonly property real cardWidth: attachments.length > 0 ? Math.min(Theme.px(300), maxWidth) : 0
@@ -104,7 +111,8 @@ Column {
             x: root.mine ? root.width - width - Theme.s4 : Theme.s4
             width: Math.max(body.width, deletedText.visible ? deletedText.width : 0, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
                              root.externals.length > 0 ? root.extWidth : 0, root.cardWidth, root.reactionsWidth,
-                             quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0) + 2 * Theme.s3
+                             quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0,
+                             convoCard.visible ? convoCard.implicitWidth : 0) + 2 * Theme.s3
             height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
@@ -282,6 +290,14 @@ Column {
                     panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
                     onToggled: (emoji, add) => root.reactionToggled(root.msgId, emoji, add)
                     onAddRequested: item => root.reactionPickerRequested(root, item)
+                }
+                MessageConvo {
+                    id: convoCard
+                    convo: root.deleted ? null : root.convo
+                    canThread: root.caps.threads === true
+                    fg: root.fg
+                    panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    onThreadRequested: root.threadRequested(root.threadRootId)
                 }
                 Row {
                     id: meta

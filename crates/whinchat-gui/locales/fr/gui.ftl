@@ -1934,3 +1934,21 @@ mentions-rail-unseen = Mentions de toi ({ $n } non vues)
 cmd-mentions-show = Afficher les messages qui te mentionnent
 cmd-mentions-show-keywords = arobase mention
 shortcut-mentions = Afficher les messages qui te mentionnent
+message-pin = Épingler le message
+message-unpin = Détacher le message
+pins-bar = Messages épinglés
+pins-jump = Message épinglé { $n } sur { $total } de { $sender } : { $preview }. L’afficher.
+pins-list = Tous les messages épinglés
+pins-unpin = Détacher ce message
+thread-reply = Répondre dans le fil
+thread-title = Fil de discussion
+thread-close = Fermer le fil
+thread-root-missing = Le premier message de ce fil n’est pas chargé.
+thread-placeholder = Répondre dans ce fil
+thread-send = Envoyer dans le fil
+thread-in = Dans un fil
+thread-replies =
+    { $n ->
+        [one] { $n } réponse
+       *[other] { $n } réponses
+    }

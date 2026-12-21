@@ -1933,3 +1933,21 @@ mentions-rail-unseen = Erwähnungen von dir ({ $n } ungesehen)
 cmd-mentions-show = Nachrichten zeigen, die dich erwähnen
 cmd-mentions-show-keywords = at erwähnung markiert
 shortcut-mentions = Nachrichten zeigen, die dich erwähnen
+message-pin = Nachricht anheften
+message-unpin = Nachricht lösen
+pins-bar = Angeheftete Nachrichten
+pins-jump = Angeheftete Nachricht { $n } von { $total } von { $sender }: { $preview }. Anzeigen.
+pins-list = Alle angehefteten Nachrichten
+pins-unpin = Diese Nachricht lösen
+thread-reply = Im Thread antworten
+thread-title = Thread
+thread-close = Thread schließen
+thread-root-missing = Die erste Nachricht dieses Threads ist nicht geladen.
+thread-placeholder = In diesem Thread antworten
+thread-send = In den Thread senden
+thread-in = In einem Thread
+thread-replies =
+    { $n ->
+        [one] { $n } Antwort
+       *[other] { $n } Antworten
+    }
