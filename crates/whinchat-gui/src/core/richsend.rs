@@ -71,6 +71,15 @@ mod tests {
     }
 
     #[test]
+    fn a_backslash_before_plain_text_goes_out_unchanged() {
+        for caps in [RichText::default(), all()] {
+            let (m, lost) = outgoing(r"\\server\share \(a\|b\) C:\x", &[], None, &caps);
+            assert_eq!(m.text, r"\\server\share \(a\|b\) C:\x");
+            assert!(lost.is_empty());
+        }
+    }
+
+    #[test]
     fn a_backend_with_formatting_gets_the_document_and_the_plain_fallback() {
         let (m, lost) = outgoing("**bold** and <u>u</u>", &[], None, &all());
         assert_eq!(m.text, "bold and u");

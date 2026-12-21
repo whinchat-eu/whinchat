@@ -411,7 +411,7 @@ impl Inner {
             ));
         }
         let ids = mention_ids(edit)?;
-        let html = crate::rich::formatted_body(edit);
+        let html = crate::rich::formatted_body(edit)?;
         self.send_content(&room, edit_content(&message.0, text, &ids, html.as_deref()))
             .await
     }
@@ -1072,7 +1072,7 @@ pub(crate) fn message_content(msg: &OutgoingMessage) -> Result<Value> {
     if !ids.is_empty() {
         content["m.mentions"] = json!({ "user_ids": ids });
     }
-    crate::rich::apply(&mut content, msg);
+    crate::rich::apply(&mut content, msg)?;
     Ok(content)
 }
 

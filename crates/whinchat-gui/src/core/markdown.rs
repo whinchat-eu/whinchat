@@ -190,9 +190,16 @@ pub fn render_document(doc: &Document) -> Rendered {
                 }
                 first = false;
                 html.push_str("<pre>");
-                escape(body, &mut html);
+                // The line breaks stay; each line is escaped as any text.
+                for (k, line) in body.split('\n').enumerate() {
+                    if k > 0 {
+                        html.push('\n');
+                        plain.push('\n');
+                    }
+                    escape(line, &mut html);
+                    plain_of(line, &mut plain);
+                }
                 html.push_str("</pre>");
-                plain_of(body, &mut plain);
             }
         }
     }
@@ -336,6 +343,16 @@ mod tests {
         assert_eq!(html("``a`b``"), "<tt>a`b</tt>");
         assert_eq!(html("```\n**x** <b>\n```"), "<pre>**x** &lt;b&gt;</pre>");
         assert_eq!(html("```\nunclosed"), "<pre>unclosed</pre>");
+    }
+
+    #[test]
+    fn a_code_block_keeps_its_lines() {
+        let r = render("```\na <b>\n\n  b\n```", &[]);
+        assert_eq!(r.html, "<pre>a &lt;b&gt;\n\n  b</pre>");
+        assert_eq!(r.plain, "a <b>\n\n  b");
+        assert!(check_tags(&r.html).is_ok());
+        // Other control characters still go.
+        assert_eq!(html("```\na\u{1b}\r\nb\n```"), "<pre>a\nb</pre>");
     }
 
     #[test]

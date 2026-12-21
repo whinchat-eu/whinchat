@@ -6,7 +6,7 @@
 //! HTML written never holds a script or a frame, and every address in it is `http`, `https`
 //! or `mailto`.
 use libfuzzer_sys::fuzz_target;
-use whinchat_protocol::richtext::{Block, Dialect, Document, Inline, safe_link};
+use whinchat_protocol::richtext::{Block, Dialect, Document, Inline, MAX_HTML_BYTES, safe_link};
 use whinchat_protocol::{AccountId, Mention, RichText};
 
 fn links_ok(list: &[Inline]) {
@@ -113,6 +113,10 @@ fuzz_target!(|data: &[u8]| {
     let read = Document::from_html(text);
     doc_ok(&read);
     let _ = read.to_plain();
-    let _ = Document::parse(&read.to_source(), &[], false);
+    // Reading markup does not multiply it: a link or a mark over many lines is written once
+    // (up to a budget), so the source stays near the size of the markup.
+    let source = read.to_source();
+    assert!(source.len() <= 3 * text.len().min(MAX_HTML_BYTES) + 64 * 1024, "{}", source.len());
+    let _ = Document::parse(&source, &[], false);
     html_ok(&read.to_html(Dialect::Matrix, &mut |_, _, _| {}));
 });

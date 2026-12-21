@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Rich text, after a review: HTML with a link over many line breaks no longer grows to
+  megabytes (the link is written once, link addresses and repeated marks have a budget); a
+  backslash before an ordinary character is text again (`\\server\share` goes out as typed);
+  code blocks keep their lines in the display and the preview; a `*` or `~` in a link address
+  no longer breaks the link inside bold or italic; a mention is one unit for marks; links with
+  non-ASCII host names, bad ports or `mailto:` queries are no links; Matrix refuses formatting
+  that does not fit instead of sending it without the formatting, and Telegram refuses more
+  than 500 entities instead of cutting mentions; an OpenPGP edit encrypts the same text as a
+  send.
+
 ### Added
 
 - Telegram, prepared for the real TDLib (still **only tested against fakes**, never against the

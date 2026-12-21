@@ -11,8 +11,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use whinchat_protocol::attachment::MAX_ATTACHMENT_BYTES;
 use whinchat_protocol::{
-    AccountId, Backend, Capabilities, ConversationId, ErrorKind, MessageId, OutgoingMessage,
-    ReactionAction,
+    AccountId, Backend, Capabilities, ConversationId, ErrorKind, MessageId, ReactionAction,
 };
 
 use super::{Inner, lock};
@@ -247,20 +246,13 @@ impl Inner {
         );
         self.spawn(async move {
             let _busy = super::Busy::new(&inner);
-            // With OpenPGP on, the service gets armor and the local copy keeps the text.
+            // With OpenPGP on, the service gets armor of the same plain text a send would
+            // encrypt, and the local copy keeps the typed text.
             let pgp_key = conv_key(&key, &t.conversation.0);
-            let wire = match inner.pgp_wire_text(&pgp_key, &text).await {
-                Ok(w) => w,
+            let out = crate::core::richsend::outgoing(&text, &mentions, None, &t.caps.rich_text).0;
+            let edit = match inner.pgp_outgoing(&pgp_key, out).await {
+                Ok(o) => o,
                 Err(reason) => return inner.update(|s| s.set_error_key(reason)),
-            };
-            // The formatting goes along unless the text is armor.
-            let edit = if wire == text {
-                crate::core::richsend::outgoing(&text, &mentions, None, &t.caps.rich_text).0
-            } else {
-                OutgoingMessage {
-                    text: wire,
-                    ..OutgoingMessage::default()
-                }
             };
             match t
                 .instance
