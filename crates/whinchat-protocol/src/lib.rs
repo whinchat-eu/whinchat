@@ -35,7 +35,8 @@ pub use keybackup::{KeyBackupState, RecoveryKey};
 pub use model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
     ConversationKind, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    Reaction, ReactionAction, ReplyRef, Sender, SignInMethod, SignInOutcome, SignInPrompt,
+    Reaction, ReactionAction, ReplyRef, RichText, Sender, SignInMethod, SignInOutcome,
+    SignInPrompt,
 };
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
 pub use security::{

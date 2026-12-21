@@ -27,7 +27,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 6;
+pub const WIRE_VERSION: u32 = 7;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.

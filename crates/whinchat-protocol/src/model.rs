@@ -304,4 +304,71 @@ pub struct Capabilities {
     /// code, a password): the interface drives it with `continue_sign_in`
     /// instead of `complete_sign_in`.
     pub stepwise_sign_in: bool,
+    /// Which text formatting the service shows (see [`RichText`]); all off means plain text.
+    pub rich_text: RichText,
+    /// Replies form threads the service knows (`reply_to` opens or continues one).
+    pub threads: bool,
+    /// The service has polls (create, vote, close).
+    pub polls: bool,
+    /// The service has pinned messages.
+    pub pins: bool,
+    /// A conversation can be muted on the service, for a time or for good.
+    pub mute_chats: bool,
+    /// A conversation can be marked unread on the service.
+    pub mark_unread: bool,
+    /// The service takes voice messages (recorded audio as a file with a duration).
+    pub voice_messages: bool,
+    /// The service groups conversations in spaces (Matrix).
+    pub spaces: bool,
+    /// The sign-in can go through the service's single sign-on page in the browser.
+    pub sso_sign_in: bool,
+}
+
+/// The text formatting a service can show. The composer offers only what is on; whatever
+/// a service cannot show is turned into plain text before sending, never dropped.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RichText {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    /// Inline code.
+    pub code: bool,
+    /// A block of code.
+    pub code_block: bool,
+    pub quote: bool,
+    /// Bulleted and numbered lists.
+    pub lists: bool,
+    /// A link with its own text (`[text](url)`); bare addresses are plain text.
+    pub links: bool,
+    /// Text colour, from the fixed palette only.
+    pub color: bool,
+    pub headings: bool,
+}
+
+impl RichText {
+    /// Every kind of formatting on (for tests and the demo).
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            bold: true,
+            italic: true,
+            underline: true,
+            strike: true,
+            code: true,
+            code_block: true,
+            quote: true,
+            lists: true,
+            links: true,
+            color: true,
+            headings: true,
+        }
+    }
+
+    /// Whether any formatting is on.
+    #[must_use]
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
 }
