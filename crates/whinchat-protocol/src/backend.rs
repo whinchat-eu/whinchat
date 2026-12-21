@@ -14,8 +14,8 @@ use crate::event::Event;
 use crate::keybackup::{KeyBackupState, RecoveryKey};
 use crate::model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction,
-    SignInMethod, SignInOutcome, SignInPrompt,
+    Member, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person, Presence,
+    ReactionAction, SignInMethod, SignInOutcome, SignInPrompt,
 };
 use crate::privacy::{DataSheet, PrivacySettings};
 use crate::security::{SecurityInfo, SecurityPolicy};
@@ -334,6 +334,28 @@ pub trait Backend: Send + Sync {
         unsupported("react")
     }
 
+    /// Marks a conversation as unread (or as read again) on the service, so that every device
+    /// shows it (`Capabilities::mark_unread`). Not the read receipt of `mark_read`.
+    fn mark_unread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("mark_unread")
+    }
+
+    /// Mutes a conversation on the service, for a time or for good, or turns the
+    /// notifications on again (`Capabilities::mute_chats`).
+    fn set_muted<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("set_muted")
+    }
+
     /// People matching `query`, best first, at most `limit`, for mention
     /// completion (`Capabilities::people_search`).
     fn search_people<'a>(
@@ -589,7 +611,9 @@ mod tests {
     use crate::attachment::AttachmentUpload;
     use crate::calendar::{CalendarEvent, CalendarEventId, CalendarId, TimeRange};
     use crate::error::{Error, ErrorKind};
-    use crate::model::{AccountId, AttachmentId, MessageId, OutgoingMessage, ReactionAction};
+    use crate::model::{
+        AccountId, AttachmentId, MessageId, MuteSetting, OutgoingMessage, ReactionAction,
+    };
 
     /// A backend that knows one account and nothing else.
     struct Fake;
@@ -759,6 +783,10 @@ mod tests {
                 .unwrap_err()
         ));
         assert!(unsupported(b.search_people(&a, "q", 5).await.unwrap_err()));
+        assert!(unsupported(b.mark_unread(&a, &c, true).await.unwrap_err()));
+        assert!(unsupported(
+            b.set_muted(&a, &c, MuteSetting::Forever).await.unwrap_err()
+        ));
         assert!(unsupported(b.list_members(&a, &c).await.unwrap_err()));
         assert!(unsupported(b.key_backup_state(&a).await.unwrap_err()));
         assert!(unsupported(b.enable_key_backup(&a).await.unwrap_err()));

@@ -488,6 +488,10 @@ impl Shared {
             typing_indicator: true,
             presence: true,
             link_previews: true,
+            // The unprotected demo account keeps both on this side only, to show the
+            // interface's "only on this computer" notes.
+            mute_chats: self.level != DemoLevel::Unprotected,
+            mark_unread: self.level != DemoLevel::Unprotected,
             ..Capabilities::default()
         }
     }
@@ -1250,6 +1254,44 @@ impl Backend for DemoBackend {
         })
     }
 
+    fn mark_unread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if !self.shared.capabilities().mark_unread {
+                return Err(Error::new(ErrorKind::Unsupported, "no mark as unread"));
+            }
+            let mut d = lock(&self.shared.data);
+            Shared::require_sign_in(&d)?;
+            if let Some(c) = d.convs.iter_mut().find(|c| c.info.id == *conversation) {
+                c.info.unread = if unread { c.info.unread.max(1) } else { 0 };
+            }
+            Ok(())
+        })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: whinchat_protocol::MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if !self.shared.capabilities().mute_chats {
+                return Err(Error::new(ErrorKind::Unsupported, "no mute"));
+            }
+            let mut d = lock(&self.shared.data);
+            Shared::require_sign_in(&d)?;
+            if let Some(c) = d.convs.iter_mut().find(|c| c.info.id == *conversation) {
+                c.info.muted = mute != whinchat_protocol::MuteSetting::Off;
+            }
+            Ok(())
+        })
+    }
+
     fn presence<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
         Box::pin(async move {
             let d = lock(&self.shared.data);
@@ -1333,6 +1375,35 @@ mod tests {
         );
         assert!(list.iter().any(|c| c.unread > 0));
         assert_eq!(b.conversations(&acct(), 3).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn mark_unread_and_mute_work_where_the_account_offers_them() {
+        let b = demo();
+        assert!(b.capabilities().mark_unread && b.capabilities().mute_chats);
+        let c = b.conversations(&acct(), 8).await.unwrap().remove(0).id;
+        b.mark_unread(&acct(), &c, true).await.unwrap();
+        b.set_muted(&acct(), &c, whinchat_protocol::MuteSetting::Forever)
+            .await
+            .unwrap();
+        let row = b
+            .conversations(&acct(), 8)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|x| x.id == c)
+            .unwrap();
+        assert!(row.unread >= 1 && row.muted);
+        b.set_muted(&acct(), &c, whinchat_protocol::MuteSetting::Off)
+            .await
+            .unwrap();
+        assert!(
+            !b.conversations(&acct(), 8)
+                .await
+                .unwrap()
+                .iter()
+                .any(|x| x.id == c && x.muted)
+        );
     }
 
     #[tokio::test]

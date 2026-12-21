@@ -18,6 +18,8 @@ Rectangle {
     required property string accountName
     required property string level
     // The account's helper process does not run: what the row shows may be out of date.
+    // "Mark as unread": a dot until the conversation is opened (the list gives it with `model.markedUnread`).
+    property bool markedUnread: false
     property bool stale: false
     property bool selected: false
     property bool focused: false
@@ -28,6 +30,7 @@ Rectangle {
     signal contextRequested
 
     readonly property bool hasUnread: unread > 0
+    readonly property bool dotOnly: markedUnread && unread === 0
     readonly property string kindIcon: kind === "group" ? "users-three"
         : kind === "channel" ? "hash" : kind === "notes" ? "notebook" : ""
 
@@ -42,6 +45,7 @@ Rectangle {
     Accessible.name: title + (showAccount ? ", " + accountName : "")
         + (level !== "unknown" ? ", " + App.tr("level-" + level, App.revision) : "")
         + (hasUnread ? ", " + App.trArgs("unread-count", JSON.stringify({ n: unread }), App.revision) : "")
+        + (dotOnly ? ", " + App.tr("conversation-marked-unread", App.revision) : "")
         + (muted ? ", " + App.tr("conversation-muted", App.revision) : "")
         + (stale ? ", " + App.tr("process-conv-stale", App.revision) : "")
         + (later !== "" ? ", " + App.tr(later === "due" ? "later-marker-due" : "later-marker-set", App.revision) : "")
@@ -154,6 +158,15 @@ Rectangle {
                         size: Theme.px(16)
                         color: Theme.sidebarMuted
                         anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Rectangle {
+                        objectName: "markedUnreadDot"
+                        visible: root.dotOnly
+                        width: Theme.px(12)
+                        height: width
+                        radius: width / 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: root.muted ? Theme.sidebarMuted : Theme.accent
                     }
                     Rectangle {
                         visible: root.hasUnread

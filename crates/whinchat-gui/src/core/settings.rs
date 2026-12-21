@@ -40,6 +40,8 @@ pub struct Settings {
     pub alarm: super::alarm::AlarmPrefs,
     /// Focus profiles and the one that is on (never exported).
     pub focus: super::focus::FocusPrefs,
+    /// Recent emoji, mutes and unread marks of this computer (never exported).
+    pub comfort: super::comfort::Comfort,
 }
 
 /// What the file holds, as a writer sees it.
@@ -57,6 +59,7 @@ struct File {
     notifications: serde_json::Value,
     alarm: serde_json::Value,
     focus: serde_json::Value,
+    comfort: serde_json::Value,
 }
 
 pub fn valid_language(code: &str) -> bool {
@@ -114,6 +117,7 @@ impl Settings {
             notifications: super::notify::NotifyPrefs::default(),
             alarm: super::alarm::AlarmPrefs::default(),
             focus: super::focus::FocusPrefs::default(),
+            comfort: super::comfort::Comfort::default(),
         }
     }
 
@@ -153,6 +157,9 @@ impl Settings {
         s.focus = super::focus::FocusPrefs::from_value(
             v.get("focus").unwrap_or(&serde_json::Value::Null),
         );
+        s.comfort = super::comfort::Comfort::from_value(
+            v.get("comfort").unwrap_or(&serde_json::Value::Null),
+        );
         s
     }
 
@@ -169,6 +176,7 @@ impl Settings {
             notifications: self.notifications.to_value(),
             alarm: self.alarm.to_value(),
             focus: self.focus.to_value(),
+            comfort: self.comfort.to_value(),
         };
         serde_json::to_value(file).unwrap_or_default()
     }
@@ -250,6 +258,11 @@ mod tests {
                 }],
                 ..Default::default()
             },
+            comfort: {
+                let mut c = super::super::comfort::Comfort::default();
+                c.use_emoji("\u{1F44D}");
+                c
+            },
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path, Some("en")), s);
@@ -260,6 +273,7 @@ mod tests {
         assert_eq!(json["theme"], "dark");
         assert_eq!(json["accent"], "#3a6593");
         assert_eq!(json["requireQuantumSafe"], true);
+        assert_eq!(json["comfort"]["recentEmoji"][0], "\u{1F44D}");
     }
 
     #[test]

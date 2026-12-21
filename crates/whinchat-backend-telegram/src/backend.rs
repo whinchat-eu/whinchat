@@ -11,8 +11,8 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
     DataFlow, DataSheet, Error, ErrorKind, Event, MAX_ATTACHMENT_BYTES, Mention, Message,
-    MessageId, OutgoingMessage, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
+    MessageId, MuteSetting, OutgoingMessage, Presence, PrivacySettings, ReactionAction, Result,
+    SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
 use crate::core::{Core, Env, Timing};
@@ -121,6 +121,9 @@ impl Backend for TelegramBackend {
             edit_messages: privacy.feature_enabled(feature::EDIT),
             delete_messages: privacy.feature_enabled(feature::EDIT),
             stepwise_sign_in: true,
+            // EXPERIMENTAL, never run against a real TDLib.
+            mark_unread: true,
+            mute_chats: true,
             // EXPERIMENTAL, never run against a real TDLib.
             attachments: files,
             max_attachment_bytes: if files { MAX_ATTACHMENT_BYTES } else { 0 },
@@ -303,6 +306,26 @@ impl Backend for TelegramBackend {
     ) -> BoxFuture<'a, Result<()>> {
         let core = self.core.clone();
         Box::pin(async move { core.mark_read(account, conversation).await })
+    }
+
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.mark_unread(account, conversation, unread).await })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.set_muted(account, conversation, mute).await })
     }
 
     fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {

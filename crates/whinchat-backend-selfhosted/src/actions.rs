@@ -27,8 +27,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    AccountId, ConversationId, DataCategory, Error, ErrorKind, Mention, MessageId, OutgoingMessage,
-    Person, ReactionAction, Result,
+    AccountId, ConversationId, DataCategory, Error, ErrorKind, Mention, MessageId, MuteSetting,
+    OutgoingMessage, Person, ReactionAction, Result,
 };
 
 use crate::client::{Inner, Req, Session, lock};
@@ -38,6 +38,7 @@ const CAPABILITIES: &str = "/ocs/v2.php/cloud/capabilities";
 const AUTOCOMPLETE: &str = "/ocs/v2.php/core/autocomplete/get";
 const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
 const REACTION: &str = "/ocs/v2.php/apps/spreed/api/v1/reaction";
+const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
 /// Talk's limit for one message, in characters.
 const MAX_TEXT: usize = 32_000;
 /// The most mentions in one message.
@@ -407,6 +408,31 @@ impl Inner {
                     "This reaction action is not supported",
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// `Backend::set_muted`: the room's notification level, "never" (3) for a mute and the
+    /// person's default (0, or "always" (1) on a Talk that does not take 0) for no mute.
+    /// Talk has no time for it: `Until` sets "never" and the caller sets it back at the time.
+    pub async fn set_muted(&self, c: &ConversationId, mute: MuteSetting) -> Result<()> {
+        let t = token(c)?;
+        if !self.talk_caps().await?.has("notification-levels") {
+            return Err(unsupported("muting a conversation"));
+        }
+        let level = if mute == MuteSetting::Off { 0 } else { 3 };
+        let path = format!("{ROOMS}/{t}/notify");
+        let post = |level: u8| {
+            self.send(
+                Req::post(&path, "messages", DataCategory::Metadata)
+                    .json(json!({ "level": level })),
+            )
+        };
+        let r = post(level).await?;
+        if level == 0 && r.status == 400 {
+            post(1).await?.ok()?;
+        } else {
+            r.ok()?;
         }
         Ok(())
     }

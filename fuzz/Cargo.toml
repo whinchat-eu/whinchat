@@ -415,3 +415,10 @@ path = "fuzz_targets/proxy_route.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "gui_comfort"
+path = "fuzz_targets/gui_comfort.rs"
+test = false
+doc = false
+bench = false

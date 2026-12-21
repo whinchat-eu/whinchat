@@ -35,6 +35,7 @@ ApplicationWindow {
         App.init()
         Privacy.init()
         Notifications.init()
+        Comfort.init()
         Calendar.init()
         Contacts.init()
         Focus.init()

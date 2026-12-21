@@ -180,7 +180,7 @@ QtObject {
     }
     function conv(acc, id, title, kind, preview, ago, unread, muted, level) {
         return { accountId: acc, convId: id, key: acc + "|" + id, title: title, kind: kind, preview: preview,
-                 lastActivityMs: minutesAgo(ago), unread: unread, muted: muted, level: level || "" }
+                 lastActivityMs: minutesAgo(ago), unread: unread, muted: muted, markedUnread: false, level: level || "" }
     }
     function seed() {
         accounts = [

@@ -540,6 +540,27 @@ impl World {
                     "last_read_inbox_message_id": req["message_ids"][0], "unread_count": 0}));
                 Some(ok)
             }
+            "toggleChatIsMarkedAsUnread" => {
+                let marked = req["is_marked_as_unread"].as_bool().unwrap_or(false);
+                if let Some(c) = self.chats.iter_mut().find(|c| c["id"] == chat) {
+                    c["is_marked_as_unread"] = json!(marked);
+                }
+                self.push(
+                    &json!({"@type": "updateChatIsMarkedAsUnread", "chat_id": chat,
+                    "is_marked_as_unread": marked}),
+                );
+                Some(ok)
+            }
+            "setChatNotificationSettings" => {
+                if let Some(c) = self.chats.iter_mut().find(|c| c["id"] == chat) {
+                    c["notification_settings"] = req["notification_settings"].clone();
+                }
+                self.push(
+                    &json!({"@type": "updateChatNotificationSettings", "chat_id": chat,
+                    "notification_settings": req["notification_settings"]}),
+                );
+                Some(ok)
+            }
             "setAutoDownloadSettings" | "cancelDownloadFile" => Some(ok),
             "downloadFile" => {
                 let id = req["file_id"].as_i64().unwrap_or(0);

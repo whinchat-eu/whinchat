@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    AccountId, Backend, ConversationId, ErrorKind, Event, Mention, MessageId, OutgoingMessage,
-    PrivacySettings, ReactionAction,
+    AccountId, Backend, ConversationId, ErrorKind, Event, Mention, MessageId, MuteSetting,
+    OutgoingMessage, PrivacySettings, ReactionAction,
 };
 
 use crate::corp_backend::CorpBackend;
@@ -547,6 +547,52 @@ async fn a_reaction_is_put_and_deleted_under_its_service_key() {
             .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidInput, "{emoji:?}");
     }
+    assert_eq!(server.requests().len(), before);
+}
+
+#[tokio::test]
+async fn a_chat_is_muted_with_its_alerts_property_and_unread_stays_local() {
+    let server = MockServer::start();
+    server.json("PUT", CONV_URL, 200, json!({}));
+    let b = backend();
+    let c = b.capabilities();
+    assert!(c.mute_chats && !c.mark_unread);
+    // Teams has no time for a mute: a time and for good both set `alerts` to "false".
+    b.set_muted(&me(), &conv(), MuteSetting::Until(9))
+        .await
+        .unwrap();
+    b.set_muted(&me(), &conv(), MuteSetting::Forever)
+        .await
+        .unwrap();
+    b.set_muted(&me(), &conv(), MuteSetting::Off).await.unwrap();
+    let puts: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "PUT")
+        .collect();
+    assert!(
+        puts.iter()
+            .all(|r| r.url.ends_with("/properties?name=alerts"))
+    );
+    let alerts: Vec<_> = puts.iter().map(|r| r.json()["alerts"].clone()).collect();
+    assert_eq!(alerts, [json!("false"), json!("false"), json!("true")]);
+    // No mark as unread on the service, no empty conversation id.
+    assert_eq!(
+        b.mark_unread(&me(), &conv(), true)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    let before = server.requests().len();
+    let none = ConversationId(String::new());
+    assert_eq!(
+        b.set_muted(&me(), &none, MuteSetting::Forever)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
     assert_eq!(server.requests().len(), before);
 }
 

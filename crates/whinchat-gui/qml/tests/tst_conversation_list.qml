@@ -18,7 +18,7 @@ Item {
         name: "Convs"; when: windowShown
         function row(i, account, color) {
             return { key: account + "|c" + i, accountId: account, convId: "c" + i, title: "Conv " + i, kind: "direct",
-                     preview: "p" + i, lastActivityMs: Date.now() - i * 60000, unread: 0, muted: false,
+                     preview: "p" + i, lastActivityMs: Date.now() - i * 60000, unread: 0, muted: false, markedUnread: false,
                      accountColor: color || "#3A6593", accountAbbr: "AA", accountName: "Account " + account, level: "encrypted" }
         }
         function convs(n, first) {
@@ -77,6 +77,62 @@ Item {
             compare(cl.lastAccount, "a2")
             compare(cl.lastConv, "c1")
         }
+        function test_a_marked_unread_conversation_shows_a_dot_and_counts_for_the_next_unread_key() {
+            const r = row(1, "a2"); r.markedUnread = true
+            const first = row(0, "a1"); first.markedUnread = false
+            App.setConversations([first, r])
+            wait(50)
+            const item = listView().itemAtIndex(1)
+            verify(item.dotOnly)
+            verify(findChild(item, "markedUnreadDot").visible)
+            verify(item.Accessible.name.indexOf("Marked as unread") >= 0, item.Accessible.name)
+            verify(!listView().itemAtIndex(0).dotOnly)
+            verify(cl.nextUnread())
+            compare(cl.lastConv, "c1")
+        }
+        function test_the_menu_marks_as_unread_or_read_and_mutes_for_a_time() {
+            Comfort.reset()
+            const r = row(1, "a2"); r.unread = 3
+            App.setConversations([row(0, "a1"), r])
+            wait(50)
+            cl.focusList()
+            listView().currentIndex = 0
+            keyClick(Qt.Key_Menu)
+            const mark = findChild(cl, "markUnreadItem")
+            verify(mark, "the menu has the entry")
+            verify(mark.text.indexOf("Mark as unread") === 0, mark.text)
+            mark.triggered()
+            compare(Comfort.calls.pop(), ["markUnread", "a1", "c0", true])
+            findChild(cl, "conversationMenu").close()
+            cl.focusList()
+            listView().currentIndex = 1
+            keyClick(Qt.Key_Menu)
+            verify(findChild(cl, "markUnreadItem").text.indexOf("Mark as read") === 0, "a conversation with a count offers Mark as read")
+            const sub = findChild(cl, "muteMenu")
+            verify(sub, "the Mute… submenu")
+            let day = null
+            for (let i = 0; i < sub.count; i++)
+                if (sub.itemAt(i).objectName === "mute-1d")
+                    day = sub.itemAt(i)
+            verify(day, "an entry for one day")
+            day.triggered()
+            compare(Comfort.calls.pop().slice(0, 4), ["muteChat", "a2", "c1", "1d"])
+            verify(!findChild(cl, "unmuteItem").visible, "Unmute shows only for a muted conversation")
+        }
+        function test_unmute_shows_for_a_muted_conversation() {
+            Comfort.reset()
+            const r = row(0, "a1"); r.muted = true
+            App.setConversations([r])
+            wait(50)
+            cl.focusList()
+            listView().currentIndex = 0
+            keyClick(Qt.Key_Menu)
+            const un = findChild(cl, "unmuteItem")
+            verify(un.visible)
+            un.triggered()
+            compare(Comfort.calls.pop().slice(0, 4), ["muteChat", "a1", "c0", "off"])
+        }
+
         function test_account_badge_only_with_several_accounts() {
             App.init()
             verify(cl.multiAccount, "the demo has four accounts")

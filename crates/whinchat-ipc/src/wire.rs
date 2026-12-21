@@ -17,9 +17,9 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, CHUNK_BYTES,
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
     ConversationId, DataSheet, Error, Event, KeyBackupState, MAX_INLINE_BYTES, Member, Mention,
-    Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
-    RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
-    VerificationEmoji, VerificationId,
+    Message, MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings,
+    ReactionAction, RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt,
+    TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -323,6 +323,19 @@ pub enum Request {
         profile: String,
     },
     FactoryProfiles,
+    // --- appended in wire version 8 (variant numbers are the wire format: new ones go last) ---
+    /// `Backend::mark_unread`.
+    MarkUnread {
+        account: AccountId,
+        conversation: ConversationId,
+        unread: bool,
+    },
+    /// `Backend::set_muted`.
+    SetMuted {
+        account: AccountId,
+        conversation: ConversationId,
+        mute: MuteSetting,
+    },
 }
 
 impl Request {
@@ -364,7 +377,9 @@ impl Request {
             | ListEvents { account, .. }
             | CreateEvent { account, .. }
             | UpdateEvent { account, .. }
-            | DeleteEvent { account, .. } => Some(account),
+            | DeleteEvent { account, .. }
+            | MarkUnread { account, .. }
+            | SetMuted { account, .. } => Some(account),
             Id
             | Capabilities
             | DataSheet

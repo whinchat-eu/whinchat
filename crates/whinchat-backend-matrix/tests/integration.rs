@@ -15,9 +15,9 @@ use whinchat_backend_matrix::MatrixBackend;
 use whinchat_backend_matrix::test_support::{TestFactory, backend};
 use whinchat_protocol::{
     AccountId, AccountKind, AttachmentSource, AttachmentUpload, Backend, BackendFactory, BoxStream,
-    ConnectionState, ConversationId, ConversationKind, ErrorKind, Event, Mention, OutgoingMessage,
-    Presence, PrivacySettings, ReactionAction, SecurityPolicy, SignInMethod, Verification,
-    VerificationState, option,
+    ConnectionState, Conversation, ConversationId, ConversationKind, ErrorKind, Event, Mention,
+    MuteSetting, OutgoingMessage, Presence, PrivacySettings, ReactionAction, SecurityPolicy,
+    SignInMethod, Verification, VerificationState, option,
 };
 
 struct Instance {
@@ -352,6 +352,48 @@ async fn send_receive_reply_and_mention() {
             .kind(),
         ErrorKind::InvalidInput
     );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn mute_and_mark_unread_are_kept_on_the_server() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let _events = stream(&a, &ame).await;
+    // Polls the list until the room shows what is asked (the push rule and the account
+    // data come back with the next sync).
+    async fn until(
+        a: &MatrixBackend,
+        me: &AccountId,
+        g: &ConversationId,
+        ok: fn(&Conversation) -> bool,
+    ) {
+        for _ in 0..80 {
+            let list = a.conversations(me, 100).await.unwrap();
+            if list.iter().any(|c| c.id == *g && ok(c)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        panic!("the room never showed the change");
+    }
+    a.set_muted(&ame, &g, MuteSetting::Forever).await.unwrap();
+    until(&a, &ame, &g, |c| c.muted).await;
+    a.set_muted(&ame, &g, MuteSetting::Off).await.unwrap();
+    until(&a, &ame, &g, |c| !c.muted).await;
+    // A mute with a time is a mute for good on Matrix; the caller takes it back.
+    a.set_muted(&ame, &g, MuteSetting::Until(u64::MAX))
+        .await
+        .unwrap();
+    until(&a, &ame, &g, |c| c.muted).await;
+    a.set_muted(&ame, &g, MuteSetting::Off).await.unwrap();
+
+    a.mark_unread(&ame, &g, true).await.unwrap();
+    until(&a, &ame, &g, |c| c.unread >= 1).await;
+    // Reading it takes the mark back.
+    a.mark_read(&ame, &g).await.unwrap();
+    until(&a, &ame, &g, |c| c.unread == 0).await;
 }
 
 #[tokio::test]

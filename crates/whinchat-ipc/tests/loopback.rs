@@ -154,6 +154,8 @@ async fn every_trait_method_works_over_the_wire() {
     r.react(&a, &c, &m, "+1", ReactionAction::Add)
         .await
         .unwrap();
+    r.mark_unread(&a, &c, true).await.unwrap();
+    r.set_muted(&a, &c, MuteSetting::Until(5)).await.unwrap();
     assert_eq!(r.search_people(&a, "de", 10).await.unwrap().len(), 3);
     let signed = r
         .sign_in_with_password(
@@ -239,6 +241,8 @@ async fn every_trait_method_works_over_the_wire() {
         "edit_message:new",
         "delete_message",
         "react:+1:Add",
+        "mark_unread:true",
+        "set_muted:Until(5)",
         "search_people:de",
         "sign_in_with_password:@demo:example.invalid",
         "start_verification:@other:example.invalid",

@@ -1,0 +1,1 @@
+{"version":1,"recentEmoji":["\u2615","\ud83c\udf55"],"mutes":[{"key":"corp:a|c1","untilMs":1700000000000,"onService":true},{"key":"talk:b|c2","untilMs":null,"onService":false}],"markedUnread":["corp:a|c3"]}

@@ -1,6 +1,7 @@
 module eu.whinchat.app
 singleton App 1.0 impl/App.qml
 singleton Notifications 1.0 impl/Notifications.qml
+singleton Comfort 1.0 impl/Comfort.qml
 singleton Messaging 1.0 impl/Messaging.qml
 singleton Privacy 1.0 impl/Privacy.qml
 singleton Calendar 1.0 impl/Calendar.qml

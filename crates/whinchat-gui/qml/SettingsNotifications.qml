@@ -92,6 +92,10 @@ SettingsPage {
         }
     }
 
+    MuteList {
+        Layout.fillWidth: true
+    }
+
     Txt {
         text: App.tr("notify-tray-title", App.revision)
         font.bold: true

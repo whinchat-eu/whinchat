@@ -173,6 +173,18 @@ pub enum ReactionAction {
     Remove,
 }
 
+/// How long a conversation stays muted (`Backend::set_muted`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MuteSetting {
+    /// Notifications are on again.
+    Off,
+    /// Muted until this moment (milliseconds since the Unix epoch).
+    Until(u64),
+    /// Muted until the person turns it off.
+    Forever,
+}
+
 /// A message to send: the text plus what makes it more than plain text.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutgoingMessage {

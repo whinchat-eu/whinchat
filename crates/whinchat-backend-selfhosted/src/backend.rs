@@ -12,8 +12,8 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId,
     Capabilities, Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo,
-    Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
+    Error, ErrorKind, Event, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person,
+    Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
     SignInPrompt, TimeRange, TransportInfo, Verification, option,
 };
 
@@ -139,6 +139,7 @@ impl Backend for TalkBackend {
             reactions: offers("reactions") && privacy.feature_enabled(feature::REACTIONS),
             edit_messages: offers("edit-messages") && privacy.feature_enabled(feature::EDIT),
             delete_messages: offers("delete-messages") && privacy.feature_enabled(feature::EDIT),
+            mute_chats: offers("notification-levels"),
             calendar: true,
             calendar_read: true,
             calendar_write: true,
@@ -309,6 +310,18 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             self.inner.react(conversation, message, emoji, action).await
+        })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.set_muted(conversation, mute).await
         })
     }
 

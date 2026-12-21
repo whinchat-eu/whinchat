@@ -15,8 +15,9 @@ use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     AccountId, AttachmentChunk, AttachmentId, AttachmentKind, AttachmentSource, AttachmentUpload,
     Backend, BackendFactory, BoxStream, ConnectionState, ConversationId, ConversationKind,
-    ErrorKind, Event, Mention, MessageId, OutgoingMessage, PrivacySettings, ProtectionLevel,
-    ReactionAction, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, Verification,
+    ErrorKind, Event, Mention, MessageId, MuteSetting, OutgoingMessage, PrivacySettings,
+    ProtectionLevel, ReactionAction, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt,
+    Verification,
 };
 
 use crate::backend::{TelegramBackend, TelegramFactory};
@@ -764,6 +765,114 @@ async fn reading_a_chat_is_reported_only_when_allowed() {
         panic!()
     };
     assert_eq!((conversation, count), (conv, 0));
+}
+
+#[tokio::test]
+async fn a_chat_is_marked_unread_and_muted_on_the_service() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let caps = b.capabilities();
+    assert!(caps.mark_unread && caps.mute_chats);
+    let find = |list: Vec<whinchat_protocol::Conversation>| {
+        list.into_iter().find(|c| c.id == conv).unwrap()
+    };
+    // Read chat: marked as unread counts as one, and reading takes the count away again.
+    b.conversations(&acc, 10).await.unwrap();
+    let mut events = b.events(&acc).await.unwrap();
+    b.mark_unread(&acc, &conv, true).await.unwrap();
+    let ask = rig
+        .fake
+        .requests_of("toggleChatIsMarkedAsUnread")
+        .pop()
+        .unwrap();
+    assert_eq!(
+        (
+            ask["chat_id"].as_i64(),
+            ask["is_marked_as_unread"].as_bool()
+        ),
+        (Some(CHAT), Some(true))
+    );
+    let Event::Unread {
+        conversation,
+        count,
+    } = next_content(&mut events).await
+    else {
+        panic!("unread")
+    };
+    assert_eq!((conversation, count >= 1), (conv.clone(), true));
+    assert!(find(b.conversations(&acc, 10).await.unwrap()).unread >= 1);
+    b.mark_unread(&acc, &conv, false).await.unwrap();
+    let Event::Unread { count, .. } = next_content(&mut events).await else {
+        panic!("unread")
+    };
+    assert_eq!(count, find(b.conversations(&acc, 10).await.unwrap()).unread);
+
+    // Muted for a time: seconds, never zero; for good: the largest value; off: zero.
+    let in_an_hour = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+        + 3_600_000;
+    b.set_muted(&acc, &conv, MuteSetting::Until(in_an_hour))
+        .await
+        .unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    let secs = ask["notification_settings"]["mute_for"].as_i64().unwrap();
+    assert!((3_590..=3_600).contains(&secs), "{secs}");
+    assert_eq!(ask["notification_settings"]["use_default_mute_for"], false);
+    assert!(find(b.conversations(&acc, 10).await.unwrap()).muted);
+    b.set_muted(&acc, &conv, MuteSetting::Forever)
+        .await
+        .unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    assert_eq!(
+        ask["notification_settings"]["mute_for"],
+        i64::from(i32::MAX)
+    );
+    // A time in the past is still a mute of one second, not "off".
+    b.set_muted(&acc, &conv, MuteSetting::Until(1))
+        .await
+        .unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    assert_eq!(ask["notification_settings"]["mute_for"], 1);
+    b.set_muted(&acc, &conv, MuteSetting::Off).await.unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    assert_eq!(ask["notification_settings"]["mute_for"], 0);
+    assert!(!find(b.conversations(&acc, 10).await.unwrap()).muted);
+    // A chat id that is not one never reaches TDLib.
+    let before = rig.fake.world().requests.len();
+    assert_eq!(
+        kind(b.mark_unread(&acc, &ConversationId("x".into()), true).await),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        kind(
+            b.set_muted(&acc, &ConversationId("x".into()), MuteSetting::Forever)
+                .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(rig.fake.world().requests.len(), before);
 }
 
 // ---- events ----

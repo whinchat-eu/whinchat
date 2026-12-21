@@ -49,6 +49,8 @@ Column {
     readonly property var reactions: Util.parse(model.reactionsJson !== undefined ? model.reactionsJson : "")
     readonly property var attachments: Util.parse(model.attachmentsJson !== undefined ? model.attachmentsJson : "")
     readonly property string msgId: model ? String(model.id) : ""
+    // The part of the text the person selected with the mouse (plain text), "" for none.
+    readonly property string selectedPlain: body.selectedText
     readonly property var links: Util.linksOf(html)
     // Links that get a "Preview" button (on click only, see LinkPreviewCard). A backend that delivers
     // its own server-side preview (`linkPreviews`) has its placeholder above; these are the others.

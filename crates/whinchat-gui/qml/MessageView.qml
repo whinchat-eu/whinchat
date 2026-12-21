@@ -128,6 +128,39 @@ Rectangle {
         if (e)
             composer.startEdit(b.msgId, e.text, e.picked || [])
     }
+    // "Quote": the selected part of the message, or all of it, as a quoted block in the composer.
+    // The answer (`replyTo`) stays as it is; every backend can take it (it is plain text).
+    function quoteMessage(b, selected) {
+        if (b && !b.deleted)
+            composer.insertQuote(selected !== undefined && String(selected).trim() !== "" ? selected : b.plain)
+    }
+    // The person's last message of this conversation that can be edited, as a model row, or null.
+    // Up in the empty composer starts the edit of it. `caps.editWindowMs` (0 or absent: no limit)
+    // is the age a message may have at most.
+    function lastEditable() {
+        if (caps.edit !== true)
+            return null
+        const limit = Number(caps.editWindowMs || 0)
+        for (let i = lookup.items.count - 1; i >= 0; i--) {
+            const m = lookup.items.get(i).model
+            if (!m.fromMe)
+                continue
+            if (m.deleted)
+                continue
+            if (m.pending || m.failed)
+                return null
+            if (limit > 0 && Date.now() - Number(m.sentAtMs) > limit)
+                return null
+            const e = Util.parseObject(Messaging.textForEdit(accountId, convId, String(m.id)))
+            return e ? { id: String(m.id), text: e.text, picked: e.picked || [] } : null
+        }
+        return null
+    }
+    function editLast() {
+        const m = lastEditable()
+        if (m)
+            composer.startEdit(m.id, m.text, m.picked)
+    }
     function replyLater(b) {
         replyLaterRequested(accountId, convId, b ? b.msgId : "", title)
     }
@@ -153,6 +186,8 @@ Rectangle {
         folderDialog.open()
     }
     function openMenu(b, x, y) {
+        // The selection is read now: the menu takes the focus, and a selection does not outlast it.
+        msgMenu.selected = b ? b.selectedPlain : ""
         msgMenu.bubble = b
         msgMenu.popup(b, x, y)
     }
@@ -173,6 +208,7 @@ Rectangle {
     Menu {
         id: msgMenu
         property var bubble: null
+        property string selected: ""
         readonly property var b: bubble
         background: Rectangle {
             implicitWidth: Theme.px(220)
@@ -186,6 +222,13 @@ Rectangle {
             height: visible ? implicitHeight : 0
             text: App.tr("message-reply", App.revision)
             onTriggered: root.replyTo(msgMenu.b)
+        }
+        MenuItem {
+            objectName: "quoteItem"
+            visible: msgMenu.b && !msgMenu.b.deleted && composer.usable
+            height: visible ? implicitHeight : 0
+            text: App.tr(msgMenu.selected !== "" ? "message-quote-selection" : "message-quote", App.revision)
+            onTriggered: root.quoteMessage(msgMenu.b, msgMenu.selected)
         }
         MenuItem {
             visible: msgMenu.b && msgMenu.b.canEdit
@@ -551,6 +594,7 @@ Rectangle {
                                    || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))) { root.menuAtCursor(); event.accepted = true }
                     else if (b && event.key === Qt.Key_Escape) { cursor = -1; event.accepted = true }
                     else if (b && event.key === Qt.Key_R && b.canReply) { root.replyTo(b); composer.focusInput(); event.accepted = true }
+                    else if (b && event.key === Qt.Key_Q && !b.deleted && !ctrl) { root.quoteMessage(b, b.selectedPlain); composer.focusInput(); event.accepted = true }
                     else if (b && event.key === Qt.Key_E && b.canEdit) { root.editMessage(b); composer.focusInput(); event.accepted = true }
                     else if (b && event.key === Qt.Key_L && !b.deleted && !ctrl) { root.replyLater(b); event.accepted = true }
                     else if (b && event.key === Qt.Key_B && !b.deleted && !ctrl) { root.bookmark(b); event.accepted = true }
@@ -687,6 +731,7 @@ Rectangle {
             onSendLaterRequested: (text, pickedJson, replyId) => sendLater.startFor(root.accountId, root.convId, text, pickedJson, replyId,
                 root.caps.attachments === true && root.caps.maxAttachmentBytes > 0, Number(root.caps.maxAttachmentBytes || 0))
             onScheduledListRequested: plannedList.open()
+            onEditLastRequested: root.editLast()
             visible: root.hasConversation
             active: root.hasConversation
             offline: root.offline

@@ -7,7 +7,9 @@ import "Emoji.js" as Emoji
 // Picks one emoji: a search field, the categories and a grid. With `allowed` set (the
 // reactions a backend accepts) only those are offered, without search and categories.
 // The list is built into the program (Emoji.js); nothing is fetched. Arrow keys move in
-// the grid, Enter or Space picks, Escape closes.
+// the grid, Enter or Space picks, Escape closes. The emoji used last (kept on this computer by
+// the core, `Comfort`) come first: as the category "Recently used", and in the restricted
+// list in front of the others. Only those the list offers are shown.
 Popup {
     id: root
     // Empty: every emoji of the list. Otherwise only these.
@@ -15,7 +17,11 @@ Popup {
     property string category: Emoji.ids()[0]
     readonly property bool restricted: allowed && allowed.length > 0
     readonly property string query: search.text.trim()
-    readonly property var shown: restricted ? allowed : query !== "" ? Emoji.search(query) : Emoji.ofCategory(category)
+    // The emoji used last that this picker may offer, newest first.
+    readonly property var recents: (Util.parse(Comfort.recentEmojiJson) || []).filter(e => !restricted || allowed.indexOf(e) >= 0)
+    readonly property var tabs: (recents.length > 0 && !restricted ? ["recent"] : []).concat(Emoji.ids())
+    readonly property var shown: restricted ? recents.concat(allowed.filter(e => recents.indexOf(e) < 0))
+        : query !== "" ? Emoji.search(query) : category === "recent" ? recents : Emoji.ofCategory(category)
     readonly property alias grid: grid
     signal picked(string emoji)
 
@@ -32,7 +38,13 @@ Popup {
     padding: Theme.s2
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    onAboutToShow: search.clear()
+    onAboutToShow: {
+        search.clear()
+        if (recents.length > 0 && !restricted)
+            category = "recent"
+        else if (category === "recent")
+            category = Emoji.ids()[0]
+    }
     onOpened: (restricted ? grid : search).forceActiveFocus()
 
     background: Rectangle {
@@ -59,12 +71,13 @@ Popup {
             Layout.fillWidth: true
             spacing: 0
             Repeater {
-                model: Emoji.ids()
+                model: root.tabs
                 delegate: Button {
                     id: tab
                     required property string modelData
+                    objectName: "tab-" + modelData
                     readonly property bool current: root.category === modelData
-                    width: Math.floor(parent.width / Emoji.ids().length)
+                    width: Math.floor(parent.width / root.tabs.length)
                     height: Theme.control
                     hoverEnabled: true
                     focusPolicy: Qt.StrongFocus
@@ -90,7 +103,7 @@ Popup {
                         }
                     }
                     contentItem: Text {
-                        text: Emoji.ofCategory(tab.modelData)[0]
+                        text: tab.modelData === "recent" ? "\u{1F552}" : Emoji.ofCategory(tab.modelData)[0]
                         font.pixelSize: Theme.px(18)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -165,6 +178,7 @@ Popup {
     }
 
     function pick(emoji) {
+        Comfort.emojiUsed(emoji)
         picked(emoji)
         close()
     }

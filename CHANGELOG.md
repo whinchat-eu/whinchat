@@ -40,6 +40,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Telegram: `whinchat-host` hands the proxy decision (`NetConf::transport_proxy`) to TDLib; a
   policy `require_proxy` without a proxy keeps Telegram accounts from connecting. Fuzz target `proxy_route`.
 
+- Small comfort features (`docs/comfort.md`): a "Recently used" tab in the emoji picker and
+  first in the reaction picker (24 at most, local, not exported, removed by "Delete all local
+  data"); Up in an empty composer edits your last message; "Quote" in the message menu (key Q)
+  quotes the selection or the whole message without making it an answer; a quote bar is now part
+  of the encrypted draft; "Mark as unread" / "Mark as read" and "Mute…" (1 hour, 8 hours, 1 day,
+  1 week, until turned on) and "Unmute" in the conversation menu, with the mutes listed in
+  Settings > Notifications. Mutes and marks work locally for every backend (alarm contacts and
+  keywords still break through a mute); `Backend::mark_unread` and `Backend::set_muted`
+  (unsupported by default) pass them on to Matrix (`m.marked_unread`, push rule), Telegram
+  (`toggleChatIsMarkedAsUnread`, `setChatNotificationSettings` with a duration), Talk
+  (notification level) and Teams (`alerts`). IPC wire version 8 (`MarkUnread`, `SetMuted`).
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

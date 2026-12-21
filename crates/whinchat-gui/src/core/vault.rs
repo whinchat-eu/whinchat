@@ -46,6 +46,8 @@ const NONCE_BYTES: usize = 24;
 pub const MAX_DRAFTS: usize = 200;
 /// The longest draft text (bytes).
 pub const MAX_DRAFT_BYTES: usize = 64 * 1024;
+/// The longest quote kept with a draft (bytes): an id with the sender and a short preview.
+pub const MAX_REPLY_BYTES: usize = 2048;
 /// The largest file read.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -337,7 +339,17 @@ impl Drafts {
     /// anything changed.
     pub fn set(&self, key: &str, mut draft: Draft) -> bool {
         let mut inner = lock(&self.inner);
-        if draft.text.trim().is_empty() && draft.picked.is_empty() {
+        // The quote (the composer keeps its sender and preview with the id) is bounded; one
+        // that is too long is dropped, a cut one would not read back.
+        if draft
+            .reply_to
+            .as_ref()
+            .is_some_and(|r| r.len() > MAX_REPLY_BYTES)
+        {
+            draft.reply_to = None;
+        }
+        // A quote alone is a draft too: it survives a switch of the conversation.
+        if draft.text.trim().is_empty() && draft.picked.is_empty() && draft.reply_to.is_none() {
             let had = inner.drafts.remove(key).is_some();
             inner.dirty |= had;
             return had;
@@ -662,6 +674,53 @@ mod tests {
         assert!(!path.exists());
         assert!(!a.set("a|c", draft("")));
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_quote_and_the_picked_people_survive_a_restart_even_without_text() {
+        let d = dir("quote");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        let quote = r#"{"id":"m1","sender":"Demo Alice","preview":"secret preview"}"#;
+        let mut with_quote = draft("");
+        with_quote.reply_to = Some(quote.into());
+        // A quote alone is kept (the person may switch to another chat and come back).
+        assert!(a.set("a|c1", with_quote));
+        let mut people = draft("hi @Demo Bravo");
+        people.picked = vec![Picked {
+            label: "@Demo Bravo".into(),
+            id: "u1".into(),
+        }];
+        people.reply_to = Some(quote.into());
+        assert!(a.set("a|c2", people));
+        a.flush();
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("secret preview"));
+        let b = Drafts::open(Some(path), Some(keys));
+        assert_eq!(b.get("a|c1").unwrap().reply_to.as_deref(), Some(quote));
+        let c2 = b.get("a|c2").unwrap();
+        assert_eq!((c2.picked.len(), c2.reply_to.as_deref()), (1, Some(quote)));
+        // Without text, people or quote the draft is gone.
+        assert!(b.set("a|c1", draft("")));
+        assert!(b.get("a|c1").is_none());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_quote_that_is_too_long_is_dropped_not_cut() {
+        let a = Drafts::open(None, None);
+        let mut d = draft("text");
+        d.reply_to = Some("x".repeat(MAX_REPLY_BYTES + 1));
+        a.set("a|c", d);
+        assert_eq!(a.get("a|c").unwrap().reply_to, None);
+        let mut d = draft("text");
+        d.reply_to = Some("x".repeat(MAX_REPLY_BYTES));
+        a.set("a|c", d);
+        assert_eq!(
+            a.get("a|c").unwrap().reply_to.map(|r| r.len()),
+            Some(MAX_REPLY_BYTES)
+        );
     }
 
     #[test]

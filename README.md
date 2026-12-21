@@ -63,6 +63,10 @@ What exists today:
   do not disturb; all local (`docs/contacts-focus.md`).
 - Quick access (`docs/quick-access.md`): reply-later marks with reminders, bookmarks, text
   snippets and a command palette (Ctrl+K), all local and encrypted.
+- Small comforts (`docs/comfort.md`): recently used emoji, Up edits your last message, quote
+  from the message menu, drafts that keep their quote, "Mark as unread" and "Mute…" for an
+  hour, a day, a week or until you turn it on (kept on this computer; sent to Matrix,
+  Telegram, Talk and Teams where they can hold it).
 - Scheduled messages with files (kept encrypted, sent only while the program runs, never
   silently after a missed time) and local rules that mute, sort or route incoming messages
   (`docs/scheduling-rules.md`).
