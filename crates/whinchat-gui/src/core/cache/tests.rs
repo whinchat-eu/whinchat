@@ -300,6 +300,40 @@ fn the_search_reads_the_text_not_the_source_syntax() {
 }
 
 #[test]
+fn polls_and_pins_are_not_kept_so_no_old_vote_is_shown_offline() {
+    let rig = Rig::new("cache-no-polls");
+    let c = rig.open();
+    let poll = whinchat_protocol::Poll {
+        question: "Lunch?".into(),
+        ..whinchat_protocol::Poll::default()
+    };
+    let mut m = msg("1", "c1", "Lunch?", T0);
+    m.poll = Some(poll.clone());
+    c.store_messages("a:1", &[m]);
+    let changed = Event::PollChanged {
+        conversation: ConversationId("c1".into()),
+        message: MessageId("1".into()),
+        poll,
+    };
+    c.apply_event("a:1", &changed);
+    c.apply_event(
+        "a:1",
+        &Event::PinsChanged {
+            conversation: ConversationId("c1".into()),
+            pinned: vec![MessageId("1".into())],
+        },
+    );
+    drop(c);
+    let shown = rig.open().messages("a:1", "c1", 10);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].text, "Lunch?");
+    assert!(
+        shown[0].poll.is_none(),
+        "a cached poll shows as its question"
+    );
+}
+
+#[test]
 fn a_flipped_byte_is_reported_and_the_rest_stays_readable() {
     let rig = Rig::new("cache-tamper");
     let c = rig.open();
