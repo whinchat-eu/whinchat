@@ -10,10 +10,13 @@
 //!   from the file the person chose, so a later change of that file changes
 //!   nothing.
 
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
+use url::{Host, Url};
+use whinchat_plugin_net::{Egress, Refusal, Resolve, Via};
 use whinchat_protocol::secrets::{SecretStore, SecretValue};
 use whinchat_tls::netconf::{
     CaError, MAX_CA_CERTS, MAX_CA_DER_TOTAL, MAX_PEM_BYTES, NetConf, PROXY_SECRET_KEY, ProxyError,
@@ -351,57 +354,56 @@ pub fn env_proxy_shown(var: &dyn Fn(&str) -> Option<String>) -> String {
 
 // ---- the GUI process's own clients ----
 
-static CURRENT: RwLock<Option<(NetConf, Option<String>)>> = RwLock::new(None);
-
-/// Sets what this process's own HTTP clients (the update check) use.
+/// Sets what this process's own HTTP clients (update check, key lookup, crash report) use:
+/// the own authorities and the proxy settings.
 pub fn set_current(conf: &NetConf, credentials: Option<String>) {
     whinchat_tls::netconf::set_extra_roots(conf.extra_roots.clone());
-    whinchat_tls::route::set_process(conf, credentials.clone());
-    *CURRENT
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((conf.clone(), credentials));
+    whinchat_tls::route::set_process(conf, credentials);
 }
 
-/// The proxy and the extra roots on a client builder of this process.
-pub fn configure(mut b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
-    for der in whinchat_tls::netconf::extra_roots() {
-        if let Ok(cert) = reqwest::Certificate::from_der(&der) {
-            b = b.add_root_certificate(cert);
-        }
+/// Prepares `builder` for one request of this process to `url` under the network settings
+/// and the policy (`Egress::connect`, the function of plugin HTTP, previews and models):
+/// the proxy of the settings when one applies, otherwise the name is resolved here, every
+/// address must be public and the connection is pinned to them; `require_proxy`,
+/// `deny_hosts`, a broken setting and a URL that is not `https` on port 443 refuse the
+/// request. Fails closed: `Err` means no connection may be made.
+///
+/// `local`: a server on this machine (a key server on loopback, a test server) is asked
+/// directly over any scheme and never through a proxy. Any other URL is refused when `local`
+/// is set.
+pub async fn guard(
+    builder: reqwest::ClientBuilder,
+    url: &str,
+    local: bool,
+    egress: &Egress,
+    resolver: &dyn Resolve,
+    dial: &(dyn Fn(IpAddr) -> IpAddr + Sync),
+) -> Result<reqwest::ClientBuilder, Refusal> {
+    let url = Url::parse(url).map_err(|_| Refusal::Name)?;
+    if local {
+        let loopback = match url.host() {
+            Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+            Some(Host::Ipv4(a)) => a.is_loopback(),
+            Some(Host::Ipv6(a)) => a.is_loopback(),
+            None => false,
+        };
+        return if loopback && matches!(url.scheme(), "http" | "https") {
+            Ok(builder.no_proxy())
+        } else {
+            Err(Refusal::Name)
+        };
     }
-    let current = CURRENT
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let Some((conf, credentials)) = current else {
-        return b;
-    };
-    match conf.proxy {
-        ProxyMode::System => b,
-        ProxyMode::Direct => b.no_proxy(),
-        ProxyMode::Blocked => match reqwest::Proxy::all("http://proxy-setting-invalid.invalid:9") {
-            Ok(p) => b.proxy(p),
-            Err(_) => b.no_proxy(),
-        },
-        ProxyMode::Manual {
-            url,
-            no_proxy,
-            auth,
-        } => {
-            let Ok(mut p) = reqwest::Proxy::all(url) else {
-                return b.no_proxy();
-            };
-            if auth
-                && let Some((user, pass)) = credentials.as_deref().and_then(|c| c.split_once(':'))
-            {
-                p = p.basic_auth(user, pass);
-            }
-            if !no_proxy.is_empty() {
-                p = p.no_proxy(reqwest::NoProxy::from_string(&no_proxy));
-            }
-            b.proxy(p)
-        }
-    }
+    let (builder, via) = egress.connect(builder, &url, resolver, dial).await?;
+    // A company authority also holds for a direct connection (through a proxy `connect`
+    // added them already).
+    Ok(if via == Via::Direct {
+        whinchat_tls::netconf::extra_roots()
+            .iter()
+            .filter_map(|der| reqwest::Certificate::from_der(der).ok())
+            .fold(builder, reqwest::ClientBuilder::add_root_certificate)
+    } else {
+        builder
+    })
 }
 
 #[cfg(test)]
@@ -416,5 +418,232 @@ mod proxy_view_tests {
         assert_eq!(v["paths"][0]["id"], "plugins");
         assert_eq!(v["paths"][0]["via"], "proxy");
         assert_eq!(v["paths"][1]["via"], "local");
+    }
+}
+
+/// Doubles for the tests of the paths that go through [`guard`].
+#[cfg(test)]
+pub(crate) mod test_net {
+    use std::io::Read;
+    use std::net::{IpAddr, TcpListener};
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+
+    use whinchat_plugin_net::{Egress, Resolve};
+    use whinchat_tls::netconf::{NetConf, ProxyMode};
+
+    /// Answers a fixed address per name and counts the lookups.
+    #[derive(Default)]
+    pub struct FakeResolver {
+        pub known: Vec<(&'static str, &'static str)>,
+        pub asked: Mutex<Vec<String>>,
+    }
+
+    impl Resolve for FakeResolver {
+        fn resolve<'a>(
+            &'a self,
+            host: &'a str,
+        ) -> Pin<Box<dyn std::future::Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'a>>
+        {
+            self.asked.lock().unwrap().push(host.to_string());
+            let found: Vec<IpAddr> = self
+                .known
+                .iter()
+                .filter(|(n, _)| *n == host)
+                .filter_map(|(_, a)| a.parse().ok())
+                .collect();
+            Box::pin(async move {
+                if found.is_empty() {
+                    Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+                } else {
+                    Ok(found)
+                }
+            })
+        }
+    }
+
+    /// A proxy on loopback that records the first line of each request and hangs up.
+    pub fn proxy() -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).is_ok_and(|n| n == 1) {
+                    head.push(b[0]);
+                }
+                let line = String::from_utf8_lossy(&head)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                log.lock().unwrap().push(line);
+            }
+        });
+        (url, seen)
+    }
+
+    pub fn manual(url: &str, require_proxy: bool) -> Egress {
+        Egress::new(
+            NetConf {
+                proxy: ProxyMode::Manual {
+                    url: url.into(),
+                    no_proxy: String::new(),
+                    auth: false,
+                },
+                require_proxy,
+                ..NetConf::default()
+            },
+            None,
+            Vec::new(),
+        )
+    }
+
+    pub fn direct(require_proxy: bool, deny: &[&str]) -> Egress {
+        Egress::new(
+            NetConf {
+                proxy: ProxyMode::Direct,
+                require_proxy,
+                ..NetConf::default()
+            },
+            None,
+            deny.iter().map(|s| (*s).to_string()).collect(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::test_net::{FakeResolver, direct, manual, proxy};
+    use super::*;
+
+    fn builder() -> reqwest::ClientBuilder {
+        reqwest::Client::builder()
+    }
+
+    async fn run(egress: &Egress, r: &FakeResolver, url: &str, local: bool) -> bool {
+        guard(builder(), url, local, egress, r, &|ip| ip)
+            .await
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_proxy_in_force_is_used_and_the_name_is_not_resolved_here() {
+        let (url, seen) = proxy();
+        let r = FakeResolver::default();
+        let b = guard(
+            builder(),
+            "https://keys.example.com/x",
+            false,
+            &manual(&url, true),
+            &r,
+            &|ip| ip,
+        )
+        .await
+        .unwrap();
+        whinchat_tls::install_default();
+        let sent = b
+            .build()
+            .unwrap()
+            .get("https://keys.example.com/x")
+            .send()
+            .await;
+        assert!(sent.is_err(), "the proxy hangs up");
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            ["CONNECT keys.example.com:443 HTTP/1.1"]
+        );
+        assert!(r.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn without_a_route_nothing_is_connected() {
+        let r = FakeResolver {
+            known: vec![("keys.example.com", "93.184.216.34")],
+            ..FakeResolver::default()
+        };
+        // The policy wants a proxy and none applies.
+        assert!(!run(&direct(true, &[]), &r, "https://keys.example.com/", false).await);
+        // The host is on the deny list.
+        assert!(
+            !run(
+                &direct(false, &["*.example.com"]),
+                &r,
+                "https://keys.example.com/",
+                false
+            )
+            .await
+        );
+        // A setting that does not check out is never a direct connection.
+        let blocked = Egress::new(
+            NetConf {
+                proxy: ProxyMode::Blocked,
+                ..NetConf::default()
+            },
+            None,
+            Vec::new(),
+        );
+        assert!(!run(&blocked, &r, "https://keys.example.com/", false).await);
+        assert!(r.asked.lock().unwrap().is_empty(), "no lookup either");
+        // The same name, nothing in the way.
+        assert!(run(&direct(false, &[]), &r, "https://keys.example.com/", false).await);
+    }
+
+    #[tokio::test]
+    async fn addresses_and_internal_names_are_refused_direct_and_through_a_proxy() {
+        let r = FakeResolver {
+            known: vec![("wiki.corp", "10.0.0.5"), ("mixed.example.com", "10.0.0.5")],
+            ..FakeResolver::default()
+        };
+        let (url, seen) = proxy();
+        for egress in [direct(false, &[]), manual(&url, false)] {
+            for u in [
+                "https://127.0.0.1/.well-known/openpgpkey/hu/x",
+                "https://[::1]/",
+                "https://wiki.corp/.well-known/openpgpkey/hu/x",
+                "https://openpgpkey.wiki.corp/",
+                "https://2130706433/",
+            ] {
+                assert!(!run(&egress, &r, u, false).await, "{u}");
+            }
+        }
+        // A public-looking name that resolves to a private address: only a direct connection
+        // can see it (a proxy resolves the name itself).
+        assert!(!run(&direct(false, &[]), &r, "https://mixed.example.com/", false).await);
+        assert!(seen.lock().unwrap().is_empty(), "the proxy was never asked");
+    }
+
+    #[tokio::test]
+    async fn plain_http_and_other_ports_are_refused_unless_the_server_is_local() {
+        let r = FakeResolver {
+            known: vec![("keys.example.com", "93.184.216.34")],
+            ..FakeResolver::default()
+        };
+        let e = direct(false, &[]);
+        assert!(!run(&e, &r, "http://keys.example.com/", false).await);
+        assert!(!run(&e, &r, "https://keys.example.com:8443/", false).await);
+        assert!(!run(&e, &r, "not a url", false).await);
+        // A server on this machine: any scheme, never through a proxy.
+        let (url, seen) = proxy();
+        for u in [
+            "http://127.0.0.1:8080/x",
+            "http://localhost/x",
+            "http://[::1]:1/x",
+        ] {
+            assert!(run(&manual(&url, true), &r, u, true).await, "{u}");
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        // `local` is no way to reach anything else.
+        for u in [
+            "http://keys.example.com/",
+            "https://10.0.0.5/",
+            "ftp://127.0.0.1/",
+        ] {
+            assert!(!run(&e, &r, u, true).await, "{u}");
+        }
     }
 }

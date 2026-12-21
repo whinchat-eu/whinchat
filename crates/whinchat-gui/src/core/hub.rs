@@ -2733,6 +2733,7 @@ impl Core {
         });
         inner.backup_view("idle", None, "", None);
         inner.apply_policy_at_start();
+        inner.wire_network_rules();
         inner.net_apply(false);
         inner.sync_plugins_view();
         if let Some(p) = &inner.plugins {

@@ -82,7 +82,7 @@ require_quantum_safe = true
 | `require_quantum_safe` | Same as the setting in Security. Telegram cannot report a post-quantum key exchange, so it cannot be added while this is on. |
 | `plugins` | `"forbidden"`: no plugin starts, the switch is off and disabled. |
 | `crash_reports`, `ai`, `pgp_network` | `"forbidden"` switches off the feature of that name where it exists. The core offers `PolicyView::crash_reports_allowed()`, `ai_allowed()` and `pgp_network_allowed()`; a feature has to ask before it starts. |
-| `require_proxy` | The paths that make their own connections (plugin HTTP, link previews, model downloads, Telegram) never connect directly. With a proxy in force they use it; with none (or a host on the exception list) the connection is refused with a message. See "Proxy and SSRF". |
+| `require_proxy` | The paths that make their own connections (plugin HTTP, link previews, model downloads, PGP key lookup, crash report upload, update check, Telegram) never connect directly. With a proxy in force they use it; with none (or a host on the exception list) the connection is refused with a message. See "Proxy and SSRF". |
 | `network.deny_hosts` | Host names those paths never contact: an exact name or `*.suffix` (subdomains only, like `servers`). The lists of all files add up. It applies with and without a proxy. |
 | `backends.allow` | The backends that may be used. Accounts of other backends cannot be added, and stored ones are not started (they stay in the list, marked as blocked by the policy). |
 | `servers.<backend>` | Host names a server may have. An entry is an exact name or `*.suffix`, which matches subdomains of the suffix but not the suffix itself. A port in the address does not matter. |
@@ -205,7 +205,22 @@ none of this: Whinchat reads the system roots too (see [tls.md](tls.md)).
 The sign-in with single sign-on opens the homeserver's page in the system browser, which uses
 its own proxy and certificate settings, not Whinchat's. Whinchat itself listens on `127.0.0.1`
 (a random port, one request, five minutes at most) for the browser's return; a host firewall
-that blocks loopback connections breaks only this sign-in. The policy's `allow` and `[servers]`
+that blocks loopback connections breaks only this sign-in. Requests that are not the return
+(a probe by a local program or by a web page) get a `404` and do not end the sign-in; only
+the five minutes do. Each connection is read with its own three-second limit, side by side.
+
+**Residual risk on a computer that several people use.** The return address holds a random
+nonce (128 bits, in the path) that only the browser and this program know. The page is opened
+through Qt's `openUrlExternally`, which hands the address to the system's opener (`xdg-open`
+or the browser) on its command line; another user of the same computer who can read
+`/proc/<pid>/cmdline` (no `hidepid`) could read the nonce and send a login token of their own
+account to the listener before the browser does. The result would be a sign-in to the other
+person's account (login CSRF). Qt offers no way to open an address without a command line
+in an ordinary (not Flatpak) installation, and a second secret that only the browser holds
+would need a first page served by this program, which the homeserver flow does not leave
+room for. On a single-user computer this does not apply; on a shared one mount `/proc` with
+`hidepid=2` or do not use the browser sign-in. In a Flatpak the portal opens the address over
+D-Bus and the command line holds nothing. The policy's `allow` and `[servers]`
 rules apply to it like to a password sign-in.
 
 ## Proxy
@@ -226,8 +241,9 @@ certificate check, the post-quantum requirement and the transport details work
 as without a proxy.
 
 The proxy and the company certificate authority apply to the connections of the
-account backends, of the update check, of the plugin HTTP provider, of link
-previews and of the download of AI or translation models. Telegram is a
+account backends, of the update check, of the PGP key lookup, of the crash report
+upload, of the plugin HTTP provider, of link previews and of the download of AI or
+translation models. Telegram is a
 special case, see "Telegram" below. Settings, Network lists for each
 of these paths whether it goes "through the proxy", "direct", is "refused" or
 (the summary of a conversation, which only talks to a model server on this
@@ -254,8 +270,9 @@ The settings are in `netconf.json` in the configuration folder.
 
 ## Proxy and SSRF
 
-Plugin HTTP, link previews and model downloads fetch addresses that a plugin, a
-message or a registry entry names. Without protection a hostile address could
+Plugin HTTP, link previews, model downloads, the PGP key lookup, the crash report
+upload and the update check fetch addresses that a plugin, a message, a registry
+entry, a mail address or a setting names. Without protection a hostile address could
 make Whinchat talk to a server inside your network (SSRF). Before the proxy
 support these paths protected themselves by resolving the name themselves,
 refusing every non-public address, and connecting to exactly the addresses they
@@ -265,8 +282,11 @@ directly; on a network that blocks direct connections they failed.
 
 ### What happens now
 
-All three paths use one function (`whinchat_plugin_net::Egress::connect`), which
-decides per connection, from the network settings and the policy:
+All of these paths use one function (`whinchat_plugin_net::Egress::connect`), which
+decides per connection, from the network settings and the policy. Plugin HTTP,
+link previews and model downloads call it in `whinchat-plugin-net`; the update
+check and the PGP key lookup call it through `core/netconf.rs` (`guard`), the crash
+report upload from `whinchat-crashreport`:
 
 | Situation | What happens |
 | --- | --- |
@@ -278,7 +298,8 @@ decides per connection, from the network settings and the policy:
 The checks before a proxied connection, for the first URL and again for **every
 redirect hop**:
 
-- `https`, port 443, no user name or password in the address;
+- `https`, port 443, no user name or password in the address (this part is checked for
+  a direct connection too);
 - the host is a DNS name. Address literals are refused in every spelling the URL
   parser or an old resolver reads as an address: decimal (`2130706433`), hex
   (`0x7f.1`), octal (`0177.0.0.1`), short forms (`127.1`), IPv6, IPv4-mapped IPv6
@@ -286,7 +307,8 @@ redirect hop**:
   refused;
 - not `localhost`, not a single label (`intranet`), not a name that ends in
   `.localhost`, `.local`, `.internal`, `.lan`, `.intranet`, `.corp`, `.home`,
-  `.private`, `.localdomain` or `.arpa` (this includes `.home.arpa`);
+  `.private`, `.localdomain`, `.arpa` (this includes `.home.arpa`), `.svc`
+  (Kubernetes services), `.test`, `.intra`, `.domain` or `.localnet`;
 - no address spelled into the name: four numbers in a row, separated by dots or
   dashes (`10.0.0.1.nip.io`, `a-10-0-0-1.sslip.io`), the form of wildcard-DNS
   services that answer with that address;
@@ -295,6 +317,23 @@ redirect hop**:
 - user-name tricks (`https://good.example@127.0.0.1/`, `https://127.0.0.1#@good.example/`,
   a backslash) are decided by what the URL parser says the host is; the check
   and the connection use that same host.
+
+The three further paths:
+
+- **PGP key lookup** (Web Key Directory and key server). The mail address comes from a
+  conversation partner, so its domain is not trusted: `bob@127.0.0.1`, `bob@2130706433`
+  and a mail domain such as `wiki.corp` reach nothing (no address in any spelling as a mail domain; a
+  name goes through the checks above, or through the address check when it is resolved
+  here). A key server that is `https` must be on port 443 (any other port is refused);
+  a key server on this computer (`http://localhost`, `127.0.0.1`, `::1`) is asked
+  directly and never through a proxy, as before.
+- **Crash report upload.** The address is the one you configured; it is checked like any
+  other (public name, `https`, port 443). A collector on another port, or on an address
+  of your own network, is refused: the upload needs a public name on port 443 (through a
+  proxy the proxy decides where that goes). The refusal shows as "network" error in the
+  crash dialog; nothing is sent.
+- **Update check.** `api.github.com`, as before, now also under `require_proxy`,
+  `deny_hosts` and a broken proxy setting.
 
 The paths keep their own limits through the proxy: plugin HTTP still accepts
 only the hosts the person granted to that plugin (also after a redirect); link
@@ -332,6 +371,9 @@ What the proxy path cannot do, honestly:
 - **The built-in suffixes and the "four numbers" rule are lists and a rule of
   thumb, not proof.** A name such as `a1-2-3-4.example.com` is refused although
   harmless; a wildcard-DNS service with a different spelling is not recognised.
+- **The mail domain of a key lookup** can still name a public host that an attacker runs
+  (a request goes there, as for any key lookup the person starts). Without a proxy such a
+  name that resolves to a private address is refused; through a proxy the proxy decides.
 - **`NO_PROXY` exceptions** go direct with the old, stricter check (public
   addresses only), so an internal host on the exception list cannot be reached
   by these paths. That is intended.

@@ -104,6 +104,115 @@ fn the_hierarchy_lists_rooms_below_the_space() {
     assert!(page.rooms.iter().all(|r| !r.joined));
 }
 
+/// A hierarchy page with the given rooms (JSON objects) for the space `!s:example.invalid`.
+fn page_of(rooms: &[&str]) -> HierarchyPage {
+    let doc = format!(r#"{{"rooms":[{}]}}"#, rooms.join(","));
+    parse_hierarchy(doc.as_bytes(), "!s:example.invalid").unwrap()
+}
+
+fn lists(rooms: &[(&str, &str)]) -> String {
+    let events: Vec<String> = rooms
+        .iter()
+        .map(|(id, via)| {
+            format!(
+                r#"{{"type":"m.space.child","state_key":"{id}","content":{{"via":["{via}"]}}}}"#
+            )
+        })
+        .collect();
+    format!(r#""children_state":[{}]"#, events.join(","))
+}
+
+#[test]
+fn the_servers_to_join_through_come_from_the_parent_not_from_any_space_of_the_page() {
+    let root = format!(
+        r#"{{"room_id":"!s:example.invalid",{}}}"#,
+        lists(&[
+            ("!sub:example.invalid", "good.invalid"),
+            ("!x:example.invalid", "good.invalid")
+        ])
+    );
+    // A space below the root (its admin is somebody else) lists the same room with its own server.
+    let sub = format!(
+        r#"{{"room_id":"!sub:example.invalid","room_type":"m.space",{}}}"#,
+        lists(&[
+            ("!x:example.invalid", "evil.invalid"),
+            ("!y:example.invalid", "sub.invalid")
+        ])
+    );
+    let x = r#"{"room_id":"!x:example.invalid"}"#;
+    let y = r#"{"room_id":"!y:example.invalid"}"#;
+    // Whatever the order of the page, the root's word counts for what the root lists.
+    for order in [
+        [&root[..], &sub[..], x, y],
+        [&sub[..], &root[..], x, y],
+        [x, &sub[..], y, &root[..]],
+    ] {
+        let page = page_of(&order);
+        let via = |id: &str| {
+            page.rooms
+                .iter()
+                .find(|r| r.id.0 == id)
+                .map(|r| r.via.clone())
+                .unwrap()
+        };
+        assert_eq!(via("!x:example.invalid"), ["good.invalid"]);
+        assert_eq!(via("!sub:example.invalid"), ["good.invalid"]);
+        // A room only the sub-space lists is reached through the sub-space's server.
+        assert_eq!(via("!y:example.invalid"), ["sub.invalid"]);
+    }
+}
+
+#[test]
+fn a_space_that_the_root_does_not_reach_is_not_believed() {
+    let root = format!(
+        r#"{{"room_id":"!s:example.invalid",{}}}"#,
+        lists(&[("!x:example.invalid", "good.invalid")])
+    );
+    let stray = format!(
+        r#"{{"room_id":"!stray:example.invalid","room_type":"m.space",{}}}"#,
+        lists(&[
+            ("!x:example.invalid", "evil.invalid"),
+            ("!z:example.invalid", "evil.invalid")
+        ])
+    );
+    let page = page_of(&[
+        &stray,
+        &root,
+        r#"{"room_id":"!x:example.invalid"}"#,
+        r#"{"room_id":"!z:example.invalid"}"#,
+    ]);
+    let via = |id: &str| {
+        page.rooms
+            .iter()
+            .find(|r| r.id.0 == id)
+            .map(|r| r.via.clone())
+            .unwrap()
+    };
+    assert_eq!(via("!x:example.invalid"), ["good.invalid"]);
+    assert!(via("!z:example.invalid").is_empty());
+}
+
+#[test]
+fn names_and_topics_carry_no_bidirectional_characters() {
+    let page = page_of(&[
+        r#"{"room_id":"!a:example.invalid","name":"Cha\u202etxe\u2066t\u200f","topic":"a\u200bb\u061cc"}"#,
+    ]);
+    assert_eq!(page.rooms[0].name, "Chatxet");
+    assert_eq!(page.rooms[0].topic.as_deref(), Some("abc"));
+}
+
+#[test]
+fn a_later_page_without_the_root_still_takes_the_via_of_its_own_spaces() {
+    // The root was on an earlier page: the spaces of this page that no other space of the
+    // page lists are the starting points.
+    let sub = format!(
+        r#"{{"room_id":"!sub:example.invalid","room_type":"m.space",{}}}"#,
+        lists(&[("!y:example.invalid", "sub.invalid")])
+    );
+    let page = page_of(&[&sub, r#"{"room_id":"!y:example.invalid"}"#]);
+    assert_eq!(page.rooms[1].via, ["sub.invalid"]);
+}
+
 #[test]
 fn hostile_hierarchies_are_errors_or_bounded() {
     for bad in [&b""[..], b"null", b"{}", b"{\"rooms\":1}", b"[1]"] {

@@ -9,7 +9,7 @@
 //! is checked and capped here, and a parent that a child merely claims counts
 //! only when the parent's own `m.space.child` event confirms it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::OwnedServerName;
@@ -61,7 +61,7 @@ fn text(v: Option<&Value>, max_chars: usize) -> Option<String> {
     let s: String = v?
         .as_str()?
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !crate::sso::hidden(*c))
         .collect::<String>()
         .trim()
         .chars()
@@ -152,13 +152,24 @@ pub fn parse_hierarchy(body: &[u8], root: &str) -> Result<HierarchyPage> {
     let v: Value = serde_json::from_slice(body).map_err(|_| bad())?;
     let rooms = v.get("rooms").and_then(Value::as_array).ok_or_else(bad)?;
     // What the spaces of the page say about their children: servers to join
-    // through and whether the child is suggested.
-    let mut links: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
+    // through and whether the child is suggested. Only a space that the space asked for
+    // reaches (itself, or a child it lists, and so on) is believed, and the nearest one
+    // wins: another space below could list the same room with a server of its own choosing.
+    // (child, servers to join through, suggested) per space
+    type Listed<'a> = Vec<(&'a str, Vec<String>, bool)>;
+    let mut states: BTreeMap<&str, Listed> = BTreeMap::new();
     for r in rooms {
-        let Some(states) = r.get("children_state").and_then(Value::as_array) else {
+        let (Some(id), Some(list)) = (
+            r.get("room_id").and_then(Value::as_str),
+            r.get("children_state").and_then(Value::as_array),
+        ) else {
             continue;
         };
-        for ev in states.iter().take(MAX_CHILDREN) {
+        if states.contains_key(id) {
+            continue;
+        }
+        let mut children = Vec::new();
+        for ev in list.iter().take(MAX_CHILDREN) {
             let (Some("m.space.child"), Some(key), Some(content)) = (
                 ev.get("type").and_then(Value::as_str),
                 ev.get("state_key").and_then(Value::as_str),
@@ -169,7 +180,38 @@ pub fn parse_hierarchy(body: &[u8], root: &str) -> Result<HierarchyPage> {
             let via = via_of(content);
             if good_room_id(key) && !via.is_empty() {
                 let suggested = content.get("suggested").and_then(Value::as_bool) == Some(true);
-                links.entry(key.to_string()).or_insert((via, suggested));
+                children.push((key, via, suggested));
+            }
+        }
+        states.insert(id, children);
+    }
+    // The starting points: the space asked for; on a later page that does not hold it, the
+    // spaces of the page that no other space of the page lists.
+    let mut queue: VecDeque<&str> = if states.contains_key(root) {
+        VecDeque::from([root])
+    } else {
+        let listed: BTreeSet<&str> = states
+            .values()
+            .flat_map(|c| c.iter().map(|(k, _, _)| *k))
+            .collect();
+        states
+            .keys()
+            .copied()
+            .filter(|id| !listed.contains(id))
+            .collect()
+    };
+    let mut links: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
+    let mut visited: BTreeSet<&str> = BTreeSet::new();
+    while let Some(space) = queue.pop_front() {
+        if !visited.insert(space) {
+            continue;
+        }
+        for (key, via, suggested) in states.get(space).into_iter().flatten() {
+            links
+                .entry((*key).to_string())
+                .or_insert_with(|| (via.clone(), *suggested));
+            if states.contains_key(*key) {
+                queue.push_back(key);
             }
         }
     }

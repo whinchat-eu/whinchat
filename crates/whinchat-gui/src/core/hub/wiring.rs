@@ -33,6 +33,11 @@ impl Inner {
             service.set_policy_locked(!self.policy.crash_reports_allowed());
         }
         self.ai_set_forbidden(!self.policy.ai_allowed());
+    }
+
+    /// The policy's `require_proxy` and `deny_hosts` for every path that connects
+    /// (`Egress::current`). Called before anything can connect (the link previews, the plugins).
+    pub(super) fn wire_network_rules(&self) {
         whinchat_plugin_net::egress::set_rules(whinchat_plugin_net::Rules {
             require_proxy: self.policy.proxy_required(),
             deny_hosts: self.policy.deny_hosts(),

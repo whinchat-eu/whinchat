@@ -213,7 +213,11 @@ pub mod fuzzing {
             assert!(!t.expose().is_empty() && t.expose().len() <= 4096);
             assert!(text.contains("127.0.0.1:4000/sso/n"));
         }
-        let _ = crate::sso::check_redirect(text);
+        // An accepted redirect is the text itself: no whitespace or control
+        // character the URL parser could have dropped.
+        if crate::sso::check_redirect(text).is_ok() {
+            assert!(!text.chars().any(|c| c.is_control() || c.is_whitespace()));
+        }
     }
 
     /// A profile file's bytes.

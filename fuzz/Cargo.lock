@@ -6391,6 +6391,7 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "url",
+ "whinchat-plugin-net",
  "whinchat-redact",
  "whinchat-tls",
 ]

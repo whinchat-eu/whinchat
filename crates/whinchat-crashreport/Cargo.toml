@@ -12,6 +12,9 @@ publish.workspace = true
 whinchat-redact = { path = "../whinchat-redact" }
 # The upload goes through the application's TLS stack (TLS 1.2 or newer, no switch that turns the check off).
 whinchat-tls = { path = "../whinchat-tls" }
+# The one way a connection is made under the network settings and the policy (proxy, `require_proxy`,
+# `deny_hosts`, public addresses only): the same function as plugin HTTP, link previews and model downloads.
+whinchat-plugin-net = { path = "../whinchat-plugin-net" }
 reqwest = { version = "0.13", features = ["rustls"], default-features = false }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

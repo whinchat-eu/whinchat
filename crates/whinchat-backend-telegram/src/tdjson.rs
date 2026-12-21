@@ -57,45 +57,88 @@ fn unavailable(why: &str) -> Error {
     )
 }
 
-/// Whether `path` may be loaded: an absolute path to a regular file (a link
-/// is followed) owned by root or by `user`, that no other user can write to,
-/// in a folder that no other user can add files to (unless it is sticky).
+/// Whether a folder (or any ancestor of the library) is safe: owned by root or by `user`,
+/// and nobody else can add or swap files in it, unless it is sticky.
+#[cfg(unix)]
+fn safe_folder(meta: &std::fs::Metadata, user: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (meta.uid() == 0 || meta.uid() == user)
+        && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)
+}
+
+/// Whether every folder from `path`'s parent up to `/` is safe (see [`safe_folder`]).
+#[cfg(unix)]
+fn safe_ancestors(path: &std::path::Path, user: u32) -> bool {
+    path.ancestors()
+        .skip(1)
+        .all(|d| std::fs::metadata(d).is_ok_and(|m| m.is_dir() && safe_folder(&m, user)))
+}
+
+/// Opens the library at `path` once and checks what was opened: a regular file (a link is
+/// followed) owned by root or by `user`, that no other user can write to, whose folder and
+/// every folder above it (the link's and the target's) no other user can add files to
+/// (unless sticky). The checks are made on the open file (`fstat`), not on the path, and the
+/// caller loads that file through the descriptor ([`proc_name`]): the path is not resolved
+/// a second time, so nothing can be swapped between the check and the load.
 ///
 /// # Errors
 /// `ErrorKind::Unsupported`, with a text that names the rule, never a path.
 #[cfg(unix)]
-pub fn check_library(path: &std::path::Path, user: u32) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
+pub fn check_library(path: &std::path::Path, user: u32) -> Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
         return Err(unavailable("WHINCHAT_TDJSON must be an absolute path"));
     }
-    let file = std::fs::metadata(path).map_err(|_| unavailable("the library file is not there"))?;
-    if !file.is_file() {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| unavailable("the library file is not there"))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| unavailable("the library file cannot be read"))?;
+    if !meta.is_file() {
         return Err(unavailable("the library path is not a regular file"));
     }
-    let trusted = |uid: u32| uid == 0 || uid == user;
-    if !trusted(file.uid()) {
+    if meta.uid() != 0 && meta.uid() != user {
         return Err(unavailable(
             "the library file belongs to neither root nor you",
         ));
     }
-    if file.mode() & 0o022 != 0 {
+    if meta.mode() & 0o022 != 0 {
         return Err(unavailable("the library file can be changed by others"));
     }
-    // The folder decides who can swap the file for another.
-    let dir = path
-        .parent()
-        .and_then(|d| std::fs::metadata(d).ok())
-        .ok_or_else(|| unavailable("the library's folder cannot be read"))?;
-    if !trusted(dir.uid()) || (dir.mode() & 0o022 != 0 && dir.mode() & 0o1000 == 0) {
+    // The folders decide who can swap the file for another: those of the path as given
+    // (a link can be replaced there) and those of the file that was opened (where a link
+    // led; the kernel names it for the descriptor).
+    let real = std::fs::read_link(proc_name(&file));
+    let folders_ok = safe_ancestors(path, user)
+        && real
+            .as_ref()
+            .is_ok_and(|r| r.is_absolute() && safe_ancestors(r, user));
+    if !folders_ok {
         return Err(unavailable("the library's folder can be changed by others"));
     }
-    Ok(())
+    Ok(file)
 }
 
-/// The library to load: `WHINCHAT_TDJSON`, or the first of [`SYSTEM_DIRS`].
+/// The name under which the loader opens exactly the file behind `file`.
 #[cfg(unix)]
-fn library_path() -> Result<std::path::PathBuf> {
+pub(crate) fn proc_name(file: &std::fs::File) -> std::path::PathBuf {
+    use std::os::fd::AsRawFd;
+    // (`/dev/fd` where there is no `/proc`; then `read_link` in `check_library` decides.)
+    let root = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    std::path::PathBuf::from(format!("{root}/{}", file.as_raw_fd()))
+}
+
+/// The library to load: `WHINCHAT_TDJSON`, or the first of [`SYSTEM_DIRS`], checked and
+/// open (see [`check_library`]).
+#[cfg(unix)]
+fn library_file() -> Result<std::fs::File> {
     // SAFETY: `geteuid` has no arguments and cannot fail.
     let user = unsafe { libc::geteuid() };
     let path = match std::env::var_os(ENV_LIBRARY) {
@@ -106,8 +149,7 @@ fn library_path() -> Result<std::path::PathBuf> {
             .find(|p| p.exists())
             .ok_or_else(|| unavailable("not found in the system library folders"))?,
     };
-    check_library(&path, user)?;
-    Ok(path)
+    check_library(&path, user)
 }
 
 #[cfg(unix)]
@@ -141,8 +183,11 @@ mod imp {
 
     impl Lib {
         pub fn open() -> Result<Self> {
-            let path = super::library_path()?;
-            Self::open_named(&path.to_string_lossy())
+            // The file that was checked is the file that is loaded: through its descriptor,
+            // not through the path again. (The loader keeps its own mapping; the
+            // descriptor is closed when `file` is dropped.)
+            let file = super::library_file()?;
+            Self::open_named(&super::proc_name(&file).to_string_lossy())
         }
 
         pub fn open_named(name: &str) -> Result<Self> {
@@ -408,11 +453,60 @@ mod tests {
         if me != 0 {
             refused(&file, me + 1);
         }
+        // A link in a clean folder to a file in a folder where others can swap files.
+        let loose = dir.0.join("loose");
+        std::fs::create_dir(&loose).unwrap();
+        let target = loose.join("libtdjson.so");
+        std::fs::write(&target, b"not a library").unwrap();
+        mode(&target, 0o644);
+        let via = sub.join("via.so");
+        std::os::unix::fs::symlink(&target, &via).unwrap();
+        mode(&loose, 0o755);
+        check_library(&via, me).unwrap();
+        mode(&loose, 0o777);
+        refused(&via, me);
+        mode(&loose, 0o755);
+        // A folder higher up that others can write to (they can rename the folder below).
+        let deep = sub.join("deep");
+        std::fs::create_dir(&deep).unwrap();
+        let inner = deep.join("libtdjson.so");
+        std::fs::write(&inner, b"not a library").unwrap();
+        mode(&inner, 0o644);
+        check_library(&inner, me).unwrap();
+        mode(&sub, 0o777);
+        refused(&inner, me);
+        mode(&sub, 0o755);
         // Not absolute, not there, not a file.
         refused(std::path::Path::new("libtdjson.so"), me);
         refused(std::path::Path::new("./lib/libtdjson.so"), me);
         refused(&sub.join("missing.so"), me);
         refused(&sub, me);
         refused(std::path::Path::new(""), me);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_checked_file_is_the_file_that_is_named_for_the_loader() {
+        use std::io::Read as _;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::tests::Dir::new();
+        let me = unsafe { libc::geteuid() };
+        let file = dir.0.join("libtdjson.so");
+        std::fs::write(&file, b"the checked file").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut checked = check_library(&file, me).unwrap();
+        // After the check the path is pointed at another file (a swap).
+        std::fs::rename(&file, dir.0.join("moved.so")).unwrap();
+        std::fs::write(&file, b"the swapped file").unwrap();
+        // What the loader is told to open is the checked file, not what the path now says.
+        let mut text = String::new();
+        std::fs::File::open(proc_name(&checked))
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, "the checked file");
+        text.clear();
+        checked.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "the checked file");
     }
 }

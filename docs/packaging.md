@@ -110,8 +110,14 @@ TDLib package (Arch: `tdlib`; elsewhere often `libtdjson` or `tdlib`), version
   unversioned link, or the launcher sets `WHINCHAT_TDJSON`. The dynamic loader's
   own search path is not used.
 - The file must be owned by root (or by the user), not writable by group or
-  others, in a folder others cannot write to. Distribution packages meet this
-  without any step.
+  others, and every folder above it (and above the target of a link) must be
+  owned by root or the user and not writable by others (a sticky folder such as
+  `/tmp` is allowed). Distribution packages meet this without any step. The
+  file is opened once, checked on the open descriptor (`fstat`), and then loaded
+  through `/proc/self/fd/<n>`, so the path is not looked up a second time and
+  nothing can be swapped between the check and the load. A library that depends
+  on `$ORIGIN` for its own dependencies would not find them that way; TDLib's
+  `libtdjson.so` does not.
 - Flatpak: the runtime does not carry TDLib, and the host's sandbox reads only
   `/usr`, `/lib` and `/lib64` (`docs/sandbox.md`), so a library under `/app` could
   not be opened. The Flatpak of this repository does not offer Telegram: it

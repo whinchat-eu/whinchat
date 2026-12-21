@@ -7095,6 +7095,7 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "url",
+ "whinchat-plugin-net",
  "whinchat-redact",
  "whinchat-tls",
 ]
@@ -7142,6 +7143,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "wat",
  "whinchat-ai",
  "whinchat-backend-corp",
