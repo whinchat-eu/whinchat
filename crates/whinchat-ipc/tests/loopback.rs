@@ -184,6 +184,15 @@ async fn every_trait_method_works_over_the_wire() {
         .await
         .unwrap();
     r.close_poll(&a, &c, &m).await.unwrap();
+    let call = r.start_call(&a, &c, CallKind::Video).await.unwrap();
+    assert_eq!((call.id.0.as_str(), call.kind), ("call-1", CallKind::Video));
+    r.accept_call(&a, &call.id, CallKind::Audio).await.unwrap();
+    r.send_call_signal(&a, &call.id, "s1", &CallSignal::Offer("v=0".into()))
+        .await
+        .unwrap();
+    r.decline_call(&a, &call.id).await.unwrap();
+    r.hangup(&a, &call.id).await.unwrap();
+    assert_eq!(r.call_ice_servers(&a).await.unwrap().len(), 1);
     let signed = r
         .sign_in_with_password(
             "@demo:example.invalid",
@@ -291,6 +300,12 @@ async fn every_trait_method_works_over_the_wire() {
         "create_poll:lunch",
         "vote_poll:1,2",
         "close_poll",
+        "start_call",
+        "accept_call",
+        "send_call_signal",
+        "decline_call",
+        "hangup",
+        "call_ice_servers",
         "sign_in_with_password:@demo:example.invalid",
         "start_verification:@other:example.invalid",
         "accept_verification:v1",
@@ -365,6 +380,16 @@ async fn optional_methods_stay_unsupported_through_the_wire() {
         r.send_in_thread(&a, &c, &m, &OutgoingMessage::default())
             .await
             .unwrap_err(),
+        r.start_call(&a, &c, CallKind::Audio).await.unwrap_err(),
+        r.accept_call(&a, &CallId("k".into()), CallKind::Audio)
+            .await
+            .unwrap_err(),
+        r.decline_call(&a, &CallId("k".into())).await.unwrap_err(),
+        r.hangup(&a, &CallId("k".into())).await.unwrap_err(),
+        r.send_call_signal(&a, &CallId("k".into()), "p", &CallSignal::EndOfCandidates)
+            .await
+            .unwrap_err(),
+        r.call_ice_servers(&a).await.unwrap_err(),
     ] {
         assert_eq!(kind(e), ErrorKind::Unsupported);
     }
