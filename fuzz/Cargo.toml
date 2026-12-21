@@ -127,6 +127,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tracker_links"
+path = "fuzz_targets/tracker_links.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "cache_segment"
 path = "fuzz_targets/cache_segment.rs"
 test = false
