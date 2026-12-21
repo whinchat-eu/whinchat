@@ -101,6 +101,8 @@ impl ChatMessage {
                 | "reaction_revoked"
                 | "message_deleted"
                 | "message_edited"
+                | "poll_voted"
+                | "poll_closed"
         )
     }
 

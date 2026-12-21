@@ -1,0 +1,1 @@
+{"ocs":{"meta":{"status":"ok","statuscode":200},"data":{"id":5,"question":"Lunch?","options":["Pizza","Soup","Salad"],"votes":{"option-0":2,"option-2":1},"numVoters":3,"status":0,"resultMode":0,"maxVotes":1,"votedSelf":[0]}}}

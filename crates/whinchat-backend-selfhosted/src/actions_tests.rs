@@ -27,12 +27,12 @@ const LAX: SecurityPolicy = SecurityPolicy {
     allow_unprotected: true,
     require_quantum_safe: false,
 };
-const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
-const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
+pub(crate) const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
+pub(crate) const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
 const REACTION: &str = "/ocs/v2.php/apps/spreed/api/v1/reaction";
-const CAPS: &str = "/ocs/v2.php/cloud/capabilities";
+pub(crate) const CAPS: &str = "/ocs/v2.php/cloud/capabilities";
 const PEOPLE: &str = "/ocs/v2.php/core/autocomplete/get";
-const ALL: [&str; 6] = [
+pub(crate) const ALL: [&str; 6] = [
     "chat-v2",
     "chat-replies",
     "edit-messages",
@@ -54,7 +54,7 @@ fn fast() -> Timing {
     }
 }
 
-fn signed_in(mock: &Mock) -> (TalkBackend, AccountId) {
+pub(crate) fn signed_in(mock: &Mock) -> (TalkBackend, AccountId) {
     let secrets = Arc::new(MemoryStore::default());
     let stored = Stored {
         server: Server::parse(&mock.url(), LAX)
@@ -90,7 +90,7 @@ fn caps_answer(features: &[&str]) -> Resp {
 }
 
 /// A mock server that offers `features`.
-fn mock_with(features: &[&str]) -> Mock {
+pub(crate) fn mock_with(features: &[&str]) -> Mock {
     let mock = Mock::http();
     mock.on("GET", CAPS, vec![caps_answer(features)]);
     mock
@@ -102,11 +102,11 @@ fn reset(mock: &Mock) {
     mock.on("GET", CAPS, vec![caps_answer(&ALL)]);
 }
 
-fn room() -> ConversationId {
+pub(crate) fn room() -> ConversationId {
     ConversationId("r1".into())
 }
 
-fn msg(id: i64) -> MessageId {
+pub(crate) fn msg(id: i64) -> MessageId {
     MessageId(id.to_string())
 }
 
@@ -739,7 +739,7 @@ fn mention_ranges_count_scalar_values() {
 
 // ------------------------------------------------------------- events
 
-async fn wait_for(
+pub(crate) async fn wait_for(
     s: &mut whinchat_protocol::BoxStream<'static, Event>,
     mut f: impl FnMut(&Event) -> bool,
 ) -> Event {
