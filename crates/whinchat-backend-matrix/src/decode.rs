@@ -165,10 +165,15 @@ fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>)> {
         return None;
     }
     let new = c.get("m.new_content")?;
-    let text = s(new, "body")?.to_string();
+    let text = crate::rich::text_of(new)?;
     let ids = mention_ids(new);
     let mentions = find_mentions(&text, &ids, ctx.names);
     Some((text, mentions))
+}
+
+/// Whether the text of an event comes from its HTML body.
+fn is_html(c: &Value) -> bool {
+    s(c, "format") == Some(crate::rich::HTML_FORMAT) && s(c, "formatted_body").is_some()
 }
 
 fn media_of(c: &Value, msgtype: &str, event_id: &str) -> Option<Attachment> {
@@ -247,11 +252,13 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if msgtype == "m.key.verification.request" {
                 return Decoded::Other;
             }
-            let mut body = s(content, "body").unwrap_or_default().to_string();
             let reply_id = content
                 .pointer("/m.relates_to/m.in_reply_to/event_id")
                 .and_then(Value::as_str);
-            if reply_id.is_some() {
+            // A body with HTML is read through the allowlist (the reply fallback is
+            // dropped there); the plain one has its quoted lines cut off.
+            let mut body = crate::rich::text_of(content).unwrap_or_default();
+            if reply_id.is_some() && !is_html(content) {
                 body = strip_reply_fallback(&body);
             }
             let media = media_of(content, msgtype, &id);
@@ -529,13 +536,19 @@ impl Timeline {
 /// The content of an outgoing edit: `m.replace` of `target` with the new text
 /// (the fallback `body` carries a `* ` as the specification asks).
 #[must_use]
-pub fn edit_content(target: &str, text: &str, mention_ids: &[String]) -> Value {
+pub fn edit_content(target: &str, text: &str, mention_ids: &[String], html: Option<&str>) -> Value {
     let mut new = serde_json::json!({ "msgtype": "m.text", "body": text });
     let mut c = serde_json::json!({
         "msgtype": "m.text",
         "body": format!("* {text}"),
         "m.relates_to": { "rel_type": "m.replace", "event_id": target },
     });
+    if let Some(html) = html {
+        new["format"] = crate::rich::HTML_FORMAT.into();
+        new["formatted_body"] = html.into();
+        c["format"] = crate::rich::HTML_FORMAT.into();
+        c["formatted_body"] = format!("* {html}").into();
+    }
     if !mention_ids.is_empty() {
         let m = serde_json::json!({ "user_ids": mention_ids });
         new["m.mentions"] = m.clone();

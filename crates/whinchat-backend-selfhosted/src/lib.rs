@@ -80,6 +80,7 @@ mod login;
 mod observe;
 mod ops;
 mod profile;
+mod rich;
 mod secret;
 mod server;
 mod talk;

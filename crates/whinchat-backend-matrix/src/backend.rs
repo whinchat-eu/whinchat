@@ -13,7 +13,7 @@ use whinchat_protocol::{
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
     DataFlow, DataSheet, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
     MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
-    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, VerificationEmoji,
+    Result, RichText, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, VerificationEmoji,
     VerificationId, option,
 };
 
@@ -142,6 +142,7 @@ impl Backend for MatrixBackend {
             password_sign_in: true,
             device_verification: true,
             key_backup: true,
+            rich_text: RichText::all(),
             ..Capabilities::default()
         }
     }
@@ -445,9 +446,29 @@ impl Backend for MatrixBackend {
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            let edit = OutgoingMessage {
+                text: text.to_string(),
+                mentions: mentions.to_vec(),
+                ..OutgoingMessage::default()
+            };
             let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner
-                .edit_message(&c, &s, conversation, message, text, mentions)
+                .edit_message(&c, &s, conversation, message, &edit)
+                .await
+        })
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .edit_message(&c, &s, conversation, message, edit)
                 .await
         })
     }

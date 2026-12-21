@@ -161,7 +161,10 @@ pub(crate) fn state_of(raw: &Value, view: &MessageView) -> ActionState {
         reactions: reactions_of(view),
         edited: view.edited,
         reply_to: view.quote.as_ref().map(reply_of),
-        mentions: mentions::locate(&view.text, &found),
+        mentions: mentions::locate(
+            &crate::rich_out::display_text(&view.html, &view.text),
+            &found,
+        ),
     }
 }
 
@@ -178,7 +181,7 @@ fn message_of(
         conversation: conversation.clone(),
         from_me: is_me(&view.sender_mri, me),
         sender: sender_of(&view.sender, &view.sender_mri),
-        text: view.text.clone(),
+        text: crate::rich_out::display_text(&view.html, &view.text),
         sent_at_ms: iso_to_ms(&view.time),
         attachments: view.files.iter().map(|f| f.name.clone()).collect(),
         reactions: state.reactions,
@@ -330,11 +333,12 @@ fn allowed(key: &str, what: &str) -> Result<()> {
     }
 }
 
-fn compose(text: &str, list: &[Mention]) -> Result<Composed> {
-    if text.trim().is_empty() {
+/// The body of a message of `msg`, which must not be empty.
+fn compose(msg: &OutgoingMessage) -> Result<Composed> {
+    if msg.text.trim().is_empty() {
         return Err(invalid("The message is empty"));
     }
-    mentions::compose(text, list).map_err(|e| invalid(e.describe()))
+    crate::rich_out::compose_message(msg).map_err(|e| invalid(e.describe()))
 }
 
 // --- Requests ---
@@ -428,12 +432,12 @@ impl CorpBackend {
         message: &'a OutgoingMessage,
     ) -> BoxFuture<'a, Result<()>> {
         use whinchat_protocol::Backend;
-        if message.is_plain() {
+        if message.is_plain() && message.format.is_none() {
             return self.send_message(account, conversation, &message.text);
         }
         self.scoped(async move {
             Self::holds(account)?;
-            let composed = compose(&message.text, &message.mentions)?;
+            let composed = compose(message)?;
             let client = client().await?;
             let quote = match &message.reply_to {
                 Some(id) => Some(quote_of(&client, &conversation.0, id).await?),
@@ -457,13 +461,32 @@ impl CorpBackend {
         text: &'a str,
         list: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
+        let edit = OutgoingMessage {
+            text: text.to_string(),
+            mentions: list.to_vec(),
+            ..OutgoingMessage::default()
+        };
+        Box::pin(async move {
+            self.act_edit_with(account, conversation, message, &edit)
+                .await
+        })
+    }
+
+    /// `Backend::edit_message_with`.
+    pub(crate) fn act_edit_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
         self.scoped(async move {
             Self::holds(account)?;
             allowed(feature::EDIT, "Editing messages")?;
             if message.0.is_empty() {
                 return Err(invalid("No message to edit"));
             }
-            let composed = compose(text, list)?;
+            let composed = compose(edit)?;
             let client = client().await?;
             let url = format!(
                 "{}/{}",

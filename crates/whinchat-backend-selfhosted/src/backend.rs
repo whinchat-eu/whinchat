@@ -142,6 +142,12 @@ impl Backend for TalkBackend {
             calendar: true,
             calendar_read: true,
             calendar_write: true,
+            // Talk reads Markdown in a message (once the server said it is a Talk).
+            rich_text: if talk.is_some() {
+                crate::rich::TALK_RICH_TEXT
+            } else {
+                whinchat_protocol::RichText::default()
+            },
             ..Capabilities::default()
         }
     }
@@ -283,6 +289,19 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             self.inner.edit(conversation, message, text, mentions).await
+        })
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.edit_with(conversation, message, edit).await
         })
     }
 

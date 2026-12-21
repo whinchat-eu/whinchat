@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, ConnectionState, Conversation, ConversationId, EndToEndInfo,
-    Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Presence,
-    PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
-    SignInOutcome, SignInPrompt, TransportInfo, Verification, privacy::feature,
+    Error, ErrorKind, Event, Message, MessageId, OutgoingMessage, Presence, PrivacySettings,
+    ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome,
+    SignInPrompt, TransportInfo, Verification, privacy::feature,
 };
 
 use crate::decode::{self, AuthState, kind, num};
@@ -1000,10 +1000,10 @@ impl Core {
         Ok(())
     }
 
-    fn content(text: &str, mentions: &[Mention]) -> Result<Value> {
-        Self::check_text(text)?;
-        let formatted = decode::to_formatted(text, mentions)
+    fn content(msg: &OutgoingMessage) -> Result<Value> {
+        let formatted = decode::to_formatted_message(msg)
             .ok_or_else(|| word(ErrorKind::InvalidInput, "A mention does not fit the text"))?;
+        Self::check_text(formatted["text"].as_str().unwrap_or_default())?;
         Ok(json!({"@type": "inputMessageText", "text": formatted}))
     }
 
@@ -1015,7 +1015,7 @@ impl Core {
     ) -> Result<()> {
         self.ready(account).await?;
         let chat = chat_id(conversation)?;
-        let content = Self::content(&message.text, &message.mentions)?;
+        let content = Self::content(message)?;
         let mut request = json!({"@type": "sendMessage", "chat_id": chat,
             "input_message_content": content});
         if let Some(reply) = &message.reply_to {
@@ -1073,12 +1073,11 @@ impl Core {
         account: &AccountId,
         conversation: &ConversationId,
         message: &MessageId,
-        text: &str,
-        mentions: &[Mention],
+        edit: &OutgoingMessage,
     ) -> Result<()> {
         self.allow(feature::EDIT)?;
         self.ready(account).await?;
-        let content = Self::content(text, mentions)?;
+        let content = Self::content(edit)?;
         self.call(
             json!({"@type": "editMessageText", "chat_id": chat_id(conversation)?,
             "message_id": message_id(message)?, "input_message_content": content}),

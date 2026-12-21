@@ -381,6 +381,7 @@ impl Inner {
         if !ids.is_empty() {
             content["m.mentions"] = json!({ "user_ids": ids });
         }
+        crate::rich::apply(&mut content, msg);
         self.send_content(&room, content).await
     }
 
@@ -390,9 +391,9 @@ impl Inner {
         s: &Session,
         conversation: &ConversationId,
         message: &MessageId,
-        text: &str,
-        mentions: &[whinchat_protocol::Mention],
+        edit: &OutgoingMessage,
     ) -> Result<()> {
+        let text = edit.text.as_str();
         if text.trim().is_empty() {
             return Err(invalid("The message is empty"));
         }
@@ -410,13 +411,9 @@ impl Inner {
                 "Only your own messages can be edited",
             ));
         }
-        let probe = OutgoingMessage {
-            text: text.to_string(),
-            reply_to: None,
-            mentions: mentions.to_vec(),
-        };
-        let ids = mention_ids(&probe)?;
-        self.send_content(&room, edit_content(&message.0, text, &ids))
+        let ids = mention_ids(edit)?;
+        let html = crate::rich::formatted_body(edit);
+        self.send_content(&room, edit_content(&message.0, text, &ids, html.as_deref()))
             .await
     }
 
@@ -1067,6 +1064,7 @@ mod tests {
 
     fn msg(text: &str, mentions: Vec<(usize, usize, &str)>) -> OutgoingMessage {
         OutgoingMessage {
+            format: None,
             text: text.into(),
             reply_to: None,
             mentions: mentions

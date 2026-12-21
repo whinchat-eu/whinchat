@@ -368,13 +368,17 @@ fn history_in_one_batch_is_aggregated_in_order() {
 
 #[test]
 fn an_outgoing_edit_is_a_replacement_with_the_star_fallback() {
-    let c = edit_content("$1", "fixed", &[BOB.to_string()]);
+    let c = edit_content("$1", "fixed", &[BOB.to_string()], None);
     assert_eq!(c["body"], "* fixed");
     assert_eq!(c["m.new_content"]["body"], "fixed");
     assert_eq!(c["m.relates_to"]["rel_type"], "m.replace");
     assert_eq!(c["m.relates_to"]["event_id"], "$1");
     assert_eq!(c["m.new_content"]["m.mentions"]["user_ids"][0], BOB);
-    assert!(edit_content("$1", "x", &[]).get("m.mentions").is_none());
+    assert!(
+        edit_content("$1", "x", &[], None)
+            .get("m.mentions")
+            .is_none()
+    );
 }
 
 #[test]
@@ -431,4 +435,43 @@ fn an_event_whose_target_is_unknown_is_asked_for_again_but_changes_no_message() 
         }
     }
     assert_eq!(tl.get("$1").unwrap().text, "one");
+}
+
+#[test]
+fn an_outgoing_edit_carries_the_html_in_both_copies() {
+    let c = edit_content("$1", "fixed", &[], Some("<b>fixed</b>"));
+    assert_eq!(c["m.new_content"]["format"], "org.matrix.custom.html");
+    assert_eq!(c["m.new_content"]["formatted_body"], "<b>fixed</b>");
+    assert_eq!(c["formatted_body"], "* <b>fixed</b>");
+    // Read back as an incoming edit it is the source syntax.
+    let t = Ctx {
+        own: BOB,
+        room: "!r:example.invalid",
+        names: &HashMap::new(),
+    };
+    let ev = json!({ "type": "m.room.message", "event_id": "$e", "sender": BOB, "content": c });
+    let Decoded::Edit { text, .. } = decode(&ev, &t) else {
+        panic!("not an edit");
+    };
+    assert_eq!(text, "**fixed**");
+}
+
+#[test]
+fn a_message_with_html_is_shown_as_source_and_a_reply_fallback_is_dropped() {
+    let t = Ctx {
+        own: BOB,
+        room: "!r:example.invalid",
+        names: &HashMap::new(),
+    };
+    let ev = json!({ "type": "m.room.message", "event_id": "$m", "sender": BOB, "content": {
+        "msgtype": "m.text",
+        "body": "> <@a:example.invalid> old\n\nnew",
+        "format": "org.matrix.custom.html",
+        "formatted_body": "<mx-reply><blockquote>old</blockquote></mx-reply><i>new</i> <script>x</script>",
+        "m.relates_to": { "m.in_reply_to": { "event_id": "$q" } },
+    }});
+    let Decoded::Message(m) = decode(&ev, &t) else {
+        panic!("not a message");
+    };
+    assert_eq!(m.text, "*new*");
 }

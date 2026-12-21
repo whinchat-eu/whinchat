@@ -247,14 +247,14 @@ impl Inner {
 
     /// `Backend::send_message_with`.
     pub async fn send_with(&self, c: &ConversationId, m: &OutgoingMessage) -> Result<()> {
-        if m.is_plain() {
+        if m.is_plain() && m.format.is_none() {
             return self.send_message(c, &m.text).await;
         }
         let t = token(c)?;
         if m.text.trim().is_empty() {
             return Err(Error::new(ErrorKind::InvalidInput, "The message is empty"));
         }
-        let text = wire_text(&m.text, &m.mentions)?;
+        let text = crate::rich::wire_message(m)?;
         if text.chars().count() > MAX_TEXT {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -283,6 +283,22 @@ impl Inner {
         text: &str,
         mentions: &[Mention],
     ) -> Result<()> {
+        let edit = OutgoingMessage {
+            text: text.to_string(),
+            mentions: mentions.to_vec(),
+            ..OutgoingMessage::default()
+        };
+        self.edit_with(c, id, &edit).await
+    }
+
+    /// `Backend::edit_message_with`.
+    pub async fn edit_with(
+        &self,
+        c: &ConversationId,
+        id: &MessageId,
+        edit: &OutgoingMessage,
+    ) -> Result<()> {
+        let text = edit.text.as_str();
         if !self.privacy().feature_enabled(feature::EDIT) {
             return Err(off("Editing messages"));
         }
@@ -291,7 +307,7 @@ impl Inner {
         if text.trim().is_empty() {
             return Err(Error::new(ErrorKind::InvalidInput, "The message is empty"));
         }
-        let text = wire_text(text, mentions)?;
+        let text = crate::rich::wire_message(edit)?;
         if text.chars().count() > MAX_TEXT {
             return Err(Error::new(
                 ErrorKind::InvalidInput,

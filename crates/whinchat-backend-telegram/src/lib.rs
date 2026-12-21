@@ -58,6 +58,7 @@ mod backend;
 mod core;
 mod decode;
 mod profile;
+mod rich;
 mod secret;
 mod td;
 mod tdjson;
