@@ -10,7 +10,7 @@ use std::sync::Arc;
 use matrix_sdk::Client;
 use serde_json::{Value, json};
 use whinchat_protocol::{
-    ConversationId, Error, ErrorKind, Message, MessageId, OutgoingMessage, Result,
+    ConversationId, Error, ErrorKind, Message, MessageId, NewPoll, OutgoingMessage, Result,
 };
 
 use crate::client::{Inner, Session, lock, map_err};
@@ -213,6 +213,117 @@ impl Inner {
             .await
             .map(|_| ())
             .map_err(|e| map_err(&e))?;
+        self.record("messages", whinchat_protocol::DataCategory::Messages, 0, 0);
+        Ok(())
+    }
+    // ----- polls -----
+
+    pub async fn create_poll(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        poll: &NewPoll,
+    ) -> Result<()> {
+        if !poll.is_valid() {
+            return Err(Error::new(ErrorKind::InvalidInput, "Not a valid poll"));
+        }
+        let room = room_of(client, conversation)?;
+        room.send_raw(
+            "org.matrix.msc3381.poll.start",
+            crate::poll::start_content(poll),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| map_err(&e))?;
+        self.record("messages", whinchat_protocol::DataCategory::Messages, 0, 0);
+        Ok(())
+    }
+
+    /// The poll a message is, as far as the timeline knows it.
+    async fn poll_of(
+        &self,
+        room: &matrix_sdk::Room,
+        s: &Session,
+        message: &MessageId,
+    ) -> Result<crate::poll::Spec> {
+        self.know_event(room, s, &message.0).await?;
+        lock(&self.timeline)
+            .poll_spec(&message.0)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "That message is not a poll"))
+    }
+
+    pub async fn vote_poll(
+        &self,
+        client: &Client,
+        s: &Session,
+        conversation: &ConversationId,
+        message: &MessageId,
+        options: &[String],
+    ) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        event_id(&message.0)?;
+        let (spec, closed) = {
+            let spec = self.poll_of(&room, s, message).await?;
+            (spec, lock(&self.timeline).poll_closed(&message.0))
+        };
+        if closed {
+            return Err(Error::new(ErrorKind::Conflict, "The poll is closed"));
+        }
+        let mut chosen: Vec<String> = Vec::new();
+        for o in options {
+            if !spec.answers.iter().any(|(id, _)| id == o) {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "Not an answer of the poll",
+                ));
+            }
+            if !chosen.contains(o) {
+                chosen.push(o.clone());
+            }
+        }
+        if chosen.len() > spec.max_selections {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Too many answers for this poll",
+            ));
+        }
+        room.send_raw(
+            "org.matrix.msc3381.poll.response",
+            crate::poll::response_content(&message.0, &chosen),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| map_err(&e))?;
+        self.record("messages", whinchat_protocol::DataCategory::Messages, 0, 0);
+        Ok(())
+    }
+
+    pub async fn close_poll(
+        &self,
+        client: &Client,
+        s: &Session,
+        conversation: &ConversationId,
+        message: &MessageId,
+    ) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        event_id(&message.0)?;
+        self.poll_of(&room, s, message).await?;
+        if !lock(&self.timeline).poll_is_by(&message.0, &s.user) {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "Only the creator can close a poll",
+            ));
+        }
+        if lock(&self.timeline).poll_closed(&message.0) {
+            return Ok(());
+        }
+        room.send_raw(
+            "org.matrix.msc3381.poll.end",
+            crate::poll::end_content(&message.0, "The poll has ended."),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| map_err(&e))?;
         self.record("messages", whinchat_protocol::DataCategory::Messages, 0, 0);
         Ok(())
     }

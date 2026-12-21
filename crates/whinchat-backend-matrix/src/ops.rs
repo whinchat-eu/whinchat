@@ -457,7 +457,7 @@ impl Inner {
 
     /// Loads an event into the timeline when it is not there (an old message
     /// an action refers to), with the reactions on it.
-    async fn know_event(&self, room: &Room, s: &Session, id: &str) -> Result<()> {
+    pub(crate) async fn know_event(&self, room: &Room, s: &Session, id: &str) -> Result<()> {
         if lock(&self.timeline).get(id).is_some() {
             return Ok(());
         }

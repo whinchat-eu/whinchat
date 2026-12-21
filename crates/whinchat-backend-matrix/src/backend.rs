@@ -12,9 +12,9 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
     DataFlow, DataSheet, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
-    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, VerificationEmoji,
-    VerificationId, option,
+    MessageId, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    RecoveryKey, Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt,
+    VerificationEmoji, VerificationId, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -137,6 +137,7 @@ impl Backend for MatrixBackend {
             mentions: true,
             pins: true,
             threads: true,
+            polls: true,
             people_search: true,
             edit_messages: true,
             delete_messages: true,
@@ -536,6 +537,45 @@ impl Backend for MatrixBackend {
         })
     }
 
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.create_poll(&c, conversation, poll).await
+        })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .vote_poll(&c, &s, conversation, message, options)
+                .await
+        })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner.close_poll(&c, &s, conversation, message).await
+        })
+    }
+
     fn search_people<'a>(
         &'a self,
         account: &'a AccountId,
@@ -815,7 +855,7 @@ mod tests {
             c.pins && c.threads,
             "pinned events and m.thread are supported"
         );
-        assert!(!c.polls, "polls come with their own tests");
+        assert!(c.polls, "MSC3381 polls are supported");
         assert!(!c.calendar && !c.calls);
         assert_eq!(c.max_attachment_bytes, MAX_ATTACHMENT);
         assert_eq!(b.id(), "matrix");

@@ -45,6 +45,15 @@ fn event_of(change: Change) -> Option<Event> {
             message,
             reactions,
         },
+        Change::Poll {
+            conversation,
+            message,
+            poll,
+        } => Event::PollChanged {
+            conversation,
+            message,
+            poll,
+        },
         Change::NeedsTarget(_) => return None,
     })
 }

@@ -156,6 +156,20 @@ pub enum Decoded {
     Redaction { target: String },
     /// Anything the interface does not show (state events, receipts, ...).
     Other,
+    /// A response to the poll `target`: the answers `selected` (see `poll.rs`).
+    PollVote {
+        id: String,
+        target: String,
+        sender: String,
+        at: i64,
+        selected: Vec<String>,
+    },
+    /// The end of the poll `target`.
+    PollEnd {
+        target: String,
+        sender: String,
+        at: i64,
+    },
 }
 
 /// Whether the content's `m.mentions` names the own account: the only source of
@@ -233,6 +247,46 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             }
         }
         "m.room.encrypted" => Decoded::Message(base(ev, ctx, UNDECRYPTABLE.to_string())),
+        k if crate::poll::is_start(k) => {
+            if ev.pointer("/unsigned/redacted_because").is_some() {
+                return Decoded::Message(Message {
+                    deleted: true,
+                    ..base(ev, ctx, String::new())
+                });
+            }
+            let Some(spec) = crate::poll::parse_start(content) else {
+                return Decoded::Other;
+            };
+            let text = crate::poll::fallback_text(content).unwrap_or_else(|| spec.question.clone());
+            let mut m = base(ev, ctx, text);
+            m.poll = Some(crate::poll::State::new(spec, &sender).poll(ctx.own));
+            m.thread_root = crate::convo::thread_root_of(content).map(|t| MessageId(t.to_string()));
+            Decoded::Message(m)
+        }
+        k if crate::poll::is_response(k) => match crate::poll::target_of(content) {
+            Some(target) => Decoded::PollVote {
+                id,
+                target: target.to_string(),
+                sender,
+                at: ev
+                    .get("origin_server_ts")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                selected: crate::poll::parse_response(content),
+            },
+            None => Decoded::Other,
+        },
+        k if crate::poll::is_end(k) => match crate::poll::target_of(content) {
+            Some(target) => Decoded::PollEnd {
+                target: target.to_string(),
+                sender,
+                at: ev
+                    .get("origin_server_ts")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+            },
+            None => Decoded::Other,
+        },
         "m.room.message" => {
             if let Some((text, mentions, mentions_me)) = edit_of(ev, ctx) {
                 let target = s(&content["m.relates_to"], "event_id").unwrap_or_default();
@@ -341,6 +395,12 @@ pub enum Change {
         message: MessageId,
         reactions: Vec<Reaction>,
     },
+    /// The counts or the state of a poll changed.
+    Poll {
+        conversation: ConversationId,
+        message: MessageId,
+        poll: whinchat_protocol::Poll,
+    },
     /// The event refers to a message the timeline has not seen: the caller
     /// fetches the event `target` and applies it, then this event again.
     NeedsTarget(String),
@@ -351,6 +411,8 @@ struct Entry {
     sender: String,
     /// (reaction event id, sender, key), in the order they arrived.
     reactions: Vec<(String, String, String)>,
+    /// The votes of a poll message.
+    poll: Option<crate::poll::State>,
 }
 
 /// The state of the messages seen so far.
@@ -360,6 +422,8 @@ pub struct Timeline {
     order: VecDeque<String>,
     /// Reaction event id to the message it belongs to.
     reaction_target: HashMap<String, String>,
+    /// Poll response event id to the poll message it belongs to.
+    vote_target: HashMap<String, String>,
 }
 
 fn reaction_list(own: &str, rs: &[(String, String, String)]) -> Vec<Reaction> {
@@ -406,6 +470,7 @@ impl Timeline {
                 if let Some(old) = self.order.pop_front() {
                     self.entries.remove(&old);
                     self.reaction_target.retain(|_, t| t != &old);
+                    self.vote_target.retain(|_, t| t != &old);
                 }
             }
         }
@@ -432,12 +497,21 @@ impl Timeline {
                 }
                 self.fill_reply(&mut m);
                 let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
+                let author = sender.clone();
                 self.insert(
                     m.id.0.clone(),
                     Entry {
                         msg: m.clone(),
                         sender,
                         reactions: Vec::new(),
+                        poll: m
+                            .poll
+                            .is_some()
+                            .then(|| {
+                                crate::poll::parse_start(ev.get("content").unwrap_or(&Value::Null))
+                                    .map(|spec| crate::poll::State::new(spec, &author))
+                            })
+                            .flatten(),
                     },
                 );
                 vec![Change::New(m)]
@@ -488,7 +562,64 @@ impl Timeline {
                 self.reaction_target.insert(id, target);
                 vec![change]
             }
+            Decoded::PollVote {
+                id,
+                target,
+                sender,
+                at,
+                selected,
+            } => {
+                let Some(e) = self.entries.get_mut(&target) else {
+                    return vec![Change::NeedsTarget(target)];
+                };
+                let Some(p) = e.poll.as_mut() else {
+                    return Vec::new();
+                };
+                if !p.vote(&sender, at, &id, &selected) {
+                    return Vec::new();
+                }
+                let poll = p.poll(ctx.own);
+                e.msg.poll = Some(poll.clone());
+                let change = Change::Poll {
+                    conversation: e.msg.conversation.clone(),
+                    message: e.msg.id.clone(),
+                    poll,
+                };
+                self.vote_target.insert(id, target);
+                vec![change]
+            }
+            Decoded::PollEnd { target, sender, at } => {
+                let Some(e) = self.entries.get_mut(&target) else {
+                    return vec![Change::NeedsTarget(target)];
+                };
+                let Some(p) = e.poll.as_mut() else {
+                    return Vec::new();
+                };
+                if !p.end(&sender, at) {
+                    return Vec::new();
+                }
+                let poll = p.poll(ctx.own);
+                e.msg.poll = Some(poll.clone());
+                vec![Change::Poll {
+                    conversation: e.msg.conversation.clone(),
+                    message: e.msg.id.clone(),
+                    poll,
+                }]
+            }
             Decoded::Redaction { target } => {
+                if let Some(owner) = self.vote_target.remove(&target)
+                    && let Some(e) = self.entries.get_mut(&owner)
+                    && let Some(p) = e.poll.as_mut()
+                    && p.retract(&target)
+                {
+                    let poll = p.poll(ctx.own);
+                    e.msg.poll = Some(poll.clone());
+                    return vec![Change::Poll {
+                        conversation: e.msg.conversation.clone(),
+                        message: e.msg.id.clone(),
+                        poll,
+                    }];
+                }
                 if let Some(owner) = self.reaction_target.remove(&target)
                     && let Some(e) = self.entries.get_mut(&owner)
                 {
@@ -507,6 +638,8 @@ impl Timeline {
                         e.msg.reactions.clear();
                         e.msg.attachments.clear();
                         e.msg.attachment_info.clear();
+                        e.msg.poll = None;
+                        e.poll = None;
                         e.reactions.clear();
                         vec![Change::Deleted {
                             conversation: e.msg.conversation.clone(),
@@ -524,6 +657,30 @@ impl Timeline {
             }
             Decoded::Other => Vec::new(),
         }
+    }
+
+    /// The poll `id` is, if it is one (the answers and the limit).
+    #[must_use]
+    pub fn poll_spec(&self, id: &str) -> Option<crate::poll::Spec> {
+        Some(self.entries.get(id)?.poll.as_ref()?.spec.clone())
+    }
+
+    /// Whether the poll `id` is known to be closed.
+    #[must_use]
+    pub fn poll_closed(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .and_then(|e| e.poll.as_ref())
+            .is_some_and(crate::poll::State::closed)
+    }
+
+    /// Whether `user` created the poll `id`.
+    #[must_use]
+    pub fn poll_is_by(&self, id: &str, user: &str) -> bool {
+        self.entries
+            .get(id)
+            .and_then(|e| e.poll.as_ref())
+            .is_some_and(|p| p.author == user)
     }
 
     /// The id of the own reaction `key` on `target`, to take it back.

@@ -522,3 +522,145 @@ fn a_reply_in_a_thread_names_its_root_and_is_no_quote() {
         assert!(message(decode(&with(bad), &c)).thread_root.is_none());
     }
 }
+
+// ---- polls ----
+
+fn poll_start(id: &str, sender: &str, ts: i64) -> Value {
+    json!({"type": "org.matrix.msc3381.poll.start", "event_id": id, "sender": sender,
+    "origin_server_ts": ts,
+    "content": crate::poll::start_content(&whinchat_protocol::NewPoll {
+        question: "Lunch?".into(),
+        options: vec!["Soup".into(), "Salad".into()],
+        multiple: false,
+    })})
+}
+
+fn poll_vote(id: &str, sender: &str, target: &str, answers: &[&str], ts: i64) -> Value {
+    json!({"type": "org.matrix.msc3381.poll.response", "event_id": id, "sender": sender,
+        "origin_server_ts": ts,
+        "content": crate::poll::response_content(
+            target, &answers.iter().map(ToString::to_string).collect::<Vec<_>>())})
+}
+
+fn poll_end(id: &str, sender: &str, target: &str, ts: i64) -> Value {
+    json!({"type": "org.matrix.msc3381.poll.end", "event_id": id, "sender": sender,
+        "origin_server_ts": ts, "content": crate::poll::end_content(target, "ended")})
+}
+
+fn poll_of(change: &Change) -> &whinchat_protocol::Poll {
+    match change {
+        Change::Poll { poll, .. } => poll,
+        other => panic!("not a poll change: {other:?}"),
+    }
+}
+
+#[test]
+fn a_poll_is_a_message_and_its_votes_change_its_counts() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    let new = tl.apply(&poll_start("$p", BOB, 10), &c);
+    let Change::New(m) = &new[0] else {
+        panic!("a message")
+    };
+    let poll = m.poll.as_ref().unwrap();
+    assert_eq!(poll.question, "Lunch?");
+    assert_eq!(poll.options.len(), 2);
+    assert!(
+        m.text.contains("Lunch?"),
+        "the fallback text is the message text"
+    );
+    assert!(poll.options.iter().all(|o| o.votes == 0 && !o.mine));
+
+    let ch = tl.apply(&poll_vote("$v1", ME, "$p", &["a1"], 11), &c);
+    let p = poll_of(&ch[0]);
+    assert_eq!((p.options[0].votes, p.options[0].mine), (1, true));
+    let ch = tl.apply(&poll_vote("$v2", BOB, "$p", &["a2"], 12), &c);
+    assert_eq!(poll_of(&ch[0]).options[1].votes, 1);
+    assert_eq!(
+        tl.get("$p").unwrap().poll.as_ref().unwrap().options[0].votes,
+        1
+    );
+    // Twice is the same: no change the second time.
+    assert!(
+        tl.apply(&poll_vote("$v2", BOB, "$p", &["a2"], 12), &c)
+            .is_empty()
+    );
+    // The creator ends it; the counts stay and the poll is closed.
+    let ch = tl.apply(&poll_end("$e", BOB, "$p", 20), &c);
+    assert!(poll_of(&ch[0]).closed);
+    assert!(tl.poll_closed("$p"));
+    assert!(
+        tl.apply(&poll_vote("$v3", ME, "$p", &["a2"], 30), &c)
+            .is_empty()
+    );
+    assert!(tl.apply(&poll_end("$e2", BOB, "$p", 21), &c).is_empty());
+}
+
+#[test]
+fn someone_else_cannot_end_the_poll_and_a_vote_on_a_plain_message_is_nothing() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    tl.apply(&poll_start("$p", BOB, 10), &c);
+    tl.apply(&msg("$m", BOB, "hello", 11), &c);
+    assert!(tl.apply(&poll_end("$e", ME, "$p", 20), &c).is_empty());
+    assert!(!tl.poll_closed("$p"));
+    assert!(
+        tl.apply(&poll_vote("$v", ME, "$m", &["a1"], 21), &c)
+            .is_empty()
+    );
+    assert!(tl.apply(&poll_end("$e", BOB, "$m", 22), &c).is_empty());
+    assert!(tl.poll_is_by("$p", BOB) && !tl.poll_is_by("$p", ME));
+    assert!(tl.poll_spec("$m").is_none());
+}
+
+#[test]
+fn a_vote_for_a_poll_that_is_not_seen_asks_for_it() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    let ch = tl.apply(&poll_vote("$v", ME, "$old", &["a1"], 5), &c);
+    assert_eq!(ch, vec![Change::NeedsTarget("$old".into())]);
+    let ch = tl.apply(&poll_end("$e", BOB, "$old", 6), &c);
+    assert_eq!(ch, vec![Change::NeedsTarget("$old".into())]);
+}
+
+#[test]
+fn a_redacted_vote_is_not_counted_and_a_redacted_poll_is_a_tombstone() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    tl.apply(&poll_start("$p", BOB, 10), &c);
+    tl.apply(&poll_vote("$v", ME, "$p", &["a1"], 11), &c);
+    let ch = tl.apply(&redact("$r", "$v"), &c);
+    assert_eq!(poll_of(&ch[0]).options[0].votes, 0);
+    let ch = tl.apply(&redact("$r2", "$p"), &c);
+    assert!(matches!(ch[0], Change::Deleted { .. }));
+    assert!(tl.get("$p").unwrap().poll.is_none());
+    assert!(
+        tl.apply(&poll_vote("$v9", ME, "$p", &["a1"], 40), &c)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_poll_that_arrives_redacted_or_broken_is_a_tombstone_or_nothing() {
+    ctx!(c);
+    let mut redacted = poll_start("$p", BOB, 10);
+    redacted["content"] = json!({});
+    redacted["unsigned"] = json!({"redacted_because": {"event_id": "$r"}});
+    assert!(message(decode(&redacted, &c)).deleted);
+    let mut broken = poll_start("$q", BOB, 10);
+    broken["content"] = json!({"org.matrix.msc3381.poll.start": {"question": {}, "answers": 5}});
+    assert!(matches!(decode(&broken, &c), Decoded::Other));
+    // A response without a reference is not a vote.
+    let mut lone = poll_vote("$v", ME, "$p", &["a1"], 11);
+    lone["content"] = json!({"org.matrix.msc3381.poll.response": {"answers": ["a1"]}});
+    assert!(matches!(decode(&lone, &c), Decoded::Other));
+    // The stable names decode as well.
+    let mut stable = poll_start("$s", BOB, 12);
+    stable["type"] = json!("m.poll.start");
+    stable["content"] = json!({"m.poll": {"kind": "m.disclosed", "max_selections": 1,
+        "question": {"m.text": "Stable?"},
+        "answers": [{"m.id": "x", "m.text": "Yes"}, {"m.id": "y", "m.text": "No"}]},
+        "m.text": "Stable?"});
+    let m = message(decode(&stable, &c));
+    assert_eq!(m.poll.unwrap().question, "Stable?");
+}
