@@ -61,6 +61,9 @@ What exists today:
   do not disturb; all local (`docs/contacts-focus.md`).
 - Quick access (`docs/quick-access.md`): reply-later marks with reminders, bookmarks, text
   snippets and a command palette (Ctrl+K), all local and encrypted.
+- Scheduled messages with files (kept encrypted, sent only while the program runs, never
+  silently after a missed time) and local rules that mute, sort or route incoming messages
+  (`docs/scheduling-rules.md`).
 - Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
   Busy blocker and real-time sync between accounts, and optional editing of appointments
   after a confirmation (`docs/calendar.md`), and

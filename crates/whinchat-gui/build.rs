@@ -100,6 +100,7 @@ fn main() {
             "src/bridge/quick.rs",
             "src/bridge/privlock.rs",
             "src/bridge/pgp.rs",
+            "src/bridge/sched.rs",
         ])
         .build();
 }

@@ -59,6 +59,7 @@ impl Inner {
             self.cache.as_ref().map(|w| w.cache.clone()),
             self.drafts.clone(),
         );
+        let sched = self.sched.store.clone();
         self.refresh_cache_view();
         self.rt.spawn_blocking(move || {
             let cache_ok = cache.is_none_or(|c| c.rotate_keys().is_ok());
@@ -67,7 +68,12 @@ impl Inner {
                 drafts.rotate_key(),
                 Err(crate::core::vault::RotateError::Failed)
             );
-            let ok = cache_ok && drafts_ok;
+            // The scheduled messages and their files are re-sealed too.
+            let sched_ok = !matches!(
+                sched.rotate_key(),
+                Err(crate::core::vault::RotateError::Failed)
+            );
+            let ok = cache_ok && drafts_ok && sched_ok;
             if ok {
                 if let Some(m) = inner.rotation_marker() {
                     let _ = std::fs::remove_file(m);

@@ -303,6 +303,13 @@ Rectangle {
         onAccepted: if (bubble && attachment)
             Messaging.downloadAttachment(root.accountId, root.convId, bubble.msgId, String(attachment.id), String(selectedFolder))
     }
+    SendLaterDialog {
+        id: sendLater
+        onScheduled: composer.scheduledNow()
+    }
+    ScheduledList {
+        id: plannedList
+    }
     FileDialog {
         id: fileDialog
         fileMode: FileDialog.OpenFile
@@ -653,6 +660,9 @@ Rectangle {
             caps: root.caps
             transfers: root.transfers
             onAttachRequested: root.chooseFile()
+            onSendLaterRequested: (text, pickedJson, replyId) => sendLater.startFor(root.accountId, root.convId, text, pickedJson, replyId,
+                root.caps.attachments === true && root.caps.maxAttachmentBytes > 0, Number(root.caps.maxAttachmentBytes || 0))
+            onScheduledListRequested: plannedList.open()
             visible: root.hasConversation
             active: root.hasConversation
             offline: root.offline

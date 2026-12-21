@@ -792,6 +792,41 @@ existing `calendar-mirror-notice` and `calendar-sync-warning` explain the
 switches. Features `calendar` and `calendar-sync` appear in the account data
 sheet as optional flows.
 
+## Scheduled messages and rules
+
+The singletons `Scheduler` and `Rules` (`bridge/sched.rs`) mirror `Core::sched_view` and
+`Core::rules_view`; they hold no state of their own. The behaviour is in
+`docs/scheduling-rules.md`.
+
+`Scheduler` properties: `itemsJson` (`[{"id","account","accountLabel","accountColor",
+"conversation","title","text","dueMs","createdMs","phase","reason","progress","parts","replyTo",
+"files":[{"name","size"}],"editable"}]`; `phase` is `waiting`, `due`, `sending`, `missed`,
+`uncertain`, `failed` or `cannot`; `reason` is a key of `sched-reason-*`), `missedJson` (the
+items that wait for a decision: `missed` and `uncertain`), `byConvJson` (`{"<account>|<conv>":
+{"count","nextMs"}}`, the marker in the composer), `status` (`stored`, `memory`, `unreadable`,
+`rolledback`) and `resultJson` (`{"token","ok","id"}` or `{"token","ok":false,"error"}` with
+`error` a text key `sched-error-*`; the answer to the last `add`, cleared with `clearResult`).
+
+| Call | Effect |
+|---|---|
+| `add(token, accountId, convId, text, pickedJson, replyTo, filesJson, dueMs)` | keeps a message; `filesJson` is an array of paths or `file://` addresses, copied into the sealed store; the answer is `resultJson` with the same `token` |
+| `setTime(id, dueMs)`, `setText(id, text)` | only while nothing of the item went out |
+| `sendNow(id)`, `cancel(id)` | send at once; delete the item and its files |
+| `resolve(id, "send"\|"reschedule"\|"discard", dueMs)` | the answer to a missed or unclear item; the only way to send an `uncertain` one |
+| `presets()` | `[{"id","ms"}]` in the local zone: `in-30m`, `in-1h`, `in-3h`, `evening`, `tomorrow`, `monday` |
+| `resolveLocal(year, month, day, hour, minute)` | `{"ok","ms","shifted","ambiguous"}`: the moment of a local time (the interface never does zone arithmetic) |
+
+`Rules` properties: `rulesJson` (`[{"id","name","enabled","match":"all"|"any","conditions":
+[{"field","op","values"}],"actions":[{"type"[,"area"]}],"stop"}]`), `statusJson` (`{"op","ok",
+"count","warnings"}` or `{"op","ok":false,"error","rule"}`), `testJson` (`{"ok","checked",
+"matches":[{"account","sender","title","text"}]}`), `routeCount` and `rejected`. Calls: `save(ruleJson)`
+(a rule without `id` gets one), `remove(id)`, `moveRule(id, up)`, `setEnabled(id, on)`,
+`test(ruleJson)`, `exportTo(path)`, `importFrom(path, replace)`, `clearRoutes()`,
+`clearStatus()`.
+
+Texts: the `sched-*`, `rules-*` and `notify-sched-*` families of `gui.ftl`, plus
+`settings-page-rules`.
+
 ## Messages: replies, editing, reactions, files, emoji and drafts
 
 The singleton `Messaging` (`bridge/messaging.rs`) carries everything beyond plain

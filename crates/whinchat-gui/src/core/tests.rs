@@ -37,6 +37,8 @@ mod policy;
 mod privlock;
 mod process;
 mod quick;
+mod rules;
+mod sched;
 mod settingsio;
 mod stepwise;
 mod sync;

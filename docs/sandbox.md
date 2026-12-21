@@ -108,7 +108,7 @@ created but never signed in.
   folders of the other backends. Landlock rules add up and cannot leave a subfolder
   out, so this host does **not** get `<folder>`: it gets each entry that exists in it
   at start, except `profiles`, `talk`, `matrix`, `telegram`, the interface's own
-  entries (`cache`, `drafts.bin`, `plugins`, `plugin-state`, `gui.json`,
+  entries (`cache`, `drafts.bin`, `scheduled.bin`, `scheduled`, `rules.json`, `plugins`, `plugin-state`, `gui.json`,
   `gui-accounts.json`, `traffic.jsonl`, `settings-backup.json`, `update-state.json`)
   and the copies of an old layout (`<backend>.pre-migration-<n>`), plus the files and
   folders the supervisor adds with `--allow-rw <path>`

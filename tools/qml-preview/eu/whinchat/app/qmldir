@@ -7,6 +7,8 @@ singleton Calendar 1.0 impl/Calendar.qml
 singleton Quick 1.0 impl/Quick.qml
 singleton Pgp 1.0 impl/Pgp.qml
 singleton LinkPreviews 1.0 impl/LinkPreviews.qml
+singleton Scheduler 1.0 impl/Scheduler.qml
+singleton Rules 1.0 impl/Rules.qml
 singleton AccountsModel 1.0 impl/AccountsModel.qml
 singleton AreasModel 1.0 impl/AreasModel.qml
 singleton ConversationsModel 1.0 impl/ConversationsModel.qml

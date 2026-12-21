@@ -101,7 +101,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Google, Instagram and YouTube are unwrapped locally. The list is editable in the settings.
   Optional display of cleaned links in messages. A "Copy link" entry in the link menu.
 - Fuzz target `tracker_links`.
-
 - Experimental OpenPGP messages (off by default, `docs/pgp.md`) on top of any account: a
   conversation can encrypt what you send with the public keys of the people you pick (and your own
   key, so you can read it later), signed unless you switch that off, and sent as ordinary armor text
@@ -125,7 +124,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings page "OpenPGP", a button next to the message field, a line under each message that holds
   armor, and "Remove keys from memory". English, German and French texts.
 - Fuzz targets `pgp_armor`, `pgp_message`, `pgp_keys`, `pgp_agent`.
-
 - Link previews on click. A link in a message shows its host and a "Preview" button; nothing is
   requested before the click and there is no "always preview" setting. The click makes the
   interface fetch the page through the plugin provider's open mode (new in
@@ -151,6 +149,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default address; TLS stack, connection log and data sheet apply). A policy hook
   `crash_reports_allowed()` and the setting `crash_reports_policy_locked` switch it off.
   Fuzz target `crashreport_scrub`; `docs/crash-reports.md`.
+
+- Scheduled messages ("Send later" in the composer, `docs/scheduling-rules.md`): text,
+  mentions, the quoted message and up to 10 files are kept encrypted on this computer
+  (XChaCha20-Poly1305, own keyring entry, rollback protection, covered by the key rotation and
+  by "Delete all local data") and sent through the normal send path at the chosen time, while
+  Whinchat is running; the dialog says so. Presets or a typed local time with the exact time
+  shown, summer time handled. A time that was missed by more than 5 minutes is never sent by
+  itself: one dialog asks per item (send now, later, discard). The state `sending` is written
+  before a send, so after a crash the item is asked about instead of sent twice. A list shows
+  every item with its state; an item of a removed account stays visible as "Cannot be sent".
+  Notices respect pause, quiet hours, do not disturb and "hide content".
+- Rules (Settings, Rules): if account, sender, conversation or a word in the text matches,
+  mute, bookmark, move to an area, sort lower, no notification, or never mute. In order, with a
+  stop flag, switch per rule, a test over the recent messages, and JSON import and export.
+  No regular expressions; the rules file is read strictly and with size limits (fuzz target
+  `rules_json`).
+
 
 ### Changed
 

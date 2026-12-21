@@ -364,3 +364,10 @@ path = "fuzz_targets/pgp_agent.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rules_json"
+path = "fuzz_targets/rules_json.rs"
+test = false
+doc = false
+bench = false

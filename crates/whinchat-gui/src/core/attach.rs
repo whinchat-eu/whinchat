@@ -207,6 +207,64 @@ pub fn prepare_upload(
     })
 }
 
+/// As [`prepare_upload`], for bytes that do not come from a file the person points at: a file
+/// out of the store of scheduled messages. `fill` writes the `size` bytes; a small one goes
+/// inline, a larger one into the staging folder (removed with the returned value).
+/// Blocking; call it off the runtime's threads.
+///
+/// # Errors
+/// [`AttachError`]: no staging folder for a large file, a write that failed, or `fill`
+/// giving another number of bytes than `size`.
+pub fn prepare_from(
+    name: String,
+    mime: String,
+    size: u64,
+    staging: Option<&Path>,
+    fill: impl FnOnce(&mut dyn Write) -> Result<(), AttachError>,
+) -> Result<Prepared, AttachError> {
+    let name = sanitize_filename(&name);
+    if size <= MAX_INLINE_BYTES as u64 {
+        let mut bytes = Vec::new();
+        fill(&mut bytes)?;
+        if bytes.len() as u64 != size {
+            return Err(AttachError::Unreadable);
+        }
+        return Ok(Prepared {
+            upload: AttachmentUpload {
+                name,
+                mime,
+                size,
+                bytes_source: AttachmentSource::Inline(bytes),
+            },
+            staged: None,
+        });
+    }
+    let dir = staging.ok_or(AttachError::NoStaging)?;
+    let target = dir.join(format!(
+        "{}.upload",
+        random_name().ok_or(AttachError::Unreadable)?
+    ));
+    let mut out = private_new(&target).map_err(|_| AttachError::Save)?;
+    let staged = Staged(target.clone());
+    fill(&mut out)?;
+    out.sync_all().map_err(|_| AttachError::Save)?;
+    let written = std::fs::metadata(&target)
+        .map_err(|_| AttachError::Save)?
+        .len();
+    if written != size {
+        return Err(AttachError::Unreadable);
+    }
+    Ok(Prepared {
+        upload: AttachmentUpload {
+            name,
+            mime,
+            size,
+            bytes_source: AttachmentSource::Path(target.to_string_lossy().into_owned()),
+        },
+        staged: Some(staged),
+    })
+}
+
 /// The path a file chooser handed over: a `file://` address (percent-encoded) or
 /// an absolute path. `None` for anything else.
 pub fn path_of(url: &str) -> Option<PathBuf> {

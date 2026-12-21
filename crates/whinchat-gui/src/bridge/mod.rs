@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod pgp;
 pub mod privlock;
 pub mod quick;
+pub mod sched;
 
 use core::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};

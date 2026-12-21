@@ -33,6 +33,8 @@ mod pgp;
 mod policy;
 mod privlock;
 mod quick;
+mod rules;
+mod sched;
 mod support;
 
 use super::backup::{self, Backup, Parsed};
@@ -206,6 +208,10 @@ struct Inner {
     privlock: privlock::PrivLock,
     /// `OpenPGP` messages (EXPERIMENTAL, off by default): keys, reading, encrypting.
     pgp: Arc<super::pgp::Pgp>,
+    /// Scheduled messages: the sealed store and the timer's bookkeeping.
+    sched: sched::Sched,
+    /// The rules that filter incoming messages, and what they did to conversations.
+    rules: rules::RulesHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -229,6 +235,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     );
     doomed.extend(privlock::priv_file(paths));
     doomed.extend(super::pgp::files_of(&paths.drafts));
+    doomed.extend(paths.sched_doomed());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -1966,6 +1973,7 @@ impl Inner {
                     inner.drafts.remove_account(&key);
                     inner.contacts_forget_account(&key);
                     inner.quick_forget_account(&key);
+                    inner.sched_account_gone(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.calendar_forget(&key);
@@ -2060,6 +2068,7 @@ impl Inner {
                     io.quick.store.destroy();
                     io.privlock.reset();
                     io.pgp.destroy();
+                    io.sched_wipe();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2325,6 +2334,8 @@ impl Inner {
             Command::Contacts(c) => self.contacts_command(c),
             Command::Focus(c) => self.focus_command(c),
             Command::Quick(c) => self.quick_command(c),
+            Command::Sched(c) => self.sched_command(c),
+            Command::Rules(c) => self.rules_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2460,6 +2471,7 @@ impl Core {
             on_change.clone(),
         );
         state.set_pgp(pgp.clone());
+        let sched_keys = keys.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => {
@@ -2471,6 +2483,17 @@ impl Core {
         };
         let saved_for_focus = saved.clone();
         let privlock = privlock::PrivLock::new(&paths);
+        let sched = sched::Sched::new(
+            Arc::new(super::schedvault::Scheduled::open(
+                paths.sched_dir(),
+                sched_keys,
+            )),
+            config
+                .clock
+                .clone()
+                .unwrap_or_else(|| Arc::new(super::notify::SystemClock { offset: || 0 })),
+        );
+        let rules = rules::RulesHub::load(paths.rules_file());
         let notify =
             notifications::Notify::new(config.notify_sink, config.clock, config.tray, &shown);
         let link_previews = config.link_previews.map(|c| {
@@ -2524,6 +2547,8 @@ impl Core {
             quick: quick::Quick::new(quick_store),
             privlock,
             pgp,
+            sched,
+            rules,
         });
         let traffic = Arc::downgrade(&inner);
         inner
@@ -2572,6 +2597,7 @@ impl Core {
         inner.wire_link_previews();
         inner.wire_crash_reports();
         inner.start_cache();
+        inner.rules_init();
         inner.rotate_if_requested();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
@@ -2596,6 +2622,7 @@ impl Core {
         Self::focus_periodically(&inner);
         inner.quick_register_builtin();
         inner.quick_flush_periodically();
+        Self::sched_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -2633,6 +2660,18 @@ impl Core {
                 tokio::time::sleep(NOTIFY_EVERY).await;
                 let Some(inner) = weak.upgrade() else { return };
                 inner.focus_tick();
+            }
+        });
+    }
+
+    /// Sends what is due and asks about what was missed, once a second.
+    fn sched_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(sched::SCHED_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.sched_tick().await;
             }
         });
     }
@@ -2684,6 +2723,7 @@ impl Core {
         self.inner.drafts.flush();
         self.inner.contacts.flush();
         self.inner.quick.store.flush();
+        self.inner.sched.store.flush();
         {
             let _io = lock(&self.inner.io);
             self.inner.write_update_state();

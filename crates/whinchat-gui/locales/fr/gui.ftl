@@ -1553,3 +1553,207 @@ pgp-notice-unknown-own-key = Ce n'est pas l'une de vos clés.
 pgp-notice-token = L'agent GnuPG ou le jeton ne l'a pas fait.
 pgp-notice-not-text = Ce n'est pas du texte.
 pgp-notice-failed = Cela n'a pas fonctionné.
+
+## Machine translated: Messages planifiés et règles
+sched-send-later = Envoyer plus tard
+sched-title = Envoyer plus tard
+sched-text = Message
+sched-no-text = (pas de texte, seulement des fichiers)
+sched-when = Quand
+sched-date = Date
+sched-time = Heure
+sched-preset-in-30m = Dans 30 minutes
+sched-preset-in-1h = Dans 1 heure
+sched-preset-in-3h = Dans 3 heures
+sched-preset-evening = Ce soir (18:00)
+sched-preset-tomorrow = Demain matin (08:00)
+sched-preset-monday = Lundi matin (08:00)
+sched-will-send = Sera envoyé : { $when } (votre heure locale)
+sched-time-shifted = Cette heure n'existe pas ce jour-là (changement d'heure). Le message part à la prochaine heure valide.
+sched-time-ambiguous = Cette heure se produit deux fois ce jour-là (changement d'heure). La première est utilisée.
+sched-error-time-date = Saisissez la date au format AAAA-MM-JJ, par exemple 2026-12-24.
+sched-error-time-time = Saisissez l'heure au format HH:MM, par exemple 18:30.
+sched-error-time-past = Cette heure est déjà passée.
+sched-add-file = Ajouter des fichiers …
+sched-file-remove = Retirer ce fichier
+sched-file-limit = Jusqu'à 10 fichiers, chacun jusqu'à { $size }. Ils sont copiés dans un stockage chiffré sur cet ordinateur.
+sched-running-note = Whinchat doit être en cours d'exécution à ce moment. Sinon, rien n'est envoyé ; la question vous est posée au prochain démarrage.
+sched-note-memory = Aucun trousseau de clés n'est disponible : le message resterait en mémoire seulement et serait perdu à la fermeture. Les fichiers ne peuvent pas être conservés.
+sched-note-unreadable = Les messages planifiés enregistrés n'ont pas pu être lus. Les nouveaux les remplacent.
+sched-note-rolledback = Une copie plus ancienne des messages planifiés a été trouvée et n'a pas été utilisée. Les nouveaux la remplacent.
+sched-schedule = Planifier
+sched-error-past = Cette heure est déjà passée.
+sched-error-empty = Écrivez d'abord un message ou ajoutez un fichier.
+sched-error-too-long = Le message est trop long pour être planifié.
+sched-error-too-many-files = Trop de fichiers. Un message planifié en accepte 10 au plus.
+sched-error-account = Ce compte n'est pas disponible pour le moment.
+sched-error-no-attachments = Ce compte ne peut pas recevoir de fichiers.
+sched-error-not-file = Un des fichiers choisis est illisible. Choisissez des fichiers ordinaires.
+sched-error-too-big = Un fichier dépasse ce que ce compte accepte, ou 100 Mio.
+sched-error-total = Les fichiers planifiés sont trop volumineux ensemble. Supprimez d'abord quelques messages planifiés.
+sched-error-full = Il y a déjà 100 messages planifiés. Supprimez-en d'abord quelques-uns.
+sched-error-no-store = Les fichiers ne peuvent être planifiés que si un trousseau de clés les protège. Rien n'a été enregistré.
+sched-error-io = Le message n'a pas pu être enregistré. Rien n'a été planifié.
+sched-list-title = Messages planifiés
+sched-list-empty = Aucun message n'est planifié.
+sched-due = Prévu : { $when }
+sched-phase-waiting = Planifié
+sched-phase-due = À envoyer
+sched-phase-sending = Envoi en cours
+sched-phase-missed = Heure manquée
+sched-phase-uncertain = Incertain
+sched-phase-failed = Non envoyé
+sched-phase-cannot = Envoi impossible
+sched-reason-network = Le service est injoignable. Nouvel essai en cours.
+sched-reason-rate-limited = Le service demande de ralentir. Nouvel essai en cours.
+sched-reason-service = Le service a rencontré un problème. Nouvel essai en cours.
+sched-reason-sign-in = Le compte doit se reconnecter. Nouvel essai en cours.
+sched-reason-insecure = La connexion n'est pas protégée. Nouvel essai dès qu'elle l'est.
+sched-reason-conversation = La conversation n'existe plus.
+sched-reason-account = Le compte a été supprimé.
+sched-reason-denied = Le service ne vous autorise pas à écrire ici.
+sched-reason-unsupported = Le service ne prend pas cela en charge.
+sched-reason-refused = Le service a refusé le message.
+sched-reason-file = Un fichier n'a pas pu être lu dans le stockage chiffré.
+sched-reason-too-big = Les fichiers dépassent ce que ce compte accepte actuellement.
+sched-reason-store = Le message n'a pas pu être enregistré avant l'envoi, il n'a donc pas été envoyé. Nouvel essai en cours.
+sched-uncertain-note = Whinchat s'est arrêté pendant l'envoi. Le message est peut-être arrivé, peut-être pas. Vérifiez la conversation avant de le renvoyer : un message en double est pire que pas de message.
+sched-files =
+    { $more ->
+        [0] Fichiers ({ $n }) : { $names }
+       *[other] Fichiers ({ $n }) : { $names } et { $more } autres
+    }
+sched-progress = { $done } parties sur { $total } ont déjà été envoyées.
+sched-change-time = Changer l'heure
+sched-change-text = Modifier le texte
+sched-send-now = Envoyer maintenant
+sched-send-again = Renvoyer
+sched-dont-send = Ne pas envoyer
+sched-discard = Abandonner
+sched-delete = Supprimer
+sched-save = Enregistrer
+sched-delete-title = Supprimer ce message planifié ?
+sched-delete-message = Le message et ses fichiers sont supprimés de cet ordinateur. Il ne sera pas envoyé.
+sched-show-list = Afficher les messages planifiés
+sched-settings-count =
+    { $n ->
+        [one] { $n } message est planifié.
+       *[other] { $n } messages sont planifiés.
+    }
+sched-marker =
+    { $n ->
+        [one] Un message est planifié pour cette conversation (prochain : { $when }).
+       *[other] { $n } messages sont planifiés pour cette conversation (prochain : { $when }).
+    }
+sched-missed-title = Messages non envoyés
+sched-missed-intro =
+    { $n ->
+        [one] { $n } message planifié était à envoyer alors que Whinchat ne tournait pas, ou son envoi est incertain. Rien n'est envoyé sans votre choix.
+       *[other] { $n } messages planifiés étaient à envoyer alors que Whinchat ne tournait pas, ou leur envoi est incertain. Rien n'est envoyé sans votre choix.
+    }
+sched-missed-was = Envoi en cours à : { $when }
+sched-missed-later-note = « Décider plus tard » laisse tout en l'état. Vous retrouvez les messages dans Paramètres, Règles.
+sched-decide-later = Décider plus tard
+notify-sched-sent-title = Message planifié envoyé
+notify-sched-sent-body = Votre message à { $title } a été envoyé.
+notify-sched-sent-hidden = Votre message planifié a été envoyé.
+notify-sched-failed-title = Message planifié non envoyé
+notify-sched-failed-body = Votre message à { $title } n'a pas pu être envoyé. Ouvrez Whinchat pour en voir la raison.
+notify-sched-failed-hidden = Un message planifié n'a pas pu être envoyé. Ouvrez Whinchat pour en voir la raison.
+notify-sched-missed-title = Des messages planifiés attendent votre décision
+notify-sched-missed-body =
+    { $n ->
+        [one] { $n } message planifié n'a pas été envoyé. Ouvrez Whinchat pour décider.
+       *[other] { $n } messages planifiés n'ont pas été envoyés. Ouvrez Whinchat pour décider.
+    }
+settings-page-rules = Règles
+rules-intro = Les règles décident du sort d'un nouveau message : le mettre en sourdine, trier sa conversation plus bas, la déplacer dans un espace ou la laisser passer. Elles s'exécutent sur cet ordinateur, dans l'ordre de la liste, et rien n'est envoyé ailleurs.
+rules-none = Il n'y a pas encore de règles.
+rules-add = Ajouter une règle
+rules-edit = Modifier
+rules-up = Monter
+rules-down = Descendre
+rules-delete = Supprimer
+rules-delete-title = Supprimer cette règle ?
+rules-delete-message = La règle est supprimée. Ce qu'elle a déjà changé dans les conversations reste jusqu'à ce que vous l'annuliez.
+rules-enabled = La règle est active
+rules-unnamed = Règle { $n }
+rules-summary-if = Si { $text }
+rules-summary-then = Alors { $text }
+rules-and = et
+rules-or = ou
+rules-import = Importer des règles …
+rules-export = Exporter les règles …
+rules-import-ask = Ajouter les règles de ce fichier aux vôtres, ou remplacer les vôtres ?
+rules-import-add = Ajouter
+rules-import-replace = Remplacer
+rules-routes =
+    { $n ->
+        [one] Une règle a modifié { $n } conversation (en sourdine, triée plus bas ou déplacée dans un espace).
+       *[other] Des règles ont modifié { $n } conversations (en sourdine, triées plus bas ou déplacées dans un espace).
+    }
+rules-routes-clear = Annuler ce que les règles ont changé dans les conversations
+rules-precedence = « Ne jamais mettre en sourdine » l'emporte toujours : un message qui y correspond est affiché même si une autre règle le met en sourdine, et il passe aussi dans une conversation en sourdine. « Ne pas déranger » et les heures calmes le retiennent quand même. La première règle marquée « S'arrêter ici » met fin à la vérification.
+rules-rejected = Le fichier des règles n'a pas pu être lu. Il a été conservé à part sous rules.json.rejected, et la liste est vide.
+rules-editor-new = Nouvelle règle
+rules-editor-change = Modifier la règle
+rules-name = Nom
+rules-name-hint = Facultatif, par exemple « Lettres d'information »
+rules-if = Si
+rules-then = Alors
+rules-match-all = Toutes les conditions correspondent
+rules-match-any = Une condition correspond
+rules-condition-add = Ajouter une condition
+rules-condition-remove = Retirer cette condition
+rules-field-account = Compte
+rules-field-sender = Expéditeur
+rules-field-conversation = Conversation
+rules-field-keyword = Mot dans le texte
+rules-op-is = est
+rules-op-contains = contient
+rules-op-word = est le mot
+rules-values = Valeurs
+rules-values-hint-sender = Noms ou identifiants, séparés par des virgules
+rules-values-hint-conversation = Noms ou identifiants, séparés par des virgules
+rules-values-hint-keyword = Mots, séparés par des virgules
+rules-action-mute = Mettre la conversation en sourdine
+rules-action-hint-mute = Ni notifications ni compteur de non lus.
+rules-action-bookmark = Mettre le message en signet
+rules-action-hint-bookmark = L'ajoute à vos signets.
+rules-action-area = Déplacer dans un espace
+rules-action-hint-area = Affiche la conversation sous cet espace, quel que soit l'espace de son compte.
+rules-action-low-priority = Trier plus bas
+rules-action-hint-low-priority = La conversation passe en fin de liste.
+rules-action-no-notification = Pas de notification pour ce message
+rules-action-hint-no-notification = Le message arrive quand même et compte comme non lu.
+rules-action-never-mute = Ne jamais mettre en sourdine (alarme)
+rules-action-hint-never-mute = Affiché même dans une conversation en sourdine ou si une autre règle la met en sourdine.
+rules-stop = S'arrêter ici
+rules-stop-hint = Les règles plus bas ne sont pas vérifiées pour ce message.
+rules-save = Enregistrer la règle
+rules-test = Tester la règle
+rules-test-result =
+    { $n ->
+        [one] Un des { $checked } derniers messages correspondrait.
+       *[other] { $n } des { $checked } derniers messages correspondraient.
+    }
+rules-test-error = La règle ne peut pas encore être testée. Vérifiez le formulaire.
+rules-form-error-conditions = Une règle a besoin d'une à cinq conditions.
+rules-form-error-values = Chaque condition a besoin d'une à dix valeurs.
+rules-form-error-long = Une valeur est trop longue (100 caractères au plus).
+rules-form-error-actions = Choisissez au moins une action (et un espace si vous déplacez).
+rules-status-save = Règle enregistrée. { $n } dans la liste.
+rules-status-delete = Règle supprimée. { $n } restantes.
+rules-status-move = Ordre modifié.
+rules-status-enable = C'est fait.
+rules-status-import = Importé. { $n } règles dans la liste.
+rules-status-export = { $n } règles exportées.
+rules-status-routes = Les conversations sont revenues comme avant.
+rules-status-warnings = { $n } entrées du fichier ont été ignorées.
+rules-error-too-big = Le fichier est trop volumineux.
+rules-error-not-rules = Ce n'est pas un fichier de règles.
+rules-error-too-new = Le fichier provient d'une version plus récente de Whinchat.
+rules-error-too-many = Au plus 100 règles sont possibles.
+rules-error-rule = La règle { $rule } n'est pas valide.
+rules-error-write = Le fichier n'a pas pu être écrit.
+rules-error-read = Le fichier n'a pas pu être lu.

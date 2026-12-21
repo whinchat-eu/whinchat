@@ -1552,3 +1552,207 @@ pgp-notice-unknown-own-key = Das ist keiner Ihrer Schlüssel.
 pgp-notice-token = Der GnuPG-Agent oder der Token hat es nicht ausgeführt.
 pgp-notice-not-text = Das ist kein Text.
 pgp-notice-failed = Das hat nicht geklappt.
+
+## Geplante Nachrichten und Regeln
+sched-send-later = Später senden
+sched-title = Später senden
+sched-text = Nachricht
+sched-no-text = (kein Text, nur Dateien)
+sched-when = Wann
+sched-date = Datum
+sched-time = Uhrzeit
+sched-preset-in-30m = In 30 Minuten
+sched-preset-in-1h = In 1 Stunde
+sched-preset-in-3h = In 3 Stunden
+sched-preset-evening = Heute Abend (18:00)
+sched-preset-tomorrow = Morgen früh (08:00)
+sched-preset-monday = Montag früh (08:00)
+sched-will-send = Wird gesendet: { $when } (deine Ortszeit)
+sched-time-shifted = Diese Uhrzeit gibt es an dem Tag nicht (Zeitumstellung). Die Nachricht geht zur nächsten gültigen Zeit raus.
+sched-time-ambiguous = Diese Uhrzeit gibt es an dem Tag zweimal (Zeitumstellung). Es gilt die erste.
+sched-error-time-date = Gib das Datum als JJJJ-MM-TT ein, zum Beispiel 2026-12-24.
+sched-error-time-time = Gib die Uhrzeit als HH:MM ein, zum Beispiel 18:30.
+sched-error-time-past = Dieser Zeitpunkt ist schon vorbei.
+sched-add-file = Dateien hinzufügen …
+sched-file-remove = Diese Datei entfernen
+sched-file-limit = Bis zu 10 Dateien, jede bis { $size }. Sie werden in einen verschlüsselten Speicher auf diesem Computer kopiert.
+sched-running-note = Whinchat muss zu dieser Zeit laufen. Sonst wird nichts gesendet; beim nächsten Start wirst du gefragt.
+sched-note-memory = Es gibt keinen Schlüsselspeicher. Die Nachricht bliebe nur im Speicher und ginge beim Beenden verloren. Dateien lassen sich nicht aufbewahren.
+sched-note-unreadable = Die gespeicherten geplanten Nachrichten ließen sich nicht lesen. Neue ersetzen sie.
+sched-note-rolledback = Eine ältere Kopie der geplanten Nachrichten wurde gefunden und nicht verwendet. Neue ersetzen sie.
+sched-schedule = Planen
+sched-error-past = Dieser Zeitpunkt ist schon vorbei.
+sched-error-empty = Schreibe zuerst eine Nachricht oder füge eine Datei hinzu.
+sched-error-too-long = Die Nachricht ist zum Planen zu lang.
+sched-error-too-many-files = Zu viele Dateien. Eine geplante Nachricht nimmt bis zu 10 auf.
+sched-error-account = Dieses Konto ist gerade nicht verfügbar.
+sched-error-no-attachments = Dieses Konto kann keine Dateien aufnehmen.
+sched-error-not-file = Eine der gewählten Dateien lässt sich nicht lesen. Wähle normale Dateien.
+sched-error-too-big = Eine Datei ist größer, als dieses Konto annimmt, oder größer als 100 MiB.
+sched-error-total = Die geplanten Dateien sind zusammen zu groß. Lösche zuerst einige geplante Nachrichten.
+sched-error-full = Es gibt schon 100 geplante Nachrichten. Lösche zuerst einige.
+sched-error-no-store = Dateien lassen sich nur planen, wenn ein Schlüsselspeicher sie schützt. Es wurde nichts gespeichert.
+sched-error-io = Die Nachricht ließ sich nicht speichern. Es wurde nichts geplant.
+sched-list-title = Geplante Nachrichten
+sched-list-empty = Es sind keine Nachrichten geplant.
+sched-due = Fällig: { $when }
+sched-phase-waiting = Geplant
+sched-phase-due = Fällig
+sched-phase-sending = Wird gesendet
+sched-phase-missed = Zeit verpasst
+sched-phase-uncertain = Unklar
+sched-phase-failed = Nicht gesendet
+sched-phase-cannot = Nicht sendbar
+sched-reason-network = Der Dienst war nicht erreichbar. Es wird erneut versucht.
+sched-reason-rate-limited = Der Dienst bat um ein langsameres Tempo. Es wird erneut versucht.
+sched-reason-service = Der Dienst hatte ein Problem. Es wird erneut versucht.
+sched-reason-sign-in = Das Konto muss sich neu anmelden. Es wird erneut versucht.
+sched-reason-insecure = Die Verbindung ist nicht geschützt. Es wird erneut versucht, sobald sie es ist.
+sched-reason-conversation = Die Unterhaltung gibt es nicht mehr.
+sched-reason-account = Das Konto wurde entfernt.
+sched-reason-denied = Der Dienst erlaubt dir hier nicht zu schreiben.
+sched-reason-unsupported = Der Dienst unterstützt das nicht.
+sched-reason-refused = Der Dienst hat die Nachricht abgelehnt.
+sched-reason-file = Eine Datei ließ sich nicht aus dem verschlüsselten Speicher lesen.
+sched-reason-too-big = Die Dateien sind größer, als dieses Konto jetzt annimmt.
+sched-reason-store = Die Nachricht ließ sich vor dem Senden nicht sichern, deshalb wurde sie nicht gesendet. Es wird erneut versucht.
+sched-uncertain-note = Whinchat wurde beendet, während das gesendet wurde. Es kann angekommen sein oder nicht. Sieh in der Unterhaltung nach, bevor du es erneut sendest: Eine doppelte Nachricht ist schlimmer als keine.
+sched-files =
+    { $more ->
+        [0] Dateien ({ $n }): { $names }
+       *[other] Dateien ({ $n }): { $names } und { $more } weitere
+    }
+sched-progress = { $done } von { $total } Teilen wurden schon gesendet.
+sched-change-time = Zeit ändern
+sched-change-text = Text bearbeiten
+sched-send-now = Jetzt senden
+sched-send-again = Erneut senden
+sched-dont-send = Nicht senden
+sched-discard = Verwerfen
+sched-delete = Löschen
+sched-save = Speichern
+sched-delete-title = Diese geplante Nachricht löschen?
+sched-delete-message = Die Nachricht und ihre Dateien werden von diesem Computer entfernt. Sie wird nicht gesendet.
+sched-show-list = Geplante Nachrichten zeigen
+sched-settings-count =
+    { $n ->
+        [one] { $n } Nachricht ist geplant.
+       *[other] { $n } Nachrichten sind geplant.
+    }
+sched-marker =
+    { $n ->
+        [one] Eine Nachricht ist für diese Unterhaltung geplant (nächste: { $when }).
+       *[other] { $n } Nachrichten sind für diese Unterhaltung geplant (nächste: { $when }).
+    }
+sched-missed-title = Nachrichten, die nicht gesendet wurden
+sched-missed-intro =
+    { $n ->
+        [one] { $n } geplante Nachricht war fällig, als Whinchat nicht lief, oder ihr Versand ist unklar. Es wird nur gesendet, was du auswählst.
+       *[other] { $n } geplante Nachrichten waren fällig, als Whinchat nicht lief, oder ihr Versand ist unklar. Es wird nur gesendet, was du auswählst.
+    }
+sched-missed-was = Wurde gesendet um: { $when }
+sched-missed-later-note = „Später entscheiden“ lässt alles, wie es ist. Du findest die Nachrichten wieder unter Einstellungen, Regeln.
+sched-decide-later = Später entscheiden
+notify-sched-sent-title = Geplante Nachricht gesendet
+notify-sched-sent-body = Deine Nachricht an { $title } wurde gesendet.
+notify-sched-sent-hidden = Deine geplante Nachricht wurde gesendet.
+notify-sched-failed-title = Geplante Nachricht nicht gesendet
+notify-sched-failed-body = Deine Nachricht an { $title } ließ sich nicht senden. Öffne Whinchat, um den Grund zu sehen.
+notify-sched-failed-hidden = Eine geplante Nachricht ließ sich nicht senden. Öffne Whinchat, um den Grund zu sehen.
+notify-sched-missed-title = Geplante Nachrichten brauchen dich
+notify-sched-missed-body =
+    { $n ->
+        [one] { $n } geplante Nachricht wurde nicht gesendet. Öffne Whinchat und entscheide.
+       *[other] { $n } geplante Nachrichten wurden nicht gesendet. Öffne Whinchat und entscheide.
+    }
+settings-page-rules = Regeln
+rules-intro = Regeln bestimmen, was mit einer neuen Nachricht geschieht: stummschalten, die Unterhaltung nach unten sortieren, in einen Bereich verschieben oder durchlassen. Sie laufen auf diesem Computer, in der Reihenfolge der Liste, und nichts wird irgendwohin gesendet.
+rules-none = Es gibt noch keine Regeln.
+rules-add = Regel hinzufügen
+rules-edit = Bearbeiten
+rules-up = Nach oben
+rules-down = Nach unten
+rules-delete = Löschen
+rules-delete-title = Diese Regel löschen?
+rules-delete-message = Die Regel wird entfernt. Was sie bisher an Unterhaltungen geändert hat, bleibt, bis du es zurücksetzt.
+rules-enabled = Regel ist an
+rules-unnamed = Regel { $n }
+rules-summary-if = Wenn { $text }
+rules-summary-then = Dann { $text }
+rules-and = und
+rules-or = oder
+rules-import = Regeln importieren …
+rules-export = Regeln exportieren …
+rules-import-ask = Die Regeln dieser Datei zu deinen hinzufügen oder deine damit ersetzen?
+rules-import-add = Hinzufügen
+rules-import-replace = Ersetzen
+rules-routes =
+    { $n ->
+        [one] Eine Regel hat { $n } Unterhaltung geändert (stumm, nach unten sortiert oder in einen Bereich verschoben).
+       *[other] Regeln haben { $n } Unterhaltungen geändert (stumm, nach unten sortiert oder in einen Bereich verschoben).
+    }
+rules-routes-clear = Zurücksetzen, was Regeln an Unterhaltungen geändert haben
+rules-precedence = „Nie stummschalten“ gewinnt immer: Eine Nachricht, auf die es zutrifft, wird auch gezeigt, wenn eine andere Regel sie stummschaltet, und sie kommt auch durch eine stumme Unterhaltung. „Nicht stören“ und Ruhezeiten halten sie trotzdem zurück. Die erste Regel mit „Hier anhalten“ beendet die Prüfung.
+rules-rejected = Die Regeldatei ließ sich nicht lesen. Sie wurde als rules.json.rejected beiseitegelegt, und die Liste ist leer.
+rules-editor-new = Neue Regel
+rules-editor-change = Regel ändern
+rules-name = Name
+rules-name-hint = Optional, zum Beispiel „Newsletter“
+rules-if = Wenn
+rules-then = Dann
+rules-match-all = Alle Bedingungen zutreffen
+rules-match-any = Eine Bedingung zutrifft
+rules-condition-add = Bedingung hinzufügen
+rules-condition-remove = Diese Bedingung entfernen
+rules-field-account = Konto
+rules-field-sender = Absender
+rules-field-conversation = Unterhaltung
+rules-field-keyword = Wort im Text
+rules-op-is = ist
+rules-op-contains = enthält
+rules-op-word = ist das Wort
+rules-values = Werte
+rules-values-hint-sender = Namen oder Kennungen, durch Kommas getrennt
+rules-values-hint-conversation = Namen oder Kennungen, durch Kommas getrennt
+rules-values-hint-keyword = Wörter, durch Kommas getrennt
+rules-action-mute = Unterhaltung stummschalten
+rules-action-hint-mute = Keine Benachrichtigungen und kein Ungelesen-Zähler dafür.
+rules-action-bookmark = Nachricht als Lesezeichen merken
+rules-action-hint-bookmark = Legt sie in deinen Lesezeichen ab.
+rules-action-area = In einen Bereich verschieben
+rules-action-hint-area = Zeigt die Unterhaltung unter diesem Bereich, egal in welchem Bereich ihr Konto ist.
+rules-action-low-priority = Weiter unten einsortieren
+rules-action-hint-low-priority = Die Unterhaltung wandert ans Ende der Liste.
+rules-action-no-notification = Keine Benachrichtigung für diese Nachricht
+rules-action-hint-no-notification = Die Nachricht kommt trotzdem an und zählt als ungelesen.
+rules-action-never-mute = Nie stummschalten (Alarm)
+rules-action-hint-never-mute = Wird auch in einer stummen Unterhaltung oder bei einer stummschaltenden Regel gezeigt.
+rules-stop = Hier anhalten
+rules-stop-hint = Weiter unten stehende Regeln werden für diese Nachricht nicht geprüft.
+rules-save = Regel speichern
+rules-test = Regel testen
+rules-test-result =
+    { $n ->
+        [one] Eine der letzten { $checked } Nachrichten würde passen.
+       *[other] { $n } der letzten { $checked } Nachrichten würden passen.
+    }
+rules-test-error = Die Regel lässt sich noch nicht testen. Prüfe das Formular.
+rules-form-error-conditions = Eine Regel braucht ein bis fünf Bedingungen.
+rules-form-error-values = Jede Bedingung braucht mindestens einen und höchstens zehn Werte.
+rules-form-error-long = Ein Wert ist zu lang (höchstens 100 Zeichen).
+rules-form-error-actions = Wähle mindestens eine Aktion (und einen Bereich, wenn du verschieben willst).
+rules-status-save = Regel gespeichert. { $n } in der Liste.
+rules-status-delete = Regel gelöscht. { $n } übrig.
+rules-status-move = Reihenfolge geändert.
+rules-status-enable = Erledigt.
+rules-status-import = Importiert. { $n } Regeln in der Liste.
+rules-status-export = { $n } Regeln exportiert.
+rules-status-routes = Die Unterhaltungen sind wieder wie vorher.
+rules-status-warnings = { $n } Einträge der Datei wurden ignoriert.
+rules-error-too-big = Die Datei ist zu groß.
+rules-error-not-rules = Das ist keine Regeldatei.
+rules-error-too-new = Die Datei stammt von einer neueren Whinchat-Version.
+rules-error-too-many = Es passen höchstens 100 Regeln.
+rules-error-rule = Regel { $rule } ist ungültig.
+rules-error-write = Die Datei ließ sich nicht schreiben.
+rules-error-read = Die Datei ließ sich nicht lesen.

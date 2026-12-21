@@ -656,6 +656,39 @@ impl Inner {
         }
     }
 
+    /// The rule action `bookmark`: a reference to the message (no copy of its text), tagged
+    /// `rules`. A bookmark the person made of the same message stays as it is.
+    pub(super) fn quick_bookmark_by_rule(&self, incoming: &crate::core::notify::Incoming) {
+        if incoming.id.is_empty() {
+            return;
+        }
+        let (now, _) = self.notify_clock();
+        self.quick.store.edit(|d| {
+            if d.bookmark_of(
+                &incoming.account,
+                &incoming.conversation,
+                Some(&incoming.id),
+            )
+            .is_some()
+            {
+                return ((), false);
+            }
+            let r = d.bookmark_add(
+                &new_id(),
+                &incoming.account,
+                &incoming.conversation,
+                Some(&incoming.id),
+                &incoming.title,
+                "",
+                "rules",
+                None,
+                0,
+                now,
+            );
+            ((), r.is_ok())
+        });
+    }
+
     /// The bookmarks that match, as JSON (newest first).
     pub(super) fn quick_bookmarks_json(&self, query: &str, tag: &str, account: &str) -> String {
         let (convs, accounts) = self.read(|s| (s.quick_convs(), s.quick_account_infos()));

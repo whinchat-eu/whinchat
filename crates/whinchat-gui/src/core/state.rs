@@ -320,6 +320,8 @@ pub use privlock::Open;
 mod pgp;
 mod process;
 mod quick;
+mod sched;
+pub use sched::Route;
 mod transfers;
 mod verify;
 
@@ -394,6 +396,8 @@ pub struct State {
     mx: Transfers,
     /// `OpenPGP` messages: what a row shows of a message with a block.
     pgp: Option<std::sync::Arc<super::pgp::Pgp>>,
+    /// What the rules did to conversations (area, order, mute).
+    routes: sched::Routes,
 }
 
 impl State {
@@ -441,6 +445,7 @@ impl State {
             procs: Procs::default(),
             mx: Transfers::default(),
             pgp: None,
+            routes: sched::Routes::default(),
         }
     }
 
@@ -1432,7 +1437,7 @@ impl State {
     fn account_unread(&self, slot: &Slot) -> u32 {
         slot.conversations
             .iter()
-            .filter(|c| !c.muted)
+            .filter(|c| !c.muted && !self.rule_muted(&conv_key(&slot.meta.id, &c.id.0)))
             .map(|c| {
                 self.unread
                     .get(&conv_key(&slot.meta.id, &c.id.0))
@@ -1516,12 +1521,17 @@ impl State {
         let mut rows: Vec<ConvRow> = self
             .slots
             .iter()
-            .filter(|s| s.state != AccState::Blocked && self.in_current_area(s))
+            .filter(|s| s.state != AccState::Blocked)
             .flat_map(|s| {
-                s.conversations.iter().map(move |c| {
+                s.conversations.iter().filter_map(move |c| {
                     let key = conv_key(&s.meta.id, &c.id.0);
-                    ConvRow {
+                    // A rule may list the conversation under another area.
+                    if !self.conv_in_area(s, &key) {
+                        return None;
+                    }
+                    Some(ConvRow {
                         unread: self.unread.get(&key).copied().unwrap_or(0),
+                        muted: c.muted || self.rule_muted(&key),
                         key,
                         account_id: s.meta.id.clone(),
                         conv_id: c.id.0.clone(),
@@ -1529,18 +1539,18 @@ impl State {
                         kind: conversation_kind_name(c.kind).into(),
                         preview: c.preview.clone().unwrap_or_default(),
                         last_activity_ms: c.last_activity_ms.unwrap_or(0),
-                        muted: c.muted,
                         account_color: s.meta.color.clone(),
                         account_abbr: s.meta.abbr.clone(),
                         account_name: s.meta.label.clone(),
                         level: s.conv_level(&c.id.0).into(),
                         stale: Self::is_stale(s),
-                    }
+                    })
                 })
             })
             .collect();
-        // Stable: equal times keep the account order. Unknown times go last.
-        rows.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        // Stable: equal times keep the account order. Unknown times go last, and what a rule
+        // marked as low priority goes after everything else.
+        rows.sort_by_key(|c| (self.rule_low(&c.key), std::cmp::Reverse(c.last_activity_ms)));
         rows
     }
 

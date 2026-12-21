@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "r-0123456789ab",
+      "name": "Newsletters",
+      "enabled": true,
+      "match": "any",
+      "conditions": [
+        {"field": "sender", "op": "contains", "values": ["news@example.invalid", "Weekly Digest"]},
+        {"field": "keyword", "op": "word", "values": ["unsubscribe"]}
+      ],
+      "actions": [{"type": "no_notification"}, {"type": "low_priority"}],
+      "stop": true
+    },
+    {
+      "name": "Alarm",
+      "conditions": [{"field": "keyword", "op": "contains", "values": ["urgent"]}],
+      "actions": [{"type": "never_mute"}]
+    },
+    {
+      "name": "Work chat",
+      "conditions": [
+        {"field": "account", "op": "is", "values": ["corp:p1"]},
+        {"field": "conversation", "op": "contains", "values": ["project"]}
+      ],
+      "actions": [{"type": "area", "area": "area-1"}, {"type": "bookmark"}]
+    }
+  ]
+}

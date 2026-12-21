@@ -43,6 +43,8 @@ ApplicationWindow {
         LinkPreviews.init()
         CrashReports.init()
         CrashReports.setQtVersion(Qt.version)
+        Scheduler.init()
+        Rules.init()
         Notifications.windowActive(inUse)
     }
 
@@ -557,6 +559,7 @@ ApplicationWindow {
         id: settings
         onAddAccountRequested: win.openAddAccount()
         onContactsRequested: win.openContacts()
+        onScheduledRequested: scheduledList.open()
     }
     SecurityDialog {
         id: security
@@ -613,6 +616,12 @@ ApplicationWindow {
     }
     LockScreen {
         id: lockScreen
+    }
+    ScheduledList {
+        id: scheduledList
+    }
+    MissedScheduledDialog {
+        id: missedScheduled
     }
     ScreenshotHook {
         window: win
