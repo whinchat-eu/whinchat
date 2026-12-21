@@ -7212,6 +7212,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "whinchat-media"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "libc",
+ "postcard",
+ "serde",
+ "tokio",
+ "whinchat-ipc",
+ "whinchat-protocol",
+ "whinchat-sandbox",
+]
+
+[[package]]
 name = "whinchat-pgp"
 version = "0.1.0-alpha.1"
 dependencies = [

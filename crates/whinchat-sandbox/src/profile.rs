@@ -22,6 +22,10 @@ pub enum SyscallSet {
     Host(String),
     /// Reading and writing two pipes and computing: the decoder.
     Decoder,
+    /// The media process: the decoder's pipes plus waiting for input with a timeout (`poll`)
+    /// and the clock. No socket of any kind: its packets travel over the pipe and the
+    /// interface owns every socket (`docs/calls-architecture.md`).
+    Media,
     /// The plugin host: the decoder's pipes plus what a WebAssembly JIT needs
     /// (executable mappings, signal handlers for traps, a timer thread). Still no
     /// file, no socket, no new process.
@@ -213,6 +217,21 @@ impl Profile {
             // The decoded picture is at most 256 MiB, the request 32 MiB (twice while it is
             // read), the thumbnail steps a few hundred MiB more; the rest is code and stacks.
             address_space: 1 << 30,
+        }
+    }
+
+    /// The media process (`whinchat-media`, voice and video calls): like the decoder it has no
+    /// file, no socket, no network and no new process; it reads commands and media frames on
+    /// standard input and writes events and frames on standard output. The address-space cap
+    /// leaves room for a few video frames and an encoder.
+    #[must_use]
+    pub fn media() -> Self {
+        Self {
+            name: "media".into(),
+            syscalls: SyscallSet::Media,
+            max_open_files: 16,
+            address_space: 2 << 30,
+            ..Self::decoder()
         }
     }
 
@@ -847,6 +866,17 @@ mod tests {
         assert!(d.rw_files.is_empty() && d.list_dirs.is_empty());
         assert_eq!(d.net, NetPolicy::None);
         assert_eq!(d.syscalls, SyscallSet::PluginHost);
+    }
+
+    #[test]
+    fn the_media_process_has_no_file_socket_or_network_right() {
+        let m = Profile::media();
+        assert_eq!(m.name, "media");
+        assert!(m.rw_dirs.is_empty() && m.ro_paths.is_empty() && m.unix_sockets.is_empty());
+        assert!(m.rw_files.is_empty() && m.list_dirs.is_empty() && m.exec_paths.is_empty());
+        assert_eq!(m.net, NetPolicy::None);
+        assert!(m.scope_abstract_unix);
+        assert_eq!(m.syscalls, SyscallSet::Media);
     }
 
     #[test]
