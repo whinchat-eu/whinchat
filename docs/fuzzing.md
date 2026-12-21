@@ -131,6 +131,10 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `quick_snippet` | The text snippets of quick access (`core/quick/snippet.rs`): the template as any text with a name, the expander (output within its bound, braces that were not in the template never appear), the checks and the import file as any bytes (what it reads passes the checks) with an export that must read back the same. |
 | `quick_fuzzy` | The fuzzy matcher of the command palette (`core/quick/fuzzy.rs`): any query against any text; it never panics and a text matches itself. |
 | `quick_data` | The quick-access lists (`core/quick/data.rs`) as read from the sealed file: any JSON, cut to its limits (the limits hold, a second cut changes nothing) and used by the list functions. |
+| `pgp_armor` | The detector of OpenPGP messages in chat text (`whinchat_pgp::armor`): the blocks lie inside the text on character boundaries, at most four, and the canonical form of a block reads back as the same single block. |
+| `pgp_message` | Reading an OpenPGP message with a throwaway key list: any bytes inside an armor frame, any text, and a valid message with bytes replaced by the input. Nothing panics and the plaintext stays within its cap. |
+| `pgp_keys` | Keys from outside: key files and pasted text (binary and armored), the answers of Web Key Directory and key server lookups, the stored key list, fingerprints, addresses and server addresses (only https, or http for this computer, no credentials). |
+| `pgp_agent` | What the GnuPG agent sends: Assuan lines (including binary data lines) and canonical S-expressions, which write out and read back the same. |
 
 ### Not yet covered
 

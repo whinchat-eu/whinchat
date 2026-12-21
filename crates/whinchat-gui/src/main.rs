@@ -368,6 +368,8 @@ fn main() {
             } else {
                 whinchat_policy::load_default()
             },
+            // Key lookups and the GnuPG agent: only in a real run, and only on the person's request.
+            pgp: (!options.demo).then(core::pgp::Wiring::system),
         },
         Arc::new(bridge::notify_change),
     );

@@ -1,0 +1,13 @@
+# Advisories that were looked at and accepted. `deny.toml` carries the same list for cargo-deny;
+# keep both in step. The reasons are written there.
+[advisories]
+ignore = [
+    # chrono: unmaintained, no vulnerability; comes through oauth2 in matrix-sdk.
+    "RUSTSEC-2026-0543",
+    # derivative: unmaintained, no vulnerability.
+    "RUSTSEC-2024-0388",
+    # rsa "Marvin" and crypto-bigint timing: secret-key code paths of Sequoia's pure-Rust backend
+    # that whinchat-pgp never runs (it refuses RSA and NIST-curve secret keys; see deny.toml).
+    "RUSTSEC-2023-0071",
+    "RUSTSEC-2026-0387",
+]

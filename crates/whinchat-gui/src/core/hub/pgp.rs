@@ -1,0 +1,90 @@
+//! The hub's side of the OpenPGP messages: the traffic entries of key lookups, the
+//! encryption of what goes out, and the view for QML.
+
+// The texts name OpenPGP, GnuPG and the like; they are not code.
+#![allow(clippy::doc_markdown)]
+
+use std::sync::Arc;
+
+use whinchat_protocol::{DataCategory, ErrorKind, OutgoingMessage, TrafficRecord};
+
+use super::Inner;
+use crate::core::pgp::Pgp;
+use crate::core::state::{State, now_ms};
+
+impl Inner {
+    /// A key lookup contacted `host`: it is shown in the traffic log like any other request.
+    pub(super) fn pgp_traffic(
+        self: &Arc<Self>,
+        host: &str,
+        feature: &str,
+        out: u64,
+        received: u64,
+    ) {
+        let entry = self.update(|s| {
+            s.push_app_traffic(&TrafficRecord {
+                time_ms: now_ms(),
+                host: host.into(),
+                feature: feature.into(),
+                category: DataCategory::Contacts,
+                bytes_out: out,
+                bytes_in: received,
+            })
+        });
+        self.append_traffic(entry);
+    }
+
+    /// The message as the backend gets it. A conversation with encryption on never sends
+    /// the text in the clear: when it cannot be encrypted, the send fails with the reason.
+    pub(super) async fn pgp_wire_text(
+        &self,
+        key: &str,
+        text: &str,
+    ) -> Result<String, &'static str> {
+        if !self.pgp.encrypts(key) {
+            return Ok(text.to_string());
+        }
+        self.pgp
+            .encrypt_message(key, text)
+            .await
+            .map_err(crate::core::pgp::SendError::key)
+    }
+
+    /// A send that could not be encrypted: the message shown as failed, and why.
+    pub(super) fn pgp_send_failed(&self, local_id: &str, reason: &'static str) {
+        self.update(|s| {
+            s.finish_send(local_id, Err(ErrorKind::InvalidInput));
+            s.set_error_key(reason);
+        });
+    }
+
+    /// The encrypted form of `out`, or the reason it cannot be sent.
+    pub(super) async fn pgp_outgoing(
+        &self,
+        key: &str,
+        out: OutgoingMessage,
+    ) -> Result<OutgoingMessage, &'static str> {
+        if !self.pgp.encrypts(key) {
+            return Ok(out);
+        }
+        let text = self.pgp_wire_text(key, &out.text).await?;
+        // A mention's position means nothing in armor.
+        Ok(OutgoingMessage {
+            text,
+            mentions: Vec::new(),
+            ..out
+        })
+    }
+}
+
+impl super::Core {
+    pub fn pgp(&self) -> Arc<Pgp> {
+        self.inner.pgp.clone()
+    }
+
+    /// What the key pages, the composer and the dialogs show.
+    pub fn pgp_view_json(&self) -> String {
+        let convs = self.inner.read(State::pgp_conversations);
+        self.inner.pgp.view_json(&convs)
+    }
+}

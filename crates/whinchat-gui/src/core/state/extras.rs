@@ -263,6 +263,9 @@ impl State {
                 enabled: self.extra.plugins_enabled,
             });
         }
+        if let Some(p) = &self.pgp {
+            rows.extend(p.sheet_rows());
+        }
         rows
     }
 }

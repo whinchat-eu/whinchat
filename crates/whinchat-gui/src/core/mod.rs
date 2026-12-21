@@ -26,6 +26,7 @@ pub mod mention;
 pub mod netconf;
 pub mod notify;
 pub mod options;
+pub mod pgp;
 pub mod plugins;
 pub mod policy;
 mod privlock;
@@ -1040,6 +1041,9 @@ pub struct CoreConfig {
     pub policy: whinchat_policy::PolicyView,
     /// The keyring, for the proxy credentials; `None` has none (demo, tests).
     pub secrets: Option<Arc<dyn whinchat_protocol::secrets::SecretStore>>,
+    /// How `OpenPGP` key lookups are made and where the `GnuPG` agent is; `None` makes no
+    /// lookup and finds no agent (demo, tests).
+    pub pgp: Option<pgp::Wiring>,
 }
 
 /// See [`CoreConfig::staging`].

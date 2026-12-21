@@ -27,6 +27,7 @@ mod keys;
 mod messaging;
 mod net;
 mod notifications;
+mod pgp;
 mod policy;
 mod privlock;
 mod quick;
@@ -197,6 +198,8 @@ struct Inner {
     quick: quick::Quick,
     /// The panic lock, its passphrase and the tracker remover.
     privlock: privlock::PrivLock,
+    /// `OpenPGP` messages (EXPERIMENTAL, off by default): keys, reading, encrypting.
+    pgp: Arc<super::pgp::Pgp>,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -219,6 +222,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
             .cloned(),
     );
     doomed.extend(privlock::priv_file(paths));
+    doomed.extend(super::pgp::files_of(&paths.drafts));
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -2039,6 +2043,7 @@ impl Inner {
                     io.contacts.destroy();
                     io.quick.store.destroy();
                     io.privlock.reset();
+                    io.pgp.destroy();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2200,6 +2205,8 @@ impl Inner {
                     self.set_check_updates(enabled);
                 } else if feature == super::plugins::FEATURE {
                     self.plugins_command(Command::SetPluginsEnabled(enabled));
+                } else if self.pgp.set_feature(&feature, enabled) {
+                    // The switch is on the data sheet; the key page shows it too.
                 }
             }
             Command::SetFeatureEnabled {
@@ -2390,7 +2397,7 @@ impl Core {
             .iter()
             .map(|f| BackendInfo::of(f.id()))
             .collect();
-        let state = State::new(Init {
+        let mut state = State::new(Init {
             backends,
             store: stored,
             settings: &shown,
@@ -2423,6 +2430,14 @@ impl Core {
             paths.quick.clone(),
             keys.clone(),
         ));
+        let pgp = super::pgp::Pgp::new(
+            rt.clone(),
+            super::pgp::path_beside(&paths.drafts),
+            keys.clone(),
+            config.pgp.unwrap_or_else(super::pgp::Wiring::none),
+            on_change.clone(),
+        );
+        state.set_pgp(pgp.clone());
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => {
@@ -2477,7 +2492,16 @@ impl Core {
             focus: focusmode::FocusMode::new(&saved_for_focus),
             quick: quick::Quick::new(quick_store),
             privlock,
+            pgp,
         });
+        let traffic = Arc::downgrade(&inner);
+        inner
+            .pgp
+            .set_traffic_hook(Arc::new(move |host, feature, out, received| {
+                if let Some(inner) = traffic.upgrade() {
+                    inner.pgp_traffic(host, feature, out, received);
+                }
+            }));
         let activate = Arc::downgrade(&inner);
         inner
             .notify

@@ -69,6 +69,14 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family later-notify- title body summary
   family quick-status- memory unreadable rolled-back
   family quick-error- invalid full duplicate time snippet-name snippet-name-bad snippet-empty snippet-long file not-snippets
+  family settings-page- pgp
+  family feature- pgp-wkd pgp-keyserver
+  family pgp-state- valid expired revoked invalid
+  family pgp-source- file wkd keyserver
+  family pgp-status- memory unreadable rolled-back
+  family pgp-badge- pending locked token no-key invalid too-large not-text multiple
+  family pgp-badge-sig- none bad unknown-key expired revoked weak
+  family pgp-notice- imported unchanged key-change own-imported disabled locked unreadable-file not-found fetch-failed bad-server empty too-large too-many malformed unsupported-secret no-secret unsupported-recipient no-recipients unknown-recipient expired revoked no-encryption-key no-signing-key unknown-own-key token not-text failed
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do

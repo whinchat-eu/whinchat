@@ -39,6 +39,7 @@ ApplicationWindow {
         Contacts.init()
         Focus.init()
         Quick.init()
+        Pgp.init()
         Notifications.windowActive(inUse)
     }
 
@@ -548,6 +549,7 @@ ApplicationWindow {
             }
         }
     }
+    PgpDialogs {}
     SettingsDialog {
         id: settings
         onAddAccountRequested: win.openAddAccount()

@@ -311,6 +311,11 @@ Rectangle {
             tip: App.tr("composer-attach", App.revision)
             onClicked: root.attachRequested()
         }
+        PgpComposerButton {
+            Layout.alignment: Qt.AlignBottom
+            conversation: root.draftKey
+            usable: root.usable && !root.editing
+        }
         IconButton {
             id: snippetButton
             Layout.alignment: Qt.AlignBottom

@@ -13,6 +13,7 @@ pub mod focus;
 pub mod messaging;
 pub mod models;
 pub mod notifications;
+pub mod pgp;
 pub mod privlock;
 pub mod quick;
 

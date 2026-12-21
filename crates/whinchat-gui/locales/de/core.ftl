@@ -47,3 +47,19 @@ error-policy-locked = Diese Einstellung wird von Ihrer Organisation verwaltet.
 error-policy-plugins = Ihre Organisation erlaubt keine Plugins.
 error-policy-strict = In der Richtlinie Ihrer Organisation ist ein Fehler. Konten können erst wieder hinzugefügt werden, wenn er behoben ist.
 error-policy-quantum = Ihre Organisation verlangt quantensichere Verbindungen, und dieser Dienst kann keine herstellen.
+
+## OpenPGP: Gründe, warum eine Nachricht nicht gesendet wurde.
+
+error-pgp-disabled = OpenPGP ist ausgeschaltet, deshalb wurde die Nachricht nicht gesendet.
+error-pgp-no-own-key = Nicht gesendet: Sie haben keinen eigenen OpenPGP-Schlüssel. Importieren Sie einen in den Einstellungen.
+error-pgp-no-recipients = Nicht gesendet: Es wurde niemand gewählt, der die Nachricht lesen kann. Öffnen Sie die OpenPGP-Schaltfläche neben dem Nachrichtenfeld.
+error-pgp-key-change = Nicht gesendet: Für einen Empfänger ist ein anderer Schlüssel aufgetaucht. Entscheiden Sie zuerst in den OpenPGP-Einstellungen darüber.
+error-pgp-expired = Nicht gesendet: Ein Schlüssel ist abgelaufen.
+error-pgp-revoked = Nicht gesendet: Ein Schlüssel wurde widerrufen.
+error-pgp-unknown-recipient = Nicht gesendet: Ein gewählter Schlüssel ist nicht mehr in der Liste.
+error-pgp-no-encryption-key = Nicht gesendet: Ein Schlüssel lässt sich nicht zum Verschlüsseln benutzen.
+error-pgp-locked = Nicht gesendet: Ihr Schlüssel braucht seine Passphrase oder PIN. Geben Sie sie ein und senden Sie erneut.
+error-pgp-too-large = Nicht gesendet: Die Nachricht ist zu lang zum Verschlüsseln (höchstens 128 KiB).
+error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfen Sie, ob er eingesteckt und entsperrt ist.
+error-pgp-failed = Nicht gesendet: Die Nachricht ließ sich nicht verschlüsseln.
+error-pgp-files = Dateien werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalten Sie hier OpenPGP aus, um sie zu senden.
