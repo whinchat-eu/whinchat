@@ -8,6 +8,7 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | --- | --- | --- | --- | --- |
 | `ci.yml` | every push and pull request | `build-test`, `lint`, `gui-tests`, `audit`, `deny`, `secrets` | yes (required checks) | 15-25 min |
 | `ci.yml` | same | `release-ready` (`scripts/check-release-ready.sh --warn-only`) | no, only warnings | 2 min |
+| `ci.yml` | same | `matrix-integration` (`scripts/matrix-integration.sh`: 21 tests against a local Synapse container) | no (`continue-on-error`) | 10 min |
 | `ci.yml` | same | `fuzz-smoke` (30 s per fuzz target) | no (`continue-on-error`) | up to 60 min |
 | `fuzz-nightly.yml` | daily 02:17 UTC, on demand | one job per fuzz target, 10 min each | a finding fails its own job; nothing else depends on it | 15 min each |
 | `distros.yml` | push and pull request on `main`/`dev`, Mondays 03:41 UTC, on demand | `distro` (Ubuntu 24.04, Debian 13, Fedora latest) | no (`continue-on-error`) | 25-45 min each |
@@ -186,6 +187,8 @@ is in `docs/releasing.md` ("Reproducible builds").
 | What | Command |
 | --- | --- |
 | the required checks | `scripts/dev.sh check`, `cargo test --workspace --locked`, `tools/run-gui-tests.sh` |
+| the QML tests under the CI's Qt (Ubuntu 26.04, Qt 6.10) | `tools/run-gui-tests-container.sh` (podman; builds the image on the first run, no network at test time, checkout mounted read-only) |
+| the Matrix server-side tests (mute, mark unread, ...) | `sh scripts/matrix-integration.sh [test name]` (local Synapse container; the CI job `matrix-integration` runs it too) |
 | a distribution | `scripts/ci-distro.sh container docker.io/library/debian:13` |
 | Flatpak lint | `scripts/flatpak-lint.sh` (needs `flatpak install --user flathub org.flatpak.Builder`) |
 | release scripts | `tools/test-release-scripts.sh` |
