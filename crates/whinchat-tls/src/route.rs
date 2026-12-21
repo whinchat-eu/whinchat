@@ -204,7 +204,7 @@ pub fn no_proxy_matches(list: &str, host: &str) -> bool {
 
 impl NetConf {
     /// The proxy for everything the settings name, no exceptions: for a transport that
-    /// does its own name handling and cannot apply a `NO_PROXY` list (TDLib dials data
+    /// does its own name handling and cannot apply a `NO_PROXY` list (`TDLib` dials data
     /// centre addresses). `None`: the setting says direct.
     ///
     /// # Errors
@@ -263,7 +263,7 @@ impl NetConf {
 
     /// The proxy for a transport with its own connections (Telegram's TDLib): see
     /// [`proxy_for_all`](Self::proxy_for_all). `Ok(None)`: connect directly. The policy
-    /// `require_proxy` makes "direct" an error. TDLib speaks plain HTTP to its proxy, so a
+    /// `require_proxy` makes "direct" an error. `TDLib` speaks plain HTTP to its proxy, so a
     /// proxy with the scheme `https` cannot be served: [`RouteError::Setting`], the
     /// account does not connect.
     ///
@@ -282,6 +282,12 @@ impl NetConf {
         }
     }
 }
+
+/// Whether the Telegram backend hands [`NetConf::transport_proxy`] to its library. It does
+/// not on the branch that introduced the routing (the Telegram work was parallel): the merge
+/// that adds the call sets this to `true`. While it is `false` a policy `require_proxy`
+/// keeps Telegram accounts from connecting, and Settings shows Telegram as "direct".
+pub const TELEGRAM_APPLIES_PROXY: bool = false;
 
 static PROCESS: RwLock<Option<(NetConf, Option<String>)>> = RwLock::new(None);
 

@@ -299,6 +299,12 @@ impl Egress {
             Route::Proxy(target) => {
                 check_target(url)?;
                 let proxy = proxy_of(&target).ok_or(Refusal::Setting)?;
+                // A proxy that inspects TLS, or one with a company certificate, needs the
+                // company roots of the network settings (added to the system's, never instead).
+                let builder = whinchat_tls::netconf::extra_roots()
+                    .iter()
+                    .filter_map(|der| reqwest::Certificate::from_der(der).ok())
+                    .fold(builder, reqwest::ClientBuilder::add_root_certificate);
                 Ok((builder.proxy(proxy), Via::Proxy))
             }
             Route::Direct => {
@@ -348,6 +354,15 @@ impl Egress {
         };
         let public = of(self.route("example.com"));
         let telegram = match self.telegram() {
+            // Until the backend hands the proxy to its library it connects directly, and a
+            // policy that demands a proxy keeps it from connecting at all.
+            _ if !whinchat_tls::route::TELEGRAM_APPLIES_PROXY => {
+                if self.net.require_proxy {
+                    PathStatus::Refused
+                } else {
+                    PathStatus::Direct
+                }
+            }
             Ok(Some(_)) => PathStatus::Proxy,
             Ok(None) => PathStatus::Direct,
             Err(_) => PathStatus::Refused,

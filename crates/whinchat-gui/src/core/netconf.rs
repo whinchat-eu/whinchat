@@ -310,15 +310,23 @@ pub fn has_password(secrets: Option<&Arc<dyn SecretStore>>) -> bool {
 }
 
 /// `{"mode", "url", "user", "hasPassword", "noProxy", "ca": [{fp, label}], "error", "env",
-/// "systemProxy"}` for `App.netJson`. `system`: what the environment says (shown, since
-/// it is the default).
-pub fn view_json(saved: &Saved, has_password: bool, error: &str, env_proxy: &str) -> String {
+/// "systemProxy", "paths": [{id, via}]}` for `App.netJson`. `system`: what the environment
+/// says (shown, since it is the default). `paths`: how each path that makes its own
+/// connections is routed now (`proxy`, `direct`, `refused`, `local`).
+pub fn view_json(
+    saved: &Saved,
+    has_password: bool,
+    error: &str,
+    env_proxy: &str,
+    paths: &[(&str, &str)],
+) -> String {
     json!({
         "mode": saved.mode, "url": saved.url, "user": saved.user, "noProxy": saved.no_proxy,
         "hasPassword": has_password,
         "ca": saved.ca.iter().map(|c| json!({"fp": c.fp, "label": c.label})).collect::<Vec<_>>(),
         "error": error,
         "systemProxy": env_proxy,
+        "paths": paths.iter().map(|(id, via)| json!({"id": id, "via": via})).collect::<Vec<_>>(),
     })
     .to_string()
 }

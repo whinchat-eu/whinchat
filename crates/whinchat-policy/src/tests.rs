@@ -48,6 +48,9 @@ plugins = "forbidden"
 crash_reports = "forbidden"
 ai = "forbidden"
 pgp_network = "forbidden"
+require_proxy = true
+[network]
+deny_hosts = ["Tracker.example.com", "*.corp.example"]
 [backends]
 allow = ["talk", "matrix"]
 [servers]
@@ -69,6 +72,37 @@ load_external_on_click = true
     );
     assert_eq!(l.max_cache_days, Some(30));
     assert!(!l.locked["check_updates"]);
+    assert!(l.require_proxy);
+    assert_eq!(l.deny_hosts, ["tracker.example.com", "*.corp.example"]);
+}
+
+#[test]
+fn the_proxy_rules_merge_as_restrictions() {
+    let d = folder();
+    put(
+        d.path(),
+        "10-a.toml",
+        "policy_version = 1\n[network]\ndeny_hosts = [\"a.example.com\"]\n",
+    );
+    put(
+        d.path(),
+        "20-b.toml",
+        "policy_version = 1\nrequire_proxy = true\n[network]\ndeny_hosts = [\"*.b.example.com\", \"a.example.com\"]\n",
+    );
+    let v = view(d.path());
+    assert!(v.proxy_required());
+    assert_eq!(v.deny_hosts(), ["a.example.com", "*.b.example.com"]);
+    // Without a file: nothing is demanded or denied.
+    let v = load_dirs(&[("/nonexistent/whinchat/policy.d".into(), Trust::root())]);
+    assert!(!v.proxy_required() && v.deny_hosts().is_empty());
+    for bad in [
+        "policy_version = 1\nrequire_proxy = \"yes\"",
+        "policy_version = 1\nnetwork = 3",
+        "policy_version = 1\n[network]\ndeny_hosts = [\"bad host\"]",
+        "policy_version = 1\n[network]\ndeny_hosts = \"a.example.com\"",
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?}");
+    }
 }
 
 #[test]

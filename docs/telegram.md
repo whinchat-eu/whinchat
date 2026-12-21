@@ -131,7 +131,7 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
 | People search, typing indicator, own presence, link previews, calendar, calls | `Unsupported`, flags off. |
 | Starting a secret chat | Not offered. Existing secret chats are shown and sent to like others; TDLib handles their keys. |
 | E-mail code, registration, QR confirmation at sign-in | End the sign-in with a clear error. |
-| Proxies, test data centers | Not configured (the environment's proxy variables are not used by TDLib). |
+| Proxies, test data centers | Not configured: TDLib does not read the environment's proxy variables, and the backend does not hand it the proxy of the network settings yet. The decision exists (`NetConf::transport_proxy`, see "Telegram" in [enterprise.md](enterprise.md)); the policy `require_proxy` keeps Telegram accounts from connecting until the wiring is merged. |
 | Window of history | At most 200 messages and 200 chats per call. |
 
 ## Files

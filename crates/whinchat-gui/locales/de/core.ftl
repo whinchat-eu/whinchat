@@ -47,6 +47,7 @@ error-policy-locked = Diese Einstellung wird von deiner Organisation verwaltet.
 error-policy-plugins = Deine Organisation erlaubt keine Plugins.
 error-policy-strict = Die Richtlinie deiner Organisation enthält einen Fehler. Bis er behoben ist, lassen sich keine Konten hinzufügen.
 error-policy-quantum = Deine Organisation verlangt quantensichere Verbindungen, und dieser Dienst kann keine aufbauen.
+error-policy-proxy = Deine Organisation verlangt einen Proxy, und diesem Dienst lässt sich keiner mitgeben.
 
 ## OpenPGP: Gründe, warum eine Nachricht nicht gesendet wurde.
 

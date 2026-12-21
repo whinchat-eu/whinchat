@@ -57,6 +57,12 @@ pub fn view_json(view: &PolicyView) -> String {
             rule(id, n.to_string());
         }
     }
+    if p.require_proxy {
+        rule("require-proxy", "required".into());
+    }
+    if !p.deny_hosts.is_empty() {
+        rule("deny-hosts", p.deny_hosts.join(", "));
+    }
     for (id, on) in [
         ("crash-reports", p.crash_reports_forbidden),
         ("ai", p.ai_forbidden),
@@ -109,6 +115,12 @@ pub fn summary_text(view: &PolicyView, include_hosts: bool) -> String {
             out.push_str(&format!("servers {backend}: {} list(s)\n", lists.len()));
         }
     }
+    if include_hosts && !p.deny_hosts.is_empty() {
+        out.push_str(&format!(
+            "network deny hosts: {}\n",
+            p.deny_hosts.join(", ")
+        ));
+    }
     for (name, v) in [
         ("max cache days", p.max_cache_days),
         ("max history days", p.max_history_days),
@@ -123,6 +135,7 @@ pub fn summary_text(view: &PolicyView, include_hosts: bool) -> String {
         ("crash reports forbidden", p.crash_reports_forbidden),
         ("ai forbidden", p.ai_forbidden),
         ("pgp network forbidden", p.pgp_network_forbidden),
+        ("proxy required", p.require_proxy),
         ("strict on error", p.strict_on_error),
     ] {
         out.push_str(&format!("{name}: {on}\n"));

@@ -123,8 +123,9 @@ What exists today:
   local data". See [docs/cache.md](docs/cache.md).
 - **For organisations.** Policy files in `/etc/whinchat/policy.d` that can only
   restrict (fixed settings, allowed backends and servers, quantum-safe only,
-  retention limits, no plugins), an own certificate authority, an HTTP(S) proxy
-  and a support bundle that holds no content; see
+  retention limits, no plugins, a required proxy), an own certificate authority, an
+  HTTP(S) proxy (also for plugins, link previews and model downloads, with the checks that
+  replace address pinning) and a support bundle that holds no content; see
   [docs/enterprise.md](docs/enterprise.md).
 - **Panic lock, self-destructing cache, tracker remover.** One key press (Ctrl+Alt+L) or the
   tray menu locks Whinchat: the window is covered, the cache and draft keys leave memory, an

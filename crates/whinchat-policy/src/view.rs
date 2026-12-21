@@ -27,6 +27,9 @@ pub struct Policy {
     pub warnings: Vec<String>,
     pub strict_on_error: bool,
     pub require_quantum_safe: bool,
+    pub require_proxy: bool,
+    /// The deny lists of all files together.
+    pub deny_hosts: Vec<String>,
     pub plugins_forbidden: bool,
     pub crash_reports_forbidden: bool,
     pub ai_forbidden: bool,
@@ -88,6 +91,18 @@ impl Policy {
                 "require_quantum_safe",
                 &mut p.sources,
             );
+            or(
+                l.require_proxy,
+                &mut p.require_proxy,
+                "require_proxy",
+                &mut p.sources,
+            );
+            for h in &l.deny_hosts {
+                if !p.deny_hosts.contains(h) {
+                    p.deny_hosts.push(h.clone());
+                    p.sources.insert("deny_hosts".into(), file.clone());
+                }
+            }
             or(
                 l.plugins_forbidden,
                 &mut p.plugins_forbidden,
@@ -183,6 +198,8 @@ pub enum Denied {
     Strict,
     /// Only quantum-safe connections, and the backend cannot make one.
     Quantum,
+    /// A proxy is required, and the backend's library cannot be given one.
+    Proxy,
 }
 
 impl Denied {
@@ -196,6 +213,7 @@ impl Denied {
             Self::Plugins => "error-policy-plugins",
             Self::Strict => "error-policy-strict",
             Self::Quantum => "error-policy-quantum",
+            Self::Proxy => "error-policy-proxy",
         }
     }
 }
@@ -301,6 +319,19 @@ impl PolicyView {
         !self.0.ai_forbidden
     }
 
+    /// For the paths that make their own connections (plugin HTTP, link previews, model
+    /// downloads, Telegram): no direct connection, a proxy or nothing.
+    #[must_use]
+    pub fn proxy_required(&self) -> bool {
+        self.0.require_proxy
+    }
+
+    /// Host names those paths never contact (`name` or `*.suffix`).
+    #[must_use]
+    pub fn deny_hosts(&self) -> Vec<String> {
+        self.0.deny_hosts.clone()
+    }
+
     /// For the `OpenPGP` key lookups on the network (WKD, key servers).
     #[must_use]
     pub fn pgp_network_allowed(&self) -> bool {
@@ -383,6 +414,18 @@ impl PolicyView {
         } else {
             Err(Denied::Server)
         }
+    }
+
+    /// With `require_proxy`, a backend whose library makes its own connections must be able
+    /// to use the proxy (`applies`); otherwise it cannot connect at all.
+    ///
+    /// # Errors
+    /// [`Denied::Proxy`].
+    pub fn check_transport_proxy(&self, backend: &str, applies: bool) -> Result<(), Denied> {
+        if self.proxy_required() && backend == "telegram" && !applies {
+            return Err(Denied::Proxy);
+        }
+        Ok(())
     }
 
     /// Everything that creating an account (or starting a stored one) needs.

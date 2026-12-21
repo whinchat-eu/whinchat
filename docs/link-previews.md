@@ -29,7 +29,11 @@ and a small picture. This page describes how that works and what it never does.
    * the name is resolved by the program and **every** address is checked (private, loopback,
      link-local, unique-local, CGNAT, multicast, reserved ranges and their IPv4-mapped, 6to4 and
      NAT64 forms); one blocked address refuses the request; the connection is **pinned** to the
-     checked addresses, so DNS rebinding cannot change the target;
+     checked addresses, so DNS rebinding cannot change the target. When a proxy applies
+     (Settings, Network, or the environment) the proxy resolves instead: the name is checked
+     in front on every hop (no address in any spelling, no internal name, https on 443), and a
+     failing proxy or a broken proxy setting ends the request with the reason "proxy"; there is
+     no direct fallback (`docs/enterprise.md`, "Proxy and SSRF");
    * redirects are followed (at most 3) to **any public https host**, and every hop runs the same
      checks again; the hop's host is a line of the connection log;
    * no cookies, no credentials, no `Referer`, no `Accept-Language`; a generic `User-Agent`
@@ -66,7 +70,7 @@ rejected by the interface.
 ## Errors
 
 A failed preview says why in one line and offers a retry: could not fetch, blocked address,
-address not allowed, too many previews, the page reader is not available, nothing to show.
+address not allowed, blocked by the proxy setting or the policy, too many previews, the page reader is not available, nothing to show.
 The reasons never contain the page.
 
 ## Tests

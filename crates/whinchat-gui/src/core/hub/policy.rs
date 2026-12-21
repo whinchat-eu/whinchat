@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use whinchat_policy::Denied;
+use whinchat_tls::route::TELEGRAM_APPLIES_PROXY;
 
 use super::{Command, Inner, Settings, update};
 
@@ -53,8 +54,12 @@ impl Inner {
             }
             | Command::BeginPasswordSignIn {
                 backend, server, ..
-            } => p.check_account(backend, Some(server), true),
-            Command::BeginStepwiseSignIn { backend } => p.check_account(backend, None, true),
+            } => p
+                .check_account(backend, Some(server), true)
+                .and_then(|()| p.check_transport_proxy(backend, TELEGRAM_APPLIES_PROXY)),
+            Command::BeginStepwiseSignIn { backend } => p
+                .check_account(backend, None, true)
+                .and_then(|()| p.check_transport_proxy(backend, TELEGRAM_APPLIES_PROXY)),
             _ => Ok(()),
         }
     }

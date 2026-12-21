@@ -184,6 +184,28 @@ SettingsPage {
         }
     }
     Txt {
+        text: App.tr("net-paths-title", App.revision)
+        font.bold: true
+        Layout.topMargin: Theme.s3
+        Layout.fillWidth: true
+    }
+    Repeater {
+        model: root.view.paths || []
+        delegate: RowLayout {
+            required property var modelData
+            Layout.fillWidth: true
+            Txt {
+                text: App.tr("net-path-" + modelData.id, App.revision)
+                Layout.fillWidth: true
+            }
+            Txt {
+                objectName: "netPathVia"
+                text: App.tr("net-via-" + modelData.via, App.revision)
+                color: modelData.via === "refused" ? Theme.danger : Theme.muted
+            }
+        }
+    }
+    Txt {
         text: App.tr("net-proxy-note", App.revision)
         color: Theme.muted
         font.pixelSize: Theme.fontSmall

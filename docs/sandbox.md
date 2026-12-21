@@ -401,6 +401,13 @@ Protected:
 
 Not protected, said plainly:
 
+- The connections of plugin HTTP, link previews and model downloads are made by the interface
+  process, not by a sandboxed one, and through the proxy of the network settings when one
+  applies. With a proxy the address check cannot look at the resolved address (the proxy
+  resolves): see "Proxy and SSRF" in [enterprise.md](enterprise.md). The sandbox profiles
+  of the host and plugin processes did not change: they still allow only their own ports
+  (and the proxy port for backends).
+
 - Any host on the allowed ports. A compromised host can connect to every server on
   443 (and 53, the proxy ports, the server's port): it can exfiltrate what it
   holds (the account's tokens and messages) to an attacker's HTTPS server. The
