@@ -408,3 +408,10 @@ path = "fuzz_targets/translate_frame.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "richtext_parse"
+path = "fuzz_targets/richtext_parse.rs"
+test = false
+doc = false
+bench = false

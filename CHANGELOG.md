@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Formatting of messages. The composer has a formatting bar (buttons only for what the
+  conversation's service shows, a preview of the message as the other side gets it, a note before
+  sending that names what will arrive as plain text; the bar can be hidden and the choice is
+  kept) and the shortcuts Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X and Ctrl+Shift+C. Typed
+  Markdown works. A new document model in `whinchat-protocol` (`richtext`) holds the
+  parser, the degradation (what a service cannot show becomes plain text, never dropped), the
+  one allowlist sanitizer for received HTML and the writers; Teams gets HTML (through the same
+  sanitizer as received HTML), Matrix `org.matrix.custom.html` with a plain `body`, Talk Markdown
+  and Telegram entities; edits carry the formatting too. Colours come from a fixed palette,
+  links are `http`, `https` or `mailto` only. IPC protocol version 8 (`OutgoingMessage.format`,
+  request `EditMessageWith`). Fuzz target `richtext_parse`; `docs/formatting.md`.
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

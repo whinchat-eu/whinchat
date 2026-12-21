@@ -52,7 +52,9 @@ What exists today:
   seccomp; images are decoded by `whinchat-decoder` with no network and no files
   (`docs/ipc.md`, `docs/sandbox.md`). TLS is rustls with a post-quantum hybrid
   key exchange (`docs/tls.md`).
-- Messages: replies with quotes, edit, delete, reactions, mentions, Markdown, emoji,
+- Messages: replies with quotes, edit, delete, reactions, mentions, formatting (bold, italic, underline, strike-through, code, quotes, lists, headings,
+  links, a fixed palette of colours; a formatting bar with a preview, and a note when a service cannot show
+  something, which then arrives as plain text; `docs/formatting.md`), emoji,
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.

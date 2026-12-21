@@ -25,7 +25,8 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+Enter | Send the message; always works. With the setting "Ctrl+Enter sends" Enter breaks the line instead |
 | Ctrl+Up, Ctrl+Down | In the message list: choose the previous or next message (the message cursor). Then Enter or the menu key opens its menu (reply, edit, react, copy, save a file, open a link, delete), R replies, E edits your own message, Delete deletes it (after a question), Esc leaves the cursor |
 | L, B | On the message cursor: reply later, bookmark that message |
-| Ctrl+B, Ctrl+I, Ctrl+E | In the composer: bold, italic and code around the selection (or an empty pair to type into) |
+| Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+E | In the composer: bold, italic, underline and code around the selection (or an empty pair to type into) |
+| Ctrl+Shift+X, Ctrl+Shift+C | In the composer: strike-through and code around the selection; here Ctrl+Shift+C is not the contacts (`docs/formatting.md`) |
 | @ and a name | In the composer: a list of people appears; Up and Down choose, Enter or Tab inserts the name, Esc closes the list |
 | Esc | In the composer while you answer or edit a message: cancel it |
 | Ctrl+Alt+Right | Open the highlighted conversation of the list in the split view (second pane) |

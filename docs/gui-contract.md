@@ -110,6 +110,7 @@ are the usual `<name>Changed`.
 | `showAbbr` | bool | show the account abbreviation next to its colour dot in the list; `setUi("showAbbr", ...)` |
 | `split` | bool | split view on; shown only when the window is wide enough (`Theme.splitBelow`); `setUi("split", ...)` |
 | `splitRatio` | int | share of the width of pane 0 in percent, 25 to 75 (default 50); `setUi("splitRatio", n)` |
+| `formatBar` | bool | the formatting bar above the composer is shown (default) or hidden; `setUi("formatBar", ...)`; see `docs/formatting.md` |
 | `sendMode` | string | `enter` (Enter sends, Shift+Enter breaks the line; default) or `ctrl-enter` (Ctrl+Enter sends, Enter breaks the line); Ctrl+Enter sends in both; `setUi("sendMode", ...)` |
 | `reducedMotion` | string | `system` (default), `on`, `off`; `setUi("reducedMotion", ...)` |
 | `motionReduced` | bool | animations are off: `reducedMotion` is `on`, or `system` and the desktop asks for it (KDE `AnimationDurationFactor=0`, GTK `gtk-enable-animations=false`, read at start). QML binds `Theme.reducedMotion` to it |
@@ -392,7 +393,7 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 |---|---|
 | `init()` | call once from `Main.qml` (`Component.onCompleted`) |
 | `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
-| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
+| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `formatBar` (`true`/`false`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
 | `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
 | `versionText()` | the version and build of the program, as `whinchat --version` prints them (`0.1.0 (1a2b3c4d5e6f)`); Settings > General shows it |
 | `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
@@ -868,7 +869,7 @@ backend lacks it; none is disabled with an explanation.
 
 | Property | Meaning |
 |---|---|
-| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","verification","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
+| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","verification","maxAttachmentBytes","reactionSet","richText"}}`; `richText` is `{"bold","italic","underline","strike","code","codeBlock","quote","lists","links","color","headings"}` (bools), what the service shows of formatting; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
 | `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
@@ -887,10 +888,12 @@ backend lacks it; none is disabled with an explanation.
 | `cancelTransfer(id)`, `dismissTransfer(id)` | |
 | `saveDraft(accountId, convId, text, pickedJson, replyTo)`, `draftOf(accountId, convId)`, `textForEdit(...)`, `flushDrafts()` | drafts and the text of an own message to edit (`{"text","picked"}`, `""` when it is not editable) |
 
-**Markdown.** The core reads a small Markdown (bold, italic, strike-through, inline
-code, code blocks, quotes, links, bare addresses) from the text of every message, own
-and foreign, and makes `html` from the node tree: text is always escaped, and only
-`b i s tt pre blockquote br a` exist, `a` with a single `href` that is an
+**Markdown.** The core reads a small Markdown (bold, italic, underline `<u>`, strike-through,
+inline code, code blocks, quotes, lists, headings, palette colours `{color:name}`, links, bare
+addresses; `docs/formatting.md`) from the text of every message, own and foreign, and makes
+`html` from the node tree: text is always escaped, and only
+`b i u s tt pre blockquote br a span` exist (`span` only with a palette colour or a heading
+size), `a` with a single `href` that is an
 `http`/`https` address (no user info, no blanks, no control or direction marks).
 Raw HTML in a message is shown as text. QML shows `html` in a read-only `TextEdit`
 (`RichText`), colours the links with `Util.linkColored` (the item has no link colour)
@@ -898,7 +901,11 @@ and opens a link **only after a confirmation dialog that shows the real address*
 (`onLinkActivated`, or "Open link" in the message menu, which is also the keyboard
 way). `plain` is for `Accessible.name` and "Copy text". Parser limits: 8000
 characters, nesting 6, addresses 2000 characters; fuzz target `markdown_render`.
-The composer sends the Markdown as typed; Ctrl+B, Ctrl+I and Ctrl+E mark the selection.
+The composer reads the Markdown as typed and sends each service what it shows
+(`Messaging.formatPreview(accountId, text)` answers `{"html","plain","lost":[{"kind","count"}],"formatted"}`:
+the message as that service will get it and the kinds it cannot show, which the composer lists in a
+note before sending); Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+E, Ctrl+Shift+X and Ctrl+Shift+C mark the selection,
+and the formatting bar (`FormatBar.qml`) does the same with buttons for the kinds `richText` allows.
 
 **Previews and the decoder.** A picture preview is the only image the program shows
 from an attachment. The core fetches `fetch_thumbnail` (at most 8 MiB, at most three
