@@ -80,6 +80,7 @@ pub mod quick {
 /// `crate::core::fsutil` (re-exported here) and the protocol crate.
 pub mod core {
     pub use crate::fsutil;
+    pub use crate::markdown;
     pub use crate::shred;
 }
 #[path = "../../crates/whinchat-gui/src/core/cache/crypto.rs"]
