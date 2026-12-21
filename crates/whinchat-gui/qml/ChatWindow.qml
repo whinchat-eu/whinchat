@@ -24,6 +24,7 @@ ApplicationWindow {
     readonly property string chatName: info ? info.title : ""
     readonly property string windowName: App.trArgs("window-chat-name", JSON.stringify({ name: chatName }), App.revision)
     readonly property bool modalOpen: security.visible || members.visible || laterEditor.visible || bookmarkEditor.visible
+        || help.visible || view.dialogOpen
     // The person works in this window: it counts what is shown here as read.
     readonly property bool inUse: active && visibility !== Window.Minimized && visibility !== Window.Hidden && visible
     readonly property alias messages: view
@@ -35,6 +36,15 @@ ApplicationWindow {
             show()
         raise()
         requestActivate()
+    }
+    // The panic lock: nothing stays open behind the lock screen or comes back after it.
+    function closeDialogs() {
+        security.close()
+        members.close()
+        laterEditor.close()
+        bookmarkEditor.close()
+        help.close()
+        view.closeMedia()
     }
     function closeWindow() {
         Windows.close(winId)
@@ -81,6 +91,13 @@ ApplicationWindow {
     onYChanged: placed.restart()
     onWidthChanged: placed.restart()
     onHeightChanged: placed.restart()
+    Connections {
+        target: Privacy
+        function onLockedChanged() {
+            if (Privacy.locked)
+                root.closeDialogs()
+        }
+    }
     // Raised by a click on a notification, the Open entries of the main window and so on.
     Connections {
         target: Windows
@@ -148,7 +165,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequences: ["Ctrl+/", "?"]
-        enabled: !root.modalOpen && !help.visible
+        enabled: !root.modalOpen
         onActivated: help.open()
     }
 

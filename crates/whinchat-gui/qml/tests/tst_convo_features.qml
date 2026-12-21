@@ -105,6 +105,18 @@ Item {
             barItem.jumpCurrent()
             compare(jumped.join(","), "reply1,rich1,reply1", "it moves on to the next pin and wraps")
         }
+        function test_a_pin_in_the_shown_history_is_reached_in_place() {
+            App.clearJump()
+            view.jumpToPin("rich1")
+            compare(view.highlightId, "rich1")
+            compare(App.jumpMessage, "", "the core is not asked to select anything")
+            compare(App.currentKey, "corp:alpha|c2")
+        }
+        function test_a_pin_that_is_not_loaded_is_opened_by_the_first_pane_only() {
+            App.clearJump()
+            view.jumpToPin("not-loaded")
+            compare(App.jumpMessage, "not-loaded")
+        }
         function test_a_backend_without_pins_shows_nothing() {
             caps({ pins: false })
             pins([{ id: "rich1", sender: "Demo Delta", preview: "Release notes", sentAtMs: 1 }])

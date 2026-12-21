@@ -16,6 +16,9 @@ ApplicationWindow {
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
+        || spaceRooms.visible || personVerify.visible || members.visible || view0.dialogOpen || view1.dialogOpen
+    readonly property alias pane0: view0
+    readonly property alias spaceRoomsDialog: spaceRooms
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -333,6 +336,9 @@ ApplicationWindow {
         calendarDialog.close()
         settings.closePopups()
         security.close()
+        spaceRooms.close()
+        members.close()
+        personVerify.close()
         sidebar.closePopups()
         rail.closePopups()
         view0.closeMedia()
@@ -368,7 +374,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: win.narrow && win.chatOpen && !win.showSignIn
+        enabled: win.narrow && win.chatOpen && !win.showSignIn && !win.modalOpen
         onActivated: win.chatOpen = false
     }
     // The shortcuts are fixed; docs/shortcuts.md and the help dialog list them.

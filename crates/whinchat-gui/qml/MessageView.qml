@@ -58,6 +58,9 @@ Rectangle {
     readonly property bool loadingOlder: second ? (info ? info.loadingOlder === true : false) : App.currentLoadingOlder
     // What the backend of this conversation's account offers, and the files in flight here.
     readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
+    // The thread panel lives in the main window: a chat window of its own offers no thread
+    // chip and no "Reply in thread" (docs/windows.md).
+    readonly property var bubbleCaps: windowInfo !== null && caps.threads === true ? Object.assign({}, caps, { threads: false }) : caps
     readonly property var transfers: Util.parse(Messaging.transfersJson).filter(t => t.accountId === accountId && t.convId === convId)
     readonly property alias messageList: list
     readonly property alias composerItem: composer
@@ -67,6 +70,7 @@ Rectangle {
     readonly property alias reactionPicker: picker
     readonly property alias pictureViewer: viewer
     readonly property alias fileGallery: gallery
+    readonly property alias pollAsk: pollDialog
     readonly property alias transferBar: transfersBar
     // The local translations (EXPERIMENTAL, in memory) and whether this conversation translates by itself.
     readonly property var aiTranslations: Util.parseObject(Ai.translationsJson) || ({})
@@ -121,7 +125,12 @@ Rectangle {
     // Pinned messages and threads, where the account offers them (docs/conversations.md).
     readonly property bool canPin: caps.pins === true
     onCanPinChanged: loadPins()
-    onConvKeyChanged: loadPins()
+    // A picture or file list belongs to the conversation it was opened in.
+    onConvKeyChanged: {
+        loadPins()
+        viewer.close()
+        gallery.close()
+    }
     function loadPins() {
         if (hasConversation && canPin)
             Convo.pinsLoad(accountId, convId)
@@ -229,7 +238,8 @@ Rectangle {
         folderDialog.attachment = { id: String(attachmentId) }
         folderDialog.open()
     }
-    // Scrolls to a message of the shown history (the gallery's "show in conversation").
+    // Scrolls to a message of the shown history (the gallery's "show in conversation"); false
+    // when it is not loaded here.
     function jumpToMessage(id) {
         for (let i = 0; i < lookup.items.count; i++) {
             if (String(lookup.items.get(i).model.id) === String(id)) {
@@ -237,18 +247,40 @@ Rectangle {
                 list.follow = false
                 list.positionViewAtIndex(i, ListView.Center)
                 highlightTimer.restart()
-                return
+                return true
             }
         }
+        return false
+    }
+    // A pinned message: shown here when it is loaded. Else only the first pane of the main
+    // window may ask the core to open it (App.openMessage selects there); a second pane or a
+    // chat window keeps its own place.
+    function jumpToPin(id) {
+        if (jumpToMessage(id))
+            return
+        if (pane === 0 && windowInfo === null)
+            App.openMessage(accountId, convId, id)
     }
     function openGallery() {
         gallery.show()
     }
-    // The panic lock: no picture, file list or consent text stays on the screen.
+    // A dialog or popup of this view is open: the shortcuts of the window rest.
+    readonly property bool dialogOpen: viewer.visible || gallery.visible || pollDialog.visible || picker.visible
+        || msgMenu.visible || deleteDialog.visible || linkDialog.visible || sendLater.visible || plannedList.visible
+        || composer.recorderItem.dialog.visible
+    // The panic lock: no picture, file list, poll text, menu or consent text stays on the screen
+    // (and none comes back when the lock opens).
     function closeMedia() {
         viewer.close()
         gallery.close()
         composer.recorderItem.dialog.close()
+        pollDialog.close()
+        picker.close()
+        msgMenu.close()
+        deleteDialog.close()
+        linkDialog.close()
+        sendLater.close()
+        plannedList.close()
     }
     function openMenu(b, x, y) {
         // The selection is read now: the menu takes the focus, and a selection does not outlast it.
@@ -621,7 +653,7 @@ Rectangle {
             accountId: root.hasConversation ? root.accountId : ""
             convId: root.convId
             canPin: root.canPin
-            onJumpRequested: id => App.openMessage(root.accountId, root.convId, id)
+            onJumpRequested: id => root.jumpToPin(id)
             onUnpinRequested: id => Convo.unpin(root.accountId, root.convId, id)
         }
         ConnectionBanner {
@@ -782,7 +814,7 @@ Rectangle {
                     convId: root.convId
                     linkPreviews: root.linkPreviews
                     highlighted: root.highlightId !== "" && model.id === root.highlightId
-                    caps: root.caps
+                    caps: root.bubbleCaps
                     transfers: root.transfers
                     cursor: ListView.view.cursor === index
                     translation: root.aiTranslations[root.aiKey(model.id)] || null
