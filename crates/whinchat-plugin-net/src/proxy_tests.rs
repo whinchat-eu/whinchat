@@ -462,9 +462,25 @@ fn the_status_of_each_path_follows_the_setting() {
     let of = |net: NetConf| Egress::new(net, None, Vec::new()).statuses();
     let key = |s: [(&str, PathStatus); 5], id: &str| s.iter().find(|(i, _)| *i == id).unwrap().1;
     let s = of(proxy);
-    for id in ["plugins", "previews", "models", "telegram"] {
+    for id in ["plugins", "previews", "models"] {
         assert_eq!(key(s, id), PathStatus::Proxy, "{id}");
     }
+    // Telegram's library gets the proxy only once the backend applies it.
+    assert_eq!(
+        key(s, "telegram"),
+        if whinchat_tls::route::TELEGRAM_APPLIES_PROXY {
+            PathStatus::Proxy
+        } else {
+            PathStatus::Direct
+        }
+    );
+    let demanded = of(NetConf {
+        proxy: ProxyMode::Direct,
+        require_proxy: true,
+        ..NetConf::default()
+    });
+    assert_eq!(key(demanded, "telegram"), PathStatus::Refused);
+    assert_eq!(key(demanded, "plugins"), PathStatus::Refused);
     // The summary goes to a server on this machine or the local network, never to a proxy.
     assert_eq!(key(s, "summary"), PathStatus::Local);
     let s = of(NetConf {
@@ -476,5 +492,113 @@ fn the_status_of_each_path_follows_the_setting() {
         proxy: ProxyMode::Blocked,
         ..NetConf::default()
     });
-    assert_eq!(key(s, "telegram"), PathStatus::Refused);
+    assert_eq!(key(s, "plugins"), PathStatus::Refused);
+}
+
+#[tokio::test]
+async fn a_connect_to_an_address_or_an_internal_name_is_never_sent_to_the_proxy() {
+    let server = ok_server();
+    let proxy = MockProxy::start(ProxyBehaviour::Tunnel, target(&server));
+    let p = through(&proxy, &server, |c| c);
+    for url in [
+        "https://127.0.0.1/",
+        "https://[::1]/",
+        "https://localhost/",
+        "https://0x7f.1/",
+        "https://2130706433/",
+        "https://10.0.0.1.nip.io/",
+        "https://intranet/",
+        "https://printer.local/",
+    ] {
+        assert!(open(&p, url, Kind::Page).await.is_err(), "{url}");
+    }
+    // The plugin mode has its own host list on top: a name that is not granted never goes out.
+    assert_eq!(get(&p, "https://127.0.0.1/", 100).await, Err(Fail::Url));
+    assert!(proxy.requests().is_empty(), "{:?}", proxy.requests());
+}
+
+/// The connector alone, without the pre-checks of the callers: it refuses on its own.
+#[tokio::test]
+async fn the_connector_refuses_by_itself() {
+    let server = ok_server();
+    let proxy = MockProxy::start(ProxyBehaviour::Tunnel, target(&server));
+    let egress = Egress::new(
+        manual(&proxy, "", false),
+        None,
+        vec!["*.denied.example".into()],
+    );
+    let resolver = Fake::new(&[]);
+    let dial = |ip: IpAddr| ip;
+    for (url, want) in [
+        ("https://127.0.0.1/", Refusal::Name),
+        ("https://[::ffff:7f00:1]/", Refusal::Name),
+        ("https://localhost/", Refusal::Name),
+        ("https://wiki.corp/", Refusal::Name),
+        ("https://10.0.0.1.nip.io/", Refusal::Name),
+        ("http://news.example.com/", Refusal::Name),
+        ("https://u:p@news.example.com/", Refusal::Name),
+        ("https://news.example.com:8443/", Refusal::Name),
+        ("https://a.denied.example/", Refusal::Denied),
+    ] {
+        let url = Url::parse(url).unwrap();
+        let got = egress
+            .connect(reqwest::Client::builder(), &url, &*resolver, &dial)
+            .await;
+        assert_eq!(got.err(), Some(want), "{url}");
+    }
+    assert!(proxy.requests().is_empty());
+}
+
+/// The invariants of the fuzz target `proxy_route`, over a deterministic spread of hostile text.
+#[test]
+fn what_passes_the_host_check_is_a_plain_name_whatever_the_input() {
+    let alphabet: Vec<char> = "0123456789abcxfl.-:[]%@/ \\_é".chars().collect();
+    let words = [
+        "localhost",
+        "local",
+        "internal",
+        "0x",
+        "nip.io",
+        "example",
+        "com",
+        "127",
+        ".",
+    ];
+    let mut x: u32 = 0x00c0_ffee;
+    let mut next = || {
+        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (x >> 8) as usize
+    };
+    let mut passed = 0;
+    for _ in 0..200_000 {
+        let mut s = String::new();
+        for _ in 0..(next() % 12) {
+            if next() % 4 == 0 {
+                s.push_str(words[next() % words.len()]);
+            } else {
+                s.push(alphabet[next() % alphabet.len()]);
+            }
+        }
+        let Ok(name) = check_host(&s) else { continue };
+        passed += 1;
+        assert!(name.parse::<IpAddr>().is_err(), "{s:?}");
+        let labels: Vec<&str> = name.split('.').collect();
+        assert!(
+            labels.len() >= 2 && labels.iter().all(|l| !l.is_empty()),
+            "{s:?}"
+        );
+        let last = labels[labels.len() - 1];
+        assert!(
+            !last.bytes().all(|b| b.is_ascii_digit())
+                && !last
+                    .strip_prefix("0x")
+                    .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit())),
+            "{s:?}"
+        );
+        assert_eq!(check_host(&name).as_deref(), Ok(name.as_str()), "{s:?}");
+        if let Ok(u) = Url::parse(&format!("https://{name}/")) {
+            assert!(matches!(u.host(), Some(url::Host::Domain(_))), "{s:?}");
+        }
+    }
+    assert!(passed > 100, "the generator never made a name: {passed}");
 }

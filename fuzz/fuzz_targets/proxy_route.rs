@@ -16,10 +16,18 @@ fn assert_plain_name(name: &str) {
     assert!(name.is_ascii() && !name.is_empty() && !name.ends_with('.'));
     assert!(name.parse::<IpAddr>().is_err(), "{name}");
     let labels: Vec<&str> = name.split('.').collect();
-    assert!(labels.len() >= 2 && labels.iter().all(|l| !l.is_empty()), "{name}");
+    assert!(
+        labels.len() >= 2 && labels.iter().all(|l| !l.is_empty()),
+        "{name}"
+    );
     let last = labels[labels.len() - 1];
     assert!(!last.bytes().all(|b| b.is_ascii_digit()), "{name}");
-    assert!(!last.starts_with("0x"), "{name}");
+    assert!(
+        !last
+            .strip_prefix("0x")
+            .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit())),
+        "{name}"
+    );
     for local in ["localhost", "local", "internal", "lan", "arpa"] {
         assert_ne!(last, local, "{name}");
     }

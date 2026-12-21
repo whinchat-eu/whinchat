@@ -403,3 +403,18 @@ pub fn configure(mut b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
         }
     }
 }
+
+#[cfg(test)]
+mod proxy_view_tests {
+    use super::*;
+
+    #[test]
+    fn the_view_says_how_each_path_is_routed() {
+        let paths = [("plugins", "proxy"), ("summary", "local")];
+        let v: Value =
+            serde_json::from_str(&view_json(&Saved::default(), false, "", "", &paths)).unwrap();
+        assert_eq!(v["paths"][0]["id"], "plugins");
+        assert_eq!(v["paths"][0]["via"], "proxy");
+        assert_eq!(v["paths"][1]["via"], "local");
+    }
+}

@@ -158,4 +158,32 @@ mod tests {
         assert!(v["locked"].as_object().unwrap().is_empty());
         assert!(v["rules"].as_array().unwrap().is_empty());
     }
+
+    #[test]
+    fn the_proxy_rules_are_listed_and_the_summary_names_them() {
+        let policy = whinchat_policy::Policy {
+            files: vec![whinchat_policy::FileState {
+                name: "10-test.toml".into(),
+                description: String::new(),
+                ignored: None,
+            }],
+            require_proxy: true,
+            deny_hosts: vec!["*.corp.example".into()],
+            ..Default::default()
+        };
+        let view = PolicyView::from(policy);
+        let v: Value = serde_json::from_str(&view_json(&view)).unwrap();
+        let rules = v["rules"].as_array().unwrap();
+        let find = |id: &str| rules.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!(find("require-proxy")["value"], "required");
+        assert_eq!(find("deny-hosts")["value"], "*.corp.example");
+        // Host names are only in the support bundle when the person includes them.
+        assert!(summary_text(&view, false).contains("proxy required: true"));
+        assert!(!summary_text(&view, false).contains("corp.example"));
+        assert!(summary_text(&view, true).contains("network deny hosts: *.corp.example"));
+        // A required proxy keeps a library that cannot use one from connecting.
+        assert!(view.check_transport_proxy("telegram", false).is_err());
+        assert!(view.check_transport_proxy("telegram", true).is_ok());
+        assert!(view.check_transport_proxy("talk", false).is_ok());
+    }
 }
