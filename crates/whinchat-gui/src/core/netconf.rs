@@ -70,8 +70,14 @@ fn trust_dir(config: &Path) -> PathBuf {
     config.join("trust")
 }
 
+/// The file of a certificate. A fingerprint from the settings file is only a name when it is
+/// hex (with colons): anything else (`../x`) must not reach a path.
 fn file_name_of(fp: &str) -> String {
-    format!("{}.pem", fp.replace(':', "").to_ascii_lowercase())
+    let hex: String = fp.chars().filter(|c| *c != ':').collect();
+    if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return "invalid.pem".to_string();
+    }
+    format!("{}.pem", hex.to_ascii_lowercase())
 }
 
 /// A label that is safe to show: the last path component, printable, short.

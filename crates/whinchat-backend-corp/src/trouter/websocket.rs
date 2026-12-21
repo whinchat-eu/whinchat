@@ -87,15 +87,110 @@ pub(crate) async fn open(
     let host = uri.host().context("WebSocket address without a host")?;
     let secure = uri.scheme_str() == Some("wss");
     let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
-    let tcp = tokio::net::TcpStream::connect((host, port))
-        .await
-        .context("WebSocket connect")?;
+    let tcp = match proxy_for(host)? {
+        Some(proxy) => connect_via(&proxy, host, port).await?,
+        None => tokio::net::TcpStream::connect((host, port))
+            .await
+            .context("WebSocket connect")?,
+    };
     let stream = if secure {
         MaybeTlsStream::Rustls(tls_stream(guard, host, port, tcp).await?)
     } else {
         MaybeTlsStream::Plain(tcp)
     };
     Ok(tokio_tungstenite::client_async(request, stream).await?)
+}
+
+/// The proxy that the network settings put into the environment (`HTTPS_PROXY`), unless
+/// `host` is on `NO_PROXY`. A refusal when the setting is the placeholder that blocks every
+/// connection: the socket must not go around it.
+fn proxy_for(host: &str) -> Result<Option<url::Url>> {
+    let var = |a: &str, b: &str| {
+        std::env::var(a)
+            .ok()
+            .or_else(|| std::env::var(b).ok())
+            .filter(|v| !v.is_empty())
+    };
+    let Some(text) = var("HTTPS_PROXY", "https_proxy") else {
+        return Ok(None);
+    };
+    let no_proxy = var("NO_PROXY", "no_proxy").unwrap_or_default();
+    let host = host.to_ascii_lowercase();
+    let listed = no_proxy
+        .split(',')
+        .map(|e| e.trim().to_ascii_lowercase())
+        .any(|e| {
+            let e = e.trim_start_matches('.');
+            e == "*" || (!e.is_empty() && (host == e || host.ends_with(&format!(".{e}"))))
+        });
+    let url = url::Url::parse(&text).context("the proxy setting")?;
+    if url.host_str().is_some_and(|h| h.ends_with(".invalid")) {
+        anyhow::bail!("the network settings block this connection");
+    }
+    Ok((!listed).then_some(url))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A tunnel to `host:port` through an HTTP proxy (`CONNECT`); the TLS handshake runs end to end
+/// over it.
+async fn connect_via(proxy: &url::Url, host: &str, port: u16) -> Result<tokio::net::TcpStream> {
+    use base64::Engine as _;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let ph = proxy.host_str().context("the proxy setting has no host")?;
+    let pp = proxy.port_or_known_default().unwrap_or(80);
+    let mut tcp = tokio::net::TcpStream::connect((ph, pp))
+        .await
+        .context("proxy connect")?;
+    let target = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
+    if !proxy.username().is_empty() {
+        let creds = format!(
+            "{}:{}",
+            percent_decode(proxy.username()),
+            percent_decode(proxy.password().unwrap_or(""))
+        );
+        let b64 = base64::engine::general_purpose::STANDARD.encode(creds);
+        req.push_str(&format!("Proxy-Authorization: Basic {b64}\r\n"));
+    }
+    req.push_str("\r\n");
+    tcp.write_all(req.as_bytes()).await.context("proxy write")?;
+    // The answer ends at the empty line; nothing after it is read (the tunnel starts there).
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() >= 8192 || tcp.read(&mut byte).await.context("proxy read")? == 0 {
+            anyhow::bail!("the proxy gave no usable answer");
+        }
+        head.push(byte[0]);
+    }
+    let status = head.split(|b| *b == b'\r').next().unwrap_or_default();
+    if !(status.starts_with(b"HTTP/1.1 200") || status.starts_with(b"HTTP/1.0 200")) {
+        anyhow::bail!("the proxy refused the tunnel");
+    }
+    Ok(tcp)
 }
 
 /// The TLS handshake of a WebSocket to `host:port` over `tcp`: the
@@ -600,3 +695,54 @@ pub(crate) mod tests {
 #[cfg(test)]
 #[path = "websocket_net_tests.rs"]
 mod net_tests;
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn percent_escapes_are_decoded() {
+        assert_eq!(percent_decode("a%40b%3Ac"), "a@b:c");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz"), "%zz");
+    }
+
+    async fn fake_proxy(answer: &'static str) -> (u16, tokio::task::JoinHandle<String>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let h = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut got = Vec::new();
+            let mut b = [0u8; 1];
+            while !got.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).await.unwrap();
+                got.push(b[0]);
+            }
+            s.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8(got).unwrap()
+        });
+        (port, h)
+    }
+
+    #[tokio::test]
+    async fn the_tunnel_is_asked_for_with_the_credentials_and_a_refusal_is_an_error() {
+        let (port, h) = fake_proxy("HTTP/1.1 200 Connection established\r\n\r\n").await;
+        let url = url::Url::parse(&format!("http://us%40er:p%3Aw@127.0.0.1:{port}")).unwrap();
+        connect_via(&url, "example.invalid", 443).await.unwrap();
+        let req = h.await.unwrap();
+        assert!(
+            req.starts_with("CONNECT example.invalid:443 HTTP/1.1\r\n"),
+            "{req}"
+        );
+        // base64("us@er:p:w")
+        assert!(
+            req.contains("Proxy-Authorization: Basic dXNAZXI6cDp3\r\n"),
+            "{req}"
+        );
+
+        let (port, _h) = fake_proxy("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await;
+        let url = url::Url::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+        assert!(connect_via(&url, "example.invalid", 443).await.is_err());
+    }
+}

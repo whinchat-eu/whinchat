@@ -399,13 +399,14 @@ async fn within_the_grace_window_an_offline_account_waits_and_sends_when_it_is_b
 async fn a_failed_try_is_repeated_later_and_a_refusal_is_not() {
     let r = rig("sched-retry").await;
     let id = r.add("retry me", T0 + MIN).await;
-    *r.fake.action_error.lock().unwrap() = Some(ErrorKind::Network);
+    // A pause the service asked for: tried again by itself.
+    *r.fake.action_error.lock().unwrap() = Some(ErrorKind::RateLimited);
     r.clock.advance(MIN);
     r.tick().await;
     until_ok("tried", || r.sent().len() == 1).await;
     until_ok("waiting again", || {
         let i = r.items();
-        i.len() == 1 && i[0]["phase"] == "due" && i[0]["reason"] == "network"
+        i.len() == 1 && i[0]["phase"] == "due" && i[0]["reason"] == "rate-limited"
     })
     .await;
     // Not again before the pause is over.
@@ -417,6 +418,19 @@ async fn a_failed_try_is_repeated_later_and_a_refusal_is_not() {
     r.tick().await;
     r.gone(&id).await;
     assert_eq!(r.sent().len(), 2);
+    // A timeout may have come after the service took the message: never repeated by itself.
+    let id = r.add("maybe sent", r.clock.now_ms() + MIN).await;
+    *r.fake.action_error.lock().unwrap() = Some(ErrorKind::Network);
+    r.clock.advance(MIN);
+    r.tick().await;
+    until_ok("uncertain", || r.phase(&id) == "uncertain").await;
+    *r.fake.action_error.lock().unwrap() = None;
+    r.clock.advance(MIN);
+    r.tick().await;
+    r.h.idle().await;
+    assert_eq!(r.sent().len(), 3);
+    r.h.send(Command::Sched(SchedCommand::Cancel { id: id.clone() }));
+    until_ok("removed", || r.items().is_empty()).await;
     // A refusal ends in `failed`, with a notice, and is not repeated.
     let id = r.add("refused", r.clock.now_ms() + MIN).await;
     *r.fake.action_error.lock().unwrap() = Some(ErrorKind::PermissionDenied);
@@ -427,8 +441,8 @@ async fn a_failed_try_is_repeated_later_and_a_refusal_is_not() {
     r.clock.advance(MIN);
     r.tick().await;
     r.h.idle().await;
-    assert_eq!(r.sent().len(), 3);
-    until_ok("notices", || r.sink.sent().len() == 2).await;
+    assert_eq!(r.sent().len(), 4);
+    until_ok("notices", || r.sink.sent().len() >= 3).await;
 }
 
 #[tokio::test]

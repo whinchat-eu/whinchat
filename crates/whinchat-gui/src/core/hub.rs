@@ -888,9 +888,16 @@ impl Inner {
             };
             // A message for an account whose process restarts waits for it (it is
             // shown as pending); it is never dropped, at worst it is marked as failed.
+            // The same rule as for the composer: a conversation set to OpenPGP never gets the
+            // text in the clear.
+            let key = crate::core::state::conv_key(&job.account_key, &job.conversation.0);
+            let text = match inner.pgp_wire_text(&key, &job.text).await {
+                Ok(t) => t,
+                Err(reason) => return inner.pgp_send_failed(&job.local_id, reason),
+            };
             let result = match inner.wait_for_process(&job.account_key).await {
                 Ok(()) => instance
-                    .send_message(&job.account, &job.conversation, &job.text)
+                    .send_message(&job.account, &job.conversation, &text)
                     .await
                     .map_err(|e| e.kind()),
                 Err(kind) => Err(kind),

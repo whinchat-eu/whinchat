@@ -35,25 +35,25 @@ async fn a_fixed_switch_stays_and_says_why() {
         "pol-quantum",
         &[(
             "a.toml",
-            "policy_version = 1\nrequire_quantum_safe = true\n[locked]\nload_external_on_click = false\n",
+            "policy_version = 1\nrequire_quantum_safe = true\n[locked]\nnotification_hide_content = true\n",
         )],
     );
     h.idle().await;
     let s = h.core.snapshot();
-    assert!(s.require_quantum_safe && !s.load_external_on_click);
+    assert!(s.require_quantum_safe && s.notification_hide_content);
     assert!(s.policy_json.contains("require_quantum_safe") && s.policy_json.contains("a.toml"));
     h.send(Command::SetRequireQuantumSafe(false));
-    h.send(Command::SetLoadExternalOnClick(true));
+    h.send(Command::SetNotificationHideContent(false));
     let s = h.core.snapshot();
-    assert!(s.require_quantum_safe && !s.load_external_on_click);
+    assert!(s.require_quantum_safe && s.notification_hide_content);
     assert!(
         s.error_text.contains("managed by your organisation"),
         "{}",
         s.error_text
     );
     // What the policy leaves open still works.
-    h.send(Command::SetNotificationHideContent(true));
-    assert!(h.core.snapshot().notification_hide_content);
+    h.send(Command::SetLoadExternalOnClick(false));
+    assert!(!h.core.snapshot().load_external_on_click);
     // Setting the value the policy fixes anyway is no refusal.
     h.send(Command::ClearError);
     h.send(Command::SetRequireQuantumSafe(true));
@@ -225,7 +225,8 @@ async fn the_update_check_follows_the_policy() {
     h.idle().await;
     assert!(!h.core.snapshot().check_updates && mock.calls() == 0);
 
-    // Forced on: the check is on from the start and cannot be switched off.
+    // A policy can only restrict: forcing the check on is ignored with a warning, and the
+    // check stays off until the person switches it on.
     let mock = updates::Mock::new(vec![Ok("[]".into())]);
     let dir = temp_dir("pol-updates-on");
     let policy = policy_of(
@@ -240,11 +241,11 @@ async fn the_update_check_follows_the_policy() {
         c.policy = policy;
         c.release_provider = Some(m as Arc<dyn crate::core::update::ReleaseProvider>);
     });
-    h.until("on", |s| s.check_updates).await;
-    until_ok("asked", || mock.calls() == 1).await;
-    h.send(Command::SetCheckUpdates(false));
     h.idle().await;
-    assert!(h.core.snapshot().check_updates);
+    assert!(!h.core.snapshot().check_updates);
+    assert_eq!(mock.calls(), 0);
+    h.send(Command::SetCheckUpdates(true));
+    h.until("on", |s| s.check_updates).await;
 }
 
 #[tokio::test]

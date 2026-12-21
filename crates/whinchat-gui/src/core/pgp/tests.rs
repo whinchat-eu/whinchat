@@ -427,7 +427,23 @@ fn sending_with_a_locked_signing_key_asks_for_the_passphrase_and_sends_nothing_b
 }
 
 #[test]
-fn locking_without_a_stored_list_loses_the_keys_for_good() {
+fn a_conversation_set_to_encrypt_never_goes_out_in_the_clear_when_the_keys_are_away() {
+    use crate::core::pgp::Plan;
+    let r = rig();
+    r.pgp.set_enabled(true);
+    r.pgp.set_conv("a|c", true, &[], None);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Encrypt);
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    // The lock took the list: the conversation that was set to encrypt is refused.
+    r.pgp.lock_keys();
+    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse);
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    r.pgp.unlock_keys();
+    assert_eq!(r.pgp.plan("a|c"), Plan::Encrypt);
+}
+
+#[test]
+fn locking_without_a_stored_list_keeps_the_keys_in_memory() {
     let r = rig();
     r.pgp.set_enabled(true);
     r.pgp.import_bytes(
@@ -435,9 +451,10 @@ fn locking_without_a_stored_list_loses_the_keys_for_good() {
         ImportKind::Secret,
         Source::File,
     );
+    // Nowhere else to read them from: wiping would lose them for good.
     r.pgp.lock_keys();
     r.pgp.unlock_keys();
-    assert!(r.view("")["own"].as_array().unwrap().is_empty());
+    assert_eq!(r.view("")["own"].as_array().unwrap().len(), 1);
 }
 
 #[test]

@@ -154,7 +154,8 @@ impl Inner {
     /// pause, the quiet hours, the area and the presence decide as for a message. `Some(hidden)`
     /// says whether the content must stay private; `None` holds the notice back.
     pub(super) fn notify_allows(&self, incoming: &Incoming) -> Option<bool> {
-        let hide = self.read(|s| s.notification_hide_content);
+        // Locked: the title of a conversation is content too.
+        let hide = self.is_locked() || self.read(|s| s.notification_hide_content);
         let (now, offset) = (
             self.notify.clock.now_ms(),
             self.notify.clock.utc_offset_secs(),
@@ -295,6 +296,8 @@ impl Inner {
             TrayEvent::Open => self.show_window(),
             TrayEvent::Lock => self.panic_lock(),
             TrayEvent::Pause(how) => self.notify_command(NotifyCommand::Pause(how.to_string())),
+            // Locked: nobody at the tray changes the status of the accounts.
+            TrayEvent::Focus(_) if self.is_locked() => {}
             TrayEvent::Focus(None) => self.focus_command(crate::core::FocusCommand::End),
             TrayEvent::Focus(Some(i)) => self.focus_quick(i),
             TrayEvent::Quit => {

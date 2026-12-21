@@ -205,10 +205,7 @@ impl Namespace {
         // may read them (to connect), none may change them.
         if op == SecretOp::Get
             && key == "net-proxy-auth"
-            && matches!(
-                self.backend.as_str(),
-                "talk" | "matrix" | "telegram" | "corp"
-            )
+            && matches!(self.backend.as_str(), "talk" | "matrix" | "corp")
         {
             return true;
         }
@@ -387,13 +384,15 @@ mod tests {
         assert!(!first.allows(Get, "teams-tokens:w1"));
         assert!(!first.allows(Get, "teams-tokensx"));
 
-        // The proxy credentials are readable by every backend, never writable.
-        for backend in ["talk", "matrix", "telegram", "corp"] {
+        // The proxy credentials are readable by the backends that use the proxy, never
+        // writable. Telegram (TDLib) does not use it, so it gets nothing.
+        for backend in ["talk", "matrix", "corp"] {
             let ns = Namespace::new(backend, "a1");
             assert!(ns.allows(Get, "net-proxy-auth"));
             assert!(!ns.allows(Set, "net-proxy-auth"));
             assert!(!ns.allows(Delete, "net-proxy-auth"));
         }
+        assert!(!Namespace::new("telegram", "a1").allows(Get, "net-proxy-auth"));
         assert!(!Namespace::new("nope", "a").allows(Get, "net-proxy-auth"));
         assert!(!Namespace::new("talk", "a").allows(Get, "net-proxy-auth2"));
 

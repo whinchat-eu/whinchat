@@ -60,6 +60,7 @@ error-pgp-revoked = Not sent: a key was revoked.
 error-pgp-unknown-recipient = Not sent: a chosen key is no longer in the list.
 error-pgp-no-encryption-key = Not sent: a key cannot be used to encrypt.
 error-pgp-locked = Not sent: your key needs its passphrase or PIN. Enter it and send again.
+error-pgp-unavailable = Not sent: the OpenPGP keys are not available right now (locked, or the key store did not answer). Nothing is sent in the clear.
 error-pgp-too-large = Not sent: the message is too long to encrypt (at most 128 KiB).
 error-pgp-token = Not sent: the GnuPG agent or the token did not sign. Check that it is plugged in and unlocked.
 error-pgp-failed = Not sent: the message could not be encrypted.

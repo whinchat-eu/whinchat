@@ -231,6 +231,15 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
             let Value::Boolean(b) = v else {
                 return Err(format!("`locked.{k}` must be true or false"));
             };
+            // A policy can only restrict: the value that is the safer one is accepted, the
+            // other would switch a protection off or an optional feature on.
+            if *b != crate::restrictive_value(k) {
+                let shown: String = k.chars().take(40).collect();
+                w.push(format!(
+                    "`locked.{shown} = {b}` ignored: a policy can only restrict"
+                ));
+                continue;
+            }
             l.locked.insert(k.clone(), *b);
         }
     }

@@ -549,6 +549,9 @@ fn bad_state(e: &VerificationError, now: SystemTime) -> Signature {
     }
 }
 
+/// How many recipient entries of one message are tried against the own keys.
+const MAX_PKESK_TRIED: usize = 32;
+
 impl DecryptionHelper for Helper<'_> {
     fn decrypt(
         &mut self,
@@ -557,8 +560,10 @@ impl DecryptionHelper for Helper<'_> {
         sym_algo: Option<SymmetricAlgorithm>,
         decrypt: &mut dyn FnMut(Option<SymmetricAlgorithm>, &SessionKey) -> bool,
     ) -> sequoia_openpgp::Result<Option<Cert>> {
-        // Passwords are not offered: only keys decrypt.
-        for pkesk in pkesks {
+        // Passwords are not offered: only keys decrypt. A message names a recipient key once
+        // per recipient; thousands of them would cost one passphrase derivation each, so the
+        // count that is tried is bounded.
+        for pkesk in pkesks.iter().take(MAX_PKESK_TRIED) {
             for (kind, cert) in &self.own {
                 let owner = fp_hex(&cert.fingerprint());
                 for ka in cert.keys() {

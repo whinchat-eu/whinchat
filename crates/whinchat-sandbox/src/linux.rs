@@ -116,8 +116,8 @@ fn harden(p: &Profile) -> Result<(), SandboxError> {
         p.max_open_files,
         Some(p.max_open_files),
     )?;
-    // Soft only; the filter keeps the process from raising it.
-    setrlimit(libc::RLIMIT_AS, p.address_space, None)?;
+    // Soft and hard: a process that may call `prlimit64` (the translator's engine) cannot raise it.
+    setrlimit(libc::RLIMIT_AS, p.address_space, Some(p.address_space))?;
     Ok(())
 }
 

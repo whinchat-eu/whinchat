@@ -46,6 +46,9 @@ struct Inner {
     status: Status,
     /// The panic lock is on: nothing is in memory and nothing is written.
     locked: bool,
+    /// A file exists but the keyring did not answer: it was not read, so nothing is written
+    /// over it. Every access tries to read it again.
+    blocked: bool,
 }
 
 pub struct ContactStore {
@@ -84,6 +87,7 @@ impl ContactStore {
             key: None,
             status: Status::Memory,
             locked: false,
+            blocked: false,
         };
         if let (Some(p), Some(keys)) = (&path, &keys) {
             Self::load(&mut inner, p, keys.as_ref());
@@ -99,6 +103,7 @@ impl ContactStore {
     /// finish, which then takes the place of the old one).
     fn load(inner: &mut Inner, path: &std::path::Path, keys: &dyn KeyStore) {
         let Ok(record) = keys.load(KEY_NAME) else {
+            inner.blocked = std::fs::symlink_metadata(path).is_ok();
             return;
         };
         let mut key = record.as_ref().map(|r| r.key.clone());
@@ -124,6 +129,30 @@ impl ContactStore {
         inner.key = key;
     }
 
+    /// Reads the file again when the keyring did not answer before. `false` while it still does
+    /// not: the caller changes and writes nothing.
+    fn unblocked(&self, inner: &mut Inner) -> bool {
+        if !inner.blocked {
+            return true;
+        }
+        let (Some(path), Some(keys)) = (&self.path, &self.keys) else {
+            return true;
+        };
+        let mut fresh = Inner {
+            book: Book::default(),
+            key: None,
+            status: Status::Memory,
+            locked: false,
+            blocked: false,
+        };
+        Self::load(&mut fresh, path, keys.as_ref());
+        if fresh.blocked {
+            return false;
+        }
+        *inner = fresh;
+        true
+    }
+
     /// The panic lock: writes what changed, then drops the book and the key from memory. Without
     /// a file and a keyring the book exists nowhere else and stays.
     pub fn lock_keys(&self) {
@@ -132,6 +161,11 @@ impl ContactStore {
         }
         self.flush();
         let mut inner = lock(&self.inner);
+        // What could not be written stays (the lock screen covers the window): forgetting it
+        // would lose it.
+        if inner.book.dirty {
+            return;
+        }
         inner.book = Book::default();
         inner.key = None;
         inner.locked = true;
@@ -151,6 +185,7 @@ impl ContactStore {
             key: None,
             status: Status::Memory,
             locked: false,
+            blocked: false,
         };
         Self::load(&mut fresh, path, keys.as_ref());
         *inner = fresh;
@@ -163,7 +198,7 @@ impl ContactStore {
             return false;
         };
         let mut inner = lock(&self.inner);
-        if inner.locked {
+        if inner.locked || !self.unblocked(&mut inner) {
             return false;
         }
         let Some(fresh) = DataKey::generate() else {
@@ -214,8 +249,8 @@ impl ContactStore {
     /// Changes the book; the change is written by the next [`flush`](Self::flush).
     pub fn change<R>(&self, f: impl FnOnce(&mut Book) -> R) -> R {
         let mut inner = lock(&self.inner);
-        if inner.locked {
-            // Locked: the change is not kept (the interface shows only the lock screen).
+        if inner.locked || !self.unblocked(&mut inner) {
+            // Locked (or the file not readable yet): the change is not kept (the interface shows only the lock screen).
             return f(&mut Book::default());
         }
         f(&mut inner.book)
@@ -228,7 +263,7 @@ impl ContactStore {
             return;
         };
         let mut inner = lock(&self.inner);
-        if inner.locked || !inner.book.dirty {
+        if inner.locked || !self.unblocked(&mut inner) || !inner.book.dirty {
             return;
         }
         if inner.key.is_none() {
@@ -283,6 +318,7 @@ impl ContactStore {
         }
         if let Some(keys) = &self.keys {
             let _ = keys.delete(KEY_NAME);
+            let _ = keys.delete(NEXT_KEY_NAME);
         }
     }
 }
@@ -369,6 +405,35 @@ mod tests {
         a.change(|b| b.dirty = true);
         a.flush();
         assert!(path.exists() && a.status() == Status::Stored);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_file_that_was_not_read_because_the_keyring_was_down_is_never_written_over() {
+        let d = dir("blocked");
+        let path = d.join("contacts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = ContactStore::open(Some(path.clone()), Some(keys.clone()));
+        merged(&a);
+        a.flush();
+        let stored = std::fs::read(&path).unwrap();
+        drop(a);
+        // The keyring does not answer at the start: the file is not read.
+        keys.down.store(true, Ordering::SeqCst);
+        let b = ContactStore::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(b.read(|b| b.contacts.len()), 0);
+        // Still down: a change is not kept, nothing is written, no key is replaced.
+        b.change(|b| b.dirty = true);
+        b.flush();
+        assert!(!b.rotate_key());
+        assert_eq!(std::fs::read(&path).unwrap(), stored);
+        // The keyring answers: the file is read first, then changes go on top of it.
+        keys.down.store(false, Ordering::SeqCst);
+        b.change(|b| b.dirty = true);
+        assert_eq!(b.read(|b| b.contacts.len()), 1);
+        b.flush();
+        let c = ContactStore::open(Some(path), Some(keys));
+        assert_eq!(c.read(|b| b.contacts.len()), 1);
         let _ = std::fs::remove_dir_all(d);
     }
 

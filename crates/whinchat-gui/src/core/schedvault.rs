@@ -152,6 +152,12 @@ struct Inner {
     key: Option<DataKey>,
     status: Status,
     counter: u64,
+    /// A file exists but the keyring did not answer: it was not read, so nothing is written
+    /// over it and no blob is swept. Every access tries to read it again.
+    blocked: bool,
+    /// The panic lock took the items out of memory: nothing is written or rotated until
+    /// [`Scheduled::reload`].
+    locked: bool,
 }
 
 /// The scheduled messages of all accounts.
@@ -389,18 +395,24 @@ impl Scheduled {
             key: None,
             status: Status::Memory,
             counter: 0,
+            blocked: false,
+            locked: false,
         };
         let (Some(p), Some(b), Some(keys)) = (index, blobs, keys) else {
             return inner;
         };
         recover_rotation(p, b, keys);
         let Ok(record) = keys.load(KEY_NAME) else {
+            inner.blocked = std::fs::symlink_metadata(p).is_ok();
             return inner;
         };
         let floor = record.as_ref().map_or(0, |r| r.counter);
         let key = record.map(|r| r.key);
         inner.status = Status::Stored;
         inner.counter = floor;
+        // Blobs are swept only when the index was read (or there is none): a failed read must
+        // not cost the files it names.
+        let mut readable = true;
         if let Some(bytes) = fsutil::read_bytes_bounded(p, MAX_FILE_BYTES) {
             let opened = key
                 .as_ref()
@@ -412,7 +424,10 @@ impl Scheduled {
                         .map(|f| (counter, f))
                 });
             match opened {
-                Some((counter, _)) if counter < floor => inner.status = Status::RolledBack,
+                Some((counter, _)) if counter < floor => {
+                    inner.status = Status::RolledBack;
+                    readable = false;
+                }
                 Some((counter, f)) => {
                     inner.counter = counter;
                     let mut seen = HashSet::new();
@@ -426,16 +441,41 @@ impl Scheduled {
                     // Sending became uncertain: written at the next flush.
                     inner.dirty = inner.items.iter().any(|i| i.phase == Phase::Uncertain);
                 }
-                None => inner.status = Status::Unreadable,
+                None => {
+                    inner.status = Status::Unreadable;
+                    readable = false;
+                }
             }
+        } else if p.exists() {
+            readable = false;
         }
         inner.key = key;
-        sweep(b, &inner.items);
+        if readable {
+            sweep(b, &inner.items);
+        }
         inner
     }
 
     pub fn status(&self) -> Status {
         lock(&self.inner).status
+    }
+
+    /// Reads the file again when the keyring did not answer before. `false` while it still does
+    /// not: the caller changes and writes nothing.
+    fn unblocked(&self, inner: &mut Inner) -> bool {
+        if !inner.blocked {
+            return true;
+        }
+        let fresh = Self::read_state(
+            self.index.as_deref(),
+            self.blobs.as_deref(),
+            self.keys.as_deref(),
+        );
+        if fresh.blocked {
+            return false;
+        }
+        *inner = fresh;
+        true
     }
 
     /// Reads the items from the file again (after [`Scheduled::forget_memory`]).
@@ -453,12 +493,17 @@ impl Scheduled {
     /// first, then the texts are zeroised and the key is dropped. File and keyring entry stay.
     #[allow(dead_code)] // called by the panic lock
     pub fn forget_memory(&self) {
-        self.flush();
+        // What could not be written stays (the lock screen covers the window): forgetting it
+        // would lose it.
+        if !self.flush() {
+            return;
+        }
         let mut inner = lock(&self.inner);
         for mut i in inner.items.drain(..) {
             zeroize::Zeroize::zeroize(&mut i.text);
         }
         inner.key = None;
+        inner.locked = true;
     }
 
     /// Forgets everything: the items, the index, the blobs and the key in the keyring.
@@ -512,6 +557,12 @@ impl Scheduled {
             return true;
         };
         let mut inner = lock(&self.inner);
+        if inner.locked {
+            return true;
+        }
+        if !self.unblocked(&mut inner) {
+            return false;
+        }
         if !inner.dirty {
             return true;
         }
@@ -580,6 +631,9 @@ impl Scheduled {
     /// error the caller drops the files ([`Scheduled::drop_files`]).
     pub fn insert(&self, item: Item) -> Result<(), StoreError> {
         let mut inner = lock(&self.inner);
+        if inner.locked || !self.unblocked(&mut inner) {
+            return Err(StoreError::Io);
+        }
         if inner.items.len() >= sched::MAX_ITEMS {
             return Err(StoreError::TooMany);
         }
@@ -738,6 +792,11 @@ impl Scheduled {
             return Err(RotateError::NotStored);
         };
         let mut inner = lock(&self.inner);
+        // Locked (the items are not in memory) or not read yet: rotating now would seal an
+        // empty list over the real one.
+        if inner.locked || !self.unblocked(&mut inner) {
+            return Err(RotateError::Failed);
+        }
         let old = self.key_of(&mut inner).ok_or(RotateError::Failed)?;
         let fresh = DataKey::generate().ok_or(RotateError::Failed)?;
         let counter = inner.counter.saturating_add(1);
@@ -805,15 +864,17 @@ impl Scheduled {
         for (from, to) in &made {
             let _ = std::fs::rename(to, from);
         }
+        // The files are under the new key now, so memory follows even if the keyring entry
+        // does not (a later write must use the key that opens the files).
+        inner.key = Some(fresh);
+        inner.counter = counter;
+        inner.dirty = false;
+        inner.status = Status::Stored;
         if keys.store(KEY_NAME, &record).is_err() {
             // `open` finishes this at the next start (the next key is still there).
             return Err(RotateError::Failed);
         }
         let _ = keys.delete(NEXT_KEY_NAME);
-        inner.key = Some(fresh);
-        inner.counter = counter;
-        inner.dirty = false;
-        inner.status = Status::Stored;
         Ok(())
     }
 }

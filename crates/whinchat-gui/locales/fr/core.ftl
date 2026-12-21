@@ -62,6 +62,7 @@ error-pgp-revoked = Non envoyé : une clé a été révoquée.
 error-pgp-unknown-recipient = Non envoyé : une clé choisie n'est plus dans la liste.
 error-pgp-no-encryption-key = Non envoyé : une clé ne peut pas servir à chiffrer.
 error-pgp-locked = Non envoyé : votre clé a besoin de sa phrase secrète ou de son code PIN. Saisissez-la et renvoyez.
+error-pgp-unavailable = Non envoyé : les clés OpenPGP ne sont pas disponibles pour le moment (verrouillées, ou le trousseau n’a pas répondu). Rien n’est envoyé en clair.
 error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré (128 Kio au plus).
 error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifiez qu'il est branché et déverrouillé.
 error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.

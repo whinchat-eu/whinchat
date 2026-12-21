@@ -9,7 +9,7 @@ use std::sync::Arc;
 use whinchat_protocol::{DataCategory, ErrorKind, OutgoingMessage, TrafficRecord};
 
 use super::Inner;
-use crate::core::pgp::Pgp;
+use crate::core::pgp::{Pgp, Plan};
 use crate::core::state::{State, now_ms};
 
 impl Inner {
@@ -41,8 +41,10 @@ impl Inner {
         key: &str,
         text: &str,
     ) -> Result<String, &'static str> {
-        if !self.pgp.encrypts(key) {
-            return Ok(text.to_string());
+        match self.pgp.plan(key) {
+            Plan::Plain => return Ok(text.to_string()),
+            Plan::Refuse => return Err(crate::core::pgp::SendError::Unavailable.key()),
+            Plan::Encrypt => {}
         }
         self.pgp
             .encrypt_message(key, text)
@@ -64,7 +66,7 @@ impl Inner {
         key: &str,
         out: OutgoingMessage,
     ) -> Result<OutgoingMessage, &'static str> {
-        if !self.pgp.encrypts(key) {
+        if self.pgp.plan(key) == Plan::Plain {
             return Ok(out);
         }
         let text = self.pgp_wire_text(key, &out.text).await?;

@@ -336,7 +336,12 @@ impl Inner {
             (rotate, std::mem::take(&mut *lock(&self.privlock.resume)))
         };
         lock(&self.privlock.texts).unlock = "";
-        // The stores first, then the lock flag: nothing reads a half loaded store.
+        // The stores first, then the lock flag: nothing reads a half loaded store. The other
+        // features read their files before a rotation (below) can run.
+        let hooks: Vec<LockHook> = lock(&self.privlock.hooks).clone();
+        for h in hooks {
+            h(LockEvent::Unlocked);
+        }
         self.drafts.unlock();
         match &self.cache {
             Some(w) => {
@@ -350,10 +355,6 @@ impl Inner {
             }
             None if rotate => self.rotate_keys(),
             None => {}
-        }
-        let hooks: Vec<LockHook> = lock(&self.privlock.hooks).clone();
-        for h in hooks {
-            h(LockEvent::Unlocked);
         }
         self.privlock.locked.store(false, Ordering::SeqCst);
         for key in resume.disconnected {

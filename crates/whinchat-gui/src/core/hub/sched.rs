@@ -117,8 +117,14 @@ pub(super) fn classify(kind: ErrorKind) -> Class {
 /// Why a send did not happen.
 enum RunError {
     Backend(ErrorKind),
+    /// The send itself failed. After a timeout or a server error nobody knows whether the
+    /// message arrived, so it is never repeated by itself.
+    Sent(ErrorKind),
     /// The sealed copy of a file does not open, or the staging folder is not there.
     File,
+    /// The conversation is set to OpenPGP and the text could not be encrypted, or the files
+    /// cannot go in it: nothing is sent in the clear.
+    Pgp,
     /// The files are too big for the account now.
     Limit,
 }
@@ -562,7 +568,15 @@ impl Inner {
                 let _ = tokio::task::spawn_blocking(move || inner.sched.store.remove(&id)).await;
                 self.sched_notify(&item, true);
             }
-            Err(RunError::Backend(kind)) => match classify(kind) {
+            Err(RunError::Sent(kind @ (ErrorKind::Network | ErrorKind::Service))) => {
+                let reason = if kind == ErrorKind::Network {
+                    "network"
+                } else {
+                    "service"
+                };
+                self.sched_stop(id, Phase::Uncertain, reason, &item).await;
+            }
+            Err(RunError::Backend(kind) | RunError::Sent(kind)) => match classify(kind) {
                 Class::Retry(reason) => {
                     let again = self.sched.now() + model::RETRY_MS;
                     self.sched.store.update(id, |i| {
@@ -576,6 +590,7 @@ impl Inner {
                 Class::Failed(reason) => self.sched_stop(id, Phase::Failed, reason, &item).await,
             },
             Err(RunError::File) => self.sched_stop(id, Phase::Failed, "file", &item).await,
+            Err(RunError::Pgp) => self.sched_stop(id, Phase::Failed, "pgp", &item).await,
             Err(RunError::Limit) => self.sched_stop(id, Phase::Failed, "too-big", &item).await,
         }
         (self.on_change)();
@@ -628,10 +643,15 @@ impl Inner {
                     reply_to: reply,
                     mentions,
                 };
+                let key = crate::core::state::conv_key(&item.account, &item.conversation);
+                let message = self
+                    .pgp_outgoing(&key, message)
+                    .await
+                    .map_err(|_| RunError::Pgp)?;
                 t.instance
                     .send_message_with(&t.account, &t.conversation, &message)
                     .await
-                    .map_err(|e| RunError::Backend(e.kind()))?;
+                    .map_err(|e| RunError::Sent(e.kind()))?;
             } else {
                 let at = (part - u32::from(has_text)) as usize;
                 let file = item.files.get(at).cloned().ok_or(RunError::File)?;
@@ -655,6 +675,11 @@ impl Inner {
         let limit = t.caps.max_attachment_bytes.min(MAX_ATTACHMENT_BYTES);
         if !t.caps.attachments || file.size > limit {
             return Err(RunError::Limit);
+        }
+        // Files are not encrypted by OpenPGP: none goes into a conversation that is meant to be.
+        let key = crate::core::state::conv_key(&item.account, &item.conversation);
+        if self.pgp.plan(&key) != crate::core::pgp::Plan::Plain {
+            return Err(RunError::Pgp);
         }
         let staging = self.sched_staging(&item.account);
         let (store, f) = (self.sched.store.clone(), file.clone());
@@ -680,7 +705,7 @@ impl Inner {
             .await;
         // The staged copy goes now, whatever came out.
         drop(prepared);
-        sent.map_err(|e| RunError::Backend(e.kind()))
+        sent.map_err(|e| RunError::Sent(e.kind()))
     }
 
     // ---- notices ----

@@ -295,6 +295,9 @@ fn translator_denied(engine: bool) -> Rules {
             libc::SYS_socketpair,
             libc::SYS_kill,
             libc::SYS_tkill,
+            libc::SYS_tgkill,
+            libc::SYS_rt_sigqueueinfo,
+            libc::SYS_rt_tgsigqueueinfo,
             libc::SYS_pidfd_open,
             libc::SYS_pidfd_send_signal,
             libc::SYS_pidfd_getfd,
@@ -540,6 +543,9 @@ mod tests {
         for nr in [
             libc::SYS_kill,
             libc::SYS_tkill,
+            libc::SYS_tgkill,
+            libc::SYS_rt_sigqueueinfo,
+            libc::SYS_rt_tgsigqueueinfo,
             libc::SYS_pidfd_open,
             libc::SYS_socketpair,
         ] {

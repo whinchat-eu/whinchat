@@ -391,7 +391,7 @@ impl Inner {
         );
         // Files are not encrypted by this feature: it does not send them in a conversation
         // that is meant to be encrypted.
-        if self.pgp.encrypts(&conv_key(account, conversation)) {
+        if self.pgp.plan(&conv_key(account, conversation)) != crate::core::pgp::Plan::Plain {
             return self.update(|s| s.set_error_key("error-pgp-files"));
         }
         let id = self.update(|s| s.begin_upload(account, conversation, &name, 0));

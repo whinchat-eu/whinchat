@@ -183,6 +183,16 @@ pub fn path_beside(drafts: &Option<PathBuf>) -> Option<PathBuf> {
 }
 
 impl Store {
+    /// The list has a file and a keyring (it can be read again after the lock).
+    pub fn persistent(&self) -> bool {
+        self.path.is_some() && self.keys.is_some()
+    }
+
+    /// A file exists but the keyring did not answer, so nothing is known about it.
+    pub fn is_blocked(&self) -> bool {
+        self.blocked
+    }
+
     pub fn open(path: Option<PathBuf>, keys: Option<Arc<dyn KeyStore>>) -> (Self, File, Status) {
         let mut store = Self {
             path,

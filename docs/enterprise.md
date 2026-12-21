@@ -86,14 +86,16 @@ require_quantum_safe = true
 | `locked.<key>` | The value is fixed. The setting is shown disabled with the note "Managed by your organisation". |
 
 The settings that can be locked are `require_quantum_safe`, `plugins_enabled`,
-`check_updates`, `load_external_on_click` and `notification_hide_content`.
-Locking `require_quantum_safe` to `false` or `plugins_enabled` to `true` has no
-effect beyond fixing the person's own setting; the dedicated keys above
-(`require_quantum_safe = true`, `plugins = "forbidden"`) always win over
-`[locked]`.
+`check_updates`, `load_external_on_click` and `notification_hide_content`. A policy
+can only restrict, so only the safer value is accepted: `require_quantum_safe`,
+`load_external_on_click` and `notification_hide_content` can be locked to `true`;
+`plugins_enabled` and `check_updates` (both off by default) can be locked to
+`false`. The other value is ignored with a warning in the policy view. The
+dedicated keys above (`require_quantum_safe = true`, `plugins = "forbidden"`) always
+win over `[locked]`.
 
-Forcing the update check on or off through `[locked] check_updates` is stored in
-the update state file as well as shown in the setting, because that is where the
+Forcing the update check off through `[locked] check_updates` is stored in the
+update state file as well as shown in the setting, because that is where the
 check reads its switch. Removing the policy therefore leaves the last forced
 value until the person changes it. The other forced values are only applied
 while the policy is present: the person's own choice stays in the settings file

@@ -328,6 +328,16 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "models",
     "ai.json",
     "ai-models.json",
+    "contacts.bin",
+    "quick.bin",
+    "pgp-keys.bin",
+    "privacy.json",
+    "link-previews.json",
+    "crash-reports.json",
+    "crash-reports",
+    "running.marker",
+    "netconf.json",
+    "trust",
     "gui.json",
     "gui-accounts.json",
     "traffic.jsonl",
@@ -340,7 +350,16 @@ fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return true;
     };
-    NOT_THE_FIRST_ACCOUNTS.contains(&name)
+    // A set-aside or half-written copy of a file belongs to the same owner.
+    let mut base = name;
+    while let Some(rest) = [".unreadable", ".tmp", ".rejected", ".bak", ".new"]
+        .iter()
+        .find_map(|s| base.strip_suffix(s))
+    {
+        base = rest;
+    }
+    NOT_THE_FIRST_ACCOUNTS.contains(&base)
+        || NOT_THE_FIRST_ACCOUNTS.contains(&name)
         || name.contains(".pre-migration-")
         || name.starts_with(".layout")
 }
@@ -591,10 +610,22 @@ mod tests {
             "traffic.jsonl",
             "scheduled.bin",
             "rules.json",
+            "contacts.bin",
+            "quick.bin",
+            "pgp-keys.bin",
+            "privacy.json",
+            "link-previews.json",
+            "crash-reports.json",
+            "netconf.json",
+            "running.marker",
+            "pgp-keys.bin.unreadable",
+            "contacts.bin.tmp",
         ] {
             std::fs::write(base.join(f), "x").unwrap();
         }
-        std::fs::create_dir_all(base.join("scheduled")).unwrap();
+        for d in ["scheduled", "crash-reports", "trust"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
         let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
         let setup = HostSetup {
             backend: "corp".into(),
@@ -621,10 +652,22 @@ mod tests {
             "traffic.jsonl",
             "scheduled.bin",
             "rules.json",
+            "contacts.bin",
+            "quick.bin",
+            "pgp-keys.bin",
+            "privacy.json",
+            "link-previews.json",
+            "crash-reports.json",
+            "netconf.json",
+            "running.marker",
+            "pgp-keys.bin.unreadable",
+            "contacts.bin.tmp",
         ] {
             assert!(!p.rw_files.contains(&base.join(name)), "{name}");
         }
-        assert!(!p.rw_dirs.contains(&base.join("scheduled")));
+        for name in ["scheduled", "crash-reports", "trust"] {
+            assert!(!p.rw_dirs.contains(&base.join(name)), "{name}");
+        }
         assert!(
             ![&p.rw_dirs, &p.rw_files]
                 .iter()

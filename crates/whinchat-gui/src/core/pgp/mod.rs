@@ -35,7 +35,7 @@ use zeroize::Zeroizing;
 
 pub use fetch::{FetchError, Fetcher, Https};
 pub use keys::ImportKind;
-pub use send::SendError;
+pub use send::{Plan, SendError};
 pub use store::{Config, Status, path_beside};
 pub use view::RowView;
 
@@ -181,6 +181,11 @@ pub(crate) struct Shared {
     busy: bool,
     /// The panic lock took the key list out of memory; `unlock_keys` reads it again.
     locked: bool,
+    /// The conversations that were set to encrypt when the lock came (names only, no key):
+    /// while locked, nothing is sent in them in the clear.
+    known: HashSet<String>,
+    /// The lock took the key list out of memory (it is on disk); otherwise it was kept.
+    wiped: bool,
 }
 
 /// A host that was contacted, for the traffic log: `(host, feature, bytes out, bytes in)`.
@@ -256,6 +261,8 @@ impl Pgp {
                 prompt: None,
                 busy: false,
                 locked: false,
+                known: HashSet::new(),
+                wiped: false,
             }),
             enabled: AtomicBool::new(enabled),
             net_forbidden: AtomicBool::new(false),
@@ -340,11 +347,25 @@ impl Pgp {
         {
             let mut g = self.lock();
             Self::forget(&mut g);
-            g.file.ring.wipe();
-            g.file = File::new();
+            if !g.locked {
+                g.known = g
+                    .file
+                    .conv
+                    .iter()
+                    .filter(|(_, c)| c.enabled)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+            }
+            // Without a stored file (no keyring) the keys exist nowhere else: wiping them would
+            // lose them for good, so they stay in memory behind the lock screen.
+            g.wiped = g.store.persistent();
+            if g.wiped {
+                g.file.ring.wipe();
+                g.file = File::new();
+                self.enabled.store(false, Ordering::Relaxed);
+            }
             g.locked = true;
             g.notice = None;
-            self.enabled.store(false, Ordering::Relaxed);
         }
         self.changed();
     }
@@ -356,10 +377,13 @@ impl Pgp {
             if !g.locked {
                 return;
             }
-            let (file, status) = g.store.reload();
-            self.enabled.store(file.config.enabled, Ordering::Relaxed);
-            g.file = file;
-            g.status = status;
+            if g.wiped {
+                let (file, status) = g.store.reload();
+                self.enabled.store(file.config.enabled, Ordering::Relaxed);
+                g.file = file;
+                g.status = status;
+            }
+            g.wiped = false;
             g.locked = false;
         }
         self.changed();
@@ -379,6 +403,10 @@ impl Pgp {
     }
 
     fn put(g: &mut Shared, hash: &str, entry: Entry) {
+        // A result that was under way when the lock came is dropped, not shown later.
+        if g.locked {
+            return;
+        }
         let size = match &entry {
             Entry::Done { text, .. } => text.len(),
             _ => 0,
@@ -464,7 +492,7 @@ impl Pgp {
     pub fn provide_secret(&self, fingerprint: &str, secret: &str) {
         {
             let mut g = self.lock();
-            if secret.is_empty() || secret.len() > 1024 {
+            if g.locked || secret.is_empty() || secret.len() > 1024 {
                 return;
             }
             g.secrets.insert(

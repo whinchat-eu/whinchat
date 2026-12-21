@@ -369,6 +369,8 @@ impl NetConf {
         ];
         match &self.proxy {
             ProxyMode::System => Vec::new(),
+            // Every address goes to a proxy that does not exist; the exceptions and a
+            // catch-all of the surroundings must not lead around it.
             ProxyMode::Blocked => ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
                 .iter()
                 .map(|k| {
@@ -377,6 +379,11 @@ impl NetConf {
                         Some("http://proxy-setting-invalid.invalid:9".to_string()),
                     )
                 })
+                .chain(
+                    ["ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"]
+                        .iter()
+                        .map(|k| (*k, None)),
+                )
                 .collect(),
             ProxyMode::Direct => ALL.iter().map(|k| (*k, None)).collect(),
             ProxyMode::Manual {

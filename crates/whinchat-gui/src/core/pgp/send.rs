@@ -15,6 +15,15 @@ use zeroize::Zeroizing;
 use super::keys::code;
 use super::{Entry, Pgp, Prompt, Snapshot, hash_of};
 
+/// What a send in a conversation does about encryption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    Plain,
+    Encrypt,
+    /// Nothing is sent: it cannot be told whether the text may go in the clear.
+    Refuse,
+}
+
 /// Why a message was not encrypted. Each has a translated sentence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendError {
@@ -33,6 +42,8 @@ pub enum SendError {
     TooLarge,
     Token,
     Failed,
+    /// The key list is not available (locked, unreadable, keyring not answering).
+    Unavailable,
 }
 
 impl SendError {
@@ -51,6 +62,7 @@ impl SendError {
             Self::TooLarge => "error-pgp-too-large",
             Self::Token => "error-pgp-token",
             Self::Failed => "error-pgp-failed",
+            Self::Unavailable => "error-pgp-unavailable",
         }
     }
 }
@@ -74,8 +86,36 @@ fn map(e: &Error) -> SendError {
 
 impl Pgp {
     /// Whether messages of this conversation are encrypted.
+    #[cfg(test)]
     pub fn encrypts(&self, conv: &str) -> bool {
-        self.enabled() && self.lock().file.conv.get(conv).is_some_and(|c| c.enabled)
+        self.plan(conv) == Plan::Encrypt
+    }
+
+    /// What a send in this conversation must do. When it is not known whether the
+    /// conversation is meant to be encrypted (the panic lock took the key list, the keyring did
+    /// not answer, the file did not open), the text is never sent in the clear.
+    pub fn plan(&self, conv: &str) -> Plan {
+        let g = self.lock();
+        if g.locked {
+            return if g.known.contains(conv) {
+                Plan::Refuse
+            } else {
+                Plan::Plain
+            };
+        }
+        if g.store.is_blocked()
+            || matches!(
+                g.status,
+                super::store::Status::Unreadable | super::store::Status::RolledBack
+            )
+        {
+            return Plan::Refuse;
+        }
+        if self.enabled() && g.file.conv.get(conv).is_some_and(|c| c.enabled) {
+            Plan::Encrypt
+        } else {
+            Plan::Plain
+        }
     }
 
     /// The armored message for `text`, for the conversation `conv`.

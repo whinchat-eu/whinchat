@@ -35,6 +35,13 @@ pub const LOCKABLE: &[&str] = &[
     "notification_hide_content",
 ];
 
+/// The only value a policy may fix a setting to: the one that protects more or keeps an
+/// optional feature off. (`plugins_enabled` and `check_updates` are off by default.)
+#[must_use]
+pub fn restrictive_value(key: &str) -> bool {
+    !matches!(key, "plugins_enabled" | "check_updates")
+}
+
 /// The backends a policy can name.
 pub const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram"];
 
