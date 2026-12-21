@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Writes the CycloneDX software bill of materials of a version: one JSON document per shipped
-# binary (whinchat, whinchat-host, whinchat-decoder, whinchat-plugin-host, whinchat-cli),
+# binary (whinchat, whinchat-host, whinchat-decoder, whinchat-plugin-host, whinchat-translate,
+# whinchat-cli),
 # made from Cargo.lock with cargo-cyclonedx, and one archive of them.
 #
 #   scripts/make-sbom.sh VERSION [--out DIR]
@@ -21,7 +22,7 @@
 set -euo pipefail
 
 CYCLONEDX_VERSION=0.5.10
-BINARIES=(whinchat whinchat-host whinchat-decoder whinchat-plugin-host whinchat-cli)
+BINARIES=(whinchat whinchat-host whinchat-decoder whinchat-plugin-host whinchat-translate whinchat-cli)
 # cargo-cyclonedx names the file after the binary target; the GUI's target is `whinchat`.
 usage() { echo "usage: $0 VERSION [--out DIR]" >&2; exit 2; }
 VERSION=${1:-}; [ -n "$VERSION" ] || usage; shift

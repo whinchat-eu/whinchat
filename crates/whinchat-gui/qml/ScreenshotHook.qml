@@ -40,6 +40,9 @@ Item {
         case "addAccount": window.openAddAccount(); break
         case "quickSwitcher": window.openQuickSwitcher(); break
         case "shortcutHelp": window.openShortcutHelp(); break
+        default:
+            if (name.startsWith("settings:"))
+                window.openSettings(name.slice(9))
         }
     }
 

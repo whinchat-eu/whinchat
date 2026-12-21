@@ -105,6 +105,9 @@ pub mod qobject {
         #[cxx_name = "themeJson"]
         fn theme_json(self: &App, id: &QString) -> QString;
         #[qinvokable]
+        #[cxx_name = "versionText"]
+        fn version_text(self: &App) -> QString;
+        #[qinvokable]
         #[cxx_name = "trArgs"]
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
         #[qinvokable]
@@ -607,6 +610,15 @@ impl qobject::App {
     pub fn tr(&self, key: &QString, _revision: i32) -> QString {
         let text = super::core().map_or_else(|| key.to_string(), |c| c.tr(&key.to_string(), None));
         q(&text)
+    }
+
+    /// The version and build of this program, as `--version` prints them.
+    pub fn version_text(&self) -> QString {
+        q(&format!(
+            "{} ({})",
+            env!("CARGO_PKG_VERSION"),
+            env!("WHINCHAT_BUILD_ID")
+        ))
     }
 
     /// The JSON text of a built-in theme; empty for an unknown name.

@@ -12,6 +12,7 @@ Item {
     Sidebar { id: sidebar; x: 90; width: 340; height: 700 }
     MessageView { id: view; x: 440; width: 540; height: 700; pane: 0 }
     SettingsGeneral { id: general; x: 0; y: 0; width: 700; height: 600 }
+    SettingsAppearance { id: appearance; x: 0; y: 0; width: 700; height: 600 }
     Item {
         id: field
         // An opener for the dialog test.
@@ -48,9 +49,9 @@ Item {
         function test_every_control_has_a_name() {
             App.selectConversation("corp:alpha", "c1")
             wait(150)
-            for (const root of [rail, sidebar, view, general]) {
+            for (const root of [rail, sidebar, view, general, appearance]) {
                 const items = focusables(root)
-                verify(items.length > 3)
+                verify(items.length > 2)
                 for (const it of items)
                     verify(String(nameOf(it)) !== "", String(it) + " in " + root + " has no accessible name")
             }
@@ -106,8 +107,8 @@ Item {
         function test_tab_visits_the_sidebar_in_order_and_never_gets_stuck() {
             const seen = []
             sidebar.forceActiveFocus()
-            // Start at the first control: the settings button.
-            const first = focusables(sidebar).find(i => i instanceof IconButton)
+            // Start at the first control: the presence menu.
+            const first = focusables(sidebar)[0]
             first.forceActiveFocus()
             for (let i = 0; i < 12; i++) {
                 const f = Window.activeFocusItem

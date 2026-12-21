@@ -3,12 +3,25 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// The settings: general, accounts, areas, security, privacy, backup and the connection log.
-// A list of pages on the left (a row of buttons above on narrow windows).
+// The settings, in categories (a list on the left, a row of buttons above on narrow
+// windows); a category with more than one page shows them as tabs above the page.
 Popup {
     id: root
-    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "rules", "security", "privacy", "cache", "pgp", "plugins", "network", "policy", "support", "snippets", "crash", "translation", "summary", "backup", "connections"]
+    // The order of the pages is the order of the StackLayout below.
+    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "rules", "security", "privacy", "cache", "pgp", "plugins", "network", "policy", "support", "snippets", "crash", "translation", "summary", "backup", "connections", "appearance"]
+    // Each page is in exactly one category; the first page opens with its category.
+    readonly property var categories: [
+        { id: "general", pages: ["general", "snippets", "backup"] },
+        { id: "accounts", pages: ["accounts", "areas"] },
+        { id: "notifications", pages: ["notifications", "focus", "alarm", "rules"] },
+        { id: "privacy", pages: ["security", "privacy", "cache", "pgp", "crash"] },
+        { id: "appearance", pages: ["appearance"] },
+        { id: "ai", pages: ["translation", "summary"] },
+        { id: "plugins", pages: ["plugins"] },
+        { id: "advanced", pages: ["network", "policy", "connections", "support"] }
+    ]
     property string page: "general"
+    readonly property var category: categories.find(c => c.pages.indexOf(page) >= 0) || categories[0]
     readonly property bool compact: width < 640
     signal addAccountRequested
     signal contactsRequested
@@ -39,6 +52,7 @@ Popup {
         close()
     }
 
+    onOpened: nav.positionViewAtIndex(nav.currentIndex, ListView.Contain)
     modal: true
     focus: true
     anchors.centerIn: Overlay.overlay
@@ -90,28 +104,57 @@ Popup {
             ListView {
                 id: nav
                 orientation: root.compact ? ListView.Horizontal : ListView.Vertical
-                model: root.pages
+                model: root.categories
+                currentIndex: root.categories.indexOf(root.category)
+                // Keep the chosen category in view (the row scrolls on narrow windows).
+                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
                 spacing: Theme.s1
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 Layout.fillWidth: root.compact
                 Layout.fillHeight: !root.compact
-                Layout.preferredWidth: root.compact ? -1 : 190
+                Layout.row: 0
+                Layout.column: 0
+                Layout.rowSpan: root.compact ? 1 : 2
+                Layout.preferredWidth: root.compact ? -1 : 210
                 Layout.preferredHeight: root.compact ? Theme.control : -1
                 Accessible.role: Accessible.PageTabList
                 Accessible.name: App.tr("settings-title", App.revision)
                 delegate: ChoiceButton {
-                    required property string modelData
+                    required property var modelData
                     height: Theme.control
                     width: root.compact ? implicitWidth : ListView.view.width
-                    label: App.tr("settings-page-" + modelData, App.revision)
-                    on: root.page === modelData
+                    label: App.tr("settings-cat-" + modelData.id, App.revision)
+                    on: root.category.id === modelData.id
                     Accessible.role: Accessible.PageTab
-                    onClicked: root.page = modelData
+                    onClicked: root.page = modelData.pages[0]
+                }
+            }
+            // The pages of the category; hidden when it has only one.
+            Flow {
+                objectName: "settingsTabs"
+                visible: root.category.pages.length > 1
+                spacing: Theme.s1
+                Layout.row: root.compact ? 1 : 0
+                Layout.column: root.compact ? 0 : 1
+                Layout.fillWidth: true
+                Accessible.role: Accessible.PageTabList
+                Accessible.name: App.tr("settings-cat-" + root.category.id, App.revision)
+                Repeater {
+                    model: root.category.pages
+                    delegate: ChoiceButton {
+                        required property string modelData
+                        label: App.tr("settings-page-" + modelData, App.revision)
+                        on: root.page === modelData
+                        Accessible.role: Accessible.PageTab
+                        onClicked: root.page = modelData
+                    }
                 }
             }
             StackLayout {
                 currentIndex: Math.max(0, root.pages.indexOf(root.page))
+                Layout.row: root.compact ? 2 : 1
+                Layout.column: root.compact ? 0 : 1
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 SettingsGeneral {}
@@ -164,6 +207,7 @@ Popup {
                 }
                 SettingsBackup {}
                 TrafficLog {}
+                SettingsAppearance {}
             }
         }
     }

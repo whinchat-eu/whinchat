@@ -62,6 +62,18 @@ Item {
             compare(calls("start")[0].args[0], "work")
             verify(button(focusPage, "End focus") !== null)
         }
+        function test_do_not_disturb_with_policy_all_says_only_the_alarm_arrives() {
+            const hint = () => all(focusPage, it => it.objectName === "policyHint" && it.visible)[0].text
+            Focus.profiles = [Object.assign({}, Focus.profiles[0], { presence: "busy", policy: "all" })]
+            wait(50)
+            compare(hint(), App.tr("focus-policy-hint-all", 0))
+            Focus.profiles = [Object.assign({}, Focus.profiles[0], { presence: "dnd", policy: "all" })]
+            wait(50)
+            compare(hint(), App.tr("focus-policy-hint-all-dnd", 0))
+            Focus.profiles = [Object.assign({}, Focus.profiles[0], { presence: "dnd", policy: "none" })]
+            wait(50)
+            compare(hint(), App.tr("focus-policy-hint-none", 0))
+        }
         function test_page_makes_a_new_profile() {
             const b = button(focusPage, "New profile")
             verify(b !== null)

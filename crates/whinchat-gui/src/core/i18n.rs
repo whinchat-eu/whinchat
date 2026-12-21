@@ -157,20 +157,29 @@ mod tests {
     }
 
     #[test]
-    fn french_texts_use_vous_and_mark_the_machine_translation() {
+    fn french_texts_use_tu_and_mark_the_machine_translation() {
         let fr = localizer("fr");
         for k in [
             "error-session-expired",
             "error-network",
             "error-permission-denied",
         ] {
-            let t = fr.tr(k);
-            assert!(!t.contains(" tu ") && !t.contains("Ton "), "{t}");
+            let t = fr.tr(k).to_lowercase();
+            assert!(!t.contains("vous") && !t.contains("votre"), "{t}");
         }
         for f in ["core", "gui"] {
             let p = format!("{}/locales/fr/{f}.ftl", env!("CARGO_MANIFEST_DIR"));
             let text = std::fs::read_to_string(p).unwrap();
             assert!(text.starts_with("# Machine translated"), "{f}");
+            // No text addresses the person formally ("rendez-vous" is a noun).
+            for l in text.lines().filter(|l| !l.starts_with('#')) {
+                let l = l.to_lowercase().replace("rendez-vous", "");
+                assert!(
+                    !l.split(|c: char| !c.is_alphabetic())
+                        .any(|w| matches!(w, "vous" | "votre" | "vos" | "veuillez")),
+                    "{f}: {l}"
+                );
+            }
             // Every group heading says so, too.
             for h in text.lines().filter(|l| l.starts_with("## ")) {
                 assert!(h.starts_with("## Machine translated"), "{h}");

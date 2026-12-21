@@ -133,7 +133,10 @@ Rectangle {
             onPicked: v => root.save({ policy: v })
         }
         Txt {
-            text: App.tr("focus-policy-hint-" + root.profile.policy, App.revision)
+            objectName: "policyHint"
+            // "Do not disturb" holds back everything but the alarm, whatever the policy says.
+            text: App.tr("focus-policy-hint-" + root.profile.policy
+                + (root.profile.policy === "all" && root.profile.presence === "dnd" ? "-dnd" : ""), App.revision)
             color: Theme.muted
             font.pixelSize: Theme.fontSmall
             Layout.fillWidth: true

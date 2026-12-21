@@ -684,6 +684,15 @@ fn cleanup(bases: &Bases, backend: &str, ops: &[Op]) {
             let _ = fs::remove_dir(parent);
         }
     }
+    // The old `staging/` waited aside; once its profiles moved out it is empty (also when
+    // it was empty from the start), unless something that is not a profile's stays in it.
+    for op in ops {
+        if let Op::Rename(side, _, to) = op
+            && is_aside(to)
+        {
+            let _ = fs::remove_dir(bases.side(*side).join(to));
+        }
+    }
 }
 
 // ---- reading the old layout ----

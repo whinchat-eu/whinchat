@@ -458,6 +458,7 @@ ApplicationWindow {
                     onContactsRequested: win.openContacts()
                     onLaterRequested: win.openReplyLater()
                     onBookmarksRequested: win.openBookmarks()
+                    onSettingsRequested: win.openSettings("general")
                 }
                 Sidebar {
                     id: sidebar
@@ -469,7 +470,6 @@ ApplicationWindow {
                     onSplitRequested: (accountId, convId) => win.openInSplit(accountId, convId)
                     onMessageRequested: (accountId, convId, messageId) => win.openMessage(accountId, convId, messageId)
                     onLaterRequested: (accountId, convId, title) => win.markReplyLater(accountId, convId, "", title)
-                    onSettingsRequested: win.openSettings("general")
                     onAccountsRequested: id => win.openSettings("accounts", id)
                     onFocusSettingsRequested: win.openSettings("focus")
                     onContactRequested: (accountId, name) => win.openContact(accountId, name, "")

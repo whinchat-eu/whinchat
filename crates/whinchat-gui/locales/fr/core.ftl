@@ -1,22 +1,22 @@
 # Machine translated from the English source (locales/en/core.ftl); not reviewed by a native speaker.
 ## Machine translated: Textes du noyau de l'interface, messages d'erreur et noms de présence. L'anglais est la langue source et la langue de repli.
 
-error-generic = Un problème est survenu. Veuillez réessayer.
-error-not-signed-in = Vous n'êtes pas connecté.
-error-session-expired = Votre connexion a expiré. Veuillez vous reconnecter.
+error-generic = Un problème est survenu. Réessaie.
+error-not-signed-in = Tu n'es pas connecté.
+error-session-expired = Ta connexion a expiré. Reconnecte-toi.
 error-sign-in-declined = La connexion a été refusée.
-error-sign-in-expired = Le code de connexion a expiré. Veuillez recommencer.
-error-sign-in-blocked = Votre organisation ou le service n'autorise pas cette connexion.
-error-network = Le service est injoignable. Vérifiez votre connexion.
-error-rate-limited = Le service limite les requêtes. Veuillez réessayer dans un instant.
+error-sign-in-expired = Le code de connexion a expiré. Recommence.
+error-sign-in-blocked = Ton organisation ou le service n'autorise pas cette connexion.
+error-network = Le service est injoignable. Vérifie ta connexion.
+error-rate-limited = Le service limite les requêtes. Réessaie dans un instant.
 error-not-found = La conversation est introuvable.
-error-permission-denied = Vous n'êtes pas autorisé à faire cela.
+error-permission-denied = Tu n'es pas autorisé à faire cela.
 error-invalid-input = Cette saisie n'est pas valide.
 error-unsupported = Cela n'est pas pris en charge.
-error-stepwise-blocked = Telegram n'est pas configuré ou ne peut pas continuer ici. Il faut votre propre identifiant API et hachage API de Telegram (voir docs/telegram.md).
-error-stepwise-unsupported = La bibliothèque de Telegram (TDLib, libtdjson) est introuvable sur cet ordinateur. Installez-la d'abord (voir docs/telegram.md).
-error-stepwise-invalid-input = Cette saisie n'a pas été acceptée. Vérifiez-la et réessayez.
-error-insecure-connection = Cette connexion n'est pas protégée, elle a donc été bloquée. Vous pouvez l'autoriser dans les paramètres du compte.
+error-stepwise-blocked = Telegram n'est pas configuré ou ne peut pas continuer ici. Il te faut ton propre identifiant API et hachage API de Telegram (voir docs/telegram.md).
+error-stepwise-unsupported = La bibliothèque de Telegram (TDLib, libtdjson) est introuvable sur cet ordinateur. Installe-la d'abord (voir docs/telegram.md).
+error-stepwise-invalid-input = Cette saisie n'a pas été acceptée. Vérifie-la et réessaie.
+error-insecure-connection = Cette connexion n'est pas protégée, elle a donc été bloquée. Tu peux l'autoriser dans les paramètres du compte.
 error-account-exists = Ce compte est déjà ajouté.
 
 ## Machine translated: Noms de présence
@@ -39,31 +39,31 @@ attach-error-too-big = Ce fichier fait { $size } et la limite est de { $limit }.
 attach-error-not-file = Seuls les fichiers ordinaires peuvent être envoyés.
 attach-error-unreadable = Le fichier n'a pas pu être lu.
 attach-error-no-staging = Le fichier est trop gros pour cette configuration, car le compte n'a pas de dossier pour les gros fichiers.
-attach-error-save = Le fichier n'a pas pu être enregistré. Vérifiez l'espace libre et le dossier.
+attach-error-save = Le fichier n'a pas pu être enregistré. Vérifie l'espace libre et le dossier.
 attach-error-refused-up = Le service a refusé ce fichier. Il est peut-être trop gros ou d'un type non autorisé.
 attach-error-refused-down = Le service n'a pas fourni ce fichier. Il est peut-être trop gros.
 attach-error-off = Les fichiers sont désactivés pour ce compte.
 
-error-policy-backend = Votre organisation n'autorise pas ce type de compte.
-error-policy-server = Votre organisation n'autorise pas ce serveur.
-error-policy-locked = Ce réglage est géré par votre organisation.
-error-policy-plugins = Votre organisation n'autorise pas les modules externes.
-error-policy-strict = La politique de votre organisation contient une erreur. Aucun compte ne peut être ajouté tant qu'elle n'est pas corrigée.
-error-policy-quantum = Votre organisation exige des connexions résistantes aux ordinateurs quantiques, et ce service ne peut pas en établir.
+error-policy-backend = Ton organisation n'autorise pas ce type de compte.
+error-policy-server = Ton organisation n'autorise pas ce serveur.
+error-policy-locked = Ce réglage est géré par ton organisation.
+error-policy-plugins = Ton organisation n'autorise pas les modules externes.
+error-policy-strict = La politique de ton organisation contient une erreur. Aucun compte ne peut être ajouté tant qu'elle n'est pas corrigée.
+error-policy-quantum = Ton organisation exige des connexions résistantes aux ordinateurs quantiques, et ce service ne peut pas en établir.
 
 ## Machine translated: OpenPGP, raisons pour lesquelles un message n'a pas été envoyé.
 
 error-pgp-disabled = OpenPGP est désactivé, le message n'a donc pas été envoyé.
-error-pgp-no-own-key = Non envoyé : vous n'avez pas de clé OpenPGP personnelle. Importez-en une dans les réglages.
-error-pgp-no-recipients = Non envoyé : personne n'a été choisi pour lire le message. Ouvrez le bouton OpenPGP à côté du champ de message.
-error-pgp-key-change = Non envoyé : une autre clé est apparue pour un destinataire. Décidez-en d'abord dans les réglages OpenPGP.
+error-pgp-no-own-key = Non envoyé : tu n'as pas de clé OpenPGP personnelle. Importes-en une dans les réglages.
+error-pgp-no-recipients = Non envoyé : personne n'a été choisi pour lire le message. Ouvre le bouton OpenPGP à côté du champ de message.
+error-pgp-key-change = Non envoyé : une autre clé est apparue pour un destinataire. Décide d'abord quoi en faire dans les réglages OpenPGP.
 error-pgp-expired = Non envoyé : une clé a expiré.
 error-pgp-revoked = Non envoyé : une clé a été révoquée.
 error-pgp-unknown-recipient = Non envoyé : une clé choisie n'est plus dans la liste.
 error-pgp-no-encryption-key = Non envoyé : une clé ne peut pas servir à chiffrer.
-error-pgp-locked = Non envoyé : votre clé a besoin de sa phrase secrète ou de son code PIN. Saisissez-la et renvoyez.
+error-pgp-locked = Non envoyé : ta clé a besoin de sa phrase secrète ou de son code PIN. Saisis-la et renvoie le message.
 error-pgp-unavailable = Non envoyé : les clés OpenPGP ne sont pas disponibles pour le moment (verrouillées, ou le trousseau n’a pas répondu). Rien n’est envoyé en clair.
 error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré (128 Kio au plus).
-error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifiez qu'il est branché et déverrouillé.
+error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifie qu'il est branché et déverrouillé.
 error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.
-error-pgp-files = Les fichiers ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactivez OpenPGP ici pour l'envoyer.
+error-pgp-files = Les fichiers ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactive OpenPGP ici pour l'envoyer.

@@ -103,7 +103,7 @@ same setting; there is no second place.
 ## Tracker remover for links
 
 When you open or copy a link from a message, Whinchat removes tracking parameters first
-(Settings > Privacy > Links; on by default). The dialog that asks before opening shows the
+(Settings > Privacy and security > Privacy > Links; on by default). The dialog that asks before opening shows the
 cleaned address and says "Tracking parameters were removed from this address." when
 something was taken out.
 

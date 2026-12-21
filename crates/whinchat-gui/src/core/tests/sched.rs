@@ -267,6 +267,30 @@ async fn a_message_goes_out_at_its_time_through_the_normal_send_path() {
 }
 
 #[tokio::test]
+async fn items_due_together_go_out_in_a_fixed_order() {
+    let r = rig("sched-order").await;
+    // Written in this order, all due at the same moment.
+    let mut ids = Vec::new();
+    for t in ["one", "two", "three", "four"] {
+        ids.push(r.add(t, T0 + 10 * MIN).await);
+        r.clock.advance(1);
+    }
+    // An earlier time comes first even when it was written last.
+    ids.push(r.add("zero", T0 + 9 * MIN).await);
+    r.clock.advance(10 * MIN);
+    r.tick().await;
+    for id in &ids {
+        r.gone(id).await;
+    }
+    let texts: Vec<String> = r
+        .sent()
+        .iter()
+        .map(|c| c.rsplit(' ').next().unwrap().to_string())
+        .collect();
+    assert_eq!(texts, ["zero", "one", "two", "three", "four"]);
+}
+
+#[tokio::test]
 async fn the_notice_hides_the_conversation_and_dnd_silences_it() {
     let r = rig("sched-notice").await;
     r.h.send(Command::SetNotificationHideContent(true));
@@ -429,8 +453,13 @@ async fn a_failed_try_is_repeated_later_and_a_refusal_is_not() {
     r.tick().await;
     r.h.idle().await;
     assert_eq!(r.sent().len(), 3);
-    r.h.send(Command::Sched(SchedCommand::Cancel { id: id.clone() }));
-    until_ok("removed", || r.items().is_empty()).await;
+    // The send may still hold the item for a moment after its phase changed (a cancel is
+    // ignored then): ask again until it is gone.
+    until_ok("removed", || {
+        r.h.send(Command::Sched(SchedCommand::Cancel { id: id.clone() }));
+        r.items().is_empty()
+    })
+    .await;
     // A refusal ends in `failed`, with a notice, and is not repeated.
     let id = r.add("refused", r.clock.now_ms() + MIN).await;
     *r.fake.action_error.lock().unwrap() = Some(ErrorKind::PermissionDenied);
@@ -528,6 +557,11 @@ async fn the_clock_going_back_or_far_forward_never_sends_by_surprise() {
         .add_fails(add_cmd("p", "x", r.clock.now_ms() - HOUR))
         .await;
     assert_eq!(e, "sched-error-past");
+    // So is one more than 366 days ahead, with its own reason.
+    let e = r
+        .add_fails(add_cmd("f", "x", r.clock.now_ms() + 367 * DAY))
+        .await;
+    assert_eq!(e, "sched-error-far");
 }
 
 #[tokio::test]

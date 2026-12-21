@@ -57,7 +57,7 @@ rejected by the interface.
 
 * The **connection log** (Settings > Connections) gets one line per request: time, host,
   `link-previews`, bytes. Never the path or the query.
-* The **data sheet** (Settings > Privacy > data sheet of the program) lists the feature
+* The **data sheet** (Settings > Privacy and security > Privacy > data sheet of the program) lists the feature
   `link-previews`: hosts "the server of a link you clicked", categories messages, optional,
   with the same switch.
 * The switch is stored in `link-previews.json` beside `gui.json`, not in the settings that are

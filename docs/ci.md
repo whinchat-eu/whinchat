@@ -13,7 +13,7 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | `distros.yml` | push and pull request on `main`/`dev`, Mondays 03:41 UTC, on demand | `distro` (Ubuntu 24.04, Debian 13, Fedora latest) | no (`continue-on-error`) | 25-45 min each |
 | `distros.yml` | same | `flatpak-lint` | no (`continue-on-error`) | 5 min |
 | `reproducible.yml` | push on `main`/`dev`, Mondays 04:23 UTC, on demand | `repro` | no (`continue-on-error`, a difference is a warning) | 40-90 min |
-| `release-artifacts.yml` | tag `v*`, on demand | `artifacts` | not a check: makes files | 10 min |
+| `release-artifacts.yml` | tag `v*`, on demand, push that changes the release scripts (dry run) | `artifacts` | not a check: makes files | 10 min |
 
 Required checks are the ones of `ci.yml` (`build-test`, `lint`, `gui-tests`, `audit`, `deny`,
 `secrets`). The other workflows add checks to a commit but are not part of the branch

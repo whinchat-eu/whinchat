@@ -6,7 +6,7 @@ import eu.whinchat.app
 // Narrow bar on the left: "All" and the user's areas, with unread badges. Choosing
 // one filters the shared conversation list. Areas are added here (+) and renamed or
 // deleted from their context menu (right click, long press or the menu key) or in
-// the settings.
+// the settings. The gear at the bottom opens the settings.
 Rectangle {
     id: root
     property bool compact: false
@@ -17,6 +17,7 @@ Rectangle {
     // The reply-later list and the bookmarks were asked for.
     signal laterRequested
     signal bookmarksRequested
+    signal settingsRequested
     function focusFirst() {
         allItem.forceActiveFocus()
     }
@@ -151,6 +152,14 @@ Rectangle {
             iconColor: Notifications.pausedUntilMs > 0 ? Theme.accent : Theme.sidebarText
             Layout.alignment: Qt.AlignHCenter
             onClicked: pauseMenu.popup()
+        }
+        IconButton {
+            glyph: "gear"
+            tip: App.tr("settings-open", App.revision)
+            night: true
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: Theme.s2
+            onClicked: root.settingsRequested()
         }
     }
     PauseMenu {

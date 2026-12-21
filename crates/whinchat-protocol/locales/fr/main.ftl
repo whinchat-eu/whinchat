@@ -2,7 +2,7 @@
 ## Machine translated: Français. Ce qui manque ici apparaît en anglais.
 
 unknown-user = Utilisateur inconnu
-you-suffix = { $name } (Vous)
+you-suffix = { $name } (toi)
 unread-messages =
     { $count ->
         [one] { $count } message non lu

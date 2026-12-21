@@ -15,7 +15,7 @@ ColumnLayout {
     property bool shifted: false
     // The typed time happens twice (summer time ends): the first one is used.
     property bool ambiguous: false
-    // "", "date", "time" or "past"
+    // "", "date", "time", "past" or "far" (more than 366 days ahead, the limit of the store)
     property string error: ""
     property var presets: []
     property string preset: ""
@@ -74,6 +74,11 @@ ColumnLayout {
             error = "past"
             return
         }
+        if (r.ms > Date.now() + 366 * 86400000) {
+            ms = 0
+            error = "far"
+            return
+        }
         error = ""
         ms = r.ms
         shifted = r.shifted === true
@@ -126,7 +131,7 @@ ColumnLayout {
             id: timeField
             Layout.fillWidth: true
             placeholderText: App.tr("calendar-edit-time-hint", App.revision)
-            invalid: root.error === "time" || root.error === "past"
+            invalid: root.error === "time" || root.error === "past" || root.error === "far"
             Accessible.name: App.tr("sched-time", App.revision)
             onTextEdited: root.typed()
         }
