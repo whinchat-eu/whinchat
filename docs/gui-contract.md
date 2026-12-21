@@ -316,8 +316,12 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 |---|---|
 | `setSyncOut(accountId, on)`, `setSyncIn(accountId, on)` | status sync switches of one account (see "Status sync"); saved in the account store |
 | `exportSettings(path)` | writes the settings file at the absolute `path` (private file); `backupJson` becomes `exported` or `failed` |
-| `previewImport(path)` | reads and checks the file, changes nothing; `backupJson` becomes `preview` (with the items) or `failed` |
-| `applyImport()` | applies the previewed file in one step; keeps the previous state for `undoImport`; `backupJson` becomes `applied` or `failed` |
+| `exportSettingsEncrypted(path, passphrase)` | writes the settings as an age file under the passphrase (at least 12 characters; the core checks it again); `backupJson` becomes `exported-encrypted` or `failed` (`weak-passphrase`, `write`) |
+| `passphraseStrength(text) -> int` | 0 (empty), 1 (too short or weak), 2 (good), 3 (strong); only a hint for the dialog, the core decides |
+| `previewImport(path)` | reads and checks the file, changes nothing; `backupJson` becomes `preview` (with the items), `passphrase` (an age file waits for its passphrase) or `failed` |
+| `importPassphrase(passphrase)` | opens the waiting age file; `backupJson` becomes `preview`, or `passphrase` again with `error` `wrong-passphrase`, or `failed` |
+| `setImportSection(name, on)` | switches one part (`settings`, `areas`, `accounts`) of the preview on or off; `backupJson` is a new preview |
+| `applyImport()` | applies the previewed file (the parts that are on) in one step; keeps the previous state for `undoImport`; `backupJson` becomes `applied` or `failed` (`nothing-selected` when every part is off) |
 | `cancelImport()` | drops the preview |
 | `undoImport()` | takes the last import back (once) |
 | `signInAs(accountId)` | the next sign-in of that placeholder's backend (and server) fills the placeholder (label, colour, area, choices) instead of making a new entry; open the add-account view after it |
@@ -379,11 +383,11 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 |---|---|
 | `search(query, filtersJson)` | full-text search over the cache of all accounts; only for 3 or more characters (shorter clears); the answer arrives in `searchJson`; an older answer never replaces a newer one |
 | `clearSearch()` | `searchJson` becomes `""` |
+| `searchWho(query, accountsJson)` | returns the people the search can filter by as JSON text (not a property): `[{"id","name","messages","merged","idents":[{"accountId","person","accountName","accountColor","accountAbbr"}]}]`, at most 30, most messages first. `query` is a part of a name (the writer's or the contact's); `accountsJson` a JSON list of account ids that narrows the list (`[]` or invalid: all). A contact the person joined shows once with all its identities; `"[]"` without a cache |
 | `openMessage(accountId, conversationId, messageId)` | selects the conversation (in the pane you work in) and sets `jumpMessage` to the id; the cached neighbours are merged into the history so that the row exists |
 | `clearJump()` | after QML scrolled to it |
 | `setCacheRetention(accountId, value)` | `off`, `7d`, `30d`, `1y`, `forever`; `off` deletes the cache of the account at once; unknown values are ignored |
 | `clearCache(accountId)`, `clearAllCaches()` | delete the cached messages (keys stay); QML confirms "clear all" first |
-| `searchWho(query, accountsJson)` | returns the people the search can filter by as JSON text (not a property): `[{"id","name","messages","merged","idents":[{"accountId","person","accountName","accountColor","accountAbbr"}]}]`, at most 30, most messages first. `query` is a part of a name (the writer's or the contact's); `accountsJson` a JSON list of account ids that narrows the list (`[]` or invalid: all). A contact the person joined shows once with all its identities; `"[]"` without a cache |
 | `refreshCache()` | recomputes `cacheJson` (sizes); call when the settings page opens |
 | `rotateLocalKeys()` | gives the cache and the drafts new encryption keys (re-encrypts them); QML confirms first; the outcome is `cacheJson.rotation` |
 
@@ -425,10 +429,6 @@ only these parts. Both JSON values are objects, parsed with `Util.parseObject`.
  "fromMs": 0, "toMs": 0, "hasAttachment": false, "attachmentKind": "image"}
 ```
 
-`cacheJson`:
-
-```json
-{"available": true, "building": false, "indexed": 0, "retentions": ["off", "7d", "30d", "1y", "forever"],
 `people` (at most 64) names identities as `searchWho` returned them; the result holds the
 messages of any of them, and a list that names nobody the index knows gives no hits.
 `fromMs`/`toMs` are inclusive local times (the date picker sends the first millisecond of
@@ -437,6 +437,10 @@ time that is not a positive whole number is no limit. `attachmentKind` is `image
 `video`, `document`, `archive` or `other` (anything else is no limit) and implies
 `hasAttachment`. The core cuts every list and text to a bound (`core/cache/filters.rs`).
 
+`cacheJson`:
+
+```json
+{"available": true, "building": false, "indexed": 0, "retentions": ["off", "7d", "30d", "1y", "forever"],
  "accounts": [{"accountId": "", "retention": "30d", "state": "ok", "bytes": 0, "messages": 0}]}
 ```
 
@@ -505,9 +509,15 @@ there yet becomes a placeholder, signed out and waiting for a sign-in
            {"group": "accounts", "name": "Work", "change": "changed", "from": "", "to": "", "fields": "label,color"}]}
 ```
 
-`state`: `idle`, `exported`, `preview`, `applied`, `undone`, `failed` (then
-`error`: `unreadable`, `too-big`, `not-ours`, `too-new`, `no-backup`, `write`;
-text `settings-io-error-<error>`). `group`: `settings` (`name` is the setting
+`state`: `idle`, `exported`, `exported-encrypted`, `passphrase`, `preview`, `applied`, `undone`,
+`failed` (then `error`: `unreadable`, `too-big`, `not-ours`, `too-new`, `no-backup`, `write`,
+`need-passphrase`, `wrong-passphrase`, `weak-passphrase`, `age-format`, `work-factor`, `corrupt`,
+`resources`, `nothing-selected`; text `settings-io-error-<error>`). Every view carries a `seq`
+that grows, so two equal answers (a second wrong passphrase) still change the property. A
+property change signal fires before the properties computed from it are updated: read `view.state`
+in the handler, not a binding derived from it. `facts` (only with a preview): `encrypted`,
+`fileVersion`, `currentVersion`, `unknown` (entries this version ignores) and `unknownNames`
+(at most 8), `sections` (`[{name, on, changes}]`, `name` as `group` below). `group`: `settings` (`name` is the setting
 in kebab case, text `settings-io-key-<name>`), `areas`, `accounts` (`fields`
 is a comma separated list from `new`, `label`, `abbr`, `color`, `area`,
 `privacy`, `policy`, `sync`; text `settings-io-field-<f>`). `change`: `added`,
@@ -515,7 +525,8 @@ is a comma separated list from `new`, `label`, `abbr`, `color`, `area`,
 unprotected connections in the file and did not get them. Before an import is
 applied the previous state is written to `settings-backup.json` in the data
 directory (private); it stays until the next import and serves `undoImport`
-once. If it cannot be written, nothing is applied.
+once. If it cannot be written, nothing is applied. Encrypted files, passphrase rules, work-factor
+limits and migration: [backup.md](backup.md).
 
 ## Panic lock and tracker remover (`Privacy` singleton)
 
