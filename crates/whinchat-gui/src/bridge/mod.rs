@@ -20,6 +20,7 @@ pub mod pgp;
 pub mod privlock;
 pub mod quick;
 pub mod sched;
+pub mod windows;
 
 use core::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};

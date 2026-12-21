@@ -508,9 +508,9 @@ use crate::core::rows::{
 };
 
 /// The role number of the first role; Qt's `UserRole`.
-const FIRST_ROLE: i32 = 256;
+pub(super) const FIRST_ROLE: i32 = 256;
 
-fn variant(cell: Cell) -> QVariant {
+pub(super) fn variant(cell: Cell) -> QVariant {
     match cell {
         Cell::Str(s) => QVariant::from(&QString::from(s.as_str())),
         Cell::Int(i) => QVariant::from(&i),
@@ -518,7 +518,7 @@ fn variant(cell: Cell) -> QVariant {
     }
 }
 
-fn role_hash<R: Row>() -> QHash<QHashPair_i32_QByteArray> {
+pub(super) fn role_hash<R: Row>() -> QHash<QHashPair_i32_QByteArray> {
     let mut hash = QHash::<QHashPair_i32_QByteArray>::default();
     for (i, name) in R::ROLES.iter().enumerate() {
         hash.insert(
@@ -529,7 +529,7 @@ fn role_hash<R: Row>() -> QHash<QHashPair_i32_QByteArray> {
     hash
 }
 
-fn row_data<R: Row>(store: &RowStore<R>, row: i32, role: i32) -> QVariant {
+pub(super) fn row_data<R: Row>(store: &RowStore<R>, row: i32, role: i32) -> QVariant {
     let (Ok(row), Ok(role)) = (usize::try_from(row), usize::try_from(role - FIRST_ROLE)) else {
         return QVariant::default();
     };
@@ -539,7 +539,7 @@ fn row_data<R: Row>(store: &RowStore<R>, row: i32, role: i32) -> QVariant {
     }
 }
 
-fn row_id<R: Row>(store: &RowStore<R>, row: i32) -> QString {
+pub(super) fn row_id<R: Row>(store: &RowStore<R>, row: i32) -> QString {
     let id = usize::try_from(row)
         .ok()
         .and_then(|r| store.rows.get(r))
@@ -547,7 +547,7 @@ fn row_id<R: Row>(store: &RowStore<R>, row: i32) -> QString {
     QString::from(id.as_str())
 }
 
-fn at(i: usize) -> i32 {
+pub(super) fn at(i: usize) -> i32 {
     i32::try_from(i).unwrap_or(i32::MAX)
 }
 

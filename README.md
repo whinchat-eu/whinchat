@@ -55,7 +55,8 @@ What exists today:
 - Messages: replies with quotes, edit, delete, reactions, mentions, Markdown, emoji,
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
-  icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+  icon and Do Not Disturb, themes, a compact and a split view, chats in windows of their own
+  (position and size remembered, restored at the start), keyboard shortcuts.
 - Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
   with a status on all accounts and an alarm mode that lets chosen people and words through
   do not disturb; all local (`docs/contacts-focus.md`).

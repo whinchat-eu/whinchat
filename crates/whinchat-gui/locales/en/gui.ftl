@@ -1919,3 +1919,18 @@ ai-summary-error-not-open = The conversation is not open any more.
 ai-summary-error-failed = The summary failed.
 feature-translation-models-download = Translation models (download only when you click)
 feature-summary-local-server = Summary by a model server on this computer or your own network
+
+# Chat windows (docs/windows.md)
+window-open = Open in new window
+window-close = Close this window
+window-chat-name = Chat: { $name }
+window-restore = Restore chat windows
+window-restore-hint = Chats that were in a window of their own come back at the next start, at the same place.
+cmd-window-open = Open this conversation in a new window
+shortcut-group-window = Chat windows
+shortcut-window-open = Open the conversation in a new window
+shortcut-window-back = In a chat window: move the chat back into the main window
+shortcut-window-close = In a chat window: close it
+shortcut-window-cycle = Go through the windows of the app
+shortcut-window-focus = In a chat window: messages and composer in turn
+settings-io-key-restore-windows = Restore chat windows

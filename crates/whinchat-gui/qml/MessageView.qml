@@ -23,9 +23,14 @@ Rectangle {
     signal replyLaterRequested(string accountId, string convId, string messageId, string title)
     signal bookmarkRequested(string accountId, string convId, string messageId, string title, string text, string sender, double sentMs)
     signal laterSnoozeRequested(string accountId, string convId, string title)
+    // "Open in new window" of the header (docs/windows.md); the main window opens it.
+    signal windowRequested(string accountId, string convId)
 
-    readonly property bool second: pane === 1
-    readonly property var info: second ? Util.parseObject(App.second) : null
+    // A chat window of its own (ChatWindow.qml): its state (an entry of Windows.stateJson) and its rows.
+    property var windowInfo: null
+    property var windowModel: null
+    readonly property bool second: pane === 1 || windowInfo !== null
+    readonly property var info: windowInfo !== null ? windowInfo : (second ? Util.parseObject(App.second) : null)
     readonly property string convKey: second ? (info ? info.key : "") : App.currentKey
     readonly property string accountId: second ? (info ? info.accountId : "") : App.currentAccountId
     readonly property string convId: second ? (info ? info.convId : "") : App.currentConvId
@@ -42,7 +47,7 @@ Rectangle {
     // The message a search hit opened is marked for a moment.
     property string highlightId: ""
     readonly property bool worked: split && App.focusedPane === pane
-    readonly property var msgModel: second ? SecondMessagesModel : MessagesModel
+    readonly property var msgModel: windowModel !== null ? windowModel : (second ? SecondMessagesModel : MessagesModel)
     // Counted from the model's own signals: ListView.count does not announce a change that
     // evens out within one event (all rows removed, the new ones inserted).
     property int rows: 0
@@ -433,9 +438,15 @@ Rectangle {
                     onClicked: root.securityRequested(root.accountId, root.convId, root.title)
                 }
                 IconButton {
+                    visible: root.hasConversation && root.windowInfo === null
+                    glyph: "arrow-square-out"
+                    tip: App.tr("window-open", App.revision)
+                    onClicked: root.windowRequested(root.accountId, root.convId)
+                }
+                IconButton {
                     visible: root.second
                     glyph: "x"
-                    tip: App.tr("view-split-close", App.revision)
+                    tip: App.tr(root.windowInfo !== null ? "window-close" : "view-split-close", App.revision)
                     onClicked: root.closeRequested()
                 }
                 Item {

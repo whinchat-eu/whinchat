@@ -116,6 +116,7 @@ fn main() {
             "src/bridge/privlock.rs",
             "src/bridge/pgp.rs",
             "src/bridge/sched.rs",
+            "src/bridge/windows.rs",
         ])
         .build();
 }

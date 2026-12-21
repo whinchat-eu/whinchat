@@ -92,6 +92,13 @@ ColumnLayout {
     }
     SwitchRow {
         Layout.fillWidth: true
+        label: App.tr("window-restore", App.revision)
+        hint: App.tr("window-restore-hint", App.revision)
+        value: (Util.parseObject(Windows.stateJson) || {}).restore !== false
+        onToggledTo: on => App.setUi("restoreWindows", String(on))
+    }
+    SwitchRow {
+        Layout.fillWidth: true
         label: App.tr("view-show-abbr", App.revision)
         hint: App.tr("view-show-abbr-hint", App.revision)
         value: App.showAbbr

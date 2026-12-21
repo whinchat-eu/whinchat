@@ -223,6 +223,12 @@ returned fewer messages than asked for. At most 10 000 messages are held per pan
 The same roles as `MessagesModel`, for the conversation of pane 1 (empty without
 a second pane). The conversation's header data is in `App.second`.
 
+### `WindowMessagesModel`
+
+Not a singleton: one instance per chat window (`ChatWindow.qml`), with the same roles as
+`MessagesModel`. `attach(id)` binds it to the window `id` of `Windows`; `idAt(row)` as the other
+models. The conversation's header data is the entry of the window in `Windows.stateJson`.
+
 ### `TrafficModel`
 
 Outgoing connections of the last 24 hours, **newest first**; never content.
@@ -677,6 +683,26 @@ or unknown `id` makes a new profile), `deleteProfile(id)`, `setAlarmEnabled(on)`
 
 The tray menu has a "Focus" submenu (the profiles, and "End focus" while one runs) when at least
 one profile exists. Neither `Contacts` nor `Focus` is in the settings export or import.
+
+## Chat windows
+
+Behaviour: `docs/windows.md`. `Windows` (singleton): `stateJson`
+(`{"max": 8, "restore": bool, "windows": [...], "raise": {"id", "n"}, "focused": id}`; an entry of
+`windows` has the fields of `App.second` (`key`, `accountId`, `convId`, `title`, `accountName`,
+`accountColor`, `accountAbbr`, `accountState`, `level`, `capLinkPreviews`, `processState`,
+`processText`, `hasOlder`, `loadingOlder`) plus `id` (positive, never reused during a run) and
+`geometry` (`{x, y, w, h}` or `null`); `raise.n` grows each time a window is asked to come to the
+front), `idsJson` (the ids as a JSON array; it changes only when a window comes or goes), `focused`
+(the window worked in, 0 for none). Invokables: `init()`, `open(accountId, convId)` (opens, or
+raises the window of that chat; refused for an unknown or blocked conversation and past `max`),
+`close(id)` (the person closed it), `setWindowFocus(id, on)` (the window is active and shown; this is
+what marks its chat as read), `setGeometry(id, x, y, w, h)` (device independent pixels, checked and
+saved), `beginQuit()` (windows that close from now on stay in the list of what to restore).
+`App.setUi("restoreWindows", "true"|"false")` is the setting (`Windows.stateJson.restore`). A
+conversation that has a window is not selectable in the panes: `selectConversation` and
+`selectSecond` raise the window instead. The command palette command `window.open` arrives as the
+UI action `window` (open the conversation in focus in a window). Texts: the `window-*`,
+`shortcut-window-*` families of `gui.ftl`.
 
 ## Update check
 

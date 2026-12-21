@@ -29,7 +29,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
   family settings-page- general accounts areas notifications focus alarm rules security privacy cache plugins network policy support snippets crash backup connections appearance
   family settings-cat- general accounts notifications privacy appearance ai plugins advanced
-  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
+  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion restore-windows
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
   family settings-io-change- added changed removed

@@ -46,17 +46,27 @@ ApplicationWindow {
         Scheduler.init()
         Rules.init()
         Ai.init()
-        Notifications.windowActive(inUse)
+        Windows.init()
+        Notifications.windowActive(appInUse)
     }
 
     // The window is shown and the person works in it: no notification for what is open.
     readonly property bool inUse: active && visible
-    onInUseChanged: Notifications.windowActive(inUse)
-    // Closing leaves the program in the tray when that is chosen and there is a tray.
+    // Also a chat window of its own counts (docs/windows.md).
+    readonly property bool appInUse: inUse || Windows.focused > 0
+    onAppInUseChanged: Notifications.windowActive(appInUse)
+    // The main window is the one worked in: no chat window is (id 0 says so to the core).
+    onActiveChanged: if (active) Windows.setWindowFocus(0, true)
+    // Closing leaves the program in the tray when that is chosen and there is a tray. Without
+    // it the program ends, also while chat windows of their own are open (they come back at
+    // the next start when that is chosen).
     onClosing: close => {
         if (Notifications.keepInTray) {
             close.accepted = false
             win.hide()
+        } else {
+            Windows.beginQuit()
+            Qt.quit()
         }
     }
     // A click on a notification or on the tray icon.
@@ -76,6 +86,7 @@ ApplicationWindow {
             win.showFromTray()
         }
         function onQuitRequestChanged() {
+            Windows.beginQuit()
             Qt.quit()
         }
         // The tray icon went (or the choice was switched off) while the window is hidden in
@@ -110,6 +121,26 @@ ApplicationWindow {
     Binding { target: Theme; property: "accentChoice"; value: App.accent }
     Binding { target: Theme; property: "themeText"; value: App.themeJson(Theme.themeId) }
     Binding { target: Util; property: "language"; value: App.language || "en" }
+
+    // ---- chats in windows of their own (docs/windows.md) ----
+    function chatWindowAt(i) {
+        return chatWins.instances.objectAt(i)
+    }
+    // A chat opens in a window of its own; one that has a window brings it to the front.
+    function openInWindow(accountId, convId) {
+        if (accountId !== "" && convId !== "")
+            Windows.open(accountId, convId)
+    }
+    // The conversation of the pane the person works in.
+    function detachCurrent() {
+        if (splitActive && App.focusedPane === 1) {
+            const o = Util.parseObject(App.second)
+            if (o)
+                openInWindow(o.accountId, o.convId)
+        } else {
+            openInWindow(App.currentAccountId, App.currentConvId)
+        }
+    }
 
     // Opens the settings on a page ("general", "accounts", "areas", "security", "privacy",
     // "connections"); `accountId` selects an account page or, for privacy, its data sheet.
@@ -179,6 +210,7 @@ ApplicationWindow {
                 bookmarkMessage(App.currentAccountId, App.currentConvId, "", App.currentTitle, "", "", 0)
             break
         case "snippets": openSnippetPicker(); break
+        case "window": detachCurrent(); break
         case "search": chatOpen = false; sidebar.focusSearch(); break
         case "calendar": openCalendar(); break
         case "people": openQuickSwitcher("@"); break
@@ -212,7 +244,9 @@ ApplicationWindow {
     }
     // A conversation chosen in the list opens in the pane the person works in.
     function openConversation(accountId, convId) {
-        if (splitActive && App.focusedPane === 1) {
+        if (chatWins.windowOf(accountId, convId)) {
+            Windows.open(accountId, convId)
+        } else if (splitActive && App.focusedPane === 1) {
             App.selectSecond(accountId, convId)
         } else {
             App.selectConversation(accountId, convId)
@@ -221,6 +255,11 @@ ApplicationWindow {
     }
     // A search hit: the conversation opens in the first pane, scrolled to the message.
     function openMessage(accountId, convId, messageId) {
+        // shortcut: a chat in a window of its own is brought forward; the jump to the message is not made there
+        if (chatWins.windowOf(accountId, convId)) {
+            Windows.open(accountId, convId)
+            return
+        }
         App.openMessage(accountId, convId, messageId)
         chatOpen = true
     }
@@ -332,6 +371,21 @@ ApplicationWindow {
             else
                 sidebar.openFocus()
         }
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+N"
+        enabled: !win.showSignIn && !win.modalOpen && (App.currentKey !== "" || (win.splitActive && App.focusedPane === 1))
+        onActivated: win.detachCurrent()
+    }
+    Shortcut {
+        sequences: ["Ctrl+Tab"]
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: chatWins.cycle(1)
+    }
+    Shortcut {
+        sequences: ["Ctrl+Shift+Tab", "Ctrl+Shift+Backtab"]
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: chatWins.cycle(-1)
     }
     Shortcut {
         sequence: "Ctrl+Shift+L"
@@ -468,6 +522,7 @@ ApplicationWindow {
                     Layout.preferredWidth: Theme.sidebarWidth
                     onChosen: (accountId, convId) => win.openConversation(accountId, convId)
                     onSplitRequested: (accountId, convId) => win.openInSplit(accountId, convId)
+                    onWindowRequested: (accountId, convId) => win.openInWindow(accountId, convId)
                     onMessageRequested: (accountId, convId, messageId) => win.openMessage(accountId, convId, messageId)
                     onLaterRequested: (accountId, convId, title) => win.markReplyLater(accountId, convId, "", title)
                     onAccountsRequested: id => win.openSettings("accounts", id)
@@ -493,6 +548,7 @@ ApplicationWindow {
                         height: parent.height
                         width: win.splitActive ? Math.round(panes.width * panes.ratio) - Math.floor(divider.width / 2) : panes.width
                         onBackRequested: win.chatOpen = false
+                        onWindowRequested: (accountId, convId) => win.openInWindow(accountId, convId)
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
                         onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
@@ -544,6 +600,7 @@ ApplicationWindow {
                         height: parent.height
                         width: panes.width - x
                         onCloseRequested: win.closeSplit()
+                        onWindowRequested: (accountId, convId) => win.openInWindow(accountId, convId)
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
                         onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
@@ -626,5 +683,17 @@ ApplicationWindow {
     }
     ScreenshotHook {
         window: win
+    }
+    // Last: the screenshot hook takes the first item of the window for the picture.
+    ChatWindows {
+        id: chatWins
+        host: win
+        onMainRequested: win.showFromTray()
+        onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
+        onVerifyRequested: (accountId, personId) => win.openPersonVerification(accountId, personId)
+        onReattachRequested: (accountId, convId) => {
+            win.openConversation(accountId, convId)
+            win.showFromTray()
+        }
     }
 }

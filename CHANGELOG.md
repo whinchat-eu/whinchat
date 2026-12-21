@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Chat windows: a conversation can be opened in a window of its own ("Open in new window" in
+  the list menu and the header, Ctrl+Shift+N, the command palette). Each window has its own
+  message list, composer state and scroll position; only the window you work in marks its chat
+  as read; a chat that has a window is brought to the front instead of opened twice (also from a
+  notification); up to 8 windows. Ctrl+W closes a chat window, Ctrl+Tab and Ctrl+Shift+Tab go
+  through the windows, F6 moves between messages and composer, every window's title is its
+  accessible name ("Chat: <name>"). Position and size are remembered per conversation, the open
+  windows come back at the next start (setting "Restore chat windows", on by default) and are
+  moved onto the screens that exist. The settings file keeps ids only; the list is not exported
+  and goes with "Delete all local data". `--view chatWindow` for screenshots. See
+  `docs/windows.md`.
+
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

@@ -40,6 +40,7 @@ Item {
         case "addAccount": window.openAddAccount(); break
         case "quickSwitcher": window.openQuickSwitcher(); break
         case "shortcutHelp": window.openShortcutHelp(); break
+        case "chatWindow": window.openInWindow(App.currentAccountId, App.currentConvId); break
         default:
             if (name.startsWith("settings:"))
                 window.openSettings(name.slice(9))
@@ -115,7 +116,21 @@ Item {
     Timer {
         id: save
         interval: 800
-        onTriggered: window.contentItem.children[0].grabToImage(content => {
+        onTriggered: {
+            // A chat window of its own is saved by itself, the main window is not in the picture.
+            const chat = hook.spec.view === "chatWindow" ? window.chatWindowAt(0) : null
+            if (chat) {
+                chat.messages.grabToImage(result => {
+                    result.saveToFile(hook.spec.path)
+                    Qt.quit()
+                })
+                return
+            }
+            hook.grabMain()
+        }
+    }
+    function grabMain() {
+        window.contentItem.children[0].grabToImage(content => {
             overlayCopy.grabToImage(overlay => {
                 base.source = content.url
                 popups.source = overlay.url

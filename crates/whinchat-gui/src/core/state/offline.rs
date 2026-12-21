@@ -101,6 +101,9 @@ impl State {
         } else if let Some(p) = self.second.as_mut().filter(|p| is(&p.sel)) {
             p.messages = merge(std::mem::take(&mut p.messages));
             true
+        } else if let Some(list) = self.win_messages_mut(account, conversation) {
+            *list = merge(std::mem::take(list));
+            true
         } else {
             false
         }
@@ -120,6 +123,8 @@ impl State {
             &mut self.messages
         } else if let Some(p) = self.second.as_mut().filter(|p| is(&p.sel)) {
             &mut p.messages
+        } else if let Some(list) = self.win_messages_mut(account, conversation) {
+            list
         } else {
             return;
         };
@@ -149,6 +154,9 @@ impl State {
         if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
             replace(&mut p.messages);
         }
+        if let Some(w) = self.win_by_key_mut(&ck) {
+            replace(&mut w.pane.messages);
+        }
         let Some(conv) = self
             .slot_mut(key)
             .and_then(|s| s.conversations.iter_mut().find(|c| c.id == m.conversation))
@@ -172,6 +180,9 @@ impl State {
         }
         if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
             p.messages.retain(|m| m.id != id);
+        }
+        if let Some(w) = self.win_by_key_mut(&ck) {
+            w.pane.messages.retain(|m| m.id != id);
         }
     }
 }

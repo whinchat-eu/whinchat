@@ -46,6 +46,7 @@ mod sync;
 mod talk;
 mod updates;
 mod ux;
+mod windows;
 
 // ---- helpers ----
 

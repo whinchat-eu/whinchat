@@ -31,7 +31,14 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+Alt+Right | Open the highlighted conversation of the list in the split view (second pane) |
 | Ctrl+Alt+Left | Close the split view |
 | Left, Right | Move the divider of the split view by 5 % (divider focused with Tab) |
-| Shift+F10 or Menu key | Context menu of the focused conversation ("Open in split view") |
+| Shift+F10 or Menu key | Context menu of the focused conversation ("Open in split view", "Open in new window") |
+| Ctrl+Shift+N | Open the conversation in a window of its own; in a chat window: move the chat back into the main window |
+| Ctrl+W | In a chat window: close it |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next or previous window of the program (main window and chat windows) |
+| F6, Shift+F6 | In a chat window: messages and composer in turn |
+
+Chat windows (`docs/windows.md`) have the keys of the message view and composer too; the keys
+of the main window that work with the list (Alt+Up, Ctrl+K, ...) belong to the main window.
 
 The buttons beside the composer (attach a file, emoji) and in the message list can be
 reached with Tab (composer) or through the message menu (list); the emoji picker has a

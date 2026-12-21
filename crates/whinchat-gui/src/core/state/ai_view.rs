@@ -39,7 +39,15 @@ impl State {
         let list = match (&self.selected, &self.second) {
             (Some(s), _) if is(s) => &self.messages,
             (_, Some(p)) if is(&p.sel) => &p.messages,
-            _ => return None,
+            _ => {
+                &self
+                    .wins
+                    .list
+                    .iter()
+                    .find(|w| is(&w.pane.sel))?
+                    .pane
+                    .messages
+            }
         };
         Some(list.iter().filter_map(plain).collect())
     }

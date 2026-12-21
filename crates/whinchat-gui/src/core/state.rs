@@ -325,6 +325,7 @@ mod sched;
 pub use sched::Route;
 mod transfers;
 mod verify;
+mod windows;
 
 use extras::Extras;
 use keys::{KeyBackupView, MembersView};
@@ -333,6 +334,8 @@ pub use quick::{AccountInfo, ConvInfo};
 use transfers::Transfers;
 pub use transfers::file_key;
 pub use verify::VerifyView;
+pub use windows::WinOpen;
+use windows::Windows;
 
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
@@ -364,6 +367,8 @@ pub struct State {
     /// The split view's second conversation, and which pane the person works in (0 or 1).
     second: Option<Pane>,
     focus: u8,
+    /// Chats in windows of their own.
+    wins: Windows,
     ui: Ui,
     unlocked: HashSet<(String, String)>,
     next_local: u64,
@@ -420,6 +425,7 @@ impl State {
             messages: Vec::new(),
             second: None,
             focus: 0,
+            wins: Windows::default(),
             ui: init.settings.ui.clone(),
             unlocked: HashSet::new(),
             next_local: 0,
@@ -487,6 +493,7 @@ impl State {
             if let (Some(title), Some(p)) = (second, self.second.as_mut()) {
                 p.title = title;
             }
+            self.win_retitle();
         }
     }
 
@@ -653,6 +660,7 @@ impl State {
             self.deselect();
         }
         self.close_second_of(key);
+        self.close_windows_of(key);
         if self.sheet_account == key {
             self.sheet_account.clear();
         }
@@ -694,6 +702,7 @@ impl State {
                 self.deselect();
             }
             self.close_second_of(key);
+            self.close_windows_of(key);
         }
     }
 
@@ -1051,6 +1060,9 @@ impl State {
         if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
             upsert(&mut p.messages, Msg::from_message(m));
         }
+        if let Some(w) = self.win_by_key_mut(&ck) {
+            upsert(&mut w.pane.messages, Msg::from_message(m));
+        }
         // What is shown in the pane that is not worked in still counts as unread.
         if !self.reading(&ck) && !m.from_me && counts {
             *self.unread.entry(ck).or_insert(0) += 1;
@@ -1072,6 +1084,9 @@ impl State {
     /// Whether the person works in this conversation: it is open in the focused pane. Only
     /// then it counts as read.
     fn reading(&self, key: &str) -> bool {
+        if let Some(r) = self.win_reading(key) {
+            return r;
+        }
         if self.focus == 1 {
             self.second.as_ref().is_some_and(|p| p.sel.key == key)
         } else {
@@ -1100,6 +1115,11 @@ impl State {
             conversation: id.clone(),
         };
         let key = conv_key(account, conversation);
+        // The conversation has a window: that comes to the front instead.
+        if let Some(id) = self.win_by_key(&key).map(|w| w.id) {
+            self.window_raise(id);
+            return None;
+        }
         // The conversation moves over from the second pane.
         if self.second.as_ref().is_some_and(|p| p.sel.key == key) {
             self.second = None;
@@ -1124,6 +1144,10 @@ impl State {
     pub fn select_second(&mut self, account: &str, conversation: &str) -> Option<SelectJob> {
         if conversation.is_empty() {
             self.close_second();
+            return None;
+        }
+        if let Some(id) = self.window_id_of(account, conversation) {
+            self.window_raise(id);
             return None;
         }
         let slot = self
@@ -1217,6 +1241,9 @@ impl State {
         } else if let Some(p) = self.second.as_mut().filter(|p| is(&p.sel)) {
             p.messages = merge_history(std::mem::take(&mut p.messages), loaded);
             true
+        } else if let Some(list) = self.win_messages_mut(account, conversation) {
+            *list = merge_history(std::mem::take(list), loaded);
+            true
         } else {
             false
         }
@@ -1272,8 +1299,12 @@ impl State {
             .collect();
         let is = |s: &Selected| s.account == account && s.id.0 == conversation;
         let in_second = self.second.as_ref().is_some_and(|p| is(&p.sel));
+        let in_window = self.window_id_of(account, conversation).is_some();
         let sel = if in_second {
             self.second.as_ref().map(|p| &p.sel)
+        } else if in_window {
+            self.win_by_key(&conv_key(account, conversation))
+                .map(|w| &w.pane.sel)
         } else {
             self.selected.as_ref().filter(|s| is(s))
         }?;
@@ -1288,6 +1319,9 @@ impl State {
         let quoted = reply_to.and_then(|id| {
             let shown = if in_second {
                 self.second.as_ref().map(|p| &p.messages)
+            } else if in_window {
+                self.win_by_key(&conv_key(&account_key, &conversation.0))
+                    .map(|w| &w.pane.messages)
             } else {
                 Some(&self.messages)
             };
@@ -1314,9 +1348,13 @@ impl State {
             mentions: mentions.clone(),
             ..Msg::default()
         };
+        let at_key = conv_key(&account_key, &conversation.0);
         match self.second.as_mut().filter(|_| in_second) {
             Some(p) => p.messages.push(msg),
-            None => self.messages.push(msg),
+            None => match self.win_by_key_mut(&at_key).filter(|_| in_window) {
+                Some(w) => w.pane.messages.push(msg),
+                None => self.messages.push(msg),
+            },
         }
         if let Some(conv) = self
             .slot_mut(&account_key)
@@ -1343,10 +1381,16 @@ impl State {
         }
         // The echo event may have replaced the local message already.
         let second = self.second.iter_mut().flat_map(|p| p.messages.iter_mut());
+        let wins = self
+            .wins
+            .list
+            .iter_mut()
+            .flat_map(|w| w.pane.messages.iter_mut());
         if let Some(m) = self
             .messages
             .iter_mut()
             .chain(second)
+            .chain(wins)
             .find(|m| m.id == local_id)
         {
             m.pending = false;
@@ -1598,9 +1642,13 @@ impl State {
 
     /// What the header of the second pane shows, as JSON for QML; `""` without a second pane.
     fn second_json(&self) -> String {
-        let Some(p) = &self.second else {
-            return String::new();
-        };
+        self.second
+            .as_ref()
+            .map_or_else(String::new, |p| self.pane_value(p).to_string())
+    }
+
+    /// What the header of a pane or window shows.
+    fn pane_value(&self, p: &Pane) -> Value {
         let slot = self.slot(&p.sel.account);
         let text = |f: fn(&Slot) -> String| slot.map_or_else(String::new, f);
         let process = self.process_pair(slot);
@@ -1617,7 +1665,6 @@ impl State {
             "processState": process.0, "processText": process.1,
             "hasOlder": older.0, "loadingOlder": older.1,
         })
-        .to_string()
     }
 
     pub fn traffic_rows(&self) -> Vec<TrafficRow> {
