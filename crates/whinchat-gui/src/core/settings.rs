@@ -224,6 +224,7 @@ mod tests {
                 send_mode: "ctrl-enter".into(),
                 reduced_motion: "on".into(),
                 show_abbr: true,
+                format_bar: false,
                 system_reduced_motion: false,
             },
             notifications: {

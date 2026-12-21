@@ -261,12 +261,22 @@ impl State {
                     "attachments": c.attachments,
                     "verification": c.device_verification,
                     "maxAttachmentBytes": c.max_attachment_bytes,
+                    "richText": rich_text_json(&c.rich_text),
                     "reactionSet": reaction_set(&s.meta.backend),
                 }),
             );
         }
         Value::Object(out).to_string()
     }
+}
+
+/// The formatting a backend shows, for QML: `{bold, italic, ..., codeBlock, ...}`.
+fn rich_text_json(r: &whinchat_protocol::RichText) -> Value {
+    json!({
+        "bold": r.bold, "italic": r.italic, "underline": r.underline, "strike": r.strike,
+        "code": r.code, "codeBlock": r.code_block, "quote": r.quote, "lists": r.lists,
+        "links": r.links, "color": r.color, "headings": r.headings,
+    })
 }
 
 #[cfg(test)]

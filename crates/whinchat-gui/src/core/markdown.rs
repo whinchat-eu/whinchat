@@ -1,30 +1,28 @@
-//! A small Markdown reader for message texts, and the safe rich text it writes.
+//! The Markdown reader for message texts, and the safe rich text it writes.
 //!
 //! Foreign text is data. This module never passes a byte of it through as
-//! markup: the text is parsed into a tree of a few node kinds, and the output
-//! is written from the tree with every character of the text escaped. The only
-//! tags in the output are `b`, `i`, `s`, `tt`, `pre`, `blockquote`, `br` and
-//! `a href`, and `href` is an `http` or `https` address that passed
-//! [`safe_url`]. That is the whole contract; `tests::the_output_has_only_the_allowed_tags`
-//! and the fuzz target `markdown_render` check it.
+//! markup: the text is parsed into a document (`whinchat_protocol::richtext`, the same
+//! parser the composer uses to send), and the output is written from the document with
+//! every character of the text escaped. The only tags in the output are `b`, `i`, `u`,
+//! `s`, `tt`, `pre`, `blockquote`, `br`, `a href` and `span` with a colour of the fixed
+//! palette or a font size of the headings, and `href` is an `http`, `https` or `mailto`
+//! address that passed [`safe_link`]. That is the whole contract;
+//! `tests::the_output_has_only_the_allowed_tags` and the fuzz target `markdown_render`
+//! check it.
 //!
-//! Supported: `**bold**`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` ``, fenced
-//! code blocks, `> quote` lines, `- ` list lines, `[text](https://address)` and
-//! bare `http(s)://` addresses, `\` before a punctuation mark, and mentions (ranges
-//! of the text that are shown in bold). Everything else is plain text.
+//! Supported: `**bold**`, `*italic*`, `_italic_`, `<u>underline</u>`, `~~strike~~`,
+//! `` `code` ``, fenced code blocks, `> quote` lines, `- ` and `1. ` list lines, `#` to
+//! `###` headings, `{color:name}…{/color}` (palette names only), `[text](https://address)`
+//! and bare `http(s)://` addresses, `\` before a punctuation mark, and mentions (ranges of
+//! the text that are shown in bold). Everything else is plain text.
 //!
-//! Bounds: only the first [`MAX_MARKDOWN_CHARS`] characters are parsed (the rest
+//! Bounds: only the first [`MAX_PARSE_CHARS`](whinchat_protocol::richtext::MAX_PARSE_CHARS) characters are parsed (the rest
 //! is shown as plain text), nesting stops at [`MAX_DEPTH`], an address is cut at
 //! [`MAX_URL_CHARS`]. Parsing is total: no input panics.
 
 use whinchat_protocol::Mention;
-
-/// Characters that are parsed; a longer text goes on as plain text.
-pub const MAX_MARKDOWN_CHARS: usize = 8000;
-/// The deepest nesting of emphasis and links.
-pub const MAX_DEPTH: usize = 6;
-/// The longest address that becomes a link.
-pub const MAX_URL_CHARS: usize = 2000;
+use whinchat_protocol::richtext::{Block, Document, Inline};
+pub use whinchat_protocol::richtext::{safe_link, safe_url};
 
 /// What a text looks like once rendered.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -35,387 +33,9 @@ pub struct Rendered {
     pub plain: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Node {
-    Text(String),
-    Mention(String),
-    Bold(Vec<Node>),
-    Italic(Vec<Node>),
-    Strike(Vec<Node>),
-    Code(String),
-    Link { url: String, label: Vec<Node> },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Block {
-    /// A line of inline nodes, possibly after a list bullet.
-    Line(Vec<Node>),
-    Quote(Vec<Vec<Node>>),
-    Fence(String),
-}
-
-/// The address when it is one the interface may link: `http` or `https`, a host,
-/// no user information, no whitespace, control or direction-changing character.
-pub fn safe_url(s: &str) -> Option<String> {
-    let lower = s.to_ascii_lowercase();
-    let rest = if lower.starts_with("https://") {
-        &s[8..]
-    } else if lower.starts_with("http://") {
-        &s[7..]
-    } else {
-        return None;
-    };
-    if s.chars().count() > MAX_URL_CHARS
-        || s.chars().any(|c| {
-            c.is_control() || c.is_whitespace() || is_bidi(c) || "<>\"'`\\^{}|".contains(c)
-        })
-    {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    let host = authority.rsplit_once(':').map_or(authority, |(h, port)| {
-        if port.chars().all(|c| c.is_ascii_digit()) {
-            h
-        } else {
-            authority
-        }
-    });
-    let ok_host = !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '[' | ']' | ':'));
-    ok_host.then(|| s.to_string())
-}
-
 /// Characters that reorder text or hide it.
 fn is_bidi(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-}
-
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
-struct Parser<'a> {
-    chars: &'a [char],
-    /// For each character, whether a mention covers it.
-    mention: &'a [bool],
-}
-
-impl Parser<'_> {
-    fn inline(&self, from: usize, to: usize, depth: usize, links: bool) -> Vec<Node> {
-        let mut out: Vec<Node> = Vec::new();
-        let mut text = String::new();
-        let mut i = from;
-        macro_rules! flush {
-            () => {
-                if !text.is_empty() {
-                    out.push(Node::Text(std::mem::take(&mut text)));
-                }
-            };
-        }
-        while i < to {
-            let c = self.chars[i];
-            // A mention is shown as it is, in bold.
-            if self.mention[i] {
-                let mut j = i;
-                while j < to && self.mention[j] {
-                    j += 1;
-                }
-                flush!();
-                out.push(Node::Mention(self.chars[i..j].iter().collect()));
-                i = j;
-                continue;
-            }
-            if c == '\\'
-                && i + 1 < to
-                && self.chars[i + 1].is_ascii_punctuation()
-                && !self.mention[i + 1]
-            {
-                text.push(self.chars[i + 1]);
-                i += 2;
-                continue;
-            }
-            if c == '`' {
-                let n = self.run(i, to, '`');
-                if let Some(close) = self.find_run(i + n, to, '`', n) {
-                    flush!();
-                    let inner: String = self.chars[i + n..close].iter().collect();
-                    out.push(Node::Code(inner.trim_matches(' ').to_string()));
-                    i = close + n;
-                    continue;
-                }
-                text.extend(std::iter::repeat_n('`', n));
-                i += n;
-                continue;
-            }
-            if depth < MAX_DEPTH {
-                if let Some((node, next)) = self.emphasis(i, to, depth, links) {
-                    flush!();
-                    out.push(node);
-                    i = next;
-                    continue;
-                }
-                if links
-                    && c == '['
-                    && let Some((node, next)) = self.link(i, to, depth)
-                {
-                    flush!();
-                    out.push(node);
-                    i = next;
-                    continue;
-                }
-            }
-            if links
-                && (c == 'h' || c == 'H')
-                && (i == from || !is_word(self.chars[i - 1]))
-                && let Some((url, next)) = self.autolink(i, to)
-            {
-                flush!();
-                out.push(Node::Link {
-                    label: vec![Node::Text(url.clone())],
-                    url,
-                });
-                i = next;
-                continue;
-            }
-            text.push(c);
-            i += 1;
-        }
-        flush!();
-        out
-    }
-
-    /// The length of the run of `c` at `i`.
-    fn run(&self, i: usize, to: usize, c: char) -> usize {
-        self.chars[i..to].iter().take_while(|x| **x == c).count()
-    }
-
-    /// The start of the first run of exactly `n` times `c` in `from..to`.
-    fn find_run(&self, from: usize, to: usize, c: char, n: usize) -> Option<usize> {
-        let mut i = from;
-        while i < to {
-            if self.chars[i] == c {
-                let len = self.run(i, to, c);
-                if len == n {
-                    return Some(i);
-                }
-                i += len;
-            } else {
-                i += 1;
-            }
-        }
-        None
-    }
-
-    fn emphasis(&self, i: usize, to: usize, depth: usize, links: bool) -> Option<(Node, usize)> {
-        let c = self.chars[i];
-        let (n, kind) = match c {
-            '*' | '_' if i + 1 < to && self.chars[i + 1] == c => (2, c),
-            '*' | '_' => (1, c),
-            '~' if i + 1 < to && self.chars[i + 1] == '~' => (2, '~'),
-            _ => return None,
-        };
-        // `_` opens only at a word start, so `snake_case_name` stays as it is.
-        if kind == '_' && i > 0 && is_word(self.chars[i - 1]) {
-            return None;
-        }
-        let start = i + n;
-        if start >= to || self.chars[start].is_whitespace() {
-            return None;
-        }
-        // First a closing run of exactly the length of the opening one, then (for
-        // `***x***`) the end of a longer run.
-        for exact in [true, false] {
-            let mut j = start;
-            while j < to {
-                match self.chars[j] {
-                    '`' => {
-                        // Code spans inside emphasis hide their markers.
-                        let k = self.run(j, to, '`');
-                        j = self
-                            .find_run(j + k, to, '`', k)
-                            .map_or(j + k, |close| close + k);
-                        continue;
-                    }
-                    '\\' => {
-                        j += 2;
-                        continue;
-                    }
-                    c if c == kind => {
-                        let len = self.run(j, to, kind);
-                        let fits = if exact { len == n } else { len > n };
-                        if fits && j > start && !self.chars[j - 1].is_whitespace() {
-                            let close = j + len - n;
-                            if kind != '_' || close + n >= to || !is_word(self.chars[close + n]) {
-                                let inner = self.inline(start, close, depth + 1, links);
-                                let node = match (n, kind) {
-                                    (2, '~') => Node::Strike(inner),
-                                    (2, _) => Node::Bold(inner),
-                                    _ => Node::Italic(inner),
-                                };
-                                return Some((node, close + n));
-                            }
-                        }
-                        j += len;
-                        continue;
-                    }
-                    _ => {}
-                }
-                j += 1;
-            }
-        }
-        None
-    }
-
-    fn link(&self, i: usize, to: usize, depth: usize) -> Option<(Node, usize)> {
-        // The label ends at the first `]` that is followed by `(`.
-        let mut close = i + 1;
-        while close < to && self.chars[close] != ']' {
-            if self.chars[close] == '\\' {
-                close += 1;
-            }
-            close += 1;
-        }
-        if close + 1 >= to || self.chars[close] != ']' || self.chars[close + 1] != '(' {
-            return None;
-        }
-        let url_from = close + 2;
-        let mut depth_paren = 0usize;
-        let mut end = url_from;
-        while end < to {
-            match self.chars[end] {
-                '(' => depth_paren += 1,
-                ')' if depth_paren == 0 => break,
-                ')' => depth_paren -= 1,
-                c if c.is_whitespace() => return None,
-                _ => {}
-            }
-            end += 1;
-        }
-        if end >= to {
-            return None;
-        }
-        let url = safe_url(&self.chars[url_from..end].iter().collect::<String>())?;
-        let label = self.inline(i + 1, close, depth + 1, false);
-        if label.is_empty() {
-            return None;
-        }
-        Some((Node::Link { url, label }, end + 1))
-    }
-
-    fn autolink(&self, i: usize, to: usize) -> Option<(String, usize)> {
-        let rest: String = self.chars[i..to.min(i + 8)].iter().collect();
-        let lower = rest.to_ascii_lowercase();
-        if !lower.starts_with("http://") && !lower.starts_with("https://") {
-            return None;
-        }
-        let mut end = i;
-        while end < to
-            && end - i <= MAX_URL_CHARS
-            && !self.chars[end].is_whitespace()
-            && !self.mention[end]
-            && !"<>\"'`".contains(self.chars[end])
-        {
-            end += 1;
-        }
-        // Closing punctuation belongs to the sentence, a bracket only when it was opened.
-        while end > i {
-            let last = self.chars[end - 1];
-            let opened = |open: char| {
-                self.chars[i..end].iter().filter(|c| **c == open).count()
-                    >= self.chars[i..end].iter().filter(|c| **c == last).count()
-            };
-            let trim = match last {
-                '.' | ',' | ';' | ':' | '!' | '?' | '*' | '_' | '~' => true,
-                ')' => !opened('('),
-                ']' => !opened('['),
-                _ => false,
-            };
-            if !trim {
-                break;
-            }
-            end -= 1;
-        }
-        let url = safe_url(&self.chars[i..end].iter().collect::<String>())?;
-        Some((url, end))
-    }
-}
-
-/// Splits `chars` into lines and lines into blocks.
-fn blocks(p: &Parser<'_>) -> Vec<Block> {
-    let mut out = Vec::new();
-    let mut quote: Vec<Vec<Node>> = Vec::new();
-    let mut fence: Option<String> = None;
-    let mut start = 0;
-    let n = p.chars.len();
-    while start <= n {
-        let end = p.chars[start..]
-            .iter()
-            .position(|c| *c == '\n')
-            .map_or(n, |k| start + k);
-        let line = &p.chars[start..end];
-        let line = if line.last() == Some(&'\r') {
-            &line[..line.len() - 1]
-        } else {
-            line
-        };
-        let line_end = start + line.len();
-        let trimmed_at = start + line.iter().take_while(|c| **c == ' ').count().min(3);
-        let is_fence = p.chars[trimmed_at..line_end].starts_with(&['`', '`', '`']);
-        if let Some(body) = fence.as_mut() {
-            if is_fence {
-                out.push(Block::Fence(std::mem::take(body)));
-                fence = None;
-            } else {
-                if !body.is_empty() {
-                    body.push('\n');
-                }
-                body.extend(line);
-            }
-        } else if is_fence {
-            flush_quote(&mut out, &mut quote);
-            fence = Some(String::new());
-        } else if p.chars[start..line_end].first() == Some(&'>') {
-            let mut from = start + 1;
-            if p.chars.get(from) == Some(&' ') && from < line_end {
-                from += 1;
-            }
-            quote.push(p.inline(from, line_end, 0, true));
-        } else {
-            flush_quote(&mut out, &mut quote);
-            let mut from = start;
-            let bullet = line.len() >= 2
-                && matches!(line[0], '-' | '*' | '+')
-                && line[1] == ' '
-                && !p.mention[start];
-            let mut nodes = Vec::new();
-            if bullet {
-                nodes.push(Node::Text("\u{2022} ".to_string()));
-                from += 2;
-            }
-            nodes.extend(p.inline(from, line_end, 0, true));
-            out.push(Block::Line(nodes));
-        }
-        if end >= n {
-            break;
-        }
-        start = end + 1;
-    }
-    if let Some(body) = fence {
-        out.push(Block::Fence(body));
-    }
-    flush_quote(&mut out, &mut quote);
-    out
-}
-
-fn flush_quote(out: &mut Vec<Block>, quote: &mut Vec<Vec<Node>>) {
-    if !quote.is_empty() {
-        out.push(Block::Quote(std::mem::take(quote)));
-    }
 }
 
 /// Characters with a meaning in rich text.
@@ -442,29 +62,37 @@ fn plain_of(s: &str, out: &mut String) {
     );
 }
 
-fn write_nodes(nodes: &[Node], html: &mut String, plain: &mut String) {
+fn write_nodes(nodes: &[Inline], html: &mut String, plain: &mut String) {
     for node in nodes {
         match node {
-            Node::Text(t) => {
+            Inline::Text(t) => {
                 escape(t, html);
                 plain_of(t, plain);
             }
-            Node::Mention(t) => {
+            Inline::Mention { text, .. } => {
                 html.push_str("<b>");
-                escape(t, html);
+                escape(text, html);
                 html.push_str("</b>");
-                plain_of(t, plain);
+                plain_of(text, plain);
             }
-            Node::Bold(inner) => wrap("b", inner, html, plain),
-            Node::Italic(inner) => wrap("i", inner, html, plain),
-            Node::Strike(inner) => wrap("s", inner, html, plain),
-            Node::Code(t) => {
+            Inline::Bold(inner) => wrap("b", inner, html, plain),
+            Inline::Italic(inner) => wrap("i", inner, html, plain),
+            Inline::Underline(inner) => wrap("u", inner, html, plain),
+            Inline::Strike(inner) => wrap("s", inner, html, plain),
+            Inline::Color { color, inner } => {
+                html.push_str("<span style=\"color:");
+                html.push_str(&color.hex());
+                html.push_str("\">");
+                write_nodes(inner, html, plain);
+                html.push_str("</span>");
+            }
+            Inline::Code(t) => {
                 html.push_str("<tt>");
                 escape(t, html);
                 html.push_str("</tt>");
                 plain_of(t, plain);
             }
-            Node::Link { url, label } => {
+            Inline::Link { url, label } => {
                 html.push_str("<a href=\"");
                 escape(url, html);
                 html.push_str("\">");
@@ -482,7 +110,7 @@ fn write_nodes(nodes: &[Node], html: &mut String, plain: &mut String) {
     }
 }
 
-fn wrap(tag: &str, inner: &[Node], html: &mut String, plain: &mut String) {
+fn wrap(tag: &str, inner: &[Inline], html: &mut String, plain: &mut String) {
     html.push('<');
     html.push_str(tag);
     html.push('>');
@@ -492,39 +120,60 @@ fn wrap(tag: &str, inner: &[Node], html: &mut String, plain: &mut String) {
     html.push('>');
 }
 
-/// Renders `text`. `mentions` count characters (Unicode scalar values) of
-/// `text`; a range outside the text is ignored.
-pub fn render(text: &str, mentions: &[Mention]) -> Rendered {
-    let all: Vec<char> = text.trim_end_matches(['\n', '\r', ' ']).chars().collect();
-    let mut mention = vec![false; all.len().min(MAX_MARKDOWN_CHARS)];
-    for m in mentions {
-        let end = m.start.saturating_add(m.len).min(mention.len());
-        if m.len > 0 && m.start < end {
-            mention[m.start..end].fill(true);
-        }
-    }
-    let parsed = all.len().min(MAX_MARKDOWN_CHARS);
-    let parser = Parser {
-        chars: &all[..parsed],
-        mention: &mention,
-    };
+/// The rich text of a document (what a message shows).
+pub fn render_document(doc: &Document) -> Rendered {
     let mut html = String::new();
     let mut plain = String::new();
-    let list = blocks(&parser);
     let mut first = true;
-    for block in &list {
+    // A line: after another block the rich text starts a new line.
+    let line = |html: &mut String, plain: &mut String, first: &mut bool| {
+        if !*first {
+            html.push_str("<br>");
+            plain.push('\n');
+        }
+        *first = false;
+    };
+    for block in &doc.blocks {
         match block {
             Block::Line(nodes) => {
-                if !first {
-                    html.push_str("<br>");
-                    plain.push('\n');
-                }
+                line(&mut html, &mut plain, &mut first);
                 write_nodes(nodes, &mut html, &mut plain);
+            }
+            Block::Heading { level, text } => {
+                line(&mut html, &mut plain, &mut first);
+                let size = match level {
+                    1 => "xx-large",
+                    2 => "x-large",
+                    _ => "large",
+                };
+                html.push_str("<span style=\"font-size:");
+                html.push_str(size);
+                html.push_str("\"><b>");
+                write_nodes(text, &mut html, &mut plain);
+                html.push_str("</b></span>");
+            }
+            Block::List {
+                ordered,
+                start,
+                items,
+            } => {
+                for (k, nodes) in items.iter().enumerate() {
+                    line(&mut html, &mut plain, &mut first);
+                    let marker = if *ordered {
+                        format!("{}. ", start.saturating_add(k as u32))
+                    } else {
+                        "\u{2022} ".to_string()
+                    };
+                    html.push_str(&marker);
+                    plain.push_str(&marker);
+                    write_nodes(nodes, &mut html, &mut plain);
+                }
             }
             Block::Quote(lines) => {
                 if !first {
                     plain.push('\n');
                 }
+                first = false;
                 html.push_str("<blockquote>");
                 for (k, nodes) in lines.iter().enumerate() {
                     if k > 0 {
@@ -535,31 +184,25 @@ pub fn render(text: &str, mentions: &[Mention]) -> Rendered {
                 }
                 html.push_str("</blockquote>");
             }
-            Block::Fence(body) => {
+            Block::Code(body) => {
                 if !first {
                     plain.push('\n');
                 }
+                first = false;
                 html.push_str("<pre>");
                 escape(body, &mut html);
                 html.push_str("</pre>");
                 plain_of(body, &mut plain);
             }
         }
-        first = false;
-    }
-    // What was not parsed is plain text, line breaks kept.
-    if all.len() > parsed {
-        let rest: String = all[parsed..].iter().collect();
-        for (k, line) in rest.split('\n').enumerate() {
-            if k > 0 {
-                html.push_str("<br>");
-                plain.push('\n');
-            }
-            escape(line, &mut html);
-            plain_of(line, &mut plain);
-        }
     }
     Rendered { html, plain }
+}
+
+/// Renders `text`. `mentions` count characters (Unicode scalar values) of
+/// `text`; a range outside the text is ignored.
+pub fn render(text: &str, mentions: &[Mention]) -> Rendered {
+    render_document(&Document::parse(text, mentions, true))
 }
 
 /// The text with its markup taken away; the same as `render(..).plain`.
@@ -570,7 +213,18 @@ pub fn strip(text: &str) -> String {
 /// `Err` names the first thing in `html` that the contract does not allow.
 #[allow(dead_code)] // used by the tests and the fuzz target
 pub fn check_tags(html: &str) -> Result<(), String> {
-    const ALLOWED: [&str; 8] = ["b", "i", "s", "tt", "pre", "blockquote", "br", "a"];
+    const ALLOWED: [&str; 10] = [
+        "b",
+        "i",
+        "u",
+        "s",
+        "tt",
+        "pre",
+        "blockquote",
+        "br",
+        "a",
+        "span",
+    ];
     let mut rest = html;
     while let Some(at) = rest.find('<') {
         let after = &rest[at + 1..];
@@ -590,8 +244,27 @@ pub fn check_tags(html: &str) -> Result<(), String> {
                 return Err("an href with markup".into());
             }
             let unescaped = href.replace("&amp;", "&");
-            if safe_url(&unescaped).is_none() {
+            if safe_link(&unescaped).is_none() {
                 return Err(format!("href {href}"));
+            }
+        } else if name == "span" && !tag.starts_with('/') {
+            // A palette colour or a heading size, nothing else.
+            let ok = attrs
+                .strip_prefix("style=\"color:#")
+                .and_then(|c| c.strip_suffix('"'))
+                .is_some_and(|c| {
+                    whinchat_protocol::richtext::Color::ALL
+                        .iter()
+                        .any(|p| p.hex()[1..] == *c)
+                })
+                || matches!(
+                    attrs,
+                    "style=\"font-size:large\""
+                        | "style=\"font-size:x-large\""
+                        | "style=\"font-size:xx-large\""
+                );
+            if !ok {
+                return Err(format!("span {attrs}"));
             }
         } else if !attrs.is_empty() {
             return Err(format!("attributes on {name}"));
@@ -768,7 +441,7 @@ mod tests {
         let _ = html(&deep);
         let nest = "**a *b ".repeat(2000);
         let _ = html(&nest);
-        let long = "x".repeat(MAX_MARKDOWN_CHARS + 500) + "\n**late**";
+        let long = "x".repeat(whinchat_protocol::richtext::MAX_PARSE_CHARS + 500) + "\n**late**";
         let h = html(&long);
         // The rest after the limit is plain text.
         assert!(h.ends_with("**late**") && h.contains("<br>"));

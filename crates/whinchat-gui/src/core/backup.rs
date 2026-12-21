@@ -688,6 +688,7 @@ mod tests {
             "fontScale",
             "compact",
             "showAbbr",
+            "formatBar",
             "split",
             "splitRatio",
             "sendMode",

@@ -77,6 +77,7 @@ QtObject {
     // display and input choices (setUi); motionReduced is what follows from reducedMotion and the desktop
     property int fontScale: 100
     property bool compact: false
+    property bool formatBar: true
     property bool showAbbr: false
     property bool split: false
     property int splitRatio: 50
@@ -710,6 +711,7 @@ QtObject {
         case "fontScale": fontScale = num(value, 80, 200); break
         case "splitRatio": splitRatio = num(value, 25, 75); break
         case "compact": compact = value === "true"; break
+        case "formatBar": formatBar = value === "true"; break
         case "showAbbr": showAbbr = value === "true"; break
         case "split": split = value === "true"; break
         case "sendMode": if (value === "enter" || value === "ctrl-enter") sendMode = value; break

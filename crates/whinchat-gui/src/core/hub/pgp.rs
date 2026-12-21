@@ -70,10 +70,11 @@ impl Inner {
             return Ok(out);
         }
         let text = self.pgp_wire_text(key, &out.text).await?;
-        // A mention's position means nothing in armor.
+        // A mention's position and the formatting mean nothing in armor.
         Ok(OutgoingMessage {
             text,
             mentions: Vec::new(),
+            format: None,
             ..out
         })
     }

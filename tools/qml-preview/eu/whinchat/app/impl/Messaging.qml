@@ -18,6 +18,7 @@ QtObject {
             out[a.accountId] = Object.assign({
                 replies: true, mentions: true, peopleSearch: true, edit: corp, delete: corp,
                 reactions: a.capReactions !== false, attachments: true, verification: a.capVerification === true, maxAttachmentBytes: 25 * 1024 * 1024,
+                richText: { bold: true, italic: true, underline: corp, strike: true, code: true, codeBlock: true, quote: true, lists: true, links: true, color: corp, headings: corp },
                 reactionSet: corp ? ["\u{1F44D}", "❤️", "\u{1F606}", "\u{1F62E}", "\u{1F622}", "\u{1F620}"] : null
             }, capsOverride[a.accountId] || {})
         }
@@ -42,6 +43,25 @@ QtObject {
     ]
 
     function log(call) { calls = calls.concat([call]) }
+
+    // What the core answers for `formatPreview`: a rough stand-in, which finds the marks with
+    // patterns and reports the kinds the account cannot show (the real work is `richsend.rs`).
+    function formatPreview(accountId, text) {
+        log("formatPreview " + accountId + " " + text)
+        const caps = (capsObject[accountId] || {}).richText || {}
+        const found = {
+            bold: /\*\*[^*]+\*\*/, italic: /(^|[^*])\*[^*\s][^*]*\*/, underline: /<u>[^]*<\/u>/,
+            strike: /~~[^~]+~~/, code: /`[^`]+`/, codeBlock: /```/, quote: /^> /m, lists: /^(- |\d+\. )/m,
+            links: /\[[^\]]+\]\([^)]+\)/, color: /\{color:[a-z]+\}/, headings: /^#{1,3} /m
+        }
+        const names = { codeBlock: "code_block" }
+        const lost = []
+        for (const k of Object.keys(found))
+            if (found[k].test(text) && caps[k] !== true)
+                lost.push({ kind: names[k] || k, count: 1 })
+        const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        return JSON.stringify({ html: esc, plain: text, lost: lost, formatted: Object.keys(found).some(k => found[k].test(text)) })
+    }
     function init() {}
 
     function sendMessage(accountId, convId, text, replyTo, pickedJson) {

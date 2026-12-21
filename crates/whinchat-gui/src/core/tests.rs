@@ -1396,10 +1396,31 @@ impl Backend for Fake {
                 ranges.join(","),
                 m.text
             ));
+            if let Some(doc) = &m.format {
+                self.log(format!("format {conversation} {}", doc.to_source()));
+            }
             match *self.action_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
             }
+        })
+    }
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if let Some(doc) = &edit.format {
+                self.log(format!(
+                    "format {conversation} {message} {}",
+                    doc.to_source()
+                ));
+            }
+            self.edit_message(account, conversation, message, &edit.text, &edit.mentions)
+                .await
         })
     }
     fn edit_message<'a>(
