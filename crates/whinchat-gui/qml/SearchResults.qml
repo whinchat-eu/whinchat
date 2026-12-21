@@ -9,10 +9,14 @@ Item {
     id: root
     property string query: ""
     signal opened(string accountId, string convId, string messageId)
+    // A contact (the unified list of the people) was chosen: its card opens.
+    signal contactRequested(string accountId, string name)
 
     readonly property var result: Util.parseObject(App.searchJson)
     readonly property var hits: result && result.hits ? result.hits : []
     readonly property bool building: result ? result.building === true : false
+    // The contacts whose name holds the query, a few of them; the book is local.
+    readonly property var people: query.trim().length > 2 ? Util.parse(Contacts.find(query.trim())).slice(0, 3) : []
     readonly property alias filters: filterBar
     readonly property alias hitView: view
 
@@ -64,6 +68,42 @@ Item {
             Layout.fillWidth: true
             Accessible.role: Accessible.StaticText
             Accessible.name: text
+        }
+        Flow {
+            id: peopleRow
+            visible: root.people.length > 0
+            spacing: Theme.s1
+            Layout.fillWidth: true
+            Repeater {
+                model: root.people
+                delegate: Rectangle {
+                    id: person
+                    required property var modelData
+                    implicitWidth: personText.implicitWidth + 2 * Theme.s2
+                    implicitHeight: Theme.px(28)
+                    radius: Theme.radiusM
+                    color: personHover.hovered ? Theme.sidebarHover : "transparent"
+                    border.width: 1
+                    border.color: Theme.sidebarOutline
+                    Accessible.role: Accessible.Button
+                    Accessible.name: App.tr("message-show-contact", App.revision) + ": " + modelData.name
+                    Accessible.onPressAction: person.open()
+                    function open() {
+                        const i = modelData.idents.length > 0 ? modelData.idents[0] : null
+                        root.contactRequested(i ? i.account : "", i ? i.name : modelData.name)
+                    }
+                    HoverHandler { id: personHover }
+                    TapHandler { onTapped: person.open() }
+                    Txt {
+                        id: personText
+                        anchors.centerIn: parent
+                        text: person.modelData.name
+                        color: Theme.sidebarText
+                        font.pixelSize: Theme.fontSmall
+                        wrapMode: Text.NoWrap
+                    }
+                }
+            }
         }
         ListView {
             id: view

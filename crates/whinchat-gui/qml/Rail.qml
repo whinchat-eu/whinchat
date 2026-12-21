@@ -12,6 +12,8 @@ Rectangle {
     property bool compact: false
     // The calendar button was used (it is there when an account offers a calendar).
     signal calendarRequested
+    // The contacts button was used.
+    signal contactsRequested
     function focusFirst() {
         allItem.forceActiveFocus()
     }
@@ -88,6 +90,13 @@ Rectangle {
             night: true
             Layout.alignment: Qt.AlignHCenter
             onClicked: root.calendarRequested()
+        }
+        IconButton {
+            glyph: "users-three"
+            tip: App.tr("contacts-open", App.revision)
+            night: true
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: root.contactsRequested()
         }
         // The pause of the notifications; lit while it lasts.
         IconButton {

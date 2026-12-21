@@ -12,3 +12,5 @@ singleton TrafficModel 1.0 impl/TrafficModel.qml
 singleton DataSheetModel 1.0 impl/DataSheetModel.qml
 singleton Theme 1.0 ../../../../../crates/whinchat-gui/qml/Theme.qml
 singleton Util 1.0 ../../../../../crates/whinchat-gui/qml/Util.qml
+singleton Contacts 1.0 impl/Contacts.qml
+singleton Focus 1.0 impl/Focus.qml
