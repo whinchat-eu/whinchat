@@ -349,7 +349,10 @@ the application cannot see them. What exists:
   parallel and its branch is merged separately. The backend has to call
   `transport_proxy` before it starts the library and translate the answer into
   TDLib's `addProxy` (type `proxyTypeHttp`, `CONNECT`) or `disableProxy`, and
-  to stop on an error; then `whinchat_tls::route::TELEGRAM_APPLIES_PROXY` is set
+  to stop on an error. The backend runs in a host process, where the settings come
+  from the options: `NetConf::from_options(&options).transport_proxy(credentials, &env)`
+  (`Egress::current()` reads the interface process's settings and is not the one to
+  use there). Then `whinchat_tls::route::TELEGRAM_APPLIES_PROXY` is set
   to `true`. Until then, **Telegram connects directly**, Settings, Network says
   "direct" for it, and the policy `require_proxy` keeps Telegram accounts from
   being added or started (the message says that the service cannot be given a
