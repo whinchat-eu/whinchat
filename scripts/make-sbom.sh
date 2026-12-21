@@ -75,7 +75,8 @@ for name in wanted:
     doc.pop("serialNumber", None)
     body = json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=False) + "\n"
     h = hashlib.sha256(body.encode()).hexdigest()
-    serial = "urn:uuid:%s-%s-%s-%s-%s" % (h[:8], h[8:12], h[12:16], h[16:20], h[20:32])
+    # UUID layout: version 8 (custom, from a hash), variant 10xx.
+    serial = "urn:uuid:%s-%s-8%s-%x%s-%s" % (h[:8], h[8:12], h[13:16], 8 | int(h[16], 16) & 3, h[17:20], h[20:32])
     doc = {"bomFormat": doc["bomFormat"], "specVersion": doc["specVersion"], "serialNumber": serial,
            **{k: v for k, v in doc.items() if k not in ("bomFormat", "specVersion", "serialNumber")}}
     with open(os.path.join(out, name + ".cdx.json"), "w", encoding="utf-8") as f:
