@@ -1139,7 +1139,7 @@ fn rel_text(p: &Path) -> String {
         .join("/")
 }
 
-fn write_journal(path: &Path, backend: &str, j: &Journal) -> io::Result<()> {
+fn journal_text(backend: &str, j: &Journal) -> String {
     let mut text = format!(
         "whinchat-layout-journal 1\nbackend {backend}\ncopy {}\nphase {}\n",
         j.n,
@@ -1156,7 +1156,11 @@ fn write_journal(path: &Path, backend: &str, j: &Journal) -> io::Result<()> {
             }
         }
     }
-    write_atomic(path, text.as_bytes())
+    text
+}
+
+fn write_journal(path: &Path, backend: &str, j: &Journal) -> io::Result<()> {
+    write_atomic(path, journal_text(backend, j).as_bytes())
 }
 
 /// A relative path without `..`, `.`, a root or an empty part: what a journal
@@ -1166,7 +1170,7 @@ fn safe_rel(backend: &str, text: &str) -> Option<PathBuf> {
     let p = PathBuf::from(text);
     let ok = p
         .components()
-        .all(|c| matches!(c, Component::Normal(s) if !s.is_empty() && s.to_str().is_some_and(|s| !s.contains(['\0', '\n']))));
+        .all(|c| matches!(c, Component::Normal(s) if !s.is_empty() && s.to_str().is_some_and(|s| !s.contains(['\0', '\n', '\r']))));
     let first = p.components().next()?.as_os_str().to_str()?.to_string();
     let allowed: &[&str] = match backend {
         "talk" => &["talk"],
@@ -1178,7 +1182,12 @@ fn safe_rel(backend: &str, text: &str) -> Option<PathBuf> {
 }
 
 fn read_journal(path: &Path, backend: &str) -> Option<Journal> {
-    let text = fs::read_to_string(path).ok()?;
+    parse_journal(&fs::read_to_string(path).ok()?, backend)
+}
+
+/// What a journal text says, if it is a journal of `backend` and names nothing but
+/// safe paths.
+fn parse_journal(text: &str, backend: &str) -> Option<Journal> {
     let mut lines = text.lines();
     if lines.next()? != "whinchat-layout-journal 1" || lines.next()? != format!("backend {backend}")
     {
@@ -1246,6 +1255,25 @@ fn private_dir(dir: &Path) -> io::Result<()> {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+/// For the fuzz target: a journal text is untrusted. What parses names only safe
+/// paths, and written again it parses to the same journal.
+#[doc(hidden)]
+pub fn check_journal_text(backend: &str, text: &str) {
+    if let Some(j) = parse_journal(text, backend) {
+        for op in &j.ops {
+            let paths: Vec<&Path> = match op {
+                Op::Mkdir(_, d) => vec![d],
+                Op::Rename(_, f, t) => vec![f, t],
+            };
+            for p in paths {
+                assert!(p.is_relative());
+                assert!(p.components().all(|c| matches!(c, Component::Normal(_))));
+            }
+        }
+        assert_eq!(parse_journal(&journal_text(backend, &j), backend), Some(j));
+    }
 }
 
 // ---- failure injection (tests) ----

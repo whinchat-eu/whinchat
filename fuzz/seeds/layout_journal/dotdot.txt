@@ -1,0 +1,5 @@
+whinchat-layout-journal 1
+backend talk
+copy 1
+phase moving
+mv c talk/../../etc/passwd talk/x/profile.json

@@ -774,3 +774,37 @@ fn the_folders_follow_the_environment_a_host_gets() {
     assert_eq!(under.config, Path::new("/d/config/whinchat"));
     assert_eq!(under.data, Path::new("/d/data/whinchat"));
 }
+
+#[test]
+fn hostile_journal_text_never_panics_and_names_only_safe_paths() {
+    let seeds = [
+        "whinchat-layout-journal 1\nbackend talk\ncopy 1\nphase moving\nmkdir c talk/alice\nmv c talk/alice.json talk/alice/profile.json\n",
+        "whinchat-layout-journal 1\nbackend talk\ncopy 1\nphase moving\nmv c talk/../../etc/passwd talk/x/profile.json\n",
+        "whinchat-layout-journal 1\nbackend matrix\ncopy 1\nphase moving\nmv d /etc/passwd matrix/x/profile.json\n",
+        "whinchat-layout-journal 1\nbackend talk\ncopy 99999999999999999999\nphase backup\n",
+        "whinchat-layout-journal 1\nbackend talk\ncopy 1\nphase moving\nmv c talk//x talk/y\r\n",
+        "whinchat-layout-journal 1\nbackend talk\ncopy 1\nphase moving\nmv c talk/a\u{0}b talk/c d\n",
+        "",
+        "\n\n\n",
+    ];
+    for seed in seeds {
+        // The text as it is, cut at every length and with one byte of every kind
+        // put at every place.
+        let chars: Vec<char> = seed.chars().collect();
+        for backend in ["talk", "matrix", "telegram"] {
+            check_journal_text(backend, seed);
+            for cut in 0..=chars.len() {
+                let part: String = chars[..cut].iter().collect();
+                check_journal_text(backend, &part);
+            }
+            for at in 0..chars.len() {
+                for c in ['/', '.', ' ', '\n', '\r', '\0', 'é', '\\'] {
+                    let mut changed = chars.clone();
+                    changed[at] = c;
+                    let text: String = changed.into_iter().collect();
+                    check_journal_text(backend, &text);
+                }
+            }
+        }
+    }
+}

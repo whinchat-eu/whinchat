@@ -31,7 +31,7 @@
 //!
 //! # Data at rest
 //!
-//! TDLib's database (`<data>/whinchat/profiles/<profile>/telegram-db`, mode
+//! TDLib's database (`<data>/whinchat/telegram/<profile>/db`, mode
 //! 0700) is encrypted with a random key in the system keyring
 //! (`telegram:<profile>`). Without a keyring the key is in memory only and the
 //! database is removed at the next start.

@@ -1,0 +1,4 @@
+whinchat-layout-journal 1
+backend talk
+copy 2
+phase backup

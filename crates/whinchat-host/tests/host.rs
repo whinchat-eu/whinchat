@@ -410,7 +410,7 @@ async fn a_move_that_fails_stops_the_start_and_changes_nothing() {
     write_old_layout(&scratch, "talk", "acc");
     let talk = scratch.0.join("config/whinchat/talk");
     let unreadable = talk.join("staging/acc/up.bin");
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::File::open(&unreadable).is_ok() {
         eprintln!("SKIPPED: this user can read a mode 000 file");
         return;
