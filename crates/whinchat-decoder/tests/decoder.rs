@@ -850,3 +850,110 @@ impl DecodedImageBuilder {
         }
     }
 }
+
+// --- voice messages ---
+
+const VOICE: &[u8] = include_bytes!("data/tone_mono_voip.opus");
+
+#[tokio::test]
+async fn a_voice_message_is_decoded_and_a_recording_encoded_in_the_sandbox() {
+    let d = decoder();
+    let v = d.decode_voice(VOICE).await.unwrap();
+    assert!((990..=1015).contains(&v.duration_ms), "{}", v.duration_ms);
+    assert_eq!(v.pcm.len() % 2, 0);
+    let pcm: Vec<u8> = (0..48_000u32 * 2)
+        .flat_map(|i| (((i as f32 / 20.0).sin() * 8000.0) as i16).to_le_bytes())
+        .collect();
+    let e = d.encode_voice(&pcm[..96_000]).await.unwrap();
+    assert!(e.ogg.starts_with(b"OggS") && e.duration_ms == 1000);
+    // The same process still serves images afterwards.
+    d.decode_image(&encoded(&picture(8, 8), F::Png), 8)
+        .await
+        .unwrap();
+    if sandbox_possible() {
+        let r = d.sandbox_report().await.unwrap();
+        assert_eq!(r.profile, "decoder");
+        assert_eq!(r.seccomp, SeccompState::Kill, "{r:?}");
+    }
+}
+
+#[tokio::test]
+async fn hostile_voice_input_is_refused_and_the_decoder_lives_on() {
+    use whinchat_ipc::decoder::{MAX_RECORD_PCM_BYTES, MAX_VOICE_BYTES};
+    let d = decoder();
+    assert_eq!(
+        d.decode_voice(&[]).await.unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert_eq!(
+        d.decode_voice(&vec![0; MAX_VOICE_BYTES + 1])
+            .await
+            .unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert_eq!(
+        d.decode_voice(b"OggS junk").await.unwrap_err(),
+        DecodeError::Refused(Refusal::Malformed)
+    );
+    assert_eq!(
+        d.decode_voice(b"not ogg at all").await.unwrap_err(),
+        DecodeError::Refused(Refusal::Unsupported)
+    );
+    assert_eq!(
+        d.encode_voice(&[0; 5]).await.unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert_eq!(
+        d.encode_voice(&vec![0; MAX_RECORD_PCM_BYTES + 2])
+            .await
+            .unwrap_err(),
+        DecodeError::BadArgument
+    );
+    // Every damaged copy of a real file ends in an answer, never in a dead process.
+    for i in (0..VOICE.len()).step_by(97) {
+        let mut b = VOICE.to_vec();
+        b[i] ^= 0x5a;
+        assert!(d.decode_voice(&b).await.is_err());
+    }
+    assert!(d.decode_voice(VOICE).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_decoder_that_lies_about_a_voice_is_not_believed() {
+    use whinchat_ipc::decoder::{DecodedVoice, EncodedVoice, VOICE_RATE};
+    let ok = |pcm_len: usize, ms: u32, rate: u32, peaks: usize| {
+        Response::Voice(DecodedVoice {
+            duration_ms: ms,
+            sample_rate: rate,
+            pcm: vec![0; pcm_len],
+            peaks: vec![0; peaks],
+        })
+    };
+    // 24 000 samples are exactly 1000 ms.
+    let (dir, d) = lying("voice-ok", ok(48_000, 1000, VOICE_RATE, 64));
+    assert_eq!(d.decode_voice(VOICE).await.unwrap().duration_ms, 1000);
+    let _ = std::fs::remove_dir_all(dir);
+    for (name, resp) in [
+        ("voice-len", ok(48_000, 2000, VOICE_RATE, 64)),
+        ("voice-odd", ok(47_999, 1000, VOICE_RATE, 64)),
+        ("voice-rate", ok(48_000, 1000, 44_100, 64)),
+        ("voice-peaks", ok(48_000, 1000, VOICE_RATE, 65)),
+        (
+            "voice-ogg",
+            Response::VoiceEncoded(EncodedVoice {
+                ogg: b"RIFF".to_vec(),
+                duration_ms: 1,
+                peaks: vec![],
+            }),
+        ),
+    ] {
+        let (dir, d) = lying(name, resp);
+        let got = if name == "voice-ogg" {
+            d.encode_voice(&[0; 12_000]).await.map(|_| ())
+        } else {
+            d.decode_voice(VOICE).await.map(|_| ())
+        };
+        assert_eq!(got.unwrap_err(), DecodeError::Crashed, "{name}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

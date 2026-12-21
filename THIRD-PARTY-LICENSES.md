@@ -184,6 +184,9 @@ the permissive alternative named here is the one used:
   in the decoder process only
 - `html5ever` (MIT OR Apache-2.0) with `markup5ever` and its helpers: the HTML
   tokenizer for link previews, in the decoder process only
+- `rusty-opus` (BSD-3-Clause): the Opus codec (decoder and encoder) of voice messages, in the
+  decoder process only; a pure Rust implementation of RFC 6716, no dependencies. See
+  `docs/media.md` for why it was chosen and what to know about it.
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
 
 ## Plugin runtime (Rust crates, EXPERIMENTAL feature)

@@ -8,7 +8,7 @@
 //! to run when the system cannot enforce it.
 
 #[cfg(unix)]
-use whinchat_decoder::{attachment, image_ops, page, preview};
+use whinchat_decoder::{attachment, image_ops, page, preview, voice};
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
@@ -69,6 +69,12 @@ fn main() -> std::process::ExitCode {
                 base_url,
             } => page::parse(&html, &image, &base_url)
                 .map_or_else(Response::Refused, Response::PreviewParsed),
+            Request::DecodeVoice { bytes } => {
+                voice::decode(&bytes).map_or_else(Response::Refused, Response::Voice)
+            }
+            Request::EncodeVoice { pcm } => {
+                voice::encode(&pcm).map_or_else(Response::Refused, Response::VoiceEncoded)
+            }
             Request::CheckAttachment {
                 name,
                 claimed_mime,
