@@ -183,6 +183,11 @@ fn the_token_is_taken_only_from_the_address_that_was_given() {
         "http://127.0.0.1:4000/sso/n0nce?login\rToken=t",
         "http://127.0.0.1:4000/sso/n0nce?loginToken=a\tb",
         "http://127.0.0.1:4000/sso/n0nce?loginToken=a b",
+        // The same host in another spelling (found by the fuzzer).
+        "http://127.1:4000/sso/n0nce?loginToken=t",
+        "http://0x7f.0.0.1:4000/sso/n0nce?loginToken=t",
+        "http://2130706433:4000/sso/n0nce?loginToken=t",
+        "http://127.0.0.1:4000/sso/n0nceX?loginToken=t",
         "not an address",
         "",
     ] {

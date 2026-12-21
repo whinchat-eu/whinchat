@@ -189,6 +189,12 @@ pub fn login_token(address: &str, redirect: &Url) -> Result<Secret> {
     if !plain(address) {
         return Err(bad());
     }
+    // The address as written, not as the URL parser reads it: `127.1` or `0x7f.1` name the
+    // same host, but only the address that was handed to the server is expected back.
+    let literal = address.strip_prefix(redirect.as_str());
+    if !literal.is_some_and(|rest| rest.is_empty() || rest.starts_with(['?', '#'])) {
+        return Err(bad());
+    }
     let url = Url::parse(address).map_err(|_| bad())?;
     if url.scheme() != redirect.scheme()
         || url.host_str() != redirect.host_str()
