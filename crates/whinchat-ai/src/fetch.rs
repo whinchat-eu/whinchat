@@ -5,29 +5,33 @@
 //!
 //! 1. The address: `https`, the default port, a host name (no address literal), no
 //!    credentials, and exactly the host of the registry entry (`origin`).
-//! 2. The name is resolved here and **every** address of the answer must be a public one
-//!    (`whinchat_plugin_net::addr::is_public`); the connection goes to those addresses only
-//!    (pinned), with the name as TLS server name. TLS 1.2 or newer, the application's trust
-//!    store, no way to switch the check off.
+//! 2. The connection is made by `whinchat_plugin_net::Egress::connect`, the same function as
+//!    for plugin HTTP and link previews. Direct: the name is resolved here, **every** address
+//!    must be a public one and the connection goes to those addresses only (pinned). Through
+//!    the proxy of the network settings (when one applies): the name is checked (no address
+//!    spelling, no internal name, `https` on 443) and the proxy resolves it. A broken proxy
+//!    setting, or a policy that demands a proxy while none applies, stops the download
+//!    ([`FetchError::Proxy`]); there is never a fallback to a direct connection. The name is
+//!    the TLS server name either way. TLS 1.2 or newer, the application's trust store, no
+//!    way to switch the check off. The checksums of the registry are verified by the model
+//!    manager whatever the route.
 //! 3. A redirect is followed only to the same host (same checks again), at most
-//!    [`MAX_REDIRECTS`] times. No cookies, no proxy, no referrer.
+//!    [`MAX_REDIRECTS`] times. No cookies, no referrer.
 //! 4. Status 200, no `Content-Encoding`, at most `max` bytes (a longer body ends the transfer
 //!    before it is stored), and a total time limit.
 
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use url::{Host, Url};
-use whinchat_plugin_net::addr::is_public;
-use whinchat_plugin_net::{Resolve, SystemResolver};
+use whinchat_plugin_net::{Egress, Refusal, Resolve, SystemResolver};
 
 pub const MAX_REDIRECTS: usize = 3;
 const MAX_HEADER_COUNT: usize = 64;
-const MAX_ADDRS: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// One file with its redirects.
 const TOTAL_TIMEOUT: Duration = Duration::from_mins(20);
@@ -42,8 +46,10 @@ pub type Sink<'a> = &'a mut (dyn FnMut(&[u8]) -> io::Result<()> + Send);
 pub enum FetchError {
     /// The address (or a redirect) breaks the rules.
     Url,
-    /// The name resolves to an address that may not be contacted.
+    /// The name resolves to an address that may not be contacted, or the policy names the host.
     Blocked,
+    /// The proxy setting does not check out, or the policy demands a proxy and none applies.
+    Proxy,
     /// The server answered with more than `max` bytes.
     TooLarge,
     /// The server answered something else than 200.
@@ -81,6 +87,8 @@ pub trait Fetch: Send + Sync {
 pub struct HttpsFetcher {
     resolver: Arc<dyn Resolve>,
     log: OnceLock<LogFn>,
+    /// The settings the connections are made under; `None`: those of the process.
+    egress: Option<Egress>,
     pub(crate) total: Duration,
     #[cfg(test)]
     pub(crate) knobs: Option<Knobs>,
@@ -109,10 +117,18 @@ impl HttpsFetcher {
         Self {
             resolver,
             log: OnceLock::new(),
+            egress: None,
             total: TOTAL_TIMEOUT,
             #[cfg(test)]
             knobs: None,
         }
+    }
+
+    /// Connections under these settings instead of the process's own (`Egress::current`).
+    #[must_use]
+    pub fn with_egress(mut self, egress: Egress) -> Self {
+        self.egress = Some(egress);
+        self
     }
 
     /// Where the connection log lines go (set once).
@@ -145,28 +161,12 @@ impl HttpsFetcher {
 
     async fn hop(&self, url: &Url, max: u64, sink: Sink<'_>) -> Result<Hop, FetchError> {
         let host = url.host_str().ok_or(FetchError::Url)?;
-        let found = self
-            .resolver
-            .resolve(host)
-            .await
-            .map_err(|_| FetchError::Network)?;
-        if found.is_empty() {
-            return Err(FetchError::Network);
-        }
-        // Every address is checked: a name that mixes public and private addresses is refused.
-        if !found.iter().all(|a| is_public(*a)) {
-            return Err(FetchError::Blocked);
-        }
-        let pinned: Vec<SocketAddr> = found
-            .iter()
-            .take(MAX_ADDRS)
-            .map(|ip| SocketAddr::new(self.dial(*ip), 443))
-            .collect();
         let mut bytes_in = 0u64;
-        let result = self
-            .request(url, host, &pinned, max, sink, &mut bytes_in)
-            .await;
-        if let Some(log) = self.log.get() {
+        let result = self.request(url, max, sink, &mut bytes_in).await;
+        // A request the checks refused reached no server and is not logged.
+        if !matches!(result, Err(FetchError::Blocked | FetchError::Proxy))
+            && let Some(log) = self.log.get()
+        {
             log(Contact {
                 host: host.to_string(),
                 bytes_in,
@@ -178,16 +178,12 @@ impl HttpsFetcher {
     async fn request(
         &self,
         url: &Url,
-        host: &str,
-        pinned: &[SocketAddr],
         max: u64,
         sink: Sink<'_>,
         bytes_in: &mut u64,
     ) -> Result<Hop, FetchError> {
         whinchat_tls::install_default();
         let builder = reqwest::Client::builder()
-            .no_proxy()
-            .resolve_to_addrs(host, pinned)
             .http1_only()
             .http1_max_headers(MAX_HEADER_COUNT)
             .no_gzip()
@@ -199,6 +195,18 @@ impl HttpsFetcher {
             .timeout(self.total)
             .pool_max_idle_per_host(0);
         let (builder, target) = self.test_hooks(builder, url);
+        // Direct: resolved, checked and pinned. Through a proxy: the name is checked and the
+        // proxy resolves it.
+        let egress = self.egress.clone().unwrap_or_else(Egress::current);
+        let (builder, _via) = egress
+            .connect(builder, url, &*self.resolver, &|ip| self.dial(ip))
+            .await
+            .map_err(|r| match r {
+                Refusal::Name => FetchError::Url,
+                Refusal::Denied | Refusal::Address => FetchError::Blocked,
+                Refusal::Resolve => FetchError::Network,
+                Refusal::Setting | Refusal::ProxyRequired => FetchError::Proxy,
+            })?;
         let client = builder.build().map_err(|_| FetchError::Network)?;
         let mut response = client
             .get(target)

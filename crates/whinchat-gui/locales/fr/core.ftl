@@ -50,6 +50,7 @@ error-policy-locked = Ce réglage est géré par ton organisation.
 error-policy-plugins = Ton organisation n'autorise pas les modules externes.
 error-policy-strict = La politique de ton organisation contient une erreur. Aucun compte ne peut être ajouté tant qu'elle n'est pas corrigée.
 error-policy-quantum = Ton organisation exige des connexions résistantes aux ordinateurs quantiques, et ce service ne peut pas en établir.
+error-policy-proxy = Ton organisation exige un proxy, et on ne peut pas en donner un à ce service.
 
 ## Machine translated: OpenPGP, raisons pour lesquelles un message n'a pas été envoyé.
 

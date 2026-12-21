@@ -76,6 +76,16 @@ Item {
             compare(find(network, "proxySave").enabled, true)
         }
 
+        function test_each_path_shows_whether_it_uses_the_proxy() {
+            App.netJson = JSON.stringify({ mode: "manual", url: "http://proxy.example.invalid:3128", user: "", noProxy: "",
+                hasPassword: false, ca: [], error: "", systemProxy: "",
+                paths: [{ id: "plugins", via: "proxy" }, { id: "telegram", via: "refused" }, { id: "summary", via: "local" }] })
+            const rows = findAll(network, "netPathVia")
+            compare(rows.length, 3)
+            compare(rows[0].text, App.tr("net-via-proxy", App.revision))
+            compare(rows[2].text, App.tr("net-via-local", App.revision))
+        }
+
         function test_authorities_are_listed_with_their_fingerprint() {
             App.netJson = JSON.stringify({ mode: "system", url: "", user: "", noProxy: "", hasPassword: false,
                 ca: [{ fp: "AA:BB", label: "corp-ca.pem" }], error: "", systemProxy: "" })

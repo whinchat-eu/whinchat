@@ -1101,7 +1101,14 @@ values of locked settings are what the other properties (`requireQuantumSafe`,
 
 `netJson`: `{"mode": "system"|"direct"|"manual", "url", "user", "noProxy",
 "hasPassword", "ca": [{"fp", "label"}], "error" (a `net-error-*` key or ""),
-"systemProxy" (scheme and host of the environment's proxy, never credentials)}`.
+"systemProxy" (scheme and host of the environment's proxy, never credentials),
+"paths": [{"id": "plugins"|"previews"|"models"|"telegram"|"summary", "via":
+"proxy"|"direct"|"refused"|"local"}]}`. `paths` says how each path with its own
+connections is routed now (`refused`: a broken proxy setting, or the policy requires
+a proxy and none applies; `local`: a server on this computer or network, never a
+proxy). Texts: `net-path-<id>`, `net-via-<via>`. Link preview failures have the
+reason `proxy` (`preview-error-proxy`), model downloads `ai-model-error-proxy`. The
+policy page has two more rule ids, `require-proxy` and `deny-hosts`.
 
 `supportJson`: `{"state": ""|"done"|"failed", "name"}` (`name` is the
 file written, without folder).

@@ -1,7 +1,7 @@
 //! The open mode: one GET of a page or a picture that the *person* chose by clicking a link
 //! (link previews), run by the interface process. Same transport as the plugin mode (every
 //! hop resolved, every address public, the connection pinned to the checked addresses,
-//! TLS 1.2 or newer, no cookies, no credentials, no referrer, no compression, no proxy), with
+//! TLS 1.2 or newer, no cookies, no credentials, no referrer, no compression; through the proxy of the network settings when one applies, see `egress`), with
 //! these differences:
 //!
 //! * The host is not on a list. Any public DNS name is allowed, and so is a redirect to any

@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use url::Url;
 use whinchat_plugins::host::check_url;
 
-use crate::addr::is_public;
+use crate::egress::{Egress, Refusal};
 use crate::limits::{Gate, Limits};
 use crate::redirect::{MAX_REDIRECTS, next_hop};
 
@@ -17,7 +17,6 @@ pub const MAX_BODY: usize = 128 * 1024;
 /// Most bytes of response headers accepted.
 pub const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADER_COUNT: usize = 64;
-const MAX_ADDRS: usize = 16;
 const DNS_TIMEOUT: Duration = Duration::from_secs(4);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// One request with all its redirects.
@@ -63,8 +62,11 @@ pub enum Fail {
     Url,
     /// Rate limit or too many requests under way.
     Limit,
-    /// The name resolves to an address that may not be contacted.
+    /// The name resolves to an address that may not be contacted, or the policy names the host.
     Blocked,
+    /// The proxy setting does not check out, or the policy demands a proxy and none applies:
+    /// nothing was connected (never a direct connection instead).
+    Proxy,
     TooLarge,
     /// Anything else: no answer, bad status, bad certificate, compression, time.
     Failed,
@@ -80,9 +82,11 @@ pub struct Request<'a> {
 }
 
 pub struct PluginHttp {
-    resolver: Arc<dyn Resolve>,
+    pub(crate) resolver: Arc<dyn Resolve>,
     pub(crate) gate: Arc<Gate>,
     log: OnceLock<LogFn>,
+    /// The settings the connections are made under; `None`: those of the process.
+    egress: Option<Egress>,
     /// The limit for one request with its redirects (shorter in tests).
     pub(crate) total: Duration,
     #[cfg(test)]
@@ -146,10 +150,18 @@ impl PluginHttp {
             resolver,
             gate: Gate::new(limits),
             log: OnceLock::new(),
+            egress: None,
             total: TOTAL_TIMEOUT,
             #[cfg(test)]
             knobs: None,
         }
+    }
+
+    /// Connections under these settings instead of the process's own (`Egress::current`).
+    #[must_use]
+    pub fn with_egress(mut self, egress: Egress) -> Self {
+        self.egress = Some(egress);
+        self
     }
 
     /// Where the connection log lines go (set once; a second call is ignored).
@@ -205,30 +217,16 @@ impl PluginHttp {
         Err(Fail::Failed)
     }
 
-    /// One request to one host: resolve, check, pin, connect, read.
+    /// One request to one host: the checks and the way of the connection (`Egress`), then
+    /// connect and read.
     async fn hop(&self, client: &str, url: &Url, spec: Spec) -> Result<Hop, Fail> {
         let host = url.host_str().ok_or(Fail::Url)?;
-        let found = self
-            .resolver
-            .resolve(host)
-            .await
-            .map_err(|_| Fail::Failed)?;
-        if found.is_empty() {
-            return Err(Fail::Failed);
-        }
-        // Every address is checked, not only the one that will be used: a name that mixes
-        // public and private addresses is refused whole.
-        if !found.iter().all(|a| is_public(*a)) {
-            return Err(Fail::Blocked);
-        }
-        let pinned: Vec<SocketAddr> = found
-            .iter()
-            .take(MAX_ADDRS)
-            .map(|ip| SocketAddr::new(self.dial(*ip), 443))
-            .collect();
         let mut bytes_in = 0u64;
-        let result = self.request(url, host, &pinned, spec, &mut bytes_in).await;
-        if let Some(log) = self.log.get() {
+        let result = self.request(url, spec, &mut bytes_in).await;
+        // A request the checks refused reached no server and is not logged.
+        if !matches!(result, Err(Fail::Url | Fail::Blocked | Fail::Proxy))
+            && let Some(log) = self.log.get()
+        {
             log(Contact {
                 plugin: client.to_string(),
                 host: host.to_string(),
@@ -239,20 +237,9 @@ impl PluginHttp {
         result
     }
 
-    async fn request(
-        &self,
-        url: &Url,
-        host: &str,
-        pinned: &[SocketAddr],
-        spec: Spec,
-        bytes_in: &mut u64,
-    ) -> Result<Hop, Fail> {
+    async fn request(&self, url: &Url, spec: Spec, bytes_in: &mut u64) -> Result<Hop, Fail> {
         whinchat_tls::install_default();
         let builder = reqwest::Client::builder()
-            // The addresses were checked here and are the only ones that are used; a proxy
-            // would resolve the name itself.
-            .no_proxy()
-            .resolve_to_addrs(host, pinned)
             .http1_only()
             .http1_max_headers(MAX_HEADER_COUNT)
             .no_gzip()
@@ -264,6 +251,18 @@ impl PluginHttp {
             .timeout(self.total)
             .pool_max_idle_per_host(0);
         let (builder, target) = self.test_hooks(builder, url);
+        // Direct: resolved, checked and pinned here. Through a proxy: the name is checked here
+        // and the proxy resolves it. Either way the client has no other way to the host.
+        let egress = self.egress.clone().unwrap_or_else(Egress::current);
+        let (builder, _via) = egress
+            .connect(builder, url, &*self.resolver, &|ip| self.dial(ip))
+            .await
+            .map_err(|r| match r {
+                Refusal::Name => Fail::Url,
+                Refusal::Denied | Refusal::Address => Fail::Blocked,
+                Refusal::Resolve => Fail::Failed,
+                Refusal::Setting | Refusal::ProxyRequired => Fail::Proxy,
+            })?;
         let client = builder.build().map_err(|_| Fail::Failed)?;
         let mut get = client.get(target).header("Accept-Encoding", "identity");
         if let Some(accept) = spec.accept {

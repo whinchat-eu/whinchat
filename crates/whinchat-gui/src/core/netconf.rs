@@ -233,6 +233,7 @@ pub fn conf_of(saved: &Saved, roots: Vec<Vec<u8>>, has_password: bool) -> NetCon
     NetConf {
         extra_roots: roots,
         proxy,
+        require_proxy: false,
     }
 }
 
@@ -309,15 +310,23 @@ pub fn has_password(secrets: Option<&Arc<dyn SecretStore>>) -> bool {
 }
 
 /// `{"mode", "url", "user", "hasPassword", "noProxy", "ca": [{fp, label}], "error", "env",
-/// "systemProxy"}` for `App.netJson`. `system`: what the environment says (shown, since
-/// it is the default).
-pub fn view_json(saved: &Saved, has_password: bool, error: &str, env_proxy: &str) -> String {
+/// "systemProxy", "paths": [{id, via}]}` for `App.netJson`. `system`: what the environment
+/// says (shown, since it is the default). `paths`: how each path that makes its own
+/// connections is routed now (`proxy`, `direct`, `refused`, `local`).
+pub fn view_json(
+    saved: &Saved,
+    has_password: bool,
+    error: &str,
+    env_proxy: &str,
+    paths: &[(&str, &str)],
+) -> String {
     json!({
         "mode": saved.mode, "url": saved.url, "user": saved.user, "noProxy": saved.no_proxy,
         "hasPassword": has_password,
         "ca": saved.ca.iter().map(|c| json!({"fp": c.fp, "label": c.label})).collect::<Vec<_>>(),
         "error": error,
         "systemProxy": env_proxy,
+        "paths": paths.iter().map(|(id, via)| json!({"id": id, "via": via})).collect::<Vec<_>>(),
     })
     .to_string()
 }
@@ -347,6 +356,7 @@ static CURRENT: RwLock<Option<(NetConf, Option<String>)>> = RwLock::new(None);
 /// Sets what this process's own HTTP clients (the update check) use.
 pub fn set_current(conf: &NetConf, credentials: Option<String>) {
     whinchat_tls::netconf::set_extra_roots(conf.extra_roots.clone());
+    whinchat_tls::route::set_process(conf, credentials.clone());
     *CURRENT
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((conf.clone(), credentials));
@@ -391,5 +401,20 @@ pub fn configure(mut b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
             }
             b.proxy(p)
         }
+    }
+}
+
+#[cfg(test)]
+mod proxy_view_tests {
+    use super::*;
+
+    #[test]
+    fn the_view_says_how_each_path_is_routed() {
+        let paths = [("plugins", "proxy"), ("summary", "local")];
+        let v: Value =
+            serde_json::from_str(&view_json(&Saved::default(), false, "", "", &paths)).unwrap();
+        assert_eq!(v["paths"][0]["id"], "plugins");
+        assert_eq!(v["paths"][0]["via"], "proxy");
+        assert_eq!(v["paths"][1]["via"], "local");
     }
 }

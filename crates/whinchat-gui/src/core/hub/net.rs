@@ -39,7 +39,9 @@ impl Inner {
         let saved = lock(&self.net.saved).clone();
         let roots = store.roots(&saved);
         let has = !saved.user.is_empty() && netconf::has_password(self.net.secrets.as_ref());
-        let conf = netconf::conf_of(&saved, roots, has);
+        let mut conf = netconf::conf_of(&saved, roots, has);
+        // The policy: no direct connection from the paths with their own connections.
+        conf.require_proxy = self.policy.proxy_required();
         let credentials = matches!(conf.proxy, ProxyMode::Manual { auth: true, .. })
             .then(|| {
                 self.net
@@ -69,10 +71,12 @@ impl Inner {
             ProxyMode::Blocked => "blocked",
             ProxyMode::Manual { .. } => "manual",
         };
+        let paths = whinchat_plugin_net::Egress::new(conf.clone(), None, Vec::new()).statuses();
+        let paths: Vec<(&str, &str)> = paths.iter().map(|(id, s)| (*id, s.key())).collect();
         let authorities = conf.extra_roots.len();
         self.update(|s| {
             s.set_net_json(
-                netconf::view_json(&saved, has, &error, &env),
+                netconf::view_json(&saved, has, &error, &env, &paths),
                 authorities,
                 proxy,
             );

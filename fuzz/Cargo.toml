@@ -408,3 +408,10 @@ path = "fuzz_targets/translate_frame.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "proxy_route"
+path = "fuzz_targets/proxy_route.rs"
+test = false
+doc = false
+bench = false

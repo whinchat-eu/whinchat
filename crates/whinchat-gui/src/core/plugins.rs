@@ -89,7 +89,7 @@ impl Fetch for HttpsFetch {
                     Fail::Url => FetchFail::Url,
                     Fail::Limit => FetchFail::Limit,
                     Fail::TooLarge => FetchFail::TooLarge,
-                    Fail::Blocked | Fail::Failed => FetchFail::Failed,
+                    Fail::Blocked | Fail::Proxy | Fail::Failed => FetchFail::Failed,
                 })
         })
     }

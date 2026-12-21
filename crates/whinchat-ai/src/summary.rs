@@ -8,7 +8,10 @@
 //!   set one) and the selected messages (sender name and text): no account, no ids, no times,
 //!   no addresses. The messages are quoted as data (see [`SYSTEM`]); markup characters in them
 //!   are escaped so a message cannot close its own quote.
-//! * No redirect is followed (a model server has no reason to redirect), no proxy is used, the
+//! * No redirect is followed (a model server has no reason to redirect), no proxy is used (on
+//!   purpose: the server is on this machine or on the local network, which a proxy could not
+//!   reach, and routing a loopback address through one is the attack the proxy check exists to
+//!   stop; Settings shows this path as "local server"), the
 //!   addresses are checked and pinned ([`crate::local`]), the answer is capped and parsed
 //!   strictly ([`parse_response`]). The summary is untrusted text: show it as plain text.
 
@@ -325,6 +328,7 @@ impl Client {
         let pinned = self.addresses(e).await?;
         whinchat_tls::install_default();
         let client = reqwest::Client::builder()
+            // The endpoint is loopback or a confirmed LAN address (`crate::local`): never a proxy.
             .no_proxy()
             .resolve_to_addrs(&e.host, &pinned)
             .http1_only()

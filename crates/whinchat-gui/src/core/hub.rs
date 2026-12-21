@@ -427,6 +427,10 @@ impl Inner {
         if let Err(why) = self
             .policy
             .check_account(&backend, meta.server.as_deref(), false)
+            .and_then(|()| {
+                self.policy
+                    .check_transport_proxy(&backend, whinchat_tls::route::TELEGRAM_APPLIES_PROXY)
+            })
         {
             self.update(|s| {
                 if self.epoch() == epoch {

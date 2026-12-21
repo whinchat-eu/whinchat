@@ -23,6 +23,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `telegram_updates` fuzz target covers the new shapes. `SignInPrompt` has a new field `hint`
   (IPC wire version 8). See `docs/telegram.md` ("Needs a human test") and `docs/packaging.md`.
 
+- **Plugins, link previews and model downloads now go through the proxy.** They used
+  to connect directly because the SSRF protection (resolve, check, pin the address)
+  cannot work when a proxy resolves the name. One shared function
+  (`whinchat_plugin_net::Egress::connect`) now decides per connection: no proxy applies:
+  as before (pinned, public addresses only); a proxy applies: the name is checked in
+  front (no address in any spelling, no `localhost`/`.local`/`.internal`/... names, no
+  address spelled into a name, `https` on 443, no login), on every redirect hop too, and
+  the proxy resolves it. A broken proxy setting, or a policy that requires a proxy while
+  none applies, refuses the connection; a proxy that fails fails the request; there is
+  never a fallback to a direct connection. The plugins' host lists, the link preview caps
+  and the model checksums are unchanged. New policy keys `require_proxy` and
+  `[network] deny_hosts` (restrictions only). Settings, Network shows for each path whether
+  it goes through the proxy, direct, is refused or is a local server. The residual risk
+  (the proxy resolves names) is described in `docs/enterprise.md`, "Proxy and SSRF".
+  Telegram: the decision (`NetConf::transport_proxy`) exists; the backend wiring is
+  separate, and until it is merged `require_proxy` keeps Telegram accounts from
+  connecting. Fuzz target `proxy_route`.
+
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

@@ -103,8 +103,12 @@ each file. Only the click on the dialog's button starts it. Then:
 - Only https, only the host of the registry entry, no IP literal, no credentials, no port. The
   resolved addresses must all be public (a name that resolves into a private, loopback or
   link-local range is refused) and the connection is pinned to them, so DNS rebinding cannot
-  redirect it. TLS 1.2 or newer with the application's own TLS stack; no proxy, cookies or
-  compression.
+  redirect it. TLS 1.2 or newer with the application's own TLS stack; no cookies or
+  compression. With a proxy in force (Settings, Network, or the environment) the download goes
+  through it: the name is checked instead of resolved (the proxy resolves it) and a failing or
+  broken proxy setting stops the download, it never falls back to a direct connection. The
+  sizes and SHA-256 values still decide whether anything is installed. See "Proxy and SSRF" in
+  [enterprise.md](enterprise.md).
 - Redirects are followed (at most 3) only inside the same host, with the checks repeated.
 - The declared size of a file is the cap: a longer body ends the transfer; a shorter one is an
   error. There is no resume.
@@ -186,7 +190,9 @@ summarize" is the only trigger.
   so a message cannot close its own quote. The sender names are the displayed names. Nothing
   else (no ids, accounts, times, other conversations) is in it. `stream` is off; `max_tokens`
   1024; temperature 0.2.
-- The request has no redirects (a 3xx answer is an error), no proxy, a response cap of 256 KiB
+- The request has no redirects (a 3xx answer is an error), never a proxy (the server is on
+  this computer or on your own network, which a proxy cannot reach; Settings, Network shows
+  "local server, no proxy"), a response cap of 256 KiB
   and a timeout of 180 s. HTTP codes are mapped to typed errors (unauthorised, not found, rate
   limited, client, server, redirect, too large, malformed, timeout, unreachable), each with its
   own text.

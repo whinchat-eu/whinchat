@@ -33,6 +33,10 @@ impl Inner {
             service.set_policy_locked(!self.policy.crash_reports_allowed());
         }
         self.ai_set_forbidden(!self.policy.ai_allowed());
+        whinchat_plugin_net::egress::set_rules(whinchat_plugin_net::Rules {
+            require_proxy: self.policy.proxy_required(),
+            deny_hosts: self.policy.deny_hosts(),
+        });
     }
 
     /// The lock is on: keys and decrypted data of the other stores leave the memory.
