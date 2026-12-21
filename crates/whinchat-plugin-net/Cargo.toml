@@ -1,0 +1,23 @@
+[package]
+name = "whinchat-plugin-net"
+description = "The HTTPS GET behind a plugin's http_get: allowed hosts only, addresses checked and pinned, redirects re-checked, size/time/rate limits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-plugins = { path = "../whinchat-plugins" }
+# The TLS of the application (rustls, TLS 1.2 or newer, system roots, no way to switch the check off).
+whinchat-tls = { path = "../whinchat-tls" }
+reqwest = { version = "0.13", features = ["rustls", "gzip"], default-features = false }
+tokio = { version = "1", features = ["rt", "net", "time", "sync"] }
+url = "2"
+
+[dev-dependencies]
+whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+
+[lints]
+workspace = true

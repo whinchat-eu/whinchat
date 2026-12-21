@@ -2390,6 +2390,16 @@ impl Core {
         });
         inner.backup_view("idle", None, "", None);
         inner.sync_plugins_view();
+        if let Some(p) = &inner.plugins {
+            // Every request a plugin makes is a line of the connection log (host and size only).
+            let weak = Arc::downgrade(&inner);
+            p.on_traffic(Arc::new(move |rec| {
+                if let Some(inner) = weak.upgrade() {
+                    let entry = inner.update(|s| s.push_app_traffic(&rec));
+                    inner.append_traffic(entry);
+                }
+            }));
+        }
         inner.start_cache();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
