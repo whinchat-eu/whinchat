@@ -3850,3 +3850,59 @@ async fn a_password_sign_in_needs_a_backend_that_asks_for_one_and_all_three_fiel
     h.until("refused", |s| s.sign_in_state == "failed").await;
     assert!(corp.made().is_empty());
 }
+
+/// The demo run (`--demo`): every account's capabilities reach the view QML reads, so the composer
+/// shows voice messages, polls and the formatting its level has.
+#[tokio::test]
+async fn demo_accounts_publish_their_capabilities_to_the_messaging_view() {
+    use crate::core::demo::DemoFactory;
+    let dir = temp_dir("demo-caps");
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counter = changes.clone();
+    let core = Core::start(
+        &tokio::runtime::Handle::current(),
+        CoreConfig {
+            factories: vec![Arc::new(DemoFactory) as Arc<dyn BackendFactory>],
+            paths: LocalPaths::beside(dir.join("gui.json"), Vec::new()),
+            language_override: Some("en".into()),
+            initial_store: Some(DemoFactory::seed()),
+            ..CoreConfig::default()
+        },
+        Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    let caps = |core: &Core| -> serde_json::Value {
+        serde_json::from_str(&core.messaging_view().caps_json).unwrap()
+    };
+    until_ok("three accounts with capabilities", || {
+        caps(&core).as_object().is_some_and(|o| o.len() == 3)
+    })
+    .await;
+    // Settle: the connect sequence reads the capabilities again.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let caps = caps(&core);
+    let ids: Vec<_> = core
+        .accounts_rows()
+        .into_iter()
+        .map(|r| r.account_id)
+        .collect();
+    let rich = |id: &str| {
+        caps[id]["richText"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|v| **v == true)
+            .count()
+    };
+    for id in &ids {
+        assert_eq!(caps[id]["voiceMessages"], true, "{id}");
+        assert_eq!(caps[id]["polls"], true, "{id}");
+        assert_eq!(caps[id]["attachments"], true, "{id}");
+    }
+    let by_count: Vec<usize> = ids.iter().map(|i| rich(i)).collect();
+    assert!(
+        by_count[0] > by_count[1] && by_count[1] > 0 && by_count[2] == 0,
+        "{by_count:?}"
+    );
+}

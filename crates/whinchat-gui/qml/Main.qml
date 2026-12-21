@@ -52,6 +52,8 @@ ApplicationWindow {
         Rules.init()
         Ai.init()
         Windows.init()
+        Messaging.init()
+        Convo.init()
         Notifications.windowActive(appInUse)
     }
 

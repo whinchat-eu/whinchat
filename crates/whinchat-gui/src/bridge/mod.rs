@@ -77,3 +77,34 @@ where
         .unwrap_or_else(PoisonError::into_inner)
         .push(Box::new(r));
 }
+
+#[cfg(test)]
+mod tests {
+    /// A singleton registers its refresher in `init`; one that Main.qml never starts stays
+    /// empty in the real app (the QML tests use mocks and would not show it).
+    #[test]
+    fn main_qml_starts_every_singleton_with_an_init() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let main = std::fs::read_to_string(dir.join("qml/Main.qml")).unwrap();
+        let mut found = 0;
+        for entry in std::fs::read_dir(dir.join("src/bridge")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with("mod.rs") {
+                continue; // holds this test
+            }
+            let src = std::fs::read_to_string(path).unwrap();
+            for part in src.split("fn init(self: Pin<&mut ").skip(1) {
+                let Some((name, rest)) = part.split_once(">);") else {
+                    continue; // the definition `fn init(self: Pin<&mut Self>) {`
+                };
+                assert!(!rest.is_empty() && !name.contains(' '), "{name}");
+                assert!(
+                    main.contains(&format!("{name}.init()")),
+                    "{name}.init() is not called in Main.qml"
+                );
+                found += 1;
+            }
+        }
+        assert!(found >= 15, "found only {found}");
+    }
+}
