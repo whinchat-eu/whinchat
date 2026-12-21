@@ -41,6 +41,9 @@
 //! the calling thread; `fake_td_last_client()` is its id and
 //! `fake_td_requests(id)` the requests it received, as a JSON array.
 
+// TDLib is a name, not code.
+#![allow(clippy::doc_markdown)]
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{CStr, CString, c_char, c_double, c_int};

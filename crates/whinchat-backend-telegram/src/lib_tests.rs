@@ -68,10 +68,14 @@ fn build_example() -> PathBuf {
     .clone()
 }
 
+type SetScript = unsafe extern "C" fn(*const c_char) -> c_int;
+type LastClient = unsafe extern "C" fn() -> c_int;
+type Requests = unsafe extern "C" fn(c_int) -> *const c_char;
+
 struct Hooks {
-    set_script: unsafe extern "C" fn(*const c_char) -> c_int,
-    last_client: unsafe extern "C" fn() -> c_int,
-    requests: unsafe extern "C" fn(c_int) -> *const c_char,
+    set_script: SetScript,
+    last_client: LastClient,
+    requests: Requests,
 }
 
 fn hooks() -> &'static Hooks {
@@ -90,9 +94,15 @@ fn hooks() -> &'static Hooks {
                 p
             };
             Hooks {
-                set_script: std::mem::transmute(sym("fake_td_set_script")),
-                last_client: std::mem::transmute(sym("fake_td_last_client")),
-                requests: std::mem::transmute(sym("fake_td_requests")),
+                set_script: std::mem::transmute::<*mut libc::c_void, SetScript>(sym(
+                    "fake_td_set_script",
+                )),
+                last_client: std::mem::transmute::<*mut libc::c_void, LastClient>(sym(
+                    "fake_td_last_client",
+                )),
+                requests: std::mem::transmute::<*mut libc::c_void, Requests>(sym(
+                    "fake_td_requests",
+                )),
             }
         }
     })
@@ -267,7 +277,7 @@ async fn the_library_starts_the_sign_in_with_phone_code_and_password() {
 
     let id = done(&b, &p, "correct horse").await;
     assert_eq!(id.0, "1000");
-    assert!(b.accounts().await.unwrap().len() == 1);
+    assert_eq!(b.accounts().await.unwrap().len(), 1);
 
     // The requests TDLib's documentation asks for, in its order.
     let t = types();

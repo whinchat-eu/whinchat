@@ -104,13 +104,6 @@ ColumnLayout {
         font.pixelSize: Theme.fontSmall
         Layout.fillWidth: true
     }
-    AppButton {
-        visible: root.canResend
-        kind: "ghost"
-        text: App.tr("sign-in-step-resend", App.revision)
-        enabled: !App.busy
-        onClicked: root.resendRequested()
-    }
     Txt {
         text: App.tr("sign-in-step-note", App.revision)
         color: Theme.muted
@@ -123,5 +116,12 @@ ColumnLayout {
         enabled: root.ready && !App.busy
         Layout.topMargin: Theme.s2
         onClicked: root.submit()
+    }
+    AppButton {
+        visible: root.canResend
+        kind: "ghost"
+        text: App.tr("sign-in-step-resend", App.revision)
+        enabled: !App.busy
+        onClicked: root.resendRequested()
     }
 }
