@@ -185,6 +185,18 @@ async fn every_trait_method_works_over_the_wire() {
     let key = r.enable_key_backup(&a).await.unwrap();
     assert!(!format!("{key:?}").contains("DEMO"));
     r.restore_key_backup(&a, &key).await.unwrap();
+    assert!(r.sso_options().await.unwrap().sso);
+    let sso = r
+        .begin_sso_sign_in(Some("demo"), "http://127.0.0.1:9/cb")
+        .await
+        .unwrap();
+    assert!(sso.needs_response);
+    let space = r.list_spaces(&a).await.unwrap().remove(0);
+    let rooms = r.space_hierarchy(&a, &space.id, 10).await.unwrap();
+    assert!(!rooms[0].joined);
+    r.join_space_room(&a, &rooms[0].id, &rooms[0].via)
+        .await
+        .unwrap();
     let cals = r.list_calendars(&a).await.unwrap();
     assert!(cals[0].primary);
     let range = TimeRange {
@@ -250,6 +262,11 @@ async fn every_trait_method_works_over_the_wire() {
         "key_backup_state",
         "enable_key_backup",
         "restore_key_backup",
+        "sso_options",
+        "begin_sso_sign_in:demo",
+        "list_spaces",
+        "space_hierarchy",
+        "join_space_room",
         "list_calendars",
         "list_events",
         "create_event",
@@ -295,6 +312,14 @@ async fn optional_methods_stay_unsupported_through_the_wire() {
     );
     assert_eq!(
         kind(r.key_backup_state(&a).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.sso_options().await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.list_spaces(&a).await.unwrap_err()),
         ErrorKind::Unsupported
     );
     assert_eq!(

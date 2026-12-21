@@ -279,6 +279,9 @@ struct Ctx {
     opts: ServeOptions,
 }
 
+/// What one hierarchy answer holds at most (a frame is 4 MiB).
+const MAX_SPACE_ROOMS: usize = 5_000;
+
 fn lim(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX).min(MAX_LIST_ITEMS)
 }
@@ -399,6 +402,29 @@ impl Ctx {
                         Response::Account(a)
                     }
                 })
+            }
+            Request::SsoOptions => answer(b.sso_options().await, Response::SsoOptions),
+            Request::BeginSsoSignIn { provider, redirect } => answer(
+                b.begin_sso_sign_in(provider.as_deref(), &redirect).await,
+                Response::SignInPrompt,
+            ),
+            Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |mut v| {
+                v.truncate(MAX_LIST_ITEMS);
+                Response::Spaces(v)
+            }),
+            Request::SpaceHierarchy {
+                account,
+                space,
+                limit,
+            } => answer(
+                b.space_hierarchy(&account, &space, lim(limit)).await,
+                |mut v| {
+                    v.truncate(MAX_SPACE_ROOMS);
+                    Response::SpaceRooms(v)
+                },
+            ),
+            Request::JoinSpaceRoom { account, room, via } => {
+                unit(b.join_space_room(&account, &room, &via).await)
             }
             Request::SignOut { account } => answer(b.sign_out(&account).await, |()| {
                 self.binding.forget(&account);

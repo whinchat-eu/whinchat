@@ -19,6 +19,7 @@ pub mod paths;
 pub mod privacy;
 pub mod secrets;
 pub mod security;
+pub mod spaces;
 pub mod transfer;
 pub mod verification;
 
@@ -42,6 +43,7 @@ pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRec
 pub use security::{
     EndToEndInfo, ProtectionLevel, SecurityInfo, SecurityPolicy, TransportInfo, Verification,
 };
+pub use spaces::{IdentityProvider, Space, SpaceChildKind, SpaceRoom, SsoOptions};
 pub use transfer::{DownloadGuard, Expect};
 pub use verification::{VerificationEmoji, VerificationId, VerificationInfo, VerificationState};
 
@@ -141,6 +143,31 @@ mod wire_tests {
             verification: Verification::Verified,
         });
         round_trip(&KeyBackupState::Incomplete);
+        round_trip(&Space {
+            id: conv.clone(),
+            name: "S".into(),
+            parents: vec![ConversationId("p".into())],
+            children: vec![ConversationId("r".into())],
+            invited: true,
+        });
+        round_trip(&SpaceRoom {
+            id: conv.clone(),
+            name: "R".into(),
+            topic: Some("t".into()),
+            kind: SpaceChildKind::Space,
+            joined_members: 3,
+            joined: false,
+            suggested: true,
+            via: vec!["example.invalid".into()],
+        });
+        round_trip(&SsoOptions {
+            password: true,
+            sso: true,
+            providers: vec![IdentityProvider {
+                id: "oidc-demo".into(),
+                name: "Demo".into(),
+            }],
+        });
         round_trip(&RecoveryKey::new("k".into()));
         round_trip(&Capabilities {
             calendar_read: true,

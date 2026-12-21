@@ -18,8 +18,8 @@ use whinchat_protocol::{
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
     ConversationId, DataSheet, Error, Event, KeyBackupState, MAX_INLINE_BYTES, Member, Mention,
     Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
-    RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
-    VerificationEmoji, VerificationId,
+    RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, Space, SpaceRoom,
+    SsoOptions, TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -27,7 +27,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 7;
+pub const WIRE_VERSION: u32 = 8;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -323,6 +323,27 @@ pub enum Request {
         profile: String,
     },
     FactoryProfiles,
+    // --- appended in wire version 8 ---
+    /// `Backend::sso_options`.
+    SsoOptions,
+    /// `Backend::begin_sso_sign_in`.
+    BeginSsoSignIn {
+        provider: Option<String>,
+        redirect: String,
+    },
+    ListSpaces {
+        account: AccountId,
+    },
+    SpaceHierarchy {
+        account: AccountId,
+        space: ConversationId,
+        limit: u64,
+    },
+    JoinSpaceRoom {
+        account: AccountId,
+        room: ConversationId,
+        via: Vec<String>,
+    },
 }
 
 impl Request {
@@ -364,7 +385,10 @@ impl Request {
             | ListEvents { account, .. }
             | CreateEvent { account, .. }
             | UpdateEvent { account, .. }
-            | DeleteEvent { account, .. } => Some(account),
+            | DeleteEvent { account, .. }
+            | ListSpaces { account }
+            | SpaceHierarchy { account, .. }
+            | JoinSpaceRoom { account, .. } => Some(account),
             Id
             | Capabilities
             | DataSheet
@@ -373,6 +397,8 @@ impl Request {
             | CompleteSignIn { .. }
             | SignInWithPassword { .. }
             | ContinueSignIn { .. }
+            | SsoOptions
+            | BeginSsoSignIn { .. }
             | FactoryId
             | FactoryCreate { .. }
             | FactoryRemoveProfile { .. }
@@ -409,6 +435,10 @@ pub enum Response {
     /// The call succeeded and a stream of data frames follows, ended by
     /// `Frame::StreamEnd`.
     StreamOpen,
+    // --- appended in wire version 8 ---
+    SsoOptions(SsoOptions),
+    Spaces(Vec<Space>),
+    SpaceRooms(Vec<SpaceRoom>),
 }
 
 /// What the event stream carries besides backend events.

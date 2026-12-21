@@ -19,6 +19,7 @@ use crate::model::{
 };
 use crate::privacy::{DataSheet, PrivacySettings};
 use crate::security::{SecurityInfo, SecurityPolicy};
+use crate::spaces::{Space, SpaceRoom, SsoOptions};
 use crate::verification::{VerificationEmoji, VerificationId};
 
 /// A boxed future, so that `dyn Backend` works.
@@ -454,6 +455,58 @@ pub trait Backend: Send + Sync {
         unsupported("restore_key_backup")
     }
 
+    // --- Optional: single sign-on in the browser (`Capabilities::sso_sign_in`) ---
+
+    /// What the server offers to sign in with (password, single sign-on and
+    /// its providers). Asks the server; nobody has to be signed in.
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        unsupported("sso_options")
+    }
+
+    /// Starts a single sign-on: returns the page to open in the browser (the
+    /// prompt has `needs_response`). The service sends the browser back to
+    /// `redirect`, a loopback address the interface listens on;
+    /// `complete_sign_in` takes the address the browser arrived at. `provider`
+    /// names one of the providers of `sso_options`; `None` lets the server
+    /// choose.
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        _provider: Option<&'a str>,
+        _redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        unsupported("begin_sso_sign_in")
+    }
+
+    // --- Optional: spaces (`Capabilities::spaces`) ---
+
+    /// The spaces of the account (joined and invited), with the rooms and
+    /// spaces each one lists.
+    fn list_spaces<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        unsupported("list_spaces")
+    }
+
+    /// The rooms and spaces below `space` as the server lists them, the
+    /// ones the account has not joined included (at most `limit`).
+    fn space_hierarchy<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _space: &'a ConversationId,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        unsupported("space_hierarchy")
+    }
+
+    /// Joins a room or space (or accepts the invitation to it). `via` are the
+    /// servers the hierarchy named for it.
+    fn join_space_room<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _room: &'a ConversationId,
+        _via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("join_space_room")
+    }
+
     // --- Optional: calendar (`Capabilities::calendar_read`, `calendar_write`) ---
 
     /// The calendars of the account.
@@ -760,6 +813,17 @@ mod tests {
         ));
         assert!(unsupported(b.search_people(&a, "q", 5).await.unwrap_err()));
         assert!(unsupported(b.list_members(&a, &c).await.unwrap_err()));
+        assert!(unsupported(b.sso_options().await.unwrap_err()));
+        assert!(unsupported(
+            b.begin_sso_sign_in(None, "http://127.0.0.1:1/")
+                .await
+                .unwrap_err()
+        ));
+        assert!(unsupported(b.list_spaces(&a).await.unwrap_err()));
+        assert!(unsupported(b.space_hierarchy(&a, &c, 5).await.unwrap_err()));
+        assert!(unsupported(
+            b.join_space_room(&a, &c, &[]).await.unwrap_err()
+        ));
         assert!(unsupported(b.key_backup_state(&a).await.unwrap_err()));
         assert!(unsupported(b.enable_key_backup(&a).await.unwrap_err()));
         let key = RecoveryKey::new("k".into());
