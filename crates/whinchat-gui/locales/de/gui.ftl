@@ -1485,6 +1485,7 @@ lock-shortcut = Tastenkürzel
 lock-shortcut-press = Drücke die neuen Tasten … (Esc bricht ab)
 lock-shortcut-change = Ändern
 lock-shortcut-hint = Gilt, solange ein Whinchat-Fenster den Fokus hat. Nimm Strg, Alt oder Meta mit einem Buchstaben oder einer Ziffer, oder eine Funktionstaste. Das Tray-Menü hat auch „Jetzt sperren“.
+lock-shortcut-reserved = { $keys } wird beim Schreiben oder von der App benutzt. Wähle eine andere Tastenkombination.
 lock-pass-heading = Passphrase des Sperrbildschirms
 lock-pass-is-set = Eine Passphrase ist gesetzt. Sie wird nur als gesalzener Hash gespeichert.
 lock-pass-is-none = Es ist keine Passphrase gesetzt: Der Sperrbildschirm lässt sich per Klick entsperren.
@@ -2200,3 +2201,18 @@ format-kind-color = Farbe
 format-kind-headings = Überschriften
 shortcut-format = Fett, kursiv, unterstrichen, Code um die Auswahl
 shortcut-format-more = Durchgestrichen und Code um die Auswahl (Strg+Umschalt+C ist beim Schreiben Code, nicht die Kontakte)
+
+# Keys of the message cursor, the picture viewer and the panic lock in the shortcut list
+shortcut-group-messages = Nachrichten
+shortcut-message-cursor = Vorherige oder nächste Nachricht wählen (Nachrichten-Cursor)
+shortcut-message-menu = Das Menü der Nachricht am Cursor öffnen
+shortcut-message-reply = Auf die Nachricht am Cursor antworten, oder die eigene bearbeiten
+shortcut-message-later = Die Nachricht am Cursor später beantworten, oder als Lesezeichen merken
+shortcut-group-media = Bilder und Sprachnachrichten
+shortcut-viewer-zoom = Im Bildbetrachter: vergrößern oder verkleinern
+shortcut-viewer-fit = Im Bildbetrachter: das Bild ganz zeigen, oder in 100 %
+shortcut-viewer-step = Im Bildbetrachter: vorheriges oder nächstes Bild (Links und Rechts, wenn es passt)
+shortcut-viewer-ends = Im Bildbetrachter: erstes oder letztes Bild
+shortcut-viewer-close = Den Bildbetrachter schließen
+shortcut-voice-seek = Auf der Wellenform einer Sprachnachricht: fünf Sekunden zurück oder vor
+shortcut-panic = Panik-Sperre (die Taste lässt sich in den Einstellungen unter Sicherheit ändern)

@@ -1486,6 +1486,7 @@ lock-shortcut = Raccourci
 lock-shortcut-press = Appuie sur les nouvelles touches … (Échap annule)
 lock-shortcut-change = Modifier
 lock-shortcut-hint = Actif tant qu'une fenêtre de Whinchat a le focus. Utilise Ctrl, Alt ou Meta avec une lettre ou un chiffre, ou une touche de fonction. Le menu de la zone de notification propose aussi « Verrouiller maintenant ».
+lock-shortcut-reserved = { $keys } est utilisé pour écrire ou par l’application. Choisis une autre combinaison.
 lock-pass-heading = Phrase secrète de l'écran de verrouillage
 lock-pass-is-set = Une phrase secrète est définie. Elle n'est conservée que sous forme de condensat salé.
 lock-pass-is-none = Aucune phrase secrète n'est définie : l'écran de verrouillage se déverrouille d'un clic.
@@ -2201,3 +2202,18 @@ format-kind-color = couleur
 format-kind-headings = titres
 shortcut-format = Gras, italique, souligné, code autour de la sélection
 shortcut-format-more = Barré et code autour de la sélection (Ctrl+Maj+C est du code, pas les contacts, pendant que tu écris)
+
+# Keys of the message cursor, the picture viewer and the panic lock in the shortcut list
+shortcut-group-messages = Messages
+shortcut-message-cursor = Choisir le message précédent ou suivant (curseur de message)
+shortcut-message-menu = Ouvrir le menu du message sous le curseur
+shortcut-message-reply = Répondre au message sous le curseur, ou modifier le tien
+shortcut-message-later = Répondre plus tard au message sous le curseur, ou l’ajouter aux favoris
+shortcut-group-media = Images et messages vocaux
+shortcut-viewer-zoom = Dans la visionneuse : agrandir ou réduire
+shortcut-viewer-fit = Dans la visionneuse : afficher l’image entière, ou à 100 %
+shortcut-viewer-step = Dans la visionneuse : image précédente ou suivante (Gauche et Droite si elle tient)
+shortcut-viewer-ends = Dans la visionneuse : première ou dernière image
+shortcut-viewer-close = Fermer la visionneuse
+shortcut-voice-seek = Sur la forme d’onde d’un message vocal : cinq secondes en arrière ou en avant
+shortcut-panic = Verrouillage d’urgence (la touche se change dans les réglages, sous Sécurité)
