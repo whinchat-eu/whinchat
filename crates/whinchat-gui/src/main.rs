@@ -380,12 +380,23 @@ fn main() {
         Ok(o) => o,
         Err(e) => {
             eprintln!("whinchat: {e}");
-            eprintln!(
-                "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds with the feature in-process)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]\n       [--font-scale <80-200>] [--compact] [--settings <file>]\n       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]\n        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]"
-            );
+            eprintln!("{}", core::options::USAGE);
             std::process::exit(2);
         }
     };
+    // Both quit at once: no profile, no Qt, no window.
+    if options.help {
+        println!("{}", core::options::USAGE);
+        return;
+    }
+    if options.version {
+        println!(
+            "whinchat {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            env!("WHINCHAT_BUILD_ID")
+        );
+        return;
+    }
     if !options.demo
         && let Some(settings) = &options.settings
     {

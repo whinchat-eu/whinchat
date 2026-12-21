@@ -198,7 +198,8 @@ scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 After `scripts/dev.sh install` Whinchat is in the application menu, or run
 `whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,
 `dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark`),
-`--accent <#rrggbb>`, `--settings <file>`. Themes: `docs/themes.md`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
+`--accent <#rrggbb>`, `--settings <file>`. `--version` and `--help` print and quit
+at once; they never open a window or read a profile. Unknown options are left to Qt. Themes: `docs/themes.md`. `packaging/arch/PKGBUILD` is a draft for Arch Linux.
 
 Every account runs in its own process, `whinchat-host`, which the interface starts
 and watches (`docs/ipc.md`); the interface holds no sign-in or token. Install

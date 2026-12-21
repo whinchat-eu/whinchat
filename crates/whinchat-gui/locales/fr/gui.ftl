@@ -78,6 +78,7 @@ connection-offline = Vous êtes hors ligne.
 settings-open = Paramètres
 settings-title = Paramètres
 settings-close = Fermer
+settings-version = Version
 settings-language = Langue
 settings-theme = Apparence
 language-name-en = English

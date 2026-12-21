@@ -46,7 +46,18 @@ pub struct Options {
     pub account: Option<usize>,
     /// With `--screenshot`: the dialog or view to open, see the contract.
     pub view: Option<String>,
+    /// `--version`: print the version and quit, before anything else runs.
+    pub version: bool,
+    /// `--help`: print the usage and quit, before anything else runs.
+    pub help: bool,
 }
+
+/// What `--help` prints (and a bad option, on standard error).
+pub const USAGE: &str = "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds with the feature in-process)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]
+       [--font-scale <80-200>] [--compact] [--settings <file>]
+       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]
+        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]
+       whinchat --version | --help";
 
 /// The states `--process` knows (demo runs).
 pub const PROCESS_STATES: &[&str] = &[
@@ -93,6 +104,8 @@ impl Options {
             };
             match name.as_str() {
                 "--demo" => o.demo = true,
+                "--version" | "-V" => o.version = true,
+                "--help" | "-h" => o.help = true,
                 "--in-process" if cfg!(all(debug_assertions, feature = "in-process")) => {
                     o.in_process = true;
                 }
@@ -311,6 +324,14 @@ mod tests {
             parse(&["-platform", "offscreen"]).unwrap(),
             Options::default()
         );
+    }
+
+    #[test]
+    fn version_and_help_are_known() {
+        let o = parse(&["--version"]).unwrap();
+        assert!(o.version && !o.help);
+        assert!(parse(&["-V"]).unwrap().version);
+        assert!(parse(&["--help"]).unwrap().help && parse(&["-h"]).unwrap().help);
     }
 
     #[test]

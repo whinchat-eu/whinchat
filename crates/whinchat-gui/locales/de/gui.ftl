@@ -77,6 +77,7 @@ connection-offline = Du bist offline.
 settings-open = Einstellungen
 settings-title = Einstellungen
 settings-close = Schließen
+settings-version = Version
 settings-language = Sprache
 settings-theme = Darstellung
 language-name-en = English

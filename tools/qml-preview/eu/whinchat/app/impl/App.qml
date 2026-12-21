@@ -159,6 +159,7 @@ QtObject {
         return x.responseText
     }
     function tr(key, rev) { return Ftl.format(texts, key, {}) }
+    function versionText() { return "0.1.0-alpha.1 (preview)" }
     function trArgs(key, argsJson, rev) { return Ftl.format(texts, key, JSON.parse(argsJson)) }
 
     function minutesAgo(m) { return Date.now() - m * 60000 }

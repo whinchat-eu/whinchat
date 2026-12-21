@@ -81,4 +81,11 @@ SettingsPage {
     SettingsDisplay {
         Layout.fillWidth: true
     }
+    Txt {
+        text: App.tr("settings-version", App.revision) + " " + App.versionText()
+        color: Theme.muted
+        font.pixelSize: Theme.fontSmall
+        Layout.fillWidth: true
+        Accessible.role: Accessible.StaticText
+    }
 }
