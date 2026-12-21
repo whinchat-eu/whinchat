@@ -141,6 +141,8 @@ impl Pgp {
                 json!({
                     "enabled": settings.enabled,
                     "sign": settings.sign.unwrap_or(cfg.sign),
+                    // What the person set for this conversation (`null`: follows the default).
+                    "sign_override": settings.sign,
                     "recipients": recipients,
                     "hint": hint,
                 }),

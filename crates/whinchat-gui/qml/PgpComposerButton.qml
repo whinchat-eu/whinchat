@@ -18,6 +18,8 @@ Item {
     readonly property var contacts: (view.contacts || []).filter(c => c.can_encrypt === true)
     readonly property var chosen: (conv.recipients || []).map(r => r.fingerprint)
     readonly property bool active: conv.enabled === true
+    // What was set for this conversation; the global default when it was not.
+    readonly property string signMode: conv.sign_override === true ? "on" : (conv.sign_override === false ? "off" : "default")
     readonly property bool ready: own.length > 0 && chosen.length > 0
 
     visible: Pgp.enabled
@@ -68,7 +70,7 @@ Item {
                 label: App.tr("pgp-composer-switch", App.revision)
                 hint: App.tr("pgp-composer-switch-hint", App.revision)
                 value: root.active
-                onToggledTo: on => root.save(on, root.chosen, root.conv.sign === false ? "off" : "default")
+                onToggledTo: on => root.save(on, root.chosen, root.signMode)
             }
             Txt {
                 visible: root.own.length === 0
@@ -99,7 +101,7 @@ Item {
                     value: root.chosen.indexOf(modelData.fingerprint) >= 0
                     onToggledTo: on => root.save(root.active,
                         on ? root.chosen.concat([modelData.fingerprint]) : root.chosen.filter(f => f !== modelData.fingerprint),
-                        root.conv.sign === false ? "off" : "default")
+                        root.signMode)
                 }
             }
             SwitchRow {
