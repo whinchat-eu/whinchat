@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use url::{Host, Url};
-use whinchat_plugin_net::{Egress, Resolve, SystemResolver, Via};
+use whinchat_plugin_net::{Egress, Refusal, Resolve, Via};
 use whinchat_protocol::secrets::{SecretStore, SecretValue};
 use whinchat_tls::netconf::{
     CaError, MAX_CA_CERTS, MAX_CA_DER_TOTAL, MAX_PEM_BYTES, NetConf, PROXY_SECRET_KEY, ProxyError,
@@ -378,8 +378,8 @@ pub async fn guard(
     egress: &Egress,
     resolver: &dyn Resolve,
     dial: &(dyn Fn(IpAddr) -> IpAddr + Sync),
-) -> Result<reqwest::ClientBuilder, ()> {
-    let url = Url::parse(url).map_err(|_| ())?;
+) -> Result<reqwest::ClientBuilder, Refusal> {
+    let url = Url::parse(url).map_err(|_| Refusal::Name)?;
     if local {
         let loopback = match url.host() {
             Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
@@ -390,13 +390,10 @@ pub async fn guard(
         return if loopback && matches!(url.scheme(), "http" | "https") {
             Ok(builder.no_proxy())
         } else {
-            Err(())
+            Err(Refusal::Name)
         };
     }
-    let (builder, via) = egress
-        .connect(builder, &url, resolver, dial)
-        .await
-        .map_err(|_| ())?;
+    let (builder, via) = egress.connect(builder, &url, resolver, dial).await?;
     // A company authority also holds for a direct connection (through a proxy `connect`
     // added them already).
     Ok(if via == Via::Direct {
@@ -407,23 +404,6 @@ pub async fn guard(
     } else {
         builder
     })
-}
-
-/// [`guard`] with the settings of this process and the system resolver.
-pub async fn guard_current(
-    builder: reqwest::ClientBuilder,
-    url: &str,
-    local: bool,
-) -> Result<reqwest::ClientBuilder, ()> {
-    guard(
-        builder,
-        url,
-        local,
-        &Egress::current(),
-        &SystemResolver,
-        &|ip| ip,
-    )
-    .await
 }
 
 #[cfg(test)]

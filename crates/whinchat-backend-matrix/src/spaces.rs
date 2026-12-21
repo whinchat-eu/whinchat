@@ -155,7 +155,9 @@ pub fn parse_hierarchy(body: &[u8], root: &str) -> Result<HierarchyPage> {
     // through and whether the child is suggested. Only a space that the space asked for
     // reaches (itself, or a child it lists, and so on) is believed, and the nearest one
     // wins: another space below could list the same room with a server of its own choosing.
-    let mut states: BTreeMap<&str, Vec<(&str, Vec<String>, bool)>> = BTreeMap::new();
+    // (child, servers to join through, suggested) per space
+    type Listed<'a> = Vec<(&'a str, Vec<String>, bool)>;
+    let mut states: BTreeMap<&str, Listed> = BTreeMap::new();
     for r in rooms {
         let (Some(id), Some(list)) = (
             r.get("room_id").and_then(Value::as_str),
