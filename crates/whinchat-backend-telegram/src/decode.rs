@@ -1066,3 +1066,41 @@ mod poll_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reactions_are_read_from_both_shapes_and_odd_entries_are_skipped() {
+        let new = json!({"reactions": {"reactions": [
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "👍"}, "total_count": 3, "is_chosen": true},
+            {"type": {"@type": "reactionTypeCustomEmoji", "custom_emoji_id": "5"}, "total_count": 2},
+            {"type": {"@type": "reactionTypeEmoji"}, "total_count": 1},
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "🎉"}, "total_count": -4},
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "😀"}, "total_count": u64::MAX},
+        ]}});
+        let got: Vec<_> = reactions(&new)
+            .into_iter()
+            .map(|r| (r.emoji, r.count, r.mine))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("👍".to_string(), 3, true),
+                ("😀".to_string(), u32::MAX, false)
+            ]
+        );
+        let old = json!({"reactions": [{"reaction": "❤", "total_count": 1}]});
+        assert_eq!(reactions(&old)[0].emoji, "❤");
+        for odd in [
+            json!(null),
+            json!([]),
+            json!({"reactions": "x"}),
+            json!({"reactions": {"reactions": 5}}),
+        ] {
+            assert!(reactions(&odd).is_empty(), "{odd}");
+        }
+    }
+}

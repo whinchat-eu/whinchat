@@ -2140,3 +2140,44 @@ async fn bad_votes_are_refused_before_telegram_hears_of_them_and_closing_ends_th
     );
     assert_eq!(rig.fake.requests_of("sendMessage").len(), before);
 }
+
+// ---- reactions ----
+
+#[tokio::test]
+async fn a_reaction_goes_out_as_an_emoji_type_and_a_bad_one_never_does() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let target = MessageId(STEP.to_string());
+    b.react(&acc, &conv, &target, "👍", ReactionAction::Add)
+        .await
+        .unwrap();
+    let add = rig.fake.requests_of("addMessageReaction").pop().unwrap();
+    assert_eq!(add["chat_id"], CHAT);
+    assert_eq!(add["message_id"], STEP);
+    assert_eq!(
+        add["reaction_type"],
+        json!({"@type": "reactionTypeEmoji", "emoji": "👍"})
+    );
+    b.react(&acc, &conv, &target, "👍", ReactionAction::Remove)
+        .await
+        .unwrap();
+    assert_eq!(rig.fake.requests_of("removeMessageReaction").len(), 1);
+    for bad in ["", "a\nb", &"x".repeat(40)] {
+        let r = b
+            .react(&acc, &conv, &target, bad, ReactionAction::Add)
+            .await;
+        assert_eq!(kind(r), ErrorKind::InvalidInput, "{bad:?}");
+    }
+    let r = b
+        .react(
+            &acc,
+            &conv,
+            &MessageId("0".into()),
+            "👍",
+            ReactionAction::Add,
+        )
+        .await;
+    assert_eq!(kind(r), ErrorKind::InvalidInput);
+    assert_eq!(rig.fake.requests_of("addMessageReaction").len(), 1);
+}

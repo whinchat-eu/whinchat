@@ -664,3 +664,37 @@ fn a_poll_that_arrives_redacted_or_broken_is_a_tombstone_or_nothing() {
     let m = message(decode(&stable, &c));
     assert_eq!(m.poll.unwrap().question, "Stable?");
 }
+
+#[test]
+fn malformed_reactions_change_nothing() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for content in [
+        json!({}),
+        json!({"m.relates_to": "x"}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$1"}}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$1", "key": ""}}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$1", "key": 5}}),
+        json!({"m.relates_to": {"rel_type": "m.replace", "event_id": "$1", "key": "x"}}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "key": "x"}}),
+    ] {
+        let ev = json!({"type": "m.reaction", "event_id": "$bad", "sender": BOB,
+            "origin_server_ts": 5, "content": content});
+        assert!(t.apply(&ev, &c).is_empty(), "{content}");
+    }
+}
+
+#[test]
+fn a_long_reaction_key_is_kept_as_it_is_and_never_merges_with_another() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    let long = "x".repeat(300);
+    t.apply(&react("$r1", BOB, "$1", &long), &c);
+    let ch = t.apply(&react("$r2", ME, "$1", &format!("{long}y")), &c);
+    let Change::Reactions { reactions, .. } = &ch[0] else {
+        panic!()
+    };
+    assert_eq!(reactions.len(), 2, "two keys are two reactions");
+}
