@@ -15,18 +15,21 @@
 #   CONTAINER=podman|docker   container engine (default: podman)
 #   MATRIX_PORT=8448          HTTPS port on 127.0.0.1
 #   MATRIX_STATE_DIR=...      state directory (default: <repo>/target/matrix-instance)
-#   SYNAPSE_IMAGE, MATRIX_USERS (default: alice bob carol dave erin; the first two
-#   and the next two are pairs that share rooms; the fifth has no rooms)
+#   MATRIX_PREFIX=...         name of the container, volume and label (default:
+#                             whinchat-matrix-test), to run a second instance
+#   SYNAPSE_IMAGE, MATRIX_USERS (default: alice bob carol dave erin frank grace;
+#   the first two and the next two are pairs that share rooms; the others have
+#   no rooms)
 #
 # Host networking is used on purpose: it needs no tun device, bridge or NAT
 # (rootless podman networking is unavailable on some machines).
 set -eu
 
-PREFIX=whinchat-matrix-test
+PREFIX=${MATRIX_PREFIX:-whinchat-matrix-test}
 CONTAINER=${CONTAINER:-podman}
 MATRIX_PORT=${MATRIX_PORT:-8448}
 SYNAPSE_IMAGE=${SYNAPSE_IMAGE:-docker.io/matrixdotorg/synapse:v1.167.0}
-MATRIX_USERS=${MATRIX_USERS:-alice bob carol dave erin}
+MATRIX_USERS=${MATRIX_USERS:-alice bob carol dave erin frank grace}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -147,6 +150,12 @@ rc_key_requests: { per_second: 1000, burst_count: 1000 }
 rc_3pid_validation: { per_second: 1000, burst_count: 1000 }
 rc_presence:
   per_user: { per_second: 1000, burst_count: 1000 }
+# A token for a second login of a signed-in session (the single sign-on test
+# trades such a token like the one an identity provider sends back).
+login_via_existing_session:
+  enabled: true
+  require_ui_auth: false
+  token_timeout: 5m
 # The key upload of cross-signing needs no extra wait in a test.
 ui_auth:
   session_timeout: "10m"

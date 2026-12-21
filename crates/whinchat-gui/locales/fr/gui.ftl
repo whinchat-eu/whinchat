@@ -281,6 +281,7 @@ keybackup-enable-text = Tu reçois ensuite une clé de récupération. Elle s'af
 keybackup-key-title = Ta clé de récupération
 keybackup-key-note = Note cette clé maintenant. Tu ne la reverras pas. Elle n'est ni copiée dans le presse-papiers, ni journalisée, ni enregistrée par Whinchat.
 keybackup-key-done = J'ai sauvegardé la clé
+keybackup-key-copy = Copier la clé
 keybackup-restore-title = Restaurer la sauvegarde des clés
 keybackup-restore-text = Saisis la clé de récupération reçue lors de la configuration de la sauvegarde. Elle n'est envoyée à ton serveur que pour ouvrir la sauvegarde et n'est pas enregistrée.
 keybackup-restore-field = Clé de récupération

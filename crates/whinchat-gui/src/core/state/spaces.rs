@@ -187,12 +187,6 @@ impl State {
         };
     }
 
-    /// The list that is open: its account and space.
-    pub fn space_rooms_open(&self) -> Option<(String, String)> {
-        let v = &self.spaces.rooms;
-        (!v.state.is_empty()).then(|| (v.account.clone(), v.space.clone()))
-    }
-
     /// A join starts; `false` when it runs already.
     pub fn space_join_begin(&mut self, room: &str) -> bool {
         let v = &mut self.spaces.rooms;

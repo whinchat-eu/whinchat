@@ -280,6 +280,7 @@ keybackup-enable-text = Next you get a recovery key. It is shown once, not copie
 keybackup-key-title = Your recovery key
 keybackup-key-note = Write this key down now. You will not see it again. It is not copied to the clipboard, not logged and not stored by Whinchat.
 keybackup-key-done = I have saved the key
+keybackup-key-copy = Copy the key
 keybackup-restore-title = Restore key backup
 keybackup-restore-text = Enter the recovery key you got when the backup was set up. It is sent to your server only to open the backup and is not stored.
 keybackup-restore-field = Recovery key

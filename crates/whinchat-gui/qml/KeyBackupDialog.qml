@@ -5,8 +5,9 @@ import eu.whinchat.app
 
 // Sets up the key backup of an account (`show(accountId, "enable")`), shows the new recovery
 // key once, or restores the keys from a recovery key the person types (`"restore"`). What it
-// follows is App.keyBackupJson (docs/gui-contract.md). The recovery key is shown on screen only:
-// no copy button, no clipboard, never stored; it leaves this item when the dialog closes.
+// follows is App.keyBackupJson (docs/gui-contract.md). The recovery key is shown on screen once
+// and never stored; it reaches the clipboard only when the person clicks "Copy" and leaves this
+// item when the dialog closes.
 AppDialog {
     id: root
     property string accountId: ""
@@ -78,6 +79,12 @@ AppDialog {
             horizontalAlignment: Text.AlignHCenter
             Accessible.name: text
         }
+    }
+    CopyButton {
+        visible: root.mode === "key"
+        value: root.shownKey
+        label: App.tr("keybackup-key-copy", App.revision)
+        Layout.alignment: Qt.AlignHCenter
     }
     Txt {
         visible: root.mode === "restore" && !root.restored

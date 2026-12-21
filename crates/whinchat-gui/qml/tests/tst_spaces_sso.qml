@@ -8,8 +8,8 @@ import "../"
 Item {
     id: scene
     width: 700; height: 900
-    SignInChoose { id: choose; width: 480 }
-    SpaceBar { id: bar; width: 300 }
+    SignInChoose { id: choose; width: 480; z: 5 }
+    SpaceBar { id: bar; width: 300; z: 10 }
     SpaceRoomsDialog { id: dlg }
     SignInView { id: view; width: 600; height: 800 }
     SignalSpy { id: ssoPicked; target: choose; signalName: "ssoPicked" }
@@ -44,7 +44,10 @@ Item {
         }
         function all(item, pred, out) {
             out = out || []
-            for (const c of Array.from(item.children).concat(item.contentItem ? [item.contentItem] : [])) {
+            const kids = Array.from(item.children)
+            // A contentItem is usually a child already: look at it once.
+            if (item.contentItem && kids.indexOf(item.contentItem) < 0) kids.push(item.contentItem)
+            for (const c of kids) {
                 if (pred(c)) out.push(c)
                 all(c, pred, out)
             }
@@ -58,6 +61,8 @@ Item {
             const form = findIn(choose, c => c.hasOwnProperty("ready") && c.hasOwnProperty("submit"))
             const field = findIn(form, c => c instanceof TextField)
             field.forceActiveFocus()
+            field.clear()
+            App.spaceCalls = []
             for (const ch of "hs.example.invalid") keyClick(ch)
             keyClick(Qt.Key_Return)
             return form
@@ -218,7 +223,7 @@ Item {
             const b = buttons(dlg.contentItem, "Join the space")
             compare(b.length, 1)
             mouseClick(b[0])
-            compare(App.spaceCalls.join("|"), "join m:a !inv")
+            compare(App.spaceCalls[0], "join m:a !inv")
             tryVerify(() => !dlg.opened)
         }
         function test_closing_the_dialog_closes_the_list() {

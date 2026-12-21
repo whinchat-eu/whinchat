@@ -280,6 +280,7 @@ keybackup-enable-text = Als Nächstes bekommst du einen Wiederherstellungsschlü
 keybackup-key-title = Dein Wiederherstellungsschlüssel
 keybackup-key-note = Schreibe diesen Schlüssel jetzt auf. Du siehst ihn nicht wieder. Er wird nicht in die Zwischenablage kopiert, nicht protokolliert und nicht von Whinchat gespeichert.
 keybackup-key-done = Ich habe den Schlüssel gesichert
+keybackup-key-copy = Schlüssel kopieren
 keybackup-restore-title = Schlüssel-Backup wiederherstellen
 keybackup-restore-text = Gib den Wiederherstellungsschlüssel ein, den du beim Einrichten des Backups bekommen hast. Er geht nur zum Öffnen des Backups an deinen Server und wird nicht gespeichert.
 keybackup-restore-field = Wiederherstellungsschlüssel

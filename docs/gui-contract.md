@@ -1074,7 +1074,7 @@ key)` restores with the recovery key the person typed, `closeKeyBackup()` resets
 The recovery key is never part of `keyBackupJson` or of any log. After `enableKeyBackup` the core
 holds it only until QML calls `takeRecoveryKey(accountId)`, which returns it once (`""` afterwards, or
 when none waits) and forgets it; `keyWaiting` says that one waits. The dialog shows it on screen
-without a copy button, and the dialog cannot be closed by a stray click or Escape while it shows
+with a "Copy the key" button (the key reaches the clipboard only on that click), and the dialog cannot be closed by a stray click or Escape while it shows
 the key. Closing the dialog drops a key nobody took. The typed key travels as a `Password` (prints
 as nothing) and is erased after the call. A second `enableKeyBackup` on an account that has a
 backup is refused by the backend (`Conflict`): it would replace the recovery key.

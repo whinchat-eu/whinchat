@@ -448,7 +448,10 @@ QtObject {
     function ssoEmit(state, server, providers) {
         ssoJson = JSON.stringify({ state: state, server: server || "", providers: providers || [] })
     }
-    function discoverSso(backendId, server) { spaceCalls = spaceCalls.concat(["discover " + backendId + " " + server]) }
+    function discoverSso(backendId, server) {
+        spaceCalls = spaceCalls.concat(["discover " + backendId + " " + server])
+        ssoEmit("checking", server)
+    }
     function beginSsoSignIn(backendId, server, provider) {
         spaceCalls = spaceCalls.concat(["sso " + backendId + " " + server + " " + provider])
         signInBackend = backendId

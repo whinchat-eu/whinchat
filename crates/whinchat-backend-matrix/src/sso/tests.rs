@@ -174,3 +174,129 @@ fn the_token_never_shows_in_an_error() {
     assert!(!e.message().contains("SECRETTOKEN"));
     assert!(!format!("{:?}", Secret::new("SECRETTOKEN")).contains("SECRETTOKEN"));
 }
+
+// ---- against a local TLS server -------------------------------------------
+
+mod served {
+    use std::sync::Arc;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+    use whinchat_protocol::{ErrorKind, SecurityPolicy, SignInMethod};
+    use whinchat_tls::test_server::{Authority, Offer, server_config};
+
+    use super::*;
+    use crate::client::{Env, Timing};
+    use crate::secret::MemoryStore;
+
+    /// Answers every request with `status` and `body`; returns the address
+    /// and the root certificate of its authority.
+    async fn serve(status: &'static str, body: Vec<u8>) -> (String, Vec<u8>) {
+        let authority = Authority::new();
+        let acceptor = TlsAcceptor::from(server_config(&authority, Offer::Everything));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let mut buf = [0u8; 2048];
+                    let _ = tls.read(&mut buf).await;
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = tls.write_all(head.as_bytes()).await;
+                    let _ = tls.write_all(&body).await;
+                    let _ = tls.shutdown().await;
+                });
+            }
+        });
+        (format!("https://127.0.0.1:{port}"), authority.ca_der())
+    }
+
+    fn inner(url: &str, ca: Vec<u8>) -> Inner {
+        let env = Env {
+            secrets: Arc::new(MemoryStore::default()),
+            state_dir: None,
+            data_dir: None,
+            extra_roots: vec![ca],
+            direct: true,
+            timing: Timing::default(),
+        };
+        let server = Server::parse(url, SecurityPolicy::default()).unwrap();
+        Inner::new("p", env, Some(server)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_options_come_from_the_login_flows_of_the_server() {
+        let (url, ca) = serve("200 OK", super::FLOWS.as_bytes().to_vec()).await;
+        let o = inner(&url, ca).sso_options().await.unwrap();
+        assert!(o.password && o.sso);
+        assert_eq!(o.providers.first().map(|p| p.id.as_str()), Some("oidc-demo"));
+    }
+
+    #[tokio::test]
+    async fn a_server_without_sso_offers_the_password_only() {
+        let (url, ca) = serve("200 OK", br#"{"flows":[{"type":"m.login.password"}]}"#.to_vec()).await;
+        let o = inner(&url, ca).sso_options().await.unwrap();
+        assert!(o.password && !o.sso && o.providers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failing_or_hostile_server_gives_an_error_not_options() {
+        let (url, ca) = serve("500 Internal Server Error", b"{}".to_vec()).await;
+        assert_eq!(
+            inner(&url, ca).sso_options().await.unwrap_err().kind(),
+            ErrorKind::Service
+        );
+        let (url, ca) = serve("200 OK", b"not json".to_vec()).await;
+        assert_eq!(
+            inner(&url, ca).sso_options().await.unwrap_err().kind(),
+            ErrorKind::Service
+        );
+        // An answer far beyond any real one is cut off, not buffered.
+        let (url, ca) = serve("200 OK", vec![b' '; MAX_LOGIN_BODY + 4096]).await;
+        assert_eq!(
+            inner(&url, ca).sso_options().await.unwrap_err().kind(),
+            ErrorKind::Service
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_started_sign_in_can_be_completed_and_only_once() {
+        let (url, ca) = serve("200 OK", b"{}".to_vec()).await;
+        // The loopback rule is checked at the start, not only at the end.
+        let i = Arc::new(inner(&url, ca));
+        assert_eq!(
+            i.begin_sso(None, "https://127.0.0.1:1/sso/x").unwrap_err().kind(),
+            ErrorKind::InvalidInput
+        );
+        let redirect = "http://127.0.0.1:39001/sso/abc";
+        let p = i.begin_sso(None, redirect).unwrap();
+        assert!(p.needs_response && p.method == SignInMethod::Browser);
+        // Another prompt id (a stale one) finds nothing and leaves the start alone.
+        let mut stale = p.clone();
+        stale.id += 1;
+        let e = i
+            .complete_sso(&stale, &format!("{redirect}?loginToken=t"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        // A wrong address ends the attempt; a repeat finds it used up.
+        let e = i.complete_sso(&p, "http://127.0.0.1:39001/sso/zzz?loginToken=t").await.unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::SignInDeclined);
+        let e = i
+            .complete_sso(&p, &format!("{redirect}?loginToken=t"))
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
+        // The token is in no message.
+        assert!(!format!("{e:?}{}", e.message()).contains("loginToken=t"));
+    }
+}

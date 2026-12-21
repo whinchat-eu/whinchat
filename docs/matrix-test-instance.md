@@ -14,7 +14,9 @@ sh scripts/matrix-integration.sh   # up, run the ignored tests, down (also on fa
 
 Variables: `CONTAINER=podman|docker` (default podman), `MATRIX_PORT` (default
 8448), `MATRIX_STATE_DIR` (default `target/matrix-instance`), `SYNAPSE_IMAGE`
-(pinned tag, digest printed by `up`), `MATRIX_USERS` (default `alice bob carol dave erin`).
+(pinned tag, digest printed by `up`), `MATRIX_PREFIX` (name of container, volume
+and label; set it to run a second instance next to another one), `MATRIX_USERS`
+(default `alice bob carol dave erin frank grace`).
 
 ## What it creates
 
@@ -30,11 +32,13 @@ Variables: `CONTAINER=podman|docker` (default podman), `MATRIX_PORT` (default
   image's start script, so it can read the private key.
 - SQLite, `server_name: localhost`, federation switched off
   (`federation_domain_whitelist: []`, `trusted_key_servers: []`), URL previews
-  off, rate limits raised (the tests send many requests from one address).
+  off, rate limits raised (the tests send many requests from one address),
+  `login_via_existing_session` on (the single sign-on test gets a login token
+  from a signed-in session, as an identity provider would send one back).
 - Self-signed CA + `localhost`/`127.0.0.1` server certificate (14 days) in
   `target/matrix-instance/certs/`. Not installed anywhere; the tests trust only
   `ca.crt`. The CA key is deleted right after signing.
-- Users `alice`, `bob`, `carol` and `dave` (`@alice:localhost`, display names
+- Users `alice`, `bob`, `carol`, `dave` (rooms), `erin` (key backup), `frank` (verification of own devices) and `grace` (single sign-on token exchange) (`@alice:localhost`, display names
   "Demo alice" and so on), random passwords. They are registered through the shared secret
   (HMAC) from inside the container: password and secret travel in the process
   environment, never in an argument list. The homeserver config with its

@@ -656,6 +656,7 @@ impl State {
         self.unread.retain(|k, _| !k.starts_with(&prefix));
         self.unlocked.retain(|(k, _)| !k.starts_with(&prefix));
         self.traffic.remove_account(key);
+        self.spaces_forget(key);
         if self.selected.as_ref().is_some_and(|s| s.account == key) {
             self.deselect();
         }

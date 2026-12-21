@@ -22,7 +22,8 @@ Synapse the integration tests run against.
 - Off until the person sets it up (`enable_key_backup`). It creates the
   server-side key backup and secret storage with the SDK's recovery API and
   returns the recovery key once. Whinchat never stores the key, logs it or
-  records it in the traffic log; the interface shows it on screen only.
+  records it in the traffic log; the interface shows it on screen once and puts
+  it on the clipboard only when the person clicks "Copy the key".
 - Setting it up again is refused (`Conflict`) because the SDK would silently
   replace the key the person wrote down. A backup that exists on the server
   but is unknown to this device is restored, not replaced.
