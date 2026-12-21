@@ -11,6 +11,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | Arch package with a local tarball, `tar -tf`, namcap | `scripts/pkgbuild-build.sh` |
 | Release: checksum into `PKGBUILD`, regenerate `.SRCINFO` | `scripts/pkgbuild-checksum.sh` |
 | Everything above in one run, with checks (about 30 minutes) | `scripts/package-check.sh` |
+| Flathub's linter on manifest and metainfo, `appstreamcli`, `desktop-file-validate` | `scripts/flatpak-lint.sh` |
 | Replace the placeholder repository URL (one command) | `scripts/set-repository-url.sh URL` |
 | Release tarball, checksums, signatures; readiness check | see `docs/releasing.md` |
 
@@ -114,9 +115,15 @@ All checks run by `scripts/package-check.sh`, on a CachyOS machine with Plasma, 
   (same runtime) gave the same line.
 - Metainfo: `appstreamcli validate --no-net` passes (one pedantic hint: the id has upper
   case letters, which Flathub accepts for reverse-DNS ids). `desktop-file-validate`
-  passes. With network the validator complains about the placeholder URLs (issue tracker,
-  screenshots): they do not exist yet. `flatpak-builder-lint` is not installed; run it
-  before a Flathub submission.
+  passes. `flatpak-builder-lint` (Flathub's linter, version of 2026-12) finds nothing in the
+  manifest and, in the metainfo, only the three addresses of the project site that do not
+  answer yet (`whinchat.eu`, the two screenshots; the site answered 401/403 when tried):
+  `scripts/flatpak-lint.sh` runs the linter and the two offline validators and lists
+  exactly those as known pending findings. A lint of the finished build
+  (`flatpak-builder-lint builddir|repo`) needs the 30-minute build and has not been run.
+  The metainfo has the developer id, `launchable`, OARS rating, categories, keywords,
+  `vcs-browser`, a release entry and the licences; the only pedantic hint left is the upper
+  case in the application id, which Flathub accepts (the id is fixed).
 - Arch: `makepkg` with the real checksum of the local tarball (`git archive`), `cargo fetch`
   and `--frozen` build work; the file list has `whinchat`, `whinchat-host`,
   `whinchat-decoder`, `whinchat-cli`, the desktop file, the metainfo, the icons (8 PNG sizes
@@ -174,10 +181,11 @@ These were found while packaging; they are not changed by the packaging commits.
   in the Flatpak manifest, Flathub submission. The repository URL is a placeholder in two
   files (`_repo` in the PKGBUILD, the bug tracker in the metainfo); replace it with
   `scripts/set-repository-url.sh https://.../whinchat`.
-- `namcap` and `flatpak-builder-lint` are not installed on the build machine
-  (not installed on purpose); run them where available.
+- `namcap` is not installed on the build machine; run it where available.
 - Notifications through the portal and the launcher badge could not be tried end to end.
-- No `.deb`/`.rpm`, no AppImage, no CI job for the packages.
+- No `.deb`/`.rpm`, no AppImage. CI has no job that builds the packages (30 minutes, 25 GB);
+  it lints the Flatpak files and builds and tests the workspace on Ubuntu, Debian and
+  Fedora (`docs/ci.md`).
 
 ## Rebuild recipe (about 30 minutes)
 

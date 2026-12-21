@@ -24,6 +24,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that redirects, addresses inside the user's network and credentials are never involved.
   Fuzz target `plugin_net`.
 
+- CI on other distributions: `.github/workflows/distros.yml` builds and tests the workspace
+  and runs the QML tests on Ubuntu 24.04, Debian 13 and the current Fedora in containers
+  (`scripts/ci-distro.sh`, the same script runs in rootless podman). Skipped tests are
+  listed as warnings and in the job summary. Reports only; `ci.yml` and its required checks
+  are unchanged. Overview of all workflows: `docs/ci.md`.
+- `scripts/flatpak-lint.sh` runs `flatpak-builder-lint`, `appstreamcli` and
+  `desktop-file-validate` on the Flatpak manifest and the metadata (also a warn-only CI job
+  and a step of `scripts/package-check.sh`). The metainfo gained `vcs-browser` and keywords,
+  and says that the app wants an internet connection.
+- CycloneDX SBOM per shipped binary: `scripts/make-sbom.sh` (cargo-cyclonedx pinned, output
+  deterministic, an archive added to `SHA256SUMS`), and the workflow
+  `.github/workflows/release-artifacts.yml` that builds tarball and SBOM on a tag or on demand
+  and keeps them as a workflow artifact. It signs and publishes nothing: the owner signs
+  (`docs/releasing.md`). `scripts/check-release-ready.sh` warns if the SBOM script is missing.
+- Reproducible-build check: `scripts/repro-check.sh` builds the release binaries twice in
+  different directories and compares them; `.github/workflows/reproducible.yml` runs it
+  weekly and on `main`/`dev` as a warning that never blocks.
+
 ### Changed
 
 - The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed
@@ -70,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text/profile/animation chunks of a PNG dropped before decoding, the picture is made small
   before it is converted). Frames: the nested lists of one frame are bounded to 20 000
   elements together, so a 4 MiB frame cannot grow to about 100 MiB in memory.
+
+### Fixed
+
+- The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
+  moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.
 
 
 ## [0.1.0-alpha.1] - 2026-12-17

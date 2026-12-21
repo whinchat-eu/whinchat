@@ -38,3 +38,7 @@ qrc_*.cpp
 *.gpg
 *.age
 !/packaging/release-signing-key.pub
+
+# Release artifacts (scripts/make-release-artifacts.sh, scripts/make-sbom.sh write here by default)
+/dist/
+/repro-work/

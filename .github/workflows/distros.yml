@@ -1,0 +1,109 @@
+name: Distributions
+
+# Build and test on other distributions than the runner's own (docs/ci.md). A separate
+# workflow so that ci.yml stays fast and its required checks do not change. Every job here
+# reports but never blocks: `continue-on-error` is on until a distribution has been green
+# on GitHub's runners for a while (the same steps were verified in rootless podman).
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  schedule:
+    # `fedora:latest` floats: a weekly run notices a new Fedora, Qt or Rust before a user does.
+    - cron: "41 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distros-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  # The Rust toolchain installed with rustup in each container: the same channel as ci.yml
+  # (dtolnay/rust-toolchain@stable). The distributions' own cargo is older than the
+  # dependencies and edition 2024 allow. To pin, put an exact version here (for example 1.91.0).
+  RUST_TOOLCHAIN: stable
+
+jobs:
+  distro:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-24.04
+            image: docker.io/library/ubuntu:24.04
+          - name: debian-13
+            image: docker.io/library/debian:13
+          # Floats on purpose: the current Fedora release (docs/ci.md).
+          - name: fedora-latest
+            image: docker.io/library/fedora:latest
+    env:
+      CONTAINER_ENGINE: docker
+      WHINCHAT_CI_CACHE: ${{ github.workspace }}/../whinchat-ci-cache/${{ matrix.name }}
+      # Qt, wasmtime and the Matrix SDK outgrow the runner's disk with full debug info.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      TEST_LOG: /target/test.log
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v7
+      # Only the downloaded crates are cached (about 1 GB, per distribution). The target
+      # directory is not: it would use the 10 GB cache budget of the repository alone.
+      - name: Cache the cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.WHINCHAT_CI_CACHE }}/cargo/registry
+            ${{ env.WHINCHAT_CI_CACHE }}/cargo/git
+          key: distro-cargo-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: distro-cargo-${{ matrix.name }}-
+      - name: Kernel and sandbox facts of the runner
+        run: |
+          uname -r
+          echo "LSMs: $(cat /sys/kernel/security/lsm 2>/dev/null || echo unknown)"
+          docker version --format 'docker {{.Server.Version}}'
+      # Install the build dependencies, build, run the tests and the QML tests, all inside
+      # the container (scripts/ci-distro.sh). The test step lists every SKIPPED test as a
+      # warning and in the job summary (the sandbox tests skip where Landlock or seccomp
+      # is not allowed in the container).
+      - name: Build and test on ${{ matrix.name }}
+        run: scripts/ci-distro.sh container "${{ matrix.image }}" all
+      - name: Keep the test log
+        if: always()
+        run: |
+          sudo chown -R "$USER" "$WHINCHAT_CI_CACHE" 2>/dev/null || true
+          mkdir -p logs
+          cp "$WHINCHAT_CI_CACHE/target/test.log" logs/ 2>/dev/null || echo "no test log (the build failed before the tests)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-log-${{ matrix.name }}
+          path: logs
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # flatpak-builder-lint, as Flathub runs it, on the manifest and the metadata. It only
+  # reports (docs/ci.md): the project site that the screenshot addresses point to may not
+  # be published yet, and the lint of a finished build needs the 30-minute Flatpak build
+  # (scripts/package-check.sh).
+  flatpak-lint:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak appstream desktop-file-utils
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+      - run: scripts/flatpak-lint.sh

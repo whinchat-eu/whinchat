@@ -123,6 +123,8 @@ elif [ -f packaging/release-signing-key.pub ] && command -v gpg >/dev/null; then
         err "the fingerprint of packaging/release-signing-key.pub (${fpr:-unreadable}) is not in SECURITY.md, README.md and docs/releasing.md"
     fi
 fi
+[ -x scripts/make-sbom.sh ] && ok "scripts/make-sbom.sh present (SBOM, attach it to the release)" || warn "scripts/make-sbom.sh is missing: no CycloneDX SBOM can be made for the release"
+[ -f .github/workflows/release-artifacts.yml ] && ok "release-artifacts workflow present" || warn ".github/workflows/release-artifacts.yml is missing (tarball and SBOM as a workflow artifact)"
 [ -f deny.toml ] && ok "deny.toml present" || err "deny.toml missing"
 grep -q "cargo-deny-action" .github/workflows/ci.yml 2>/dev/null && grep -q "cargo audit" .github/workflows/ci.yml && ok "CI runs cargo deny and cargo audit" || err "CI does not run cargo deny and cargo audit"
 

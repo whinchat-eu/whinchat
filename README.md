@@ -141,7 +141,7 @@ gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
 
 ## Build and test
 
-Rust (edition 2024), a C++ compiler, Qt 6 with Quick and Quick Controls
+Rust (edition 2024), a C++ compiler, Qt 6.5 or newer with Quick and Quick Controls
 (`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine` on Arch) and libdbus are needed.
 Secret storage needs a running Secret Service (GNOME Keyring, KeePassXC and
 similar).
