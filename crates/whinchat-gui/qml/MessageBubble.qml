@@ -23,6 +23,7 @@ Column {
     signal reactionToggled(string messageId, string emoji, bool add)
     signal reactionPickerRequested(var bubble, Item anchorItem)
     signal downloadRequested(var bubble, var attachment)
+    signal viewRequested(var bubble, var attachment)
     // The local translation of this message (an object of `Ai.translationsJson`), or null.
     property var translation: null
     signal translationSourcePicked(string source)
@@ -232,20 +233,44 @@ Column {
                 }
                 Repeater {
                     model: root.deleted ? [] : root.attachments
-                    delegate: AttachmentCard {
+                    delegate: Loader {
+                        id: card
                         required property var modelData
                         width: root.cardWidth
-                        attachment: modelData
-                        accountId: root.accountId
-                        convId: root.convId
-                        messageId: root.msgId
-                        canDownload: root.canDownload
-                        busy: root.attachmentTransfer(String(modelData.id), true) !== null
-                        savedPath: { const t = root.attachmentTransfer(String(modelData.id), false); return t && t.state === "done" ? t.path : "" }
-                        fg: root.fg
-                        fgMuted: root.fgMuted
-                        panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
-                        onDownloadRequested: att => root.downloadRequested(root, att)
+                        // A voice message gets the player, any other file the card.
+                        sourceComponent: modelData.voice === true ? voiceCard : fileCard
+                        Component {
+                            id: fileCard
+                            AttachmentCard {
+                                attachment: card.modelData
+                                accountId: root.accountId
+                                convId: root.convId
+                                messageId: root.msgId
+                                canDownload: root.canDownload
+                                busy: root.attachmentTransfer(String(card.modelData.id), true) !== null
+                                savedPath: { const t = root.attachmentTransfer(String(card.modelData.id), false); return t && t.state === "done" ? t.path : "" }
+                                fg: root.fg
+                                fgMuted: root.fgMuted
+                                panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                                onDownloadRequested: att => root.downloadRequested(root, att)
+                                onViewRequested: att => root.viewRequested(root, att)
+                            }
+                        }
+                        Component {
+                            id: voiceCard
+                            VoiceCard {
+                                attachment: card.modelData
+                                accountId: root.accountId
+                                convId: root.convId
+                                messageId: root.msgId
+                                canDownload: root.canDownload
+                                busy: root.attachmentTransfer(String(card.modelData.id), true) !== null
+                                fg: root.fg
+                                fgMuted: root.fgMuted
+                                panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                                onDownloadRequested: att => root.downloadRequested(root, att)
+                            }
+                        }
                     }
                 }
                 Repeater {

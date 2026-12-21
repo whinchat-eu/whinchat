@@ -127,6 +127,8 @@ impl Backend for TelegramBackend {
             // EXPERIMENTAL, never run against a real TDLib.
             attachments: files,
             max_attachment_bytes: if files { MAX_ATTACHMENT_BYTES } else { 0 },
+            // A recording goes out as a voice note (`inputMessageVoiceNote`); EXPERIMENTAL like the rest.
+            voice_messages: files,
             // Not offered: people search, typing, own presence, link previews, calendar, calls.
             ..Capabilities::default()
         }

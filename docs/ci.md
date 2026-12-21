@@ -54,6 +54,7 @@ tests use the container's own home.
 | Qt base, tools (cxx-qt asks `qmake`) | `qt6-base-dev qt6-base-dev-tools` | `qt6-qtbase-devel qt6-qttools-devel` |
 | Qt Quick, QML | `qt6-declarative-dev qt6-declarative-dev-tools` | `qt6-qtdeclarative-devel` |
 | Qt SVG (icons; the image plugin too) | `qt6-svg-dev qt6-svg-plugins` | `qt6-qtsvg-devel` |
+| Qt Multimedia (sound output and microphone of voice messages; linked by `whinchat-gui`) | `qt6-multimedia-dev` | `qt6-qtmultimedia-devel` |
 | Qt WebEngine (sign-in window, linked by `whinchat-gui`) | `qt6-webengine-dev qt6-webengine-dev-tools` | `qt6-qtwebengine-devel` |
 | GL, Vulkan headers (Qt's link line) | `libgl1-mesa-dev libvulkan-dev` | `mesa-libGL-devel vulkan-headers` |
 | QML test modules | `qml6-module-qttest`, `-qtqml`, `-qtqml-models`, `-qtqml-workerscript`, `-qtquick`, `-qtquick-controls`, `-dialogs`, `-layouts`, `-templates`, `-window`, `qml6-module-qtwebengine` | in `qt6-qtdeclarative-devel` and the Qt packages above |

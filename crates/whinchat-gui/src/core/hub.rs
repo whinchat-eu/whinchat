@@ -29,6 +29,7 @@ mod crashreport;
 mod focusmode;
 mod keys;
 mod linkpreview;
+mod media;
 mod messaging;
 mod net;
 mod notifications;
@@ -2401,6 +2402,7 @@ impl Inner {
             Command::RestartProcess(key) => self.restart_process(&key),
             Command::Privacy(c) => self.privacy_command(c),
             Command::Message(c) => self.message_command(c),
+            Command::Media(c) => self.media_command(c),
             Command::Keys(c) => self.keys_command(c),
             Command::Sso(c) => self.sso_command(c),
             Command::Spaces(c) => self.spaces_command(c),

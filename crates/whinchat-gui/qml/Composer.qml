@@ -28,6 +28,7 @@ Rectangle {
     readonly property bool usable: active && !offline && processOk
     readonly property bool ctrlToSend: App.sendMode === "ctrl-enter"
     readonly property alias input: input
+    readonly property alias recorderItem: recorder
     // What the backend of the account offers (an entry of Messaging.capsJson), and the files in flight.
     property var caps: ({})
     property var transfers: []
@@ -235,7 +236,7 @@ Rectangle {
     Component.onCompleted: swapDraft()
 
     color: Theme.panel
-    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height + planned.height
+    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height + planned.height + recorder.height
 
     Rectangle {
         width: parent.width
@@ -388,12 +389,21 @@ Rectangle {
             }
         }
     }
+    // A voice message is being recorded (VoiceRecorder.qml).
+    VoiceRecorder {
+        id: recorder
+        anchors.top: planned.bottom
+        width: parent.width
+        accountId: root.accountId
+        convId: root.convId
+        usable: root.usable && !root.editing && !root.offline
+    }
     RowLayout {
         id: row
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.top: planned.bottom
+        anchors.top: recorder.bottom
         anchors.margins: Theme.s3
         spacing: Theme.s2
 
@@ -404,6 +414,16 @@ Rectangle {
             glyph: "paperclip"
             tip: App.tr("composer-attach", App.revision)
             onClicked: root.attachRequested()
+        }
+        IconButton {
+            objectName: "recordButton"
+            // Only where the backend has voice messages; the microphone opens after the consent text.
+            visible: root.caps.voiceMessages === true && root.canAttach && !root.editing
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable && !recorder.busyElsewhere
+            glyph: "microphone"
+            tip: App.tr("composer-record", App.revision)
+            onClicked: recorder.ask()
         }
         PgpComposerButton {
             Layout.alignment: Qt.AlignBottom

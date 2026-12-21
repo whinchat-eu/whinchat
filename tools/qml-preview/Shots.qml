@@ -61,6 +61,16 @@ TestCase {
         if (page)
             page.contentItem.contentY = y
     }
+    // A voice message of the demo conversation (the mock Media makes the clip).
+    function addVoice() {
+        if (App.history["corp:alpha|c2"].some(m => m.id === "voice1"))
+            return
+        App.mutateMessages("corp:alpha", "c2", list => {
+            list.push({ id: "voice1", sender: "Demo Delta", text: "", sentAtMs: Date.now(), fromMe: false, pending: false, failed: false, externalUnlocked: false,
+                        attachmentsJson: JSON.stringify([{ id: "vm1", name: "voice-message.ogg", size: 4000, mime: "audio/ogg", kind: "audio", thumb: false }]) })
+            return list
+        })
+    }
     function wipeAccounts() {
         for (const id of ["corp:alpha", "corp:beta", "talk:gamma", "talk:delta"])
             App.signOut(id)
@@ -125,6 +135,11 @@ TestCase {
         { name: "74-reply-bar-light-de", size: wide, theme: "light", lang: "de", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.replyTo === "function"); v.replyTo(v.messageList.itemAtIndex(2)) } },
         { name: "75-mention-list-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.replyTo === "function"); v.composerItem.input.text = "Hello @Br"; v.composerItem.input.cursorPosition = 9; wait(400) } },
         { name: "76-transfers-narrow-dark", size: narrow, theme: "dark", lang: "en", run: () => { open("corp:alpha", "c2"); win.chatOpen = true; Messaging.begin(false, "corp:alpha", "c2", "files1", "a2", "build-logs.zip", 3145728); Messaging.update(1, { done: 1200000 }); Messaging.begin(true, "corp:alpha", "c2", "", "", "report.pdf", 5000); Messaging.finish(2, "failed", "The service refused this file.") } },
+        { name: "77-media-gallery-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); addVoice(); const v = findIn(o => typeof o.openGallery === "function"); v.openGallery(); wait(300) } },
+        { name: "78-media-viewer-dark-de", size: wide, theme: "dark", lang: "de", run: () => { open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.openGallery === "function"); v.viewPicture("", ""); wait(300) } },
+        { name: "79-voice-card-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c2"); wait(300); addVoice(); Media.loadVoice("corp:alpha", "c2", "voice1", "vm1"); Media.play(Media.fileKey("corp:alpha", "c2", "voice1", "vm1"), 0); Media.advance(1200); wait(300) } },
+        { name: "7a-recording-dark-fr", size: wide, theme: "dark", lang: "fr", run: () => { Messaging.capsOverride = ({ "corp:alpha": { voiceMessages: true } }); open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.openGallery === "function"); v.composerItem.recorderItem.consented = true; v.composerItem.recorderItem.start(); Media.advance(7400); wait(300) } },
+        { name: "7b-recording-consent-light", size: wide, theme: "light", lang: "en", run: () => { Messaging.capsOverride = ({ "corp:alpha": { voiceMessages: true } }); open("corp:alpha", "c2"); wait(300); const v = findIn(o => typeof o.openGallery === "function"); v.composerItem.recorderItem.ask(); wait(300) } },
         { name: "80-calendar-week-light", size: wide, theme: "light", lang: "en", run: () => { open("corp:alpha", "c1"); win.openCalendar(); wait(300); const d = findIn(o => typeof o.setMode === "function" && o.spanDays !== undefined); d.anchor = d.startOfDay(Date.now()); wait(300); d.grid.select(1); wait(100) } },
         { name: "86-calendar-confirm-light", size: wide, theme: "light", lang: "en", run: () => { Calendar.setEditAllowed("corp:alpha", true); win.openCalendar(); wait(300); const d = findIn(o => typeof o.setMode === "function" && o.spanDays !== undefined); d.anchor = d.startOfDay(Date.now()); wait(300); Calendar.proposeEdit("create", "corp:alpha", "", JSON.stringify({ title: "Design workshop", location: "Room Lighthouse", startMs: d.anchor + 15 * 3600000, endMs: d.anchor + 16.5 * 3600000, allDay: false })); wait(400) } },
         { name: "85-calendar-week-dark-de", size: wide, theme: "dark", lang: "de", run: () => { win.openCalendar(); wait(300); const d = findIn(o => typeof o.setMode === "function" && o.spanDays !== undefined); d.anchor = d.startOfDay(Date.now()); wait(300) } },

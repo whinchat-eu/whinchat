@@ -1952,6 +1952,7 @@ mod tests {
             .unwrap();
         assert_eq!(e.kind(), ErrorKind::NotFound);
         let up = AttachmentUpload {
+            voice: None,
             name: "a.txt".into(),
             mime: String::new(),
             size: 9,

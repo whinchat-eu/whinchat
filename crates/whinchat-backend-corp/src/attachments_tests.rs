@@ -385,6 +385,7 @@ async fn the_attachments_switch_stops_every_call() {
     let e = fetch_thumbnail(&client, &g, &id, 100).await.err().unwrap();
     assert_eq!(e.kind(), ErrorKind::PermissionDenied);
     let up = AttachmentUpload {
+        voice: None,
         name: "a.txt".into(),
         mime: String::new(),
         size: 1,
@@ -517,6 +518,7 @@ fn mock_chat_upload(server: &MockServer, put_prefix: &str) {
 
 fn upload(name: &str, source: AttachmentSource, size: u64) -> AttachmentUpload {
     AttachmentUpload {
+        voice: None,
         name: name.into(),
         mime: "text/plain".into(),
         size,

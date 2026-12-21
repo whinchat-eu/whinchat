@@ -836,6 +836,7 @@ async fn attachments_up_and_down() {
             &ame,
             &g,
             &AttachmentUpload {
+                voice: None,
                 name: name.clone(),
                 mime: "application/octet-stream".into(),
                 size: small.len() as u64,
@@ -871,6 +872,7 @@ async fn attachments_up_and_down() {
             &ame,
             &g,
             &AttachmentUpload {
+                voice: None,
                 name: bigname.clone(),
                 mime: String::new(),
                 size: big.len() as u64,
@@ -927,6 +929,7 @@ async fn uploads_stay_inside_the_staging_folder() {
     let outside = scratch("outside").join("secret.txt");
     std::fs::write(&outside, b"not for upload").unwrap();
     let upload = |path: &std::path::Path, size: u64| AttachmentUpload {
+        voice: None,
         name: "x.txt".into(),
         mime: "text/plain".into(),
         size,
@@ -957,6 +960,7 @@ async fn uploads_stay_inside_the_staging_folder() {
     );
     // Over the limit: refused before anything is read.
     let over = AttachmentUpload {
+        voice: None,
         size: a.capabilities().max_attachment_bytes + 1,
         ..upload(&outside, 0)
     };
@@ -965,6 +969,7 @@ async fn uploads_stay_inside_the_staging_folder() {
         ErrorKind::InvalidInput
     );
     let bad_name = AttachmentUpload {
+        voice: None,
         name: "../evil".into(),
         ..upload(&outside, 14)
     };

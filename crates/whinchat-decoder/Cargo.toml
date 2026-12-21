@@ -15,6 +15,8 @@ html5ever = "0.40"
 # Resolves the picture address of a page against the address of the page (no I/O).
 url = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Voice messages (Opus in Ogg): a pure Rust codec, decoder and encoder (docs/media.md).
+rusty-opus = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

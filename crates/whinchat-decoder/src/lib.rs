@@ -9,8 +9,12 @@ pub mod attachment;
 #[cfg(unix)]
 pub mod image_ops;
 #[cfg(unix)]
+pub mod ogg;
+#[cfg(unix)]
 pub mod page;
 #[cfg(unix)]
 pub mod png_filter;
 #[cfg(unix)]
 pub mod preview;
+#[cfg(unix)]
+pub mod voice;

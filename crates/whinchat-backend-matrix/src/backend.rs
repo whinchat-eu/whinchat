@@ -131,6 +131,7 @@ impl Backend for MatrixBackend {
         Capabilities {
             reactions: true,
             attachments: true,
+            voice_messages: true,
             read_receipts: true,
             typing_indicator: true,
             presence: true,
@@ -834,6 +835,7 @@ mod tests {
             .unwrap();
         let c = b.capabilities();
         assert!(c.edit_messages && c.delete_messages && c.reactions && c.attachments);
+        assert!(c.voice_messages);
         assert!(c.password_sign_in && c.device_verification && c.mentions && c.replies);
         assert!(!c.calendar && !c.calls);
         // Marked unread is room account data, a mute is a push rule of the account.

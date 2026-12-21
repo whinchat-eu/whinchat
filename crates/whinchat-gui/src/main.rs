@@ -397,6 +397,10 @@ fn main() {
         );
         return;
     }
+    // The demo has no sound devices: its voice messages play and record nothing.
+    if options.demo {
+        bridge::media::use_fake_audio(true);
+    }
     if !options.demo
         && let Some(settings) = &options.settings
     {

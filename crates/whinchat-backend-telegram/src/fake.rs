@@ -429,7 +429,27 @@ impl World {
                 }
                 let temp = self.fresh_id() + 1; // local ids are not server ids
                 let input = &req["input_message_content"];
-                let mut m = if input["@type"] == "inputMessageDocument" {
+                let mut m = if input["@type"] == "inputMessageVoiceNote" {
+                    let path = std::path::PathBuf::from(
+                        input["voice_note"]["path"].as_str().unwrap_or_default(),
+                    );
+                    let Ok(bytes) = std::fs::read(&path) else {
+                        return Some(Self::error(400, "Wrong remote file identifier specified"));
+                    };
+                    self.uploads
+                        .push(("voice-note.ogg".to_string(), bytes.clone()));
+                    let file = self.new_file("voice-note.ogg", bytes);
+                    with_message(
+                        chat,
+                        temp,
+                        ME,
+                        true,
+                        json!({"@type": "messageVoiceNote",
+                            "voice_note": {"@type": "voiceNote", "duration": input["duration"],
+                                "waveform": input["waveform"], "mime_type": "audio/ogg", "voice": file},
+                            "caption": {"@type": "formattedText", "text": "", "entities": []}}),
+                    )
+                } else if input["@type"] == "inputMessageDocument" {
                     // TDLib reads the file where it is, here and now.
                     let path = std::path::PathBuf::from(
                         input["document"]["path"].as_str().unwrap_or_default(),

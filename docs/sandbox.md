@@ -285,6 +285,12 @@ let shown = decoder.parse_preview(&html, &image, "https://example.com/page").awa
   for ZIP); `executable` for programs, scripts, installers, HTML and SVG (by bytes
   or by extension); a file name without folders, control or direction characters
   and at most 128 bytes; the size against `MAX_ATTACHMENT_BYTES`.
+- Voice messages (`docs/media.md`): `DecodeVoice` takes an Opus-in-Ogg file (at most 8 MiB, at
+  most 300 s) and answers mono PCM at 24 kHz, the length and 64 waveform bars; `EncodeVoice`
+  takes a recording (mono, 48 kHz, at most 5 minutes) and answers Opus in Ogg, the length and
+  the bars. The Ogg reader is bounded and checks the page checksums; chained streams, stereo
+  beyond two channels and other mappings are refused. The codec is pure Rust (`rusty-opus`), so
+  the profile did not change (no new call, no Landlock ABI 9). Fuzz target `decoder_voice`.
 - The handle gives each request 10 s (`with_timeout`). On a timeout or a crash
   (including `SIGSYS`, an out-of-memory kill, a wrong id or garbage on the pipe)
   it kills the process and the next call starts a new one; the failed call returns

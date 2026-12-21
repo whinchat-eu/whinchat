@@ -33,6 +33,7 @@ mod calendar_edit;
 mod comfort;
 mod focus;
 mod keys;
+mod media;
 mod messaging;
 mod notify;
 mod policy;
@@ -929,6 +930,8 @@ struct Fake {
     chunk_wait: Mutex<Duration>,
     /// The uploads the backend was given: name, size and whether it came inline.
     uploads: Mutex<Vec<(String, u64, bool)>>,
+    /// The voice details of the uploads that carried them (tests/media.rs).
+    voices: Mutex<Vec<(String, whinchat_protocol::VoiceMeta)>>,
     /// The account's calendar (tests/calendar.rs); the capabilities say whether it is offered.
     cal: Arc<super::calendar::fake::Fake>,
 }
@@ -1000,6 +1003,7 @@ impl Fake {
             files: Mutex::new(HashMap::new()),
             chunk_wait: Mutex::new(Duration::ZERO),
             uploads: Mutex::new(Vec::new()),
+            voices: Mutex::new(Vec::new()),
             cal: Arc::new(super::calendar::fake::Fake::new()),
         })
     }
@@ -1574,6 +1578,12 @@ impl Backend for Fake {
                 .lock()
                 .unwrap()
                 .push((upload.name.clone(), upload.size, inline));
+            if let Some(v) = &upload.voice {
+                self.voices
+                    .lock()
+                    .unwrap()
+                    .push((upload.mime.clone(), v.clone()));
+            }
             match *self.action_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),

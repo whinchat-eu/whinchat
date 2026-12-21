@@ -206,8 +206,9 @@ rich text, `""` when there is none: show `text`), `plain` (the text without mark
 for screen readers and copying), `edited`, `deleted` (a tombstone the backend kept:
 show "deleted", no actions), `replyJson` (`{"id","sender","preview"}` of the quoted
 message, `""` for none), `reactionsJson` (`[{"emoji","count","mine"}]`),
-`attachmentsJson` (`[{"id","name","size","mime","kind","thumb"}]`: `name` is already
+`attachmentsJson` (`[{"id","name","size","mime","kind","voice","thumb"}]`: `name` is already
 cleaned, `size` is -1 when unknown, `kind` is `image|video|audio|document|other`,
+`voice` says it is a voice message (audio in Ogg, `docs/media.md`) and gets the voice card,
 `thumb` says a preview can be fetched), `mentionsJson` (`[{"label","id"}]`, the
 people of the text as the composer keeps them for an edit), `pgpJson` (`""` for a message
 without an OpenPGP block, else `{"state","hash","outside","signature","key","fingerprint","kind","wrong"}`,
@@ -919,7 +920,7 @@ backend lacks it; none is disabled with an explanation.
 
 | Property | Meaning |
 |---|---|
-| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","verification","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
+| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","voiceMessages","verification","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
 | `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
@@ -1225,6 +1226,32 @@ file written, without folder).
 A command the policy refuses ends in the usual error text (`error-policy-*`
 keys of `core.ftl`).
 
+## Media: viewer, gallery, voice messages (`Media` singleton)
+
+Details and limits: `docs/media.md`. The `Media` singleton owns no message state; the pictures
+and clips come from the core. Texts: `viewer-*`, `gallery-*`, `voice-*` and `record-*` in
+`gui.ftl`; the reasons the core gives (`viewer-error-*`, `voice-error-*`) in `core.ftl`.
+
+| Member | Meaning |
+| --- | --- |
+| `revision` | grows when a picture or clip changed; the last argument of the `...Info` and `...Url` calls, so a binding asks again |
+| `fileKey(accountId, convId, messageId, attachmentId)` | the key of a file for the calls below |
+| `viewImage(accountId, convId, messageId, attachmentId)` | **only on this call**: fetches the picture and has the decoder process make a PNG of it (never decoded in the interface) |
+| `pictureInfo(key, revision)` | `{"state":"none\|loading\|ready\|failed","w","h","reason"}`; `reason` is a translated sentence |
+| `pictureUrl(key, revision)` | a `data:image/png;base64,...` address of a ready picture, else `""` |
+| `filesJson(accountId, convId)` | the files of the loaded history, newest first: `[{"messageId","attachmentId","name","size","mime","kind","voice","thumb","sender","sentAtMs","fromMe"}]` |
+| `loadVoice(accountId, convId, messageId, attachmentId)` | **only on this call**: fetches a voice message and has the decoder process turn it into PCM |
+| `voiceInfo(key, revision)` | `{"state":"none\|loading\|ready\|failed","durationMs","peaks":[0..255 x 64],"reason"}` |
+| `play(key, fromMs)`, `pause()`, `resume()`, `stop()`, `seek(ms)`, `setPlaybackSpeed(v)`, `poll()` | the player; one clip at a time. `poll()` is called about ten times a second while a clip plays or a recording runs |
+| `playingKey`, `playing`, `paused`, `positionMs`, `speed`, `playError` | state of the player; `playError` is a text key (`voice-error-*`) |
+| `canRecord(accountId)`, `maxRecordSeconds()` | recording is offered for the account; the longest recording (300) |
+| `recordStart(accountId)` | opens the microphone: call it only after a click **and** the consent text |
+| `recordSend(accountId, convId)`, `recordCancel()` | closes the microphone and sends (encoded in the decoder process) or drops the recording |
+| `recording`, `recordMs`, `recordLevel`, `recordLimit`, `recordError` | state of the recorder; `recordLevel` is 0 to 1, `recordLimit` is set when the 5 minutes ran out, `recordError` a text key |
+
+The mock in `tools/qml-preview/eu/whinchat/app/impl/Media.qml` has the same members plus
+`advance(ms)` (lets the player and recorder clock run) and `calls`.
+
 ## Texts QML must supply (`locales/{en,de}/gui.ftl`)
 
 The core supplies `error-*` (including `error-insecure-connection`,
@@ -1270,7 +1297,7 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 

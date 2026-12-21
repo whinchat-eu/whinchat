@@ -18,6 +18,9 @@ finish-args:
   - --share=ipc
   - --device=dri
   - --share=network
+  # Voice messages: sound output, and the microphone (opened only after a click and the
+  # consent text of the app, see docs/media.md). Through PulseAudio (PipeWire answers it too).
+  - --socket=pulseaudio
   # Secret Service (keyring) for tokens. There is no portal for it that the keyring
   # crate uses, so the name is needed.
   - --talk-name=org.freedesktop.secrets

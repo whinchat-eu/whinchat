@@ -220,6 +220,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decoder_voice"
+path = "fuzz_targets/decoder_voice.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin_ipc_frame"
 path = "fuzz_targets/plugin_ipc_frame.rs"
 test = false

@@ -42,6 +42,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | display; X11 only when there is no Wayland |
 | `--device=dri` | GPU rendering of Qt Quick |
 | `--share=network` | the backends |
+| `--socket=pulseaudio` | sound output of voice messages and the microphone for recording them. The sandbox has no per-use prompt for this socket (PipeWire answers it as well), so the app asks itself: the microphone opens only after a click and the consent text (`docs/media.md`). Not verified in a built Flatpak in this change: the KDE runtime is expected to carry Qt Multimedia; if it does not, the build of the BaseApp needs it. |
 | `--talk-name=org.freedesktop.secrets` | Secret Service (tokens). The crate talks to it directly, so the name is needed. |
 | `--talk-name=org.freedesktop.Notifications` | tested: without it the name is invisible in the sandbox. The app notifies through the portal (`org.freedesktop.portal.Notification`, reachable without any permission) and falls back to this older interface when there is no portal; keep the line for that fallback. |
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon: the app serves a StatusNotifierItem itself and registers it with the watcher by object path, so it needs no bus name of its own (no `--own-name`; verified in a running Flatpak on Plasma/Wayland). Without the watcher name no icon is shown and the window closes normally (no crash). |

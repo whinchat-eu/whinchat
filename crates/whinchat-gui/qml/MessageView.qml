@@ -63,6 +63,8 @@ Rectangle {
     readonly property alias deleteConfirm: deleteDialog
     readonly property alias linkConfirm: linkDialog
     readonly property alias reactionPicker: picker
+    readonly property alias pictureViewer: viewer
+    readonly property alias fileGallery: gallery
     readonly property alias transferBar: transfersBar
     // The local translations (EXPERIMENTAL, in memory) and whether this conversation translates by itself.
     readonly property var aiTranslations: Util.parseObject(Ai.translationsJson) || ({})
@@ -189,6 +191,50 @@ Rectangle {
         folderDialog.bubble = b
         folderDialog.attachment = att
         folderDialog.open()
+    }
+    // ---- pictures and files of the conversation (MediaViewer.qml, MediaGallery.qml)
+    // The pictures of the shown history, oldest first, for the viewer's next and previous.
+    function pictures() {
+        const out = []
+        const all = Util.parse(Media.filesJson(accountId, convId))
+        for (let i = all.length - 1; i >= 0; i--)
+            if (all[i].kind === "image")
+                out.push(all[i])
+        return out
+    }
+    // Opens the viewer on a picture; with no id (the screenshot hook) on the newest one.
+    function viewPicture(messageId, attachmentId) {
+        const list = pictures()
+        const at = messageId === "" ? list.length - 1
+            : list.findIndex(f => String(f.messageId) === String(messageId) && String(f.attachmentId) === String(attachmentId))
+        if (at >= 0)
+            viewer.show(list, at)
+    }
+    function saveFile(messageId, attachmentId) {
+        folderDialog.bubble = { msgId: String(messageId) }
+        folderDialog.attachment = { id: String(attachmentId) }
+        folderDialog.open()
+    }
+    // Scrolls to a message of the shown history (the gallery's "show in conversation").
+    function jumpToMessage(id) {
+        for (let i = 0; i < lookup.items.count; i++) {
+            if (String(lookup.items.get(i).model.id) === String(id)) {
+                highlightId = id
+                list.follow = false
+                list.positionViewAtIndex(i, ListView.Center)
+                highlightTimer.restart()
+                return
+            }
+        }
+    }
+    function openGallery() {
+        gallery.show()
+    }
+    // The panic lock: no picture, file list or consent text stays on the screen.
+    function closeMedia() {
+        viewer.close()
+        gallery.close()
+        composer.recorderItem.dialog.close()
     }
     function openMenu(b, x, y) {
         // The selection is read now: the menu takes the focus, and a selection does not outlast it.
@@ -365,6 +411,20 @@ Rectangle {
         onAccepted: if (bubble && attachment)
             Messaging.downloadAttachment(root.accountId, root.convId, bubble.msgId, String(attachment.id), String(selectedFolder))
     }
+    MediaViewer {
+        id: viewer
+        accountId: root.accountId
+        convId: root.convId
+        onSaveRequested: item => root.saveFile(item.messageId, item.attachmentId)
+    }
+    MediaGallery {
+        id: gallery
+        accountId: root.accountId
+        convId: root.convId
+        onImageRequested: (messageId, attachmentId) => root.viewPicture(messageId, attachmentId)
+        onSaveRequested: (messageId, attachmentId) => root.saveFile(messageId, attachmentId)
+        onJumpRequested: messageId => Qt.callLater(root.jumpToMessage, messageId)
+    }
     SendLaterDialog {
         id: sendLater
         onScheduled: composer.scheduledNow()
@@ -460,6 +520,13 @@ Rectangle {
                     tip: App.tr("later-header", App.revision)
                     iconColor: laterBar.marked ? Theme.accent : Theme.text
                     onClicked: root.replyLater(null)
+                }
+                IconButton {
+                    objectName: "galleryButton"
+                    visible: root.hasConversation
+                    glyph: "images"
+                    tip: App.tr("gallery-button", App.revision)
+                    onClicked: root.openGallery()
                 }
                 IconButton {
                     visible: root.hasConversation
@@ -691,6 +758,7 @@ Rectangle {
                     onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)
                     onReactionPickerRequested: (b, item) => root.askReaction(b, item)
                     onDownloadRequested: (b, att) => root.download(b, att)
+                    onViewRequested: (b, att) => root.viewPicture(b.msgId, att.id)
                 }
             }
             // Shown while older messages come in.

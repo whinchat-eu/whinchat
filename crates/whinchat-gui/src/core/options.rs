@@ -85,6 +85,8 @@ pub const VIEWS: &[&str] = &[
     "quickSwitcher",
     "shortcutHelp",
     "chatWindow",
+    "gallery",
+    "viewer",
 ];
 
 impl Options {

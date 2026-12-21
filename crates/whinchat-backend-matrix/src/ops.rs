@@ -858,21 +858,7 @@ impl Inner {
             .unwrap_or(mime::APPLICATION_OCTET_STREAM);
         let len = data.len() as u64;
         let size = UInt::try_from(len).ok();
-        let info = match mime.type_() {
-            mime::IMAGE => AttachmentInfo::Image(BaseImageInfo {
-                size,
-                ..Default::default()
-            }),
-            mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo {
-                size,
-                ..Default::default()
-            }),
-            mime::AUDIO => AttachmentInfo::Audio(BaseAudioInfo {
-                size,
-                ..Default::default()
-            }),
-            _ => AttachmentInfo::File(BaseFileInfo { size }),
-        };
+        let info = attachment_info(&mime, size, upload.voice.as_ref());
         room.send_attachment(
             upload.name.clone(),
             &mime,
@@ -1173,5 +1159,92 @@ mod tests {
         ] {
             assert_eq!(mention_ids(&m).unwrap_err().kind(), ErrorKind::InvalidInput);
         }
+    }
+}
+
+/// What the room event says about the file. A recording that carries voice details goes out as a
+/// voice message (`m.audio` with the voice marker, the length and the waveform, values 0 to 1);
+/// the length and waveform of anything that is not audio are ignored.
+fn attachment_info(
+    mime: &mime::Mime,
+    size: Option<UInt>,
+    voice: Option<&whinchat_protocol::VoiceMeta>,
+) -> AttachmentInfo {
+    match mime.type_() {
+        mime::IMAGE => AttachmentInfo::Image(BaseImageInfo {
+            size,
+            ..Default::default()
+        }),
+        mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo {
+            size,
+            ..Default::default()
+        }),
+        mime::AUDIO => {
+            let audio = BaseAudioInfo {
+                size,
+                ..Default::default()
+            };
+            match voice {
+                Some(v) => AttachmentInfo::Voice(BaseAudioInfo {
+                    duration: Some(std::time::Duration::from_millis(u64::from(v.duration_ms))),
+                    waveform: Some(
+                        v.waveform
+                            .iter()
+                            .take(whinchat_protocol::MAX_WAVEFORM_VALUES)
+                            .map(|b| f32::from(*b) / 255.0)
+                            .collect(),
+                    ),
+                    ..audio
+                }),
+                None => AttachmentInfo::Audio(audio),
+            }
+        }
+        _ => AttachmentInfo::File(BaseFileInfo { size }),
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use whinchat_protocol::VoiceMeta;
+
+    fn voice() -> VoiceMeta {
+        VoiceMeta {
+            duration_ms: 2500,
+            waveform: vec![0, 128, 255],
+        }
+    }
+
+    #[test]
+    fn a_recording_goes_out_as_a_voice_message_with_length_and_waveform() {
+        let m: mime::Mime = "audio/ogg".parse().unwrap();
+        let AttachmentInfo::Voice(i) = attachment_info(&m, Some(UInt::from(10u32)), Some(&voice()))
+        else {
+            panic!("not a voice message");
+        };
+        assert_eq!(i.duration, Some(std::time::Duration::from_millis(2500)));
+        assert_eq!(i.size, Some(UInt::from(10u32)));
+        let w = i.waveform.unwrap();
+        assert_eq!(w.len(), 3);
+        assert!(w.iter().all(|v| (0.0..=1.0).contains(v)));
+        assert!((w[1] - 128.0 / 255.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn audio_without_voice_details_stays_a_plain_audio_file() {
+        let m: mime::Mime = "audio/ogg".parse().unwrap();
+        assert!(matches!(
+            attachment_info(&m, None, None),
+            AttachmentInfo::Audio(_)
+        ));
+    }
+
+    #[test]
+    fn voice_details_on_something_else_are_ignored() {
+        let m: mime::Mime = "application/pdf".parse().unwrap();
+        assert!(matches!(
+            attachment_info(&m, None, Some(&voice())),
+            AttachmentInfo::File(_)
+        ));
     }
 }

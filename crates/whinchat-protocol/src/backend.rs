@@ -811,6 +811,7 @@ mod tests {
         let m = MessageId("m".into());
         let unsupported = |e: crate::error::Error| e.kind() == ErrorKind::Unsupported;
         let upload = AttachmentUpload {
+            voice: None,
             name: "f".into(),
             mime: String::new(),
             size: 0,

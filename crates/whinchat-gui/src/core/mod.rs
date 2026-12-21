@@ -29,6 +29,7 @@ mod hub;
 mod i18n;
 pub mod linkpreview;
 pub mod markdown;
+pub mod media;
 pub mod mention;
 pub mod netconf;
 pub mod notify;
@@ -68,6 +69,7 @@ pub mod ui;
 pub mod update;
 pub mod update_parse;
 mod vault;
+pub mod voice;
 mod winprefs;
 mod wipe;
 
@@ -300,6 +302,8 @@ pub enum Command {
     Notify(NotifyCommand),
     /// Message actions, files and drafts, see [`MessageCommand`].
     Message(MessageCommand),
+    /// The image viewer, voice messages, see [`media::MediaCommand`].
+    Media(media::MediaCommand),
     /// Verification of people, the people of a conversation and the key
     /// backup, see [`KeyCommand`].
     Keys(KeyCommand),

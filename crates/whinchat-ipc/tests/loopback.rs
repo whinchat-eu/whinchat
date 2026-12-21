@@ -120,6 +120,7 @@ async fn every_trait_method_works_over_the_wire() {
 
     // Optional methods.
     let upload = AttachmentUpload {
+        voice: None,
         name: "f".into(),
         mime: String::new(),
         size: 3,

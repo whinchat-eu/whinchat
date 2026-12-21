@@ -340,10 +340,18 @@ QtObject {
     function plainOf(text) {
         return text.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
     }
+    function isVoice(a) {
+        const mime = (a.mime || "").toLowerCase()
+        const name = (a.name || "").toLowerCase()
+        return a.kind === "audio" && (mime.startsWith("audio/ogg") || mime.startsWith("audio/opus")
+            || name.endsWith(".ogg") || name.endsWith(".opus") || name.endsWith(".oga"))
+    }
     // A row with every role of the model of docs/gui-contract.md.
     function rowOf(m, unlockedNow) {
         const row = Object.assign({ edited: false, deleted: false, replyJson: "", reactionsJson: "[]",
                                     attachmentsJson: "[]", mentionsJson: "[]" }, m, { externalUnlocked: unlockedNow })
+        // The core marks voice messages (audio in Ogg) for the voice card (docs/media.md).
+        row.attachmentsJson = JSON.stringify(JSON.parse(row.attachmentsJson || "[]").map(a => Object.assign({ voice: isVoice(a) }, a)))
         row.html = m.html !== undefined ? m.html : htmlOf(m.text || "")
         row.plain = plainOf(m.text || "")
         return row

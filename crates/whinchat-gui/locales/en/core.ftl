@@ -66,3 +66,23 @@ error-pgp-too-large = Not sent: the message is too long to encrypt (at most 128 
 error-pgp-token = Not sent: the GnuPG agent or the token did not sign. Check that it is plugged in and unlocked.
 error-pgp-failed = Not sent: the message could not be encrypted.
 error-pgp-files = Files are not encrypted by OpenPGP, so none is sent in this conversation. Switch OpenPGP off here to send it.
+
+# Pictures and voice messages: reasons the core gives (docs/media.md)
+viewer-error-off = files are not available for this account
+viewer-error-too-large = the picture is too large
+viewer-error-unavailable = the decoder is not available
+viewer-error-fetch = the file could not be fetched
+viewer-error-failed = the picture could not be decoded
+viewer-error-unsupported = this kind of picture is not supported
+voice-error-off = Voice messages are not available here.
+voice-error-too-long = The voice message is too long.
+voice-error-unavailable = The decoder is not available.
+voice-error-fetch = The voice message could not be fetched.
+voice-error-encode = The recording could not be prepared for sending.
+voice-error-unsupported = This audio format is not supported. Only Opus in Ogg can be played.
+voice-error-bad = The voice message is damaged and cannot be played.
+voice-error-short = The recording is too short.
+voice-error-no-output = No sound output was found.
+voice-error-no-input = No microphone was found, or access to it is not allowed.
+voice-error-output = The sound output failed.
+voice-error-input = The microphone failed.

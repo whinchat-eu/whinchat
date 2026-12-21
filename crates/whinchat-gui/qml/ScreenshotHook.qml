@@ -41,6 +41,8 @@ Item {
         case "quickSwitcher": window.openQuickSwitcher(); break
         case "shortcutHelp": window.openShortcutHelp(); break
         case "chatWindow": window.openInWindow(App.currentAccountId, App.currentConvId); break
+        case "gallery": window.openMediaGallery(); break
+        case "viewer": window.openMediaViewer(); break
         default:
             if (name.startsWith("settings:"))
                 window.openSettings(name.slice(9))
