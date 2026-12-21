@@ -11,7 +11,7 @@
 # Not covered: `flatpak-builder-lint builddir|repo`, which needs a finished build
 # (scripts/package-check.sh does the build; see docs/packaging.md).
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 WARN_ONLY=0
 [ "${1:-}" = --warn-only ] && WARN_ONLY=1
 ID=eu.whinchat.Whinchat
