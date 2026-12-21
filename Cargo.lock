@@ -3514,6 +3514,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
+ "hmac 0.13.0",
 ]
 
 [[package]]
@@ -6122,6 +6123,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "keyring-core",
+ "pbkdf2",
  "reqwest",
  "serde",
  "serde_json",

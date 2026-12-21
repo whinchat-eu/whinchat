@@ -26,6 +26,8 @@ use super::cache::{DataKey, KeyRecord, KeyStore};
 use super::fsutil;
 use super::mention::Picked;
 
+mod lock;
+
 /// Identifies the file and is part of what the tag covers.
 const MAGIC: &[u8; 8] = b"WCDRAFT1";
 const NONCE_BYTES: usize = 24;
@@ -108,6 +110,8 @@ struct Inner {
     dirty: bool,
     key: Option<DataKey>,
     status: Status,
+    /// The panic lock is on (`lock.rs`): the key is not asked for again.
+    locked: bool,
 }
 
 /// The drafts of all conversations, by conversation key.
@@ -130,6 +134,7 @@ impl Drafts {
             dirty: false,
             key: None,
             status: Status::Memory,
+            locked: false,
         };
         if let (Some(p), Some(keys)) = (&path, &keys) {
             match keys.load(KEY_NAME) {
@@ -225,7 +230,7 @@ impl Drafts {
             return;
         };
         let mut inner = lock(&self.inner);
-        if !inner.dirty {
+        if !inner.dirty || inner.locked {
             return;
         }
         if inner.key.is_none() {

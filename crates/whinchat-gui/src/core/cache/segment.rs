@@ -414,7 +414,8 @@ impl AccountStore {
         fsutil::write_private_atomic(&self.dir.join(segment_name(id)), &content)?;
         total += content.len() as u64;
         for p in old {
-            std::fs::remove_file(p)?;
+            // Zeroed first: the dropped records are not left in the free blocks (best effort).
+            crate::core::shred::remove_file(&p)?;
         }
         self.segment = id;
         self.segment_len = content.len() as u64;

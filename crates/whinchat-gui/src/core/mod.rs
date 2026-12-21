@@ -5,6 +5,7 @@
 //! callback fires. Nothing in here depends on Qt; everything is
 //! unit-testable.
 
+mod applock;
 mod attach;
 mod backup;
 pub mod cache;
@@ -22,10 +23,14 @@ pub mod mention;
 pub mod notify;
 pub mod options;
 pub mod plugins;
+mod privlock;
+pub use privlock::{KeyRotator, LockEvent, LockHook, PrivacyCommand, PrivacyView};
+mod privprefs;
 pub mod process;
 pub mod rows;
 pub use themes::builtin as builtin_theme;
 mod settings;
+mod shred;
 #[cfg(target_os = "linux")]
 pub mod sni;
 mod state;
@@ -36,6 +41,7 @@ mod suggest;
 #[cfg(test)]
 mod tests;
 mod themes;
+mod tracker;
 mod traffic;
 pub mod tray;
 mod trayicon;
@@ -243,6 +249,8 @@ pub enum Command {
     Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
+    /// The panic lock, its passphrase and the tracker remover, see [`PrivacyCommand`].
+    Privacy(PrivacyCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.

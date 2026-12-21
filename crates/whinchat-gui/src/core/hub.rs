@@ -24,6 +24,7 @@ mod calendar;
 mod keys;
 mod messaging;
 mod notifications;
+mod privlock;
 
 use super::backup::{self, Backup, Parsed};
 use super::process::{Control, Phase, SandboxStatus};
@@ -37,7 +38,8 @@ use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{
-    BackendInfo, CalendarView, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot,
+    BackendInfo, CalendarView, Command, CoreConfig, KeyRotator, LocalPaths, LockHook,
+    NotifyCommand, NotifyView, PrivacyCommand, PrivacyView, Snapshot,
 };
 
 mod cachewire;
@@ -175,6 +177,8 @@ struct Inner {
     drafts: Arc<super::vault::Drafts>,
     /// The calendar view, the mirroring engine and what they show.
     cal: calendar::Cal,
+    /// The panic lock, its passphrase and the tracker remover.
+    privlock: privlock::PrivLock,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -188,6 +192,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     doomed.extend(paths.cache_dir.iter().chain(&paths.drafts).cloned());
+    doomed.extend(privlock::priv_file(paths));
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -1976,6 +1981,7 @@ impl Inner {
                         .collect();
                     io.cache_wipe_everything(&known);
                     io.drafts.destroy();
+                    io.privlock.reset();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2012,6 +2018,15 @@ impl Inner {
     }
 
     fn dispatch(self: &Arc<Self>, command: Command) {
+        // While the panic lock is on, almost nothing is accepted.
+        let command = if self.is_locked() {
+            let Some(c) = Self::locked_filter(command) else {
+                return;
+            };
+            c
+        } else {
+            command
+        };
         // Changes of the stored per-account choices, then saved.
         let stored = |inner: &Arc<Self>, changed: bool| {
             if changed {
@@ -2209,6 +2224,7 @@ impl Inner {
             | Command::OpenMessage { .. }
             | Command::ClearJump) => self.cache_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
+            Command::Privacy(c) => self.privacy_command(c),
             Command::Message(c) => self.message_command(c),
             Command::Keys(c) => self.keys_command(c),
             Command::Calendar(c) => self.calendar_command(c),
@@ -2328,6 +2344,7 @@ impl Core {
             ))),
             _ => None,
         };
+        let privlock = privlock::PrivLock::new(&paths);
         let notify =
             notifications::Notify::new(config.notify_sink, config.clock, config.tray, &saved);
         let inner = Arc::new(Inner {
@@ -2365,6 +2382,7 @@ impl Core {
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
+            privlock,
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2474,6 +2492,9 @@ impl Core {
 
     /// What the `Calendar` singleton shows.
     pub fn calendar_view(&self) -> CalendarView {
+        if self.inner.is_locked() {
+            return CalendarView::default();
+        }
         self.inner.calendar_view()
     }
 
@@ -2507,7 +2528,11 @@ impl Core {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.inner.read(State::snapshot)
+        let mut s = self.inner.read(State::snapshot);
+        if self.inner.is_locked() {
+            privlock::blank(&mut s);
+        }
+        s
     }
 
     pub fn accounts_rows(&self) -> Vec<AccountRow> {
@@ -2518,16 +2543,67 @@ impl Core {
         self.inner.read(State::areas_rows)
     }
 
+    /// Empty while the panic lock is on (also the two lists below).
     pub fn conversation_rows(&self) -> Vec<ConvRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
         self.inner.read(State::conversation_rows)
     }
 
     pub fn message_rows(&self) -> Vec<MsgRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
         self.inner.read(State::message_rows)
     }
 
     pub fn second_message_rows(&self) -> Vec<MsgRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
         self.inner.read(State::second_message_rows)
+    }
+
+    // ---- the panic lock and the tracker remover (`hub/privlock.rs`) ----
+
+    /// Locks at once: the interface shows only the lock screen, the keys and the decrypted data
+    /// leave the memory. The command palette and the shortcut call this too.
+    pub fn panic_lock(&self) {
+        self.inner
+            .dispatch(Command::Privacy(PrivacyCommand::PanicLock));
+    }
+
+    #[allow(dead_code)] // for the interface and for stores that register a hook
+    pub fn is_locked(&self) -> bool {
+        self.inner.is_locked()
+    }
+
+    /// What the `Privacy` singleton shows.
+    pub fn privacy_view(&self) -> PrivacyView {
+        self.inner.privacy_view()
+    }
+
+    /// A link cleaned by the person's choices: `{"url","removed","unwrapped","changed"}`.
+    pub fn clean_link(&self, url: &str) -> String {
+        self.inner.clean_link_json(url)
+    }
+
+    /// The rich text of a message, its links cleaned when the person chose that display.
+    pub fn display_html(&self, html: &str) -> String {
+        self.inner.display_html(html)
+    }
+
+    /// Another store that keeps keys or decrypted data registers here to hear of the lock.
+    #[allow(dead_code)] // the entry for the other stores (contacts); none registers yet
+    pub fn add_lock_hook(&self, hook: LockHook) {
+        self.inner.privlock.add_hook(hook);
+    }
+
+    /// Registers what changes the keys of the local stores (see [`KeyRotator`]).
+    #[allow(dead_code)] // the entry for the key rotation; none registers yet
+    pub fn set_key_rotator(&self, rotator: KeyRotator) {
+        self.inner.privlock.set_rotator(rotator);
     }
 
     pub fn traffic_rows(&self) -> Vec<TrafficRow> {

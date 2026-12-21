@@ -311,6 +311,8 @@ mod extras;
 mod keys;
 mod notices;
 mod offline;
+mod privlock;
+pub use privlock::Open;
 mod process;
 mod transfers;
 mod verify;

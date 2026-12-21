@@ -310,6 +310,7 @@ impl Inner {
             return;
         };
         let (inner, keys) = (self.clone(), self.read(State::keys));
+        let ticket = self.privlock.view_ticket();
         self.rt.spawn_blocking(move || {
             let status = w.cache.status(&keys);
             let accounts: Vec<Value> = keys
@@ -332,7 +333,12 @@ impl Inner {
                 "retentions": Retention::ALL.map(Retention::name),
                 "accounts": accounts,
             });
-            inner.update(|s| s.set_cache_json(out.to_string()));
+            // A refresh that was overtaken by a newer one (a lock, an unlock) does not write.
+            inner.update(|s| {
+                if inner.privlock.view_current(ticket) {
+                    s.set_cache_json(out.to_string());
+                }
+            });
         });
     }
 

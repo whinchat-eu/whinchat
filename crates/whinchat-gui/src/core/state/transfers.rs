@@ -276,6 +276,14 @@ impl State {
         self.mx.thumbs_revision += 1;
     }
 
+    /// The panic lock: every preview picture and the people found for a mention are dropped.
+    pub fn forget_previews_and_people(&mut self) {
+        self.mx.thumbs.clear();
+        self.mx.order.clear();
+        self.mx.thumbs_revision += 1;
+        self.people_clear();
+    }
+
     // ---- people for mentions ----
 
     /// A new search was asked for; answers of older ones are dropped.
