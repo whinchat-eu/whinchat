@@ -250,6 +250,14 @@ impl<E: MediaEngine> MediaServer<E> {
             } => Input::Net(NetInput::Recv { socket, from, data }),
             Command::NetClosed { socket, .. } => Input::Net(NetInput::Closed { socket }),
             Command::GetStats { .. } => Input::GetStats,
+            Command::AddLocalCandidate {
+                socket, candidate, ..
+            } => Input::AddLocalCandidate {
+                socket,
+                candidate: validate_candidate(&candidate)
+                    .map_err(|_| fail(MediaError::BadCandidate))?,
+            },
+            Command::RestartIce { .. } => Input::RestartIce,
             Command::Open { .. } | Command::Close { .. } | Command::Shutdown => return Ok(None),
         }))
     }

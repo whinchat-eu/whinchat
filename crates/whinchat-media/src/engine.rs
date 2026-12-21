@@ -54,6 +54,12 @@ pub enum Input {
     Frame(MediaFrame),
     Net(NetInput),
     GetStats,
+    /// A candidate the interface gathered itself (`Command::AddLocalCandidate`), validated.
+    AddLocalCandidate {
+        socket: SocketId,
+        candidate: Candidate,
+    },
+    RestartIce,
 }
 
 /// A WebRTC engine, driven from outside.

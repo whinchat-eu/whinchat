@@ -110,9 +110,22 @@ format, strings against length and charset, sessions against `MAX_SESSIONS`).
 
 Commands to the process: `Open`, `CreateOffer`, `CreateAnswer`, `SetRemote`,
 `AddRemoteCandidate`, `EndOfRemoteCandidates`, `SetMute`, `SetVideoEnabled`, `Frame`,
-`NetOpened`, `NetFailed`, `NetRecv`, `NetClosed`, `GetStats`, `Close`, `Shutdown`.
-Events from the process: `Ready`, `Sdp`, `LocalCandidate`, `EndOfLocalCandidates`, `State`,
+`NetOpened`, `NetFailed`, `NetRecv`, `NetClosed`, `GetStats`, `Close`, `Shutdown`, and, appended
+for the network pump, `AddLocalCandidate` and `RestartIce`. Events from the process: `Ready`, `Sdp`, `LocalCandidate`, `EndOfLocalCandidates`, `State`,
 `Security`, `Frame`, `Stats`, `NetOpen`, `NetSend`, `NetClose`, `Error`.
+
+`AddLocalCandidate { session, socket, candidate }` is how the interface hands the engine a local
+candidate it gathered itself, above all a **relayed** address that its network pump got from a
+TURN server (the process has no socket and cannot). `socket` is a number the interface chose
+from `EXTERNAL_SOCKET_BASE` (2^31) up; the process numbers its own `NetOpen` requests below it.
+Datagrams whose source is that candidate's address leave as `Event::NetSend` on that socket
+(the pump wraps them for the relay), and `Command::NetRecv` on it counts as received *at that
+candidate's address*. The engine signals the candidate to the peer with `Event::LocalCandidate`
+like every other one, so the hub does not need a second path. A server-reflexive candidate
+names the socket of its base. Under `relay_only` the engine refuses anything but relayed
+candidates (`PolicyViolation`). `RestartIce { session }` is for a changed network: the engine
+asks for fresh sockets, drops the old ones' candidates and answers with a new offer.
+The protocol version is 2 since these two were added.
 
 Remote SDP and candidates are **validated before an engine sees them** (`sdp.rs`): size and line
 limits, only `UDP/TLS/RTP/SAVPF`, a DTLS fingerprint is mandatory, no SDES keys, unknown

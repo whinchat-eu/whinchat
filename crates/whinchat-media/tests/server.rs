@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use whinchat_media::proto::{
-    Command, Event, FrameData, MAX_SESSIONS, MediaError, MediaFrame, MediaPolicy, MediaState,
-    PathKind, SdpKind, SessionConfig, SessionId, Track,
+    Command, EXTERNAL_SOCKET_BASE, Event, FrameData, MAX_SESSIONS, MediaError, MediaFrame,
+    MediaPolicy, MediaState, PathKind, SdpKind, SessionConfig, SessionId, SocketId, Track,
 };
 use whinchat_media::sdp::{CandidateType, validate_candidate, validate_sdp};
 use whinchat_media::synthetic::{AUDIO_PERIOD, candidate_type};
@@ -685,4 +685,102 @@ fn the_sample_sdp_and_candidate_pass_the_validators() {
         }
     }
     assert!(validate_candidate(SAMPLE_CANDIDATE).is_ok());
+}
+
+const RELAY: &str =
+    "candidate:3 1 udp 16777215 203.0.113.5 50002 typ relay raddr 198.51.100.7 rport 50001";
+
+fn add_local(socket: u32, candidate: &str) -> Command {
+    Command::AddLocalCandidate {
+        session: S,
+        socket: SocketId(socket),
+        candidate: candidate.into(),
+    }
+}
+
+#[test]
+fn a_candidate_the_interface_gathered_is_checked_and_signalled() {
+    let t0 = Instant::now();
+    let mut server = MediaServer::new(SyntheticEngine::new());
+    open(
+        &mut server,
+        S,
+        config(CallKind::Audio, MediaPolicy::default()),
+        t0,
+    );
+    // The interface's socket numbers start at EXTERNAL_SOCKET_BASE; below it is the process's.
+    let ev = server.handle(add_local(EXTERNAL_SOCKET_BASE - 1, RELAY), t0);
+    assert_eq!(errors(&ev), [MediaError::BadCommand]);
+    // A line that is not a candidate, a forbidden address, an oversized line.
+    for bad in [
+        "garbage",
+        "candidate:3 1 udp 1 127.0.0.1 5000 typ relay",
+        "candidate:3 1 udp 1 203.0.113.5 0 typ relay",
+        &"a".repeat(600),
+    ] {
+        let ev = server.handle(add_local(EXTERNAL_SOCKET_BASE, bad), t0);
+        assert_eq!(errors(&ev), [MediaError::BadCandidate], "{bad}");
+    }
+    let ev = server.handle(add_local(EXTERNAL_SOCKET_BASE, RELAY), t0);
+    assert_eq!(
+        ev,
+        [Event::LocalCandidate {
+            session: S,
+            candidate: RELAY.into()
+        }]
+    );
+    // Unknown session.
+    let ev = server.handle(
+        Command::AddLocalCandidate {
+            session: SessionId(9),
+            socket: SocketId(EXTERNAL_SOCKET_BASE),
+            candidate: RELAY.into(),
+        },
+        t0,
+    );
+    assert_eq!(errors(&ev), [MediaError::UnknownSession]);
+}
+
+#[test]
+fn hide_my_address_refuses_a_gathered_candidate_that_is_not_relayed() {
+    let t0 = Instant::now();
+    let policy = MediaPolicy {
+        relay_only: true,
+        ..MediaPolicy::default()
+    };
+    let mut server = MediaServer::new(SyntheticEngine::new());
+    open(&mut server, S, config(CallKind::Audio, policy), t0);
+    for line in [
+        "candidate:1 1 udp 2130706431 192.0.2.10 50000 typ host",
+        "candidate:2 1 udp 1694498815 198.51.100.7 50001 typ srflx raddr 192.0.2.10 rport 50000",
+    ] {
+        let ev = server.handle(add_local(EXTERNAL_SOCKET_BASE, line), t0);
+        assert_eq!(errors(&ev), [MediaError::PolicyViolation], "{line}");
+    }
+    let ev = server.handle(add_local(EXTERNAL_SOCKET_BASE, RELAY), t0);
+    assert!(errors(&ev).is_empty());
+}
+
+#[test]
+fn restarting_ice_makes_a_new_offer_and_needs_a_negotiated_session() {
+    let t0 = Instant::now();
+    let mut server = MediaServer::new(SyntheticEngine::new());
+    open(
+        &mut server,
+        S,
+        config(CallKind::Audio, MediaPolicy::default()),
+        t0,
+    );
+    let ev = server.handle(Command::RestartIce { session: S }, t0);
+    assert_eq!(errors(&ev), [MediaError::BadState]);
+    connect(&mut server, t0);
+    let ev = server.handle(Command::RestartIce { session: S }, t0);
+    assert!(errors(&ev).is_empty(), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        Event::Sdp {
+            kind: SdpKind::Offer,
+            ..
+        }
+    )));
 }

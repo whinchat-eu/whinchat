@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use whinchat_media::frame::{decode_command, decode_event, encode};
 use whinchat_media::proto::{
-    Command, Event, FrameData, MediaFrame, MediaPolicy, MediaState, NetTarget, NetTransport,
-    SdpKind, SessionConfig, SessionId, SocketId, Track,
+    Command, EXTERNAL_SOCKET_BASE, Event, FrameData, MediaFrame, MediaPolicy, MediaState,
+    NetTarget, NetTransport, SdpKind, SessionConfig, SessionId, SocketId, Track,
 };
 use whinchat_protocol::{CallKind, CallSecurity, IceServer};
 
@@ -83,6 +83,16 @@ fn commands() -> Vec<(&'static str, Command)> {
                 muted: true,
             },
         ),
+        (
+            "add_local_candidate",
+            Command::AddLocalCandidate {
+                session: S,
+                socket: SocketId(EXTERNAL_SOCKET_BASE),
+                candidate: "candidate:3 1 udp 16777215 203.0.113.5 50002 typ relay raddr 198.51.100.7 rport 50001"
+                    .into(),
+            },
+        ),
+        ("restart_ice", Command::RestartIce { session: S }),
         ("shutdown", Command::Shutdown),
     ]
 }
