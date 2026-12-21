@@ -9,7 +9,19 @@ unmaintained = "all"
 yanked = "deny"
 # RUSTSEC-2026-0543: chrono is flagged unmaintained (no vulnerability); it comes
 # only through oauth2 in matrix-sdk. Drop this entry when matrix-sdk moves away.
-ignore = ["RUSTSEC-2026-0543"]
+#
+# The two entries below come with sequoia-openpgp's pure-Rust crypto backend (crates/whinchat-pgp).
+# Both are timing side channels of SECRET-key operations on code paths this program never runs:
+# - RUSTSEC-2023-0071 (rsa, "Marvin"): RSA private-key operations. whinchat-pgp refuses RSA
+#   secret keys (keys::secret_algorithm_allowed, at import and at use); RSA keys on a token or in
+#   the GnuPG agent are used by the agent, not by this crate. Public RSA operations (encrypting to
+#   a recipient, verifying a signature) use no secret.
+# - RUSTSEC-2026-0387 (crypto-bigint 0.5.5, through p256/p384/p521/cx448): secret-dependent
+#   branches in big-integer code. Only Curve25519 secret keys are used (ed25519-dalek and
+#   x25519-dalek, which do not use crypto-bigint); NIST-curve ECDH recipients are refused, and
+#   NIST-curve secret keys are refused. Verifying NIST-curve signatures uses public values only.
+# Drop both when sequoia-openpgp's backend moves to constant-time RSA/NIST code (docs/pgp.md).
+ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2023-0071", "RUSTSEC-2026-0387"]
 
 [licenses]
 version = 2
@@ -35,6 +47,11 @@ allow = [
 # permissive data licence (attribution only), so a single exception, not a general allow.
 exceptions = [
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # The OpenPGP library (Sequoia) and its reader crate: LGPL-2.0-or-later, which a
+    # GPL-3.0-or-later program may use (the LGPL allows relicensing to the GPL).
+    # Two exceptions, not a general allow, so a new LGPL dependency is looked at again.
+    { allow = ["LGPL-2.0-or-later"], crate = "sequoia-openpgp" },
+    { allow = ["LGPL-2.0-or-later"], crate = "buffered-reader" },
 ]
 # Accept a crate when the SPDX expression is only partly allowed (e.g. "MIT OR GPL-2.0").
 confidence-threshold = 0.93

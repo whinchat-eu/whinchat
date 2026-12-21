@@ -108,6 +108,23 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## OpenPGP (Rust crates)
+
+The OpenPGP messages (`crates/whinchat-pgp`, experimental) use Sequoia PGP:
+
+- `sequoia-openpgp` and `buffered-reader` (LGPL-2.0-or-later): the OpenPGP
+  implementation. The LGPL lets a GPL-3.0-or-later program use and relicense it
+  (version 2 "or any later version", with section 3 of the LGPL v2). The library is linked as an
+  ordinary Rust dependency, unmodified; its source is on crates.io and at
+  https://gitlab.com/sequoia-pgp/sequoia. These two crates are the only exceptions
+  for LGPL in `deny.toml`.
+- The pure-Rust crypto backend of Sequoia (`crypto-rust`): RustCrypto crates (`aes`,
+  `cipher`, `cfb-mode`, `eax`, `ocb3`, `aes-gcm`, `sha2`, `sha3`, `ripemd`, `md-5`,
+  `hkdf`, `rsa`, `p256`/`p384`/`p521`, `ecdsa`, `dsa`, `ed25519-dalek`, `x25519-dalek`,
+  `cx448`, `ml-kem`, `ml-dsa`, `slh-dsa`, ... all MIT OR Apache-2.0 or similar) and
+  `sha1collisiondetection` (MIT). `flate2` (MIT OR Apache-2.0) for compression. No
+  Nettle, no OpenSSL.
+
 ## Message cache (Rust crates)
 
 The encrypted message cache uses these crates, all permissive licences (checked by
