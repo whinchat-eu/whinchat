@@ -2063,6 +2063,7 @@ shortcut-window-close = Dans une fenêtre de discussion : la fermer
 shortcut-window-cycle = Passer d'une fenêtre de l'application à l'autre
 shortcut-window-focus = Dans une fenêtre de discussion : messages et zone de saisie tour à tour
 settings-io-key-restore-windows = Rétablir les fenêtres de discussion
+settings-io-key-format-bar = Barre de mise en forme
 
 ## Machine translated: Images, fichiers et messages vocaux (docs/media.md)
 viewer-position = { $n } sur { $total }

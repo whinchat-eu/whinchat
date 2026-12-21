@@ -2062,6 +2062,7 @@ shortcut-window-close = In a chat window: close it
 shortcut-window-cycle = Go through the windows of the app
 shortcut-window-focus = In a chat window: messages and composer in turn
 settings-io-key-restore-windows = Restore chat windows
+settings-io-key-format-bar = Formatting bar
 
 # Pictures, files and voice messages (docs/media.md)
 viewer-position = { $n } of { $total }

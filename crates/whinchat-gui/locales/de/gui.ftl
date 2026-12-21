@@ -2062,6 +2062,7 @@ shortcut-window-close = Im Chatfenster: es schließen
 shortcut-window-cycle = Durch die Fenster der App wechseln
 shortcut-window-focus = Im Chatfenster: abwechselnd Nachrichten und Eingabefeld
 settings-io-key-restore-windows = Chatfenster wiederherstellen
+settings-io-key-format-bar = Formatierungsleiste
 
 # Bilder, Dateien und Sprachnachrichten (docs/media.md)
 viewer-position = { $n } von { $total }

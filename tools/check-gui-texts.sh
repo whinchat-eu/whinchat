@@ -29,7 +29,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
   family settings-page- general accounts areas notifications focus alarm rules security privacy cache plugins network policy support snippets crash backup connections appearance
   family settings-cat- general accounts notifications privacy appearance ai plugins advanced
-  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion restore-windows
+  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion restore-windows format-bar
   family settings-io-field- new label abbr color area privacy policy sync loosened
   family settings-io-error- unreadable too-big not-ours too-new no-backup write need-passphrase wrong-passphrase weak-passphrase age-format work-factor corrupt resources nothing-selected
   family settings-io-pass-strength- 0 1 2 3
@@ -133,6 +133,15 @@ for f in locales/fr/gui.ftl locales/fr/core.ftl; do
   head -1 "$f" | grep -q '^# Machine translated' || { echo "$f: first line must say 'Machine translated'"; status=1; }
   bad=$(grep '^## ' "$f" | grep -v '^## Machine translated' || true)
   [ -z "$bad" ] || { echo "$f: group headings without 'Machine translated':"; echo "$bad"; status=1; }
+done
+# The import preview names a changed setting by "settings-io-key-" + the kebab-case field of
+# `Ui` (core/ui.rs): every serialised field of it needs its text (the family above cannot know).
+uifields=$(awk '/^pub struct Ui \{/{f=1;next} f&&/^\}/{exit} f&&/#\[serde\(skip\)\]/{skip=1;next} f&&/^    pub [a-z_]+:/{ if(!skip){sub(/^    pub /,"");sub(/:.*/,"");gsub(/_/,"-");print} skip=0 }' src/core/ui.rs)
+[ -n "$uifields" ] || { echo "core/ui.rs: no fields found in struct Ui (check-gui-texts.sh needs an update)"; status=1; }
+for f in $uifields; do
+  for l in en de fr; do
+    grep -q "^settings-io-key-$f = " locales/$l/gui.ftl || { echo "missing settings-io-key-$f in $l/gui.ftl (Ui field)"; status=1; }
+  done
 done
 unused=$(comm -13 "$tmp/used" "$tmp/en")
 [ -z "$unused" ] || { echo "defined but unused (warning):"; echo "$unused"; }
