@@ -24,7 +24,7 @@ mod view;
 
 pub use load::{Loaded, Trust, load, load_default, load_dirs, search_dirs};
 pub use parse::{Layer, MAX_FILE_BYTES, parse};
-pub use view::{Denied, FileState, Policy, PolicyView, Source};
+pub use view::{Denied, FileState, Policy, PolicyView, Source, host_of};
 
 /// The setting keys a policy can fix (`[locked]` and the dedicated keys).
 pub const LOCKABLE: &[&str] = &[

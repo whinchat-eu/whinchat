@@ -415,3 +415,24 @@ fn the_text_keys_are_distinct() {
     keys.dedup();
     assert_eq!(keys.len(), all.len());
 }
+
+/// The fuzz seeds are also regression inputs: what they were written to show must hold.
+#[test]
+fn the_fuzz_seeds_read_as_intended() {
+    let seed = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fuzz/seeds/policy_parse")
+            .join(name);
+        let text = std::fs::read_to_string(path).unwrap();
+        // The seeds end with the address that the fuzz target checks, after a blank line.
+        text.rsplit_once("\n\n")
+            .map_or(text.clone(), |(policy, _)| policy.to_string())
+    };
+    let (full, _) = parse(&seed("full.toml")).unwrap();
+    assert!(full.require_quantum_safe && full.plugins_forbidden && full.ai_forbidden);
+    assert_eq!(full.max_cache_days, Some(30));
+    let (strict, _) = parse(&seed("strict.toml")).unwrap();
+    assert!(strict.strict_on_error);
+    assert!(parse(&seed("future.toml")).is_err());
+    assert!(parse(&seed("wrong_types.toml")).is_err());
+}
