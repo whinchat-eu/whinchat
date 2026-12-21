@@ -108,8 +108,22 @@ fn security() -> SecurityInfo {
 }
 fn upload() -> AttachmentUpload {
     AttachmentUpload {
+        voice: None,
         name: "f".into(),
         mime: String::new(),
+        size: 3,
+        bytes_source: AttachmentSource::Inline(vec![1, 2, 3]),
+    }
+}
+/// A recording: the same file with the length and waveform of a voice message.
+fn voice_upload() -> AttachmentUpload {
+    AttachmentUpload {
+        voice: Some(whinchat_protocol::VoiceMeta {
+            duration_ms: 4200,
+            waveform: vec![0, 10, 255],
+        }),
+        name: "voice-message.ogg".into(),
+        mime: "audio/ogg".into(),
         size: 3,
         bytes_source: AttachmentSource::Inline(vec![1, 2, 3]),
     }
@@ -198,6 +212,11 @@ fn requests() -> Vec<Request> {
             account: a.clone(),
             conversation: c.clone(),
             upload: upload(),
+        },
+        Request::SendAttachment {
+            account: a.clone(),
+            conversation: c.clone(),
+            upload: voice_upload(),
         },
         Request::FetchAttachment {
             account: a.clone(),

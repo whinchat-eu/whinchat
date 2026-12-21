@@ -378,10 +378,18 @@ impl Core {
             tokio::task::spawn_blocking(move || Outbox::make(&staging, &name, source, size))
                 .await
                 .map_err(|_| word(ErrorKind::Service, "The file could not be prepared"))??;
-        let request = json!({"@type": "sendMessage", "chat_id": chat,
-            "input_message_content": {"@type": "inputMessageDocument",
+        let content = match &upload.voice {
+            // A recording (Opus in Ogg) goes out as a voice note, with its length and waveform.
+            Some(v) => json!({"@type": "inputMessageVoiceNote",
+                "voice_note": {"@type": "inputFileLocal", "path": outbox.file},
+                "duration": v.duration_ms.div_ceil(1000),
+                "waveform": waveform_of(&v.waveform)}),
+            None => json!({"@type": "inputMessageDocument",
                 "document": {"@type": "inputFileLocal", "path": outbox.file},
-                "disable_content_type_detection": true}});
+                "disable_content_type_detection": true}),
+        };
+        let request = json!({"@type": "sendMessage", "chat_id": chat,
+            "input_message_content": content});
         let sent = self.deliver(request, self.env.timing.transfer).await;
         // A copy that TDLib may still be uploading stays; any other goes.
         if !matches!(sent, Ok(false)) {
@@ -485,5 +493,52 @@ impl Core {
             reading,
             |mut r| async move { r.next().await.map(|c| (c, r)) },
         )))
+    }
+}
+
+/// TDLib's waveform of a voice note: up to 100 values of 5 bits (0 to 31), packed one after the
+/// other from the low bit of each byte, as base64.
+fn waveform_of(values: &[u8]) -> String {
+    use base64::Engine as _;
+    let mut out = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for v in values.iter().take(whinchat_protocol::MAX_WAVEFORM_VALUES) {
+        acc |= u32::from(v >> 3) << bits;
+        bits += 5;
+        while bits >= 8 {
+            out.push((acc & 0xff) as u8);
+            acc >>= 8;
+            bits -= 8;
+        }
+    }
+    if bits > 0 {
+        out.push((acc & 0xff) as u8);
+    }
+    base64::engine::general_purpose::STANDARD.encode(out)
+}
+
+#[cfg(test)]
+mod waveform_tests {
+    use super::waveform_of;
+    use base64::Engine as _;
+
+    fn bytes(values: &[u8]) -> Vec<u8> {
+        base64::engine::general_purpose::STANDARD
+            .decode(waveform_of(values))
+            .unwrap()
+    }
+
+    #[test]
+    fn values_are_packed_five_bits_each_from_the_low_bit() {
+        // 255 >> 3 = 31, 0, 8 >> 3 = 1: bits 11111 00000 00001 -> low byte first.
+        assert_eq!(bytes(&[255, 0, 8]), [0b0001_1111, 0b0000_0100]);
+        assert!(bytes(&[]).is_empty());
+        assert_eq!(bytes(&[255; 8]).len(), 5, "40 bits");
+    }
+
+    #[test]
+    fn no_more_than_the_limit_goes_out() {
+        let many = vec![200u8; 1000];
+        assert_eq!(bytes(&many).len(), (100 * 5usize).div_ceil(8));
     }
 }

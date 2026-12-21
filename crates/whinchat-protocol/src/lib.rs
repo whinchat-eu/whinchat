@@ -24,7 +24,7 @@ pub mod verification;
 
 pub use attachment::{
     Attachment, AttachmentChunk, AttachmentKind, AttachmentSource, AttachmentUpload, CHUNK_BYTES,
-    MAX_ATTACHMENT_BYTES, MAX_INLINE_BYTES,
+    MAX_ATTACHMENT_BYTES, MAX_INLINE_BYTES, MAX_WAVEFORM_VALUES, VoiceMeta,
 };
 pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream, option};
 pub use calendar::{BusyStatus, Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
@@ -152,6 +152,7 @@ mod wire_tests {
             AttachmentSource::Inline(vec![0, 1, 255]),
         ] {
             round_trip(&AttachmentUpload {
+                voice: None,
                 name: "f.bin".into(),
                 mime: "application/octet-stream".into(),
                 size: 3,

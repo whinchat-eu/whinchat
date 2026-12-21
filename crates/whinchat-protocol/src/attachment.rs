@@ -62,6 +62,18 @@ pub enum AttachmentSource {
     Inline(Vec<u8>),
 }
 
+/// The most values of a voice message's waveform that a backend passes on.
+pub const MAX_WAVEFORM_VALUES: usize = 100;
+
+/// What a voice message adds to the file: its length and a waveform to draw.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceMeta {
+    /// The length of the recording in milliseconds.
+    pub duration_ms: u32,
+    /// The loudness of up to 100 equal parts of it, 0 ..= 255.
+    pub waveform: Vec<u8>,
+}
+
 /// A file to send.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentUpload {
@@ -73,6 +85,10 @@ pub struct AttachmentUpload {
     /// anything and again while reading.
     pub size: u64,
     pub bytes_source: AttachmentSource,
+    /// The file is a voice message (Opus in Ogg, `audio/ogg`): a backend that has them sends it
+    /// as one (`Capabilities::voice_messages`), the others send the file as it is.
+    #[serde(default)]
+    pub voice: Option<VoiceMeta>,
 }
 
 /// One piece of a downloaded file.

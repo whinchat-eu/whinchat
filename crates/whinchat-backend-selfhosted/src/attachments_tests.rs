@@ -395,6 +395,7 @@ fn one(name: &str, path: &str, size: u64, mime: &str) -> Attachment {
 
 fn upload(name: &str, source: AttachmentSource, size: u64) -> AttachmentUpload {
     AttachmentUpload {
+        voice: None,
         name: name.into(),
         mime: "text/plain".into(),
         size,

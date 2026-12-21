@@ -1189,6 +1189,7 @@ const JPEG: &[u8] = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00 synthetic preview";
 
 fn upload(name: &str, source: AttachmentSource, size: u64) -> AttachmentUpload {
     AttachmentUpload {
+        voice: None,
         name: name.into(),
         mime: "application/pdf".into(),
         size,
@@ -1252,7 +1253,7 @@ async fn files_follow_the_privacy_switch() {
         .insert(feature::ATTACHMENTS.into());
     b.set_privacy(&acc, &settings).await.unwrap();
     let caps = b.capabilities();
-    assert!(!caps.attachments && caps.max_attachment_bytes == 0);
+    assert!(!caps.attachments && caps.max_attachment_bytes == 0 && !caps.voice_messages);
     let before = rig.fake.world().requests.len();
     assert_eq!(
         kind(b.send_attachment(&acc, &conv, &up).await),
@@ -1268,6 +1269,50 @@ async fn files_follow_the_privacy_switch() {
         ErrorKind::PermissionDenied
     );
     assert_eq!(rig.fake.world().requests.len(), before);
+}
+
+#[tokio::test]
+async fn a_recording_goes_out_as_a_voice_note_with_length_and_waveform_and_comes_back_as_audio() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    assert!(b.capabilities().voice_messages);
+    let mut events = b.events(&acc).await.unwrap();
+    let ogg = b"OggS-not-really-but-bytes".to_vec();
+    let mut up = upload(
+        "voice-message.ogg",
+        AttachmentSource::Inline(ogg.clone()),
+        ogg.len() as u64,
+    );
+    up.mime = "audio/ogg".into();
+    up.voice = Some(whinchat_protocol::VoiceMeta {
+        duration_ms: 2001,
+        waveform: vec![0, 255, 128],
+    });
+    b.send_attachment(&acc, &conv, &up).await.unwrap();
+    let req = rig.fake.requests_of("sendMessage").pop().unwrap();
+    let c = &req["input_message_content"];
+    assert_eq!(c["@type"], "inputMessageVoiceNote");
+    assert_eq!(c["duration"], 3, "rounded up to whole seconds");
+    assert!(c["waveform"].as_str().is_some_and(|w| !w.is_empty()));
+    assert_eq!(rig.fake.world().uploads[0].1, ogg);
+    assert!(leftovers(&b).is_empty());
+    let Event::Message(m) = next_content(&mut events).await else {
+        panic!("a message")
+    };
+    assert!(m.from_me);
+    assert_eq!(m.attachment_info.len(), 1);
+    let a = &m.attachment_info[0];
+    assert_eq!(a.kind, whinchat_protocol::AttachmentKind::Audio);
+    assert_eq!(a.mime, "audio/ogg");
+    // Without voice details the same file stays a document.
+    let plain = upload("note.pdf", AttachmentSource::Inline(pdf(20)), 20);
+    b.send_attachment(&acc, &conv, &plain).await.unwrap();
+    let req = rig.fake.requests_of("sendMessage").pop().unwrap();
+    assert_eq!(
+        req["input_message_content"]["@type"],
+        "inputMessageDocument"
+    );
 }
 
 #[tokio::test]
