@@ -1534,18 +1534,25 @@ impl State {
     fn account_unread(&self, slot: &Slot) -> u32 {
         slot.conversations
             .iter()
-            .map(|c| (c, conv_key(&slot.meta.id, &c.id.0)))
-            .filter(|(c, key)| !c.muted && !self.rule_muted(key) && !self.local_muted(key))
-            .map(|(_, key)| {
-                let n = self.unread.get(&key).copied().unwrap_or(0);
-                // A conversation marked as unread counts as one until it is opened.
-                if n == 0 && self.marked_unread(&key) {
-                    1
-                } else {
-                    n
-                }
-            })
+            .map(|c| self.counted_unread(&slot.meta.id, c))
             .sum()
+    }
+
+    /// What one conversation adds to a badge: nothing when it is muted (by the
+    /// service, a rule or locally), one when it is only marked as unread.
+    /// The account and the space counters share it.
+    fn counted_unread(&self, account: &str, c: &Conversation) -> u32 {
+        let key = conv_key(account, &c.id.0);
+        if c.muted || self.rule_muted(&key) || self.local_muted(&key) {
+            return 0;
+        }
+        let n = self.unread.get(&key).copied().unwrap_or(0);
+        // A conversation marked as unread counts as one until it is opened.
+        if n == 0 && self.marked_unread(&key) {
+            1
+        } else {
+            n
+        }
     }
 
     fn selected_slot(&self) -> Option<&Slot> {

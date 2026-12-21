@@ -253,3 +253,43 @@ async fn a_backend_without_the_capability_shows_no_spaces_and_is_never_asked() {
     assert!(!f.calls().iter().any(|c| c.starts_with("space_hierarchy")));
     assert_eq!(titles(&h).len(), 2);
 }
+
+/// The unread number of the first space in the switcher.
+fn top_unread(h: &Harness) -> u64 {
+    spaces_json(h)["spaces"][0]["unread"].as_u64().unwrap()
+}
+
+#[tokio::test]
+async fn a_space_counts_unread_as_the_account_does() {
+    use crate::core::ComfortCommand;
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(Box::new(|f| {
+        f.caps.lock().unwrap().spaces = true;
+        *f.spaces.lock().unwrap() = vec![space("!top:x.invalid", "Demo Top", &["c1", "c2"], false)];
+    }));
+    let h = start_with("spaces-unread", &factory, |config, _| {
+        config.key_store = Some(Arc::new(crate::core::cache::MemoryKeyStore::default()));
+    });
+    h.ready(&["p1"]).await;
+    until_ok("spaces", || {
+        h.core.snapshot().spaces_json.contains("Demo Top")
+    })
+    .await;
+    assert_eq!(top_unread(&h), 0);
+    let comfort =
+        |c: &str, cmd: fn(String) -> ComfortCommand| h.send(Command::Comfort(cmd(c.into())));
+    // Marked as unread counts one, as it does in the account's badge.
+    comfort("c1", |conversation| ComfortCommand::MarkUnread {
+        account: "corp:p1".into(),
+        conversation,
+        unread: true,
+    });
+    until_ok("marked", || top_unread(&h) == 1).await;
+    // Muted on this device, it counts nothing in either.
+    comfort("c1", |conversation| ComfortCommand::Mute {
+        account: "corp:p1".into(),
+        conversation,
+        how: "8h".into(),
+    });
+    until_ok("muted", || top_unread(&h) == 0).await;
+}
