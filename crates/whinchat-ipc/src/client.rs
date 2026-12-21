@@ -20,8 +20,8 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities,
     ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event,
-    KeyBackupState, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy,
+    KeyBackupState, Member, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person,
+    Presence, PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy,
     SignInMethod, SignInOutcome, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
@@ -1284,6 +1284,32 @@ impl Backend for RemoteBackend {
             message: message.clone(),
             emoji: emoji.to_string(),
             action,
+        }))
+    }
+
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::MarkUnread {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            unread,
+        }))
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::SetMuted {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            mute,
         }))
     }
 

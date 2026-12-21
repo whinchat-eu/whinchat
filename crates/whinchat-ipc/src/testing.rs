@@ -17,9 +17,9 @@ use whinchat_protocol::{
     BackendFactory, BoxFuture, BoxStream, CHUNK_BYTES, Calendar, CalendarEvent, CalendarEventId,
     CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
     DataSheet, EndToEndInfo, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
-    Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInOutcome, SignInPrompt,
-    TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
+    MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInOutcome,
+    SignInPrompt, TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
 /// The account of [`FakeBackend`].
@@ -512,6 +512,32 @@ impl Backend for FakeBackend {
         Box::pin(async move {
             self.check(account)?;
             self.optional("react", ())
+        })
+    }
+
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("mark_unread:{unread}"));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("mark_unread", ())
+        })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("set_muted:{mute:?}"));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("set_muted", ())
         })
     }
 

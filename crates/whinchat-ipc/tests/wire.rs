@@ -292,7 +292,7 @@ fn requests() -> Vec<Request> {
             event: cal_event(),
         },
         Request::DeleteEvent {
-            account: a,
+            account: a.clone(),
             calendar: CalendarId("k".into()),
             event: CalendarEventId("e".into()),
             etag: None,
@@ -306,6 +306,16 @@ fn requests() -> Vec<Request> {
             profile: "p".into(),
         },
         Request::FactoryProfiles,
+        Request::MarkUnread {
+            account: a.clone(),
+            conversation: c.clone(),
+            unread: true,
+        },
+        Request::SetMuted {
+            account: a,
+            conversation: c,
+            mute: MuteSetting::Until(9),
+        },
     ]
 }
 
@@ -359,6 +369,8 @@ fn request_name(r: &Request) -> &'static str {
         FactoryCreate { .. } => "FactoryCreate",
         FactoryRemoveProfile { .. } => "FactoryRemoveProfile",
         FactoryProfiles => "FactoryProfiles",
+        MarkUnread { .. } => "MarkUnread",
+        SetMuted { .. } => "SetMuted",
     }
 }
 
@@ -610,7 +622,7 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        45,
+        47,
         "one Request per Backend and BackendFactory method"
     );
     assert_eq!(distinct(&responses(), response_name), 19);

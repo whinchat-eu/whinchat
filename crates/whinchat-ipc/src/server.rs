@@ -514,6 +514,16 @@ impl Ctx {
                 b.react(&account, &conversation, &message, &emoji, action)
                     .await,
             ),
+            Request::MarkUnread {
+                account,
+                conversation,
+                unread,
+            } => unit(b.mark_unread(&account, &conversation, unread).await),
+            Request::SetMuted {
+                account,
+                conversation,
+                mute,
+            } => unit(b.set_muted(&account, &conversation, mute).await),
             Request::SearchPeople {
                 account,
                 query,

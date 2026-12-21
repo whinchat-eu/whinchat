@@ -34,8 +34,8 @@ pub use filename::{MAX_FILENAME_BYTES, sanitize_filename};
 pub use keybackup::{KeyBackupState, RecoveryKey};
 pub use model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    ConversationKind, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    Reaction, ReactionAction, ReplyRef, RichText, Sender, SignInMethod, SignInOutcome,
+    ConversationKind, Member, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person,
+    Presence, Reaction, ReactionAction, ReplyRef, RichText, Sender, SignInMethod, SignInOutcome,
     SignInPrompt,
 };
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
@@ -178,6 +178,13 @@ mod wire_tests {
         });
         for a in [ReactionAction::Add, ReactionAction::Remove] {
             round_trip(&a);
+        }
+        for m in [
+            MuteSetting::Off,
+            MuteSetting::Until(1),
+            MuteSetting::Forever,
+        ] {
+            round_trip(&m);
         }
         let event = CalendarEvent {
             id: CalendarEventId("e".into()),
