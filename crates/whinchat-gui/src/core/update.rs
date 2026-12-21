@@ -167,16 +167,19 @@ impl ReleaseProvider for Github {
 async fn fetch(url: String, https_only: bool) -> Result<String, FetchError> {
     // reqwest builds its TLS from the process default.
     whinchat_tls::install_default();
-    let client = reqwest::Client::builder()
-        // Read as sent, whichever crate of the build turns reqwest's `gzip` on.
-        .no_gzip()
-        .user_agent(USER_AGENT)
-        .https_only(https_only)
-        .tls_version_min(reqwest::tls::Version::TLS_1_2)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|_| FetchError::Failed)?;
+    // (The proxy and the own authorities of the network settings apply to it too.)
+    let client = super::netconf::configure(
+        reqwest::Client::builder()
+            // Read as sent, whichever crate of the build turns reqwest's `gzip` on.
+            .no_gzip()
+            .user_agent(USER_AGENT)
+            .https_only(https_only)
+            .tls_version_min(reqwest::tls::Version::TLS_1_2)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(15)),
+    )
+    .build()
+    .map_err(|_| FetchError::Failed)?;
     let mut response = client
         .get(url)
         .header("Accept", "application/vnd.github+json")

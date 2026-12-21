@@ -29,6 +29,8 @@ whinchat-ipc = { path = "../whinchat-ipc" }
 # The plugin interface without a WebAssembly engine: manifest, permissions, URL rules. The engine
 # lives in the plugin process (whinchat-plugin-host), never in this program.
 whinchat-plugins = { path = "../whinchat-plugins" }
+# What the organisation allows and fixes (core/policy.rs and the checks of the hub).
+whinchat-policy = { path = "../whinchat-policy" }
 # The class of a host's sandbox report (core/process.rs).
 whinchat-sandbox = { path = "../whinchat-sandbox" }
 cxx = "1"
@@ -46,6 +48,8 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1"
 base64 = "0.23"
+# The support bundle (core/support.rs): a tar.gz written by hand-made tar headers and flate2.
+flate2 = "1"
 # The message cache (core/cache): XChaCha20-Poly1305 (pure Rust), random keys, and
 # the key in the OS keyring (keyring-core with the same stores as the backends).
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }

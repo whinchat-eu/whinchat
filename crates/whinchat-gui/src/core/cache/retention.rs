@@ -39,6 +39,31 @@ impl Retention {
         Self::ALL.into_iter().find(|r| r.name() == name)
     }
 
+    /// The days this setting keeps; `None` for forever.
+    fn days(self) -> Option<u32> {
+        match self {
+            Self::Off => Some(0),
+            Self::Days7 => Some(7),
+            Self::Days30 => Some(30),
+            Self::Year => Some(365),
+            Self::Forever => None,
+        }
+    }
+
+    /// The longest setting that keeps at most `max_days` (an organisation's
+    /// limit); `self` when it already does. Below 7 days the cache is off.
+    pub fn clamped(self, max_days: Option<u32>) -> Self {
+        let Some(max) = max_days else { return self };
+        if self.days().is_some_and(|d| d <= max) {
+            return self;
+        }
+        Self::ALL
+            .into_iter()
+            .rev()
+            .find(|r| r.days().is_some_and(|d| d <= max))
+            .unwrap_or(Self::Off)
+    }
+
     /// Messages older than this time (ms since the epoch) are not kept; `None`
     /// keeps all. `Off` keeps nothing: its cutoff is the future.
     pub fn cutoff(self, now_ms: i64) -> Option<i64> {
@@ -55,6 +80,17 @@ impl Retention {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_organisation_limit_rounds_down_to_a_setting() {
+        assert_eq!(Retention::Forever.clamped(Some(30)), Retention::Days30);
+        assert_eq!(Retention::Year.clamped(Some(364)), Retention::Days30);
+        assert_eq!(Retention::Year.clamped(Some(365)), Retention::Year);
+        assert_eq!(Retention::Days30.clamped(Some(6)), Retention::Off);
+        assert_eq!(Retention::Forever.clamped(Some(0)), Retention::Off);
+        assert_eq!(Retention::Days7.clamped(Some(90)), Retention::Days7);
+        assert_eq!(Retention::Forever.clamped(None), Retention::Forever);
+    }
 
     #[test]
     fn names_round_trip_and_the_default_is_30_days() {

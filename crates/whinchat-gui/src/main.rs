@@ -328,6 +328,17 @@ fn main() {
             staging: (!options.demo).then(staging_resolver),
             decoder: image_decoder(options.demo),
             plugins: (!options.demo).then(|| plugins_config(&paths)).flatten(),
+            // The keyring holds the proxy credentials (a real run only).
+            secrets: (!options.demo && !in_process).then(|| {
+                Arc::new(whinchat_keyring::DirectStore::new())
+                    as Arc<dyn whinchat_protocol::secrets::SecretStore>
+            }),
+            // The organisation's policy (the demo has none, so screenshots stay the same).
+            policy: if options.demo {
+                whinchat_policy::PolicyView::none()
+            } else {
+                whinchat_policy::load_default()
+            },
         },
         Arc::new(bridge::notify_change),
     );

@@ -34,6 +34,20 @@ impl Rig {
         self.open_with(DEFAULT_MAX_INDEXED)
     }
 
+    /// A cache under an organisation's limit (days).
+    fn open_limited(&self, max_days: u32) -> Cache {
+        let clock = self.clock.clone();
+        let c = Cache::new(Config {
+            dir: self.dir.clone(),
+            keys: self.keys.clone(),
+            clock: Arc::new(move || clock.load(Ordering::SeqCst)),
+            max_indexed: DEFAULT_MAX_INDEXED,
+            max_days: Some(max_days),
+        });
+        c.load_all();
+        c
+    }
+
     fn open_with(&self, max: usize) -> Cache {
         let clock = self.clock.clone();
         let c = Cache::new(Config {
@@ -41,6 +55,7 @@ impl Rig {
             keys: self.keys.clone(),
             clock: Arc::new(move || clock.load(Ordering::SeqCst)),
             max_indexed: max,
+            max_days: None,
         });
         c.load_all();
         c
@@ -760,4 +775,26 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
     // Generous bounds: this also runs in a debug build on a busy machine.
     assert!(build.as_secs() < 120, "{build:?}");
     assert!(worst.as_millis() < 2000, "{worst:?}");
+}
+
+#[test]
+fn an_organisations_limit_caps_the_choice_and_what_was_chosen_before() {
+    let rig = Rig::new("cache-limit");
+    let c = rig.open();
+    c.set_retention("a:1", Retention::Forever);
+    assert_eq!(c.retention("a:1"), Retention::Forever);
+    drop(c);
+    // The limit applies to a choice that was made before it...
+    let c = rig.open_limited(30);
+    assert_eq!(c.retention("a:1"), Retention::Days30);
+    // ...and to the next choice.
+    c.set_retention("a:1", Retention::Year);
+    assert_eq!(c.retention("a:1"), Retention::Days30);
+    c.set_retention("a:1", Retention::Days7);
+    assert_eq!(c.retention("a:1"), Retention::Days7);
+    drop(c);
+    // Below the shortest period the cache is off.
+    assert_eq!(rig.open_limited(3).retention("a:1"), Retention::Off);
+    // Without the limit the person's own setting is back.
+    assert_eq!(rig.open().retention("a:1"), Retention::Days7);
 }

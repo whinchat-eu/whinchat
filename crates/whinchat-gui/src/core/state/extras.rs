@@ -24,6 +24,16 @@ pub struct Extras {
     /// The master switch of the plugins and what the settings page shows of them.
     pub plugins_enabled: bool,
     pub plugins_json: String,
+    /// `App.policyJson`, see `policy::view_json`.
+    pub policy_json: String,
+    /// `App.supportJson`, see `support::view_json`.
+    pub support_json: String,
+    /// `App.netJson`, see `netconf::view_json`.
+    pub net_json: String,
+    /// What the security display says of the network settings: the number of own
+    /// certificate authorities and the proxy (`off`, `environment`, `manual`, `blocked`).
+    pub net_authorities: usize,
+    pub net_proxy: &'static str,
     /// Hosts of the plugins that hold `net.http_get` (the data sheet of the application).
     pub plugin_hosts: Vec<String>,
 }
@@ -160,6 +170,33 @@ impl State {
         self.extra.plugins_enabled = enabled;
         self.extra.plugins_json = json;
         self.extra.plugin_hosts = hosts;
+    }
+
+    pub fn set_net_json(&mut self, json: String, authorities: usize, proxy: &'static str) {
+        self.extra.net_json = json;
+        self.extra.net_authorities = authorities;
+        self.extra.net_proxy = proxy;
+    }
+
+    pub fn set_support_json(&mut self, json: String) {
+        self.extra.support_json = json;
+    }
+
+    pub fn snapshot_check_updates(&self) -> bool {
+        self.extra.check_updates
+    }
+
+    pub fn snapshot_plugins_enabled(&self) -> bool {
+        self.extra.plugins_enabled
+    }
+
+    pub fn set_policy_json(&mut self, json: String) {
+        self.extra.policy_json = json;
+    }
+
+    /// A refusal by the organisation's policy; `key` is a Fluent key of the core's texts.
+    pub fn set_policy_error(&mut self, key: &'static str) {
+        self.error = key;
     }
 
     // ---- the update check ----

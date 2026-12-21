@@ -63,6 +63,8 @@ pub struct Config {
     pub clock: Clock,
     /// Used when `settings.json` names no bound.
     pub max_indexed: usize,
+    /// An organisation's limit on what is kept, in days; no setting keeps more.
+    pub max_days: Option<u32>,
 }
 
 impl Config {
@@ -72,6 +74,7 @@ impl Config {
             keys,
             clock: Arc::new(crate::core::state::now_ms),
             max_indexed: DEFAULT_MAX_INDEXED,
+            max_days: None,
         }
     }
 }
@@ -204,7 +207,8 @@ impl Cache {
                     .retention
                     .get(account)
                     .and_then(|n| Retention::from_name(n))
-                    .unwrap_or(Retention::DEFAULT);
+                    .unwrap_or(Retention::DEFAULT)
+                    .clamped(self.0.cfg.max_days);
                 Arc::new(Mutex::new(Entry {
                     retention,
                     slot: Slot::Idle,
@@ -725,6 +729,7 @@ impl Cache {
 
     /// Sets the retention. `Off` wipes the account's cache at once; a shorter one prunes now.
     pub fn set_retention(&self, account: &str, retention: Retention) {
+        let retention = retention.clamped(self.0.cfg.max_days);
         {
             let entry = self.entry(account);
             lock(&entry).retention = retention;

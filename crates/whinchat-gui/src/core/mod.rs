@@ -19,11 +19,14 @@ mod hub;
 mod i18n;
 pub mod markdown;
 pub mod mention;
+pub mod netconf;
 pub mod notify;
 pub mod options;
 pub mod plugins;
+pub mod policy;
 pub mod process;
 pub mod rows;
+pub mod support;
 pub use themes::builtin as builtin_theme;
 mod settings;
 #[cfg(target_os = "linux")]
@@ -75,6 +78,24 @@ impl Drop for Password {
 /// A user action. Never blocks; the work runs on the tokio runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// The proxy of the network settings (`mode`: `system`, `direct`, `manual`).
+    SetProxy {
+        mode: String,
+        url: String,
+        user: String,
+        password: Password,
+        no_proxy: String,
+    },
+    /// Adds the certificates of a PEM file as trusted authorities (besides the system's).
+    AddCaFile(String),
+    /// Removes an added authority by its fingerprint.
+    RemoveCa(String),
+    /// Writes the support bundle (no content, no secrets) into `folder`; server host
+    /// names only with `include_hosts`.
+    WriteSupportBundle {
+        folder: String,
+        include_hosts: bool,
+    },
     BeginSignIn {
         backend: String,
         kind: AccountKind,
@@ -576,6 +597,14 @@ pub struct Snapshot {
     pub plugins_enabled: bool,
     /// `{"available", "plugins": [...], "problems": [...]}`, see `docs/gui-contract.md`.
     pub plugins_json: String,
+    /// `{"present", "active", "files", "warnings", "locked", "rules"}`: the organisation's
+    /// policy, see `docs/gui-contract.md`.
+    pub policy_json: String,
+    /// `{"state": "idle|done|failed", "name"}` of the support bundle.
+    pub support_json: String,
+    /// `{"mode", "url", "user", "hasPassword", "noProxy", "ca", "error", "systemProxy"}` of the
+    /// network settings.
+    pub net_json: String,
     /// The newer version, `""` for none (or dismissed).
     pub update_version: String,
     /// The release page of `update_version`.
@@ -686,7 +715,13 @@ impl LocalPaths {
             // Not `accounts.json`: the corporate backend keeps its own list there.
             store: Some(dir.join("gui-accounts.json")),
             traffic: Some(dir.join("traffic.jsonl")),
-            extra: vec![dir.join("chat-names.json"), dir.join("plugin-state")],
+            extra: vec![
+                dir.join("chat-names.json"),
+                dir.join("plugin-state"),
+                // The network settings: the file and the added authorities.
+                dir.join("netconf.json"),
+                dir.join("trust"),
+            ],
             contents: Vec::new(),
             settings: Some(settings),
             roots,
@@ -777,6 +812,10 @@ pub struct CoreConfig {
     pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
     /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
     pub plugins: Option<plugins::PluginsConfig>,
+    /// What the organisation allows and fixes; none by default (demo, tests).
+    pub policy: whinchat_policy::PolicyView,
+    /// The keyring, for the proxy credentials; `None` has none (demo, tests).
+    pub secrets: Option<Arc<dyn whinchat_protocol::secrets::SecretStore>>,
 }
 
 /// See [`CoreConfig::staging`].

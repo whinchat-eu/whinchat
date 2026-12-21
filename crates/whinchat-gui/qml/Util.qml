@@ -25,6 +25,12 @@ QtObject {
         }
     }
 
+    // The policy's fixed value of a setting: {value, source}, or null when it is up to the person.
+    function policyLock(json, key) {
+        const v = parseObject(json)
+        return v && v.locked && v.locked[key] ? v.locked[key] : null
+    }
+
     // A JSON object, or null when the text is empty or not an object.
     function parseObject(json) {
         try {

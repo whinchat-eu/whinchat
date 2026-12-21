@@ -32,6 +32,7 @@ mod calendar_edit;
 mod keys;
 mod messaging;
 mod notify;
+mod policy;
 mod process;
 mod settingsio;
 mod stepwise;

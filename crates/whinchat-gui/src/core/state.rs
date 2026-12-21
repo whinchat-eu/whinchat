@@ -1683,6 +1683,10 @@ impl State {
                 "allowUnprotected": slot.meta.allow_unprotected,
                 "requireQuantumSafe": self.require_quantum_safe,
             },
+            "network": {
+                "ownAuthorities": self.extra.net_authorities,
+                "proxy": if self.extra.net_proxy.is_empty() { "off" } else { self.extra.net_proxy },
+            },
         });
         if let Some(i) = info.filter(|_| slot.state != AccState::Blocked) {
             v["transport"] = json!({
@@ -1789,6 +1793,9 @@ impl State {
             check_updates: self.extra.check_updates,
             plugins_enabled: self.extra.plugins_enabled,
             plugins_json: self.extra.plugins_json.clone(),
+            policy_json: self.extra.policy_json.clone(),
+            support_json: self.extra.support_json.clone(),
+            net_json: self.extra.net_json.clone(),
             update_version: self
                 .update_notice()
                 .map_or_else(String::new, |a| a.version.clone()),

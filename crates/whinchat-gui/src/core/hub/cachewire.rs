@@ -310,6 +310,7 @@ impl Inner {
             return;
         };
         let (inner, keys) = (self.clone(), self.read(State::keys));
+        let max_days = self.policy.history_cap_days();
         self.rt.spawn_blocking(move || {
             let status = w.cache.status(&keys);
             let accounts: Vec<Value> = keys
@@ -329,7 +330,11 @@ impl Inner {
                 "available": true,
                 "building": w.cache.building(),
                 "indexed": w.cache.indexed(),
-                "retentions": Retention::ALL.map(Retention::name),
+                "retentions": Retention::ALL
+                    .into_iter()
+                    .filter(|r| r.clamped(max_days) == *r)
+                    .map(Retention::name)
+                    .collect::<Vec<_>>(),
                 "accounts": accounts,
             });
             inner.update(|s| s.set_cache_json(out.to_string()));
