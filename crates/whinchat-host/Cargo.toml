@@ -11,6 +11,8 @@ publish.workspace = true
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-ipc = { path = "../whinchat-ipc" }
 whinchat-sandbox = { path = "../whinchat-sandbox" }
+# Own CAs and the proxy of the network settings (options of the supervisor).
+whinchat-tls = { path = "../whinchat-tls" }
 whinchat-backend-corp = { path = "../whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted" }
 whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }

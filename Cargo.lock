@@ -6119,6 +6119,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "dbus-secret-service-keyring-store",
+ "flate2",
  "futures",
  "getrandom 0.4.3",
  "keyring-core",
@@ -6138,6 +6139,7 @@ dependencies = [
  "whinchat-ipc",
  "whinchat-keyring",
  "whinchat-plugins",
+ "whinchat-policy",
  "whinchat-protocol",
  "whinchat-redact",
  "whinchat-sandbox",
@@ -6161,6 +6163,7 @@ dependencies = [
  "whinchat-keyring",
  "whinchat-protocol",
  "whinchat-sandbox",
+ "whinchat-tls",
 ]
 
 [[package]]
@@ -6266,11 +6269,14 @@ dependencies = [
 name = "whinchat-tls"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "base64 0.23.1",
  "rcgen",
  "rustls",
  "rustls-platform-verifier",
+ "sha2 0.11.1",
  "tokio",
  "tokio-rustls",
+ "url",
  "whinchat-tls",
 ]
 
