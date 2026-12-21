@@ -64,9 +64,10 @@ const MAX_THUMBNAIL_BYTES: u64 = 8 * 1024 * 1024;
 /// How urgent a download is to TDLib (1 to 32): a person waits for it.
 const PRIORITY: u8 = 32;
 
-/// `<root>/staging/<profile>`: the folder `AttachmentSource::Path` must lie in.
-pub fn staging_path(root: &Path, profile: &str) -> PathBuf {
-    root.join("staging").join(profile)
+/// `<root>/telegram/<profile>/staging`: the folder `AttachmentSource::Path` must lie
+/// in. `None` for a name that is not a profile's.
+pub fn staging_path(root: &Path, profile: &str) -> Option<PathBuf> {
+    whinchat_protocol::paths::telegram_staging_in(root, profile)
 }
 
 fn invalid(text: &str) -> Error {
@@ -313,14 +314,15 @@ impl Reading {
 }
 
 impl Core {
-    /// `<root>/staging/<profile>`, made owner-only. `Unsupported` without a
+    /// `<root>/telegram/<profile>/staging`, made owner-only. `Unsupported` without a
     /// data folder.
     pub fn staging_dir(&self) -> Result<PathBuf> {
         let root =
             self.env.root.as_deref().ok_or_else(|| {
                 word(ErrorKind::Unsupported, "This backend has no staging folder")
             })?;
-        let dir = staging_path(root, &self.profile);
+        let dir = staging_path(root, &self.profile)
+            .ok_or_else(|| word(ErrorKind::Unsupported, "This profile has no staging folder"))?;
         private_dir(&dir, true).or_else(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
                 Ok(())

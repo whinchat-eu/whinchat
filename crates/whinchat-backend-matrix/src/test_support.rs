@@ -64,7 +64,7 @@ fn roots(ca_pem: Option<&[u8]>) -> Result<Vec<Vec<u8>>> {
 /// A backend for `server`, trusting the system's roots plus the PEM
 /// certificate `ca_pem` (if any), ignoring proxy settings. The sign-in is
 /// kept in memory; with `data_dir` the SDK's encrypted store and the staging
-/// folder (`<data_dir>/staging/<profile>`) are on disk there, else in memory.
+/// folder (`<data_dir>/matrix/<profile>/staging`) are on disk there, else in memory.
 pub fn backend(
     profile: &str,
     server: &str,

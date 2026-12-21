@@ -462,10 +462,15 @@ the crate keeps no state that mixes accounts:
   constants, the instance machinery, test-only code or a developer aid. The
   list with the reasons is `crates/whinchat-backend-corp/static_allowlist.txt`;
   `static_state_tests.rs` fails for any other, and for a stale entry.
-- The account's folder is exactly its profile folder (`profiles/<name>`); a
-  host with `--profile name` never lists or opens another one. The first
-  account (empty profile) keeps its files in the base folder, which also holds
-  `profiles/`: a sandbox must grant its files, not that folder.
+- The account's folder is exactly its own folder: `profiles/<name>` for the
+  corporate backend, `<backend>/<name>` for Talk, Matrix and Telegram
+  (`docs/data-layout.md`); a host with `--profile name` never lists or opens
+  another one, also not of the same backend. Only the corporate backend has a
+  first account (empty profile), which keeps its files in the base folder next to
+  the folders of everything else: a sandbox must grant its files, not that folder.
+  Before a host of Talk, Matrix or Telegram starts, the supervisor makes sure that
+  the folders of an older version are moved (`whinchat_protocol::layout::ensure`);
+  a failed move is an error of the backend and leaves the old data untouched.
 - Environment variables that stay read at call time are device settings, the
   same for every account (`XDG_*`, `HOME`, `FLATPAK_ID`, `WHINCHAT_NO_KEYRING`,
   the `dev-hooks` and mock-service variables). The profile

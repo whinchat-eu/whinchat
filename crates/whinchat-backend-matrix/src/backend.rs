@@ -641,7 +641,14 @@ impl MatrixFactory {
             .map(|d| profile::path(d, profile))
     }
 
-    /// The staging folder of `profile` (`<data dir>/staging/<profile>`, see
+    /// The config folder of `profile` (its file); it need not exist. `None` for a
+    /// name that is not a profile's or without a config dir.
+    #[must_use]
+    pub fn profile_folder(&self, profile: &str) -> Option<PathBuf> {
+        whinchat_protocol::paths::file_profile_dir_in(self.state_dir.as_deref()?, profile)
+    }
+
+    /// The staging folder of `profile` (`<data dir>/<profile>/staging`, see
     /// `staging_dir` of the backend); it need not exist. `None` for a name that is
     /// not a profile's or without a data dir. A front end copies a file there
     /// before it sends it by path.
@@ -691,12 +698,12 @@ impl BackendFactory for MatrixFactory {
         )?))
     }
 
-    /// Deletes the profile file, the SDK's store and the keyring secret of
+    /// Deletes the profile's folder, the SDK's store and the keyring secret of
     /// `profile`.
     fn remove_profile(&self, profile: &str) -> Result<()> {
         profile::check_name(profile)?;
         if let Some(dir) = &self.state_dir {
-            profile::remove_file(dir, profile);
+            profile::remove_folder(dir, profile);
         }
         if let Some(dir) = &self.data_dir {
             profile::remove_store(dir, profile);
@@ -817,7 +824,9 @@ mod tests {
         let f = factory(Some(dir.clone()));
         assert!(f.profiles().is_empty());
         assert!(f.profile_file("../x").is_none() && f.profile_file("").is_none());
-        assert!(f.profile_file("p").unwrap().ends_with("p.json"));
+        assert!(f.profile_file("p").unwrap().ends_with("p/profile.json"));
+        assert_eq!(f.profile_folder("p").unwrap(), dir.join("p"));
+        assert!(f.profile_folder("../x").is_none());
         // The file appears with a successful sign-in, not before.
         f.create_for_server("p", "https://x.invalid", SecurityPolicy::default())
             .unwrap();
@@ -829,6 +838,7 @@ mod tests {
         f.remove_profile("p").unwrap();
         f.remove_profile("p").unwrap();
         assert!(f.profiles().is_empty());
+        assert!(!dir.join("p").exists(), "the folder goes with the profile");
         assert!(f.remove_profile("../x").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

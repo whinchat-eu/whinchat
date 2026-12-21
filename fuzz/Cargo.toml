@@ -245,3 +245,10 @@ path = "fuzz_targets/telegram_updates.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "layout_journal"
+path = "fuzz_targets/layout_journal.rs"
+test = false
+doc = false
+bench = false
