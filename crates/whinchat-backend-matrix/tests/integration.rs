@@ -313,6 +313,7 @@ async fn send_receive_reply_and_mention() {
                 len: 8,
                 account_or_user_id: i.id("bob"),
             }],
+            format: None,
         },
     )
     .await

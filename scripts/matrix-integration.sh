@@ -3,7 +3,7 @@
 # local Synapse:
 #   sh scripts/matrix-integration.sh [extra cargo test arguments after --]
 # Starts the instance, runs the ignored tests, and removes the instance again,
-# also when a test fails or the script is interrupted. Not part of CI.
+# also when a test fails or the script is interrupted.
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
