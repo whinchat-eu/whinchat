@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Organisation policy.** Files in `/etc/whinchat/policy.d/*.toml` (Flatpak:
+  the host's `/etc` when given to the sandbox) can fix settings, allow only some
+  backends and servers, require quantum-safe connections, limit how long the
+  cache keeps messages, forbid plugins, crash reports, local AI and OpenPGP key
+  lookups, and force the update check on or off. A policy only restricts; files
+  that are not root-owned, are writable by others, are links or are invalid are
+  ignored with a warning (`strict_on_error` refuses new accounts instead). The
+  new Policy page in Settings shows what is fixed and by which file; fixed
+  controls are disabled with "Managed by your organisation". See
+  [docs/enterprise.md](docs/enterprise.md).
+- **Own certificate authorities and proxy.** Settings, Network adds root
+  certificates (to the system's, checks stay on) and an HTTP(S) proxy over
+  `CONNECT` with an optional login (only for an `https://` proxy, kept in the
+  keyring) and a `NO_PROXY` list; the environment is the default. TLS stays end
+  to end and the backend sandboxes allow exactly the proxy's port. The security
+  details show them.
+- **Support bundle.** Settings, Support writes a `.tar.gz` with versions, system
+  facts, a fixed list of settings, the policy summary, process states and
+  scrubbed log tails, but no messages, tokens or keys, and host names only when
+  asked. It is never uploaded.
+- Fuzz targets `policy_parse` and `net_settings`.
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

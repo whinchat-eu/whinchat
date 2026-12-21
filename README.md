@@ -105,6 +105,11 @@ What exists today:
   you can read them offline and search all accounts. The cache is local only and never
   sent anywhere; retention per account, and it is deleted by sign-out and "delete all
   local data". See [docs/cache.md](docs/cache.md).
+- **For organisations.** Policy files in `/etc/whinchat/policy.d` that can only
+  restrict (fixed settings, allowed backends and servers, quantum-safe only,
+  retention limits, no plugins), an own certificate authority, an HTTP(S) proxy
+  and a support bundle that holds no content; see
+  [docs/enterprise.md](docs/enterprise.md).
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.

@@ -108,6 +108,19 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## Organisation settings (Rust crates)
+
+The policy files, the own certificate authorities, the proxy settings and the support
+bundle use crates that were already in the tree for other parts; none is new to the
+build (checked by `cargo deny check`):
+
+- `toml` (MIT OR Apache-2.0): the strict reader of the policy files
+- `url` (MIT OR Apache-2.0): checks of the proxy and server addresses
+- `sha2` (MIT OR Apache-2.0) and `base64` (MIT OR Apache-2.0): the fingerprint and
+  the PEM form of an added certificate
+- `flate2` (MIT OR Apache-2.0): the gzip layer of the support bundle (the tar layer
+  is written by Whinchat itself)
+
 ## Message cache (Rust crates)
 
 The encrypted message cache uses these crates, all permissive licences (checked by
