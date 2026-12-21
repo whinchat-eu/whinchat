@@ -455,6 +455,36 @@ applied the previous state is written to `settings-backup.json` in the data
 directory (private); it stays until the next import and serves `undoImport`
 once. If it cannot be written, nothing is applied.
 
+## Panic lock and tracker remover (`Privacy` singleton)
+
+`Privacy` is a QML singleton beside `App` (`bridge/privlock.rs`). It owns no state; it mirrors
+`Core::privacy_view()` and sends `Command::Privacy(PrivacyCommand)`. What each feature
+protects and does not protect is in [privacy-features.md](privacy-features.md).
+
+| Property | |
+|---|---|
+| `locked` | the lock is on; the lock screen covers the window and the models are empty |
+| `revision` | grows with every change of the view (QML rebinds on it) |
+| `panicShortcut` | the key combination in Qt's text form (`Ctrl+Alt+L`) |
+| `viewJson` | `hasPassphrase`, `retryInMs`, `unlockError` (`""`, `wrong`, `wait`), `passphraseResult` (`""`, `set`, `removed`, `wrong`, `short`, `wait`), `rotationResult`, `keyRotationAvailable`, the five flags `wipeCacheOnLock`, `rotateOnUnlock`, `disconnectOnLock`, `stripTracking`, `stripDisplay`, `trackerParams`, `trackerIsDefault` |
+
+| Invokable | |
+|---|---|
+| `init()` | starts the mirror |
+| `panicLock()` | locks at once; the command palette and the tray call the same core function (`Core::panic_lock()`) |
+| `unlock(passphrase)` | empty passphrase when none is set; the answer comes through `viewJson` |
+| `setPassphrase(current, next)` | empty `next` removes it |
+| `setFlag(name, on)` | one of the five flags |
+| `setShortcut(sequence)` | rejected unless it has Ctrl, Alt or Meta, or is F1 to F12 |
+| `setTrackerParams(json)`, `resetTrackerParams()` | the list of parameter names |
+| `cleanLink(url)` | JSON `{url, removed, unwrapped, changed}`; unchanged when `stripTracking` is off |
+| `displayHtml(html, revision)` | the message html with cleaned links when `stripDisplay` is on |
+
+While locked the core accepts only `Command::Privacy` and the window-state commands of the
+notifier; `snapshot()` and the row accessors are empty. The tray menu has the entry `tray-lock`
+(`TrayEvent::Lock`). Other parts of the core can listen with `Core::add_lock_hook` and offer a
+key rotation with `Core::set_key_rotator` (called on unlock when the person chose it).
+
 ## Notifications, tray and unread number
 
 The core decides about notifications (`core/notify.rs`, plain logic with an injected clock,

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Panic lock: Ctrl+Alt+L (changeable) or the tray entry covers the window, empties the views,
+  drops the cache and draft keys from memory and withholds notification content. Optional
+  passphrase (salted PBKDF2 hash, with a wait after wrong tries), optional deletion of the
+  cache, optional disconnect, and a hook for key rotation at unlock. See
+  `docs/privacy-features.md` for what it does not protect.
+- Self-destructing cache: the retention per account now has 1 hour, 1 day and 90 days besides
+  7 days, 30 days, 1 year and forever. The check runs every minute, at start and at unlock;
+  segment files are rewritten when something expired and the old files are overwritten before
+  they are removed (best effort).
+- Tracker remover for links: tracking parameters (utm_\*, fbclid, gclid and others) are taken
+  out of links when they are opened or copied; redirect wrappers of Safe Links, Facebook,
+  Google, Instagram and YouTube are unwrapped locally. The list is editable in the settings.
+  Optional display of cleaned links in messages. A "Copy link" entry in the link menu.
+- Fuzz target `tracker_links`.
+
+### Changed
+
+- The cache no longer checks the retention once a day but every minute, and compacts the files
+  when messages expired.
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

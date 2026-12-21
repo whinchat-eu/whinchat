@@ -117,6 +117,8 @@ The encrypted message cache uses these crates, all permissive licences (checked 
   and `universal-hash` (Apache-2.0 OR MIT): XChaCha20-Poly1305 from RustCrypto
 - `zeroize` (Apache-2.0 OR MIT): clears the key from memory
 - `getrandom` (MIT OR Apache-2.0): random keys and nonces from the system
+- `pbkdf2` (MIT OR Apache-2.0) with `hmac` (MIT OR Apache-2.0): the salted hash of the optional
+  lock passphrase (`docs/privacy-features.md`)
 - `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
   backends use): the data key is kept in the system keyring
 

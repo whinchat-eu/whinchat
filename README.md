@@ -105,6 +105,11 @@ What exists today:
   you can read them offline and search all accounts. The cache is local only and never
   sent anywhere; retention per account, and it is deleted by sign-out and "delete all
   local data". See [docs/cache.md](docs/cache.md).
+- **Panic lock, self-destructing cache, tracker remover.** One key press (Ctrl+Alt+L) or the
+  tray menu locks Whinchat: the window is covered, the cache and draft keys leave memory, an
+  optional passphrase unlocks. The cache can delete messages after 1 hour to 90 days. Links
+  lose their tracking parameters when opened or copied. See
+  [docs/privacy-features.md](docs/privacy-features.md) for what each protects and what not.
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.

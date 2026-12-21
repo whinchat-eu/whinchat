@@ -137,11 +137,19 @@ message, edit and deletion. It is never written to disk.
 
 ## Retention
 
-Per account: off, 7 days, 30 days (default), 1 year or forever. Messages older
-than that (by time sent) are removed at start and when the day changes (a timer
+Per account: off, 1 hour, 1 day, 7 days, 30 days (default), 90 days, 1 year or forever. Messages
+older than that (by time sent) are removed at start, at unlock and every minute (a timer
 ticks every minute). **Off** deletes the cache of that account at once and
 stores nothing more. A shorter retention takes effect immediately for the
-index; the files shrink with the next compaction.
+index. When a sweep removed something, the segment files are rewritten at once and the old
+files are overwritten with zeros before they are unlinked (best effort, see
+[privacy-features.md](privacy-features.md) for the limits on SSDs).
+
+## Locking
+
+The panic lock drops the key and empties the in-memory index (see
+[privacy-features.md](privacy-features.md)). While locked the cache serves nothing and stores
+nothing. Unlock reads the key from the keyring again and rebuilds the index.
 
 ## Offline reading
 

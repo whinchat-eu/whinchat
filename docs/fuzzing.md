@@ -108,6 +108,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `gui_settings` | The front end's settings file. |
 | `update_release_json` | The update check's reading of the GitHub releases answer (`core/update_parse.rs`): versions and `newest_above`. The offered version must be above the running one, a stable build is never offered a pre-release, and the link stays on the project's release pages. |
 | `cache_segment` | A segment file of the encrypted message cache under a fixed key: header and frame parsing, authentication failures, replay and cut-off frames; plus a well-formed segment made from the input, which must read back with no bad frame. |
+| `tracker_links` | The tracker remover for links (`core/tracker.rs`) with the built-in and a generated list: no panic, the result is never longer, cleaning twice equals once, an unwrapped target is http(s); the rich-text rewriter; and the reader of the lock choices file (`core/privprefs.rs`), whose values must be valid for any JSON. |
 | `talk_json` | The Nextcloud Talk decoders: OCS answers (rooms, chat history, login flow, user data), the server address and the profile file. |
 | `teams_mentions` | The Teams mention markup: composing a message body with mentions (escaping, ranges, the `mentions` property) and reading `<span itemtype="…Mention">` / `<at>` marks back. The composed body must hold nothing but its own markup. |
 | `ical_parse` | The iCalendar reader of the Nextcloud calendar (`ical`: unfolding, parameters, zones, recurrence expansion within a range) and the object writer. |
