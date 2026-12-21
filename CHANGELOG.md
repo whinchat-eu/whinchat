@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Pictures, files and voice messages (`docs/media.md`). A **picture viewer** opens on a click on
+  a picture: zoom by wheel, pinch, keys and buttons, fit and 100 %, pan, next and previous
+  picture, save as, Esc. The full picture is fetched only then and decoded only in the sandboxed
+  decoder, which hands back a re-encoded PNG. A **file gallery** per conversation lists the
+  files of the loaded history (pictures as thumbnails, audio, other files; filter; newest
+  first; view, save, show in the conversation); nothing is stored for it. **Voice messages**
+  play in a voice card (waveform, seek, speed 1x, 1.5x, 2x) and can be recorded (5 minutes at
+  most, consent text, visible indicator, cancel) where the backend has them: Matrix (`m.audio`
+  with the voice marker, length and waveform) and Telegram (voice note, EXPERIMENTAL, fake
+  TDLib only); Corp and Nextcloud Talk have no record button. Opus in Ogg is decoded and encoded
+  in the decoder process by the pure Rust `rusty-opus` (new decoder requests `DecodeVoice` and
+  `EncodeVoice`, a bounded Ogg reader, fuzz target `decoder_voice`); the sandbox profile did not
+  change. Sound goes through Qt Multimedia: new build dependency `qt6-multimedia` (Flatpak:
+  `--socket=pulseaudio`). Wire version 8: `AttachmentUpload` has an optional `voice` field.
+
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

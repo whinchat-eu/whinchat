@@ -37,6 +37,19 @@ The buttons beside the composer (attach a file, emoji) and in the message list c
 reached with Tab (composer) or through the message menu (list); the emoji picker has a
 search field, arrow keys in the grid, Enter inserts, Esc closes.
 
+### Picture viewer and voice messages
+
+| Key | What it does |
+|---|---|
+| Click on a preview | Open the picture in the viewer |
+| + or =, - | Zoom in, zoom out (the mouse wheel and a pinch do the same) |
+| 0, 1 | Show the picture whole, show it at 100 % |
+| Arrow keys | Move a picture that is larger than the window; when it fits, Left and Right show the previous and next picture |
+| Page Up, Page Down, Home, End | Previous, next, first, last picture |
+| Esc | Close the viewer |
+| Left, Right on a voice message's waveform | Seek back or forward by five seconds |
+| Space or Enter on the speed button | Speed 1x, 1.5x, 2x |
+
 New conversation (Ctrl+N) is not offered: the backend contract has no way to
 start a conversation yet.
 

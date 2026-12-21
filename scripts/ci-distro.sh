@@ -22,13 +22,14 @@ RUST_TOOLCHAIN=${RUST_TOOLCHAIN:-stable}
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 # ---- package lists (docs/ci.md explains each) ----
-# Qt 6 base (Core, Gui, Network, DBus), Declarative (Quick, QML), SVG, Tools (qmake/lrelease,
+# Qt 6 base (Core, Gui, Network, DBus), Declarative (Quick, QML), SVG, Multimedia (the sound
+# devices of voice messages), Tools (qmake/lrelease,
 # moc comes with base), WebEngine (the sign-in window, linked by whinchat-gui). dbus for
 # libdbus-sys, sqlite for libsqlite3-sys (system library, not bundled), a C and C++ compiler
 # for cxx-qt and aws-lc-sys, GL/Vulkan headers for Qt's Gui link line.
 deb_packages="ca-certificates curl git build-essential pkg-config libdbus-1-dev libsqlite3-dev
   qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools qt6-svg-dev
-  qt6-webengine-dev qt6-webengine-dev-tools libgl1-mesa-dev libvulkan-dev
+  qt6-multimedia-dev qt6-webengine-dev qt6-webengine-dev-tools libgl1-mesa-dev libvulkan-dev
   dbus dbus-x11 gnome-keyring xz-utils"
 # QML modules for the unit tests (qmltestrunner needs the runtime modules).
 deb_gui_test_packages="qml6-module-qttest qml6-module-qtqml qml6-module-qtqml-models
@@ -37,7 +38,7 @@ deb_gui_test_packages="qml6-module-qttest qml6-module-qtqml qml6-module-qtqml-mo
   qml6-module-qtquick-window qml6-module-qtwebengine"
 rpm_packages="ca-certificates curl git gcc gcc-c++ make pkgconf-pkg-config dbus-devel sqlite-devel
   qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qttools-devel
-  qt6-qtwebengine-devel mesa-libGL-devel vulkan-headers dbus-daemon dbus-x11 gnome-keyring xz"
+  qt6-qtmultimedia-devel qt6-qtwebengine-devel mesa-libGL-devel vulkan-headers dbus-daemon dbus-x11 gnome-keyring xz"
 rpm_gui_test_packages="qt6-qtdeclarative-devel"
 
 os_id() { . /etc/os-release && echo "${ID}"; }

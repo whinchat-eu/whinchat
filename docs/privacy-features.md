@@ -10,7 +10,9 @@ entry "Lock" locks Whinchat at once:
 1. The window is covered by the lock screen. Open dialogs, the conversation in view and the
    chat view are closed. The window title no longer shows the unread number.
 2. The message list, the history of both panes, the search results, the member lists and the
-   link previews are emptied (in the core and in the QML models).
+   link previews are emptied (in the core and in the QML models). The pictures of the viewer
+   and the voice clips are dropped, a sound that plays stops, and a microphone that is open
+   closes with the recording discarded (`docs/media.md`).
 3. The keys are dropped from memory and zeroised: the key of the message cache and the keys of
    the encrypted drafts. The in-memory full-text index is scrubbed (texts overwritten with
    zeros) and replaced by an empty one. Nothing of the cache can be read until unlock.

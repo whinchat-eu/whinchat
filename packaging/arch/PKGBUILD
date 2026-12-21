@@ -13,7 +13,7 @@ _repo=https://github.com/whinchat-eu/whinchat
 license=('GPL-3.0-or-later')
 # Checked with readelf -d on the built binaries: Qt (Gui, Qml, WebEngineQuick) and sqlite are
 # linked dynamically; TLS and libdbus are built in (vendored), so no openssl or libdbus.
-depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-webengine' 'sqlite' 'dbus' 'gnome-keyring')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-multimedia' 'qt6-webengine' 'sqlite' 'dbus' 'gnome-keyring')
 makedepends=('cargo' 'gcc' 'pkgconf' 'qt6-tools' 'qt6-shadertools')
 optdepends=('keepassxc: Secret Service provider instead of gnome-keyring'
             'qt6-wayland: native Wayland window (otherwise X11 through XWayland)')

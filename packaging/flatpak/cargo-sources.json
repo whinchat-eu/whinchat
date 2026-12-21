@@ -5436,6 +5436,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/rusty-opus/rusty-opus-1.2.1.crate",
+        "sha256": "3255d1fe9772031f725ddb6207044332972ce62ec16f838fc41eeace8983fba8",
+        "dest": "cargo/vendor/rusty-opus-1.2.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"3255d1fe9772031f725ddb6207044332972ce62ec16f838fc41eeace8983fba8\", \"files\": {}}",
+        "dest": "cargo/vendor/rusty-opus-1.2.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/ryu/ryu-1.0.23.crate",
         "sha256": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f",
         "dest": "cargo/vendor/ryu-1.0.23"

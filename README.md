@@ -56,6 +56,10 @@ What exists today:
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+- Pictures, files and voice messages: a picture viewer (zoom, pan, next and previous, save as;
+  the picture is decoded in the sandboxed decoder only), a file gallery per conversation, and
+  voice messages that play and, with Matrix and Telegram, record (Opus in Ogg; the microphone
+  opens only after a click and a consent text). `docs/media.md`.
 - Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
   with a status on all accounts and an alarm mode that lets chosen people and words through
   do not disturb; all local (`docs/contacts-focus.md`).
@@ -179,7 +183,7 @@ gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
 ## Build and test
 
 Rust (edition 2024), a C++ compiler, Qt 6.5 or newer with Quick and Quick Controls
-(`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine` on Arch) and libdbus are needed.
+(`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-multimedia`, `qt6-webengine` on Arch) and libdbus are needed.
 Secret storage needs a running Secret Service (GNOME Keyring, KeePassXC and
 similar).
 
