@@ -90,6 +90,11 @@ pub mod fuzzing {
         let _ = decode::auth_state(&v["authorization_state"]);
         let _ = decode::connection_state(&v["state"]);
         let _ = decode::td_error(&v);
+        let _ = (
+            decode::poll(&v),
+            decode::poll(&v["poll"]),
+            decode::poll_id(&v),
+        );
         let _ = decode::td_error(&v["error"]);
         for m in [&v, &v["message"], &v["last_message"]] {
             if let Some(msg) = decode::message(m, Some(1), &names) {

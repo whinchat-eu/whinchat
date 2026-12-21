@@ -46,13 +46,13 @@ impl Core {
                 "filter": {"@type": "searchMessagesFilterPinned"}}),
             )
             .await?;
-        let st = self.st();
+        let mut st = self.st();
         let mut out: Vec<Message> = found["messages"]
             .as_array()
             .into_iter()
             .flatten()
             .take(MAX_PINS)
-            .filter_map(|m| Self::convert(&st, m))
+            .filter_map(|m| Self::convert(&mut st, m))
             .collect();
         // TDLib lists the newest first.
         out.sort_by_key(|m| m.id.0.parse::<i64>().unwrap_or(0));

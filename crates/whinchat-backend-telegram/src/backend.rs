@@ -11,8 +11,8 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
     DataFlow, DataSheet, Error, ErrorKind, Event, MAX_ATTACHMENT_BYTES, Mention, Message,
-    MessageId, OutgoingMessage, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
+    MessageId, NewPoll, OutgoingMessage, Presence, PrivacySettings, ReactionAction, Result,
+    SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
 use crate::core::{Core, Env, Timing};
@@ -117,6 +117,7 @@ impl Backend for TelegramBackend {
             replies: true,
             mentions: true,
             pins: true,
+            polls: true,
             reactions: privacy.feature_enabled(feature::REACTIONS),
             edit_messages: privacy.feature_enabled(feature::EDIT),
             delete_messages: privacy.feature_enabled(feature::EDIT),
@@ -323,6 +324,40 @@ impl Backend for TelegramBackend {
     ) -> BoxFuture<'a, Result<Vec<Message>>> {
         let core = self.core.clone();
         Box::pin(async move { core.pinned(account, conversation).await })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.create_poll(account, conversation, poll).await })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            core.vote_poll(account, conversation, message, options)
+                .await
+        })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.close_poll(account, conversation, message).await })
     }
 
     fn mark_read<'a>(

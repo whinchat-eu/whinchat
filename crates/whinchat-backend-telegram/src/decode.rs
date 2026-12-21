@@ -13,8 +13,8 @@ use serde_json::Value;
 use whinchat_protocol::content::kind_of;
 use whinchat_protocol::{
     AccountId, Attachment, AttachmentId, ConnectionState, Conversation, ConversationId,
-    ConversationKind, Error, ErrorKind, Mention, Message, MessageId, Presence, Reaction, ReplyRef,
-    Sender, sanitize_filename,
+    ConversationKind, Error, ErrorKind, Mention, Message, MessageId, Poll, PollOption, Presence,
+    Reaction, ReplyRef, Sender, sanitize_filename,
 };
 
 /// The `@type` of an object, `""` when it has none.
@@ -294,15 +294,65 @@ pub fn content(c: &Value) -> (String, Vec<Mention>, Vec<String>) {
         }
         "messageLocation" | "messageVenue" => ("[Location]".into(), Vec::new(), Vec::new()),
         "messageContact" => ("[Contact]".into(), Vec::new(), Vec::new()),
-        "messagePoll" => {
-            let q = c["poll"]["question"]["text"]
-                .as_str()
-                .or_else(|| c["poll"]["question"].as_str())
-                .unwrap_or("");
-            (format!("[Poll] {q}"), Vec::new(), Vec::new())
-        }
+        "messagePoll" => (
+            format!("[Poll] {}", text_of(&c["poll"]["question"])),
+            Vec::new(),
+            Vec::new(),
+        ),
         _ => ("[Unsupported message]".into(), Vec::new(), Vec::new()),
     }
+}
+
+/// A text that is a plain string (TDLib before 1.8.46) or a `formattedText`.
+fn text_of(v: &Value) -> &str {
+    v["text"].as_str().or_else(|| v.as_str()).unwrap_or("")
+}
+
+/// The most options of a poll read from TDLib.
+const MAX_POLL_OPTIONS: usize = 20;
+/// The longest question or option read, in characters.
+const MAX_POLL_TEXT: usize = 1_000;
+
+fn clip(s: &str) -> String {
+    s.chars().take(MAX_POLL_TEXT).collect()
+}
+
+/// A TDLib `poll` object as a [`Poll`]. The options are named by their position (what
+/// `setPollAnswer` takes). `None` for a poll without question or options.
+pub fn poll(p: &Value) -> Option<Poll> {
+    let question = clip(text_of(&p["question"]));
+    let options: Vec<PollOption> = p["options"]
+        .as_array()?
+        .iter()
+        .take(MAX_POLL_OPTIONS)
+        .enumerate()
+        .map(|(i, o)| PollOption {
+            id: i.to_string(),
+            text: clip(text_of(&o["text"])),
+            votes: num(&o["voter_count"])
+                .map_or(0, |n| u32::try_from(n.max(0)).unwrap_or(u32::MAX)),
+            mine: o["is_chosen"].as_bool().unwrap_or(false),
+        })
+        .collect();
+    if question.trim().is_empty() || options.is_empty() {
+        return None;
+    }
+    Some(Poll {
+        question,
+        options,
+        multiple: kind(&p["type"]) == "pollTypeRegular"
+            && p["type"]["allow_multiple_answers"]
+                .as_bool()
+                .unwrap_or(false),
+        closed: p["is_closed"].as_bool().unwrap_or(false),
+    })
+}
+
+/// The id TDLib gives a poll (what `updatePoll` names it by).
+pub fn poll_id(content: &Value) -> Option<i64> {
+    (kind(content) == "messagePoll")
+        .then(|| num(&content["poll"]["id"]))
+        .flatten()
 }
 
 /// The file a message carries, as TDLib describes it: the `file` objects of
@@ -478,6 +528,11 @@ pub fn message(
     let chat = num(&m["chat_id"])?;
     let (user, sender_chat) = sender_ids(&m["sender_id"]);
     let (text, mentions, _) = content(&m["content"]);
+    let poll = (kind(&m["content"]) == "messagePoll")
+        .then(|| poll(&m["content"]["poll"]))
+        .flatten();
+    // A poll shows as its card; the text is the question.
+    let text = poll.as_ref().map_or(text, |p| p.question.clone());
     let attachment_info: Vec<Attachment> = media(&m["content"])
         .map(|f| Attachment {
             id: attachment_id(id),
@@ -533,6 +588,7 @@ pub fn message(
         reply_to: reply,
         mentions,
         mentions_me,
+        poll,
         ..Message::default()
     })
 }
@@ -967,5 +1023,46 @@ mod tests {
         ));
         assert_eq!(s("something new"), AuthState::Unknown);
         assert!(AuthState::WaitCode.is_settled() && !AuthState::WaitParameters.is_settled());
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hostile_polls_are_bounded_or_refused() {
+        let many: Vec<Value> = (0..500)
+            .map(|i| json!({"text": format!("o{i}"), "voter_count": -5, "is_chosen": "yes"}))
+            .collect();
+        let p = poll(&json!({"question": "x".repeat(50_000), "options": many,
+            "type": {"@type": "pollTypeRegular", "allow_multiple_answers": 1}}))
+        .unwrap();
+        assert_eq!(p.options.len(), MAX_POLL_OPTIONS);
+        assert_eq!(p.question.chars().count(), MAX_POLL_TEXT);
+        assert!(p.options.iter().all(|o| o.votes == 0 && !o.mine));
+        assert!(!p.multiple, "only a real boolean counts");
+        let big =
+            poll(&json!({"question": "q", "options": [{"text": "a", "voter_count": u64::MAX}]}));
+        assert_eq!(big.unwrap().options[0].votes, 0);
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({"question": "q"}),
+            json!({"question": "q", "options": []}),
+            json!({"question": "", "options": [{"text": "a"}]}),
+            json!({"question": "q", "options": "abc"}),
+        ] {
+            assert!(poll(&bad).is_none(), "{bad}");
+        }
+        assert_eq!(
+            poll_id(&json!({"@type": "messagePoll", "poll": {"id": "77"}})),
+            Some(77)
+        );
+        assert_eq!(
+            poll_id(&json!({"@type": "messageText", "poll": {"id": 7}})),
+            None
+        );
     }
 }

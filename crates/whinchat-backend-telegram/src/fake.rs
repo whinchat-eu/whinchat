@@ -212,6 +212,40 @@ impl Fake {
         m
     }
 
+    /// A poll from Alice arrives in the chat.
+    pub fn incoming_poll(
+        &self,
+        chat: i64,
+        question: &str,
+        options: &[&str],
+        multiple: bool,
+    ) -> Value {
+        let mut w = self.world();
+        let id = w.fresh_id();
+        let poll_id = w.fresh_id();
+        let options: Vec<Value> = options
+            .iter()
+            .map(|o| {
+                json!({"@type": "pollOption", "text": {"@type": "formattedText", "text": o,
+                "entities": []}, "voter_count": 0, "vote_percentage": 0, "is_chosen": false})
+            })
+            .collect();
+        let m = with_message(
+            chat,
+            id,
+            ALICE,
+            false,
+            json!({"@type": "messagePoll", "poll": {"@type": "poll", "id": poll_id,
+                "question": {"@type": "formattedText", "text": question, "entities": []},
+                "options": options, "total_voter_count": 0, "is_anonymous": true,
+                "type": {"@type": "pollTypeRegular", "allow_multiple_answers": multiple},
+                "is_closed": false}}),
+        );
+        w.messages.entry(chat).or_default().push(m.clone());
+        w.push(&json!({"@type": "updateNewMessage", "message": m}));
+        m
+    }
+
     /// A message with a file arrives (the file stays on Telegram's side
     /// until `downloadFile`).
     pub fn incoming_media(&self, chat: i64, media: Media) -> Value {
@@ -426,7 +460,28 @@ impl World {
                 }
                 let temp = self.fresh_id() + 1; // local ids are not server ids
                 let input = &req["input_message_content"];
-                let mut m = if input["@type"] == "inputMessageDocument" {
+                let mut m = if input["@type"] == "inputMessagePoll" {
+                    let poll_id = self.fresh_id();
+                    let options: Vec<Value> = input["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|o| {
+                            json!({"@type": "pollOption", "text": o, "voter_count": 0,
+                            "vote_percentage": 0, "is_chosen": false})
+                        })
+                        .collect();
+                    with_message(
+                        chat,
+                        temp,
+                        ME,
+                        true,
+                        json!({"@type": "messagePoll", "poll": {"@type": "poll", "id": poll_id,
+                            "question": input["question"], "options": options,
+                            "total_voter_count": 0, "is_anonymous": input["is_anonymous"],
+                            "type": input["type"], "is_closed": false}}),
+                    )
+                } else if input["@type"] == "inputMessageDocument" {
                     // TDLib reads the file where it is, here and now.
                     let path = std::path::PathBuf::from(
                         input["document"]["path"].as_str().unwrap_or_default(),
@@ -478,6 +533,39 @@ impl World {
                 self.out_late(json!({"@type": "updateMessageSendSucceeded", "message": m,
                     "old_message_id": temp}));
                 Some(pending)
+            }
+            "setPollAnswer" | "stopPoll" => {
+                let chosen: Vec<i64> = req["option_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_i64)
+                    .collect();
+                let stop = t == "stopPoll";
+                let Some(m) = self.find(chat, mid) else {
+                    return Some(Self::error(400, "MESSAGE_ID_INVALID"));
+                };
+                if m["content"]["@type"] != "messagePoll" {
+                    return Some(Self::error(400, "MESSAGE_ID_INVALID"));
+                }
+                let poll = &mut m["content"]["poll"];
+                if stop {
+                    poll["is_closed"] = json!(true);
+                } else {
+                    let options = poll["options"].as_array_mut().unwrap();
+                    for (i, o) in options.iter_mut().enumerate() {
+                        let was = o["is_chosen"].as_bool().unwrap_or(false);
+                        let now = chosen.contains(&i64::try_from(i).unwrap_or(-1));
+                        let n = o["voter_count"].as_i64().unwrap_or(0) + i64::from(now)
+                            - i64::from(was);
+                        o["voter_count"] = json!(n.max(0));
+                        o["is_chosen"] = json!(now);
+                    }
+                }
+                let update = json!({"@type": "updatePoll", "poll": poll.clone()});
+                let reply = m.clone();
+                self.push(&update);
+                Some(reply)
             }
             "editMessageText" => {
                 let body = req["input_message_content"]["text"].clone();
