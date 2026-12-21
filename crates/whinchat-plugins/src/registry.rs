@@ -46,8 +46,8 @@ pub fn scan(dir: &Path) -> (Vec<LoadedPlugin>, Vec<ScanError>) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (ok, bad),
         Err(e) => {
             bad.push(ScanError {
-                folder: String::new(),
-                reason: format!("plugin folder: {e}"),
+                folder: "(the plugin folder itself)".into(),
+                reason: e.to_string(),
             });
             return (ok, bad);
         }
