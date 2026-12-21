@@ -39,9 +39,6 @@ fi
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct HEAD)}
-# Qt's resource compiler (rcc) stores the modification time of every embedded file; this
-# fixes it for the files cxx-qt-build writes while building (the qmldir and the like).
-export QT_RCC_SOURCE_DATE_OVERRIDE=$SOURCE_DATE_EPOCH
 export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 rustc -Vv | sed 's/^/rustc: /' | head -3

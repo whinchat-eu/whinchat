@@ -103,6 +103,47 @@ bytes, in which case compare the `tar` stream with `zcat file | sha256sum`). `ex
 and `export-subst` attributes would change the archive; there are none. Release binaries are
 not part of this (see `docs/packaging.md`: the packages build from the tarball).
 
+### Reproducible builds (binaries)
+
+`scripts/repro-check.sh` builds the five release binaries twice, from `git archive HEAD` in two
+directories with different names and lengths (`--locked`, the commit's `SOURCE_DATE_EPOCH`,
+`CARGO_INCREMENTAL=0`, `--remap-path-prefix` for the sources, the registry and the toolchain,
+`-ffile-prefix-map` for C and C++), and compares the SHA-256 sums. CI runs it weekly and on
+`main`/`dev` as a warning that never blocks (`.github/workflows/reproducible.yml`; on a
+difference both builds are kept as the artifact `repro-binaries`). The packages are built from
+the source tarball by the packagers; this check is about whether anyone can rebuild what we
+tested.
+
+Result of the first run (rustc 1.100.1, GCC and Qt 6.12 of an Arch machine, two directories,
+release profile): **four of five binaries are bit-identical** (`whinchat-host`,
+`whinchat-decoder`, `whinchat-plugin-host`, `whinchat-cli`, so the sandboxed processes and
+the command line client reproduce); **`whinchat` (the GUI) is not**: same size, about 66 000
+bytes differ. The causes, found by comparing the two files:
+
+1. **Order of the Qt libraries (the main cause).** `cxx-qt-build` 0.10.0 keeps the Qt modules in
+   a `HashSet<String>` and hands them to `QtBuild::new(qt_modules.iter().cloned().collect())`
+   (`src/lib.rs`, in `CxxQtBuilder::build`). The iteration order of a `HashSet` is random per
+   process, so the `DT_NEEDED` order of `libQt6Gui`, `libQt6Qml`, `libQt6Core`,
+   `libQt6WebEngineQuick` changes from build to build, and with it the order of the dynamic
+   symbols, the PLT and the string tables. This is independent of the build path: it happens
+   in two builds in the same directory too. Sorting the vector before `QtBuild::new` (checked
+   with a patched copy of the crate through `[patch.crates-io]` in a scratch checkout, not
+   committed) gives the same library order in both builds, and the differences shrink from about
+   66 000 bytes to 23. Needed: the one-line fix upstream (or a vendored patch of the crate,
+   which touches `Cargo.lock` and the Flatpak crate list: not done here).
+2. **A timestamp in the embedded resources.** Qt's `rcc` stores the modification time of every
+   file in the compiled-in resource tree. With `SOURCE_DATE_EPOCH` set the time of the sources
+   is fixed, but one entry (3 bytes in `.rodata`) still holds the time of the build; it is a file
+   that the build writes itself (probably a `qmldir`/type registration file that cxx-qt-build
+   generates in `OUT_DIR`). Its 3 bytes change the GNU build-id, which is the other 20 bytes. Not
+   found: which file, and a way to fix its time from outside (`QT_RCC_SOURCE_DATE_OVERRIDE` was
+   tried and did not remove it).
+
+Known and fine: the build paths. With the remapping above no path of the build directory is
+left in any of the five binaries (the strings of the two builds differ in nothing else). Built
+without remapping the binaries would differ in the paths, so a reproducible release needs the
+same flags; `scripts/repro-check.sh` shows them.
+
 ### SBOM (CycloneDX)
 
 ```sh
@@ -229,3 +270,4 @@ gh release create vX --prerelease --verify-tag --title "Whinchat X" --notes-file
 - [ ] `scripts/make-release-artifacts.sh X`, signatures verified
 - [ ] GitHub release (pre-release flag for alpha/beta), assets uploaded
 - [ ] `PKGBUILD` checksum, Flatpak git source, committed
+- [ ] SBOM made before signing (`scripts/make-sbom.sh X --out dist`), its archive and the signature attached
