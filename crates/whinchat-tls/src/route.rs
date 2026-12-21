@@ -37,6 +37,22 @@ pub struct ProxyTarget {
     pub credentials: Option<(String, String)>,
 }
 
+impl ProxyTarget {
+    /// The host (an IPv6 address without brackets) and the port of the proxy, for a transport
+    /// that wants them apart. `None` when the address does not parse: the caller must not
+    /// connect then.
+    #[must_use]
+    pub fn host_port(&self) -> Option<(String, u16)> {
+        let url = Url::parse(&self.url).ok()?;
+        let host = match url.host()? {
+            url::Host::Domain(d) => d.to_string(),
+            url::Host::Ipv4(a) => a.to_string(),
+            url::Host::Ipv6(a) => a.to_string(),
+        };
+        Some((host, url.port_or_known_default()?))
+    }
+}
+
 impl std::fmt::Debug for ProxyTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never the credentials, never in a log.
