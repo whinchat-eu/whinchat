@@ -23,7 +23,9 @@ drafts, the contact book, the traffic log, profile directories. An import makes 
 not there yet **placeholders, signed out**: no sign-in data ever comes from a file.
 
 Not in the file, as before: rules, snippets, focus profiles, alarms, the contact book, the
-panic-lock choices, the update-check opt-in. A file does not switch on anything that sends data.
+panic-lock choices, the update-check opt-in. A file does not switch on anything that sends data. A setting it makes less private (external
+content that loads by itself, notifications that show their text, no quantum-safe requirement)
+is marked `loosened` in the preview, like such an account choice.
 
 ## Writing an encrypted file
 

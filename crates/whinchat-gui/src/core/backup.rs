@@ -308,11 +308,11 @@ fn unknown_entries(v: &Value, known_gui: &Value) -> (usize, Vec<String>) {
         v.get("gui").and_then(Value::as_object),
         known_gui.as_object(),
     ) {
-        // `alarm` and `focus` are known but never imported: they count as ignored too.
-        for k in o
-            .keys()
-            .filter(|k| !known.contains_key(*k) || matches!(k.as_str(), "alarm" | "focus"))
-        {
+        // What an export never holds is known but never imported: it counts as ignored too.
+        for k in o.keys().filter(|k| {
+            !known.contains_key(*k)
+                || matches!(k.as_str(), "alarm" | "focus" | "comfort" | "windows")
+        }) {
             note("gui", k);
         }
     }
@@ -556,6 +556,37 @@ fn find_match(current: &[AccountMeta], taken: &[usize], fa: &FileAccount) -> Opt
         })
 }
 
+/// The settings (JSON keys) an import would make less private: external content that loads
+/// by itself, notifications that show their text, connections that need no quantum-safe
+/// key exchange. The file cannot switch on anything that sends data unseen.
+fn loosened_settings(cur: &Settings, new: &Settings) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if cur.require_quantum_safe && !new.require_quantum_safe {
+        out.push("requireQuantumSafe");
+    }
+    if cur.load_external_on_click && !new.load_external_on_click {
+        out.push("loadExternalOnClick");
+    }
+    if cur.notification_hide_content && !new.notification_hide_content {
+        out.push("notificationHideContent");
+    }
+    let areas = cur
+        .notifications
+        .areas
+        .keys()
+        .chain(new.notifications.areas.keys());
+    if std::iter::once("")
+        .chain(areas.map(String::as_str))
+        .any(|a| {
+            cur.notifications.for_area(a).hide_content
+                && !new.notifications.for_area(a).hide_content
+        })
+    {
+        out.push("notifications");
+    }
+    out
+}
+
 /// Works out what importing `file` into the current state changes.
 /// `fresh_profile` hands out the (unused) profile name of a new placeholder.
 pub fn plan(
@@ -577,6 +608,7 @@ pub fn plan(
     };
     let (old, new) = (cur_settings.to_value(), file_settings.to_value());
     if let (Some(o), Some(n)) = (old.as_object(), new.as_object()) {
+        let loose = loosened_settings(cur_settings, &file_settings);
         for (k, nv) in n {
             let ov = o.get(k).unwrap_or(&Value::Null);
             if ov != nv {
@@ -586,7 +618,12 @@ pub fn plan(
                     change: Change::Changed,
                     from: shown(ov),
                     to: shown(nv),
-                    fields: String::new(),
+                    // Less private than before: said on its own, as for an account.
+                    fields: if loose.contains(&k.as_str()) {
+                        "loosened".into()
+                    } else {
+                        String::new()
+                    },
                 });
             }
         }
@@ -1350,6 +1387,49 @@ mod tests {
     }
 
     #[test]
+    fn the_preview_flags_settings_that_a_file_makes_less_private() {
+        let (mut s, st) = sample();
+        s.require_quantum_safe = true;
+        s.load_external_on_click = true;
+        s.notification_hide_content = true;
+        s.notifications.all.hide_content = true;
+        let flagged = |change: &dyn Fn(&mut Settings)| -> Vec<String> {
+            let mut file = parse(&export(&s, &st), None).unwrap();
+            change(&mut file.settings);
+            let p = plan((&s, &st), &file, &mut counter());
+            p.items
+                .iter()
+                .filter(|i| i.group == "settings" && i.fields == "loosened")
+                .map(|i| i.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            flagged(&|f| f.require_quantum_safe = false),
+            ["require-quantum-safe"]
+        );
+        assert_eq!(
+            flagged(&|f| f.load_external_on_click = false),
+            ["load-external-on-click"]
+        );
+        assert_eq!(
+            flagged(&|f| f.notification_hide_content = false),
+            ["notification-hide-content"]
+        );
+        assert_eq!(
+            flagged(&|f| f.notifications.all.hide_content = false),
+            ["notifications"]
+        );
+        // Tightening, or a change of something harmless, is a change but not flagged.
+        assert!(flagged(&|f| f.theme = "dark".into()).is_empty());
+        let mut loose = s.clone();
+        loose.load_external_on_click = false;
+        let file = parse(&export(&s, &st), None).unwrap();
+        let p = plan((&loose, &st), &file, &mut counter());
+        let item = p.items.iter().find(|i| i.name == "load-external-on-click");
+        assert!(item.is_some_and(|i| i.fields.is_empty()));
+    }
+
+    #[test]
     fn a_file_never_switches_unprotected_connections_on() {
         let (s, st) = sample();
         let mut file = parse(&export(&s, &st), None).unwrap();
@@ -1610,6 +1690,10 @@ mod tests {
         assert_eq!(info.version, 1);
         // extra, other, newPref, alarm (known but never imported), na\nme, token, password.
         assert_eq!(info.unknown, 7);
+        // What an export never holds counts as ignored, like the alarm does.
+        let text = r#"{"format":"whinchat-settings","version":1,
+            "gui":{"focus":{},"comfort":{},"windows":{},"theme":"dark"}}"#;
+        assert_eq!(parse_with_info(text, None).unwrap().1.unknown, 3);
         assert!(info.unknown_names.contains(&"file.extra".to_string()));
         assert!(info.unknown_names.contains(&"accounts.token".to_string()));
         assert!(
