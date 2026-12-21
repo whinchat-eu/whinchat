@@ -296,20 +296,14 @@ fn telegram_proxy(options: &BTreeMap<String, String>) -> whinchat_backend_telegr
     let env = |name: &str| std::env::var(name).ok();
     match NetConf::from_options(options).transport_proxy(credentials.as_deref(), &env) {
         Ok(None) => ProxyPolicy::Direct,
-        Ok(Some(target)) => {
-            let hostport = target.url.split_once("://").map_or("", |(_, rest)| rest);
-            match hostport
-                .rsplit_once(':')
-                .map(|(h, p)| (h, p.parse::<u16>()))
-            {
-                Some((host, Ok(port))) => ProxyPolicy::Http {
-                    host: host.to_string(),
-                    port,
-                    credentials: target.credentials.map(|(u, p)| (u, Secret::new(p))),
-                },
-                _ => ProxyPolicy::Blocked,
-            }
-        }
+        Ok(Some(target)) => match target.host_port() {
+            Some((host, port)) => ProxyPolicy::Http {
+                host,
+                port,
+                credentials: target.credentials.map(|(u, p)| (u, Secret::new(p))),
+            },
+            None => ProxyPolicy::Blocked,
+        },
         Err(_) => ProxyPolicy::Blocked,
     }
 }
@@ -498,6 +492,13 @@ mod tests {
             } => {
                 assert_eq!((host.as_str(), port), ("proxy.example.invalid", 3128));
                 assert!(credentials.is_none());
+            }
+            other => panic!("expected an HTTP proxy, got {other:?}"),
+        }
+        // An IPv6 address goes to the library without its brackets.
+        match telegram_proxy(&opts(&[("proxy", "http://[::1]:3128")])) {
+            ProxyPolicy::Http { host, port, .. } => {
+                assert_eq!((host.as_str(), port), ("::1", 3128));
             }
             other => panic!("expected an HTTP proxy, got {other:?}"),
         }

@@ -136,13 +136,8 @@ impl State {
         self.slot(account).map_or(0, |slot| {
             slot.conversations
                 .iter()
-                .filter(|c| members.contains(&c.id.0) && !c.muted)
-                .map(|c| {
-                    self.unread
-                        .get(&conv_key(account, &c.id.0))
-                        .copied()
-                        .unwrap_or(0)
-                })
+                .filter(|c| members.contains(&c.id.0))
+                .map(|c| self.counted_unread(account, c))
                 .sum()
         })
     }

@@ -67,6 +67,10 @@ impl Inner {
                 Ok(i) => i,
                 Err(e) => return inner.update(|s| s.sso_known(seq, false, Err(e.kind()))),
             };
+            // Behind IPC the answer is empty until the process has connected.
+            if let Err(e) = instance.refresh_capabilities().await {
+                return inner.update(|s| s.sso_known(seq, false, Err(e.kind())));
+            }
             let usable = instance.capabilities().sso_sign_in;
             let result = if usable {
                 instance.sso_options().await.map_err(|e| e.kind())
@@ -81,14 +85,19 @@ impl Inner {
         let Some(fresh) = self.fresh_instance(backend, server) else {
             return;
         };
-        if !fresh.instance.capabilities().sso_sign_in {
-            self.update(|s| s.sign_in_failed(ErrorKind::Unsupported));
-            let inner = self.clone();
-            self.spawn(async move { inner.discard(&fresh).await });
-            return;
-        }
         let inner = self.clone();
         let handle = self.spawn(async move {
+            // Behind IPC the capabilities are empty until the process has connected.
+            let kind = match fresh.instance.refresh_capabilities().await {
+                Err(e) => Some(e.kind()),
+                Ok(()) if !fresh.instance.capabilities().sso_sign_in => {
+                    Some(ErrorKind::Unsupported)
+                }
+                Ok(()) => None,
+            };
+            if let Some(kind) = kind {
+                return inner.sign_in_failed(&fresh, kind).await;
+            }
             inner.run_sso(fresh, provider, SSO_TIMEOUT).await;
         });
         super::lock(&self.tasks).sign_in = Some(handle);

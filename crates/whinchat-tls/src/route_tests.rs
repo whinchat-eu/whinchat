@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::netconf::{NetConf, ProxyMode};
-use crate::route::{Route, RouteError, no_proxy_matches};
+use crate::route::{ProxyTarget, Route, RouteError, no_proxy_matches};
 
 fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
     let map: HashMap<&str, &str> = pairs.iter().copied().collect();
@@ -232,4 +232,32 @@ fn a_transport_with_its_own_connections_gets_one_plain_proxy() {
         Err(RouteError::Setting)
     );
     assert_eq!(NetConf::default().transport_proxy(None, &env), Ok(None));
+}
+
+#[test]
+fn the_host_and_port_of_a_proxy_come_apart_without_brackets_or_a_slash() {
+    let target = |url: &str| ProxyTarget {
+        url: url.into(),
+        credentials: None,
+    };
+    let hp = |url: &str| target(url).host_port();
+    assert_eq!(
+        hp("http://proxy.example.invalid:3128"),
+        Some(("proxy.example.invalid".into(), 3128))
+    );
+    assert_eq!(hp("http://[::1]:3128"), Some(("::1".into(), 3128)));
+    assert_eq!(
+        hp("http://192.0.2.7:8080/"),
+        Some(("192.0.2.7".into(), 8080))
+    );
+    // Whatever the environment says is normalised before it gets here; garbage still fails closed.
+    assert_eq!(hp("not a url"), None);
+    assert_eq!(hp("http://:3128"), None);
+    let env =
+        |name: &str| (name == "HTTPS_PROXY").then(|| "http://[2001:db8::1]:3128/".to_string());
+    let t = NetConf::default()
+        .transport_proxy(None, &env)
+        .unwrap()
+        .unwrap();
+    assert_eq!(t.host_port(), Some(("2001:db8::1".into(), 3128)));
 }

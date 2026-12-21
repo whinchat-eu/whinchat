@@ -17,6 +17,9 @@ pub struct ConvoBits {
     /// The root of the thread the message answers in (`None` for the root itself).
     pub thread_root: Option<String>,
     pub poll: Option<Poll>,
+    /// The message is a poll, a voice note or only a file: the text of an edit has nothing to
+    /// replace there, so the interface offers no edit (`"editable": false` in the row).
+    pub no_edit: bool,
 }
 
 pub fn poll_json(p: &Poll) -> Value {
@@ -42,16 +45,30 @@ impl ConvoBits {
                 .map(|r| r.0.clone())
                 .filter(|r| !r.is_empty()),
             poll: m.poll.clone().filter(|_| !m.deleted),
+            no_edit: m.poll.is_some()
+                || (m.text.trim().is_empty()
+                    && (!m.attachments.is_empty() || !m.attachment_info.is_empty()))
+                || m.attachment_info
+                    .iter()
+                    .any(|a| super::media::is_voice(a.kind, &a.mime, &a.name)),
         }
     }
 
     /// The JSON role of the row; `""` for a plain message. `replies` is how many shown
     /// messages answer in the thread this message roots.
     pub fn json(&self, replies: usize) -> String {
-        if !self.mentions_me && self.thread_root.is_none() && self.poll.is_none() && replies == 0 {
+        if !self.mentions_me
+            && self.thread_root.is_none()
+            && self.poll.is_none()
+            && replies == 0
+            && !self.no_edit
+        {
             return String::new();
         }
         let mut v = json!({"mentionsMe": self.mentions_me, "replies": replies});
+        if self.no_edit {
+            v["editable"] = json!(false);
+        }
         if let Some(r) = &self.thread_root {
             v["threadRoot"] = json!(r);
         }

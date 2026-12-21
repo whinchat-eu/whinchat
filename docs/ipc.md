@@ -228,7 +228,10 @@ A supervisor is a `Link` that hands over the stream of the newest process;
   weaker settings than the person chose. (Presence is the service's state and is
   not replayed; the interface sets it again when it sees the reconnect.)
 - The synchronous methods `id`, `capabilities`, `data_sheet` answer from the
-  handshake snapshot; `refresh_static` fetches them again.
+  handshake snapshot (nothing before the first connection);
+  `refresh_static` (the trait's `refresh_capabilities`) fetches them again. The
+  GUI calls it before it reads the capabilities of a fresh instance, after
+  every `Connected` event and after every `set_privacy`.
 
 ## Supervisor
 

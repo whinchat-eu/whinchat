@@ -273,6 +273,67 @@ fn mentions_of_the_account_are_kept_and_listed_newest_first() {
 }
 
 #[test]
+fn the_search_reads_the_text_not_the_source_syntax() {
+    let rig = Rig::new("cache-plain-search");
+    let c = rig.open();
+    c.store_messages(
+        "a:1",
+        &[msg(
+            "1",
+            "c1",
+            r"**server\_down** \[URGENT\] please **confirm**",
+            T0,
+        )],
+    );
+    let first = |q: &str| {
+        let (found, _) = c.search(q, &Filters::default(), 10);
+        found
+            .hits
+            .into_iter()
+            .map(|h| h.snippet)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(first("server_down").len(), 1);
+    assert_eq!(first("\"please confirm\"").len(), 1);
+    let hit = &first("urgent")[0];
+    assert!(!hit.contains('*') && !hit.contains('\\'), "{hit}");
+}
+
+#[test]
+fn polls_and_pins_are_not_kept_so_no_old_vote_is_shown_offline() {
+    let rig = Rig::new("cache-no-polls");
+    let c = rig.open();
+    let poll = whinchat_protocol::Poll {
+        question: "Lunch?".into(),
+        ..whinchat_protocol::Poll::default()
+    };
+    let mut m = msg("1", "c1", "Lunch?", T0);
+    m.poll = Some(poll.clone());
+    c.store_messages("a:1", &[m]);
+    let changed = Event::PollChanged {
+        conversation: ConversationId("c1".into()),
+        message: MessageId("1".into()),
+        poll,
+    };
+    c.apply_event("a:1", &changed);
+    c.apply_event(
+        "a:1",
+        &Event::PinsChanged {
+            conversation: ConversationId("c1".into()),
+            pinned: vec![MessageId("1".into())],
+        },
+    );
+    drop(c);
+    let shown = rig.open().messages("a:1", "c1", 10);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].text, "Lunch?");
+    assert!(
+        shown[0].poll.is_none(),
+        "a cached poll shows as its question"
+    );
+}
+
+#[test]
 fn a_flipped_byte_is_reported_and_the_rest_stays_readable() {
     let rig = Rig::new("cache-tamper");
     let c = rig.open();

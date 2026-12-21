@@ -153,6 +153,11 @@ pub(super) fn blank(s: &mut Snapshot) {
     s.second.clear();
     s.jump_message.clear();
     s.members_json.clear();
+    // Names of spaces and rooms, the emoji of a verification, the state of a key backup.
+    s.spaces_json.clear();
+    s.sso_json.clear();
+    s.verify_json.clear();
+    s.key_backup_json.clear();
     s.current_has_older = false;
     s.current_loading_older = false;
 }

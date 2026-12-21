@@ -1107,3 +1107,20 @@ async fn a_silent_process_is_declared_dead_after_three_missed_pings() {
     );
     assert_eq!(r.accounts().await.unwrap_err().kind(), ErrorKind::Network);
 }
+
+#[tokio::test]
+async fn capabilities_are_empty_before_the_handshake_and_refresh_waits_for_it() {
+    let (link, streams) = test_link();
+    let r = RemoteBackend::new(opts(), link, None);
+    assert_eq!(r.capabilities(), Capabilities::default());
+    let (a, b) = UnixStream::pair().unwrap();
+    tokio::spawn(serve_with(
+        Arc::new(FakeBackend::default()),
+        b,
+        ServeOptions::default(),
+    ));
+    streams.send(Box::new(a)).unwrap();
+    // The trait method answers once the process has connected.
+    Backend::refresh_capabilities(&r).await.unwrap();
+    assert_eq!(r.capabilities(), FakeBackend::caps());
+}

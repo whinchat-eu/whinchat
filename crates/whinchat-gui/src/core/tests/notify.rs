@@ -100,6 +100,21 @@ async fn a_message_of_someone_else_shows_the_conversation_and_the_text() {
 }
 
 #[tokio::test]
+async fn a_notification_shows_what_the_message_says_not_its_source_syntax() {
+    let r = rig("notify-plain").await;
+    r.fake.emit(incoming(
+        "c2",
+        "n1",
+        r"Meeting **moved**, see [the plan](https://x.invalid/p) \[URGENT\] server\_down",
+    ));
+    until_ok("notified", || !r.sink.sent().is_empty()).await;
+    assert_eq!(
+        r.sink.sent()[0].body,
+        "Meeting moved, see the plan (https://x.invalid/p) [URGENT] server_down"
+    );
+}
+
+#[tokio::test]
 async fn a_restarted_backend_process_replaying_events_does_not_notify_again() {
     let r = rig("notify-replay").await;
     r.fake.emit(incoming("c2", "n1", "first"));

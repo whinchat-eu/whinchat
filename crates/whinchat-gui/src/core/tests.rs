@@ -30,6 +30,7 @@ mod ai;
 mod cache;
 mod calendar;
 mod calendar_edit;
+mod capsrefresh;
 mod comfort;
 mod convo;
 mod focus;
@@ -915,6 +916,9 @@ struct Fake {
     sso_options: Mutex<whinchat_protocol::SsoOptions>,
     sso_redirect: Mutex<Option<String>>,
     caps: Mutex<Capabilities>,
+    /// Plays a backend behind IPC: the capabilities it reports until `refresh_capabilities` is
+    /// called (`Capabilities::default()` before the handshake). `None` answers `caps` live.
+    caps_snapshot: Mutex<Option<Capabilities>>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
     policy: Mutex<SecurityPolicy>,
@@ -998,6 +1002,7 @@ impl Fake {
             sso_options: Mutex::new(whinchat_protocol::SsoOptions::default()),
             sso_redirect: Mutex::new(None),
             caps: Mutex::new(all_caps()),
+            caps_snapshot: Mutex::new(None),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
             policies: Mutex::new(Vec::new()),
@@ -1078,7 +1083,13 @@ impl Backend for Fake {
         "corp"
     }
     fn capabilities(&self) -> Capabilities {
-        *self.caps.lock().unwrap()
+        (*self.caps_snapshot.lock().unwrap()).unwrap_or_else(|| *self.caps.lock().unwrap())
+    }
+    fn refresh_capabilities(&self) -> BoxFuture<'_, Result<()>> {
+        if let Some(s) = self.caps_snapshot.lock().unwrap().as_mut() {
+            *s = *self.caps.lock().unwrap();
+        }
+        Box::pin(async { Ok(()) })
     }
     fn data_sheet(&self) -> DataSheet {
         sheet()

@@ -3,6 +3,7 @@
 use whinchat_protocol::{ConversationKind, Message, Presence};
 
 use super::{Msg, State, conv_key};
+use crate::core::markdown;
 use crate::core::notify::Incoming;
 
 impl State {
@@ -26,7 +27,8 @@ impl State {
             title: conv.map_or_else(|| sender.clone(), |c| self.display_title(c)),
             sender,
             sender_id: m.sender.id.as_ref().map_or_default(|i| i.0.clone()),
-            text: Msg::from_message(m).text,
+            // What the person reads, not the source syntax: notification, alarm and rules see this.
+            text: markdown::strip(&Msg::from_message(m).text),
             group: conv.is_some_and(|c| {
                 matches!(c.kind, ConversationKind::Group | ConversationKind::Channel)
             }),

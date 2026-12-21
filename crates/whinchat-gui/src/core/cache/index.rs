@@ -22,6 +22,12 @@ const MAX_QUERY_TERMS: usize = 8;
 const SNIPPET_BEFORE: usize = 40;
 const SNIPPET_AFTER: usize = 100;
 
+/// What a person reads of a stored message: its source syntax (`**bold**`, `\_`) would
+/// split words and break phrases for the search.
+fn plain(text: &str) -> String {
+    crate::core::markdown::strip(text)
+}
+
 struct Doc {
     conv: u32,
     msg: CachedMsg,
@@ -308,7 +314,7 @@ impl Index {
             change = Change::Replaced;
         }
         let did = u32::try_from(self.docs.len()).expect("fewer than 4 billion messages");
-        let mut words: Vec<String> = text::tokens(&msg.text)
+        let mut words: Vec<String> = text::tokens(&plain(&msg.text))
             .into_iter()
             .map(|t| t.norm)
             .collect();
@@ -737,7 +743,7 @@ impl Index {
             }
             let mut phrase_bonus = 0.0;
             if !phrases.is_empty() {
-                let toks = text::tokens(&m.text);
+                let toks = text::tokens(&plain(&m.text));
                 if !phrases.iter().all(|p| has_phrase(&toks, p)) {
                     continue;
                 }
@@ -781,9 +787,10 @@ impl Index {
             .into_iter()
             .filter_map(|(score, _, did)| {
                 let d = self.doc(did)?;
-                let toks = text::tokens(&d.msg.text);
-                let mut snip = snippet(&d.msg.text, &toks, &words);
-                if d.msg.text.is_empty() {
+                let shown = plain(&d.msg.text);
+                let toks = text::tokens(&shown);
+                let mut snip = snippet(&shown, &toks, &words);
+                if shown.is_empty() {
                     snip = String::new();
                     escape_into(&mut snip, &d.msg.attachments.join(", "));
                 }

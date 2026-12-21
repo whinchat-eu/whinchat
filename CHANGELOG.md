@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that does not fit instead of sending it without the formatting, and Telegram refuses more
   than 500 entities instead of cutting mentions; an OpenPGP edit encrypts the same text as a
   send.
+- Final bug hunt (Rust side): single sign-on and the capabilities that a backend reports after
+  its handshake (Talk, privacy dependent features) now reach the interface when the backend
+  runs in its own process; a space counts unread like the account does; the panic lock also
+  hides spaces and the sign-in, verification and key backup views; notifications, alarm words,
+  rules, "@ me" and pin snippets and the search use the text people read, not its Markdown
+  source; a poll, a voice note or a bare file is not offered for editing; the settings import
+  marks settings it makes less private; Telegram gets an IPv6 proxy host without brackets.
 
 ### Added
 

@@ -401,13 +401,23 @@ impl Inner {
         }
         let room = room_of(client, conversation)?;
         self.know_event(&room, s, &message.0).await?;
-        let own = lock(&self.timeline)
+        let (own, text_event) = lock(&self.timeline)
             .get(&message.0)
-            .is_some_and(|m| m.from_me && !m.deleted);
+            .map_or((false, false), |m| {
+                (m.from_me && !m.deleted, text_message(m))
+            });
         if !own {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
                 "Only your own messages can be edited",
+            ));
+        }
+        if !text_event {
+            // A replacement text on a poll or a file event would show nowhere, and our
+            // own copy would differ from the room's.
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Only text messages can be edited",
             ));
         }
         let ids = mention_ids(edit)?;
@@ -1076,6 +1086,11 @@ pub(crate) fn message_content(msg: &OutgoingMessage) -> Result<Value> {
     Ok(content)
 }
 
+/// Whether the event is a text one: a poll or a file (a voice note too) is not edited.
+fn text_message(m: &whinchat_protocol::Message) -> bool {
+    m.poll.is_none() && m.attachments.is_empty() && m.attachment_info.is_empty()
+}
+
 /// The Matrix ids of the mentions of a message, checked against its text.
 fn mention_ids(msg: &OutgoingMessage) -> Result<Vec<String>> {
     let chars = msg.text.chars().count();
@@ -1121,6 +1136,25 @@ async fn bootstrap_cross_signing(client: &Client, user_id: &str, password: &str)
 mod tests {
     use super::*;
     use whinchat_protocol::{AccountId, Mention};
+
+    #[test]
+    fn only_text_events_are_edited() {
+        use whinchat_protocol::{Attachment, Message, Poll};
+        assert!(text_message(&Message::default()));
+        let poll = Message {
+            poll: Some(Poll::default()),
+            ..Message::default()
+        };
+        let file = Message {
+            attachment_info: vec![Attachment::default()],
+            ..Message::default()
+        };
+        let names = Message {
+            attachments: vec!["voice.ogg".into()],
+            ..Message::default()
+        };
+        assert!(![poll, file, names].iter().any(text_message));
+    }
 
     fn msg(text: &str, mentions: Vec<(usize, usize, &str)>) -> OutgoingMessage {
         OutgoingMessage {
