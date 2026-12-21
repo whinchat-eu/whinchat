@@ -258,6 +258,7 @@ impl<E: MediaEngine> MediaServer<E> {
                     .map_err(|_| fail(MediaError::BadCandidate))?,
             },
             Command::RestartIce { .. } => Input::RestartIce,
+            Command::LocalGatheringDone { .. } => Input::LocalGatheringDone,
             Command::Open { .. } | Command::Close { .. } | Command::Shutdown => return Ok(None),
         }))
     }

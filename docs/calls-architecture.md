@@ -111,7 +111,7 @@ format, strings against length and charset, sessions against `MAX_SESSIONS`).
 Commands to the process: `Open`, `CreateOffer`, `CreateAnswer`, `SetRemote`,
 `AddRemoteCandidate`, `EndOfRemoteCandidates`, `SetMute`, `SetVideoEnabled`, `Frame`,
 `NetOpened`, `NetFailed`, `NetRecv`, `NetClosed`, `GetStats`, `Close`, `Shutdown`, and, appended
-for the network pump, `AddLocalCandidate` and `RestartIce`. Events from the process: `Ready`, `Sdp`, `LocalCandidate`, `EndOfLocalCandidates`, `State`,
+for the network pump, `AddLocalCandidate`, `RestartIce` and `LocalGatheringDone`. Events from the process: `Ready`, `Sdp`, `LocalCandidate`, `EndOfLocalCandidates`, `State`,
 `Security`, `Frame`, `Stats`, `NetOpen`, `NetSend`, `NetClose`, `Error`.
 
 `AddLocalCandidate { session, socket, candidate }` is how the interface hands the engine a local
@@ -123,9 +123,12 @@ Datagrams whose source is that candidate's address leave as `Event::NetSend` on 
 candidate's address*. The engine signals the candidate to the peer with `Event::LocalCandidate`
 like every other one, so the hub does not need a second path. A server-reflexive candidate
 names the socket of its base. Under `relay_only` the engine refuses anything but relayed
-candidates (`PolicyViolation`). `RestartIce { session }` is for a changed network: the engine
+candidates (`PolicyViolation`). `LocalGatheringDone { session }` tells the process that the pump
+has no more to add: only then (and when its own sockets are done) does the process send
+`EndOfLocalCandidates`, so a session with STUN or TURN servers does not claim the end of its
+candidates before the relayed ones are in. `RestartIce { session }` is for a changed network: the engine
 asks for fresh sockets, drops the old ones' candidates and answers with a new offer.
-The protocol version is 2 since these two were added.
+The protocol version is 2 since these three were added (and `MediaError::Unsupported`).
 
 Remote SDP and candidates are **validated before an engine sees them** (`sdp.rs`): size and line
 limits, only `UDP/TLS/RTP/SAVPF`, a DTLS fingerprint is mandatory, no SDES keys, unknown

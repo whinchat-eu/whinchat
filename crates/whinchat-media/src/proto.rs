@@ -262,6 +262,8 @@ pub enum MediaError {
     NetworkBlocked,
     /// The engine failed.
     Engine,
+    /// This build or engine cannot do what was asked (video, a screen track).
+    Unsupported,
 }
 
 /// What kind of transport a socket is.
@@ -378,6 +380,13 @@ pub enum Command {
     /// again and answers with a new offer (`Event::Sdp`) for the other side to answer. Media
     /// keeps its keys.
     RestartIce {
+        session: SessionId,
+    },
+    /// The interface has no more candidates to add with `AddLocalCandidate` (its network pump
+    /// finished asking the STUN and TURN servers). The process answers with
+    /// `Event::EndOfLocalCandidates` once its own sockets are done too. Without this command a
+    /// session that has ICE servers never reports the end of its candidates.
+    LocalGatheringDone {
         session: SessionId,
     },
 }
@@ -524,6 +533,7 @@ impl Command {
             | Self::GetStats { session }
             | Self::AddLocalCandidate { session, .. }
             | Self::RestartIce { session }
+            | Self::LocalGatheringDone { session }
             | Self::Close { session } => Some(*session),
             Self::Shutdown => None,
         }

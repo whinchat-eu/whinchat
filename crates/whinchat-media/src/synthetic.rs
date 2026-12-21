@@ -385,6 +385,7 @@ impl MediaEngine for SyntheticEngine {
                 });
                 Ok(())
             }
+            Input::LocalGatheringDone => Ok(()),
             Input::RestartIce => {
                 let s = self
                     .sessions

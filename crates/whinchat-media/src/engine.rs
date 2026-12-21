@@ -60,6 +60,8 @@ pub enum Input {
         candidate: Candidate,
     },
     RestartIce,
+    /// `Command::LocalGatheringDone`.
+    LocalGatheringDone,
 }
 
 /// A WebRTC engine, driven from outside.

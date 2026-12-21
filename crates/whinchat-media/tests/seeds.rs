@@ -93,6 +93,7 @@ fn commands() -> Vec<(&'static str, Command)> {
             },
         ),
         ("restart_ice", Command::RestartIce { session: S }),
+        ("gathering_done", Command::LocalGatheringDone { session: S }),
         ("shutdown", Command::Shutdown),
     ]
 }
