@@ -13,6 +13,7 @@ pub mod cache;
 mod calendar;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
+pub mod crashreport;
 pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
@@ -21,6 +22,7 @@ mod focus;
 mod fsutil;
 mod hub;
 mod i18n;
+pub mod linkpreview;
 pub mod markdown;
 pub mod mention;
 pub mod netconf;
@@ -936,6 +938,8 @@ impl LocalPaths {
                 // The network settings: the file and the added authorities.
                 dir.join("netconf.json"),
                 dir.join("trust"),
+                dir.join(linkpreview::SETTINGS_FILE),
+                dir.join(whinchat_crashreport::config::FILE),
             ],
             contents: Vec::new(),
             settings: Some(settings),
@@ -975,6 +979,8 @@ impl LocalPaths {
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
         self.contacts = data.as_ref().map(|d| d.join("contacts.bin"));
         self.quick = data.as_ref().map(|d| d.join("quick.bin"));
+        self.extra
+            .extend(data.as_ref().map(|d| d.join(crashreport::REPORTS_DIR)));
         self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
         self.layout_copies_in.extend(
             [dir("XDG_CONFIG_HOME", ".config"), data.clone()]
@@ -1044,6 +1050,10 @@ pub struct CoreConfig {
     /// How `OpenPGP` key lookups are made and where the `GnuPG` agent is; `None` makes no
     /// lookup and finds no agent (demo, tests).
     pub pgp: Option<pgp::Wiring>,
+    /// Link previews on click; `None` has none (tests).
+    pub link_previews: Option<linkpreview::LinkPreviewsConfig>,
+    /// Crash reports (opt-in); `None` has none (demo, tests).
+    pub crash_reports: Option<Arc<crashreport::CrashService>>,
 }
 
 /// See [`CoreConfig::staging`].

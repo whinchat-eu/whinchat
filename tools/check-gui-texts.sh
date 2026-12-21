@@ -18,7 +18,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family process-state- starting running restarting failed stopped
   family process-sandbox- active files-only calls-only unsupported off developer
   family category- account messages contacts presence files calendar metadata
-  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup
+  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup crash-reports
   family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint
   family verify-state- starting waiting requested ready emojis confirmed done cancelled failed
   family verify-person- waiting requested emojis confirmed done
@@ -27,7 +27,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family security-verification- not-applicable unverified verified unknown
   family security-proxy- environment manual blocked
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications focus alarm security privacy cache plugins network policy support snippets backup connections
+  family settings-page- general accounts areas notifications focus alarm security privacy cache plugins network policy support snippets crash backup connections
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
@@ -35,6 +35,10 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-io-group- settings areas accounts
   family cache-retention- off 1h 1d 7d 30d 90d 1y forever
   family lock-pass-result- set removed wrong short wait
+  family preview-error- fetch blocked address limit parser empty
+  family crash-field- component kind time-utc version build-id build-profile os kernel arch qt-version sandbox panic-location signal exit-code stack log-tail states hosts
+  family crash-url-error- long invalid https credentials query host
+  family crash-send-error- url body status network
   family cache-state- off no-keyring altered rolled-back
   family search-date- any day week month year
   family notify- new-message summary title

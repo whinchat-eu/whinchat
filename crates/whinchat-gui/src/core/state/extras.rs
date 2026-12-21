@@ -36,6 +36,12 @@ pub struct Extras {
     pub net_proxy: &'static str,
     /// Hosts of the plugins that hold `net.http_get` (the data sheet of the application).
     pub plugin_hosts: Vec<String>,
+    /// Link previews on click: the service exists, and its master switch.
+    pub link_previews_shown: bool,
+    pub link_previews_enabled: bool,
+    pub crash_reports_enabled: bool,
+    /// The host of the configured upload address; empty when there is none.
+    pub crash_reports_host: String,
 }
 
 impl State {
@@ -199,6 +205,20 @@ impl State {
         self.error = key;
     }
 
+    // ---- the link previews ----
+
+    pub fn set_link_previews_view(&mut self, enabled: bool) {
+        self.extra.link_previews_enabled = enabled;
+        self.extra.link_previews_shown = true;
+    }
+
+    // ---- the crash reports ----
+
+    pub fn set_crash_reports_view(&mut self, enabled: bool, upload_host: &str) {
+        self.extra.crash_reports_enabled = enabled;
+        self.extra.crash_reports_host = upload_host.to_string();
+    }
+
     // ---- the update check ----
 
     pub fn set_update_enabled(&mut self, on: bool) {
@@ -265,6 +285,36 @@ impl State {
         }
         if let Some(p) = &self.pgp {
             rows.extend(p.sheet_rows());
+        }
+        // Link previews: a click on "Preview" contacts the page's host (and the picture's), so
+        // no fixed host can be listed; the row says so and the connection log has the hosts.
+        if self.extra.link_previews_shown {
+            rows.push(crate::core::rows::SheetRow {
+                feature: crate::core::linkpreview::FEATURE.into(),
+                hosts: "*".into(),
+                categories: crate::core::traffic::category_name(
+                    whinchat_protocol::DataCategory::Messages,
+                )
+                .to_string(),
+                third_party: true,
+                optional: true,
+                enabled: self.extra.link_previews_enabled,
+            });
+        }
+        // Crash reports: the only flow is the upload of one report, after the person reviewed it
+        // and pressed "Send", and only to the address they configured (none by default).
+        if !self.extra.crash_reports_host.is_empty() {
+            rows.push(crate::core::rows::SheetRow {
+                feature: crate::core::crashreport::FEATURE.into(),
+                hosts: self.extra.crash_reports_host.clone(),
+                categories: crate::core::traffic::category_name(
+                    whinchat_protocol::DataCategory::Metadata,
+                )
+                .to_string(),
+                third_party: true,
+                optional: true,
+                enabled: self.extra.crash_reports_enabled,
+            });
         }
         rows
     }

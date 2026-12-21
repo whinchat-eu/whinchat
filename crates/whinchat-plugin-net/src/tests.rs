@@ -652,3 +652,186 @@ fn a_normal_provider_has_no_test_hooks() {
     assert!(p.knobs.is_none());
     assert_eq!(p.total, Duration::from_secs(10));
 }
+
+// ---- the open mode (link previews) ----
+
+const NEWS: &str = "news.example.com";
+const CDN: &str = "cdn.example.org";
+
+fn open_fake() -> Arc<Fake> {
+    Fake::new(&[(NEWS, &[&[PUB]]), (CDN, &[&[PUB2]])])
+}
+
+async fn open(p: &PluginHttp, url: &str, kind: Kind) -> Result<Fetched, Fail> {
+    p.get_open("link-preview", url.as_bytes(), kind).await
+}
+
+#[tokio::test]
+async fn open_mode_follows_any_public_host_and_checks_every_hop() {
+    let server = plain(|s| match (s.sni.as_deref(), s.path()) {
+        (Some(NEWS), "/go") => respond(
+            "302 Found",
+            "location: https://cdn.example.org/landing\r\n",
+            b"",
+        ),
+        (Some(NEWS), "/private") => respond("302 Found", "location: https://127.0.0.1/\r\n", b""),
+        (Some(NEWS), "/downgrade") => {
+            respond("302 Found", "location: http://cdn.example.org/\r\n", b"")
+        }
+        (Some(NEWS), "/hop-to-private-name") => respond(
+            "302 Found",
+            "location: https://internal.example.net/\r\n",
+            b"",
+        ),
+        _ => respond(
+            "200 OK",
+            "content-type: text/html; charset=utf-8\r\n",
+            b"<title>x</title>",
+        ),
+    });
+    let fake = Fake::new(&[
+        (NEWS, &[&[PUB]]),
+        (CDN, &[&[PUB2]]),
+        ("internal.example.net", &[&["10.1.2.3"]]),
+    ]);
+    let p = provider(&fake, &server);
+    let log: Arc<Mutex<Vec<Contact>>> = Arc::default();
+    let l = log.clone();
+    p.set_log(Arc::new(move |c| lock(&l).push(c)));
+
+    let ok = open(&p, "https://news.example.com/go", Kind::Page)
+        .await
+        .unwrap();
+    assert_eq!(ok.body, b"<title>x</title>");
+    assert_eq!(ok.host, CDN, "the host of the last hop");
+    assert_eq!(ok.url, "https://cdn.example.org/landing");
+    assert_eq!(
+        open(&p, "https://news.example.com/private", Kind::Page).await,
+        Err(Fail::Url)
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/downgrade", Kind::Page).await,
+        Err(Fail::Url)
+    );
+    // The redirect target resolves to a private address: refused before connecting.
+    assert_eq!(
+        open(
+            &p,
+            "https://news.example.com/hop-to-private-name",
+            Kind::Page
+        )
+        .await,
+        Err(Fail::Blocked)
+    );
+    // One log line per hop that connected, host only.
+    let hosts: Vec<String> = lock(&log).iter().map(|c| c.host.clone()).collect();
+    assert_eq!(hosts[..2], [NEWS.to_string(), CDN.to_string()]);
+    assert!(lock(&log).iter().all(|c| c.plugin == "link-preview"));
+    // No cookie, no credential, no referrer, no language; a generic agent without a version.
+    for s in lock(&server.seen).iter() {
+        for h in ["cookie", "authorization", "referer", "accept-language"] {
+            assert_eq!(s.header(h), None, "{h}");
+        }
+        assert_eq!(s.header("accept-encoding"), Some("identity"));
+        let ua = s.header("user-agent").unwrap();
+        assert!(!ua.to_ascii_lowercase().contains("whinchat"));
+        assert!(!ua.contains("/1."));
+    }
+}
+
+#[tokio::test]
+async fn open_mode_blocks_private_names_and_rebinding() {
+    let server = plain(|_| respond("200 OK", "content-type: text/html\r\n", b"ok"));
+    // Public first, private on the second request of the same name (DNS rebinding).
+    let fake = Fake::new(&[
+        (NEWS, &[&[PUB], &["127.0.0.1"]]),
+        (CDN, &[&[PUB, "10.0.0.1"]]),
+    ]);
+    let p = provider(&fake, &server);
+    assert!(
+        open(&p, "https://news.example.com/", Kind::Page)
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/", Kind::Page).await,
+        Err(Fail::Blocked)
+    );
+    assert_eq!(
+        open(&p, "https://cdn.example.org/", Kind::Page).await,
+        Err(Fail::Blocked),
+        "a mixed answer is refused whole"
+    );
+    assert_eq!(server.connections.load(Ordering::SeqCst), 1);
+    // URLs that break the rules never reach the resolver.
+    let before = fake.lookups(NEWS);
+    for bad in [
+        "http://news.example.com/",
+        "https://news.example.com:8443/",
+        "https://127.0.0.1/",
+        "https://localhost/",
+        "javascript:alert(1)",
+        "data:text/html,x",
+    ] {
+        assert_eq!(open(&p, bad, Kind::Page).await, Err(Fail::Url), "{bad}");
+    }
+    assert_eq!(fake.lookups(NEWS), before);
+}
+
+#[tokio::test]
+async fn open_mode_cuts_pages_refuses_big_pictures_and_checks_the_type() {
+    let page = vec![b'a'; MAX_PAGE_BYTES * 2];
+    let big = vec![0u8; MAX_PICTURE_BYTES + 1];
+    let server = plain(move |s| match s.path() {
+        "/page" => respond("200 OK", "content-type: text/html\r\n", &page),
+        "/text" => respond("200 OK", "content-type: text/plain\r\n", b"x"),
+        "/notype" => respond("200 OK", "", b"x"),
+        "/png" => respond("200 OK", "content-type: image/png\r\n", b"\x89PNG"),
+        "/bigpng" => respond("200 OK", "content-type: image/png\r\n", &big),
+        "/pagepic" => respond("200 OK", "content-type: text/html\r\n", b"x"),
+        "/gz" => respond(
+            "200 OK",
+            "content-type: text/html\r\ncontent-encoding: gzip\r\n",
+            b"x",
+        ),
+        "/404" => respond("404 Not Found", "content-type: text/html\r\n", b"x"),
+        _ => respond("200 OK", "content-type: text/html\r\n", b"x"),
+    });
+    let p = provider(&open_fake(), &server);
+    let cut = open(&p, "https://news.example.com/page", Kind::Page)
+        .await
+        .unwrap();
+    assert_eq!(cut.body.len(), MAX_PAGE_BYTES, "a page is cut, not refused");
+    assert_eq!(
+        open(&p, "https://news.example.com/text", Kind::Page).await,
+        Err(Fail::Failed)
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/notype", Kind::Page).await,
+        Err(Fail::Failed)
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/png", Kind::Picture)
+            .await
+            .unwrap()
+            .body,
+        b"\x89PNG"
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/bigpng", Kind::Picture).await,
+        Err(Fail::TooLarge)
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/pagepic", Kind::Picture).await,
+        Err(Fail::Failed),
+        "a page is no picture"
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/gz", Kind::Page).await,
+        Err(Fail::Failed)
+    );
+    assert_eq!(
+        open(&p, "https://news.example.com/404", Kind::Page).await,
+        Err(Fail::Failed)
+    );
+}

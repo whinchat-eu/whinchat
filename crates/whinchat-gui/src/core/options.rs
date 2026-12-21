@@ -70,6 +70,7 @@ pub const VIEWS: &[&str] = &[
     "backup",
     "privacy",
     "notifications",
+    "crashReports",
     "quickSwitcher",
     "shortcutHelp",
 ];

@@ -46,6 +46,9 @@ Column {
     readonly property var attachments: Util.parse(model.attachmentsJson !== undefined ? model.attachmentsJson : "")
     readonly property string msgId: model ? String(model.id) : ""
     readonly property var links: Util.linksOf(html)
+    // Links that get a "Preview" button (on click only, see LinkPreviewCard). A backend that delivers
+    // its own server-side preview (`linkPreviews`) has its placeholder above; these are the others.
+    readonly property var previewLinks: deleted || linkPreviews || !settled ? [] : links.slice(0, 3)
     readonly property bool settled: !pending && !failed && !deleted
     readonly property bool canReply: settled && caps.replies === true
     readonly property bool canEdit: settled && mine && caps.edit === true
@@ -240,6 +243,17 @@ Column {
                         kind: modelData.kind
                         messageId: root.model ? String(root.model.id) : ""
                         unlocked: root.externalUnlocked
+                        fg: root.fg
+                        fgMuted: root.fgMuted
+                        panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    }
+                }
+                Repeater {
+                    model: root.previewLinks
+                    delegate: LinkPreviewCard {
+                        required property var modelData
+                        width: root.extWidth
+                        url: modelData
                         fg: root.fg
                         fgMuted: root.fgMuted
                         panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover

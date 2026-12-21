@@ -7,17 +7,8 @@
 //! It puts the sandbox on itself before it reads the first byte and refuses
 //! to run when the system cannot enforce it.
 
-// Host names and file name suffixes are compared on purpose, in lower case.
-#![allow(clippy::case_sensitive_file_extension_comparisons)]
-
 #[cfg(unix)]
-mod attachment;
-#[cfg(unix)]
-mod image_ops;
-#[cfg(unix)]
-mod png_filter;
-#[cfg(unix)]
-mod preview;
+use whinchat_decoder::{attachment, image_ops, page, png_filter, preview};
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
@@ -72,6 +63,12 @@ fn main() -> std::process::ExitCode {
                 image_ops::decode(&bytes, max_dim).map_or_else(Response::Refused, Response::Image)
             }
             Request::LinkPreview { html } => Response::Preview(preview::extract(&html)),
+            Request::ParsePreview {
+                html,
+                image,
+                base_url,
+            } => page::parse(&html, &image, &base_url)
+                .map_or_else(Response::Refused, Response::PreviewParsed),
             Request::CheckAttachment {
                 name,
                 claimed_mime,

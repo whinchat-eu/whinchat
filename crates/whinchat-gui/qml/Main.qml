@@ -40,6 +40,9 @@ ApplicationWindow {
         Focus.init()
         Quick.init()
         Pgp.init()
+        LinkPreviews.init()
+        CrashReports.init()
+        CrashReports.setQtVersion(Qt.version)
         Notifications.windowActive(inUse)
     }
 

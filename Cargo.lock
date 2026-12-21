@@ -7051,6 +7051,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "whinchat-crashreport"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
+ "url",
+ "whinchat-redact",
+ "whinchat-tls",
+]
+
+[[package]]
 name = "whinchat-decoder"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -7058,6 +7073,7 @@ dependencies = [
  "image",
  "libc",
  "tokio",
+ "url",
  "whinchat-ipc",
  "whinchat-protocol",
  "whinchat-sandbox",
@@ -7094,6 +7110,7 @@ dependencies = [
  "whinchat-backend-matrix",
  "whinchat-backend-selfhosted",
  "whinchat-backend-telegram",
+ "whinchat-crashreport",
  "whinchat-ipc",
  "whinchat-keyring",
  "whinchat-pgp",

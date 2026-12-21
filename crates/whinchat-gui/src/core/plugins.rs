@@ -441,7 +441,10 @@ impl Plugins {
         let out = proc
             .call(&spec, &names, &request, &broker)
             .await
-            .map_err(|e: PluginError| e.to_string())?;
+            .map_err(|e: PluginError| {
+                super::crashreport::note_plugin(&e);
+                e.to_string()
+            })?;
         gif::parse_response(&out.response).map_err(|e| e.to_string())
     }
 

@@ -125,6 +125,17 @@ What exists today:
   optional passphrase unlocks. The cache can delete messages after 1 hour to 90 days. Links
   lose their tracking parameters when opened or copied. See
   [docs/privacy-features.md](docs/privacy-features.md) for what each protects and what not.
+- **Link previews on click.** A link shows its host and a "Preview" button; only
+  the click fetches the page, in the interface process with the plugin provider's
+  protections (public https hosts only, every address checked and pinned, redirects
+  re-checked, size and time limits, no cookies or referrer). A decoder process with no
+  network and no files reads the page. One switch in the privacy settings; see
+  [docs/link-previews.md](docs/link-previews.md).
+- **Crash reports, opt-in.** Off by default; then nothing is written. When on, a crash leaves a
+  small local report (versions, system, place in the code, counts; never message content, names,
+  addresses, tokens, keys or links). You review every field and the exact text before anything
+  is sent, and there is no server and no default address: sending needs an https address
+  you enter yourself. See [docs/crash-reports.md](docs/crash-reports.md).
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.

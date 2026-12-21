@@ -126,6 +126,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   armor, and "Remove keys from memory". English, German and French texts.
 - Fuzz targets `pgp_armor`, `pgp_message`, `pgp_keys`, `pgp_agent`.
 
+- Link previews on click. A link in a message shows its host and a "Preview" button; nothing is
+  requested before the click and there is no "always preview" setting. The click makes the
+  interface fetch the page through the plugin provider's open mode (new in
+  `whinchat-plugin-net`: https and port 443 only, no IP literals or local names, every resolved
+  address checked and pinned, redirects to any public https host with the checks repeated at each
+  hop, 256 KiB of page and 2 MiB of picture at most, 10 s, no cookies, credentials, referrer or
+  language header, a generic user agent). Known tracking parameters are removed from the address
+  first. Only bytes go to the sandboxed decoder process, whose protocol gains `ParsePreview` (Open
+  Graph, Twitter card, title, and the picture decoded to 240 pixels with the existing caps);
+  strings are cut and cleaned again by the interface. One connection log line per request (host
+  only), a data sheet entry `link-previews` and a switch in Settings > Privacy. Backend-side
+  previews stay separate. Fuzz target `preview_page`; `docs/link-previews.md`.
+- Opt-in crash reports (new crate `whinchat-crashreport`, Settings > Crash reports). Off by
+  default, and then nothing is written. When on: a local report (mode 0600, kept for 7 to 90
+  days, 20 at most) when the interface panics, a helper process dies or times out, or the last
+  run ended without a normal end (marker file, no signal handler, no new C code). A report
+  holds the component, versions, build id, system and kernel, Qt version, sandbox state, the
+  place of a panic (file and line), signal or exit code, function names, a re-scrubbed tail of
+  the log and counts; never message content, names, addresses, tokens, keys, URLs with queries
+  or server names (unless ticked). *Review* shows each field with its real value, optional parts
+  can be unticked, the exact text can be copied or saved, and *Send* posts exactly that text
+  once to an https address the person entered (empty by default: there is no server and no
+  default address; TLS stack, connection log and data sheet apply). A policy hook
+  `crash_reports_allowed()` and the setting `crash_reports_policy_locked` switch it off.
+  Fuzz target `crashreport_scrub`; `docs/crash-reports.md`.
+
 ### Changed
 
 - The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed

@@ -19,6 +19,8 @@ whinchat-keyring = { path = "../whinchat-keyring" }
 # The log writer that scrubs secrets (and the staging folders come from `whinchat-protocol`):
 # the interface links no backend. They run in their own processes (below).
 whinchat-redact = { path = "../whinchat-redact" }
+# Crash-report engine (opt-in, local reports, user-triggered upload):
+whinchat-crashreport = { path = "../whinchat-crashreport" }
 # Only for `--in-process` (see the feature `in-process`).
 whinchat-backend-corp = { path = "../whinchat-backend-corp", optional = true }
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", optional = true }

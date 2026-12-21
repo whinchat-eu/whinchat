@@ -21,6 +21,9 @@
 //!    bomb), at most `max_bytes` (never more than [`MAX_BODY`]) of body, and a total time
 //!    limit.
 //!
+//! A second mode, [`open`], serves the link previews (a page the person chose by clicking a
+//! link): any public host, every hop checked again, see its documentation.
+//!
 //! The switch that lets the tests talk to a loopback server exists only in test builds
 //! (`cfg(test)`): the proof that a normal build cannot have it is the doctest below.
 //!
@@ -38,10 +41,12 @@
 
 pub mod addr;
 pub mod limits;
+pub mod open;
 mod provider;
 pub mod redirect;
 
 pub use limits::Limits;
+pub use open::{Fetched, Kind, MAX_PAGE_BYTES, MAX_PICTURE_BYTES};
 pub use provider::{
     Contact, Fail, LogFn, MAX_BODY, MAX_HEADER_BYTES, PluginHttp, Request, Resolve, SystemResolver,
 };

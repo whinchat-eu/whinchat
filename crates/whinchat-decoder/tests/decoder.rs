@@ -672,3 +672,181 @@ async fn an_animation_with_many_frames_is_cut_to_the_first_one() {
     );
     assert!(t.elapsed() < Duration::from_secs(5));
 }
+
+// --- link previews of pages the interface fetched --------------------------
+
+const BASE: &str = "https://news.example.invalid/story/1";
+
+#[tokio::test]
+async fn parse_preview_runs_in_the_sandbox_and_resolves_the_picture() {
+    let d = decoder();
+    let page = br#"<head><title>Plain</title>
+        <meta property="og:title" content="Story &lt;b&gt;">
+        <meta property="og:site_name" content="News">
+        <meta property="og:image" content="/img/a.png"></head>"#;
+    let p = d.parse_preview(page, b"", BASE).await.unwrap();
+    assert_eq!(p.preview.title.as_deref(), Some("Story <b>"));
+    assert_eq!(p.preview.site_name.as_deref(), Some("News"));
+    assert_eq!(
+        p.preview.image_url.as_deref(),
+        Some("https://news.example.invalid/img/a.png")
+    );
+    assert!(p.image.is_none());
+    // The second call of a preview: the picture only.
+    let png = encoded(&picture(600, 400), F::Png);
+    let q = d.parse_preview(b"", &png, BASE).await.unwrap();
+    let img = q.image.unwrap();
+    assert!(img.width <= 240 && img.height <= 240 && img.width > 0);
+    if sandbox_possible() {
+        let r = d.sandbox_report().await.unwrap();
+        assert_eq!(r.profile, "decoder");
+        assert!(r.net_ports.is_empty(), "{r:?}");
+    }
+}
+
+#[tokio::test]
+async fn parse_preview_refuses_hostile_input_and_lives_on() {
+    let d = decoder();
+    // Arguments are checked before a process starts.
+    for (html, image, base) in [
+        (&b""[..], &b""[..], BASE),
+        (b"<title>x</title>", b"", ""),
+        (b"<title>x</title>", b"", "http://news.example.invalid/"),
+        (b"<title>x</title>", b"", "javascript:alert(1)"),
+    ] {
+        assert_eq!(
+            d.parse_preview(html, image, base).await.unwrap_err(),
+            DecodeError::BadArgument
+        );
+    }
+    assert_eq!(
+        d.parse_preview(&vec![b'a'; 1024 * 1024 + 1], b"", BASE)
+            .await
+            .unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert!(d.sandbox_report().await.is_none(), "no process was started");
+    // A base that passes the client check but that the decoder refuses with its type.
+    assert_eq!(
+        d.parse_preview(b"<p>", b"", "https://").await.unwrap_err(),
+        DecodeError::Refused(Refusal::BadUrl)
+    );
+    // Hostile pages: the strings stay plain, javascript:/data: pictures never come out.
+    let mut flood = String::from("<head>");
+    for i in 0..10_000 {
+        flood.push_str(&format!(r#"<meta name="x{i}" content="y">"#));
+    }
+    flood.push_str(
+        r#"<meta property="og:image" content="javascript:alert(1)">
+        <meta property="og:image" content="data:image/png;base64,AAAA">
+        <meta property="og:title" content="ok&#x202e;&#0;"></head>"#,
+    );
+    let p = d.parse_preview(flood.as_bytes(), b"", BASE).await.unwrap();
+    assert_eq!(p.preview.title.as_deref(), Some("ok\u{fffd}"));
+    assert_eq!(p.preview.image_url, None);
+    // Invalid UTF-8 and a bomb as the picture: refused or reported, the process lives on.
+    let p = d
+        .parse_preview(b"<title>\xff\xfe</title>", &png_bomb(60_000, 60_000), BASE)
+        .await
+        .unwrap();
+    assert!(p.image.is_none());
+    assert_eq!(p.image_error, Some(Refusal::TooLarge));
+    let p = d
+        .parse_preview(b"<title>t</title>", b"MZ\x90\0 not a picture", BASE)
+        .await
+        .unwrap();
+    assert_eq!(p.image_error, Some(Refusal::Unsupported));
+    assert_eq!(
+        d.link_preview(b"<title>alive</title>")
+            .await
+            .unwrap()
+            .title
+            .as_deref(),
+        Some("alive")
+    );
+}
+
+#[tokio::test]
+async fn a_decoder_that_lies_about_a_preview_is_not_believed() {
+    use whinchat_ipc::decoder::{LinkPreview, ParsedPreview};
+    let honest = ParsedPreview {
+        preview: LinkPreview {
+            title: Some("t".into()),
+            ..LinkPreview::default()
+        },
+        ..ParsedPreview::default()
+    };
+    let (dir, d) = lying("pp-ok", Response::PreviewParsed(honest.clone()));
+    assert_eq!(
+        d.parse_preview(b"<p>", b"", BASE).await.unwrap(),
+        honest.clone()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    // A picture although none was sent; an `http` picture address; a picture that is no PNG.
+    let png = encoded(&picture(8, 8), F::Png);
+    let junk = DecodedImageBuilder::junk();
+    for (name, bad, send) in [
+        (
+            "pp-url",
+            ParsedPreview {
+                preview: LinkPreview {
+                    image_url: Some("javascript:alert(1)".into()),
+                    ..LinkPreview::default()
+                },
+                ..ParsedPreview::default()
+            },
+            &b""[..],
+        ),
+        (
+            "pp-long",
+            ParsedPreview {
+                preview: LinkPreview {
+                    title: Some("t".repeat(100_000)),
+                    ..LinkPreview::default()
+                },
+                ..ParsedPreview::default()
+            },
+            &b""[..],
+        ),
+        (
+            "pp-unasked",
+            ParsedPreview {
+                image: Some(junk.clone()),
+                ..ParsedPreview::default()
+            },
+            &b""[..],
+        ),
+        (
+            "pp-junk",
+            ParsedPreview {
+                image: Some(junk),
+                ..ParsedPreview::default()
+            },
+            &png[..],
+        ),
+    ] {
+        let (dir, d) = lying(name, Response::PreviewParsed(bad));
+        let html: &[u8] = if send.is_empty() { b"<p>" } else { b"" };
+        assert_eq!(
+            d.parse_preview(html, send, BASE).await.unwrap_err(),
+            DecodeError::Crashed,
+            "{name}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+struct DecodedImageBuilder;
+
+impl DecodedImageBuilder {
+    fn junk() -> whinchat_ipc::decoder::DecodedImage {
+        whinchat_ipc::decoder::DecodedImage {
+            format: ImageFormat::Png,
+            source_width: 8,
+            source_height: 8,
+            width: 8,
+            height: 8,
+            png: vec![0; 64],
+        }
+    }
+}
