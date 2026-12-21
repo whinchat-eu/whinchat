@@ -23,8 +23,19 @@ install or update code. Layout:
 <plugin folder>/<name>/<module>.wasm
 ```
 
-The folder name must equal the manifest's `name`. Symlinks, devices and pipes are refused,
-and so is a module over 4 MiB or a manifest over 16 KiB. At most 64 plugin folders are read.
+The folder name must equal the manifest's `name`. A module over 4 MiB or a manifest over
+16 KiB is refused. At most 64 plugin folders are read.
+
+Files are opened without a race (`whinchat_plugins::safefs`): the plugin folder is opened once
+(`O_DIRECTORY | O_NOFOLLOW`), every folder and file below it is opened relative to that
+descriptor (`openat`) with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`, and the **opened
+descriptor** is checked with `fstat` and read; no path is opened twice. A symbolic link, FIFO,
+device, socket or folder (also one swapped in after the folder was listed) is refused with a
+clear message and never blocks. A file must also be owned by you, have exactly one hard link
+and not be writable by group or others (`chmod go-w`; with a user-private-group umask of 002
+new files need this once); the plugin folder and the plugin folders in it need the same.
+`settings.json` and `permissions.json` are read the same way. The plugin folder itself must
+not be a symbolic link (point the setting at the real folder).
 
 ### Manifest
 

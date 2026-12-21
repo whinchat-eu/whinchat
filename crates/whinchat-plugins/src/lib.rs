@@ -16,6 +16,7 @@ pub mod manager;
 pub mod manifest;
 pub mod permissions;
 pub mod registry;
+pub mod safefs;
 
 pub use host::{HttpError, HttpProvider, MockHttp, NoNetwork};
 pub use manager::{PluginInfo, PluginManager};

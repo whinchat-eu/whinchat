@@ -77,19 +77,10 @@ impl PermissionStore {
     /// Opens the store. A missing file is an empty store. A damaged file is an error: the
     /// caller then runs with nothing granted (and must not save over it without asking).
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let file = match std::fs::File::open(path) {
-            Ok(f) => {
-                use std::io::Read;
-                let mut buf = Vec::new();
-                f.take(MAX_FILE_BYTES + 1)
-                    .read_to_end(&mut buf)
-                    .map_err(Error::Io)?;
-                if buf.len() as u64 > MAX_FILE_BYTES {
-                    return Err(Error::Corrupt);
-                }
-                parse(&buf)?
-            }
+        let file = match crate::safefs::read_file(path, MAX_FILE_BYTES) {
+            Ok(buf) => parse(&buf)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => File::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => return Err(Error::Corrupt),
             Err(e) => return Err(Error::Io(e)),
         };
         Ok(Self {
