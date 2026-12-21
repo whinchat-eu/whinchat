@@ -22,7 +22,7 @@ before it builds its async runtime or opens the first connection:
 1. `PR_SET_NO_NEW_PRIVS`, `PR_SET_DUMPABLE=0` (nobody else can read its memory,
    environment or descriptors through `/proc`), `RLIMIT_CORE=0`,
    `RLIMIT_NOFILE` (hosts 4096, decoder 16, soft and hard), `RLIMIT_AS` soft
-   (hosts 16 GiB, decoder 2 GiB; the filter does not let the process raise it),
+   (hosts 16 GiB, decoder 1 GiB; the filter does not let the process raise it),
    `PR_SET_PDEATHSIG(SIGKILL)` (the supervisor also sets it between `fork` and
    `exec`, so the window before the host's own call is closed).
 2. Landlock, with the best ABI the kernel has:
@@ -225,8 +225,19 @@ let file = decoder.check_attachment(name, mime, &head, size).await?;
   a process that cannot sandbox itself ends and the call fails with `Unavailable`.
 - Images: PNG, JPEG, GIF (first frame), WebP, by the bytes and not by the claimed
   type. Limits: input 32 MiB, each side at most 16 384 pixels, at most 64 million
-  pixels (checked from the header before a pixel is allocated), the image
-  crate's `Limits` (`max_alloc` 512 MiB), `RLIMIT_AS` 2 GiB. The answer is
+  pixels and at most 256 MiB decoded (`MAX_DECODED_BYTES`, width x height x bytes per
+  pixel as the decoder reports it, so 16 bits per channel count double; both checked from
+  the header before a buffer is made, refusal `TooLarge`), the image crate's `Limits`
+  (`max_alloc` 384 MiB), `RLIMIT_AS` 1 GiB (soft, set before the first request; an
+  allocation beyond it fails and ends the process, which the interface counts as a
+  crash and restarts, never an out-of-memory kill of anything else). A PNG is cut down to
+  its critical chunks and a small `eXIf` before the PNG library reads it (`png_filter.rs`,
+  fuzz target `decoder_png_filter`): text, profile and animation chunks are compressed
+  and could inflate far beyond their size, so they never reach a decompressor (at most
+  4096 other chunks, else `TooLarge`). Animated GIF and WebP give the first frame only (no
+  frame loop, so no frame count to bound); JPEG metadata is bounded by the 32 MiB input. The
+  picture is made small first and rotated and converted to RGBA after, so no second full
+  size copy exists. The answer is
   an RGBA PNG without any other data (EXIF and the rest are dropped, the camera
   rotation is applied first), scaled down to `max_dim` (1 to 4096), never up.
 - Link previews: html5ever's tokenizer (as in the Teams backend's sanitiser,

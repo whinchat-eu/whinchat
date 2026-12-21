@@ -127,6 +127,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decoder_png_filter"
+path = "fuzz_targets/decoder_png_filter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "cache_segment"
 path = "fuzz_targets/cache_segment.rs"
 test = false

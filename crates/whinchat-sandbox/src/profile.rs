@@ -194,7 +194,9 @@ impl Profile {
             scope_abstract_unix: true,
             syscalls: SyscallSet::Decoder,
             max_open_files: 16,
-            address_space: 2 << 30,
+            // The decoded picture is at most 256 MiB, the request 32 MiB (twice while it is
+            // read), the thumbnail steps a few hundred MiB more; the rest is code and stacks.
+            address_space: 1 << 30,
         }
     }
 

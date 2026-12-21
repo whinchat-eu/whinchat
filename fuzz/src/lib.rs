@@ -82,3 +82,6 @@ pub fn file_with(name: &str, data: &[u8]) -> PathBuf {
     std::fs::write(&path, data).expect("scratch file is writable");
     path
 }
+/// The PNG chunk filter of the decoder process (`whinchat-decoder/src/png_filter.rs`).
+#[path = "../../crates/whinchat-decoder/src/png_filter.rs"]
+pub mod png_filter;

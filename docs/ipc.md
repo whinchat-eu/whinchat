@@ -114,7 +114,17 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   that decodes into many small items; the decoded form is a small multiple of
   the frame (an empty `Message` is about 20 bytes on the wire and a few hundred
   in memory). Chunk frames must hold at most 1000 items and attachment chunks
-  at most 64 KiB, or they are malformed.
+  at most 64 KiB, or they are malformed. Lists **inside** items are bounded as well:
+  the elements of all nested lists of one frame (attachment names, reactions and
+  mentions of the messages, the top-level lists of an answer, the emoji of a
+  verification, the mentions and options of a request) are at most 20 000 together
+  (`MAX_NESTED_ITEMS`, checked in `Frame::check` from lengths only). Without it a
+  decoded element can take 24 times its wire size (an empty `String` is one byte there
+  and 24 in memory), so a 4 MiB frame of empty strings became about 100 MiB; now the
+  extra memory of a frame is a few MiB. What remains: a frame's own bytes count 1:1 (text
+  is text), so an event stream with its full credit window (256 frames, 256 more queued)
+  can still hold about 1 GiB of real text from a hostile host. A byte budget per stream
+  needs a wire change and is not done.
 - Entry points for the fuzzer: `wire::decode_frame` (length prefix and payload
   from a slice) and `wire::decode_message` (payload only). Both carry a `FUZZ:`
   note in their documentation.

@@ -15,6 +15,8 @@ mod attachment;
 #[cfg(unix)]
 mod image_ops;
 #[cfg(unix)]
+mod png_filter;
+#[cfg(unix)]
 mod preview;
 
 #[cfg(unix)]

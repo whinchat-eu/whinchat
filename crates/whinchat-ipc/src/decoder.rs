@@ -43,6 +43,10 @@ pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_IMAGE_SIDE: u32 = 16_384;
 /// The most pixels it decodes (a decoded RGBA image of this size is 256 MiB).
 pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+/// The most bytes the decoded picture may take before it is made smaller (width x height x
+/// bytes per pixel as the decoder reports it, so 16 bits per channel count double). Larger
+/// is refused before a buffer is made. 64 million pixels of 8-bit RGBA are exactly this.
+pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 /// The largest `max_dim` a caller may ask for.
 pub const MAX_THUMBNAIL_SIDE: u32 = 4096;
 /// The largest page for a link preview (more is cut off).

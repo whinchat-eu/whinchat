@@ -80,10 +80,15 @@ fn crc32(data: &[u8]) -> u32 {
 
 /// A PNG that claims `w` x `h` pixels and carries no pixel data.
 fn png_bomb(w: u32, h: u32) -> Vec<u8> {
+    png_claiming(w, h, 8, 6)
+}
+
+/// The same with a bit depth and a colour type of its own.
+fn png_claiming(w: u32, h: u32, depth: u8, color: u8) -> Vec<u8> {
     let mut ihdr = Vec::new();
     ihdr.extend(w.to_be_bytes());
     ihdr.extend(h.to_be_bytes());
-    ihdr.extend([8, 6, 0, 0, 0]); // 8 bit RGBA
+    ihdr.extend([depth, color, 0, 0, 0]);
     let chunk = |kind: &[u8; 4], data: &[u8], out: &mut Vec<u8>| {
         out.extend((data.len() as u32).to_be_bytes());
         let mut body = kind.to_vec();
@@ -548,4 +553,122 @@ async fn the_decoder_gets_no_descriptor_of_its_parent() {
         "leaked descriptor {leaked} in {open:?}"
     );
     d.shutdown().await;
+}
+
+/// A chunk of `kind` with a correct CRC.
+fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = (data.len() as u32).to_be_bytes().to_vec();
+    let mut body = kind.to_vec();
+    body.extend(data);
+    out.extend(&body);
+    out.extend(crc32(&body).to_be_bytes());
+    out
+}
+
+/// `png` with `extra` chunks put in front of the first `IDAT`.
+fn with_chunks_before_idat(png: &[u8], extra: &[Vec<u8>]) -> Vec<u8> {
+    let at = png.windows(4).position(|w| w == b"IDAT").unwrap() - 4;
+    let mut out = png[..at].to_vec();
+    for c in extra {
+        out.extend(c);
+    }
+    out.extend(&png[at..]);
+    out
+}
+
+#[tokio::test]
+async fn a_picture_whose_decoded_size_is_over_the_cap_is_refused_before_a_buffer_is_made() {
+    let d = decoder();
+    let t = Instant::now();
+    // 8000 x 8000 is within the pixel limit (64 million), but 16 bits per channel make it
+    // 512 MiB (RGBA) or 384 MiB (RGB), over the 256 MiB cap.
+    for (depth, color) in [(16, 6), (16, 2)] {
+        let e = d
+            .decode_image(&png_claiming(8000, 8000, depth, color), 64)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            e,
+            DecodeError::Refused(Refusal::TooLarge),
+            "{depth} {color}"
+        );
+    }
+    assert!(t.elapsed() < Duration::from_secs(5));
+    // The decoder is still there.
+    assert!(
+        d.decode_image(&encoded(&picture(8, 8), F::Png), 8)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_big_but_allowed_picture_decodes_within_the_memory_cap() {
+    // 4096 x 4096 in 8-bit grey (16 MB decoded) from a tiny file: nothing near the limits.
+    let d = decoder();
+    let mut png = Vec::new();
+    {
+        use image::ImageEncoder as _;
+        let plain = vec![7u8; 4096 * 4096];
+        image::codecs::png::PngEncoder::new_with_quality(
+            &mut png,
+            image::codecs::png::CompressionType::Best,
+            image::codecs::png::FilterType::NoFilter,
+        )
+        .write_image(&plain, 4096, 4096, image::ExtendedColorType::L8)
+        .unwrap();
+    }
+    assert!(
+        png.len() < 1024 * 1024,
+        "the file is small, the picture is not"
+    );
+    let out = d.decode_image(&png, 256).await.unwrap();
+    assert_eq!((out.source_width, out.source_height), (4096, 4096));
+    assert_eq!((out.width, out.height), (256, 256));
+}
+
+#[tokio::test]
+async fn metadata_chunks_cannot_make_a_small_picture_expensive() {
+    let d = decoder();
+    let plain = encoded(&picture(40, 30), F::Png);
+    // 20 MiB of text and profile chunks, and animation chunks: dropped before decoding.
+    let junk = vec![
+        chunk(b"iCCP", &vec![0x41; 8 * 1024 * 1024]),
+        chunk(b"zTXt", &vec![0x42; 8 * 1024 * 1024]),
+        chunk(b"iTXt", &vec![0x43; 4 * 1024 * 1024]),
+        chunk(b"acTL", &[0, 0, 0xff, 0xff, 0, 0, 0, 0]),
+    ];
+    let heavy = with_chunks_before_idat(&plain, &junk);
+    assert!(heavy.len() > 20 * 1024 * 1024);
+    let t = Instant::now();
+    let out = d.decode_image(&heavy, 64).await.unwrap();
+    assert_eq!((out.width, out.height), (40, 30));
+    assert!(t.elapsed() < Duration::from_secs(10));
+    // A flood of chunks is refused, not looked at one by one for ever.
+    let flood: Vec<Vec<u8>> = (0..5000).map(|_| chunk(b"tEXt", b"k\0v")).collect();
+    let e = d
+        .decode_image(&with_chunks_before_idat(&plain, &flood), 64)
+        .await
+        .unwrap_err();
+    assert_eq!(e, DecodeError::Refused(Refusal::TooLarge));
+}
+
+#[tokio::test]
+async fn an_animation_with_many_frames_is_cut_to_the_first_one() {
+    // A GIF of 1 x 1 pixel with 5000 frames: only the first is decoded.
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend([1, 0, 1, 0, 0x80, 0, 0]); // 1 x 1, a global table of 2 colours
+    gif.extend([0xff, 0, 0, 0, 0, 0xff]);
+    for _ in 0..5000 {
+        gif.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0]);
+    }
+    gif.push(0x3b);
+    let d = decoder();
+    let t = Instant::now();
+    let out = d.decode_image(&gif, 16).await.unwrap();
+    assert_eq!(
+        (out.format, out.width, out.height),
+        (ImageFormat::Gif, 1, 1)
+    );
+    assert!(t.elapsed() < Duration::from_secs(5));
 }

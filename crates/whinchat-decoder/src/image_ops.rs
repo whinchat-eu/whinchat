@@ -1,17 +1,19 @@
 //! Image decoding with limits, and the re-encoded answer.
 
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageError, Limits};
 use whinchat_ipc::decoder::{
-    DecodedImage, ImageFormat, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
-    MAX_RESPONSE_BYTES, MAX_THUMBNAIL_SIDE, Refusal,
+    DecodedImage, ImageFormat, MAX_DECODED_BYTES, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS,
+    MAX_IMAGE_SIDE, MAX_RESPONSE_BYTES, MAX_THUMBNAIL_SIDE, Refusal,
 };
 
-/// What the image crate may allocate while it decodes (the decoded RGBA image
-/// of the largest allowed picture is 256 MiB).
-const MAX_ALLOC: u64 = 512 * 1024 * 1024;
+/// What the image crate may allocate while it decodes: the decoded picture (at most
+/// `MAX_DECODED_BYTES`) and the library's own buffers, with room to spare. The process
+/// has `RLIMIT_AS` as the last line (see `Profile::decoder`).
+const MAX_ALLOC: u64 = MAX_DECODED_BYTES + 128 * 1024 * 1024;
 
 fn refusal(e: &ImageError) -> Refusal {
     match e {
@@ -28,7 +30,14 @@ pub fn decode(bytes: &[u8], max_dim: u32) -> Result<DecodedImage, Refusal> {
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(Refusal::TooLarge);
     }
-    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+    // A PNG is cut down to its critical chunks first: the compressed text, profile and
+    // animation chunks cannot inflate here (see `png_filter`).
+    let bytes: Cow<[u8]> = if bytes.starts_with(b"\x89PNG") {
+        Cow::Owned(crate::png_filter::filter(bytes)?)
+    } else {
+        Cow::Borrowed(bytes)
+    };
+    let mut reader = image::ImageReader::new(Cursor::new(&*bytes))
         .with_guessed_format()
         .map_err(|_| Refusal::Malformed)?;
     let format = match reader.format() {
@@ -49,16 +58,24 @@ pub fn decode(bytes: &[u8], max_dim: u32) -> Result<DecodedImage, Refusal> {
     if sw == 0 || sh == 0 || u64::from(sw) * u64::from(sh) > MAX_IMAGE_PIXELS {
         return Err(Refusal::TooLarge);
     }
+    // The decoded size in bytes (with the colour depth), before a buffer of it is made:
+    // 16 bits per channel doubles it.
+    if decoder.total_bytes() > MAX_DECODED_BYTES {
+        return Err(Refusal::TooLarge);
+    }
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| refusal(&e))?;
-    // Metadata is dropped by the re-encoding, so the camera's rotation is
-    // applied here.
-    img.apply_orientation(orientation);
+    // Make it small first, so the later steps (rotation, conversion to RGBA) work on the
+    // thumbnail and not on a copy of the full picture. The target is a square, so the
+    // rotation can come after.
     if img.width().max(img.height()) > max_dim {
         img = img.thumbnail(max_dim, max_dim);
     }
+    // Metadata is dropped by the re-encoding, so the camera's rotation is
+    // applied here.
+    img.apply_orientation(orientation);
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
     let mut png = Vec::new();
