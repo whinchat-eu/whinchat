@@ -17,6 +17,7 @@ pub mod layout;
 pub mod model;
 pub mod paths;
 pub mod privacy;
+pub mod richtext;
 pub mod secrets;
 pub mod security;
 pub mod transfer;
