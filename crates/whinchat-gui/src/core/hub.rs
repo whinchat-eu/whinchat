@@ -41,6 +41,7 @@ use super::{
 };
 
 mod cachewire;
+mod rotatewire;
 
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
@@ -2213,6 +2214,7 @@ impl Inner {
             | Command::ClearSearch
             | Command::OpenMessage { .. }
             | Command::ClearJump) => self.cache_command(c),
+            c @ (Command::RotateKeys | Command::RotateKeysOnNextStart) => self.rotation_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
             Command::Message(c) => self.message_command(c),
             Command::Keys(c) => self.keys_command(c),
@@ -2406,6 +2408,7 @@ impl Core {
             }));
         }
         inner.start_cache();
+        inner.rotate_if_requested();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
             let backend = factory.id().to_string();

@@ -306,7 +306,12 @@ impl Inner {
     /// Computes the numbers of the settings page and puts them into the state.
     pub(super) fn refresh_cache_view(self: &Arc<Self>) {
         let Some(w) = self.cache.clone() else {
-            self.update(|s| s.set_cache_json(json!({"available": false}).to_string()));
+            self.update(|s| {
+                s.set_cache_json(
+                    json!({"available": false, "rotation": super::rotatewire::status_name()})
+                        .to_string(),
+                );
+            });
             return;
         };
         let (inner, keys) = (self.clone(), self.read(State::keys));
@@ -331,6 +336,7 @@ impl Inner {
                 "indexed": w.cache.indexed(),
                 "retentions": Retention::ALL.map(Retention::name),
                 "accounts": accounts,
+                "rotation": super::rotatewire::status_name(),
             });
             inner.update(|s| s.set_cache_json(out.to_string()));
         });

@@ -1,13 +1,14 @@
 //! Finds plugins in the user's plugin folder. Plugins are only read from there, never from
 //! the network. Layout: `<dir>/<name>/manifest.json` and the module named in it, next to it.
 
+use std::ffi::OsStr;
 use std::fmt;
-use std::io::Read;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
 use crate::manifest::{self, MAX_MANIFEST_BYTES, Manifest};
+use crate::safefs::Dir;
 
 /// Largest module file that is read.
 pub const MAX_MODULE_BYTES: u64 = 4 * 1024 * 1024;
@@ -35,13 +36,25 @@ impl fmt::Display for ScanError {
 }
 
 /// Reads every plugin folder below `dir`. A folder that does not check out is reported and
-/// skipped; the others load. A missing `dir` is an empty result.
+/// skipped; the others load. A missing `dir` is an empty result. The folder is opened once
+/// and everything below it is reached through that descriptor (see `safefs`), so a file
+/// swapped for a link, FIFO or device after the listing is refused and never blocks.
 pub fn scan(dir: &Path) -> (Vec<LoadedPlugin>, Vec<ScanError>) {
     let (mut ok, mut bad) = (Vec::new(), Vec::new());
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let root = match Dir::open(dir, true) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (ok, bad),
+        Err(e) => {
+            bad.push(ScanError {
+                folder: "(the plugin folder itself)".into(),
+                reason: e.to_string(),
+            });
+            return (ok, bad);
+        }
+    };
+    let Ok(mut names) = root.list() else {
         return (ok, bad);
     };
-    let mut names: Vec<_> = rd.filter_map(Result::ok).map(|e| e.file_name()).collect();
     names.sort();
     for (i, name) in names.into_iter().enumerate() {
         let folder = name.to_string_lossy().into_owned();
@@ -52,7 +65,7 @@ pub fn scan(dir: &Path) -> (Vec<LoadedPlugin>, Vec<ScanError>) {
             });
             continue;
         }
-        match load(&dir.join(&name), &folder) {
+        match load(&root, &name, &folder) {
             Ok(p) => ok.push(p),
             Err(reason) => bad.push(ScanError { folder, reason }),
         }
@@ -60,46 +73,30 @@ pub fn scan(dir: &Path) -> (Vec<LoadedPlugin>, Vec<ScanError>) {
     (ok, bad)
 }
 
-fn load(folder: &Path, folder_name: &str) -> Result<LoadedPlugin, String> {
-    let md = std::fs::symlink_metadata(folder).map_err(|e| e.to_string())?;
-    if !md.is_dir() {
-        return Err("not a folder".into());
-    }
-    let manifest_bytes = read_regular(&folder.join("manifest.json"), MAX_MANIFEST_BYTES as u64)?;
+fn load(root: &Dir, name: &OsStr, folder_name: &str) -> Result<LoadedPlugin, String> {
+    let folder = root
+        .open_dir(name)
+        .map_err(|e| format!("not a usable folder: {e}"))?;
+    let manifest_bytes = read(&folder, "manifest.json", MAX_MANIFEST_BYTES as u64)?;
     let manifest = manifest::parse(&manifest_bytes).map_err(|e| e.to_string())?;
     if manifest.name != folder_name {
         return Err("folder name differs from the manifest name".into());
     }
-    let module = read_regular(&folder.join(&manifest.module), MAX_MODULE_BYTES)?;
+    let module = read(&folder, &manifest.module, MAX_MODULE_BYTES)?;
     if Sha256::digest(&module).as_slice() != manifest.sha256 {
         return Err("module does not match the SHA-256 of the manifest".into());
     }
     Ok(LoadedPlugin { manifest, module })
 }
 
-/// Reads a regular file (no symlink, no device, no pipe) of at most `max` bytes.
-fn read_regular(path: &Path, max: u64) -> Result<Vec<u8>, String> {
-    let md =
-        std::fs::symlink_metadata(path).map_err(|_| format!("{} is missing", file_name(path)))?;
-    if !md.file_type().is_file() {
-        return Err(format!("{} is not a regular file", file_name(path)));
-    }
-    if md.len() > max {
-        return Err(format!("{} is too large", file_name(path)));
-    }
-    let mut buf = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(max + 1).read_to_end(&mut buf))
-        .map_err(|e| e.to_string())?;
-    if buf.len() as u64 > max {
-        return Err(format!("{} is too large", file_name(path)));
-    }
-    Ok(buf)
-}
-
-fn file_name(p: &Path) -> String {
-    p.file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+/// Reads a regular file of the folder (checked on the open descriptor) of at most `max`.
+fn read(folder: &Dir, name: &str, max: u64) -> Result<Vec<u8>, String> {
+    folder
+        .read_file(OsStr::new(name), max)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("{name} is missing"),
+            _ => format!("{name} {e}"),
+        })
 }
 
 /// SHA-256 of a module.
@@ -155,6 +152,62 @@ mod tests {
         let mut names: Vec<_> = bad.iter().map(|b| b.folder.as_str()).collect();
         names.sort_unstable();
         assert_eq!(names, ["big", "link", "stray", "tampered", "two"]);
+    }
+
+    fn mkfifo(p: &Path) {
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(p)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+
+    #[test]
+    fn special_files_in_a_plugin_folder_are_refused_without_blocking() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            d.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        write_plugin(d.path(), "good", b"\0asm", b"\0asm");
+        // The module swapped for a FIFO after the manifest was written.
+        write_plugin(d.path(), "fmod", b"x", b"x");
+        std::fs::remove_file(d.path().join("fmod/m.wasm")).unwrap();
+        mkfifo(&d.path().join("fmod/m.wasm"));
+        // The manifest is a FIFO.
+        write_plugin(d.path(), "fman", b"x", b"x");
+        std::fs::remove_file(d.path().join("fman/manifest.json")).unwrap();
+        mkfifo(&d.path().join("fman/manifest.json"));
+        // The plugin folder itself is a link, a FIFO, a plain file.
+        write_plugin(d.path(), "real", b"x", b"x");
+        symlink("real", d.path().join("linked")).unwrap();
+        mkfifo(&d.path().join("pipe"));
+        std::fs::write(d.path().join("stray"), b"x").unwrap();
+        let t = std::time::Instant::now();
+        let (ok, bad) = scan(d.path());
+        assert!(t.elapsed() < std::time::Duration::from_secs(10));
+        let names: Vec<_> = ok.iter().map(|p| p.manifest.name.as_str()).collect();
+        assert_eq!(names, ["good", "real"]);
+        let mut bad: Vec<_> = bad.iter().map(|b| b.folder.as_str()).collect();
+        bad.sort_unstable();
+        assert_eq!(bad, ["fman", "fmod", "linked", "pipe", "stray"]);
+    }
+
+    #[test]
+    fn a_plugin_folder_that_others_can_write_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        write_plugin(d.path(), "good", b"x", b"x");
+        for (mode, usable) in [(0o700, true), (0o777, false)] {
+            std::fs::set_permissions(d.path(), std::os::unix::fs::PermissionsExt::from_mode(mode))
+                .unwrap();
+            let (ok, bad) = scan(d.path());
+            assert_eq!(ok.len(), usize::from(usable), "{mode:o}");
+            assert_eq!(bad.len(), usize::from(!usable), "{mode:o}");
+        }
     }
 
     #[test]

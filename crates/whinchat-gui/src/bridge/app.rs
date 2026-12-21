@@ -343,6 +343,9 @@ pub mod qobject {
         #[cxx_name = "clearAllCaches"]
         fn clear_all_caches(self: &App);
         #[qinvokable]
+        #[cxx_name = "rotateLocalKeys"]
+        fn rotate_local_keys(self: &App);
+        #[qinvokable]
         #[cxx_name = "refreshCache"]
         fn refresh_cache(self: &App);
         #[qinvokable]
@@ -859,6 +862,10 @@ impl qobject::App {
 
     pub fn clear_all_caches(&self) {
         send(Command::ClearAllCaches);
+    }
+
+    pub fn rotate_local_keys(&self) {
+        send(Command::RotateKeys);
     }
 
     pub fn refresh_cache(&self) {

@@ -52,6 +52,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sandbox also stops making `profiles/<profile>` for the other backends (which showed up
   as an empty account of the corporate backend).
 
+- Plugin folder: files are opened without a race (`O_NOFOLLOW`, `O_NONBLOCK`, `openat`
+  relative to an opened folder descriptor) and checked on the opened descriptor (regular
+  file, one link, owned by you, not writable by group or others, size). A FIFO, link,
+  device or folder swapped in after the listing is refused and never blocks. The state
+  files (`settings.json`, `permissions.json`) are read the same way.
+- Drafts (`drafts.bin`) have rollback protection like the message cache: a write counter
+  bound into the encryption and kept in the keyring; an older copy of the file is not
+  applied (neutral note in the composer). Format 2; a file of the first format is read once
+  and replaced.
+- Settings > Cache: "Rotate encryption key" re-encrypts the message cache and the drafts
+  under new keys and deletes the old ones from the keyring (crash-safe with a journal, a
+  cut-off rotation is finished or undone at the next start); also the entry point for the
+  panic lock, with a "rotate on next start" flag. Messages that leave the in-memory
+  index are zeroised.
+- Decoder: hard memory bounds per request (at most 256 MiB decoded, `RLIMIT_AS` 1 GiB,
+  text/profile/animation chunks of a PNG dropped before decoding, the picture is made small
+  before it is converted). Frames: the nested lists of one frame are bounded to 20 000
+  elements together, so a 4 MiB frame cannot grow to about 100 MiB in memory.
+
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

@@ -14,6 +14,7 @@ mod index;
 mod keystore;
 mod record;
 mod retention;
+mod rotate;
 mod segment;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,8 @@ pub use keystore::MemoryKeyStore;
 pub use keystore::{KeyRecord, KeyStore, SystemKeyStore};
 use record::{CachedMsg, ConvMeta, Rec};
 pub use retention::Retention;
+#[cfg(test)]
+pub use rotate::RotateError;
 use segment::AccountStore;
 
 #[cfg(fuzzing)]
@@ -130,6 +133,11 @@ struct Shared {
     building: AtomicBool,
     /// The day number (ms / day) of the last daily prune.
     pruned_day: AtomicI64,
+    /// A key rotation was interrupted and could not be finished yet (the keyring did not
+    /// answer): no account is opened until it is (see `rotate.rs`).
+    rotation_pending: AtomicBool,
+    /// One rotation at a time.
+    rotating: Mutex<()>,
 }
 
 /// The cache of all accounts. Cheap to clone; all clones are the same cache.
@@ -178,14 +186,18 @@ impl Cache {
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
         let max = settings.max_indexed.unwrap_or(cfg.max_indexed);
-        Self(Arc::new(Shared {
+        let cache = Self(Arc::new(Shared {
             cfg,
             settings: Mutex::new(settings),
             accounts: Mutex::new(HashMap::new()),
             index: RwLock::new(Index::new(max)),
             building: AtomicBool::new(false),
             pruned_day: AtomicI64::new(i64::MIN),
-        }))
+            rotation_pending: AtomicBool::new(false),
+            rotating: Mutex::new(()),
+        }));
+        cache.recover_rotation();
+        cache
     }
 
     fn now(&self) -> i64 {
@@ -245,7 +257,7 @@ impl Cache {
         entry: &'a mut Entry,
         create: bool,
     ) -> Option<&'a mut Acct> {
-        if entry.retention == Retention::Off {
+        if entry.retention == Retention::Off || self.0.rotation_pending.load(Ordering::SeqCst) {
             return None;
         }
         let now = self.now();
@@ -392,6 +404,7 @@ impl Cache {
     /// Reads every account that has a cache on disk, applies the retention and the
     /// bound. Blocks; `start_loading` runs it in a thread.
     pub fn load_all(&self) {
+        self.recover_rotation();
         for name in self.accounts_on_disk() {
             let entry = self.entry(&name);
             {
@@ -436,7 +449,11 @@ impl Cache {
             .flatten()
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .filter_map(|e| decode_name(e.file_name().to_str()?))
+            // Only the canonical spelling: the rotation workspace (`.rotation`) is no account.
+            .filter_map(|e| {
+                decode_name(e.file_name().to_str()?)
+                    .filter(|a| encode_name(a) == e.file_name().to_str().unwrap_or_default())
+            })
             .collect();
         v.sort();
         v
@@ -792,6 +809,9 @@ impl Cache {
 
     /// Call about once a minute: the keyring's counters, the daily prune.
     pub fn tick(&self) {
+        if self.0.rotation_pending.load(Ordering::SeqCst) {
+            self.recover_rotation();
+        }
         let entries: Vec<(String, Arc<Mutex<Entry>>)> = lock(&self.0.accounts)
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))

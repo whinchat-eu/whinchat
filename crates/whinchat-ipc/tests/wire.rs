@@ -767,3 +767,58 @@ fn a_password_is_not_printed() {
     let f = Frame::Request { id: 1, request: r };
     assert!(!format!("{f:?}").contains("demo-password"));
 }
+
+#[test]
+fn nested_lists_are_bounded_so_a_small_frame_cannot_become_a_huge_one_in_memory() {
+    use whinchat_ipc::wire::MAX_NESTED_ITEMS;
+    let refused = |f: &Frame| {
+        let bytes = encode_frame(f).unwrap();
+        assert!(bytes.len() < MAX_FRAME_BYTES);
+        matches!(decode_frame(&bytes), Err(WireError::Malformed(_)))
+    };
+    let over = MAX_NESTED_ITEMS + 1;
+    // A message with a flood of empty attachment names: one byte each on the wire.
+    let mut m = message();
+    m.attachments = vec![String::new(); over];
+    let data = |d| Frame::Data { id: 1, data: d };
+    assert!(refused(&data(Data::Messages(vec![m.clone()]))));
+    // Spread over many messages of one chunk.
+    let mut small = message();
+    small.attachments = vec![String::new(); 100];
+    small.reactions = vec![Reaction::default(); 100];
+    assert!(refused(&data(Data::Messages(vec![small.clone(); 100]))));
+    // The same in an event, in reactions, in an answer's top-level lists.
+    let mut e = message();
+    e.reactions = vec![Reaction::default(); over];
+    assert!(refused(&data(Data::Event(WireEvent::Event(
+        Event::Message(e)
+    )))));
+    assert!(refused(&data(Data::Event(WireEvent::Event(
+        Event::ReactionsChanged {
+            conversation: conv(),
+            message: msg_id(),
+            reactions: vec![Reaction::default(); over],
+        }
+    )))));
+    let resp = |r| Frame::Response { id: 1, response: r };
+    assert!(refused(&resp(Response::Strings(vec![String::new(); over]))));
+    assert!(refused(&resp(Response::VerificationEmojis(vec![
+        VerificationEmoji::default();
+        over
+    ]))));
+    // Requests carry lists too.
+    assert!(refused(&Frame::Request {
+        id: 1,
+        request: Request::EditMessage {
+            account: acc(),
+            conversation: conv(),
+            message: msg_id(),
+            text: String::new(),
+            mentions: vec![Mention::default(); over],
+        },
+    }));
+    // What is within the bound still decodes: a normal chunk and a full list.
+    assert!(decode_frame(&encode_frame(&data(Data::Messages(vec![small; 50]))).unwrap()).is_ok());
+    let full = resp(Response::Strings(vec![String::new(); MAX_NESTED_ITEMS]));
+    assert!(decode_frame(&encode_frame(&full).unwrap()).is_ok());
+}

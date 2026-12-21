@@ -17,6 +17,7 @@ Item {
     }
     function closePopups() {
         clearAll.close()
+        rotate.close()
     }
     onVisibleChanged: if (visible) App.refreshCache()
     Component.onCompleted: App.refreshCache()
@@ -28,6 +29,14 @@ Item {
         confirmText: App.tr("cache-clear-all", App.revision)
         danger: true
         onConfirmed: App.clearAllCaches()
+    }
+
+    ConfirmDialog {
+        id: rotate
+        title: App.tr("cache-rotate-title", App.revision)
+        message: App.tr("cache-rotate-text", App.revision)
+        confirmText: App.tr("cache-rotate", App.revision)
+        onConfirmed: App.rotateLocalKeys()
     }
 
     SettingsPage {
@@ -144,6 +153,28 @@ Item {
             visible: root.available
             text: App.tr("cache-clear-all", App.revision)
             onClicked: clearAll.open()
+        }
+        Txt {
+            visible: root.available
+            text: App.tr("cache-rotate-hint", App.revision)
+            color: Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+        }
+        AppButton {
+            visible: root.available
+            text: App.tr("cache-rotate", App.revision)
+            enabled: root.cache.rotation !== "running"
+            onClicked: rotate.open()
+        }
+        Txt {
+            readonly property string rotState: root.cache.rotation || "none"
+            visible: root.available && rotState !== "none"
+            text: App.tr("cache-rotate-state-" + rotState, App.revision)
+            color: rotState === "failed" ? Theme.warn : Theme.muted
+            font.pixelSize: Theme.fontSmall
+            Layout.fillWidth: true
+            Accessible.role: rotState === "failed" ? Accessible.AlertMessage : Accessible.StaticText
         }
     }
 }

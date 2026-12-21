@@ -218,6 +218,11 @@ pub enum Command {
     ClearCache(String),
     /// Deletes the caches of all accounts.
     ClearAllCaches,
+    /// Gives the cache and the drafts new encryption keys (re-encrypts them).
+    RotateKeys,
+    /// Asks for that at the next start (the panic lock sets it when it cannot rotate now).
+    #[allow(dead_code)] // sent by the panic lock
+    RotateKeysOnNextStart,
     /// Reads the cache numbers again (the settings page was opened).
     RefreshCache,
     /// The global search; `filters` is JSON, see `docs/gui-contract.md`.
@@ -426,7 +431,7 @@ pub struct MessagingView {
     /// `[{"id","name","detail"}]` found for `people_query`.
     pub people_json: String,
     pub people_query: String,
-    /// `stored`, `memory` or `unreadable`: how the drafts are kept.
+    /// `stored`, `memory`, `unreadable` or `rolledback`: how the drafts are kept.
     pub drafts_status: String,
 }
 

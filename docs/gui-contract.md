@@ -336,6 +336,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setCacheRetention(accountId, value)` | `off`, `7d`, `30d`, `1y`, `forever`; `off` deletes the cache of the account at once; unknown values are ignored |
 | `clearCache(accountId)`, `clearAllCaches()` | delete the cached messages (keys stay); QML confirms "clear all" first |
 | `refreshCache()` | recomputes `cacheJson` (sizes); call when the settings page opens |
+| `rotateLocalKeys()` | gives the cache and the drafts new encryption keys (re-encrypts them); QML confirms first; the outcome is `cacheJson.rotation` |
 
 ### Misc
 
@@ -380,6 +381,8 @@ only these parts. Both JSON values are objects, parsed with `Util.parseObject`.
  "accounts": [{"accountId": "", "retention": "30d", "state": "ok", "bytes": 0, "messages": 0}]}
 ```
 
+`rotation` is the outcome of the last key rotation in this run: `none`, `running`, `ok` or
+`failed` (the old key stays in use and the rotation is repeated at the next start).
 `available` is false when the application has no cache (demo mode, no keyring
 store). `state` per account: `ok`, `off` (retention off), `no-keyring` (no
 system keyring, the cache is off for this account), `altered` (a file was
@@ -679,7 +682,7 @@ backend lacks it; none is disabled with an explanation.
 | `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
-| `draftsStatus` | `stored` (encrypted file), `memory` (no key store: drafts never touch the disk) or `unreadable` (the file did not open; the next save replaces it) |
+| `draftsStatus` | `stored` (encrypted file), `memory` (no key store: drafts never touch the disk) or `unreadable` (the file did not open; the next save replaces it) or `rolledback` (an older copy of the file was found and not applied; the next save replaces it) |
 
 | Call | Effect |
 |---|---|

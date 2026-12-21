@@ -80,7 +80,7 @@ impl PluginManager {
     /// file means OFF; a damaged permission file means nothing granted.
     pub fn open(plugin_dir: &Path, state_dir: &Path) -> Self {
         let settings_path = state_dir.join("settings.json");
-        let settings = std::fs::read(&settings_path)
+        let settings = crate::safefs::read_file(&settings_path, 64 * 1024)
             .ok()
             .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
             .unwrap_or_default();
