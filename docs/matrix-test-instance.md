@@ -61,7 +61,10 @@ the passwords on re-runs; the tests read the file named by
 
 `sh scripts/matrix-integration.sh` runs the ignored tests of the backend crate:
 sign-in and sign-out, rooms and history, send and receive with reply and
-mention, edit / redact / react, the encrypted room with emoji verification,
+mention, spaces (list, nesting, invitation, hierarchy, join), single sign-on
+(a login token the server issues to a signed-in session is traded for a new
+session), the verification of another device of the same account, a mismatch
+that cancels both sides, edit / redact / react, the encrypted room with emoji verification,
 unread counts and read receipts, typing, attachments up and down (plain and
 encrypted), the staging folder rules, the plain-http policy, the transport
 report, presence and people search, and a restart that finds the stored

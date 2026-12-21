@@ -143,10 +143,15 @@ fn hostile_hierarchies_are_errors_or_bounded() {
 #[test]
 fn room_ids_are_checked() {
     assert!(good_room_id("!abc:example.invalid"));
+    // Room version 12 has no server part.
+    assert!(good_room_id("!J2cuHbfMr0foa5hnkdh4cIUTAYYMLf2kpGGFFSWJTSc"));
     for bad in [
         "",
+        "!",
         "abc:example.invalid",
-        "!abc",
+        "#abc:example.invalid",
+        "!a/b:x",
+        "!..\\x",
         "!a b:x",
         "!a\n:x",
         &format!("!{}:x", "a".repeat(300)),

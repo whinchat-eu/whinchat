@@ -66,7 +66,8 @@ Synapse the integration tests run against.
   (`tst_spaces_sso.qml`) and the fuzz targets `matrix_sso` and `gui_sso_request`. There is no
   single sign-on provider in the local Synapse (it would need a real or emulated identity
   provider), so the exchange of the token is tested against the container with a token Synapse
-  issues itself (see `docs/matrix-test-instance.md`).
+  issues itself (`single_sign_on_trades_a_login_token`, see `docs/matrix-test-instance.md`);
+  the flow document and the failure cases are tested against a local TLS server in the crate.
 
 ## Spaces
 

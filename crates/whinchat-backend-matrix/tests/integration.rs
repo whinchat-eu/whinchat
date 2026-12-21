@@ -1145,7 +1145,10 @@ async fn raw_room(
         .json()
         .await
         .unwrap();
-    r["room_id"].as_str().expect("room created").to_string()
+    r["room_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no room created: {r}"))
+        .to_string()
 }
 
 async fn raw_state(
@@ -1169,7 +1172,11 @@ async fn raw_state(
         .send()
         .await
         .unwrap();
-    assert!(r.status().is_success(), "state event refused: {}", r.status());
+    assert!(
+        r.status().is_success(),
+        "state event refused: {}",
+        r.status()
+    );
 }
 
 #[tokio::test]
@@ -1192,9 +1199,10 @@ async fn two_sessions_of_one_account_verify_each_other() {
 
     // The first session asks the other one; the other one sees the request.
     let id = a.start_verification(&me, &me).await.unwrap();
-    let Event::Verification(req) = wait_for(&mut sb, |e| {
-        matches!(e, Event::Verification(v) if v.state == VerificationState::Requested)
-    })
+    let Event::Verification(req) = wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Verification(v) if v.state == VerificationState::Requested),
+    )
     .await
     else {
         unreachable!()
@@ -1208,9 +1216,7 @@ async fn two_sessions_of_one_account_verify_each_other() {
         },
         _ => unreachable!(),
     };
-    let ready = |e: &Event| {
-        matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)))
-    };
+    let ready = |e: &Event| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)));
     let xa = emojis(wait_for(&mut sa, ready).await);
     let xb = emojis(wait_for(&mut sb, ready).await);
     assert_eq!(xa.len(), 7);
@@ -1219,7 +1225,8 @@ async fn two_sessions_of_one_account_verify_each_other() {
     // sides finish only when both confirm.
     a.confirm_verification(&me, &id, true).await.unwrap();
     b.confirm_verification(&me, &id, true).await.unwrap();
-    let done = |e: &Event| matches!(e, Event::Verification(v) if v.state == VerificationState::Done);
+    let done =
+        |e: &Event| matches!(e, Event::Verification(v) if v.state == VerificationState::Done);
     wait_for(&mut sa, done).await;
     wait_for(&mut sb, done).await;
 }
@@ -1239,15 +1246,12 @@ async fn a_mismatch_cancels_the_verification_of_both_sides() {
     )
     .await;
     b.accept_verification(&bme, &id).await.unwrap();
-    let ready = |e: &Event| {
-        matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)))
-    };
+    let ready = |e: &Event| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)));
     wait_for(&mut sa, ready).await;
     wait_for(&mut sb, ready).await;
     // "They do not match": nothing is verified, both sides are told.
     a.confirm_verification(&ame, &id, false).await.unwrap();
-    let cancelled =
-        |e: &Event| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::Cancelled { .. }));
+    let cancelled = |e: &Event| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::Cancelled { .. }));
     wait_for(&mut sa, cancelled).await;
     wait_for(&mut sb, cancelled).await;
 }
@@ -1272,20 +1276,24 @@ async fn spaces_are_listed_walked_and_joined() {
     let r_top = raw_room(&i, &http, &ta, &top_room, false, &[]).await;
     let r_sub = raw_room(&i, &http, &ta, &sub_room, false, &[]).await;
     let via = serde_json::json!({"via": ["localhost"]});
-    for (parent, child) in [
-        (&s_top, &r_top),
-        (&s_top, &s_sub),
-        (&s_sub, &r_sub),
-    ] {
+    for (parent, child) in [(&s_top, &r_top), (&s_top, &s_sub), (&s_sub, &r_sub)] {
         raw_state(&i, &http, &ta, parent, "m.space.child", child, via.clone()).await;
     }
     // The room names its parent, too (the claim is accepted: the parent lists it).
-    raw_state(&i, &http, &ta, &r_top, "m.space.parent", &s_top, via.clone()).await;
+    raw_state(
+        &i,
+        &http,
+        &ta,
+        &r_top,
+        "m.space.parent",
+        &s_top,
+        via.clone(),
+    )
+    .await;
     let _sa = stream(&a, &ame).await;
 
-    let find = |list: &[whinchat_protocol::Space], id: &str| {
-        list.iter().find(|s| s.id.0 == id).cloned()
-    };
+    let find =
+        |list: &[whinchat_protocol::Space], id: &str| list.iter().find(|s| s.id.0 == id).cloned();
     // The owner: both spaces, the nesting and the children.
     let mut spaces = Vec::new();
     for _ in 0..40 {
@@ -1298,11 +1306,18 @@ async fn spaces_are_listed_walked_and_joined() {
     let top_space = find(&spaces, &s_top).expect("top space listed");
     assert_eq!(top_space.name, top);
     assert!(!top_space.invited);
-    assert!(top_space.children.iter().any(|c| c.0 == r_top));
+    assert!(
+        top_space.children.iter().any(|c| c.0 == r_top),
+        "{spaces:?} {r_top}"
+    );
     assert!(top_space.children.iter().any(|c| c.0 == s_sub));
     let sub_space = find(&spaces, &s_sub).expect("sub space listed");
     assert_eq!(
-        sub_space.parents.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(),
+        sub_space
+            .parents
+            .iter()
+            .map(|p| p.0.as_str())
+            .collect::<Vec<_>>(),
         [s_top.as_str()]
     );
     // A space is not a conversation; its rooms are.
@@ -1331,7 +1346,10 @@ async fn spaces_are_listed_walked_and_joined() {
     for want in [&r_top, &s_sub, &r_sub] {
         assert!(ids.contains(&want.as_str()), "missing {want} in {ids:?}");
     }
-    assert!(!ids.contains(&s_top.as_str()), "the root is not its own child");
+    assert!(
+        !ids.contains(&s_top.as_str()),
+        "the root is not its own child"
+    );
     assert!(rooms.iter().all(|r| !r.joined));
     let leaf = rooms.iter().find(|r| r.id.0 == r_top).unwrap();
     assert_eq!(leaf.name, top_room);
@@ -1349,13 +1367,21 @@ async fn spaces_are_listed_walked_and_joined() {
         .await
         .unwrap();
     assert!(again.iter().find(|r| r.id.0 == r_top).unwrap().joined);
-    assert!(
-        b.conversations(&bme, 200)
+    // The room shows in the conversation list once the sync has delivered it.
+    let mut listed = false;
+    for _ in 0..40 {
+        listed = b
+            .conversations(&bme, 200)
             .await
             .unwrap()
             .iter()
-            .any(|c| c.title == top_room)
-    );
+            .any(|c| c.title == top_room);
+        if listed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(listed, "the joined room is not listed");
     // Hostile input is refused before it reaches the server.
     assert_eq!(
         b.space_hierarchy(&bme, &ConversationId("../x".into()), 10)
@@ -1401,7 +1427,10 @@ async fn single_sign_on_trades_a_login_token() {
             .json()
             .await
             .unwrap();
-        r["login_token"].as_str().expect("a login token").to_string()
+        r["login_token"]
+            .as_str()
+            .expect("a login token")
+            .to_string()
     };
     let redirect = "http://127.0.0.1:39001/sso/0123456789abcdef";
 

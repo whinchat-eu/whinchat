@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use matrix_sdk::ruma::OwnedServerName;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::{Client, Room};
@@ -34,14 +35,17 @@ const MAX_TOPIC_CHARS: usize = 500;
 const MAX_BODY: usize = 2 * 1024 * 1024;
 const MAX_PAGES: usize = 20;
 
-/// A room id as the Matrix grammar has it: `!opaque:server`, no blanks or
-/// control characters.
+/// A room id: `!` and an opaque part, which in older room versions ends in
+/// `:server` and in version 12 and later is the bare hash. No blanks, control
+/// characters or path separators.
 #[must_use]
 pub fn good_room_id(id: &str) -> bool {
     id.len() <= 255
+        && id.len() >= 2
         && id.starts_with('!')
-        && id.contains(':')
-        && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+        && !id
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '/' || c == '\\')
 }
 
 /// A server name in a `via` list: host (or address) and an optional port.
@@ -215,7 +219,13 @@ async fn state_json(room: &Room, kind: &str) -> Vec<Value> {
             |_| Vec::new(),
             |v| {
                 v.iter()
-                    .filter_map(|e| serde_json::to_value(e).ok())
+                    .filter_map(|e| {
+                        let raw = match e {
+                            RawAnySyncOrStrippedState::Sync(r) => r.json().get(),
+                            RawAnySyncOrStrippedState::Stripped(r) => r.json().get(),
+                        };
+                        serde_json::from_str(raw).ok()
+                    })
                     .collect()
             },
         )

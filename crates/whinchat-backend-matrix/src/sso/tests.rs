@@ -238,12 +238,19 @@ mod served {
         let (url, ca) = serve("200 OK", super::FLOWS.as_bytes().to_vec()).await;
         let o = inner(&url, ca).sso_options().await.unwrap();
         assert!(o.password && o.sso);
-        assert_eq!(o.providers.first().map(|p| p.id.as_str()), Some("oidc-demo"));
+        assert_eq!(
+            o.providers.first().map(|p| p.id.as_str()),
+            Some("oidc-demo")
+        );
     }
 
     #[tokio::test]
     async fn a_server_without_sso_offers_the_password_only() {
-        let (url, ca) = serve("200 OK", br#"{"flows":[{"type":"m.login.password"}]}"#.to_vec()).await;
+        let (url, ca) = serve(
+            "200 OK",
+            br#"{"flows":[{"type":"m.login.password"}]}"#.to_vec(),
+        )
+        .await;
         let o = inner(&url, ca).sso_options().await.unwrap();
         assert!(o.password && !o.sso && o.providers.is_empty());
     }
@@ -274,7 +281,9 @@ mod served {
         // The loopback rule is checked at the start, not only at the end.
         let i = Arc::new(inner(&url, ca));
         assert_eq!(
-            i.begin_sso(None, "https://127.0.0.1:1/sso/x").unwrap_err().kind(),
+            i.begin_sso(None, "https://127.0.0.1:1/sso/x")
+                .unwrap_err()
+                .kind(),
             ErrorKind::InvalidInput
         );
         let redirect = "http://127.0.0.1:39001/sso/abc";
@@ -289,7 +298,10 @@ mod served {
             .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidInput);
         // A wrong address ends the attempt; a repeat finds it used up.
-        let e = i.complete_sso(&p, "http://127.0.0.1:39001/sso/zzz?loginToken=t").await.unwrap_err();
+        let e = i
+            .complete_sso(&p, "http://127.0.0.1:39001/sso/zzz?loginToken=t")
+            .await
+            .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::SignInDeclined);
         let e = i
             .complete_sso(&p, &format!("{redirect}?loginToken=t"))
