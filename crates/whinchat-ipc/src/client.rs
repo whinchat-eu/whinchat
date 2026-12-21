@@ -936,6 +936,10 @@ impl Backend for RemoteBackend {
         lock(&self.shared.statics).0
     }
 
+    fn refresh_capabilities(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(self.refresh_static())
+    }
+
     fn data_sheet(&self) -> DataSheet {
         lock(&self.shared.statics).1.clone()
     }

@@ -89,6 +89,18 @@ pub trait Backend: Send + Sync {
     /// What this backend can do. An interface hides the rest.
     fn capabilities(&self) -> Capabilities;
 
+    /// Reads [`capabilities`](Self::capabilities) again from where they come
+    /// from. A backend that runs behind IPC reports its snapshot until it
+    /// is asked here, and a connection that is not up yet reports nothing
+    /// (`Capabilities::default()`); this also waits for the first connection.
+    /// An in-process backend answers live, so the default does nothing.
+    ///
+    /// # Errors
+    /// `ErrorKind::Network` when the backend cannot be reached.
+    fn refresh_capabilities(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Which data goes to which host, by feature. Static.
     fn data_sheet(&self) -> DataSheet;
 

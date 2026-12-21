@@ -153,11 +153,15 @@ impl Inner {
     }
 
     /// Reads the capabilities of the account again: Talk learns them from its
-    /// server after the first request.
-    pub(super) fn refresh_caps(&self, key: &str) {
+    /// server after the first request, and the privacy settings switch some
+    /// off. Behind IPC the snapshot is only renewed by asking the backend.
+    pub(super) async fn refresh_caps(&self, key: &str) {
         if let Some(i) = self.instance(key) {
-            let caps = i.capabilities();
-            self.update(|s| s.set_caps(key, caps));
+            // Unreachable: keep what is known, the next refresh retries.
+            if i.refresh_capabilities().await.is_ok() {
+                let caps = i.capabilities();
+                self.update(|s| s.set_caps(key, caps));
+            }
         }
     }
 

@@ -610,7 +610,7 @@ impl Inner {
         if self.read(|s| s.is_blocked(key)) {
             return;
         }
-        self.refresh_caps(key);
+        self.refresh_caps(key).await;
         match instance.events(&account).await {
             Ok(stream) => self.start_events(key, stream),
             Err(e) => self.update(|s| s.account_failed(key, e.kind())),
@@ -633,6 +633,8 @@ impl Inner {
         if let Err(e) = instance.set_privacy(&account, &privacy).await {
             self.update(|s| s.set_error(e.kind()));
         }
+        // Some abilities follow the privacy settings.
+        self.refresh_caps(key).await;
     }
 
     /// Asks the backend what protects the account's connection and the selected
@@ -742,7 +744,8 @@ impl Inner {
         let handle = self.spawn(async move {
             while let Some(event) = stream.next().await {
                 if matches!(event, Event::Connection(ConnectionState::Connected)) {
-                    inner.refresh_caps(&k);
+                    let (caps, key) = (inner.clone(), k.clone());
+                    inner.spawn(async move { caps.refresh_caps(&key).await });
                     // The service shows us as online only once the endpoint is
                     // registered, so read the presence again after
                     // (re)connecting; the protection may have changed too.
