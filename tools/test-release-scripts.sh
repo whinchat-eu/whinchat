@@ -61,6 +61,29 @@ if command -v gpg >/dev/null; then
     unset GNUPGHOME
 fi
 
+# SBOM script: refusals in the throwaway repository (they come before any cargo call).
+SBOM=$ROOT/scripts/make-sbom.sh
+refuse "sbom: bad version refused" "$SBOM" "v1.2" --out "$T/sbom0"
+echo x >> src/a.txt
+refuse "sbom: modified file refused" "$SBOM" 1.2.3 --out "$T/sbom0"
+git checkout -q src/a.txt
+# The real run needs cargo-cyclonedx 0.5.10 and the crates in the registry: otherwise it is
+# SKIPPED, loudly. Two clones in different folders must give the same archive.
+cd "$ROOT" || exit 2
+if cargo cyclonedx --version 2>/dev/null | grep -q ' 0\.5\.10$' && cargo metadata --locked --format-version 1 >/dev/null 2>&1; then
+    for n in a b; do
+        git clone -q --no-hardlinks "$ROOT" "$T/clone-$n" 2>/dev/null
+        # The clone has the committed state only; the scripts under test are the committed ones.
+        sleep 1
+        (cd "$T/clone-$n" && "$T/clone-$n/scripts/make-sbom.sh" 0.0.0-test --out "$T/sbom-$n" >"$T/out" 2>&1) || { bad "sbom: run in clone $n"; sed 's/^/     /' "$T/out"; }
+    done
+    expect "sbom: five documents" test "$(ls "$T/sbom-a/sbom" 2>/dev/null | wc -l)" = 5
+    expect "sbom: identical in two folders and at two times" cmp "$T/sbom-a/whinchat-0.0.0-test-sbom.tar.gz" "$T/sbom-b/whinchat-0.0.0-test-sbom.tar.gz"
+    expect "sbom: no checkout path left" bash -c "! grep -rl '$T' '$T/sbom-a/sbom'"
+else
+    echo "SKIPPED sbom run: cargo-cyclonedx 0.5.10 or the crate registry is not available here"
+fi
+
 # check-release-ready.sh against the real repository state: it must run and report.
 cd "$ROOT" || exit 2
 CHECK=$ROOT/scripts/check-release-ready.sh
