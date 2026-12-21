@@ -97,7 +97,7 @@ fn presence_of(state: &PresenceState) -> Presence {
     }
 }
 
-fn room_of(client: &Client, conversation: &ConversationId) -> Result<Room> {
+pub(crate) fn room_of(client: &Client, conversation: &ConversationId) -> Result<Room> {
     let id: OwnedRoomId = conversation
         .0
         .parse()
@@ -107,7 +107,7 @@ fn room_of(client: &Client, conversation: &ConversationId) -> Result<Room> {
         .ok_or_else(|| not_found("The conversation does not exist"))
 }
 
-fn event_id(id: &str) -> Result<OwnedEventId> {
+pub(crate) fn event_id(id: &str) -> Result<OwnedEventId> {
     id.parse().map_err(|_| invalid("Not a Matrix event id"))
 }
 
@@ -365,22 +365,8 @@ impl Inner {
         conversation: &ConversationId,
         msg: &OutgoingMessage,
     ) -> Result<()> {
-        if msg.text.trim().is_empty() {
-            return Err(invalid("The message is empty"));
-        }
-        if msg.text.len() > MAX_TEXT_BYTES {
-            return Err(invalid("The message is too long"));
-        }
+        let content = message_content(msg)?;
         let room = room_of(client, conversation)?;
-        let mut content = json!({ "msgtype": "m.text", "body": msg.text });
-        if let Some(q) = &msg.reply_to {
-            let q = event_id(&q.0)?;
-            content["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": q } });
-        }
-        let ids = mention_ids(msg)?;
-        if !ids.is_empty() {
-            content["m.mentions"] = json!({ "user_ids": ids });
-        }
         self.send_content(&room, content).await
     }
 
@@ -1017,6 +1003,27 @@ impl Inner {
             _ => Verification::Partial,
         }
     }
+}
+
+/// The content of a text message: the text, the quote and the mentions. Checks the size and
+/// that something is there.
+pub(crate) fn message_content(msg: &OutgoingMessage) -> Result<Value> {
+    if msg.text.trim().is_empty() {
+        return Err(invalid("The message is empty"));
+    }
+    if msg.text.len() > MAX_TEXT_BYTES {
+        return Err(invalid("The message is too long"));
+    }
+    let mut content = json!({ "msgtype": "m.text", "body": msg.text });
+    if let Some(q) = &msg.reply_to {
+        let q = event_id(&q.0)?;
+        content["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": q } });
+    }
+    let ids = mention_ids(msg)?;
+    if !ids.is_empty() {
+        content["m.mentions"] = json!({ "user_ids": ids });
+    }
+    Ok(content)
 }
 
 /// The Matrix ids of the mentions of a message, checked against its text.

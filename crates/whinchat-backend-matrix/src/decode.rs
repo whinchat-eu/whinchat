@@ -143,6 +143,7 @@ pub enum Decoded {
         sender: String,
         text: String,
         mentions: Vec<Mention>,
+        mentions_me: bool,
     },
     /// An emoji reaction to `target`.
     Reaction {
@@ -157,8 +158,14 @@ pub enum Decoded {
     Other,
 }
 
-/// The `m.new_content` of an edit, as (text, mentions).
-fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>)> {
+/// Whether the content's `m.mentions` names the own account: the only source of
+/// `mentions_me` (the text is never searched).
+fn mentions_own_id(content: &Value, ctx: &Ctx<'_>) -> bool {
+    !ctx.own.is_empty() && mention_ids(content).contains(&ctx.own)
+}
+
+/// The `m.new_content` of an edit, as (text, mentions, mentions_me).
+fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>, bool)> {
     let c = ev.get("content")?;
     let rel = c.get("m.relates_to")?;
     if s(rel, "rel_type") != Some("m.replace") {
@@ -168,7 +175,7 @@ fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>)> {
     let text = s(new, "body")?.to_string();
     let ids = mention_ids(new);
     let mentions = find_mentions(&text, &ids, ctx.names);
-    Some((text, mentions))
+    Some((text, mentions, mentions_own_id(new, ctx)))
 }
 
 fn media_of(c: &Value, msgtype: &str, event_id: &str) -> Option<Attachment> {
@@ -227,7 +234,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
         }
         "m.room.encrypted" => Decoded::Message(base(ev, ctx, UNDECRYPTABLE.to_string())),
         "m.room.message" => {
-            if let Some((text, mentions)) = edit_of(ev, ctx) {
+            if let Some((text, mentions, mentions_me)) = edit_of(ev, ctx) {
                 let target = s(&content["m.relates_to"], "event_id").unwrap_or_default();
                 return Decoded::Edit {
                     id,
@@ -235,6 +242,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
                     sender,
                     text,
                     mentions,
+                    mentions_me,
                 };
             }
             if ev.pointer("/unsigned/redacted_because").is_some() || content.is_null() {
@@ -248,9 +256,8 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
                 return Decoded::Other;
             }
             let mut body = s(content, "body").unwrap_or_default().to_string();
-            let reply_id = content
-                .pointer("/m.relates_to/m.in_reply_to/event_id")
-                .and_then(Value::as_str);
+            let thread = crate::convo::thread_root_of(content);
+            let reply_id = crate::convo::quoted_id(content);
             if reply_id.is_some() {
                 body = strip_reply_fallback(&body);
             }
@@ -268,6 +275,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
                 m.attachments = vec![media.name.clone()];
                 m.attachment_info = vec![media];
             }
+            m.thread_root = thread.map(|t| MessageId(t.to_string()));
             m.reply_to = reply_id.map(|r| ReplyRef {
                 id: MessageId(r.to_string()),
                 sender_name: None,
@@ -275,13 +283,15 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             });
             let ids = mention_ids(content);
             m.mentions = find_mentions(&m.text, &ids, ctx.names);
+            m.mentions_me = mentions_own_id(content, ctx);
             // An edit the server bundled with the original.
             if let Some(rep) = ev.pointer("/unsigned/m.relations/m.replace")
                 && s(rep, "sender") == Some(sender.as_str())
-                && let Some((text, mentions)) = edit_of(rep, ctx)
+                && let Some((text, mentions, mentions_me)) = edit_of(rep, ctx)
             {
                 m.text = text;
                 m.mentions = mentions;
+                m.mentions_me = mentions_me;
                 m.edited = true;
             }
             Decoded::Message(m)
@@ -437,6 +447,7 @@ impl Timeline {
                 sender,
                 text,
                 mentions,
+                mentions_me,
                 ..
             } => {
                 let Some(e) = self.entries.get_mut(&target) else {
@@ -451,6 +462,7 @@ impl Timeline {
                 }
                 e.msg.text = text;
                 e.msg.mentions = mentions;
+                e.msg.mentions_me = mentions_me;
                 e.msg.edited = true;
                 vec![Change::Edited(e.msg.clone())]
             }

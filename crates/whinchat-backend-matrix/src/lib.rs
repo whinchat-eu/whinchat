@@ -8,6 +8,7 @@
 
 mod backend;
 mod client;
+mod convo;
 mod decode;
 mod observe;
 mod ops;

@@ -180,6 +180,56 @@ fn m_mentions_of_the_content_become_mentions() {
 }
 
 #[test]
+fn mentions_me_comes_from_the_mention_ids_only() {
+    ctx!(c);
+    let with = |body: &str, mentions: Value| {
+        json!({"type": "m.room.message", "event_id": "$m", "sender": BOB,
+            "content": {"msgtype": "m.text", "body": body, "m.mentions": mentions}})
+    };
+    assert!(message(decode(&with("hi @alice", json!({"user_ids": [ME]})), &c)).mentions_me);
+    assert!(message(decode(&with("hi", json!({"user_ids": [BOB, ME]})), &c)).mentions_me);
+    // The text names the account, the mention data does not: no guess.
+    assert!(
+        !message(decode(
+            &with("hi @alice Alice Demo", json!({"user_ids": [BOB]})),
+            &c
+        ))
+        .mentions_me
+    );
+    assert!(!message(decode(&with("hi @alice", json!({})), &c)).mentions_me);
+    // Hostile shapes.
+    for bad in [
+        json!(null),
+        json!("x"),
+        json!({"user_ids": "x"}),
+        json!({"user_ids": [1, null]}),
+    ] {
+        assert!(!message(decode(&with("hi", bad), &c)).mentions_me);
+    }
+    // An unknown own id never matches an empty id.
+    let n = names();
+    let anon = Ctx {
+        own: "",
+        room: ROOM,
+        names: &n,
+    };
+    assert!(!message(decode(&with("hi", json!({"user_ids": [""]})), &anon)).mentions_me);
+}
+
+#[test]
+fn an_edit_can_add_or_remove_the_mention_of_me() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hello", 1), &c);
+    let mut ev = edit("$e", BOB, "$1", "hello @alice");
+    ev["content"]["m.new_content"]["m.mentions"] = json!({"user_ids": [ME]});
+    t.apply(&ev, &c);
+    assert!(t.get("$1").unwrap().mentions_me);
+    t.apply(&edit("$e2", BOB, "$1", "never mind"), &c);
+    assert!(!t.get("$1").unwrap().mentions_me);
+}
+
+#[test]
 fn an_edit_is_decoded_with_its_target() {
     ctx!(c);
     match decode(&edit("$e", BOB, "$1", "better"), &c) {
@@ -431,4 +481,44 @@ fn an_event_whose_target_is_unknown_is_asked_for_again_but_changes_no_message() 
         }
     }
     assert_eq!(tl.get("$1").unwrap().text, "one");
+}
+
+#[test]
+fn a_reply_in_a_thread_names_its_root_and_is_no_quote() {
+    ctx!(c);
+    let with = |rel: Value| {
+        json!({"type": "m.room.message", "event_id": "$r", "sender": BOB,
+            "content": {"msgtype": "m.text", "body": "in the thread", "m.relates_to": rel}})
+    };
+    // What this backend sends: the thread, the root as the fallback quote.
+    let m = message(decode(&with(crate::convo::thread_relation("$root")), &c));
+    assert_eq!(m.thread_root, Some(MessageId("$root".into())));
+    assert!(m.reply_to.is_none(), "the fallback is not a quote");
+    // A real quote inside the thread stays a quote.
+    let m = message(decode(
+        &with(json!({"rel_type": "m.thread", "event_id": "$root",
+            "m.in_reply_to": {"event_id": "$other"}})),
+        &c,
+    ));
+    assert_eq!(m.thread_root, Some(MessageId("$root".into())));
+    assert_eq!(m.reply_to.unwrap().id.0, "$other");
+    // A plain reply is no thread.
+    let m = message(decode(
+        &with(json!({"m.in_reply_to": {"event_id": "$q"}})),
+        &c,
+    ));
+    assert!(m.thread_root.is_none());
+    assert_eq!(m.reply_to.unwrap().id.0, "$q");
+    // Hostile shapes: no root, no panic.
+    for bad in [
+        json!(null),
+        json!("x"),
+        json!({"rel_type": "m.thread"}),
+        json!({"rel_type": "m.thread", "event_id": 7}),
+        json!({"rel_type": "m.thread", "event_id": ""}),
+        json!({"rel_type": "m.thread", "event_id": "not an id"}),
+        json!({"rel_type": ["m.thread"], "event_id": "$x"}),
+    ] {
+        assert!(message(decode(&with(bad), &c)).thread_root.is_none());
+    }
 }

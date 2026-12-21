@@ -135,6 +135,8 @@ impl Backend for MatrixBackend {
             presence: true,
             replies: true,
             mentions: true,
+            pins: true,
+            threads: true,
             people_search: true,
             edit_messages: true,
             delete_messages: true,
@@ -480,6 +482,60 @@ impl Backend for MatrixBackend {
         })
     }
 
+    fn send_in_thread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .send_in_thread(&c, conversation, root, message)
+                .await
+        })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .pin_message(&c, conversation, message, true)
+                .await
+        })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .pin_message(&c, conversation, message, false)
+                .await
+        })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner.list_pinned(&c, &s, conversation).await
+        })
+    }
+
     fn search_people<'a>(
         &'a self,
         account: &'a AccountId,
@@ -755,6 +811,11 @@ mod tests {
         let c = b.capabilities();
         assert!(c.edit_messages && c.delete_messages && c.reactions && c.attachments);
         assert!(c.password_sign_in && c.device_verification && c.mentions && c.replies);
+        assert!(
+            c.pins && c.threads,
+            "pinned events and m.thread are supported"
+        );
+        assert!(!c.polls, "polls come with their own tests");
         assert!(!c.calendar && !c.calls);
         assert_eq!(c.max_attachment_bytes, MAX_ATTACHMENT);
         assert_eq!(b.id(), "matrix");
