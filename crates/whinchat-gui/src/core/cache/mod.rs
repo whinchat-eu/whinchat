@@ -12,6 +12,7 @@
 mod crypto;
 mod index;
 mod keystore;
+mod lock;
 mod record;
 mod retention;
 mod rotate;
@@ -22,7 +23,7 @@ mod text;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -54,7 +55,6 @@ const CHECKPOINT_EVERY: usize = 256;
 const KEYRING_RETRY_MS: i64 = 5 * 60 * 1000;
 /// Messages per record.
 const PAGE: usize = 100;
-const DAY_MS: i64 = 86_400_000;
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -136,13 +136,13 @@ struct Shared {
     accounts: Mutex<HashMap<String, Arc<Mutex<Entry>>>>,
     index: RwLock<Index>,
     building: AtomicBool,
-    /// The day number (ms / day) of the last daily prune.
-    pruned_day: AtomicI64,
     /// A key rotation was interrupted and could not be finished yet (the keyring did not
     /// answer): no account is opened until it is (see `rotate.rs`).
     rotation_pending: AtomicBool,
     /// One rotation at a time.
     rotating: Mutex<()>,
+    /// The panic lock is on: no key is loaded and nothing is read or written (`lock.rs`).
+    locked: AtomicBool,
 }
 
 /// The cache of all accounts. Cheap to clone; all clones are the same cache.
@@ -197,9 +197,9 @@ impl Cache {
             accounts: Mutex::new(HashMap::new()),
             index: RwLock::new(Index::new(max)),
             building: AtomicBool::new(false),
-            pruned_day: AtomicI64::new(i64::MIN),
             rotation_pending: AtomicBool::new(false),
             rotating: Mutex::new(()),
+            locked: AtomicBool::new(false),
         }));
         cache.recover_rotation();
         cache
@@ -263,7 +263,10 @@ impl Cache {
         entry: &'a mut Entry,
         create: bool,
     ) -> Option<&'a mut Acct> {
-        if entry.retention == Retention::Off || self.0.rotation_pending.load(Ordering::SeqCst) {
+        if entry.retention == Retention::Off
+            || self.0.rotation_pending.load(Ordering::SeqCst)
+            || self.0.locked.load(Ordering::SeqCst)
+        {
             return None;
         }
         let now = self.now();
@@ -550,6 +553,11 @@ impl Cache {
             Self::append(acct, &Rec::DelConv { conv: id });
         }
         self.upkeep(account, acct);
+        if removed > 0 {
+            // The expired records leave the disk too: the log is written again without them and
+            // the old segments are overwritten and unlinked.
+            self.compact(account, acct);
+        }
     }
 
     /// Drops the oldest messages above the memory bound, and records the cutoffs so
@@ -775,7 +783,7 @@ impl Cache {
         e.slot = Slot::Idle;
         self.index_write().remove_account(account);
         if let Some(dir) = self.dir_of(account) {
-            let _ = std::fs::remove_dir_all(dir);
+            let _ = super::shred::remove_dir_all(&dir);
         }
         let _ = self.0.cfg.keys.delete(account);
     }
@@ -814,7 +822,7 @@ impl Cache {
 
     // ---- upkeep, status ----
 
-    /// Call about once a minute: the keyring's counters, the daily prune.
+    /// Call about once a minute: the keyring's counters and the pruning by the retention.
     pub fn tick(&self) {
         if self.0.rotation_pending.load(Ordering::SeqCst) {
             self.recover_rotation();
@@ -823,13 +831,10 @@ impl Cache {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let day = self.now() / DAY_MS;
-        let prune = self.0.pruned_day.swap(day, Ordering::SeqCst) != day;
         for (account, entry) in entries {
             let mut e = lock(&entry);
-            if prune {
-                self.prune_entry(&account, &mut e);
-            }
+            // Every minute, so that a short self-destruct period (one hour) is kept to the minute.
+            self.prune_entry(&account, &mut e);
             if let Slot::Ready(acct) = &mut e.slot {
                 self.checkpoint_acct(&account, acct);
             }

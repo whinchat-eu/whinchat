@@ -229,6 +229,16 @@ impl Index {
         }
     }
 
+    /// Overwrites the texts of all messages held (before the index is dropped).
+    pub fn scrub(&mut self) {
+        use zeroize::Zeroize;
+        for doc in self.docs.iter_mut().flatten() {
+            doc.msg.text.zeroize();
+            doc.msg.sender.zeroize();
+            doc.msg.attachments.iter_mut().for_each(Zeroize::zeroize);
+        }
+    }
+
     /// The messages held.
     pub fn live(&self) -> usize {
         self.live

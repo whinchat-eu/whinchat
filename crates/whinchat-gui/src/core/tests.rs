@@ -34,6 +34,7 @@ mod keys;
 mod messaging;
 mod notify;
 mod policy;
+mod privlock;
 mod process;
 mod quick;
 mod settingsio;

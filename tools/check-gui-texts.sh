@@ -33,7 +33,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
   family settings-io-change- added changed removed
   family settings-io-group- settings areas accounts
-  family cache-retention- off 7d 30d 1y forever
+  family cache-retention- off 1h 1d 7d 30d 90d 1y forever
+  family lock-pass-result- set removed wrong short wait
   family cache-state- off no-keyring altered rolled-back
   family search-date- any day week month year
   family notify- new-message summary title

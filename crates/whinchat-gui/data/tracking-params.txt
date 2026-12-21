@@ -1,0 +1,49 @@
+# Query parameters that only track people and carry no content (default list of the tracker
+# remover, core/tracker.rs). One name per line, compared without regard to case; a name that
+# ends in * matches every name with that beginning. Lines starting with # are comments.
+# Only names that no site is known to need for the page itself belong here: a parameter that
+# can select content (ref, source, id, q, v, page, ...) is never in this list.
+
+# Campaign tags (Google Analytics and others)
+utm_*
+_ga
+_gl
+gclid
+gclsrc
+gbraid
+wbraid
+dclid
+srsltid
+# Social networks and ad platforms
+fbclid
+igshid
+igsh
+twclid
+ttclid
+li_fat_id
+msclkid
+yclid
+ysclid
+epik
+scid
+rdt_cid
+# Mail and marketing tools
+mc_cid
+mc_eid
+_hsenc
+_hsmi
+__hssc
+__hstc
+__hsfp
+hsa_*
+mkt_tok
+vero_id
+vero_conv
+oly_enc_id
+oly_anon_id
+s_cid
+_openstat
+# Shop links: where in the shop the click came from
+ref_
+pf_rd_*
+pd_rd_*

@@ -80,7 +80,7 @@ require_quantum_safe = true
 | `crash_reports`, `ai`, `pgp_network` | `"forbidden"` switches off the feature of that name where it exists. The core offers `PolicyView::crash_reports_allowed()`, `ai_allowed()` and `pgp_network_allowed()`; a feature has to ask before it starts. |
 | `backends.allow` | The backends that may be used. Accounts of other backends cannot be added, and stored ones are not started (they stay in the list, marked as blocked by the policy). |
 | `servers.<backend>` | Host names a server may have. An entry is an exact name or `*.suffix`, which matches subdomains of the suffix but not the suffix itself. A port in the address does not matter. |
-| `retention.max_cache_days` | Longest time the encrypted message cache may keep messages. The choices in the cache settings are limited to what fits; a longer saved choice is shortened. The steps offered are 7 days, 30 days and one year, so a limit rounds down to a step, and below 7 days the cache is off. |
+| `retention.max_cache_days` | Longest time the encrypted message cache may keep messages. The choices in the cache settings are limited to what fits; a longer saved choice is shortened. The steps offered are 1 hour, 1 day, 7 days, 30 days, 90 days and one year, so a limit rounds down to a step (a limit of 0 days turns the cache off). |
 | `retention.forced_self_delete_days` | Upper bound for the period of the self-deleting cache (a query for that feature: `forced_self_delete_days()`). |
 | `retention.max_history_days` | No cached message is kept longer than this, whatever the person chose. |
 | `locked.<key>` | The value is fixed. The setting is shown disabled with the note "Managed by your organisation". |

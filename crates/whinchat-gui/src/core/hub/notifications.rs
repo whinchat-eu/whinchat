@@ -75,13 +75,26 @@ impl Notify {
 }
 
 impl Inner {
+    /// The time of the notification clock (the one the tests set).
+    pub(super) fn notify_now_ms(&self) -> i64 {
+        self.notify.clock.now_ms()
+    }
+
+    /// The panic lock: waiting notices go, those on screen are withdrawn.
+    pub(super) fn notify_withdraw_all(&self) {
+        let shown = lock(&self.notify.notifier).take_all();
+        for id in shown {
+            self.notify.sink.withdraw(&id);
+        }
+    }
+
     /// A new message came in: shows a notification when the rules say so.
     pub(super) fn notify_incoming(&self, incoming: &Incoming) {
         // An alarm contact or keyword of the person breaks through the quiet (see `core::alarm`).
         let mut incoming = incoming.clone();
         incoming.alarm = self.alarm_check(&incoming);
         let incoming = &incoming;
-        let hide = self.read(|s| s.notification_hide_content);
+        let hide = self.read(|s| s.notification_hide_content) || self.is_locked();
         let (now, offset) = (
             self.notify.clock.now_ms(),
             self.notify.clock.utc_offset_secs(),
@@ -139,7 +152,7 @@ impl Inner {
     /// does not wait for the pause or the quiet hours; with hidden content the
     /// text does not name the person.
     pub(super) fn notify_verification(&self, account: &str, person: &str) {
-        let hide = self.read(|s| s.notification_hide_content);
+        let hide = self.read(|s| s.notification_hide_content) || self.is_locked();
         let body = self.read(|s| {
             if person.is_empty() {
                 s.tr("notify-verify-device", None)
@@ -165,14 +178,18 @@ impl Inner {
 
     /// Translates what was decided and gives it to the sink.
     fn deliver(&self, outs: Vec<Out>) {
+        // While the panic lock is on, neither the text nor the name of a conversation is shown.
+        let locked = self.is_locked();
         for out in outs {
             let n = match out {
                 Out::Notice(n) => Notification {
                     body: match n.body {
-                        Body::Text(t) => t,
-                        Body::Hidden => self.read(|s| s.tr("notify-new-message", None)),
+                        Body::Text(t) if !locked => t,
+                        _ => self.read(|s| s.tr("notify-new-message", None)),
                     },
-                    title: if n.alarm {
+                    title: if locked {
+                        self.read(|s| s.tr("notify-title", None))
+                    } else if n.alarm {
                         self.alarm_title(&n.title)
                     } else {
                         n.title
@@ -236,6 +253,7 @@ impl Inner {
                     },
                     open: tr("tray-open"),
                     pause: tr("tray-pause"),
+                    lock: tr("tray-lock"),
                     pause_30m: tr("notify-pause-30m"),
                     pause_1h: tr("notify-pause-1h"),
                     pause_tomorrow: tr("notify-pause-tomorrow"),
@@ -257,6 +275,7 @@ impl Inner {
     pub(super) fn tray_event(self: &Arc<Self>, event: TrayEvent) {
         match event {
             TrayEvent::Open => self.show_window(),
+            TrayEvent::Lock => self.panic_lock(),
             TrayEvent::Pause(how) => self.notify_command(NotifyCommand::Pause(how.to_string())),
             TrayEvent::Focus(None) => self.focus_command(crate::core::FocusCommand::End),
             TrayEvent::Focus(Some(i)) => self.focus_quick(i),

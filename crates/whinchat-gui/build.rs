@@ -70,6 +70,7 @@ fn main() {
             "src/bridge/messaging.rs",
             "src/bridge/notifications.rs",
             "src/bridge/quick.rs",
+            "src/bridge/privlock.rs",
         ])
         .build();
 }

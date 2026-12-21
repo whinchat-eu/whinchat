@@ -767,6 +767,13 @@ impl Notifier {
         out
     }
 
+    /// The panic lock: every notice that waits is dropped, and the ids of those on screen are
+    /// handed out (the sink withdraws them).
+    pub fn take_all(&mut self) -> Vec<String> {
+        self.pending.clear();
+        std::mem::take(&mut self.shown).into_iter().collect()
+    }
+
     /// The conversation was opened or read: drops what waits for it. `true` when it had a
     /// notification on screen (the sink withdraws it).
     pub fn read(&mut self, account: &str, conversation: &str) -> bool {

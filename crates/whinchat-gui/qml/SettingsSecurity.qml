@@ -10,6 +10,7 @@ SettingsPage {
     function closePopups() {
         security.close()
         allow.close()
+        panic.closePopups()
     }
 
     SecurityDialog {
@@ -97,5 +98,9 @@ SettingsPage {
                 }
             }
         }
+    }
+    PanicLockSettings {
+        id: panic
+        Layout.fillWidth: true
     }
 }

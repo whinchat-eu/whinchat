@@ -6,6 +6,7 @@
 //! unit-testable.
 
 mod alarm;
+mod applock;
 mod attach;
 mod backup;
 pub mod cache;
@@ -27,12 +28,16 @@ pub mod notify;
 pub mod options;
 pub mod plugins;
 pub mod policy;
+mod privlock;
+pub use privlock::{KeyRotator, LockEvent, LockHook, PrivacyCommand, PrivacyView};
+mod privprefs;
 pub mod process;
 pub mod quick;
 pub mod rows;
 pub mod support;
 pub use themes::builtin as builtin_theme;
 mod settings;
+mod shred;
 #[cfg(target_os = "linux")]
 pub mod sni;
 mod state;
@@ -43,6 +48,7 @@ mod suggest;
 #[cfg(test)]
 mod tests;
 mod themes;
+mod tracker;
 mod traffic;
 pub mod tray;
 mod trayicon;
@@ -279,6 +285,8 @@ pub enum Command {
     Focus(FocusCommand),
     /// Reply later, bookmarks, text snippets and the command palette, see [`QuickCommand`].
     Quick(QuickCommand),
+    /// The panic lock, its passphrase and the tracker remover, see [`PrivacyCommand`].
+    Privacy(PrivacyCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.

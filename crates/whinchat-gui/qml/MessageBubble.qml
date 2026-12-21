@@ -36,7 +36,8 @@ Column {
     readonly property var externals: deleted ? [] : Util.externalUrls(text).filter(e => e.kind !== "link" || root.linkPreviews)
     readonly property bool mine: fromMe
     // The roles of the message functions; a model without them (an older mock) shows a plain text.
-    readonly property string html: model.html !== undefined ? String(model.html) : ""
+    // With the setting "show links without tracking" the core cleans the addresses of the text.
+    readonly property string html: model.html !== undefined ? Privacy.displayHtml(String(model.html), Privacy.revision) : ""
     readonly property string plain: model.plain !== undefined && model.plain !== "" ? String(model.plain) : text
     readonly property bool edited: model.edited === true
     readonly property bool deleted: model.deleted === true

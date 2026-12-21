@@ -34,6 +34,8 @@ use super::cache::{DataKey, KeyRecord, KeyStore};
 use super::fsutil;
 use super::mention::Picked;
 
+mod lock;
+
 /// Identifies the file and is part of what the tag covers (format 2, with a counter).
 const MAGIC: &[u8; 8] = b"WCDRAFT2";
 /// The first format: no counter, the magic alone is the associated data.
@@ -184,6 +186,8 @@ struct Inner {
     status: Status,
     /// The highest write counter seen (file or keyring); the next write is one more.
     counter: u64,
+    /// The panic lock is on (`lock.rs`): the key is not asked for again.
+    locked: bool,
 }
 
 /// The drafts of all conversations, by conversation key.
@@ -217,6 +221,7 @@ impl Drafts {
             key: None,
             status: Status::Memory,
             counter: 0,
+            locked: false,
         };
         if let (Some(p), Some(keys)) = (path, keys) {
             recover_rotation(p, keys);
@@ -375,7 +380,7 @@ impl Drafts {
             return;
         };
         let mut inner = lock(&self.inner);
-        if !inner.dirty {
+        if !inner.dirty || inner.locked {
             return;
         }
         if inner.key.is_none() {

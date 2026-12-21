@@ -316,6 +316,7 @@ impl Inner {
         };
         let (inner, keys) = (self.clone(), self.read(State::keys));
         let max_days = self.policy.history_cap_days();
+        let ticket = self.privlock.view_ticket();
         self.rt.spawn_blocking(move || {
             let status = w.cache.status(&keys);
             let accounts: Vec<Value> = keys
@@ -343,7 +344,12 @@ impl Inner {
                 "accounts": accounts,
                 "rotation": super::rotatewire::status_name(),
             });
-            inner.update(|s| s.set_cache_json(out.to_string()));
+            // A refresh that was overtaken by a newer one (a lock, an unlock) does not write.
+            inner.update(|s| {
+                if inner.privlock.view_current(ticket) {
+                    s.set_cache_json(out.to_string());
+                }
+            });
         });
     }
 

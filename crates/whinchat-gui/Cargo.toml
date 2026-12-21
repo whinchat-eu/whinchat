@@ -59,6 +59,9 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 getrandom = "0.4"
 zeroize = "1"
 keyring-core = "1"
+# The app-lock passphrase (core/applock.rs): PBKDF2-HMAC-SHA-256, already in the tree through
+# the keyring stores; no new crate. Argon2 is not in the tree.
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # The credential store per platform, as the backends use it (see their Cargo.toml).

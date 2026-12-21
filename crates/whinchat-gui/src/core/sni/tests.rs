@@ -179,6 +179,7 @@ fn labels() -> TrayLabels {
         tooltip: "Whinchat".into(),
         open: "Open".into(),
         pause: "Pause".into(),
+        lock: "Lock".into(),
         pause_30m: "30 minutes".into(),
         pause_1h: "1 hour".into(),
         pause_tomorrow: "Until tomorrow".into(),
@@ -273,14 +274,14 @@ async fn the_icon_registers_by_path_and_serves_its_pixels_and_menu() {
         .unwrap();
     until("open", || events.lock().unwrap().contains(&TrayEvent::Open)).await;
 
-    // The menu: Open, Pause (with four below), a line, Quit.
+    // The menu: Open, Pause (with four below), Lock, a line, Quit.
     let menu = client(&bus, &sender, MENU_PATH, "com.canonical.dbusmenu").await;
     let (revision, layout): (u32, TestLayout) = menu
         .call("GetLayout", &(0i32, -1i32, Vec::<String>::new()))
         .await
         .unwrap();
     assert!(revision >= 1);
-    assert_eq!((layout.0, layout.2.len()), (0, 4));
+    assert_eq!((layout.0, layout.2.len()), (0, 5));
     // Choosing an entry reports what it does; a hover or an unknown id does nothing.
     for id in [tray::OPEN, tray::PAUSE_30M, tray::RESUME, tray::QUIT, 99] {
         menu.call::<_, _, ()>("Event", &(id, "clicked", Variant::from(0i32), 0u32))

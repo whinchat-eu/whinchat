@@ -39,6 +39,14 @@ pub mod book;
 pub mod suggest;
 #[path = "../../crates/whinchat-gui/src/core/notify.rs"]
 pub mod notify;
+/// The tracker remover for links and the choices file of the panic lock
+/// (`core/tracker.rs`, `core/privprefs.rs`): pure functions of text and JSON.
+#[path = "../../crates/whinchat-gui/src/core/privprefs.rs"]
+pub mod privprefs;
+#[path = "../../crates/whinchat-gui/src/core/shred.rs"]
+pub mod shred;
+#[path = "../../crates/whinchat-gui/src/core/tracker.rs"]
+pub mod tracker;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]
 pub mod settings;
 #[path = "../../crates/whinchat-gui/src/core/update_parse.rs"]
@@ -67,6 +75,7 @@ pub mod quick {
 /// `crate::core::fsutil` (re-exported here) and the protocol crate.
 pub mod core {
     pub use crate::fsutil;
+    pub use crate::shred;
 }
 #[path = "../../crates/whinchat-gui/src/core/cache/crypto.rs"]
 pub mod crypto;

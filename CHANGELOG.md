@@ -77,7 +77,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through do not disturb, mute, schedules, pause and focus (except the policy "None") with an
   "Alarm" notification, optional alarm sound and a test button. Settings page "Alarm".
 - Fuzz targets `gui_alarm_focus` and `contact_book`.
-
 - Quick access (`docs/quick-access.md`): "Reply later" marks with a reminder (presets or a
   time of your own, a list with snooze and done, a notification that follows the pause, quiet
   hours and hide-content rules, a marker in the conversation list); local bookmarks of messages
@@ -88,6 +87,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   encrypted local file (`quick.bin`) with rollback protection and a replaceable key, and
   "Delete all local data" removes it. New fuzz targets: `quick_snippet`, `quick_fuzzy`,
   `quick_data`.
+
+- Panic lock: Ctrl+Alt+L (changeable) or the tray entry covers the window, empties the views,
+  drops the cache and draft keys from memory and withholds notification content. Optional
+  passphrase (salted PBKDF2 hash, with a wait after wrong tries), optional deletion of the
+  cache, optional disconnect, and a hook for key rotation at unlock. See
+  `docs/privacy-features.md` for what it does not protect.
+- Self-destructing cache: the retention per account now has 1 hour, 1 day and 90 days besides
+  7 days, 30 days, 1 year and forever. The check runs every minute, at start and at unlock;
+  segment files are rewritten when something expired and the old files are overwritten before
+  they are removed (best effort).
+- Tracker remover for links: tracking parameters (utm_\*, fbclid, gclid and others) are taken
+  out of links when they are opened or copied; redirect wrappers of Safe Links, Facebook,
+  Google, Instagram and YouTube are unwrapped locally. The list is editable in the settings.
+  Optional display of cleaned links in messages. A "Copy link" entry in the link menu.
+- Fuzz target `tracker_links`.
 
 ### Changed
 
@@ -102,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error rolls back and leaves your data untouched. The files of Telegram uploads by path
   (`staging`) now lie in the profile's own folder, where the host can read them.
   Going back to an older version needs the copy (`docs/data-layout.md`).
+
+- The cache no longer checks the retention once a day but every minute, and compacts the files
+  when messages expired.
 
 ### Security
 

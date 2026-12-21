@@ -315,6 +315,8 @@ mod keys;
 mod notices;
 mod offline;
 mod people;
+mod privlock;
+pub use privlock::Open;
 mod process;
 mod quick;
 mod transfers;

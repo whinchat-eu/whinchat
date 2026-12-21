@@ -54,7 +54,7 @@ QtObject {
     property string placeholdersJson: "[]"
     // Message cache and search (docs/gui-contract.md): JSON, the message to scroll to
     property string searchJson: ""
-    property string cacheJson: JSON.stringify({ available: true, building: false, indexed: 0, retentions: ["off", "7d", "30d", "1y", "forever"], accounts: [] })
+    property string cacheJson: JSON.stringify({ available: true, building: false, indexed: 0, retentions: ["off", "1h", "1d", "7d", "30d", "90d", "1y", "forever"], accounts: [] })
     property string jumpMessage: ""
     property bool checkUpdates: false
     // Organisation policy, support bundle, network settings (docs/gui-contract.md)

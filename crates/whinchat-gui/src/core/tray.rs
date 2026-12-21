@@ -21,6 +21,8 @@ pub enum TrayEvent {
     Pause(&'static str),
     /// A focus profile was chosen (its place in the list of the menu); `None` ends the one that is on.
     Focus(Option<usize>),
+    /// "Lock now" was chosen: the panic lock.
+    Lock,
     Quit,
     /// A tray host shows the icon (or does not any more).
     Available(bool),
@@ -36,6 +38,8 @@ pub struct TrayLabels {
     pub tooltip: String,
     pub open: String,
     pub pause: String,
+    /// The entry of the panic lock.
+    pub lock: String,
     pub pause_30m: String,
     pub pause_1h: String,
     pub pause_tomorrow: String,
@@ -123,6 +127,7 @@ pub const OPEN: i32 = 1;
 pub const PAUSE: i32 = 2;
 pub const SEPARATOR: i32 = 3;
 pub const QUIT: i32 = 4;
+pub const LOCK: i32 = 5;
 pub const PAUSE_30M: i32 = 21;
 pub const PAUSE_1H: i32 = 22;
 pub const PAUSE_TOMORROW: i32 = 23;
@@ -141,7 +146,7 @@ pub struct MenuItem {
     pub visible: bool,
 }
 
-/// The menu: Open, Pause with its submenu, a line, Quit. "Resume" shows only while paused.
+/// The menu: Open, Pause with its submenu, Lock now, a line, Quit. "Resume" shows only while paused.
 pub fn menu(state: &TrayState) -> Vec<MenuItem> {
     let l = &state.labels;
     let item = |id, parent, label: &str| MenuItem {
@@ -151,7 +156,11 @@ pub fn menu(state: &TrayState) -> Vec<MenuItem> {
         separator: false,
         visible: true,
     };
-    let mut items = vec![item(OPEN, ROOT, &l.open), item(PAUSE, ROOT, &l.pause)];
+    let mut items = vec![
+        item(OPEN, ROOT, &l.open),
+        item(PAUSE, ROOT, &l.pause),
+        item(LOCK, ROOT, &l.lock),
+    ];
     if !state.focus.is_empty() {
         items.push(item(FOCUS, ROOT, &l.focus));
     }
@@ -191,6 +200,7 @@ pub fn menu(state: &TrayState) -> Vec<MenuItem> {
 pub fn event_of(id: i32) -> Option<TrayEvent> {
     Some(match id {
         OPEN => TrayEvent::Open,
+        LOCK => TrayEvent::Lock,
         PAUSE_30M => TrayEvent::Pause("30m"),
         PAUSE_1H => TrayEvent::Pause("1h"),
         PAUSE_TOMORROW => TrayEvent::Pause("tomorrow"),
@@ -222,14 +232,14 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_has_open_pause_a_line_and_quit() {
+    fn the_menu_has_open_pause_lock_a_line_and_quit() {
         let m = menu(&state(false));
         let top: Vec<_> = m.iter().filter(|i| i.parent == ROOT).collect();
         assert_eq!(
             top.iter().map(|i| i.id).collect::<Vec<_>>(),
-            [OPEN, PAUSE, SEPARATOR, QUIT]
+            [OPEN, PAUSE, LOCK, SEPARATOR, QUIT]
         );
-        assert!(top[2].separator);
+        assert!(top[3].separator);
         assert_eq!(top[0].label, "Open");
         let sub: Vec<_> = m.iter().filter(|i| i.parent == PAUSE).collect();
         assert_eq!(sub.len(), 4);
@@ -252,6 +262,7 @@ mod tests {
     fn every_entry_that_does_something_has_an_event() {
         assert_eq!(event_of(OPEN), Some(TrayEvent::Open));
         assert_eq!(event_of(QUIT), Some(TrayEvent::Quit));
+        assert_eq!(event_of(LOCK), Some(TrayEvent::Lock));
         assert_eq!(event_of(PAUSE_30M), Some(TrayEvent::Pause("30m")));
         assert_eq!(event_of(PAUSE_1H), Some(TrayEvent::Pause("1h")));
         assert_eq!(event_of(PAUSE_TOMORROW), Some(TrayEvent::Pause("tomorrow")));
