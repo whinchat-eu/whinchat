@@ -17,9 +17,9 @@ use whinchat_protocol::{
     BackendFactory, BoxFuture, BoxStream, CHUNK_BYTES, Calendar, CalendarEvent, CalendarEventId,
     CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
     DataSheet, EndToEndInfo, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
-    Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInOutcome, SignInPrompt,
-    TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
+    MessageId, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInOutcome,
+    SignInPrompt, TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
 /// The account of [`FakeBackend`].
@@ -512,6 +512,106 @@ impl Backend for FakeBackend {
         Box::pin(async move {
             self.check(account)?;
             self.optional("react", ())
+        })
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("send_in_thread:{}:{}", root.0, message.text));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("send_in_thread", ())
+        })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("pin_message");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("pin_message", ())
+        })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("unpin_message");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("unpin_message", ())
+        })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        c: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        self.note("list_pinned");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "list_pinned",
+                vec![Message {
+                    id: MessageId("pinned".into()),
+                    conversation: c.clone(),
+                    text: "pinned".into(),
+                    ..Message::default()
+                }],
+            )
+        })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("create_poll:{}", poll.question));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("create_poll", ())
+        })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("vote_poll:{}", options.join(",")));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("vote_poll", ())
+        })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("close_poll");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("close_poll", ())
         })
     }
 

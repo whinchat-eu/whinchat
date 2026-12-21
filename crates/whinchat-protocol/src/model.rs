@@ -130,6 +130,69 @@ pub struct Message {
     /// People mentioned in `text`.
     #[serde(default)]
     pub mentions: Vec<Mention>,
+    /// The message mentions the signed-in account, as the service says it (an id in the
+    /// message's mention data, never a guess from the text). Set by the backend that
+    /// knows the own id; `false` when the service does not tell.
+    #[serde(default)]
+    pub mentions_me: bool,
+    /// The root of the thread this message belongs to (`Capabilities::threads`); `None`
+    /// for a message outside a thread and for the root itself.
+    #[serde(default)]
+    pub thread_root: Option<MessageId>,
+    /// The poll this message is (`Capabilities::polls`); `text` then holds the question.
+    #[serde(default)]
+    pub poll: Option<Poll>,
+}
+
+/// A poll as a message shows it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Poll {
+    pub question: String,
+    pub options: Vec<PollOption>,
+    /// A voter may pick more than one option.
+    pub multiple: bool,
+    /// Voting has ended; the counts are final.
+    pub closed: bool,
+}
+
+/// One answer of a [`Poll`].
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PollOption {
+    /// Names the option within its poll (`vote_poll` takes these).
+    pub id: String,
+    pub text: String,
+    /// Votes for this option, as far as the service tells.
+    pub votes: u32,
+    /// The signed-in account voted for it.
+    pub mine: bool,
+}
+
+/// A poll to create (`Backend::create_poll`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewPoll {
+    pub question: String,
+    pub options: Vec<String>,
+    pub multiple: bool,
+}
+
+/// The most options a poll has (the smallest limit among the services).
+pub const MAX_POLL_OPTIONS: usize = 10;
+
+impl NewPoll {
+    /// Whether the poll can be created: a question and two to [`MAX_POLL_OPTIONS`] options,
+    /// none empty or equal to another, each of reasonable length.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        let ok = |t: &str| !t.trim().is_empty() && t.chars().count() <= 300;
+        ok(&self.question)
+            && (2..=MAX_POLL_OPTIONS).contains(&self.options.len())
+            && self.options.iter().all(|o| ok(o))
+            && self
+                .options
+                .iter()
+                .enumerate()
+                .all(|(i, o)| self.options[..i].iter().all(|p| p.trim() != o.trim()))
+    }
 }
 
 /// The message an answer refers to, with what an interface needs to show a
@@ -370,5 +433,36 @@ impl RichText {
     #[must_use]
     pub fn any(self) -> bool {
         self != Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poll(options: &[&str]) -> NewPoll {
+        NewPoll {
+            question: "Lunch?".into(),
+            options: options.iter().map(|o| (*o).to_string()).collect(),
+            multiple: false,
+        }
+    }
+
+    #[test]
+    fn a_poll_needs_a_question_and_two_to_ten_distinct_options() {
+        assert!(poll(&["a", "b"]).is_valid());
+        assert!(!poll(&["a"]).is_valid());
+        assert!(!poll(&["a", "a"]).is_valid());
+        assert!(!poll(&["a", " a "]).is_valid());
+        assert!(!poll(&["a", " "]).is_valid());
+        let many: Vec<String> = (0..=MAX_POLL_OPTIONS).map(|i| i.to_string()).collect();
+        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(!poll(&refs).is_valid());
+        assert!(poll(&refs[..MAX_POLL_OPTIONS]).is_valid());
+        let mut p = poll(&["a", "b"]);
+        p.question = " ".into();
+        assert!(!p.is_valid());
+        p.question = "x".repeat(301);
+        assert!(!p.is_valid());
     }
 }

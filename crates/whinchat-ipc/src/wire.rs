@@ -17,9 +17,9 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, CHUNK_BYTES,
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
     ConversationId, DataSheet, Error, Event, KeyBackupState, MAX_INLINE_BYTES, Member, Mention,
-    Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
-    RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
-    VerificationEmoji, VerificationId,
+    Message, MessageId, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
+    ReactionAction, RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt,
+    TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -27,7 +27,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 7;
+pub const WIRE_VERSION: u32 = 8;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -323,6 +323,45 @@ pub enum Request {
         profile: String,
     },
     FactoryProfiles,
+    // --- Backend, version 8 ---
+    PinMessage {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    UnpinMessage {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    /// Answered with a chunked list of `Data::Messages`.
+    ListPinned {
+        account: AccountId,
+        conversation: ConversationId,
+        limit: u64,
+    },
+    CreatePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        poll: NewPoll,
+    },
+    VotePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+        options: Vec<String>,
+    },
+    ClosePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    SendInThread {
+        account: AccountId,
+        conversation: ConversationId,
+        root: MessageId,
+        message: OutgoingMessage,
+    },
 }
 
 impl Request {
@@ -364,7 +403,14 @@ impl Request {
             | ListEvents { account, .. }
             | CreateEvent { account, .. }
             | UpdateEvent { account, .. }
-            | DeleteEvent { account, .. } => Some(account),
+            | DeleteEvent { account, .. }
+            | PinMessage { account, .. }
+            | UnpinMessage { account, .. }
+            | ListPinned { account, .. }
+            | CreatePoll { account, .. }
+            | VotePoll { account, .. }
+            | ClosePoll { account, .. }
+            | SendInThread { account, .. } => Some(account),
             Id
             | Capabilities
             | DataSheet
@@ -479,13 +525,19 @@ pub enum Frame {
 
 /// Elements in the lists nested inside a message.
 fn message_nested(m: &Message) -> usize {
-    m.attachments.len() + m.attachment_info.len() + m.reactions.len() + m.mentions.len()
+    m.attachments.len()
+        + m.attachment_info.len()
+        + m.reactions.len()
+        + m.mentions.len()
+        + m.poll.as_ref().map_or(0, |p| p.options.len())
 }
 
 fn event_nested(e: &Event) -> usize {
     match e {
         Event::Message(m) | Event::MessageEdited(m) => message_nested(m),
         Event::ReactionsChanged { reactions, .. } => reactions.len(),
+        Event::PinsChanged { pinned, .. } => pinned.len(),
+        Event::PollChanged { poll, .. } => poll.options.len(),
         Event::Verification(i) => match &i.state {
             whinchat_protocol::VerificationState::EmojisReady(v) => v.len(),
             _ => 0,
@@ -518,8 +570,11 @@ impl Frame {
                 _ => 0,
             },
             Frame::Request { request, .. } => match request {
-                Request::SendMessageWith { message, .. } => message.mentions.len(),
+                Request::SendMessageWith { message, .. }
+                | Request::SendInThread { message, .. } => message.mentions.len(),
                 Request::EditMessage { mentions, .. } => mentions.len(),
+                Request::CreatePoll { poll, .. } => poll.options.len(),
+                Request::VotePoll { options, .. } => options.len(),
                 Request::FactoryCreate { options, .. } => options.len(),
                 _ => 0,
             },

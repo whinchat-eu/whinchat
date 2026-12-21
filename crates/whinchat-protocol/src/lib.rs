@@ -34,9 +34,9 @@ pub use filename::{MAX_FILENAME_BYTES, sanitize_filename};
 pub use keybackup::{KeyBackupState, RecoveryKey};
 pub use model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    ConversationKind, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    Reaction, ReactionAction, ReplyRef, RichText, Sender, SignInMethod, SignInOutcome,
-    SignInPrompt,
+    ConversationKind, MAX_POLL_OPTIONS, Member, Mention, Message, MessageId, NewPoll,
+    OutgoingMessage, Person, Poll, PollOption, Presence, Reaction, ReactionAction, ReplyRef,
+    RichText, Sender, SignInMethod, SignInOutcome, SignInPrompt,
 };
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
 pub use security::{
@@ -115,6 +115,9 @@ mod wire_tests {
                 len: 2,
                 account_or_user_id: AccountId("a".into()),
             }],
+            mentions_me: false,
+            thread_root: None,
+            poll: None,
         };
         round_trip(&msg);
         round_trip(&SignInPrompt {
@@ -170,6 +173,22 @@ mod wire_tests {
                 len: 2,
                 account_or_user_id: AccountId("a".into()),
             }],
+        });
+        round_trip(&Message {
+            mentions_me: true,
+            thread_root: Some(MessageId("root".into())),
+            poll: Some(Poll {
+                question: "q".into(),
+                options: vec![PollOption {
+                    id: "1".into(),
+                    text: "a".into(),
+                    votes: 2,
+                    mine: true,
+                }],
+                multiple: true,
+                closed: false,
+            }),
+            ..Message::default()
         });
         round_trip(&Person {
             id: AccountId("a".into()),
