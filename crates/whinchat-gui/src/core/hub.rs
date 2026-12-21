@@ -20,6 +20,7 @@ use whinchat_protocol::{
     SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
+mod ai;
 mod calendar;
 mod keys;
 mod messaging;
@@ -176,6 +177,8 @@ struct Inner {
     drafts: Arc<super::vault::Drafts>,
     /// The calendar view, the mirroring engine and what they show.
     cal: calendar::Cal,
+    /// The local translation and summary (EXPERIMENTAL, off by default).
+    ai: ai::AiHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -189,6 +192,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     doomed.extend(paths.cache_dir.iter().chain(&paths.drafts).cloned());
+    doomed.extend(paths.ai_state.iter().chain(&paths.ai_models).cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -1968,6 +1972,7 @@ impl Inner {
                 return inner.update(|s| s.set_error(ErrorKind::Service));
             }
             inner.calendar_clear();
+            inner.ai_forget();
             let io = inner.clone();
             let _ = inner
                 .rt
@@ -2219,6 +2224,7 @@ impl Inner {
             Command::Message(c) => self.message_command(c),
             Command::Keys(c) => self.keys_command(c),
             Command::Calendar(c) => self.calendar_command(c),
+            Command::Ai(c) => self.ai_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2327,6 +2333,7 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let ai_paths = paths.clone();
         let keys = config.key_store.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
@@ -2372,6 +2379,7 @@ impl Core {
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
+            ai: ai::AiHub::new(&ai_paths, config.ai),
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2407,6 +2415,7 @@ impl Core {
                 }
             }));
         }
+        inner.ai_start();
         inner.start_cache();
         inner.rotate_if_requested();
         // Instances of every stored profile and of those the factories list.
@@ -2488,6 +2497,23 @@ impl Core {
     #[cfg(test)]
     pub async fn calendar_tick(&self) {
         self.inner.calendar_tick().await;
+    }
+
+    /// What the `Ai` singleton shows.
+    pub fn ai_view(&self) -> super::AiView {
+        self.inner.ai_view()
+    }
+
+    /// The hook of the policy: `true` switches the local AI features off (they are refused and
+    /// their memory is cleared); `false` gives them back to the person's own switches.
+    #[allow(dead_code)] // called by the policy once merged
+    pub fn set_ai_policy_forbidden(&self, forbidden: bool) {
+        self.inner.ai_set_forbidden(forbidden);
+    }
+
+    /// Whether the local AI features may be used at all (the policy does not forbid them).
+    pub fn ai_allowed(&self) -> bool {
+        self.inner.ai_allowed()
     }
 
     /// What the `Calendar` singleton shows.

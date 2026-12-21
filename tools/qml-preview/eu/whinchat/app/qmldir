@@ -3,6 +3,7 @@ singleton App 1.0 impl/App.qml
 singleton Notifications 1.0 impl/Notifications.qml
 singleton Messaging 1.0 impl/Messaging.qml
 singleton Calendar 1.0 impl/Calendar.qml
+singleton Ai 1.0 impl/Ai.qml
 singleton AccountsModel 1.0 impl/AccountsModel.qml
 singleton AreasModel 1.0 impl/AreasModel.qml
 singleton ConversationsModel 1.0 impl/ConversationsModel.qml

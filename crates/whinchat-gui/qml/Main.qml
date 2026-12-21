@@ -34,6 +34,7 @@ ApplicationWindow {
         App.init()
         Notifications.init()
         Calendar.init()
+        Ai.init()
         Notifications.windowActive(inUse)
     }
 

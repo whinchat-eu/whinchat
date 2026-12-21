@@ -26,6 +26,8 @@ pub struct Extras {
     pub plugins_json: String,
     /// Hosts of the plugins that hold `net.http_get` (the data sheet of the application).
     pub plugin_hosts: Vec<String>,
+    /// The rows of the local AI flows in the data sheet of the application.
+    pub ai_sheet: Vec<crate::core::rows::SheetRow>,
 }
 
 impl State {
@@ -226,6 +228,7 @@ impl State {
                 enabled: self.extra.plugins_enabled,
             });
         }
+        rows.extend(self.extra.ai_sheet.iter().cloned());
         rows
     }
 }

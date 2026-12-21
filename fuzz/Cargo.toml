@@ -263,6 +263,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ai_settings"
+path = "fuzz_targets/ai_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ai_registry"
 path = "fuzz_targets/ai_registry.rs"
 test = false

@@ -5,6 +5,8 @@
 //! callback fires. Nothing in here depends on Qt; everything is
 //! unit-testable.
 
+mod ai;
+pub use ai::{AiCommand, AiConfig, AiView, SecretStore};
 mod attach;
 mod backup;
 pub mod cache;
@@ -248,6 +250,8 @@ pub enum Command {
     Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
+    /// The local translation and summary (off by default), see [`AiCommand`].
+    Ai(AiCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -651,6 +655,10 @@ pub struct LocalPaths {
     /// The app folders (`<config>/whinchat`, `<data>/whinchat`) in which a copy of an old
     /// folder layout may lie (`talk.pre-migration-1`, ...): `delete_all` removes those too.
     pub layout_copies_in: Vec<PathBuf>,
+    /// `<config>/ai.json`: what the person chose for the local AI features; `delete_all` removes it.
+    pub ai_state: Option<PathBuf>,
+    /// `<data>/whinchat/models`: the downloaded translation models; `delete_all` removes it.
+    pub ai_models: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -706,6 +714,8 @@ impl LocalPaths {
             plugin_dir: None,
             plugin_state: Some(dir.join("plugin-state")),
             layout_copies_in: Vec::new(),
+            ai_state: Some(dir.join("ai.json")),
+            ai_models: None,
         }
     }
 
@@ -730,6 +740,7 @@ impl LocalPaths {
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
         self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
+        self.ai_models = data.as_ref().map(|d| d.join("models"));
         self.layout_copies_in.extend(
             [dir("XDG_CONFIG_HOME", ".config"), data.clone()]
                 .into_iter()
@@ -791,6 +802,8 @@ pub struct CoreConfig {
     pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
     /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
     pub plugins: Option<plugins::PluginsConfig>,
+    /// Plug-in points of the local AI features; `None` is a real run (tests hand in fakes).
+    pub ai: Option<AiConfig>,
 }
 
 /// See [`CoreConfig::staging`].

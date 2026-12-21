@@ -15,6 +15,7 @@ pub mod fetch;
 pub mod local;
 pub mod models;
 pub mod registry;
+pub mod settings;
 pub mod summary;
 
 pub use fetch::{Contact, Fetch, FetchError, HttpsFetcher, LogFn};

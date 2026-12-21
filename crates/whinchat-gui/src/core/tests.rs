@@ -26,6 +26,7 @@ use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapshot};
 
+mod ai;
 mod cache;
 mod calendar;
 mod calendar_edit;

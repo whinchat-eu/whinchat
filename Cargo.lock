@@ -6174,6 +6174,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wat",
+ "whinchat-ai",
  "whinchat-backend-corp",
  "whinchat-backend-matrix",
  "whinchat-backend-selfhosted",
@@ -6186,6 +6187,7 @@ dependencies = [
  "whinchat-redact",
  "whinchat-sandbox",
  "whinchat-tls",
+ "whinchat-translate",
  "windows-native-keyring-store",
  "zeroize",
 ]

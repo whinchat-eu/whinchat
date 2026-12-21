@@ -357,6 +357,7 @@ fn main() {
             staging: (!options.demo).then(staging_resolver),
             decoder: image_decoder(options.demo),
             plugins: (!options.demo).then(|| plugins_config(&paths)).flatten(),
+            ai: None,
         },
         Arc::new(bridge::notify_change),
     );
