@@ -761,3 +761,157 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
     assert!(build.as_secs() < 120, "{build:?}");
     assert!(worst.as_millis() < 2000, "{worst:?}");
 }
+
+// ---- key rotation ----
+
+fn key_of(rig: &Rig, account: &str) -> KeyRecord {
+    rig.keys.load(account).unwrap().unwrap()
+}
+
+/// Reads the log of an account under `key`: how many frames open.
+fn frames_under(rig: &Rig, account: &str, key: &DataKey) -> usize {
+    let (_, report) = segment::AccountStore::open(
+        &rig.dir.join(encode_name(account)),
+        account,
+        key.clone(),
+        &mut |_| {},
+    )
+    .unwrap();
+    report.good
+}
+
+fn filled(rig: &Rig) -> Cache {
+    let c = rig.open();
+    c.store_messages(
+        "a:1",
+        &[
+            msg("1", "c", "alpha rotation word", T0 - 2000),
+            msg("2", "c", "beta", T0 - 1000),
+        ],
+    );
+    c.store_conversations("a:1", &[conv("c", "Team")]);
+    c.store_messages("b:2", &[msg("9", "d", "gamma other account", T0)]);
+    c.checkpoint();
+    c
+}
+
+fn no_leftovers(rig: &Rig) {
+    assert!(!rig.dir.join(JOURNAL_FOR_TESTS).exists(), "journal");
+    assert!(!rig.dir.join(".rotation").exists(), "work folder");
+    assert_eq!(
+        rig.keys.accounts(),
+        ["a:1", "b:2"],
+        "only the account keys are left"
+    );
+}
+
+const JOURNAL_FOR_TESTS: &str = "rotation.journal";
+
+#[test]
+fn rotation_gives_new_keys_and_the_old_ones_open_nothing() {
+    let rig = Rig::new("cache-rotate");
+    let c = filled(&rig);
+    let (old_a, old_b) = (key_of(&rig, "a:1"), key_of(&rig, "b:2"));
+    assert!(frames_under(&rig, "a:1", &old_a.key) > 0);
+    let report = c.rotate_keys().unwrap();
+    assert_eq!((report.rotated, report.skipped), (2, 0));
+    no_leftovers(&rig);
+    let (new_a, new_b) = (key_of(&rig, "a:1"), key_of(&rig, "b:2"));
+    assert_ne!(old_a.key.to_hex().as_str(), new_a.key.to_hex().as_str());
+    assert_ne!(old_b.key.to_hex().as_str(), new_b.key.to_hex().as_str());
+    // The old key opens nothing any more; the new one opens everything.
+    assert_eq!(frames_under(&rig, "a:1", &old_a.key), 0);
+    assert!(frames_under(&rig, "a:1", &new_a.key) >= 2);
+    // A wrong key (the other account's) does not open it either.
+    assert_eq!(frames_under(&rig, "a:1", &new_b.key), 0);
+    // The counter never went down.
+    assert!(new_a.counter >= old_a.counter);
+    // Search works at once and after a restart; new records go in under the new key.
+    let found = |c: &Cache, q: &str| c.search(q, &Filters::default(), 10).0.hits.len();
+    assert_eq!(found(&c, "rotation"), 1);
+    c.store_messages("a:1", &[msg("3", "c", "delta after rotation", T0 + 1)]);
+    c.checkpoint();
+    drop(c);
+    let again = rig.open();
+    assert_eq!(
+        texts(&again, "a:1", "c"),
+        ["alpha rotation word", "beta", "delta after rotation"]
+    );
+    assert_eq!(texts(&again, "b:2", "d"), ["gamma other account"]);
+    assert_eq!(found(&again, "rotation"), 2);
+    assert_eq!(
+        again.status(&["a:1".into(), "b:2".into()])["a:1"].state,
+        "ok"
+    );
+    assert_eq!(again.conversations("a:1")[0].title, "Team");
+    // The files hold no plain text.
+    for p in rig.segments("a:1") {
+        let raw = std::fs::read(p).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("alpha"));
+    }
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_rotation_loses_nothing_and_leaves_no_litter() {
+    let mut finished = false;
+    for steps in 0..40 {
+        let rig = Rig::new(&format!("cache-rotate-crash-{steps}"));
+        let c = filled(&rig);
+        let before = (key_of(&rig, "a:1"), key_of(&rig, "b:2"));
+        let result = c.rotate_keys_crashing_after(steps);
+        drop(c); // the program ends here
+        // The next start finishes or takes back the rotation.
+        let again = rig.open();
+        let who = format!("crash after {steps} steps");
+        assert_eq!(
+            texts(&again, "a:1", "c"),
+            ["alpha rotation word", "beta"],
+            "{who}"
+        );
+        assert_eq!(texts(&again, "b:2", "d"), ["gamma other account"], "{who}");
+        assert_eq!(again.status(&["a:1".into()])["a:1"].state, "ok", "{who}");
+        no_leftovers(&rig);
+        // Whatever happened, the key in the keyring opens the files (and the other way round).
+        let now = key_of(&rig, "a:1");
+        assert!(frames_under(&rig, "a:1", &now.key) >= 2, "{who}");
+        if result.is_ok() {
+            finished = true;
+            assert_ne!(before.0.key.to_hex().as_str(), now.key.to_hex().as_str());
+            break;
+        }
+        // And it can be rotated again.
+        again.rotate_keys().unwrap();
+        no_leftovers(&rig);
+    }
+    assert!(finished, "the loop covers every step of a rotation");
+}
+
+#[test]
+fn an_unreachable_keyring_stops_a_rotation_and_changes_nothing() {
+    let rig = Rig::new("cache-rotate-nokeyring");
+    let c = filled(&rig);
+    let before = key_of(&rig, "a:1");
+    rig.keys.down.store(true, Ordering::SeqCst);
+    assert_eq!(c.rotate_keys(), Err(RotateError::Failed));
+    rig.keys.down.store(false, Ordering::SeqCst);
+    assert_eq!(
+        key_of(&rig, "a:1").key.to_hex().as_str(),
+        before.key.to_hex().as_str()
+    );
+    assert_eq!(texts(&c, "a:1", "c").len(), 2);
+    no_leftovers(&rig);
+}
+
+#[test]
+fn forgetting_the_memory_empties_the_index_and_the_next_load_brings_it_back() {
+    let rig = Rig::new("cache-forget");
+    let c = filled(&rig);
+    let found = |c: &Cache| c.search("rotation", &Filters::default(), 10).0.hits.len();
+    assert_eq!(found(&c), 1);
+    c.forget_memory();
+    assert_eq!((found(&c), c.indexed()), (0, 0));
+    // The files and the keys are untouched; the keyring opens them again.
+    c.load_all();
+    assert_eq!(found(&c), 1);
+    assert_eq!(texts(&c, "b:2", "d"), ["gamma other account"]);
+}

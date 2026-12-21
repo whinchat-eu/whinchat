@@ -12,7 +12,8 @@ and no backend, host or third party reads it. It is a front end feature
   sender name and id, text, time sent, names of attached files, own message,
   edited) of each account, as far as the front end has loaded them.
 - No attachment bytes, no thumbnails, no previews of links, no credentials, no
-  tokens. Drafts are not stored yet (the record format has room for them).
+  tokens. Drafts are not part of the cache; they have their own sealed file (see
+  "Drafts" below).
 - Edits and deletions that arrive as events are mirrored: an edited message is
   replaced, a deleted one is removed.
 
@@ -112,7 +113,64 @@ Honest limits:
 
 The search index lives in memory in plain form while Whinchat runs (it has to
 be searchable). It is not swapped out on purpose, but the operating system may
-do so. Whinchat does not lock memory pages.
+do so. Whinchat does not lock memory pages. What is done cheaply: a message that
+leaves the index (deletion, retention, pruning), the index words and the ids are
+**zeroised when dropped**, and `Cache::forget_memory` (for the panic lock) drops
+every data key and replaces the index by an empty one, so the plain text and the
+keys leave memory (nothing on disk changes; `load_all` reads it again through the
+keyring). What remains: copies of message text that the interface already handed
+to the user interface (QML models, the clipboard), strings the allocator copied
+while a vector grew, and swap or a core dump. The index is not encrypted in
+memory.
+
+## Drafts
+
+`drafts.bin` (mode 0600) holds the unsent drafts, sealed with XChaCha20-Poly1305
+under its own random key (keyring entry `whinchat` / `cache:drafts-v1`). Format 2:
+
+```text
+file = "WCDRAFT2" counter(u64 BE) nonce(24) ciphertext
+AD   = "WCDRAFT2" counter(u64 BE)
+```
+
+Rollback protection as for the cache: every save raises the counter by one, writes
+the file, and then stores the counter in the keyring next to the key; the counter
+never goes down, and emptying the drafts counts as a write too. A file whose counter is
+below the keyring's is an older copy: it is **not applied**, the drafts page shows a
+neutral note ("an older copy of the saved drafts was found and not used"), and the next
+save replaces it. A changed counter does not open (it is in the associated data). A file
+of the first format (`WCDRAFT1`, no counter) is read once and replaced by a counted one
+with the next save; a first-format file put back afterwards is an older copy. The honest
+limits are those of the cache: someone who can write the keyring can reset the counter,
+and a deleted file is a deletion, not a rollback.
+
+## Key rotation
+
+Settings > Cache has "Rotate encryption key" (with a confirmation). It gives the
+cache (every account) and the drafts a new random key:
+
+1. For each account a new key is stored in the keyring as `rot-next:<account>` and the log is
+   written again, from what is alive in memory, to `cache/.rotation/<name>.new` under it, read
+   back and counted. Nothing old is touched; the journal (`cache/rotation.journal`, account
+   names and a phase, no secrets) says `prepare`.
+2. The journal is replaced atomically by `commit` (the point of no return).
+3. Each account directory moves to `.old`, the new one takes its place, the new key replaces
+   the account's keyring entry (**the old key is gone**), the next key is deleted, `.old` is
+   removed. The counter continues from the old log. The journal is removed.
+4. The drafts are written under a new key the same way (next key `drafts-v1-next`, the file
+   replaced atomically, then the key entry and the removal of the next key).
+
+A crash at any point is finished (after `commit`) or undone (before it) at the next start;
+nothing is lost either way, and if the keyring does not answer then, the cache stays off
+until it does. Deleted messages (dead records) are not carried over, so rotation also
+purges them. The old files are removed with `remove_dir_all`, not securely erased (SSD):
+what makes the old ciphertext useless is that the old key no longer exists.
+Memory use is the size of one account's messages (they are in memory anyway). The same
+function is the entry point for the panic lock, and an empty file
+`<data>/whinchat/rotate-keys-on-next-start` asks for a rotation at the next start (set when a
+rotation failed, or by the panic lock when the keyring is locked); it is removed after a
+successful rotation. Tests: `core/cache/tests.rs` (round trip, crash at every step, old key
+opens nothing, search afterwards) and `core/vault.rs`.
 
 ## Search
 

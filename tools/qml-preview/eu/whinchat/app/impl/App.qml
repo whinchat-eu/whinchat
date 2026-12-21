@@ -845,6 +845,11 @@ QtObject {
         }
         cacheJson = JSON.stringify(c)
     }
+    function rotateLocalKeys() {
+        const c = JSON.parse(cacheJson)
+        c.rotation = "ok"
+        cacheJson = JSON.stringify(c)
+    }
     function clearAllCaches() {
         const c = JSON.parse(cacheJson)
         for (const e of c.accounts) {

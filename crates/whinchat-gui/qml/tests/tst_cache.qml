@@ -53,6 +53,17 @@ Item {
             verify(findText(page, "No system keyring is available for at least one account. The cache is off for it: nothing is stored and nothing is written unencrypted."))
             verify(findText(page, "No system keyring: the cache is off for this account."))
         }
+        function test_key_rotation_is_offered_and_its_state_is_shown() {
+            verify(findText(page, "Rotate encryption key"))
+            verify(!findText(page, "The encryption key was replaced."))
+            const c = Util.parseObject(App.cacheJson)
+            c.rotation = "failed"
+            App.cacheJson = JSON.stringify(c)
+            verify(findText(page, "The key could not be replaced. The old key is still in use. It will be tried again at the next start.").visible)
+            c.rotation = "ok"
+            App.cacheJson = JSON.stringify(c)
+            verify(findText(page, "The encryption key was replaced.").visible)
+        }
         function test_page_without_a_cache_says_so() {
             App.cacheJson = JSON.stringify({ available: false, building: false, indexed: 0, retentions: [], accounts: [] })
             verify(findText(page, "The message cache is not available in this session."))

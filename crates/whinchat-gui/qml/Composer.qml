@@ -284,7 +284,7 @@ Rectangle {
             id: noteText
             x: Theme.s3
             width: parent.width - 2 * Theme.s3
-            text: App.tr(Messaging.draftsStatus === "memory" ? "drafts-note-memory" : "drafts-note-unreadable", App.revision)
+            text: App.tr(Messaging.draftsStatus === "memory" ? "drafts-note-memory" : (Messaging.draftsStatus === "rolledback" ? "drafts-note-rolledback" : "drafts-note-unreadable"), App.revision)
             color: Theme.muted
             font.pixelSize: Theme.fontSmall
         }
