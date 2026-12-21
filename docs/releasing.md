@@ -125,8 +125,8 @@ bytes differ. The causes, found by comparing the two files:
    (`src/lib.rs`, in `CxxQtBuilder::build`). The iteration order of a `HashSet` is random per
    process, so the `DT_NEEDED` order of `libQt6Gui`, `libQt6Qml`, `libQt6Core`,
    `libQt6WebEngineQuick` changes from build to build, and with it the order of the dynamic
-   symbols, the PLT and the string tables. This is independent of the build path: it happens
-   in two builds in the same directory too. Sorting the vector before `QtBuild::new` (checked
+   symbols, the PLT and the string tables. By its nature (a random hash seed) this does not
+   depend on the build path; a pair of builds in one directory was not run to prove it. Sorting the vector before `QtBuild::new` (checked
    with a patched copy of the crate through `[patch.crates-io]` in a scratch checkout, not
    committed) gives the same library order in both builds, and the differences shrink from about
    66 000 bytes to 23. Needed: the one-line fix upstream (or a vendored patch of the crate,
