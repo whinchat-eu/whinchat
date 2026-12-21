@@ -9,6 +9,7 @@
 #include <QtMultimedia/QMediaDevices>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 namespace {
@@ -140,14 +141,17 @@ rust::Vec<int16_t> AudioIn::drain()
     if (io_ == nullptr) {
         return out;
     }
-    const QByteArray raw = io_->readAll();
+    const QByteArray chunk = io_->readAll();
     const auto sampleFormat = static_cast<QAudioFormat::SampleFormat>(format_);
     const int width = sampleFormat == QAudioFormat::UInt8 ? 1
         : sampleFormat == QAudioFormat::Int16             ? 2
                                                            : 4;
     const qsizetype frame = static_cast<qsizetype>(width) * channels_;
-    const qsizetype frames = raw.size() / frame;
-    const char* p = raw.constData();
+    // A chunk need not end on a frame border: the rest waits for the next chunk, so that no
+    // sample is lost and the following ones stay aligned.
+    pending_.insert(pending_.end(), chunk.constData(), chunk.constData() + chunk.size());
+    const qsizetype frames = static_cast<qsizetype>(pending_.size()) / frame;
+    const char* p = pending_.data();
     for (qsizetype i = 0; i < frames; ++i) {
         double sum = 0.0;
         for (int c = 0; c < channels_; ++c) {
@@ -181,6 +185,7 @@ rust::Vec<int16_t> AudioIn::drain()
         const double mean = std::clamp(sum / channels_, -32768.0, 32767.0);
         out.push_back(static_cast<int16_t>(mean));
     }
+    pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(frames * frame));
     return out;
 }
 
@@ -196,6 +201,7 @@ void AudioIn::end()
         source_.reset();
     }
     io_ = nullptr;
+    pending_.clear();
 }
 
 std::unique_ptr<AudioOut> new_audio_out()

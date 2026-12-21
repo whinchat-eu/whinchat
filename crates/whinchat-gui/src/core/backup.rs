@@ -35,6 +35,9 @@ pub const VERSION: u64 = 1;
 pub const MAX_BYTES: u64 = 256 * 1024;
 /// The most an import reads of a file: the settings plus what the age format adds.
 pub const MAX_FILE_BYTES: u64 = MAX_BYTES + 16 * 1024;
+/// The most scrypt work an imported file may ask for: 2^22 is 4 GiB, 2^20 is 1 GiB. Our own
+/// files use 2^18 and so does `age`; the format limit in `agefile` is higher than this.
+pub const IMPORT_MAX_LOG_N: u8 = 20;
 /// The steps that bring an older file up to [`VERSION`]: entry `n` changes the JSON of version
 /// `n + 1` into version `n + 2`. There is no older version yet.
 const MIGRATIONS: &[fn(&mut Value)] = &[];
@@ -194,8 +197,13 @@ pub fn read_file(path: &Path) -> Result<String, Error> {
     String::from_utf8(buf).map_err(|_| Error::NotOurs)
 }
 
-/// Reads at most [`MAX_FILE_BYTES`] of a file, whatever it is.
+/// Reads at most [`MAX_FILE_BYTES`] of a regular file.
 pub fn read_bytes(path: &Path) -> Result<Vec<u8>, Error> {
+    // Looked at before it is opened: opening a FIFO would wait for a writer, a device could
+    // block or never end.
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err(Error::Unreadable);
+    }
     let f = std::fs::File::open(path).map_err(|_| Error::Unreadable)?;
     if !f.metadata().is_ok_and(|m| m.is_file()) {
         return Err(Error::Unreadable);
@@ -226,8 +234,8 @@ pub fn parse_bytes(
         let Some(p) = passphrase else {
             return Err(Error::NeedPassphrase);
         };
-        // The work factor of the file is bounded before any key is derived.
-        let plain = agefile::decrypt(bytes, p.as_str(), agefile::MAX_LOG_N, MAX_BYTES as usize)?;
+        // The work factor of the file is bounded (1 GiB at most) before any key is derived.
+        let plain = agefile::decrypt(bytes, p.as_str(), IMPORT_MAX_LOG_N, MAX_BYTES as usize)?;
         let text = std::str::from_utf8(&plain).map_err(|_| Error::NotOurs)?;
         let (parsed, mut info) = parse_with_info(text, lang)?;
         info.encrypted = true;
@@ -272,12 +280,22 @@ const KNOWN_ACCOUNT: &[&str] = &[
 /// The names of the unknown entries that are kept for display.
 const MAX_UNKNOWN_NAMES: usize = 8;
 
+/// A character that must not reach the preview from a foreign file: a control character, or an
+/// invisible one that reorders or hides text (bidi controls, zero width, soft hyphen, BOM).
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}')
+        || ('\u{200b}'..='\u{200f}').contains(&c)
+        || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2060}'..='\u{206f}').contains(&c)
+}
+
 fn unknown_entries(v: &Value, known_gui: &Value) -> (usize, Vec<String>) {
     let (mut n, mut names) = (0, Vec::new());
     let mut note = |scope: &str, key: &str| {
         n += 1;
         if names.len() < MAX_UNKNOWN_NAMES {
-            let key: String = key.chars().filter(|c| !c.is_control()).take(40).collect();
+            let key: String = key.chars().filter(|c| !is_hidden(*c)).take(40).collect();
             names.push(format!("{scope}.{key}"));
         }
     };
@@ -653,6 +671,18 @@ pub fn plan(
                 } else if incoming.allow_unprotected != cur.allow_unprotected {
                     next.allow_unprotected = incoming.allow_unprotected;
                     fields.push("policy");
+                }
+                // Less private than before: said on its own, whichever field it came with.
+                if (incoming.read_receipts && !cur.read_receipts)
+                    || (incoming.typing_indicator && !cur.typing_indicator)
+                    || cur
+                        .disabled_features
+                        .iter()
+                        .any(|f| !incoming.disabled_features.contains(f))
+                    || (incoming.sync_out && !cur.sync_out)
+                    || (incoming.sync_in && !cur.sync_in)
+                {
+                    fields.push("loosened");
                 }
                 if !fields.is_empty() {
                     items.push(account_item(&next, Change::Changed, &fields.join(",")));
@@ -1290,6 +1320,36 @@ mod tests {
     }
 
     #[test]
+    fn the_preview_flags_what_a_file_makes_less_private() {
+        let (s, mut st) = sample();
+        st.accounts[0].sync_out = false;
+        let mut tight = st.clone();
+        tight.accounts[0].read_receipts = false;
+        tight.accounts[0].typing_indicator = false;
+        tight.accounts[0].disabled_features = ["reactions".to_string()].into();
+        let loosened = |cur: &StoreData, change: &dyn Fn(&mut AccountMeta)| {
+            let mut file = parse(&export(&s, cur), None).unwrap();
+            change(&mut file.accounts[0].meta);
+            let p = plan((&s, cur), &file, &mut counter());
+            p.items
+                .iter()
+                .find(|i| i.group == "accounts")
+                .is_some_and(|i| i.fields.split(',').any(|f| f == "loosened"))
+        };
+        assert!(loosened(&tight, &|m| m.read_receipts = true));
+        assert!(loosened(&tight, &|m| m.typing_indicator = true));
+        assert!(loosened(&tight, &|m| m.disabled_features.clear()));
+        assert!(loosened(&st, &|m| m.sync_out = true));
+        assert!(loosened(&st, &|m| m.sync_in = true));
+        // The other way round, and a change of the name, are not flagged.
+        assert!(!loosened(&st, &|m| m.read_receipts = false));
+        assert!(!loosened(&st, &|m| {
+            m.disabled_features.insert("reactions".into());
+        }));
+        assert!(!loosened(&st, &|m| m.label = "Renamed".into()));
+    }
+
+    #[test]
     fn a_file_never_switches_unprotected_connections_on() {
         let (s, st) = sample();
         let mut file = parse(&export(&s, &st), None).unwrap();
@@ -1457,6 +1517,26 @@ mod tests {
             parse_bytes(&[0xff, 0xfe], None, None).unwrap_err(),
             Error::NotOurs
         );
+        // A work factor above the import limit is refused as it is read, without the key work.
+        for n in [IMPORT_MAX_LOG_N + 1, agefile::MAX_LOG_N] {
+            let mut t = bytes.clone();
+            let h = agefile::parse_header(&t).unwrap();
+            let text = String::from_utf8_lossy(&t[..h.body]).replacen(
+                &format!(" {}\n", h.log_n),
+                &format!(" {n}\n"),
+                1,
+            );
+            let mut patched = text.into_bytes();
+            patched.extend_from_slice(&t.split_off(h.body));
+            let started = std::time::Instant::now();
+            assert_eq!(
+                parse_bytes(&patched, Some(&pass("some other passphrase")), None).unwrap_err(),
+                Error::WorkFactor,
+                "log_n {n}"
+            );
+            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{n}");
+        }
+        const { assert!(agefile::ENCRYPT_LOG_N <= IMPORT_MAX_LOG_N) };
         // A work factor of 23 is refused as it is read, without the key work.
         let mut t = bytes.clone();
         let h = agefile::parse_header(&t).unwrap();
@@ -1487,6 +1567,37 @@ mod tests {
             Error::Unreadable
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_without_waiting_for_a_writer() {
+        let dir = std::env::temp_dir().join(format!("whinchat-backup-fifo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe.json");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if !made.is_ok_and(|s| s.success()) {
+            return; // no mkfifo here
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_bytes(&p));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5));
+        if got.is_err() {
+            // Let the blocked reader go, so that the test does not leave a thread behind.
+            drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+        }
+        assert_eq!(got.expect("it waited for a writer"), Err(Error::Unreadable));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_of_unknown_entries_lose_control_and_direction_characters() {
+        let text = "{\"format\":\"whinchat-settings\",\"version\":1,\"a\\u202eb\\u2066c\\u200bd\\u0007e\":1}";
+        let (_, info) = parse_with_info(text, None).unwrap();
+        assert_eq!(info.unknown_names, ["file.abcde"]);
     }
 
     #[test]

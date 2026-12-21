@@ -359,6 +359,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Importing an encrypted settings file accepts a scrypt work factor of at most 2^20 (1 GiB), not
+  2^22 (4 GiB): a hostile `.age` file could make the program allocate gigabytes before the
+  passphrase was checked. Export stays at 2^18, as `age` itself writes.
+- A voice recording stops when the window is hidden to the tray (main and chat windows), when the
+  screen locks, and when the conversation or account changes.
+- The import preview marks an account change that makes it less private (read receipts, typing
+  indicator, features switched back on, status sync) with a warning, and shows the names of
+  unknown entries without bidi, zero-width and control characters.
+- The import refuses a FIFO or a device as the file (no wait for a writer).
+
 - Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
   `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
   the host of every profile could read and write one folder shared by all profiles of its
@@ -396,6 +406,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   licence.
 
 ### Fixed
+
+- Applying an import reports `write` when the settings file or the account store cannot be
+  written (nothing is applied, the way back is kept), instead of "applied".
+- The microphone no longer drops the rest of a chunk that ends inside a sample frame.
 
 - The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
   moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.

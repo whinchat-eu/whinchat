@@ -65,6 +65,8 @@ ApplicationWindow {
     onClosing: close => {
         if (Notifications.keepInTray) {
             close.accepted = false
+            // A recording does not go on in a window nobody sees.
+            Media.recordCancel()
             win.hide()
         } else {
             Windows.beginQuit()

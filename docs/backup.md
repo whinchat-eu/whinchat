@@ -55,23 +55,29 @@ against the real tool when it is installed (`core/agefile.rs` tests; they skip w
 2. An age file asks for its passphrase in a dialog. A wrong passphrase and a damaged file look the
    same on purpose (`wrong-passphrase`) and ask again; closing the dialog drops the file.
 3. **Limits on the work a file can demand.** The header is read first (at most 4 KiB, strict:
-   one `scrypt` stanza, canonical base64, no extra stanzas). A work factor above **2^22** is refused
+   one `scrypt` stanza, canonical base64, no extra stanzas). A work factor above **2^20** (1 GiB; `IMPORT_MAX_LOG_N` in `core/backup.rs`) is refused
    (`work-factor`) **before** any key is derived, so a hostile file cannot make the reader compute
    for minutes. The scrypt memory is allocated with a fallible call; out of memory is
-   `resources`, never an abort. 2^22 is also the most the reader can be asked for: 4 GiB. A file
-   made by another tool with a smaller factor opens faster.
+   `resources`, never an abort. The age format allows up to 2^22 (4 GiB), the reader of
+   `agefile.rs` too, but an import asks for no more than 1 GiB; our own files use 2^18 and so
+   does `age`. A file made by another tool with a smaller factor opens faster. The file itself
+   must be a regular file: a FIFO or a device is refused before it is opened.
 4. Every chunk is authenticated; a file that ends early, has bytes after its last chunk, has a
    changed header or a flipped bit is refused (`corrupt` or `wrong-passphrase`).
 5. **Preview.** Nothing changes yet. The preview shows the file version, whether it was
    encrypted, how many entries the file has that this version does not know (ignored, up to 8
-   names are shown), and the list of changes, per part: **Settings**, **Areas**, **Accounts**.
+   names are shown; invisible, direction and control characters are removed from them), and the
+   list of changes, per part: **Settings**, **Areas**, **Accounts**. An account line that makes
+   an account less private (read receipts or typing indicator switched on, a disabled feature
+   switched back on, status sync switched on) carries the warning "less private".
 6. **Per-part apply.** Each part has a switch (on by default when it has changes). Switching one off
    removes its lines from the list and from what is applied. With every part off, Apply is off and
    the core refuses (`nothing-selected`) as well.
 7. **Apply is atomic.** The previous state is first written to `settings-backup.json` (a private
    file in the data directory). If that cannot be written, **nothing is applied**. Settings, areas and
-   account metadata are then written; a failure part-way puts the previous state back
-   (rollback). "Undo last import" restores that copy, once.
+   account metadata are then written (the store first, then the settings file); when a write
+   fails the import reports `write`, nothing is applied, the store file goes back to what it was
+   and the undo file stays. "Undo last import" restores that copy, once.
 
 ## Versions
 

@@ -1329,6 +1329,48 @@ impl Inner {
         });
     }
 
+    /// Writes the settings file and the account store, the store first. When the second write
+    /// fails the first file goes back to what it was. `false`: not written (or wiped meanwhile).
+    async fn write_files(
+        self: &Arc<Self>,
+        settings: &Settings,
+        store: &super::store::StoreData,
+        before: &super::store::StoreData,
+        epoch: u64,
+    ) -> bool {
+        let (inner, settings, store, before) = (
+            self.clone(),
+            settings.clone(),
+            store.clone(),
+            before.clone(),
+        );
+        let done = self
+            .rt
+            .spawn_blocking(move || {
+                let _io = lock(&inner.io);
+                if inner.epoch() != epoch {
+                    return false;
+                }
+                let (spath, tpath) = (inner.paths.settings.clone(), inner.paths.store.clone());
+                if let Some(t) = &tpath
+                    && store.save(t).is_err()
+                {
+                    return false;
+                }
+                if let Some(sp) = &spath
+                    && settings.save(sp).is_err()
+                {
+                    if let Some(t) = &tpath {
+                        let _ = before.save(t);
+                    }
+                    return false;
+                }
+                true
+            })
+            .await;
+        done.unwrap_or(false)
+    }
+
     /// Makes `settings` and `store` the state, in one step. With a backup:
     /// that is written first, and nothing changes when it cannot be.
     async fn commit(
@@ -1357,6 +1399,10 @@ impl Inner {
             return Err(backup::Error::Write);
         }
         let before = self.read(State::store_data);
+        // Both files first: when one cannot be written nothing changes, and the way back stays.
+        if !self.write_files(&settings, &store, &before, epoch).await {
+            return Err(backup::Error::Write);
+        }
         let before_quantum = self.read(|s| s.require_quantum_safe);
         // What the organisation fixes stays, whatever the file says.
         let shown = policy::shown(&self.policy, &settings);

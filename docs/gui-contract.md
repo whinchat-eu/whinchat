@@ -536,7 +536,7 @@ in the handler, not a binding derived from it. `facts` (only with a preview): `e
 (at most 8), `sections` (`[{name, on, changes}]`, `name` as `group` below). `group`: `settings` (`name` is the setting
 in kebab case, text `settings-io-key-<name>`), `areas`, `accounts` (`fields`
 is a comma separated list from `new`, `label`, `abbr`, `color`, `area`,
-`privacy`, `policy`, `sync`; text `settings-io-field-<f>`). `change`: `added`,
+`privacy`, `policy`, `sync`, `loosened`; text `settings-io-field-<f>`). `change`: `added`,
 `changed`, `removed`. `policyRefused` counts accounts that asked for
 unprotected connections in the file and did not get them. Before an import is
 applied the previous state is written to `settings-backup.json` in the data

@@ -257,6 +257,27 @@ Item {
             verify(!Media.recording)
             verify(calls("record-cancel").length >= 1)
         }
+        function test_changing_the_account_stops_the_microphone() {
+            startRecording()
+            composer.accountId = "corp:beta"
+            verify(!Media.recording)
+            verify(calls("record-cancel").length >= 1)
+        }
+        function test_the_lock_screen_stops_the_microphone() {
+            startRecording()
+            Privacy.panicLock()
+            verify(!Media.recording)
+            verify(calls("record-cancel").length >= 1)
+            Privacy.locked = false
+        }
+        function test_hiding_the_window_stops_the_microphone() {
+            startRecording()
+            const w = bar().Window.window
+            w.visible = false
+            verify(!Media.recording)
+            verify(calls("record-cancel").length >= 1)
+            w.visible = true
+        }
         function test_the_second_recording_in_a_run_does_not_ask_again() {
             startRecording()
             mouseClick(find(bar(), "recordCancel"))
