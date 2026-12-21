@@ -1,0 +1,30 @@
+#![no_main]
+//! The quick-access lists as read from the sealed file (a file of another version or one
+//! that was damaged but still authenticates): any JSON, then cut to the limits. Nothing
+//! may panic, the limits hold, and a second cut changes nothing.
+use libfuzzer_sys::fuzz_target;
+use whinchat_fuzz::quick::data::{
+    MAX_BOOKMARKS, MAX_COPY_CHARS, MAX_LATER, MAX_NOTE_CHARS, MAX_SNIPPETS, QuickData,
+};
+
+fuzz_target!(|data: &[u8]| {
+    let Ok(mut d) = serde_json::from_slice::<QuickData>(data) else {
+        return;
+    };
+    d.sanitize();
+    assert!(d.later.len() <= MAX_LATER);
+    assert!(d.bookmarks.len() <= MAX_BOOKMARKS);
+    assert!(d.snippets.len() <= MAX_SNIPPETS);
+    for b in &d.bookmarks {
+        assert!(b.note.chars().count() <= MAX_NOTE_CHARS);
+        assert!(b.copy.as_ref().is_none_or(|c| c.chars().count() <= MAX_COPY_CHARS));
+    }
+    let mut again = d.clone();
+    again.sanitize();
+    assert_eq!(again, d);
+    let _ = d.later_pending(i64::MAX / 4);
+    let _ = d.later_sorted(1_000);
+    let _ = d.bookmarks_matching("a", "", "");
+    let _ = d.tags();
+    let _ = d.snippets_matching("a");
+});

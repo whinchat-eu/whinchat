@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Quick access (`docs/quick-access.md`): "Reply later" marks with a reminder (presets or a
+  time of your own, a list with snooze and done, a notification that follows the pause, quiet
+  hours and hide-content rules, a marker in the conversation list); local bookmarks of messages
+  and conversations with a note and a tag (a reference only unless you keep a copy); text
+  snippets with `{date}`, `{time}`, `{name}` and `{me}` (a `/` trigger in the composer, a
+  picker, JSON import and export); and Ctrl+K as a command palette next to the quick switcher,
+  with a registry in the core that other features add commands to. The lists live in an
+  encrypted local file (`quick.bin`) with rollback protection and a replaceable key, and
+  "Delete all local data" removes it. New fuzz targets: `quick_snippet`, `quick_fuzzy`,
+  `quick_data`.
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

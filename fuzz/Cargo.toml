@@ -237,3 +237,24 @@ path = "fuzz_targets/telegram_updates.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "quick_snippet"
+path = "fuzz_targets/quick_snippet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quick_fuzzy"
+path = "fuzz_targets/quick_fuzzy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quick_data"
+path = "fuzz_targets/quick_data.rs"
+test = false
+doc = false
+bench = false

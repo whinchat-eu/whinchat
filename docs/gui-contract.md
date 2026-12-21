@@ -751,6 +751,47 @@ message holds sender, time, plain text, "edited", file names and reactions.
 The mock for QML tests (`tools/qml-preview/eu/whinchat/app/impl/Messaging.qml`) follows
 this section; `capsOverride` changes what an account offers.
 
+## Quick access
+
+The singleton `Quick` (`bridge/quick.rs`, `core/hub/quick.rs`) mirrors `Core::quick_view` and
+sends `QuickCommand`s; the lists live in an encrypted file (`docs/quick-access.md`). Like the
+others it holds no state of its own. `init()` is called once by `Main.qml`.
+
+| Property | Meaning |
+|---|---|
+| `status` | `stored`, `memory` (no key store: nothing touches the disk), `unreadable` (the file did not open; the next change replaces it) or `rolled-back` (an older copy was put back; it is not trusted) |
+| `revision` | grows whenever a list changed; bindings that call the lookups below read it |
+| `laterJson` | `[{key, accountId, convId, message, title, accountName, accountColor, accountAbbr, dueMs, due, createdMs, gone}]`, due ones first; `gone` when the conversation is not known (any more) |
+| `marksJson` | `{"<account>\|<conversation>": "due" or "set"}` for the markers of the conversation list |
+| `dueCount` | how many marks are due (the rail badge) |
+| `snippetsJson` | `[{id, name, text}]`, by name |
+| `tagsJson` | the tags of the bookmarks, sorted |
+| `bookmarkCount` | number of bookmarks |
+| `uiActionJson` | `{n, action, arg}`: the last command that is for the interface (`n` grows); `Main.qml` runs it |
+| `resultJson` | `{n, kind, ...}`: the outcome of an import or export, or a refusal (`error`: key `quick-error-*`); `""` for none |
+
+Invokables: `laterSet(accountId, convId, messageId, when, atMs)`, `laterSnooze(accountId, convId,
+when, atMs)`, `laterDone(accountId, convId)`, `laterOf(accountId, convId)` (a row of `laterJson`
+or `""`); `bookmarkSave(accountId, convId, messageId, note, tag, keepCopy, text, sender, sentMs)`
+(the text and sender are kept only with `keepCopy`), `bookmarkUpdate(id, note, tag)`,
+`bookmarkDropCopy(id)`, `bookmarkRemove(id)`, `bookmarks(query, tag, accountId)` and
+`bookmarkOf(accountId, convId, messageId)` (rows `{id, accountId, convId, message, title,
+accountName, accountColor, accountAbbr, note, tag, copy, sender, sentMs, createdMs}`; `copy` and
+`sender` are `null` for a bookmark that is a reference only); `snippetSave(id, name, text)` (empty
+`id` adds), `snippetRemove(id)`, `snippetImport(path)`, `snippetExport(path)` (paths come from a
+file dialog), `expand(id, accountId, convId)` (the text with the placeholders filled in);
+`commands(query, limit)` (`[{id, title}]`, best first) and `runCommand(id)`; `dismissResult()`.
+`when` is `10m`, `1h`, `3h`, `evening`, `tomorrow`, `custom` (then `atMs`) or `none`.
+
+The palette is the quick switcher (`QuickSwitcher.qml`): conversations first, then the commands.
+Commands for the interface arrive as `uiActionJson` with `action` one of `settings` (arg: page),
+`area`, `account`, `later`, `later-add`, `bookmarks`, `bookmark-add`, `snippets`, `search`,
+`calendar`, `people`, `shortcuts`.
+
+Texts: the `cmd-*`, `later-*`, `bookmarks-*`, `bookmark-*`, `snippets-*`, `quick-status-*` and
+`quick-error-*` families of `gui.ftl`; a command title `X` has its search words under
+`X-keywords`.
+
 ## External content
 
 Images from other hosts, link previews and GIFs: when `App.loadExternalOnClick`

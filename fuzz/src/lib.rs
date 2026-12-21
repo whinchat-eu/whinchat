@@ -41,6 +41,19 @@ pub mod store;
 #[path = "../../crates/whinchat-gui/src/core/traffic.rs"]
 pub mod traffic;
 
+/// The pure parts of quick access (`core/quick/`): the snippet expander and import reader, the
+/// fuzzy matcher and the lists with their limits. `data.rs` reaches the expander as
+/// `super::snippet`, so the three sit at the top and `quick` gathers them.
+#[path = "../../crates/whinchat-gui/src/core/quick/snippet.rs"]
+pub mod snippet;
+#[path = "../../crates/whinchat-gui/src/core/quick/fuzzy.rs"]
+pub mod fuzzy;
+#[path = "../../crates/whinchat-gui/src/core/quick/data.rs"]
+pub mod data;
+pub mod quick {
+    pub use crate::{data, fuzzy, snippet};
+}
+
 /// The message cache's segment reader, compiled from its own source files; they depend on
 /// `crate::core::fsutil` (re-exported here) and the protocol crate.
 pub mod core {

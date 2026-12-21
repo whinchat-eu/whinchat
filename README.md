@@ -56,6 +56,8 @@ What exists today:
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+  Quick access (`docs/quick-access.md`): reply-later marks with reminders, bookmarks, text
+  snippets and a command palette (Ctrl+K), all local and encrypted.
 - Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
   Busy blocker and real-time sync between accounts, and optional editing of appointments
   after a confirmation (`docs/calendar.md`), and
