@@ -34,9 +34,13 @@ impl Inner {
             WindowCommand::Open {
                 account,
                 conversation,
-            } => self.window_open(&account, &conversation, true),
+            } => self.window_open(&account, &conversation),
             WindowCommand::Close(id) => self.window_close(id),
             WindowCommand::Focus { id, on } => {
+                // Working in the chat takes its mark "unread" away, as opening it does.
+                if on && let Some((a, c)) = self.read(|s| s.window_conversation(id)) {
+                    self.comfort_read(&a, &c);
+                }
                 if let Some(job) = self.update(|s| s.window_focus(id, on)) {
                     self.notify_read(&job.account_key, &job.conversation.0);
                     let inner = self.clone();
@@ -60,9 +64,9 @@ impl Inner {
         }
     }
 
-    fn window_open(self: &Arc<Self>, account: &str, conversation: &str, focus: bool) {
+    fn window_open(self: &Arc<Self>, account: &str, conversation: &str) {
         let geometry = lock(&self.saved).windows.geometry_of(account, conversation);
-        let (opened, job) = self.update(|s| s.window_open(account, conversation, geometry, focus));
+        let (opened, job) = self.update(|s| s.window_open(account, conversation, geometry));
         if opened == WinOpen::Refused {
             return;
         }
@@ -98,7 +102,7 @@ impl Inner {
         for (account, conversation) in todo {
             let known = self.read(|s| s.has_conversation(&account, &conversation));
             if known {
-                self.window_open(&account, &conversation, false);
+                self.window_open(&account, &conversation);
             } else {
                 // Gone at the service: no window, and it is not remembered as open.
                 self.save_settings(|f| f.windows.set_open(&account, &conversation, false));
@@ -125,8 +129,15 @@ impl Inner {
     }
 
     pub(super) fn windows_view(&self) -> WindowsView {
+        let locked = self.is_locked();
         self.read(|s| {
-            let v = s.windows_json();
+            let mut v = s.windows_json();
+            if locked {
+                // The windows stay (they are hidden); what names the chats does not show.
+                for w in v["windows"].as_array_mut().into_iter().flatten() {
+                    w["title"] = "".into();
+                }
+            }
             let ids: Vec<u64> = v["windows"]
                 .as_array()
                 .into_iter()

@@ -21,6 +21,8 @@ const MAX_EMOJI_BYTES: usize = 64;
 /// The longest conversation key kept (`account|conversation`).
 const MAX_KEY_BYTES: usize = 1024;
 const HOUR_MS: i64 = 3_600_000;
+/// The end of a mute that was lifted here while the service still holds it: long past.
+const RELEASED: i64 = 1;
 
 /// How long a mute lasts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,10 +126,20 @@ impl Comfort {
             let Some(key) = m.get("key").and_then(Value::as_str).filter(|k| key_ok(k)) else {
                 continue;
             };
+            // Only an explicit `null` means "until turned off". A missing, wrong or non-positive
+            // end is a damaged entry: it is dropped, never turned into a mute without end.
+            let until_ms = match m.get("untilMs") {
+                Some(Value::Null) => None,
+                Some(t) => match t.as_i64().filter(|t| *t > 0) {
+                    Some(t) => Some(t),
+                    None => continue,
+                },
+                None => continue,
+            };
             c.mutes.insert(
                 key.to_string(),
                 Mute {
-                    until_ms: m.get("untilMs").and_then(Value::as_i64).filter(|t| *t > 0),
+                    until_ms,
                     on_service: m.get("onService").and_then(Value::as_bool) == Some(true),
                 },
             );
@@ -173,7 +185,7 @@ impl Comfort {
             return None;
         }
         if how == MuteFor::Off {
-            self.mutes.remove(key);
+            self.release(key);
             return None;
         }
         if !self.mutes.contains_key(key) && self.mutes.len() >= MAX_ENTRIES {
@@ -185,6 +197,45 @@ impl Comfort {
         };
         self.mutes.insert(key.to_string(), mute);
         Some(mute)
+    }
+
+    /// Ends the mute here. One the service holds stays as an expired entry until the service
+    /// has taken it back (`pending_release`, `service_released`), so a missed call is tried again.
+    pub fn release(&mut self, key: &str) {
+        match self.mutes.get_mut(key) {
+            Some(m) if m.on_service => m.until_ms = Some(RELEASED),
+            _ => {
+                self.mutes.remove(key);
+            }
+        }
+    }
+
+    /// Ends every mute here (see `release`).
+    pub fn release_all(&mut self) {
+        self.mutes.retain(|_, m| m.on_service);
+        self.mutes
+            .values_mut()
+            .for_each(|m| m.until_ms = Some(RELEASED));
+    }
+
+    /// The keys of mutes that ended and that the service still has to take back.
+    pub fn pending_release(&self, now_ms: i64) -> Vec<String> {
+        self.mutes
+            .iter()
+            .filter(|(_, m)| m.on_service && !m.active(now_ms))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// The service took the mute back: an entry that has ended goes. A newer mute stays.
+    pub fn service_released(&mut self, key: &str, now_ms: i64) {
+        if self
+            .mutes
+            .get(key)
+            .is_some_and(|m| m.on_service && !m.active(now_ms))
+        {
+            self.mutes.remove(key);
+        }
     }
 
     /// Notes that the service knows about the mute.
@@ -209,23 +260,17 @@ impl Comfort {
         self.marked_unread.insert(key.to_string())
     }
 
-    /// Whether a mute has run out at `now_ms`.
+    /// Whether a mute has run out at `now_ms` that can go (the service holds none of it).
     pub fn has_expired(&self, now_ms: i64) -> bool {
-        self.mutes.values().any(|m| !m.active(now_ms))
+        self.mutes
+            .values()
+            .any(|m| !m.active(now_ms) && !m.on_service)
     }
 
-    /// Takes the mutes away that have run out; returns them with their keys.
-    pub fn expire(&mut self, now_ms: i64) -> Vec<(String, Mute)> {
-        let gone: Vec<(String, Mute)> = self
-            .mutes
-            .iter()
-            .filter(|(_, m)| !m.active(now_ms))
-            .map(|(k, m)| (k.clone(), *m))
-            .collect();
-        for (k, _) in &gone {
-            self.mutes.remove(k);
-        }
-        gone
+    /// Takes the mutes away that have run out and that the service does not hold. The ones it
+    /// holds stay until it has taken them back (`pending_release`).
+    pub fn expire(&mut self, now_ms: i64) {
+        self.mutes.retain(|_, m| m.active(now_ms) || m.on_service);
     }
 
     /// The keys that are muted at `now_ms`.
@@ -297,12 +342,9 @@ mod tests {
         assert!(!c.has_expired(NOW + HOUR_MS - 1) && c.has_expired(NOW + HOUR_MS));
         // The forever mute survives any time.
         assert!(c.muted_keys(i64::MAX).contains("a|forever"));
-        let gone = c.expire(NOW + 8 * HOUR_MS);
-        assert_eq!(
-            gone.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
-            ["a|1h", "a|8h"]
-        );
+        c.expire(NOW + 8 * HOUR_MS);
         assert!(c.mutes.contains_key("a|1d") && !c.mutes.contains_key("a|1h"));
+        assert!(!c.mutes.contains_key("a|8h"));
         // Unmuting.
         assert!(c.mute("a|1d", MuteFor::Off, NOW).is_none());
         assert!(!c.mutes.contains_key("a|1d"));
@@ -380,21 +422,50 @@ mod tests {
             // Whatever came in, what comes out is valid again.
             assert_eq!(Comfort::from_value(&c.to_value()), c);
         }
+        // A damaged end is not "until turned off": the entry goes. Only `null` is that.
         let c = Comfort::from_value(&json!({"version": 1, "mutes": [
-            {"key": "a|1", "untilMs": "soon"}, {"key": "a|2", "untilMs": -5, "onService": "yes"}]}));
+            {"key": "a|1", "untilMs": "soon"}, {"key": "a|2", "untilMs": -5, "onService": "yes"},
+            {"key": "a|3"}, {"key": "a|4", "untilMs": 0}, {"key": "a|5", "untilMs": null},
+            {"key": "a|6", "untilMs": 5_000}]}));
+        assert_eq!(c.mutes.keys().collect::<Vec<_>>(), ["a|5", "a|6"]);
         assert_eq!(
-            c.mutes["a|1"],
+            c.mutes["a|5"],
             Mute {
                 until_ms: None,
                 on_service: false
             }
         );
-        assert_eq!(
-            c.mutes["a|2"],
-            Mute {
-                until_ms: None,
-                on_service: false
-            }
-        );
+    }
+
+    #[test]
+    fn a_mute_the_service_holds_stays_until_the_service_took_it_back() {
+        let mut c = Comfort::default();
+        c.mute("a|1", MuteFor::Hours(1), NOW);
+        c.mute_on_service("a|1", Some(NOW + HOUR_MS));
+        c.mute("a|2", MuteFor::Hours(1), NOW);
+        let later = NOW + 2 * HOUR_MS;
+        assert!(c.has_expired(later), "a|2 can go");
+        c.expire(later);
+        assert_eq!(c.mutes.keys().collect::<Vec<_>>(), ["a|1"]);
+        assert!(!c.has_expired(later), "nothing is left that can simply go");
+        assert_eq!(c.pending_release(later), ["a|1"]);
+        assert!(c.muted_keys(later).is_empty(), "it is not muted any more");
+        c.service_released("a|1", later);
+        assert!(c.mutes.is_empty());
+        // Unmuting and clearing keep what the service holds, as released.
+        c.mute("a|3", MuteFor::Forever, NOW);
+        c.mute_on_service("a|3", None);
+        c.mute("a|4", MuteFor::Forever, NOW);
+        c.release_all();
+        assert_eq!(c.mutes.keys().collect::<Vec<_>>(), ["a|3"]);
+        assert_eq!(c.pending_release(NOW), ["a|3"]);
+        assert_eq!(Comfort::from_value(&c.to_value()), c, "survives a restart");
+        // A mute chosen again while it was pending is not taken away by the answer.
+        c.mute("a|3", MuteFor::Forever, NOW);
+        c.service_released("a|3", NOW);
+        assert!(c.mutes.contains_key("a|3"));
+        c.mute_on_service("a|3", None);
+        c.mute("a|3", MuteFor::Off, NOW);
+        assert_eq!(c.pending_release(NOW), ["a|3"]);
     }
 }

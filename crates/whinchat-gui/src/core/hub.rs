@@ -818,8 +818,13 @@ impl Inner {
 
     /// Loads the history of a conversation that a pane shows now.
     fn load_history(self: &Arc<Self>, job: SelectJob) {
-        self.notify_read(&job.account_key, &job.conversation.0);
-        self.comfort_read(&job.account_key, &job.conversation.0);
+        // Loading is not reading: a chat in a window that nobody works in (restored at the
+        // start, loaded again after a lock) keeps its mark and its notification until the
+        // window is worked in.
+        if !self.read(|s| s.in_unfocused_window(&job.account_key, &job.conversation)) {
+            self.notify_read(&job.account_key, &job.conversation.0);
+            self.comfort_read(&job.account_key, &job.conversation.0);
+        }
         let inner = self.clone();
         self.spawn(async move {
             let Some(instance) = inner.instance(&job.account_key) else {
@@ -2140,6 +2145,9 @@ impl Inner {
                     io.privlock.reset();
                     io.pgp.destroy();
                     io.sched_wipe();
+                    // Before the files go: a write of the seen marks that comes later finds
+                    // nothing of the old ones.
+                    io.convo_wipe();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2905,6 +2913,12 @@ impl Core {
     /// What the `Convo` singleton shows.
     pub fn convo_view(&self) -> super::ConvoView {
         self.inner.convo_view()
+    }
+
+    /// Writes the seen marks of the "@ me" list as they are in memory (tests only).
+    #[cfg(test)]
+    pub fn convo_save_seen(&self) {
+        self.inner.convo.save_seen();
     }
 
     /// What the `Quick` singleton shows.

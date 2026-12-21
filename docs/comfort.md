@@ -97,7 +97,12 @@ time; the application then sends `Off`, so the mute ends while the application r
 mute entry remembers that the service took it (`onService`), and only such an entry sends the
 `Off`; "Clear all" does the same for every entry. A mute that ends while the application is not
 running ends locally at once on the next start and on the service at the next tick of the
-timer. Nothing is sent for a service without the capability.
+timer. A call that cannot be made (no connection, the account not up yet, an error of the
+service) does not lose the mute: the entry stays in `gui.json` as ended, is not muted any more,
+and every tick tries again until the service took it back. Calls for one conversation run one
+after the other and each sends what is wanted when its turn comes, so "1 h" followed quickly by
+"Off" ends with the service not muted. Lifting a mute works for a conversation that is gone or
+not loaded yet. Nothing is sent for a service without the capability.
 
 ## Wire and capabilities
 
@@ -106,6 +111,10 @@ timer. Nothing is sent for a service without the capability.
 set for the backends in the table above.
 
 ## Privacy
+
+A damaged entry in `gui.json` (an end time that is missing, not a number or not positive) is
+dropped; only an explicit `null` means "until turned off". While the panic lock is on the
+interface gets no mute list.
 
 `gui.json` holds the conversation keys (`account|conversation`), the end times and the
 emoji; no message text and no names. No host is contacted for any of this beyond the calls the

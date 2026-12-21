@@ -165,8 +165,13 @@ impl Color {
     }
 }
 
+/// The deepest nesting of spans that is read from the wire (and from a file). The parser stops
+/// at [`MAX_DEPTH`]; this is the bound for what somebody else encoded, so that a hostile input
+/// of a few hundred kilobytes cannot make the decoder recurse until the stack is gone.
+pub const MAX_NESTING: usize = 32;
+
 /// A span inside a line.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
 pub enum Inline {
     Text(String),
     /// A mentioned person: the text that shows it and the backend's id.
@@ -188,6 +193,71 @@ pub enum Inline {
         color: Color,
         inner: Vec<Inline>,
     },
+}
+
+/// The same shape as [`Inline`] (same variants in the same order, so the same bytes); reading
+/// goes through it, with a count of how deep the reading is.
+#[derive(serde::Deserialize)]
+#[serde(rename = "Inline")]
+enum InlineShape {
+    Text(String),
+    Mention { text: String, id: String },
+    Bold(Vec<Inline>),
+    Italic(Vec<Inline>),
+    Underline(Vec<Inline>),
+    Strike(Vec<Inline>),
+    Code(String),
+    Link { url: String, label: Vec<Inline> },
+    Color { color: Color, inner: Vec<Inline> },
+}
+
+impl From<InlineShape> for Inline {
+    fn from(s: InlineShape) -> Self {
+        match s {
+            InlineShape::Text(t) => Inline::Text(t),
+            InlineShape::Mention { text, id } => Inline::Mention { text, id },
+            InlineShape::Bold(c) => Inline::Bold(c),
+            InlineShape::Italic(c) => Inline::Italic(c),
+            InlineShape::Underline(c) => Inline::Underline(c),
+            InlineShape::Strike(c) => Inline::Strike(c),
+            InlineShape::Code(t) => Inline::Code(t),
+            InlineShape::Link { url, label } => Inline::Link { url, label },
+            InlineShape::Color { color, inner } => Inline::Color { color, inner },
+        }
+    }
+}
+
+thread_local! {
+    /// How many `Inline` values the reading on this thread is inside of.
+    static READING_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one level of reading; the count goes down again when it is dropped (also on errors).
+struct Depth;
+
+impl Depth {
+    fn enter() -> Option<Self> {
+        READING_DEPTH.with(|d| {
+            (d.get() < MAX_NESTING).then(|| {
+                d.set(d.get() + 1);
+                Depth
+            })
+        })
+    }
+}
+
+impl Drop for Depth {
+    fn drop(&mut self) {
+        READING_DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Inline {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let _level = Depth::enter()
+            .ok_or_else(|| serde::de::Error::custom("spans are nested too deeply"))?;
+        <InlineShape as serde::Deserialize>::deserialize(deserializer).map(Inline::from)
+    }
 }
 
 /// A block of a document.

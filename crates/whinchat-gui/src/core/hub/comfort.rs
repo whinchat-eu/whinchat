@@ -33,7 +33,11 @@ impl Inner {
         let (muted, unread): (HashSet<String>, HashSet<String>) = {
             let saved = lock(&self.saved);
             (
-                saved.comfort.muted_keys(now).into_iter().collect(),
+                saved
+                    .comfort
+                    .muted_keys(now)
+                    .into_iter()
+                    .collect::<HashSet<String>>(),
                 saved.comfort.marked_unread.iter().cloned().collect(),
             )
         };
@@ -70,7 +74,8 @@ impl Inner {
     }
 
     fn comfort_mute(self: &Arc<Self>, account: &str, conversation: &str, how: MuteFor) {
-        if !self.read(|s| s.conversation_known(account, conversation)) {
+        // Lifting a mute works for a conversation that is gone or not loaded yet.
+        if how != MuteFor::Off && !self.read(|s| s.conversation_known(account, conversation)) {
             return;
         }
         let key = conv_key(account, conversation);
@@ -80,22 +85,23 @@ impl Inner {
         self.comfort_apply();
         (self.on_change)();
         // The service is told too where it can hold a mute, and when the mute is taken off.
-        self.comfort_tell_service(account, conversation, mute, how != MuteFor::Off);
+        // A mute that did not fit into the list is not told.
+        if how == MuteFor::Off || mute.is_some() {
+            self.comfort_tell_service(account, conversation, false);
+        }
     }
 
-    /// Tells the service about a mute (or the end of it) in the background; when it took
-    /// it, the mute is noted as being there, so that its end is told as well.
-    fn comfort_tell_service(
-        self: &Arc<Self>,
-        account: &str,
-        conversation: &str,
-        mute: Option<Mute>,
-        was_set: bool,
-    ) {
+    /// Tells the service about the mute of a conversation (or the end of it) in the background;
+    /// when it took it, the mute is noted as being there, so that its end is told as well, and
+    /// a released one is dropped for good. The calls of a conversation run one after the other
+    /// and each sends what is wanted when its turn comes, so the last choice wins. A call that
+    /// cannot be made now (no connection, the account is not up) leaves the note: the tick tries
+    /// again. `from_tick` skips the call while another one of the conversation is under way.
+    fn comfort_tell_service(self: &Arc<Self>, account: &str, conversation: &str, from_tick: bool) {
         let Some(caps) = self.read(|s| s.caps_of(account)) else {
             return;
         };
-        if !caps.mute_chats || (was_set && mute.is_none()) {
+        if !caps.mute_chats {
             return;
         }
         let (Some(instance), Some(acct)) =
@@ -103,17 +109,27 @@ impl Inner {
         else {
             return;
         };
-        let (inner, key, conv) = (
-            self.clone(),
-            conv_key(account, conversation),
-            conversation.to_string(),
-        );
+        let key = conv_key(account, conversation);
+        let gate = self.gate(&format!("mute|{key}"));
+        if from_tick && gate.try_lock().is_err() {
+            return;
+        }
+        let (inner, conv) = (self.clone(), conversation.to_string());
         self.spawn(async move {
+            let _turn = gate.lock().await;
+            let now = inner.notify_now_ms();
+            let mute = lock(&inner.saved)
+                .comfort
+                .mutes
+                .get(&key)
+                .copied()
+                .filter(|m| m.until_ms.is_none_or(|t| t > now));
             let id = whinchat_protocol::ConversationId(conv);
-            if instance.set_muted(&acct, &id, setting(mute)).await.is_ok()
-                && let Some(m) = mute
-            {
-                inner.save_settings(|s| s.comfort.mute_on_service(&key, m.until_ms));
+            if instance.set_muted(&acct, &id, setting(mute)).await.is_ok() {
+                inner.save_settings(|s| match mute {
+                    Some(m) => s.comfort.mute_on_service(&key, m.until_ms),
+                    None => s.comfort.service_released(&key, now),
+                });
                 (inner.on_change)();
             }
         });
@@ -129,22 +145,22 @@ impl Inner {
         if all.is_empty() {
             return;
         }
-        self.save_settings(|s| s.comfort.mutes.clear());
+        self.save_settings(|s| s.comfort.release_all());
         self.comfort_apply();
         (self.on_change)();
         for (key, m) in all {
             if m.on_service {
-                self.comfort_unmute_service(&key);
+                self.comfort_unmute_service(&key, false);
             }
         }
     }
 
-    /// Takes a mute back on the service (the mute is gone here already).
-    fn comfort_unmute_service(self: &Arc<Self>, key: &str) {
+    /// Takes a mute back on the service (the mute is over here already).
+    fn comfort_unmute_service(self: &Arc<Self>, key: &str, from_tick: bool) {
         let Some((account, conversation)) = key.split_once('|') else {
             return;
         };
-        self.comfort_tell_service(account, conversation, None, false);
+        self.comfort_tell_service(account, conversation, from_tick);
     }
 
     fn comfort_mark(self: &Arc<Self>, account: &str, conversation: &str, unread: bool) {
@@ -210,21 +226,29 @@ impl Inner {
         }
     }
 
-    /// Time passed: a mute that ran out goes (and is taken back on the service when it was
-    /// told about it).
+    /// Time passed: a mute that ran out goes. One the service holds stays noted until the
+    /// service has taken it back; every tick tries again for those (the account may not be up
+    /// yet, or offline).
     pub(super) fn comfort_tick(self: &Arc<Self>) {
         let now = self.notify_now_ms();
-        if !lock(&self.saved).comfort.has_expired(now) {
-            return;
+        let (expired, muted, pending) = {
+            let saved = lock(&self.saved);
+            (
+                saved.comfort.has_expired(now),
+                saved.comfort.muted_keys(now).into_iter().collect(),
+                saved.comfort.pending_release(now),
+            )
+        };
+        if expired {
+            self.save_settings(|s| s.comfort.expire(now));
         }
-        let mut gone = Vec::new();
-        self.save_settings(|s| gone = s.comfort.expire(now));
-        self.comfort_apply();
-        (self.on_change)();
-        for (key, m) in gone {
-            if m.on_service {
-                self.comfort_unmute_service(&key);
-            }
+        // Also when the end of a mute the service holds came: it stays noted, but is not muted.
+        if expired || !self.read(|s| s.comfort_muted_is(&muted)) {
+            self.comfort_apply();
+            (self.on_change)();
+        }
+        for key in pending {
+            self.comfort_unmute_service(&key, true);
         }
     }
 
@@ -251,6 +275,13 @@ impl Inner {
     }
 
     pub(super) fn comfort_view(&self) -> ComfortView {
+        // The titles of the muted conversations are not shown while the panic lock is on.
+        if self.is_locked() {
+            return ComfortView {
+                recent_emoji_json: "[]".to_string(),
+                mutes_json: "[]".to_string(),
+            };
+        }
         let now = self.notify_now_ms();
         let comfort = lock(&self.saved).comfort.clone();
         let mutes: Vec<_> = comfort

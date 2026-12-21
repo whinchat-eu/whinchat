@@ -36,6 +36,8 @@ impl State {
             p.messages = Vec::new();
         }
         self.win_clear_messages();
+        // The windows are hidden: nobody works in one, so nothing there counts as read.
+        self.wins.focus = None;
         self.cache_ui.search_json = String::new();
         self.cache_ui.jump = String::new();
         self.members = MembersView::default();

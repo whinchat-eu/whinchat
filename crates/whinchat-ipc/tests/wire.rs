@@ -1007,3 +1007,105 @@ fn nested_lists_are_bounded_so_a_small_frame_cannot_become_a_huge_one_in_memory(
     let full = resp(Response::Strings(vec![String::new(); MAX_NESTED_ITEMS]));
     assert!(decode_frame(&encode_frame(&full).unwrap()).is_ok());
 }
+
+#[test]
+fn the_lists_of_spaces_rooms_and_sign_in_options_are_bounded_too() {
+    use whinchat_ipc::wire::MAX_NESTED_ITEMS;
+    let refused = |f: &Frame| {
+        let bytes = encode_frame(f).unwrap();
+        assert!(bytes.len() < MAX_FRAME_BYTES);
+        matches!(decode_frame(&bytes), Err(WireError::Malformed(_)))
+    };
+    let accepted = |f: &Frame| decode_frame(&encode_frame(f).unwrap()).is_ok();
+    let resp = |r| Frame::Response { id: 1, response: r };
+    let over = MAX_NESTED_ITEMS + 1;
+    let space = |parents: usize, children: usize| Space {
+        id: ConversationId(String::new()),
+        name: String::new(),
+        parents: vec![ConversationId(String::new()); parents],
+        children: vec![ConversationId(String::new()); children],
+        invited: false,
+    };
+    let room = |via: usize| SpaceRoom {
+        id: ConversationId(String::new()),
+        name: String::new(),
+        topic: None,
+        kind: SpaceChildKind::Room,
+        joined_members: 0,
+        joined: false,
+        suggested: false,
+        via: vec![String::new(); via],
+    };
+    // Many empty spaces, one space with a flood of empty ids, parents as well.
+    assert!(refused(&resp(Response::Spaces(vec![space(0, 0); over]))));
+    assert!(refused(&resp(Response::Spaces(vec![space(0, over)]))));
+    assert!(refused(&resp(Response::Spaces(vec![space(over, 0)]))));
+    assert!(refused(&resp(Response::SpaceRooms(vec![room(0); over]))));
+    assert!(refused(&resp(Response::SpaceRooms(vec![room(over)]))));
+    assert!(refused(&resp(Response::SsoOptions(SsoOptions {
+        password: true,
+        sso: true,
+        providers: vec![
+            IdentityProvider {
+                id: String::new(),
+                name: String::new()
+            };
+            over
+        ],
+    }))));
+    assert!(refused(&Frame::Request {
+        id: 1,
+        request: Request::JoinSpaceRoom {
+            account: acc(),
+            room: conv(),
+            via: vec![String::new(); over],
+        },
+    }));
+    // A realistic answer is fine.
+    assert!(accepted(&resp(Response::Spaces(vec![space(2, 300); 20]))));
+    assert!(accepted(&resp(Response::SpaceRooms(vec![room(3); 500]))));
+    assert!(accepted(&resp(Response::Spaces(vec![
+        space(0, 0);
+        MAX_NESTED_ITEMS
+    ]))));
+}
+
+/// The bytes of a document with one line that holds `depth` nested `Bold` spans around an empty
+/// text. Built by hand: serialising such a value would recurse as deeply as reading it.
+fn deep_document(depth: usize) -> Vec<u8> {
+    // blocks: one; `Block::Line`; its spans: one.
+    let mut bytes = vec![1, 0, 1];
+    for _ in 0..depth {
+        // `Inline::Bold` with one child.
+        bytes.extend_from_slice(&[2, 1]);
+    }
+    // `Inline::Text("")`.
+    bytes.extend_from_slice(&[0, 0]);
+    bytes
+}
+
+#[test]
+fn a_deeply_nested_document_is_an_error_and_not_a_stack_overflow() {
+    // Normal nesting reads as before.
+    let ok: Document = postcard::from_bytes(&deep_document(3)).unwrap();
+    assert_eq!(ok.node_count(), 5);
+    // `depth` spans around a text are `depth + 1` levels.
+    let limit = whinchat_protocol::richtext::MAX_NESTING;
+    assert!(postcard::from_bytes::<Document>(&deep_document(limit - 1)).is_ok());
+    // Past the limit: an error, however deep (about 200 KB of input, far below the frame limit).
+    for depth in [limit, 1_000, 100_000] {
+        assert!(
+            postcard::from_bytes::<Document>(&deep_document(depth)).is_err(),
+            "{depth}"
+        );
+    }
+    // As the format of a message to send: the frame is refused.
+    let mut message = vec![0, 0, 0, 1];
+    message.extend_from_slice(&deep_document(100_000));
+    assert!(postcard::from_bytes::<OutgoingMessage>(&message).is_err());
+    // The seeds of the fuzz target `wire_message`: a whole frame, nested a little and too much.
+    let ok = include_bytes!("../../../fuzz/seeds/wire_message/nested_format_ok.bin");
+    let deep = include_bytes!("../../../fuzz/seeds/wire_message/nested_format_deep.bin");
+    assert!(decode_message(ok).is_ok());
+    assert!(matches!(decode_message(deep), Err(WireError::Malformed(_))));
+}

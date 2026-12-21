@@ -18,6 +18,11 @@ impl State {
         self.marks = Marks { muted, unread };
     }
 
+    /// Whether these are the keys muted here now.
+    pub fn comfort_muted_is(&self, muted: &HashSet<String>) -> bool {
+        self.marks.muted == *muted
+    }
+
     /// Whether the person muted the conversation on this computer.
     pub(super) fn local_muted(&self, key: &str) -> bool {
         self.marks.muted.contains(key)

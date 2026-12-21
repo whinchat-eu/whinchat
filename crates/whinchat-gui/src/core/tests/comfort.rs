@@ -336,8 +336,94 @@ async fn mutes_marks_and_emoji_survive_a_restart_and_delete_all_removes_them() {
     let raw = std::fs::read_to_string(again.dir.join("gui.json")).unwrap();
     assert!(raw.contains("corp:p1|c2"));
     again.send(Command::DeleteAllLocalData);
-    until_ok("wiped", || !again.core.snapshot().signed_in).await;
-    assert!(!again.dir.join("gui.json").exists());
-    assert_eq!(again.core.comfort_view().recent_emoji_json, "[]");
-    assert_eq!(again.core.comfort_view().mutes_json, "[]");
+    // The state is reset after the file is removed: wait for all of it.
+    until_ok("wiped", || {
+        let v = again.core.comfort_view();
+        !again.core.snapshot().signed_in
+            && !again.dir.join("gui.json").exists()
+            && v.recent_emoji_json == "[]"
+            && v.mutes_json == "[]"
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_mute_the_service_could_not_take_back_is_tried_again_until_it_did() {
+    let r = rig("comfort-retry", true).await;
+    mute(&r, "c2", "1h");
+    until_ok("noted", || on_service(&r, "c2")).await;
+    // The service cannot be reached when the mute ends.
+    *r.factory.fake("p1").muted_error.lock().unwrap() = Some(ErrorKind::Network);
+    r.clock.advance(HOUR + 1_000);
+    r.h.core.comfort_tick();
+    until_ok("tried", || {
+        comfort_calls(&r).contains(&"set_muted c2 Off".to_string())
+    })
+    .await;
+    // Not muted here any more, but the note stays: the service still holds the mute.
+    until_ok("not muted", || !row(&r, "c2").muted).await;
+    r.h.idle().await;
+    assert!(on_service(&r, "c2"), "the entry is kept for the next try");
+    // The service is back: the next tick takes it back for good.
+    *r.factory.fake("p1").muted_error.lock().unwrap() = None;
+    let before = comfort_calls(&r).len();
+    r.h.core.comfort_tick();
+    until_ok("told again", || comfort_calls(&r).len() > before).await;
+    until_ok("gone", || {
+        read_json(&r.h.dir.join("gui.json"))["comfort"]["mutes"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    })
+    .await;
+    // Nothing more is sent.
+    let after = comfort_calls(&r).len();
+    r.h.core.comfort_tick();
+    r.h.idle().await;
+    assert_eq!(comfort_calls(&r).len(), after);
+}
+
+#[tokio::test]
+async fn a_mute_that_ended_while_the_app_was_closed_is_taken_back_after_the_next_start() {
+    let r = rig("comfort-offline", true).await;
+    mute(&r, "c2", "1h");
+    until_ok("noted", || on_service(&r, "c2")).await;
+    r.h.idle().await;
+    // The next start, long after the end; the service does not answer at first.
+    let dir = r.h.dir.clone();
+    r.h.core.shutdown();
+    drop(r);
+    let again = FakeFactory::new(&["p1"]);
+    *again.setup.lock().unwrap() = Some(Box::new(|f: &Fake| {
+        *f.caps.lock().unwrap() = Capabilities {
+            mute_chats: true,
+            ..all_caps()
+        };
+        *f.muted_error.lock().unwrap() = Some(ErrorKind::Network);
+    }));
+    let clock = TestClock::new();
+    clock.advance(2 * HOUR);
+    let c = clock.clone();
+    let h = start_in(dir.clone(), &again, move |config, _| {
+        config.clock = Some(c as Arc<dyn Clock>);
+        config.key_store = Some(Arc::new(MemoryKeyStore::default()));
+    });
+    h.ready(&["p1"]).await;
+    let f = again.fake("p1");
+    h.core.comfort_tick();
+    until_ok("tried", || {
+        f.calls().contains(&"set_muted c2 Off".to_string())
+    })
+    .await;
+    h.idle().await;
+    let raw = read_json(&dir.join("gui.json"));
+    assert_eq!(raw["comfort"]["mutes"][0]["onService"], true, "{raw}");
+    // The service answers: the next tick takes the mute back for good.
+    *f.muted_error.lock().unwrap() = None;
+    until_ok("gone", || {
+        h.core.comfort_tick();
+        read_json(&dir.join("gui.json"))["comfort"]["mutes"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    })
+    .await;
 }

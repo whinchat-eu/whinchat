@@ -68,6 +68,9 @@ ApplicationWindow {
     Component.onCompleted: {
         place()
         placed.start()
+        // The core counts a new window as worked in only when it says so.
+        if (inUse)
+            Windows.setWindowFocus(winId, true)
     }
     onInUseChanged: Windows.setWindowFocus(winId, inUse)
     onClosing: close => {
