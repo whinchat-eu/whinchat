@@ -201,6 +201,16 @@ impl Drafts {
     /// Opens the drafts at `path` (`None`: memory only). A file that does not
     /// open leaves the drafts empty and `status` at `Unreadable`.
     pub fn open(path: Option<PathBuf>, keys: Option<Arc<dyn KeyStore>>) -> Self {
+        let inner = Self::read_state(path.as_deref(), keys.as_deref());
+        Self {
+            path,
+            keys,
+            inner: Mutex::new(inner),
+        }
+    }
+
+    /// Reads the state from the file and the keyring (see `open`).
+    fn read_state(path: Option<&std::path::Path>, keys: Option<&dyn KeyStore>) -> Inner {
         let mut inner = Inner {
             drafts: HashMap::new(),
             dirty: false,
@@ -208,8 +218,8 @@ impl Drafts {
             status: Status::Memory,
             counter: 0,
         };
-        if let (Some(p), Some(keys)) = (&path, &keys) {
-            recover_rotation(p, keys.as_ref());
+        if let (Some(p), Some(keys)) = (path, keys) {
+            recover_rotation(p, keys);
             match keys.load(KEY_NAME) {
                 Ok(record) => {
                     let floor = record.as_ref().map_or(0, |r| r.counter);
@@ -242,11 +252,15 @@ impl Drafts {
                 Err(_) => inner.status = Status::Memory,
             }
         }
-        Self {
-            path,
-            keys,
-            inner: Mutex::new(inner),
-        }
+        inner
+    }
+
+    /// After [`Drafts::forget_memory`]: reads the drafts from the file again. Until then the
+    /// drafts are empty and a save would replace the file by what was typed since.
+    #[allow(dead_code)] // called by the panic lock when it unlocks
+    pub fn reload(&self) {
+        let fresh = Self::read_state(self.path.as_deref(), self.keys.as_deref());
+        *lock(&self.inner) = fresh;
     }
 
     /// Replaces the drafts' key: a new random key seals the drafts as they are now, the old
@@ -427,6 +441,21 @@ impl Drafts {
         } else {
             inner.status = Status::Memory;
         }
+    }
+
+    /// Takes the drafts and the key out of memory (the panic lock): what changed is written
+    /// first, then the texts are zeroised and the key is dropped. The file and the keyring
+    /// entry stay. Call [`Drafts::reload`] before the next save, or the file is replaced by
+    /// what is typed afterwards.
+    #[allow(dead_code)] // called by the panic lock
+    pub fn forget_memory(&self) {
+        self.flush();
+        let mut inner = lock(&self.inner);
+        for (_, d) in inner.drafts.drain() {
+            let mut d = d;
+            zeroize::Zeroize::zeroize(&mut d.text);
+        }
+        inner.key = None;
     }
 
     /// Forgets everything: the drafts, the file and the key in the keyring.
@@ -815,6 +844,28 @@ mod tests {
         a.flush();
         a.rotate_key().unwrap();
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn forgetting_the_memory_keeps_the_file_and_the_next_start_reads_it() {
+        let d = dir("forget");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        a.set("a|c", draft("kept"));
+        a.forget_memory();
+        assert_eq!(a.len(), 0);
+        assert!(path.exists());
+        assert_eq!(
+            Drafts::open(Some(path), Some(keys))
+                .get("a|c")
+                .unwrap()
+                .text,
+            "kept"
+        );
+        a.reload();
+        assert_eq!(a.get("a|c").unwrap().text, "kept");
         let _ = std::fs::remove_dir_all(d);
     }
 
