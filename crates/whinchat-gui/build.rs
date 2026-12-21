@@ -64,6 +64,8 @@ fn main() {
         .files([
             "src/bridge/app.rs",
             "src/bridge/calendar.rs",
+            "src/bridge/contacts.rs",
+            "src/bridge/focus.rs",
             "src/bridge/models.rs",
             "src/bridge/messaging.rs",
             "src/bridge/notifications.rs",

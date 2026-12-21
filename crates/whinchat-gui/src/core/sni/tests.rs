@@ -183,6 +183,8 @@ fn labels() -> TrayLabels {
         pause_1h: "1 hour".into(),
         pause_tomorrow: "Until tomorrow".into(),
         resume: "Resume".into(),
+        focus: "Focus".into(),
+        focus_end: "End focus".into(),
         quit: "Quit".into(),
     }
 }
@@ -191,6 +193,7 @@ fn state(unread: u32, paused: bool) -> TrayState {
     TrayState {
         unread,
         paused,
+        focus: Vec::new(),
         labels: labels(),
     }
 }

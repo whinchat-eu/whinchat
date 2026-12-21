@@ -142,6 +142,8 @@ pub fn level_name(level: Option<ProtectionLevel>) -> &'static str {
 pub struct Msg {
     pub id: String,
     pub sender: String,
+    /// The writer's id in the account; `""` when the service gives none.
+    pub sender_id: String,
     pub text: String,
     /// `text` as safe rich text (`markdown.rs`), made once.
     pub html: String,
@@ -173,6 +175,7 @@ impl Msg {
         Self {
             id: m.id.0.clone(),
             sender: m.sender.name.clone(),
+            sender_id: m.sender.id.as_ref().map_or_default(|i| i.0.clone()),
             html,
             text,
             sent_at_ms: m.sent_at_ms.unwrap_or(0),
@@ -311,6 +314,7 @@ mod extras;
 mod keys;
 mod notices;
 mod offline;
+mod people;
 mod process;
 mod transfers;
 mod verify;

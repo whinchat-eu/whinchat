@@ -21,6 +21,8 @@ use whinchat_protocol::{
 };
 
 mod calendar;
+mod contactbook;
+mod focusmode;
 mod keys;
 mod messaging;
 mod net;
@@ -40,7 +42,8 @@ use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{
-    BackendInfo, CalendarView, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot,
+    BackendInfo, CalendarView, Command, ContactsView, CoreConfig, FocusView, LocalPaths,
+    NotifyCommand, NotifyView, Snapshot,
 };
 
 mod cachewire;
@@ -183,6 +186,10 @@ struct Inner {
     policy: whinchat_policy::PolicyView,
     /// Own authorities and the proxy.
     net: net::Net,
+    /// The local contact book (sealed on disk).
+    contacts: contactbook::ContactBook,
+    /// Focus profiles and the alarm mode.
+    focus: focusmode::FocusMode,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -195,7 +202,14 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .collect();
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
-    doomed.extend(paths.cache_dir.iter().chain(&paths.drafts).cloned());
+    doomed.extend(
+        paths
+            .cache_dir
+            .iter()
+            .chain(&paths.drafts)
+            .chain(&paths.contacts)
+            .cloned(),
+    );
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -1921,6 +1935,7 @@ impl Inner {
                     inner.stop_events(&key);
                     inner.cache_remove_account(&key);
                     inner.drafts.remove_account(&key);
+                    inner.contacts_forget_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.calendar_forget(&key);
@@ -2011,6 +2026,7 @@ impl Inner {
                         .collect();
                     io.cache_wipe_everything(&known);
                     io.drafts.destroy();
+                    io.contacts.destroy();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2117,7 +2133,10 @@ impl Inner {
                     self.push_privacy(&key);
                 }
             }
-            Command::SetPresence { account, name } => self.set_presence(&account, name.as_deref()),
+            Command::SetPresence { account, name } => {
+                self.focus_note_manual(&account, name.as_deref());
+                self.set_presence(&account, name.as_deref());
+            }
             Command::SetSyncOut(key, on) => {
                 let c = self.update(|s| s.set_sync_out(&key, on));
                 stored(self, c);
@@ -2252,6 +2271,8 @@ impl Inner {
             Command::Message(c) => self.message_command(c),
             Command::Keys(c) => self.keys_command(c),
             Command::Calendar(c) => self.calendar_command(c),
+            Command::Contacts(c) => self.contacts_command(c),
+            Command::Focus(c) => self.focus_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2371,6 +2392,10 @@ impl Core {
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
         let keys = config.key_store.clone();
+        let contacts = contactbook::ContactBook::new(super::contacts::sealed::ContactStore::open(
+            paths.contacts.clone(),
+            keys.clone(),
+        ));
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => {
@@ -2380,6 +2405,7 @@ impl Core {
             }
             _ => None,
         };
+        let saved_for_focus = saved.clone();
         let notify =
             notifications::Notify::new(config.notify_sink, config.clock, config.tray, &shown);
         let inner = Arc::new(Inner {
@@ -2419,6 +2445,8 @@ impl Core {
             cal: calendar::Cal::new(),
             policy: config.policy,
             net: net::Net::open(settings_path.as_deref(), config.secrets),
+            contacts,
+            focus: focusmode::FocusMode::new(&saved_for_focus),
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2477,6 +2505,8 @@ impl Core {
         Self::check_updates_periodically(&inner);
         Self::notify_periodically(&inner);
         inner.flush_drafts_periodically();
+        inner.focus_resume();
+        Self::focus_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -2501,6 +2531,18 @@ impl Core {
                 tokio::time::sleep(NOTIFY_EVERY).await;
                 let Some(inner) = weak.upgrade() else { return };
                 inner.notify_tick();
+            }
+        });
+    }
+
+    /// The schedule and the timer of the focus profiles, and the presences that wait.
+    fn focus_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(NOTIFY_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.focus_tick();
             }
         });
     }
@@ -2547,6 +2589,7 @@ impl Core {
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
         self.inner.drafts.flush();
+        self.inner.contacts.flush();
         {
             let _io = lock(&self.inner.io);
             self.inner.write_update_state();
@@ -2560,6 +2603,32 @@ impl Core {
     /// A user action. Never blocks; the work runs on the tokio runtime.
     pub fn dispatch(&self, command: Command) {
         self.inner.dispatch(command);
+    }
+
+    /// What the `Contacts` singleton shows.
+    pub fn contacts_view(&self) -> ContactsView {
+        self.inner.contacts_view()
+    }
+
+    /// The entries that match a search text, as JSON.
+    pub fn contacts_find(&self, query: &str) -> String {
+        self.inner.contacts_find(query)
+    }
+
+    /// The contact of a writer of an account, as JSON; `""` for none.
+    pub fn contacts_card(&self, account: &str, name: &str, sender_id: &str) -> String {
+        self.inner.contacts_card(account, name, sender_id)
+    }
+
+    /// What the `Focus` singleton shows.
+    pub fn focus_view(&self) -> FocusView {
+        self.inner.focus_view()
+    }
+
+    /// One step of the timer of the focus profiles (tests drive it by hand).
+    #[cfg(test)]
+    pub fn focus_tick(&self) {
+        self.inner.focus_tick();
     }
 
     /// What the `Notifications` singleton shows.

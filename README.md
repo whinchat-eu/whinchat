@@ -56,6 +56,9 @@ What exists today:
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+- Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
+  with a status on all accounts and an alarm mode that lets chosen people and words through
+  do not disturb; all local (`docs/contacts-focus.md`).
 - Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
   Busy blocker and real-time sync between accounts, and optional editing of appointments
   after a confirmation (`docs/calendar.md`), and

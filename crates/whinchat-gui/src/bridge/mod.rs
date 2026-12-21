@@ -8,6 +8,8 @@
 )]
 pub mod app;
 pub mod calendar;
+pub mod contacts;
+pub mod focus;
 pub mod messaging;
 pub mod models;
 pub mod notifications;

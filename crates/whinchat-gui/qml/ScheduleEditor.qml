@@ -9,10 +9,15 @@ ColumnLayout {
     id: root
     property string areaId
     property var rules: []   // [{days: [1..7], start: "22:00", end: "07:00"}]
+    // false: the list is not an area's do-not-disturb schedule; the owner takes it from `saved`.
+    property bool direct: true
+    signal saved(var list)
     spacing: Theme.s2
 
     function save(list) {
-        Notifications.setSchedule(areaId, JSON.stringify(list))
+        if (direct)
+            Notifications.setSchedule(areaId, JSON.stringify(list))
+        saved(list)
     }
     function copy() {
         return JSON.parse(JSON.stringify(rules))

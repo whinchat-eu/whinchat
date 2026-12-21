@@ -1,0 +1,1 @@
+{"v":1,"contacts":[{"id":"c:1","name":"Alex Example","notes":"synthetic","avatar":"blue","parts":[{"account":"corp:alpha","person":"u1","name":"Alex Example","detail":"alex@example.invalid","notes":""},{"account":"matrix:beta","person":"@alex:example.invalid","name":"alex example","detail":null,"notes":""}]}],"dismissed":[]}

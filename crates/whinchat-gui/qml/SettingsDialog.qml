@@ -7,10 +7,11 @@ import eu.whinchat.app
 // A list of pages on the left (a row of buttons above on narrow windows).
 Popup {
     id: root
-    readonly property var pages: ["general", "accounts", "areas", "notifications", "security", "privacy", "cache", "plugins", "network", "policy", "support", "backup", "connections"]
+    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "security", "privacy", "cache", "plugins", "network", "policy", "support", "backup", "connections"]
     property string page: "general"
     readonly property bool compact: width < 640
     signal addAccountRequested
+    signal contactsRequested
 
     // Opens the settings on `name`; `accountId` selects an account (accounts) or its data sheet (privacy).
     function openPage(name, accountId) {
@@ -116,6 +117,10 @@ Popup {
                     id: areasPage
                 }
                 SettingsNotifications {}
+                SettingsFocus {}
+                SettingsAlarm {
+                    onContactsRequested: root.contactsRequested()
+                }
                 SettingsSecurity {
                     id: securityPage
                 }

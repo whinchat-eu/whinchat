@@ -14,7 +14,7 @@ ApplicationWindow {
     // The split view shows two conversations when it is on and the window is wide enough.
     readonly property bool splitActive: App.split && width >= Theme.splitBelow && !showSignIn
     // A dialog is open: the shortcuts of the main window rest.
-    readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible
+    readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -34,6 +34,8 @@ ApplicationWindow {
         App.init()
         Notifications.init()
         Calendar.init()
+        Contacts.init()
+        Focus.init()
         Notifications.windowActive(inUse)
     }
 
@@ -123,6 +125,13 @@ ApplicationWindow {
     }
     function openQuickSwitcher() {
         switcher.show()
+    }
+    // The contacts of all accounts; with `name` the card of that sender opens.
+    function openContacts() {
+        contactsDialog.openFor("", "", "")
+    }
+    function openContact(accountId, name, senderId) {
+        contactsDialog.openFor(accountId, name, senderId || "")
     }
     function openShortcutHelp() {
         help.open()
@@ -217,6 +226,22 @@ ApplicationWindow {
         sequence: "Ctrl+K"
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: win.openQuickSwitcher()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+C"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.openContacts()
+    }
+    // Focus: ends the profile that is on, else opens the menu to start one.
+    Shortcut {
+        sequence: "Ctrl+Shift+F"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: {
+            if (Focus.activeId !== "")
+                Focus.end()
+            else
+                sidebar.openFocus()
+        }
     }
     Shortcut {
         sequence: "Ctrl+Shift+K"
@@ -330,6 +355,7 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.narrow ? Theme.railCompactWidth : Theme.railWidth
                     onCalendarRequested: win.openCalendar()
+                    onContactsRequested: win.openContacts()
                 }
                 Sidebar {
                     id: sidebar
@@ -342,6 +368,8 @@ ApplicationWindow {
                     onMessageRequested: (accountId, convId, messageId) => win.openMessage(accountId, convId, messageId)
                     onSettingsRequested: win.openSettings("general")
                     onAccountsRequested: id => win.openSettings("accounts", id)
+                    onFocusSettingsRequested: win.openSettings("focus")
+                    onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
                 }
                 Item {
                     id: panes
@@ -364,6 +392,7 @@ ApplicationWindow {
                         onBackRequested: win.chatOpen = false
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
+                        onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
                     }
                     // The divider: drag it, or focus it and press Left or Right.
                     Rectangle {
@@ -411,6 +440,7 @@ ApplicationWindow {
                         onCloseRequested: win.closeSplit()
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
+                        onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
                     }
                 }
             }
@@ -419,6 +449,7 @@ ApplicationWindow {
     SettingsDialog {
         id: settings
         onAddAccountRequested: win.openAddAccount()
+        onContactsRequested: win.openContacts()
     }
     SecurityDialog {
         id: security
@@ -449,6 +480,13 @@ ApplicationWindow {
     }
     CalendarDialog {
         id: calendarDialog
+    }
+    ContactsDialog {
+        id: contactsDialog
+        onConversationRequested: (accountId, convId) => {
+            contactsDialog.close()
+            win.openConversation(accountId, convId)
+        }
     }
     ScreenshotHook {
         window: win

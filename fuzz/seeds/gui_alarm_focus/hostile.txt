@@ -1,0 +1,2 @@
+{"version":1,"enabled":true,"keywords":[{"text":"((a+)+)$","wholeWord":false},{"text":"","wholeWord":true}],"profiles":[{"id":"../x","name":"\u0000","policy":"weird","autoEndMinutes":18446744073709551615}]}
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!

@@ -17,6 +17,8 @@ Rectangle {
     signal closeRequested
     signal securityRequested(string accountId, string convId, string subject)
     signal membersRequested(string accountId, string convId)
+    // "Show contact" of a message: the contact card of the sender.
+    signal contactRequested(string accountId, string name)
 
     readonly property bool second: pane === 1
     readonly property var info: second ? Util.parseObject(App.second) : null
@@ -185,6 +187,12 @@ Rectangle {
             height: visible ? implicitHeight : 0
             text: App.tr("message-copy", App.revision)
             onTriggered: root.copyText(msgMenu.b)
+        }
+        MenuItem {
+            visible: msgMenu.b && !msgMenu.b.mine && msgMenu.b.sender !== ""
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-show-contact", App.revision)
+            onTriggered: root.contactRequested(root.accountId, msgMenu.b.sender)
         }
         Repeater {
             model: msgMenu.b && msgMenu.b.canDownload && !msgMenu.b.deleted ? msgMenu.b.attachments : []

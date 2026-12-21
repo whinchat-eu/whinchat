@@ -27,7 +27,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family security-verification- not-applicable unverified verified unknown
   family security-proxy- environment manual blocked
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications security privacy cache plugins network policy support backup connections
+  family settings-page- general accounts areas notifications focus alarm security privacy cache plugins network policy support backup connections
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
@@ -57,6 +57,10 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family net-error- ca-empty ca-too-big ca-too-many ca-private-key ca-invalid proxy-url proxy-extra proxy-https proxy-no-proxy proxy-user proxy-password write no-keyring
   family plugin-perm- log http-get
   family plugin-grant- log http
+  family contacts-color- auto blue green orange pink purple teal red gray
+  family contacts-why- same-name same-detail similar-id similar-name
+  family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
+  family focus-policy-hint- all alarm none
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"

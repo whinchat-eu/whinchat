@@ -14,6 +14,8 @@ AppDialog {
         { head: App.tr("shortcut-group-general", App.revision), items: [
             { keys: "Ctrl+K", text: App.tr("shortcut-switcher", App.revision) },
             { keys: "Ctrl+F", text: App.tr("shortcut-search", App.revision) },
+            { keys: "Ctrl+Shift+C", text: App.tr("shortcut-contacts", App.revision) },
+            { keys: "Ctrl+Shift+F", text: App.tr("shortcut-focus", App.revision) },
             { keys: "Ctrl+,", text: App.tr("shortcut-settings", App.revision) },
             { keys: "Ctrl+/  ?", text: App.tr("shortcut-help", App.revision) },
             { keys: "Esc", text: App.tr("shortcut-escape", App.revision) } ] },

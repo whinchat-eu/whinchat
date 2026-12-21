@@ -317,6 +317,8 @@ pub struct Incoming {
     /// The name of the conversation (or of the person in a direct chat).
     pub title: String,
     pub sender: String,
+    /// The writer's id in the account; `""` when the service gives none.
+    pub sender_id: String,
     pub text: String,
     /// A group or channel: the body says who wrote.
     pub group: bool,
@@ -330,6 +332,9 @@ pub struct Incoming {
     pub presence_dnd: bool,
     /// The area of the account; `None` for an account without one.
     pub area: Option<String>,
+    /// The message is an alarm (see `core::alarm`): it breaks through the mute of the
+    /// conversation, do not disturb, the pause, the quiet hours and a focus profile.
+    pub alarm: bool,
 }
 
 /// Why no notification is shown.
@@ -344,6 +349,8 @@ pub enum Skip {
     Presence,
     Paused,
     Schedule,
+    /// A focus profile holds it back.
+    Focus,
 }
 
 /// The text of a notification.
@@ -363,6 +370,8 @@ pub struct Notice {
     pub body: Body,
     pub account: String,
     pub conversation: String,
+    /// An alarm: shown even when the notifications are limited.
+    pub alarm: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,7 +382,7 @@ pub enum Out {
 }
 
 /// A notification with its final texts, as the sink gets it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Notification {
     pub id: String,
     pub title: String,
@@ -381,6 +390,10 @@ pub struct Notification {
     /// Where a click leads; both empty for the summary (it only shows the window).
     pub account: String,
     pub conversation: String,
+    /// An alarm: the desktop is asked to show it as urgent.
+    pub urgent: bool,
+    /// An alarm that may make a sound (the person chose it).
+    pub sound: bool,
 }
 
 /// The id of the notification of a conversation.
@@ -550,6 +563,8 @@ pub struct Notifier {
     pub hide_content: bool,
     /// The window is shown and in use.
     pub window_active: bool,
+    /// What the focus profile that is on holds back; `None` without one.
+    pub focus: Option<super::focus::Rules>,
     paused_until: Option<i64>,
     /// When the last notification of a conversation went out.
     last: HashMap<String, i64>,
@@ -573,6 +588,7 @@ impl Notifier {
             prefs,
             hide_content,
             window_active: false,
+            focus: None,
             paused_until: None,
             last: HashMap::new(),
             pending: BTreeMap::new(),
@@ -616,7 +632,7 @@ impl Notifier {
         if i.from_me {
             return Err(Skip::Own);
         }
-        if i.muted {
+        if i.muted && !i.alarm {
             return Err(Skip::Muted);
         }
         if i.blocked {
@@ -624,6 +640,19 @@ impl Notifier {
         }
         if i.viewed && self.window_active {
             return Err(Skip::Viewing);
+        }
+        let key = super::state::conv_key(&i.account, &i.conversation);
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|f| f.blocks(&i.account, area, &key, i.alarm))
+        {
+            return Err(Skip::Focus);
+        }
+        if i.alarm {
+            // Named by the person: it needs neither the mute of the conversation, nor the
+            // area's switch, the presence, the pause or the quiet hours.
+            return Ok(());
         }
         if !self.prefs.for_area(area).enabled {
             return Err(Skip::Disabled);
@@ -658,6 +687,7 @@ impl Notifier {
             body,
             account: i.account.clone(),
             conversation: i.conversation.clone(),
+            alarm: i.alarm,
         };
         if self
             .last
@@ -691,7 +721,8 @@ impl Notifier {
     }
 
     fn emit(&mut self, notice: Notice, now_ms: i64, out: &mut Vec<Out>) {
-        if self.sent.len() >= GLOBAL_MAX {
+        // An alarm is never folded into the summary.
+        if self.sent.len() >= GLOBAL_MAX && !notice.alarm {
             self.overflow += 1;
             return;
         }
@@ -1205,6 +1236,7 @@ mod tests {
             body: body.into(),
             account: "a".into(),
             conversation: "c".into(),
+            ..Notification::default()
         };
         sink.send(&n("x", "one"));
         sink.send(&n("y", "other"));

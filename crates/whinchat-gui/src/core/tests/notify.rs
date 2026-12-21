@@ -7,18 +7,18 @@ use crate::core::tray::{RecordingTray, TrayEvent, TrayHost};
 use std::sync::atomic::AtomicI64;
 
 /// A clock the test sets: Monday 2024-01-01 12:00 UTC to start with.
-struct TestClock {
+pub(super) struct TestClock {
     now: AtomicI64,
 }
 
 impl TestClock {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             now: AtomicI64::new(1_704_110_400_000),
         })
     }
 
-    fn advance(&self, ms: i64) {
+    pub(super) fn advance(&self, ms: i64) {
         self.now.fetch_add(ms, Ordering::SeqCst);
     }
 }
