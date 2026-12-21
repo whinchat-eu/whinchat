@@ -48,6 +48,7 @@ mod settings;
 mod shred;
 #[cfg(target_os = "linux")]
 pub mod sni;
+mod sso;
 mod state;
 pub use state::file_key;
 mod statussync;
@@ -285,6 +286,10 @@ pub enum Command {
     /// Verification of people, the people of a conversation and the key
     /// backup, see [`KeyCommand`].
     Keys(KeyCommand),
+    /// Single sign-on in the browser, see [`SsoCommand`].
+    Sso(SsoCommand),
+    /// Matrix spaces, see [`SpaceCommand`].
+    Spaces(SpaceCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
     /// The contact book, see [`ContactsCommand`].
@@ -335,6 +340,40 @@ pub enum KeyCommand {
         key: Password,
     },
     CloseBackup,
+}
+
+/// A user action on single sign-on in the browser (Matrix).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SsoCommand {
+    /// Asks the server what it offers to sign in with.
+    Discover { backend: String, server: String },
+    /// Signs in through the browser; `provider` `""` lets the server choose.
+    Begin {
+        backend: String,
+        server: String,
+        provider: String,
+    },
+}
+
+/// A user action on spaces. Ids are the ones `spacesJson` hands out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceCommand {
+    /// Filters the conversation list by a space; `space` `""` shows everything.
+    Select {
+        account: String,
+        space: String,
+    },
+    /// Reads the rooms of a space from the server (the list of the ones not joined).
+    LoadRooms {
+        account: String,
+        space: String,
+    },
+    CloseRooms,
+    /// Joins a room (or accepts an invitation) of a space.
+    Join {
+        account: String,
+        room: String,
+    },
 }
 
 /// A user action on messages, files and drafts. Ids are the ones the models hand out.
@@ -924,6 +963,11 @@ pub struct Snapshot {
     /// `{"state", "account", "working", "keyWaiting", "restored", "error"}`: the
     /// key backup of an account (never the recovery key).
     pub key_backup_json: String,
+    /// `{"available", "current", "spaces", "rooms"}`: the Matrix spaces and the rooms of
+    /// one of them the account has not joined, see `docs/gui-contract.md`.
+    pub spaces_json: String,
+    /// `{"state", "server", "providers"}`: what the typed server offers for single sign-on.
+    pub sso_json: String,
     pub check_updates: bool,
     /// The master switch of the plugins.
     pub plugins_enabled: bool,

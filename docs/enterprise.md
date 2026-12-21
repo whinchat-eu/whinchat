@@ -194,6 +194,14 @@ are in use. Telegram's library has its own trust handling and is not covered.
 An administrator who installs the company root in the system trust store needs
 none of this: Whinchat reads the system roots too (see [tls.md](tls.md)).
 
+## Matrix single sign-on
+
+The sign-in with single sign-on opens the homeserver's page in the system browser, which uses
+its own proxy and certificate settings, not Whinchat's. Whinchat itself listens on `127.0.0.1`
+(a random port, one request, five minutes at most) for the browser's return; a host firewall
+that blocks loopback connections breaks only this sign-in. The policy's `allow` and `[servers]`
+rules apply to it like to a password sign-in.
+
 ## Proxy
 
 Settings, Network offers three modes:

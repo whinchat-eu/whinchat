@@ -12,6 +12,7 @@ Rectangle {
     signal splitRequested(string accountId, string convId)
     signal laterRequested(string accountId, string convId, string title)
     signal messageRequested(string accountId, string convId, string messageId)
+    signal spaceRoomsRequested(string accountId, string spaceId, string name, bool invited)
 
     readonly property alias conversationList: list
     readonly property alias searchResults: results
@@ -84,6 +85,10 @@ Rectangle {
         BlockedBanner {
             Layout.fillWidth: true
             onDetailsRequested: id => root.accountsRequested(id)
+        }
+        SpaceBar {
+            Layout.fillWidth: true
+            onRoomsRequested: (accountId, spaceId, name, invited) => root.spaceRoomsRequested(accountId, spaceId, name, invited)
         }
         SearchResults {
             id: results

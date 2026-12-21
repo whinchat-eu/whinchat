@@ -1,0 +1,4 @@
+GET /sso/0123456789abcdef0123456789abcdef?loginToken=syt_abc HTTP/1.1
+Host: 127.0.0.1:40000
+User-Agent: x
+

@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Matrix: single sign-on in the browser (`m.login.sso`, finished with `m.login.token`). The
+  sign-in form looks up what the typed homeserver offers (`GET /_matrix/client/v3/login`) and
+  shows "Sign in with single sign-on" (or one button per identity provider) only when the
+  server offers it. The interface listens once on `127.0.0.1` (a port the system picks, a
+  random 128-bit state in the path, the exact `Host` header, one good request, 5 minutes at
+  most, no redirect and a page without secrets) and opens the server's page in the system
+  browser; the one-time token goes to the backend and nowhere else. Capability `sso_sign_in`
+  (Matrix only); new trait methods `sso_options` and `begin_sso_sign_in`. Fuzz targets
+  `matrix_sso` and `gui_sso_request`.
+- Matrix: Spaces. The backend reads `m.space.child` / `m.space.parent` (a claimed parent counts
+  only when the parent lists the room), lists joined and invited spaces and asks the server's
+  `/hierarchy` for the rooms of a space; spaces no longer appear as conversations. The sidebar
+  has a space switcher (nested spaces, unread counts, invitations) that filters the
+  conversation list, and a dialog with the rooms of the chosen space you have not joined, each
+  with a "Join" button. Capability `spaces` (Matrix only); new trait methods `list_spaces`,
+  `space_hierarchy` and `join_space_room`.
+- IPC wire version 8: requests `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy`
+  and `JoinSpaceRoom`, responses `SsoOptions`, `Spaces` and `SpaceRooms` (appended).
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

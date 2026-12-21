@@ -37,12 +37,13 @@ What exists today:
   matrix-rust-sdk with rustls: password sign-in, rooms, messages with edit,
   delete, reactions, replies and mentions, attachments, typing, read receipts,
   presence, end-to-end encrypted rooms with emoji verification of devices and
-  people. It asks for the homeserver address; the sign-in is kept in the system
-  keyring and the SDK's encrypted store. Limits: no single sign-on (SSO/OIDC),
-  no key backup or recovery key, verification of a person needs an existing
-  direct chat. The interface asks for server, user name and password (no
-  browser step). The interface has a dialog to verify your own devices; verifying
-  other people has no entry point yet.
+  people, an opt-in key backup with a recovery key, single sign-on in the browser
+  (a loopback address on this computer, no real identity provider is contacted by the
+  program) and Spaces (a switcher that filters the list, nested spaces, invitations and
+  the rooms of a space you have not joined). It asks for the homeserver address; the
+  sign-in is kept in the system keyring and the SDK's encrypted store. Limits: verifying
+  a person needs an existing direct chat; after a single sign-on this device is not
+  verified until another device of the account verifies it.
 - `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
   TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
   library; sign-in is stepwise (phone number, code, password). Tested against a

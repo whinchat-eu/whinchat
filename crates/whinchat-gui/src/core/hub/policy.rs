@@ -6,6 +6,7 @@ use std::sync::Arc;
 use whinchat_policy::Denied;
 
 use super::{Command, Inner, Settings, update};
+use crate::core::SsoCommand;
 
 /// `settings` as shown: what the policy fixes replaces the person's choice.
 pub(super) fn shown(p: &whinchat_policy::PolicyView, settings: &Settings) -> Settings {
@@ -54,6 +55,12 @@ impl Inner {
             | Command::BeginPasswordSignIn {
                 backend, server, ..
             } => p.check_account(backend, Some(server), true),
+            Command::Sso(
+                SsoCommand::Discover { backend, server }
+                | SsoCommand::Begin {
+                    backend, server, ..
+                },
+            ) => p.check_account(backend, Some(server), true),
             Command::BeginStepwiseSignIn { backend } => p.check_account(backend, None, true),
             _ => Ok(()),
         }

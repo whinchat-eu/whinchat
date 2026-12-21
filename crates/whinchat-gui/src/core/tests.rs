@@ -41,6 +41,8 @@ mod quick;
 mod rules;
 mod sched;
 mod settingsio;
+mod spaces;
+mod sso;
 mod stepwise;
 mod sync;
 mod talk;
@@ -898,6 +900,12 @@ struct Fake {
     /// The people `list_members` knows, the key backup state and the key it hands out.
     members: Mutex<Vec<whinchat_protocol::Member>>,
     backup: Mutex<whinchat_protocol::KeyBackupState>,
+    /// What the spaces methods and the sign-in options answer, and the loopback address
+    /// `begin_sso_sign_in` was given.
+    spaces: Mutex<Vec<whinchat_protocol::Space>>,
+    space_rooms: Mutex<Vec<whinchat_protocol::SpaceRoom>>,
+    sso_options: Mutex<whinchat_protocol::SsoOptions>,
+    sso_redirect: Mutex<Option<String>>,
     caps: Mutex<Capabilities>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
@@ -971,6 +979,10 @@ impl Fake {
             verification_error: Mutex::new(None),
             members: Mutex::new(Vec::new()),
             backup: Mutex::new(whinchat_protocol::KeyBackupState::Disabled),
+            spaces: Mutex::new(Vec::new()),
+            space_rooms: Mutex::new(Vec::new()),
+            sso_options: Mutex::new(whinchat_protocol::SsoOptions::default()),
+            sso_redirect: Mutex::new(None),
             caps: Mutex::new(all_caps()),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
@@ -1273,6 +1285,65 @@ impl Backend for Fake {
             self.log(format!("list_members {conversation}"));
             self.verification_result()?;
             Ok(self.members.lock().unwrap().clone())
+        })
+    }
+    fn sso_options(&self) -> BoxFuture<'_, Result<whinchat_protocol::SsoOptions>> {
+        Box::pin(async move {
+            self.log("sso_options");
+            Ok(self.sso_options.lock().unwrap().clone())
+        })
+    }
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        Box::pin(async move {
+            self.log(format!("begin_sso {}", provider.unwrap_or("-")));
+            if let Some(k) = *self.begin_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
+            *self.sso_redirect.lock().unwrap() = Some(redirect.to_string());
+            Ok(SignInPrompt {
+                id: 9,
+                method: SignInMethod::Browser,
+                url: "https://hs.example.invalid/sso".into(),
+                user_code: None,
+                expires_in_secs: None,
+                needs_response: true,
+            })
+        })
+    }
+    fn list_spaces<'a>(
+        &'a self,
+        _: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::Space>>> {
+        Box::pin(async move {
+            self.log("list_spaces");
+            Ok(self.spaces.lock().unwrap().clone())
+        })
+    }
+    fn space_hierarchy<'a>(
+        &'a self,
+        _: &'a AccountId,
+        space: &'a ConversationId,
+        _: usize,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::SpaceRoom>>> {
+        Box::pin(async move {
+            self.log(format!("space_hierarchy {space}"));
+            self.verification_result()?;
+            Ok(self.space_rooms.lock().unwrap().clone())
+        })
+    }
+    fn join_space_room<'a>(
+        &'a self,
+        _: &'a AccountId,
+        room: &'a ConversationId,
+        via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("join_space_room {room} {}", via.join(",")));
+            self.verification_result()
         })
     }
     fn key_backup_state<'a>(

@@ -129,6 +129,8 @@ pub struct Inner {
     pub first_sync: tokio::sync::Mutex<()>,
     pub timeline: Mutex<Timeline>,
     pub verifications: Mutex<Verifications>,
+    /// A single sign-on that waits for the browser.
+    pub sso: Mutex<crate::sso::SsoState>,
     traffic: Mutex<TrafficSink>,
     /// The running event stream: its generation and stop switch.
     stream: Mutex<Option<(u64, watch::Sender<bool>)>>,
@@ -275,6 +277,7 @@ impl Inner {
             first_sync: tokio::sync::Mutex::new(()),
             timeline: Mutex::new(Timeline::new()),
             verifications: Mutex::new(Verifications::default()),
+            sso: Mutex::new(crate::sso::SsoState::default()),
             traffic: Mutex::new(TrafficSink::default()),
             stream: Mutex::new(None),
             next_stream: std::sync::atomic::AtomicU64::new(1),

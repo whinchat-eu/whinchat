@@ -7,14 +7,18 @@ import eu.whinchat.app
 ColumnLayout {
     id: root
     signal browserRequested
+    // No device code: the service's page runs in the browser and the program waits for it
+    // (single sign-on, Nextcloud's login flow).
+    readonly property bool pageOnly: App.signInCode === ""
 
     spacing: Theme.s4
 
     Txt {
-        text: App.tr("sign-in-code-intro", App.revision)
+        text: App.tr(root.pageOnly ? "sign-in-login-flow-intro" : "sign-in-code-intro", App.revision)
         Layout.fillWidth: true
     }
     Rectangle {
+        visible: !root.pageOnly
         Layout.fillWidth: true
         implicitHeight: codeColumn.implicitHeight + 2 * Theme.s4
         radius: Theme.radiusL
@@ -67,6 +71,7 @@ ColumnLayout {
         }
     }
     AppButton {
+        visible: !root.pageOnly
         kind: "ghost"
         Layout.alignment: Qt.AlignHCenter
         text: App.tr("sign-in-switch-browser", App.revision)

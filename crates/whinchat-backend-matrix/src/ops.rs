@@ -48,6 +48,17 @@ const MAX_ROOMS: usize = 500;
 /// The most members `list_members` returns.
 const MAX_MEMBERS: usize = 500;
 
+/// A fresh random passphrase for the SDK's encrypted store.
+pub fn new_store_passphrase() -> Result<Secret> {
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw)
+        .map_err(|_| Error::new(ErrorKind::Service, "No randomness for the store key"))?;
+    Ok(Secret::new(raw.iter().fold(String::new(), |mut s, b| {
+        s.push_str(&format!("{b:02x}"));
+        s
+    })))
+}
+
 fn invalid(text: &str) -> Error {
     Error::new(ErrorKind::InvalidInput, text)
 }
@@ -139,13 +150,7 @@ impl Inner {
         if let Some(data) = &self.env.data_dir {
             crate::profile::remove_store(data, &self.profile);
         }
-        let mut raw = [0u8; 32];
-        getrandom::fill(&mut raw)
-            .map_err(|_| Error::new(ErrorKind::Service, "No randomness for the store key"))?;
-        let passphrase = Secret::new(raw.iter().fold(String::new(), |mut s, b| {
-            s.push_str(&format!("{b:02x}"));
-            s
-        }));
+        let passphrase = new_store_passphrase()?;
         let client = self.build_client(&server, Some(&passphrase)).await?;
         self.record("sign-in", DataCategory::Account, 0, 0);
         client
@@ -246,7 +251,13 @@ impl Inner {
         limit: usize,
     ) -> Result<Vec<Conversation>> {
         self.ensure_synced(client, &s.user).await?;
-        let rooms: Vec<Room> = client.joined_rooms().into_iter().take(MAX_ROOMS).collect();
+        // (A space is not a conversation: it is listed by `list_spaces`.)
+        let rooms: Vec<Room> = client
+            .joined_rooms()
+            .into_iter()
+            .filter(|r| !r.is_space())
+            .take(MAX_ROOMS)
+            .collect();
         let list = futures::stream::iter(rooms)
             .map(|room| async move { self.conversation_of(&room, &s.user).await })
             .buffer_unordered(8)

@@ -323,6 +323,7 @@ mod process;
 mod quick;
 mod sched;
 pub use sched::Route;
+mod spaces;
 mod transfers;
 mod verify;
 
@@ -330,6 +331,7 @@ use extras::Extras;
 use keys::{KeyBackupView, MembersView};
 use process::Procs;
 pub use quick::{AccountInfo, ConvInfo};
+use spaces::{SpacesState, SsoView};
 use transfers::Transfers;
 pub use transfers::file_key;
 pub use verify::VerifyView;
@@ -382,6 +384,9 @@ pub struct State {
     members: MembersView,
     /// The key backup of the account the settings show.
     kb: KeyBackupView,
+    /// The Matrix spaces and the single sign-on the typed server offers.
+    spaces: SpacesState,
+    sso: SsoView,
     /// Fluent key of the shown error (`""` for none), translated when shown.
     error: &'static str,
     busy: u32,
@@ -434,6 +439,8 @@ impl State {
             verify: VerifyView::default(),
             members: MembersView::default(),
             kb: KeyBackupView::default(),
+            spaces: SpacesState::default(),
+            sso: SsoView::default(),
             error: "",
             busy: 0,
             language: init.language.to_string(),
@@ -1527,7 +1534,7 @@ impl State {
                 s.conversations.iter().filter_map(move |c| {
                     let key = conv_key(&s.meta.id, &c.id.0);
                     // A rule may list the conversation under another area.
-                    if !self.conv_in_area(s, &key) {
+                    if !self.conv_in_area(s, &key) || !self.in_current_space(&s.meta.id, &c.id.0) {
                         return None;
                     }
                     Some(ConvRow {
@@ -1786,6 +1793,8 @@ impl State {
             verify_json: self.verify_json(),
             members_json: self.members_json(),
             key_backup_json: self.kb_json(),
+            spaces_json: self.spaces_json(),
+            sso_json: self.sso_json(),
             last_added_account: self.last_added.clone(),
             backends_json: Value::Array(backends).to_string(),
             current_area: self.current_area.clone(),

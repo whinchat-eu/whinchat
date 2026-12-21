@@ -8,6 +8,18 @@ import eu.whinchat.app
 ColumnLayout {
     id: root
     signal submitted(string server, string user, string password)
+    // Single sign-on in the browser: `provider` is "" when the server chooses.
+    signal ssoPicked(string server, string provider)
+    property string backend: ""
+
+    // What the server typed above offers (App.ssoJson); only the answer for this address counts.
+    readonly property var sso: Util.parseObject(App.ssoJson) || { state: "idle", server: "", providers: [] }
+    readonly property bool ssoOffered: sso.state === "ready" && sso.server === server.text.trim()
+    function lookUp() {
+        const addr = server.text.trim()
+        if (backend !== "" && addr !== "" && !(sso.server === addr && sso.state !== "idle"))
+            App.discoverSso(backend, addr)
+    }
 
     readonly property bool ready: server.text.trim() !== "" && user.text.trim() !== "" && password.text !== ""
 
@@ -39,6 +51,7 @@ ColumnLayout {
         inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
         Layout.fillWidth: true
         onAccepted: user.forceActiveFocus()
+        onEditingFinished: root.lookUp()
     }
     Txt {
         text: App.tr("sign-in-user-label", App.revision)
@@ -80,5 +93,38 @@ ColumnLayout {
         enabled: root.ready && !App.busy
         Layout.topMargin: Theme.s2
         onClicked: root.submit()
+    }
+    // Single sign-on, only when the server offers it (and the backend can do it).
+    Txt {
+        visible: root.ssoOffered
+        text: App.tr("sign-in-sso-or", App.revision)
+        color: Theme.muted
+        horizontalAlignment: Text.AlignHCenter
+        Layout.topMargin: Theme.s3
+        Layout.fillWidth: true
+    }
+    AppButton {
+        visible: root.ssoOffered && root.sso.providers.length === 0
+        text: App.tr("sign-in-sso-button", App.revision)
+        enabled: !App.busy
+        Layout.fillWidth: true
+        onClicked: root.ssoPicked(server.text.trim(), "")
+    }
+    Repeater {
+        model: root.ssoOffered ? root.sso.providers : []
+        delegate: AppButton {
+            required property var modelData
+            text: App.trArgs("sign-in-sso-provider", JSON.stringify({ name: modelData.name }), App.revision)
+            enabled: !App.busy
+            Layout.fillWidth: true
+            onClicked: root.ssoPicked(server.text.trim(), modelData.id)
+        }
+    }
+    Txt {
+        visible: root.ssoOffered
+        text: App.tr("sign-in-sso-hint", App.revision)
+        color: Theme.muted
+        font.pixelSize: Theme.fontSmall
+        Layout.fillWidth: true
     }
 }

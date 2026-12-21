@@ -473,6 +473,7 @@ ApplicationWindow {
                     onAccountsRequested: id => win.openSettings("accounts", id)
                     onFocusSettingsRequested: win.openSettings("focus")
                     onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
+                    onSpaceRoomsRequested: (accountId, spaceId, name, invited) => spaceRooms.show(accountId, spaceId, name, invited)
                 }
                 Item {
                     id: panes
@@ -564,6 +565,9 @@ ApplicationWindow {
     }
     SecurityDialog {
         id: security
+    }
+    SpaceRoomsDialog {
+        id: spaceRooms
     }
     MembersDialog {
         id: members

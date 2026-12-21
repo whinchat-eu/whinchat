@@ -277,6 +277,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "matrix_sso"
+path = "fuzz_targets/matrix_sso.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_sso_request"
+path = "fuzz_targets/gui_sso_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "telegram_updates"
 path = "fuzz_targets/telegram_updates.rs"
 test = false

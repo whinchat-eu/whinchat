@@ -1,0 +1,1 @@
+[{"type":"m.space.child","state_key":"!a:example.invalid","content":{"via":["example.invalid"]}},{"type":"m.space.child","state_key":"!gone:example.invalid","content":{}},{"type":"m.space.parent","state_key":"!p:example.invalid","content":{"via":["example.invalid"],"canonical":true}}]

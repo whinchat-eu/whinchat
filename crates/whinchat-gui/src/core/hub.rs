@@ -36,6 +36,7 @@ mod privlock;
 mod quick;
 mod rules;
 mod sched;
+mod sso;
 mod support;
 mod wiring;
 
@@ -693,6 +694,7 @@ impl Inner {
         if !progressive || all.is_empty() {
             self.update(|s| s.set_conversations(key, all));
         }
+        self.reload_spaces(key).await;
     }
 
     fn stop_events(&self, key: &str) {
@@ -2354,6 +2356,8 @@ impl Inner {
             Command::Privacy(c) => self.privacy_command(c),
             Command::Message(c) => self.message_command(c),
             Command::Keys(c) => self.keys_command(c),
+            Command::Sso(c) => self.sso_command(c),
+            Command::Spaces(c) => self.spaces_command(c),
             Command::Calendar(c) => self.calendar_command(c),
             Command::Contacts(c) => self.contacts_command(c),
             Command::Focus(c) => self.focus_command(c),
