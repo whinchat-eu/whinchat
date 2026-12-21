@@ -24,8 +24,26 @@ pub struct Extras {
     /// The master switch of the plugins and what the settings page shows of them.
     pub plugins_enabled: bool,
     pub plugins_json: String,
+    /// `App.policyJson`, see `policy::view_json`.
+    pub policy_json: String,
+    /// `App.supportJson`, see `support::view_json`.
+    pub support_json: String,
+    /// `App.netJson`, see `netconf::view_json`.
+    pub net_json: String,
+    /// What the security display says of the network settings: the number of own
+    /// certificate authorities and the proxy (`off`, `environment`, `manual`, `blocked`).
+    pub net_authorities: usize,
+    pub net_proxy: &'static str,
     /// Hosts of the plugins that hold `net.http_get` (the data sheet of the application).
     pub plugin_hosts: Vec<String>,
+    /// Link previews on click: the service exists, and its master switch.
+    pub link_previews_shown: bool,
+    pub link_previews_enabled: bool,
+    pub crash_reports_enabled: bool,
+    /// The host of the configured upload address; empty when there is none.
+    pub crash_reports_host: String,
+    /// The rows of the local AI flows in the data sheet of the application.
+    pub ai_sheet: Vec<crate::core::rows::SheetRow>,
 }
 
 impl State {
@@ -162,6 +180,47 @@ impl State {
         self.extra.plugin_hosts = hosts;
     }
 
+    pub fn set_net_json(&mut self, json: String, authorities: usize, proxy: &'static str) {
+        self.extra.net_json = json;
+        self.extra.net_authorities = authorities;
+        self.extra.net_proxy = proxy;
+    }
+
+    pub fn set_support_json(&mut self, json: String) {
+        self.extra.support_json = json;
+    }
+
+    pub fn snapshot_check_updates(&self) -> bool {
+        self.extra.check_updates
+    }
+
+    pub fn snapshot_plugins_enabled(&self) -> bool {
+        self.extra.plugins_enabled
+    }
+
+    pub fn set_policy_json(&mut self, json: String) {
+        self.extra.policy_json = json;
+    }
+
+    /// A refusal by the organisation's policy; `key` is a Fluent key of the core's texts.
+    pub fn set_policy_error(&mut self, key: &'static str) {
+        self.error = key;
+    }
+
+    // ---- the link previews ----
+
+    pub fn set_link_previews_view(&mut self, enabled: bool) {
+        self.extra.link_previews_enabled = enabled;
+        self.extra.link_previews_shown = true;
+    }
+
+    // ---- the crash reports ----
+
+    pub fn set_crash_reports_view(&mut self, enabled: bool, upload_host: &str) {
+        self.extra.crash_reports_enabled = enabled;
+        self.extra.crash_reports_host = upload_host.to_string();
+    }
+
     // ---- the update check ----
 
     pub fn set_update_enabled(&mut self, on: bool) {
@@ -226,6 +285,40 @@ impl State {
                 enabled: self.extra.plugins_enabled,
             });
         }
+        if let Some(p) = &self.pgp {
+            rows.extend(p.sheet_rows());
+        }
+        // Link previews: a click on "Preview" contacts the page's host (and the picture's), so
+        // no fixed host can be listed; the row says so and the connection log has the hosts.
+        if self.extra.link_previews_shown {
+            rows.push(crate::core::rows::SheetRow {
+                feature: crate::core::linkpreview::FEATURE.into(),
+                hosts: "*".into(),
+                categories: crate::core::traffic::category_name(
+                    whinchat_protocol::DataCategory::Messages,
+                )
+                .to_string(),
+                third_party: true,
+                optional: true,
+                enabled: self.extra.link_previews_enabled,
+            });
+        }
+        // Crash reports: the only flow is the upload of one report, after the person reviewed it
+        // and pressed "Send", and only to the address they configured (none by default).
+        if !self.extra.crash_reports_host.is_empty() {
+            rows.push(crate::core::rows::SheetRow {
+                feature: crate::core::crashreport::FEATURE.into(),
+                hosts: self.extra.crash_reports_host.clone(),
+                categories: crate::core::traffic::category_name(
+                    whinchat_protocol::DataCategory::Metadata,
+                )
+                .to_string(),
+                third_party: true,
+                optional: true,
+                enabled: self.extra.crash_reports_enabled,
+            });
+        }
+        rows.extend(self.extra.ai_sheet.iter().cloned());
         rows
     }
 }

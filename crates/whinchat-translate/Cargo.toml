@@ -1,0 +1,33 @@
+[package]
+name = "whinchat-translate"
+description = "The translation worker: a sandboxed process that runs the translation engine on text it reads from a pipe; no network, read-only models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+whinchat-sandbox = { path = "../whinchat-sandbox" }
+whinchat-ipc = { path = "../whinchat-ipc" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+tokio = { version = "1", features = ["rt", "sync", "time", "io-util", "process"] }
+
+[features]
+# The deterministic test engine (`--fake` of the worker). Never in a release build: the tests
+# of this crate switch it on through the dev-dependency below.
+fake-engine = []
+
+[[bin]]
+name = "whinchat-translate"
+path = "src/main.rs"
+
+[dev-dependencies]
+whinchat-translate = { path = ".", features = ["fake-engine"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "io-util", "process"] }
+tempfile = "3"
+
+[lints]
+workspace = true

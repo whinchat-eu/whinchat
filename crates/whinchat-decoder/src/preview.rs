@@ -207,6 +207,13 @@ pub fn picture_url(s: &str) -> Option<String> {
 }
 
 pub fn extract(html: &[u8]) -> LinkPreview {
+    extract_with(html, picture_url)
+}
+
+/// As [`extract`]; `picture` turns the raw picture address of the page into the one that is
+/// passed on (or nothing). [`picture_url`] takes only absolute addresses; the page parser
+/// resolves relative ones against the address of the page first.
+pub fn extract_with(html: &[u8], picture: impl Fn(&str) -> Option<String>) -> LinkPreview {
     let html = &html[..html.len().min(whinchat_ipc::decoder::MAX_HTML_BYTES)];
     let text = String::from_utf8_lossy(html);
     let sink = Sink(RefCell::new(State::default()));
@@ -234,7 +241,7 @@ pub fn extract(html: &[u8]) -> LinkPreview {
         image_url: [st.og_image.as_deref(), st.tw_image.as_deref()]
             .into_iter()
             .flatten()
-            .find_map(picture_url),
+            .find_map(picture),
     }
 }
 

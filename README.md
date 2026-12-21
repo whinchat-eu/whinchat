@@ -56,11 +56,22 @@ What exists today:
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
   icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+- Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
+  with a status on all accounts and an alarm mode that lets chosen people and words through
+  do not disturb; all local (`docs/contacts-focus.md`).
+- Quick access (`docs/quick-access.md`): reply-later marks with reminders, bookmarks, text
+  snippets and a command palette (Ctrl+K), all local and encrypted.
+- Scheduled messages with files (kept encrypted, sent only while the program runs, never
+  silently after a missed time) and local rules that mute, sort or route incoming messages
+  (`docs/scheduling-rules.md`).
 - Experimental and off by default: a shared calendar view (week grid and agenda) with an optional
   Busy blocker and real-time sync between accounts, and optional editing of appointments
   after a confirmation (`docs/calendar.md`), and
   WebAssembly plugins that run in a sandboxed process of their own, with a settings page and a
-  permission dialog (`docs/plugins.md`).
+  permission dialog (`docs/plugins.md`), and local translation (an installed `bergamot`
+  engine in a sandboxed helper; models only downloaded on a click, after seeing host, size and
+  checksum) and local summaries (a model server on your own machine or network; nothing goes to
+  a cloud service), see `docs/ai.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English
@@ -100,11 +111,37 @@ What exists today:
 - **Data sheet.** For each account, which feature talks to which hosts, which
   kinds of data it sends, whether a host belongs to a third party and whether
   you can switch the feature off.
+- **OpenPGP messages (experimental, off by default).** Encrypt what you send with the
+  public keys of the people you choose, over any account, and read what they send you; keys from
+  a file, the Web Key Directory or a key server (only when you ask), your own key in a file or on a
+  smartcard or YubiKey through the GnuPG agent. A changed key is never used until you decide.
+  Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so
   you can read them offline and search all accounts. The cache is local only and never
   sent anywhere; retention per account, and it is deleted by sign-out and "delete all
   local data". See [docs/cache.md](docs/cache.md).
+- **For organisations.** Policy files in `/etc/whinchat/policy.d` that can only
+  restrict (fixed settings, allowed backends and servers, quantum-safe only,
+  retention limits, no plugins), an own certificate authority, an HTTP(S) proxy
+  and a support bundle that holds no content; see
+  [docs/enterprise.md](docs/enterprise.md).
+- **Panic lock, self-destructing cache, tracker remover.** One key press (Ctrl+Alt+L) or the
+  tray menu locks Whinchat: the window is covered, the cache and draft keys leave memory, an
+  optional passphrase unlocks. The cache can delete messages after 1 hour to 90 days. Links
+  lose their tracking parameters when opened or copied. See
+  [docs/privacy-features.md](docs/privacy-features.md) for what each protects and what not.
+- **Link previews on click.** A link shows its host and a "Preview" button; only
+  the click fetches the page, in the interface process with the plugin provider's
+  protections (public https hosts only, every address checked and pinned, redirects
+  re-checked, size and time limits, no cookies or referrer). A decoder process with no
+  network and no files reads the page. One switch in the privacy settings; see
+  [docs/link-previews.md](docs/link-previews.md).
+- **Crash reports, opt-in.** Off by default; then nothing is written. When on, a crash leaves a
+  small local report (versions, system, place in the code, counts; never message content, names,
+  addresses, tokens, keys or links). You review every field and the exact text before anything
+  is sent, and there is no server and no default address: sending needs an https address
+  you enter yourself. See [docs/crash-reports.md](docs/crash-reports.md).
 - **Local connection log.** The outgoing connections of the last 24 hours
   (time, host, feature, data category, bytes sent and received, account),
   kept on this machine. It never holds message content.
@@ -123,9 +160,25 @@ report for a Matrix account comes from the real connection of the SDK's HTTP
 client (see `docs/tls.md`). The command line client works with one Teams account
 (`--profile` keeps separate sign-ins).
 
+## Verifying a download
+
+Release tarballs and `SHA256SUMS` are signed with an OpenPGP key (Ed25519). Import
+`packaging/release-signing-key.pub`, compare the fingerprint with this one, then verify:
+
+```
+CC83 BA26 4999 23C3 DCE9  4C83 FC29 7F71 B3DB AFC6
+```
+
+```sh
+gpg --import packaging/release-signing-key.pub
+gpg --fingerprint CC83BA26499923C3DCE94C83FC297F71B3DBAFC6
+gpg --verify whinchat-X.tar.gz.asc whinchat-X.tar.gz
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
+```
+
 ## Build and test
 
-Rust (edition 2024), a C++ compiler, Qt 6 with Quick and Quick Controls
+Rust (edition 2024), a C++ compiler, Qt 6.5 or newer with Quick and Quick Controls
 (`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine` on Arch) and libdbus are needed.
 Secret storage needs a running Secret Service (GNOME Keyring, KeePassXC and
 similar).

@@ -12,6 +12,7 @@
 //! `PROBE_SYMBOL` a function without arguments that `dlopen` calls after loading,
 //! `PROBE_PORTS=1,2` lists the TCP ports the host profile may connect to,
 //! `PROBE_PROFILE` is the profile the host serves (empty: the first account),
+//! `PROBE_LIST_PROFILES` (any value) makes it the one-shot listing of profiles,
 //! `PROBE_PARENT` is the id of the process that started it.
 
 #![allow(clippy::too_many_lines)]
@@ -91,6 +92,7 @@ fn main() -> ExitCode {
                 server: None,
                 extra_ports,
                 profile: std::env::var("PROBE_PROFILE").unwrap_or_default(),
+                list_profiles: std::env::var_os("PROBE_LIST_PROFILES").is_some(),
                 ..HostSetup::default()
             };
             match Profile::for_host(&setup, &|n| std::env::var_os(n)) {

@@ -36,6 +36,10 @@ pub struct Settings {
     pub ui: super::ui::Ui,
     /// Notifications per area, the do-not-disturb schedule, closing to the tray.
     pub notifications: super::notify::NotifyPrefs,
+    /// Alarm mode: what breaks through do not disturb (never exported).
+    pub alarm: super::alarm::AlarmPrefs,
+    /// Focus profiles and the one that is on (never exported).
+    pub focus: super::focus::FocusPrefs,
 }
 
 /// What the file holds, as a writer sees it.
@@ -51,6 +55,8 @@ struct File {
     #[serde(flatten)]
     ui: super::ui::Ui,
     notifications: serde_json::Value,
+    alarm: serde_json::Value,
+    focus: serde_json::Value,
 }
 
 pub fn valid_language(code: &str) -> bool {
@@ -106,6 +112,8 @@ impl Settings {
             notification_hide_content: false,
             ui: super::ui::Ui::default(),
             notifications: super::notify::NotifyPrefs::default(),
+            alarm: super::alarm::AlarmPrefs::default(),
+            focus: super::focus::FocusPrefs::default(),
         }
     }
 
@@ -139,6 +147,12 @@ impl Settings {
         s.notifications = super::notify::NotifyPrefs::from_value(
             v.get("notifications").unwrap_or(&serde_json::Value::Null),
         );
+        s.alarm = super::alarm::AlarmPrefs::from_value(
+            v.get("alarm").unwrap_or(&serde_json::Value::Null),
+        );
+        s.focus = super::focus::FocusPrefs::from_value(
+            v.get("focus").unwrap_or(&serde_json::Value::Null),
+        );
         s
     }
 
@@ -153,6 +167,8 @@ impl Settings {
             notification_hide_content: Some(self.notification_hide_content),
             ui: self.ui.clone(),
             notifications: self.notifications.to_value(),
+            alarm: self.alarm.to_value(),
+            focus: self.focus.to_value(),
         };
         serde_json::to_value(file).unwrap_or_default()
     }
@@ -217,6 +233,22 @@ mod tests {
                 };
                 n.set_enabled("w", false);
                 n
+            },
+            alarm: {
+                let mut a = super::super::alarm::AlarmPrefs {
+                    enabled: true,
+                    ..Default::default()
+                };
+                a.add_keyword("outage", true);
+                a
+            },
+            focus: super::super::focus::FocusPrefs {
+                profiles: vec![super::super::focus::Profile {
+                    id: "p1".into(),
+                    name: "Focus".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
             },
         };
         s.save(&path).unwrap();

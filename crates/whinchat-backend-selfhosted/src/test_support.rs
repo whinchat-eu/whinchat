@@ -172,9 +172,10 @@ impl TestFactory {
         };
         let json = serde_json::to_string(&stored).map_err(|_| fail())?;
         self.store(profile).set(&json).map_err(|_| fail())?;
-        std::fs::create_dir_all(&self.state_dir).map_err(|_| fail())?;
+        let path = self.profile_file(profile);
+        std::fs::create_dir_all(path.parent().unwrap_or(&self.state_dir)).map_err(|_| fail())?;
         let file = serde_json::json!({ "server": url }).to_string();
-        std::fs::write(self.profile_file(profile), file).map_err(|_| fail())
+        std::fs::write(path, file).map_err(|_| fail())
     }
 }
 

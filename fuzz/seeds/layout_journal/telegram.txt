@@ -1,0 +1,6 @@
+whinchat-layout-journal 1
+backend telegram
+copy 3
+phase moving
+mv d profiles/a/telegram-db telegram/a/db
+mv d staging/a telegram/a/staging

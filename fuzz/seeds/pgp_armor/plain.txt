@@ -1,0 +1,7 @@
+hello, see the block below
+-----BEGIN PGP MESSAGE-----
+
+hF4DAAAAAAAAAAASAQdAexampleexampleexampleexampleexampleexampleexample
+=AAAA
+-----END PGP MESSAGE-----
+thanks

@@ -60,6 +60,15 @@ AppDialog {
             out.push({ title: tr("security-e2e"), rows: rows,
                        note: e.enabled ? "" : d.transport && d.transport.secure ? tr("security-e2e-off") : tr("security-e2e-off-plain") })
         }
+        const nw = d.network
+        if (nw && (nw.ownAuthorities > 0 || (nw.proxy && nw.proxy !== "off"))) {
+            const rows = []
+            if (nw.ownAuthorities > 0)
+                rows.push({ label: tr("security-own-authorities"), value: String(nw.ownAuthorities) })
+            if (nw.proxy && nw.proxy !== "off")
+                rows.push({ label: tr("security-proxy"), value: tr("security-proxy-" + nw.proxy) })
+            out.push({ title: tr("security-network"), rows: rows, note: tr("security-network-note") })
+        }
         if (d.policy && d.policy.allowUnprotected)
             out.push({ title: tr("security-policy"), rows: [], note: tr("security-policy-allowed") })
         return out

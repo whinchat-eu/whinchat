@@ -26,9 +26,10 @@ pub enum HttpError {
     Failed(String),
 }
 
-/// Does the actual GET. The host app supplies the real one (TLS 1.2+, no redirects to other
-/// hosts, no proxies for other hosts, size cap while reading); tests supply [`MockHttp`].
-/// The URL has already passed [`check_url`]: https, port 443, host on the plugin's allowlist.
+/// Does the actual GET. The interface's real one is `whinchat-plugin-net` (TLS 1.2+, redirects
+/// only to listed hosts, checked and pinned addresses, size and time caps); tests supply
+/// [`MockHttp`]. The URL has already passed [`check_url`]: https, port 443, host on the
+/// plugin's allowlist.
 pub trait HttpProvider: Send + Sync {
     fn get(&self, url: &Url, max_bytes: usize) -> Result<Vec<u8>, HttpError>;
 }
@@ -77,17 +78,25 @@ pub fn check_url(raw: &[u8], allowed_hosts: &[String]) -> Result<Url, i32> {
     {
         return Err(ERR_URL);
     }
-    let url = Url::parse(s).map_err(|_| ERR_URL)?;
+    let mut url = Url::parse(s).map_err(|_| ERR_URL)?;
     if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
         return Err(ERR_URL);
     }
     if url.port().is_some_and(|p| p != 443) {
         return Err(ERR_URL);
     }
-    match url.host() {
-        Some(Host::Domain(d)) if allowed_hosts.iter().any(|h| h == d) => Ok(url),
-        _ => Err(ERR_URL),
+    // The `url` crate has lower-cased the name and turned IDNA into punycode; one trailing
+    // dot ("host.example.") names the same host and is dropped, so every later step (the
+    // allowlist, the request, the redirect check) sees one spelling.
+    let host = match url.host() {
+        Some(Host::Domain(d)) => d.strip_suffix('.').unwrap_or(d).to_string(),
+        _ => return Err(ERR_URL),
+    };
+    if !allowed_hosts.contains(&host) {
+        return Err(ERR_URL);
     }
+    url.set_host(Some(&host)).map_err(|_| ERR_URL)?;
+    Ok(url)
 }
 
 #[cfg(test)]
@@ -123,6 +132,22 @@ mod tests {
         ] {
             assert_eq!(check_url(bad.as_bytes(), &hosts()), Err(ERR_URL), "{bad}");
         }
+        // One trailing dot and an upper-case or IDNA spelling are the same host, and the URL
+        // that comes back carries the one spelling.
+        for same in [
+            "https://gifs.example.invalid./x",
+            "https://GIFS.Example.Invalid./x",
+            "https://gifs.example.invalid%2e/x",
+        ] {
+            let u = check_url(same.as_bytes(), &hosts()).unwrap();
+            assert_eq!(u.as_str(), "https://gifs.example.invalid/x", "{same}");
+        }
+        assert_eq!(
+            check_url(b"https://gifs.example.invalid../x", &hosts()),
+            Err(ERR_URL)
+        );
+        let idn = vec!["xn--bcher-kva.example.invalid".to_string()];
+        assert!(check_url("https://Bücher.example.invalid/".as_bytes(), &idn).is_ok());
         assert_eq!(check_url(&[0xff, 0xfe], &hosts()), Err(ERR_URL));
         let long = format!("https://gifs.example.invalid/{}", "a".repeat(MAX_URL_BYTES));
         assert_eq!(check_url(long.as_bytes(), &hosts()), Err(ERR_URL));

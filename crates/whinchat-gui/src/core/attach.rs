@@ -85,6 +85,29 @@ pub fn mime_of(name: &str) -> &'static str {
     }
 }
 
+/// Removes staged copies that a crash left behind (a finished or failed upload removes its own).
+/// Only files older than a day go, so an upload that is still running is never touched.
+fn sweep_stale(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let limit = std::time::Duration::from_hours(24);
+    for e in entries.flatten() {
+        let path = e.path();
+        let stale = path.extension().is_some_and(|x| x == "upload")
+            && e.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > limit)
+            });
+        if stale {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// A copy in the staging folder; removed when dropped.
 #[derive(Debug)]
 pub struct Staged(PathBuf);
@@ -170,6 +193,7 @@ pub fn prepare_upload(
         });
     }
     let dir = staging.ok_or(AttachError::NoStaging)?;
+    sweep_stale(dir);
     let target = dir.join(format!(
         "{}.upload",
         random_name().ok_or(AttachError::Unreadable)?
@@ -194,6 +218,65 @@ pub fn prepare_upload(
     }
     out.sync_all().map_err(|_| AttachError::Save)?;
     if copied != size {
+        return Err(AttachError::Unreadable);
+    }
+    Ok(Prepared {
+        upload: AttachmentUpload {
+            name,
+            mime,
+            size,
+            bytes_source: AttachmentSource::Path(target.to_string_lossy().into_owned()),
+        },
+        staged: Some(staged),
+    })
+}
+
+/// As [`prepare_upload`], for bytes that do not come from a file the person points at: a file
+/// out of the store of scheduled messages. `fill` writes the `size` bytes; a small one goes
+/// inline, a larger one into the staging folder (removed with the returned value).
+/// Blocking; call it off the runtime's threads.
+///
+/// # Errors
+/// [`AttachError`]: no staging folder for a large file, a write that failed, or `fill`
+/// giving another number of bytes than `size`.
+pub fn prepare_from(
+    name: String,
+    mime: String,
+    size: u64,
+    staging: Option<&Path>,
+    fill: impl FnOnce(&mut dyn Write) -> Result<(), AttachError>,
+) -> Result<Prepared, AttachError> {
+    let name = sanitize_filename(&name);
+    if size <= MAX_INLINE_BYTES as u64 {
+        let mut bytes = Vec::new();
+        fill(&mut bytes)?;
+        if bytes.len() as u64 != size {
+            return Err(AttachError::Unreadable);
+        }
+        return Ok(Prepared {
+            upload: AttachmentUpload {
+                name,
+                mime,
+                size,
+                bytes_source: AttachmentSource::Inline(bytes),
+            },
+            staged: None,
+        });
+    }
+    let dir = staging.ok_or(AttachError::NoStaging)?;
+    sweep_stale(dir);
+    let target = dir.join(format!(
+        "{}.upload",
+        random_name().ok_or(AttachError::Unreadable)?
+    ));
+    let mut out = private_new(&target).map_err(|_| AttachError::Save)?;
+    let staged = Staged(target.clone());
+    fill(&mut out)?;
+    out.sync_all().map_err(|_| AttachError::Save)?;
+    let written = std::fs::metadata(&target)
+        .map_err(|_| AttachError::Save)?
+        .len();
+    if written != size {
         return Err(AttachError::Unreadable);
     }
     Ok(Prepared {
@@ -419,6 +502,27 @@ mod tests {
         );
         // Nothing was staged.
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn stale_staged_copies_of_a_crashed_run_are_swept_and_fresh_ones_stay() {
+        let d = dir("sweep");
+        let old = d.join("old.upload");
+        let fresh = d.join("fresh.upload");
+        let other = d.join("keep.txt");
+        for p in [&old, &fresh, &other] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        let two_days = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(two_days)
+            .unwrap();
+        sweep_stale(&d);
+        assert!(!old.exists() && fresh.exists() && other.exists());
         let _ = std::fs::remove_dir_all(d);
     }
 

@@ -24,10 +24,20 @@
   </provides>
   <url type="homepage">https://whinchat.eu/</url>
   <url type="bugtracker">https://github.com/whinchat-eu/whinchat/issues</url>
-  <!-- Screenshots: the two entries are drafts to be replaced before the first release.
-       Their addresses do not exist yet. Take the real pictures from the released build,
-       publish them, and replace the URLs (scripts/set-repository-url.sh covers the
-       repository URL; the screenshot URLs and captions are edited by hand). -->
+  <url type="vcs-browser">https://github.com/whinchat-eu/whinchat</url>
+  <keywords>
+    <keyword>chat</keyword>
+    <keyword>messenger</keyword>
+    <keyword>Matrix</keyword>
+    <keyword>Telegram</keyword>
+    <keyword>Teams</keyword>
+    <keyword>Nextcloud Talk</keyword>
+  </keywords>
+  <!-- Screenshots: both files are in the website repository (public/screenshots/, rendered
+       from the QML preview with demo data by scripts/refresh-screenshots.sh, scenes
+       "store-*"), 1280x800 as declared. They are reachable once the site is deployed; until
+       then the Flathub lint reports them as pending. Before the first release, check that the
+       pictures still show the released build. -->
   <screenshots>
     <screenshot type="default">
       <image type="source" width="1280" height="800">https://whinchat.eu/screenshots/main-window.png</image>
@@ -46,6 +56,9 @@
     <category>Network</category>
     <category>Chat</category>
   </categories>
+  <recommends>
+    <internet>always</internet>
+  </recommends>
   <requires>
     <display_length compare="ge">360</display_length>
   </requires>

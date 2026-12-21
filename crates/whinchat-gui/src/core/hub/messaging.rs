@@ -192,15 +192,26 @@ impl Inner {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
+            // A conversation with OpenPGP on sends armor, or nothing (see `hub/pgp.rs`).
+            let key = conv_key(&job.account_key, &job.conversation.0);
+            let outgoing = match inner.pgp_outgoing(&key, job.outgoing()).await {
+                Ok(o) => o,
+                Err(reason) => return inner.pgp_send_failed(&job.local_id, reason),
+            };
             // As for a plain message: it waits for a restarting process, never dropped.
             let result = match inner.wait_for_process(&job.account_key).await {
                 Ok(()) => instance
-                    .send_message_with(&job.account, &job.conversation, &job.outgoing())
+                    .send_message_with(&job.account, &job.conversation, &outgoing)
                     .await
                     .map_err(|e| e.kind()),
                 Err(kind) => Err(kind),
             };
+            let sent = result.is_ok();
             inner.update(|s| s.finish_send(&job.local_id, result));
+            // The person answered: the mark "reply later" is done.
+            if sent {
+                inner.quick_replied(&job.account_key, &job.conversation.0);
+            }
         });
     }
 
@@ -235,9 +246,20 @@ impl Inner {
         );
         self.spawn(async move {
             let _busy = super::Busy::new(&inner);
+            // With OpenPGP on, the service gets armor and the local copy keeps the text.
+            let pgp_key = conv_key(&key, &t.conversation.0);
+            let wire = match inner.pgp_wire_text(&pgp_key, &text).await {
+                Ok(w) => w,
+                Err(reason) => return inner.update(|s| s.set_error_key(reason)),
+            };
+            let on_wire = if wire == text {
+                mentions.clone()
+            } else {
+                Vec::new()
+            };
             match t
                 .instance
-                .edit_message(&t.account, &t.conversation, &id, &text, &mentions)
+                .edit_message(&t.account, &t.conversation, &id, &wire, &on_wire)
                 .await
             {
                 Ok(()) => {
@@ -323,14 +345,24 @@ impl Inner {
         let Some(t) = self.target(account, "") else {
             return;
         };
-        if query.is_empty() || !t.caps.people_search {
+        // The contacts the person linked also answer here, for accounts that know the person.
+        let local = self.contacts_people(account, query);
+        if query.is_empty() || (!t.caps.people_search && local.is_empty()) {
             return self.update(State::people_clear);
         }
         let seq = self.update(|s| s.people_begin(query));
+        if !t.caps.people_search {
+            return self.update(|s| s.people_found(seq, local));
+        }
         let (inner, query) = (self.clone(), query.to_string());
         self.spawn(async move {
             // A failed search is quiet: the list stays as it was.
-            if let Ok(found) = t.instance.search_people(&t.account, &query, 8).await {
+            if let Ok(mut found) = t.instance.search_people(&t.account, &query, 8).await {
+                for p in local {
+                    if !found.iter().any(|f| f.id == p.id) {
+                        found.push(p);
+                    }
+                }
                 inner.update(|s| s.people_found(seq, found));
             }
         });
@@ -357,6 +389,11 @@ impl Inner {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         );
+        // Files are not encrypted by this feature: it does not send them in a conversation
+        // that is meant to be encrypted.
+        if self.pgp.plan(&conv_key(account, conversation)) != crate::core::pgp::Plan::Plain {
+            return self.update(|s| s.set_error_key("error-pgp-files"));
+        }
         let id = self.update(|s| s.begin_upload(account, conversation, &name, 0));
         let limit = t.caps.max_attachment_bytes.min(MAX_ATTACHMENT_BYTES);
         if !t.caps.attachments || limit == 0 {

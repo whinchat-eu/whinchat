@@ -114,7 +114,17 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   that decodes into many small items; the decoded form is a small multiple of
   the frame (an empty `Message` is about 20 bytes on the wire and a few hundred
   in memory). Chunk frames must hold at most 1000 items and attachment chunks
-  at most 64 KiB, or they are malformed.
+  at most 64 KiB, or they are malformed. Lists **inside** items are bounded as well:
+  the elements of all nested lists of one frame (attachment names, reactions and
+  mentions of the messages, the top-level lists of an answer, the emoji of a
+  verification, the mentions and options of a request) are at most 20 000 together
+  (`MAX_NESTED_ITEMS`, checked in `Frame::check` from lengths only). Without it a
+  decoded element can take 24 times its wire size (an empty `String` is one byte there
+  and 24 in memory), so a 4 MiB frame of empty strings became about 100 MiB; now the
+  extra memory of a frame is a few MiB. What remains: a frame's own bytes count 1:1 (text
+  is text), so an event stream with its full credit window (256 frames, 256 more queued)
+  can still hold about 1 GiB of real text from a hostile host. A byte budget per stream
+  needs a wire change and is not done.
 - Entry points for the fuzzer: `wire::decode_frame` (length prefix and payload
   from a slice) and `wire::decode_message` (payload only). Both carry a `FUZZ:`
   note in their documentation.
@@ -462,10 +472,15 @@ the crate keeps no state that mixes accounts:
   constants, the instance machinery, test-only code or a developer aid. The
   list with the reasons is `crates/whinchat-backend-corp/static_allowlist.txt`;
   `static_state_tests.rs` fails for any other, and for a stale entry.
-- The account's folder is exactly its profile folder (`profiles/<name>`); a
-  host with `--profile name` never lists or opens another one. The first
-  account (empty profile) keeps its files in the base folder, which also holds
-  `profiles/`: a sandbox must grant its files, not that folder.
+- The account's folder is exactly its own folder: `profiles/<name>` for the
+  corporate backend, `<backend>/<name>` for Talk, Matrix and Telegram
+  (`docs/data-layout.md`); a host with `--profile name` never lists or opens
+  another one, also not of the same backend. Only the corporate backend has a
+  first account (empty profile), which keeps its files in the base folder next to
+  the folders of everything else: a sandbox must grant its files, not that folder.
+  Before a host of Talk, Matrix or Telegram starts, the supervisor makes sure that
+  the folders of an older version are moved (`whinchat_protocol::layout::ensure`);
+  a failed move is an error of the backend and leaves the old data untouched.
 - Environment variables that stay read at call time are device settings, the
   same for every account (`XDG_*`, `HOME`, `FLATPAK_ID`, `WHINCHAT_NO_KEYRING`,
   the `dev-hooks` and mock-service variables). The profile

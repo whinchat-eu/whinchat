@@ -1,0 +1,6 @@
+whinchat-layout-journal 1
+backend talk
+copy 1
+phase moving
+mkdir c talk/alice
+mv c talk/alice.json talk/alice/profile.json

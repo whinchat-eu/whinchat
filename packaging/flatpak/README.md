@@ -22,6 +22,20 @@ git add packaging/flatpak/cargo-sources.json
 The script fetches the generator at a pinned commit, checks its SHA-256 and runs
 `flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json`.
 
+## Lint (Flathub's rules)
+
+```sh
+flatpak install --user flathub org.flatpak.Builder      # once; provides flatpak-builder-lint
+scripts/flatpak-lint.sh
+```
+
+Runs `flatpak-builder-lint` on the manifest and the metainfo, `appstreamcli validate --no-net`
+and `desktop-file-validate`. The only findings left are the addresses of the project site
+that do not answer yet (the site, two screenshots): they are listed as pending and wait for
+the real screenshots and the published site (`docs/releasing.md`, section 1). Before a Flathub
+submission also lint the finished build (`flatpak-builder-lint builddir <dir>` and `repo`),
+and replace the `dir` source of the manifest by the release tag (`docs/releasing.md`, section 7).
+
 ## All checks in one run
 
 `scripts/package-check.sh` builds this Flatpak and the Arch package from `HEAD` and checks

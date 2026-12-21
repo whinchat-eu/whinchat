@@ -101,6 +101,9 @@ are the usual `<name>Changed`.
 | `checkUpdates` | bool | opt-in of the update check (default false); change: `setCheckUpdates` |
 | `pluginsEnabled` | bool | master switch of the EXPERIMENTAL plugins (default false); change: `setPluginsEnabled` |
 | `pluginsJson` | string | `{"available", "plugins": [{"name", "version", "description", "declared": [{"id": "log"\|"net.http_get", "granted"}], "hosts", "enabled", "state": "off"\|"idle"\|"running"\|"failed", "reason", "retryIn" (seconds, `null` when given up), "canTest", "test": {"state": ""\|"running"\|"ok"\|"error", "count", "first", "error"}}], "problems": [text]}`; `plugins` is `[]` while the switch is off; `available` is false without the plugin program (demo) |
+| `policyJson` | string | the organisation's policy, see "Policy, network and support bundle" below |
+| `netJson` | string | own certificate authorities and proxy, see below |
+| `supportJson` | string | state of the support bundle, see below |
 | `updateVersion`, `updateUrl` | string | a newer version (`0.2.0`) and its release page on GitHub; both `""` when none, when the check is off or when the notice was dismissed |
 | `fontScale` | int | scale of all text and spacing in percent, 80 to 200 (default 100); `setUi("fontScale", n)`. QML binds `Theme.scale` to `fontScale / 100`; every size derives from it (`Theme.px(n)`) |
 | `compact` | bool | compact view (denser rows and messages, smaller avatars); `setUi("compact", ...)` |
@@ -202,7 +205,10 @@ message, `""` for none), `reactionsJson` (`[{"emoji","count","mine"}]`),
 `attachmentsJson` (`[{"id","name","size","mime","kind","thumb"}]`: `name` is already
 cleaned, `size` is -1 when unknown, `kind` is `image|video|audio|document|other`,
 `thumb` says a preview can be fetched), `mentionsJson` (`[{"label","id"}]`, the
-people of the text as the composer keeps them for an edit).
+people of the text as the composer keeps them for an edit), `pgpJson` (`""` for a message
+without an OpenPGP block, else `{"state","hash","outside","signature","key","fingerprint","kind","wrong"}`,
+see `docs/pgp.md`; with the feature on, `text`, `html` and `plain` hold the plaintext of a message
+that was read, and nothing of the armor).
 
 Older history: the model holds the newest page first (50 messages). While
 `currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
@@ -323,9 +329,51 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `grantPlugin(name, permission, hosts)` | the person agreed after the dialog listed `hosts` (comma separated); refused when the manifest's hosts differ now |
 | `revokePlugin(name, permission)` | takes a permission back; effective at the next call |
 | `testPlugin(name)` | for a plugin whose hosts are all `.invalid` names: a search for "cat" through the plugin process and the broker with a built-in mock provider (no network); the result is `test` in `pluginsJson` |
+| `setProxy(mode, url, user, password, noProxy)` | mode `system`, `direct` or `manual`; the password is kept in the keyring, empty keeps the stored one; a result in `netJson.error` |
+| `addCaFile(path)`, `removeCa(fingerprint)` | adds a PEM file of root certificates (a `file://` URL is accepted) or removes an authority |
+| `writeSupportBundle(folder, includeHosts)` | writes `whinchat-support-<time>.tar.gz` into the folder; state in `supportJson` |
 | `retryPlugin(name)` | forgets the failures of a plugin; `rescanPlugins()` reads the plugin folder again |
 
-### Message cache and search
+### Link previews
+
+`LinkPreviews` is a QML singleton beside `App` (`bridge/linkpreviews.rs`, mock in
+`tools/qml-preview`). Call `init()` once from `Main.qml`. Details: `docs/link-previews.md`.
+
+| Member | Meaning |
+|---|---|
+| `enabled` (bool) | the master switch (Settings > Privacy); default on, which only offers the button |
+| `revision` (int) | grows when a preview or the switch changed; pass it as the second argument of `stateJson` so that bindings refresh |
+| `hostOf(url)` | the host a click contacts first, `""` when the link cannot be previewed (not https, an IP address, ...) |
+| `stateJson(url, revision)` | `{"state","host",...}`; `state` is `off` (switch off), `none` (no preview possible), `idle` (not asked), `loading`, `done` or `failed`. `failed` has `error` (`fetch`, `blocked`, `address`, `limit`, `parser`, `empty`; the text is `preview-error-<error>`); `done` has `title`, `description`, `site`, `pageHost`, `imageHost` and `image` (a `data:image/png` URL, or absent) |
+| `request(url)` | the click on "Preview": **the only call that fetches** |
+| `dismiss(url)` | closes the result of a link |
+| `setEnabled(on)` | the switch; the data sheet row `link-previews` toggles the same |
+
+A card is shown for the first 3 links of a message that has no preview of its own (a backend
+with `capLinkPreviews` keeps its server-side previews and gets no card). The data sheet of the
+program (`app`) lists `link-previews` with the hosts `*` ("the server of a link you clicked").
+
+## Crash reports
+
+`CrashReports` is a QML singleton (`bridge/crashreports.rs`, page `SettingsCrashReports.qml`).
+Call `init()` and `setQtVersion(Qt.version)` once from `Main.qml`. Details: `docs/crash-reports.md`.
+
+| Member | Meaning |
+|---|---|
+| `settingsJson` | `{"allowed","keepLocal","includeHosts","uploadUrl","uploadHost","retentionDays","count"}`; `allowed` is false under a policy |
+| `reportsJson` | `[{"id","timeMs","component","size"}]`, newest first |
+| `reviewJson` | `{"open":false}` or `{"open":true,"id","fields":[{"key","value","optional","included"}],"text","phase","error","uploadHost","canSend"}`; `phase` is `idle`, `sending`, `sent` or `failed` (then `error` is `url`, `body`, `status` or `network`); `text` is exactly what *Send* posts |
+| `setKeepLocal(on)`, `setIncludeHosts(on)`, `setRetentionDays(n)` | the settings (`crash-reports.json`) |
+| `setUploadUrl(text)` | returns `""` when taken (empty clears it) or the key of the reason (`long`, `invalid`, `https`, `credentials`, `query`, `host`; text `crash-url-error-<key>`) |
+| `openReview(id)`, `closeReview()` | the review dialog's state; `openReview` is false for an unknown id or under a policy |
+| `setField(key, on)` | ticks an optional field (`stack`, `log_tail`, `states`, `hosts`); the text is made again |
+| `reviewText()`, `saveReview(path)` | for *Copy* and *Save as file* (an absolute path the person chose) |
+| `send()` | the click on *Send*: one request with the bytes of the review; does nothing without an https address |
+| `deleteReport(id)`, `deleteAll()` | delete (QML confirms "all" first) |
+
+Field labels are `crash-field-<key>` with `_` written as `-`.
+
+## Message cache and search
 
 | Call | Effect |
 |---|---|
@@ -336,6 +384,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setCacheRetention(accountId, value)` | `off`, `7d`, `30d`, `1y`, `forever`; `off` deletes the cache of the account at once; unknown values are ignored |
 | `clearCache(accountId)`, `clearAllCaches()` | delete the cached messages (keys stay); QML confirms "clear all" first |
 | `refreshCache()` | recomputes `cacheJson` (sizes); call when the settings page opens |
+| `rotateLocalKeys()` | gives the cache and the drafts new encryption keys (re-encrypts them); QML confirms first; the outcome is `cacheJson.rotation` |
 
 ### Misc
 
@@ -380,6 +429,8 @@ only these parts. Both JSON values are objects, parsed with `Util.parseObject`.
  "accounts": [{"accountId": "", "retention": "30d", "state": "ok", "bytes": 0, "messages": 0}]}
 ```
 
+`rotation` is the outcome of the last key rotation in this run: `none`, `running`, `ok` or
+`failed` (the old key stays in use and the rotation is repeated at the next start).
 `available` is false when the application has no cache (demo mode, no keyring
 store). `state` per account: `ok`, `off` (retention off), `no-keyring` (no
 system keyring, the cache is off for this account), `altered` (a file was
@@ -454,6 +505,36 @@ unprotected connections in the file and did not get them. Before an import is
 applied the previous state is written to `settings-backup.json` in the data
 directory (private); it stays until the next import and serves `undoImport`
 once. If it cannot be written, nothing is applied.
+
+## Panic lock and tracker remover (`Privacy` singleton)
+
+`Privacy` is a QML singleton beside `App` (`bridge/privlock.rs`). It owns no state; it mirrors
+`Core::privacy_view()` and sends `Command::Privacy(PrivacyCommand)`. What each feature
+protects and does not protect is in [privacy-features.md](privacy-features.md).
+
+| Property | |
+|---|---|
+| `locked` | the lock is on; the lock screen covers the window and the models are empty |
+| `revision` | grows with every change of the view (QML rebinds on it) |
+| `panicShortcut` | the key combination in Qt's text form (`Ctrl+Alt+L`) |
+| `viewJson` | `hasPassphrase`, `retryInMs`, `unlockError` (`""`, `wrong`, `wait`), `passphraseResult` (`""`, `set`, `removed`, `wrong`, `short`, `wait`), `rotationResult`, `keyRotationAvailable`, the five flags `wipeCacheOnLock`, `rotateOnUnlock`, `disconnectOnLock`, `stripTracking`, `stripDisplay`, `trackerParams`, `trackerIsDefault` |
+
+| Invokable | |
+|---|---|
+| `init()` | starts the mirror |
+| `panicLock()` | locks at once; the command palette and the tray call the same core function (`Core::panic_lock()`) |
+| `unlock(passphrase)` | empty passphrase when none is set; the answer comes through `viewJson` |
+| `setPassphrase(current, next)` | empty `next` removes it |
+| `setFlag(name, on)` | one of the five flags |
+| `setShortcut(sequence)` | rejected unless it has Ctrl, Alt or Meta, or is F1 to F12 |
+| `setTrackerParams(json)`, `resetTrackerParams()` | the list of parameter names |
+| `cleanLink(url)` | JSON `{url, removed, unwrapped, changed}`; unchanged when `stripTracking` is off |
+| `displayHtml(html, revision)` | the message html with cleaned links when `stripDisplay` is on |
+
+While locked the core accepts only `Command::Privacy` and the window-state commands of the
+notifier; `snapshot()` and the row accessors are empty. The tray menu has the entry `tray-lock`
+(`TrayEvent::Lock`). Other parts of the core can listen with `Core::add_lock_hook` and offer a
+key rotation with `Core::set_key_rotator` (called on unlock when the person chose it).
 
 ## Notifications, tray and unread number
 
@@ -561,6 +642,41 @@ skipped message does not count toward the limits.
 | `windowActive(on)` | `Main.qml` reports whether the window is shown and active |
 | `openConversation(accountId, convId)`, `showWindow()` | what a click on a notification or the tray does (select, then `showRequest`) |
 
+## Contacts, focus profiles and alarm mode
+
+Behaviour and privacy: `docs/contacts-focus.md`.
+
+`Contacts` (singleton; the list follows the core only while `activate(true)` was called, the
+dialog does that):
+
+- `json`: `{"status": "stored"|"memory"|"unreadable", "dismissed": n, "entries": [...],
+  "suggestions": [{"a": entryId, "b": entryId, "why": "same-name"|"same-detail"|"similar-id"|"similar-name"}]}`.
+  An entry: `{id, name, notes, avatar, saved, merged, idents: [{account, person, name,
+  accountLabel, accountColor, accountAbbr, detail, live, convs: [{id, title}]}]}`. `avatar` is one of
+  `""` (automatic), `blue`, `green`, `orange`, `pink`, `purple`, `teal`, `red`, `gray` (text
+  `contacts-color-<name>`). An entry that is not `saved` is an identity nobody touched; its id
+  changes when it is kept or merged.
+- Invokables: `init()`, `activate(on)`, `merge(a, b)`, `unmerge(id, part)` (index in `idents`),
+  `splitAll(id)`, `keep(id)`, `rename(id, name)`, `setNotes(id, text)`, `setAvatar(id, name)`,
+  `dismiss(a, b)`, `clearDismissed()`, `find(query)` (JSON array of entries) and
+  `card(accountId, name, senderId)` (JSON of the contact of a writer, `""` for none).
+
+`Focus` (singleton): properties `profilesJson` (array of `{id, name, presence, accounts,
+muteAccounts, muteAreas, muteConversations, policy: "all"|"alarm"|"none", autoEndMinutes,
+schedule: [{days, start, end}]}`; `presence` is `""` for "do not change", else one of
+`available busy dnd away brb offline`), `activeJson` (`null`, or `{id, name, presence, policy,
+startedMs, endMs, bySchedule, ending, results: [{account, state}]}` with `state` one of `waiting`,
+`published`, `failed`, `skipped-capability`, `skipped-blocked`, `skipped-privacy`; text
+`focus-result-<state>`), `alarmJson` (`{enabled, sound, contacts: [entryId], senders: [{account,
+person, name}], keywords: [{text, wholeWord}]}`), `activeId`, `activeName`, `endMs`. Invokables:
+`init()`, `start(id, minutes)` (0 = the profile's own end), `end()`, `saveProfile(json)` (an empty
+or unknown `id` makes a new profile), `deleteProfile(id)`, `setAlarmEnabled(on)`,
+`setAlarmSound(on)`, `setAlarmContact(id, on)`, `setAlarmSender(accountId, person, name, on)`,
+`addKeyword(text, wholeWord)`, `removeKeyword(index)`, `testAlarm()`.
+
+The tray menu has a "Focus" submenu (the profiles, and "End focus" while one runs) when at least
+one profile exists. Neither `Contacts` nor `Focus` is in the settings export or import.
+
 ## Update check
 
 Off by default. When the person switches it on (`setCheckUpdates`), the core
@@ -591,9 +707,13 @@ constant (`whinchat-eu/whinchat`, the public repository). Tests use a mock
                 "postQuantum": true, "host": "chat.example.invalid"},
   "e2e": {"enabled": false, "method": null, "postQuantum": false,
           "verification": "notApplicable"},
-  "policy": {"allowUnprotected": false, "requireQuantumSafe": false}
+  "policy": {"allowUnprotected": false, "requireQuantumSafe": false},
+  "network": {"ownAuthorities": 0, "proxy": "off"}
 }
 ```
+
+`network.proxy` is `off`, `environment`, `manual` or `blocked`. QML shows a
+"Network settings" block only when there are own authorities or a proxy.
 
 `known` is false when the backend reported nothing; then `level` is `unknown`
 and `transport`/`e2e` are `null`. `tlsVersion`, `keyExchange`, `method` may be
@@ -601,6 +721,12 @@ and `transport`/`e2e` are `null`. `tlsVersion`, `keyExchange`, `method` may be
 what is in there; never fill gaps.
 
 ## Calendar
+
+The singleton `Pgp` (`bridge/pgp.rs`, beside `App`) mirrors `Core::pgp_view_json` (property
+`viewJson`: `enabled`, `locked`, `status`, `config`, `contacts`, `own`, `pending` key changes,
+`notice`, `prompt`, and `convs`, the settings of the shown conversations) and hands the person's
+actions to `core::pgp::Pgp`. Its data are described in `docs/pgp.md`. The key change dialog and the
+passphrase dialog are in `PgpKeyChangeDialog.qml` and `PgpSecretDialog.qml`; no secret is kept in QML.
 
 The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
 only except for the mirroring switches and the confirmed writing of appointments
@@ -666,6 +792,72 @@ existing `calendar-mirror-notice` and `calendar-sync-warning` explain the
 switches. Features `calendar` and `calendar-sync` appear in the account data
 sheet as optional flows.
 
+## Scheduled messages and rules
+
+The singletons `Scheduler` and `Rules` (`bridge/sched.rs`) mirror `Core::sched_view` and
+`Core::rules_view`; they hold no state of their own. The behaviour is in
+`docs/scheduling-rules.md`.
+
+`Scheduler` properties: `itemsJson` (`[{"id","account","accountLabel","accountColor",
+"conversation","title","text","dueMs","createdMs","phase","reason","progress","parts","replyTo",
+"files":[{"name","size"}],"editable"}]`; `phase` is `waiting`, `due`, `sending`, `missed`,
+`uncertain`, `failed` or `cannot`; `reason` is a key of `sched-reason-*`), `missedJson` (the
+items that wait for a decision: `missed` and `uncertain`), `byConvJson` (`{"<account>|<conv>":
+{"count","nextMs"}}`, the marker in the composer), `status` (`stored`, `memory`, `unreadable`,
+`rolledback`) and `resultJson` (`{"token","ok","id"}` or `{"token","ok":false,"error"}` with
+`error` a text key `sched-error-*`; the answer to the last `add`, cleared with `clearResult`).
+
+| Call | Effect |
+|---|---|
+| `add(token, accountId, convId, text, pickedJson, replyTo, filesJson, dueMs)` | keeps a message; `filesJson` is an array of paths or `file://` addresses, copied into the sealed store; the answer is `resultJson` with the same `token` |
+| `setTime(id, dueMs)`, `setText(id, text)` | only while nothing of the item went out |
+| `sendNow(id)`, `cancel(id)` | send at once; delete the item and its files |
+| `resolve(id, "send"\|"reschedule"\|"discard", dueMs)` | the answer to a missed or unclear item; the only way to send an `uncertain` one |
+| `presets()` | `[{"id","ms"}]` in the local zone: `in-30m`, `in-1h`, `in-3h`, `evening`, `tomorrow`, `monday` |
+| `resolveLocal(year, month, day, hour, minute)` | `{"ok","ms","shifted","ambiguous"}`: the moment of a local time (the interface never does zone arithmetic) |
+
+`Rules` properties: `rulesJson` (`[{"id","name","enabled","match":"all"|"any","conditions":
+[{"field","op","values"}],"actions":[{"type"[,"area"]}],"stop"}]`), `statusJson` (`{"op","ok",
+"count","warnings"}` or `{"op","ok":false,"error","rule"}`), `testJson` (`{"ok","checked",
+"matches":[{"account","sender","title","text"}]}`), `routeCount` and `rejected`. Calls: `save(ruleJson)`
+(a rule without `id` gets one), `remove(id)`, `moveRule(id, up)`, `setEnabled(id, on)`,
+`test(ruleJson)`, `exportTo(path)`, `importFrom(path, replace)`, `clearRoutes()`,
+`clearStatus()`.
+
+Texts: the `sched-*`, `rules-*` and `notify-sched-*` families of `gui.ftl`, plus
+`settings-page-rules`.
+
+## Local AI: translation and summary (EXPERIMENTAL)
+
+The singleton `Ai` (beside `App`) mirrors `Core::ai_view`. Everything is off by default and the
+policy can forbid it (`allowed` false: every command except the forgetting ones is ignored).
+`docs/ai.md` has the rules. Properties: `allowed`, `stateJson`, `translationsJson`, `summaryJson`.
+
+- `stateJson`: `{allowed, installable, languages[], translation: {enabled, target ("" = interface
+  language), engine ("ready" | "missing-engine" | "missing-worker"), usageBytes, auto[] (keys
+  `account|conversation`), models[{id, from, to, version, licence, host, size, files[{name,
+  sha256, size}], installed, bytes, progress ({done, total} or null), error ("" or a reason)}]},
+  summary: {enabled, url, allowLan, model, tokenSet, endpointError ("" | "syntax" | "not-local"),
+  maxMessages, maxChars}}`.
+- `translationsJson`: an object from key `account` U+001F `conversation` U+001F `message` to
+  `{state: "pending"}`, `{state: "done", text, from, to}`, `{state: "error", error}` or
+  `{state: "needs-source", sources[]}`. In memory only; plain text.
+- `summaryJson`: `{stage: "idle" | "ready" | "running" | "done" | "error", prepared: {url, host,
+  messages, chars, truncated, mode} or null, text, error}`. `ready` is the state in which the
+  dialog shows what would be sent; nothing has been sent yet.
+- Invokables: `init()`, `refresh()`, `setTranslationEnabled(on)`, `setTarget(code)`,
+  `setAuto(account, conversation, on)`, `translate(account, conversation, message, source,
+  automatic)` (`source` may be empty; the core reads the text of the open conversation itself,
+  and an `automatic` request needs the toggle of that conversation), `clearTranslation(key)`,
+  `downloadModel(id)` (the interface must have shown the confirmation dialog first),
+  `cancelDownload(id)`, `deleteModel(id)`, `setSummaryEnabled(on)`, `setSummaryServer(url,
+  allowLan, model)`, `setSummaryToken(token)`, `clearSummaryToken()`, `prepareSummary(account,
+  conversation, mode ("last" | "since"), count, sinceMs)`, `runSummary()`, `cancelSummary()`,
+  `closeSummary()` (forgets the result).
+- Texts: `ai-*` (the `ai-lang-<code>`, `ai-error-<reason>`, `ai-model-error-<reason>`,
+  `ai-summary-error-<reason>` families), `settings-page-translation`, `settings-page-summary`,
+  `feature-translation-models-download`, `feature-summary-local-server`.
+
 ## Messages: replies, editing, reactions, files, emoji and drafts
 
 The singleton `Messaging` (`bridge/messaging.rs`) carries everything beyond plain
@@ -679,7 +871,7 @@ backend lacks it; none is disabled with an explanation.
 | `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
-| `draftsStatus` | `stored` (encrypted file), `memory` (no key store: drafts never touch the disk) or `unreadable` (the file did not open; the next save replaces it) |
+| `draftsStatus` | `stored` (encrypted file), `memory` (no key store: drafts never touch the disk) or `unreadable` (the file did not open; the next save replaces it) or `rolledback` (an older copy of the file was found and not applied; the next save replaces it) |
 
 | Call | Effect |
 |---|---|
@@ -750,6 +942,47 @@ message holds sender, time, plain text, "edited", file names and reactions.
 
 The mock for QML tests (`tools/qml-preview/eu/whinchat/app/impl/Messaging.qml`) follows
 this section; `capsOverride` changes what an account offers.
+
+## Quick access
+
+The singleton `Quick` (`bridge/quick.rs`, `core/hub/quick.rs`) mirrors `Core::quick_view` and
+sends `QuickCommand`s; the lists live in an encrypted file (`docs/quick-access.md`). Like the
+others it holds no state of its own. `init()` is called once by `Main.qml`.
+
+| Property | Meaning |
+|---|---|
+| `status` | `stored`, `memory` (no key store: nothing touches the disk), `unreadable` (the file did not open; the next change replaces it) or `rolled-back` (an older copy was put back; it is not trusted) |
+| `revision` | grows whenever a list changed; bindings that call the lookups below read it |
+| `laterJson` | `[{key, accountId, convId, message, title, accountName, accountColor, accountAbbr, dueMs, due, createdMs, gone}]`, due ones first; `gone` when the conversation is not known (any more) |
+| `marksJson` | `{"<account>\|<conversation>": "due" or "set"}` for the markers of the conversation list |
+| `dueCount` | how many marks are due (the rail badge) |
+| `snippetsJson` | `[{id, name, text}]`, by name |
+| `tagsJson` | the tags of the bookmarks, sorted |
+| `bookmarkCount` | number of bookmarks |
+| `uiActionJson` | `{n, action, arg}`: the last command that is for the interface (`n` grows); `Main.qml` runs it |
+| `resultJson` | `{n, kind, ...}`: the outcome of an import or export, or a refusal (`error`: key `quick-error-*`); `""` for none |
+
+Invokables: `laterSet(accountId, convId, messageId, when, atMs)`, `laterSnooze(accountId, convId,
+when, atMs)`, `laterDone(accountId, convId)`, `laterOf(accountId, convId)` (a row of `laterJson`
+or `""`); `bookmarkSave(accountId, convId, messageId, note, tag, keepCopy, text, sender, sentMs)`
+(the text and sender are kept only with `keepCopy`), `bookmarkUpdate(id, note, tag)`,
+`bookmarkDropCopy(id)`, `bookmarkRemove(id)`, `bookmarks(query, tag, accountId)` and
+`bookmarkOf(accountId, convId, messageId)` (rows `{id, accountId, convId, message, title,
+accountName, accountColor, accountAbbr, note, tag, copy, sender, sentMs, createdMs}`; `copy` and
+`sender` are `null` for a bookmark that is a reference only); `snippetSave(id, name, text)` (empty
+`id` adds), `snippetRemove(id)`, `snippetImport(path)`, `snippetExport(path)` (paths come from a
+file dialog), `expand(id, accountId, convId)` (the text with the placeholders filled in);
+`commands(query, limit)` (`[{id, title}]`, best first) and `runCommand(id)`; `dismissResult()`.
+`when` is `10m`, `1h`, `3h`, `evening`, `tomorrow`, `custom` (then `atMs`) or `none`.
+
+The palette is the quick switcher (`QuickSwitcher.qml`): conversations first, then the commands.
+Commands for the interface arrive as `uiActionJson` with `action` one of `settings` (arg: page),
+`area`, `account`, `later`, `later-add`, `bookmarks`, `bookmark-add`, `snippets`, `search`,
+`calendar`, `people`, `shortcuts`.
+
+Texts: the `cmd-*`, `later-*`, `bookmarks-*`, `bookmark-*`, `snippets-*`, `quick-status-*` and
+`quick-error-*` families of `gui.ftl`; a command title `X` has its search words under
+`X-keywords`.
 
 ## External content
 
@@ -851,6 +1084,29 @@ unprotected" behind a warning dialog; on confirm it calls
 `setAllowUnprotected(accountId, true)`. There is no setting for certificate
 checks and none must be added.
 
+## Policy, network and support bundle
+
+`policyJson`: `{"present", "active", "files": [{"name", "description",
+"ignored" (the reason, "" when the file is applied)}], "warnings": [text],
+"locked": {"<setting>": {"value", "source" (file name)}}, "rules": [{"id",
+"value", "source"}]}`. `present` is false when there is no policy file, `active`
+is true when at least one file is applied. A locked setting is shown by the
+setting's own switch, disabled, with `PolicyNote` ("Managed by your
+organisation"); `Util.policyLock(json, key)` returns the entry or `null`. The
+values of locked settings are what the other properties (`requireQuantumSafe`,
+`checkUpdates`, ...) report already; QML does not apply them itself.
+`cache.retentions` lists the retention choices that the policy allows.
+
+`netJson`: `{"mode": "system"|"direct"|"manual", "url", "user", "noProxy",
+"hasPassword", "ca": [{"fp", "label"}], "error" (a `net-error-*` key or ""),
+"systemProxy" (scheme and host of the environment's proxy, never credentials)}`.
+
+`supportJson`: `{"state": ""|"done"|"failed", "name"}` (`name` is the
+file written, without folder).
+
+A command the policy refuses ends in the usual error text (`error-policy-*`
+keys of `core.ftl`).
+
 ## Texts QML must supply (`locales/{en,de}/gui.ftl`)
 
 The core supplies `error-*` (including `error-insecure-connection`,
@@ -866,7 +1122,7 @@ must add:
 - `account-state-<connecting|connected|reconnecting|offline|blocked>`.
 - `feature-<key>` for every data-sheet feature. Keys known now:
   `messages`, `contacts`, `presence`, `files`, `calendar`, `account`,
-  `link-previews`, `gifs`, `external-images`, `read-receipts`, `typing`, `updates` (the application's own data sheet).
+  `link-previews`, `crash-reports`, `gifs`, `external-images`, `read-receipts`, `typing`, `updates` (the application's own data sheet).
   A backend may add its own; when `tr` returns the key itself, show the raw
   feature key.
 - `category-<account|messages|contacts|presence|files|calendar|metadata>`.
@@ -896,7 +1152,7 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 

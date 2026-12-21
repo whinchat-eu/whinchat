@@ -26,7 +26,7 @@ expect "tarball and sums exist" test -s "$T/out1/whinchat-1.2.3.tar.gz" -a -s "$
 expect "sums verify" bash -c "cd '$T/out1' && sha256sum -c SHA256SUMS"
 expect "top directory is whinchat-<version>" bash -c "tar -tzf '$T/out1/whinchat-1.2.3.tar.gz' | grep -q '^whinchat-1.2.3/src/a.txt$'"
 "$MK" 1.2.3 --out "$T/out1" 2>&1 | grep -q "Not signed" && ok "without a key it only says what to do" || bad "unsigned message"
-expect "no signature file without a key" bash -c "! ls '$T'/out1/*.minisig '$T'/out1/*.asc '$T'/out1/*.sig"
+expect "no signature file without a key" bash -c "! ls '$T'/out1/*.asc"
 # Reproducible: a second build, later, gives the same bytes.
 sleep 1; "$MK" 1.2.3 --out "$T/out2" >/dev/null 2>&1
 expect "second build is byte-identical" cmp "$T/out1/whinchat-1.2.3.tar.gz" "$T/out2/whinchat-1.2.3.tar.gz"
@@ -41,11 +41,11 @@ expect "--ref builds with a warning" "$MK" 9.9.9 --ref main --out "$T/out4"
 # Signing through a command: a fake signer.
 cat > "$T/fakesign" <<'SH'
 #!/bin/sh
-echo "fake signature of $(basename "$1")" > "$1.sig"
+echo "fake signature of $(basename "$1")" > "$1.asc"
 SH
 chmod +x "$T/fakesign"
 WHINCHAT_SIGN_CMD="$T/fakesign" expect "signing command is used" "$MK" 1.2.3 --out "$T/out5"
-expect "both files signed" test -s "$T/out5/whinchat-1.2.3.tar.gz.sig" -a -s "$T/out5/SHA256SUMS.sig"
+expect "both files signed" test -s "$T/out5/whinchat-1.2.3.tar.gz.asc" -a -s "$T/out5/SHA256SUMS.asc"
 WHINCHAT_SIGN_CMD=true refuse "a command that leaves no signature fails" "$MK" 1.2.3 --out "$T/out6"
 # Real gpg with a throwaway key, when gpg exists.
 if command -v gpg >/dev/null; then
@@ -59,6 +59,29 @@ if command -v gpg >/dev/null; then
         echo "skip gpg (could not make a scratch key)"
     fi
     unset GNUPGHOME
+fi
+
+# SBOM script: refusals in the throwaway repository (they come before any cargo call).
+SBOM=$ROOT/scripts/make-sbom.sh
+refuse "sbom: bad version refused" "$SBOM" "v1.2" --out "$T/sbom0"
+echo x >> src/a.txt
+refuse "sbom: modified file refused" "$SBOM" 1.2.3 --out "$T/sbom0"
+git checkout -q src/a.txt
+# The real run needs cargo-cyclonedx 0.5.10 and the crates in the registry: otherwise it is
+# SKIPPED, loudly. Two clones in different folders must give the same archive.
+cd "$ROOT" || exit 2
+if cargo cyclonedx --version 2>/dev/null | grep -q ' 0\.5\.10$' && cargo metadata --locked --format-version 1 >/dev/null 2>&1; then
+    for n in a b; do
+        git clone -q --no-hardlinks "$ROOT" "$T/clone-$n" 2>/dev/null
+        # The clone has the committed state only; the scripts under test are the committed ones.
+        sleep 1
+        (cd "$T/clone-$n" && "$T/clone-$n/scripts/make-sbom.sh" 0.0.0-test --out "$T/sbom-$n" >"$T/out" 2>&1) || { bad "sbom: run in clone $n"; sed 's/^/     /' "$T/out"; }
+    done
+    expect "sbom: five documents" test "$(ls "$T/sbom-a/sbom" 2>/dev/null | wc -l)" = 5
+    expect "sbom: identical in two folders and at two times" cmp "$T/sbom-a/whinchat-0.0.0-test-sbom.tar.gz" "$T/sbom-b/whinchat-0.0.0-test-sbom.tar.gz"
+    expect "sbom: no checkout path left" bash -c "! grep -rl '$T' '$T/sbom-a/sbom'"
+else
+    echo "SKIPPED sbom run: cargo-cyclonedx 0.5.10 or the crate registry is not available here"
 fi
 
 # check-release-ready.sh against the real repository state: it must run and report.

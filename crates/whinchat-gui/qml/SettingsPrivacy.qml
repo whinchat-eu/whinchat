@@ -72,15 +72,26 @@ Item {
             label: App.tr("privacy-external-on-click", App.revision)
             hint: App.tr("privacy-external-on-click-hint", App.revision)
             value: App.loadExternalOnClick
+            enabled: Util.policyLock(App.policyJson, "load_external_on_click") === null
             onToggledTo: on => App.setLoadExternalOnClick(on)
+        }
+        PolicyNote { lockKey: "load_external_on_click" }
+        SwitchRow {
+            Layout.fillWidth: true
+            label: App.tr("privacy-link-previews", App.revision)
+            hint: App.tr("privacy-link-previews-hint", App.revision)
+            value: LinkPreviews.enabled
+            onToggledTo: on => LinkPreviews.setEnabled(on)
         }
         SwitchRow {
             Layout.fillWidth: true
             label: App.tr("privacy-hide-notification-text", App.revision)
             hint: App.tr("privacy-hide-notification-text-hint", App.revision)
             value: App.notificationHideContent
+            enabled: Util.policyLock(App.policyJson, "notification_hide_content") === null
             onToggledTo: on => App.setNotificationHideContent(on)
         }
+        PolicyNote { lockKey: "notification_hide_content" }
         UpdateSettings {
             Layout.fillWidth: true
             onDataSheetRequested: root.showSheet("app")
@@ -149,6 +160,9 @@ Item {
                     }
                 }
             }
+        }
+        TrackerSettings {
+            Layout.fillWidth: true
         }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
         Txt {

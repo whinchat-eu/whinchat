@@ -27,10 +27,20 @@ whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
 whinchat-plugins = { path = "../crates/whinchat-plugins" }
 whinchat-plugin-host = { path = "../crates/whinchat-plugin-host" }
+whinchat-plugin-net = { path = "../crates/whinchat-plugin-net" }
+whinchat-decoder = { path = "../crates/whinchat-decoder" }
+whinchat-crashreport = { path = "../crates/whinchat-crashreport" }
+whinchat-ai = { path = "../crates/whinchat-ai" }
+whinchat-translate = { path = "../crates/whinchat-translate" }
 # The probe module of plugin_host_api is written in the text format.
 wat = "1"
 whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
 whinchat-backend-telegram = { path = "../crates/whinchat-backend-telegram" }
+whinchat-policy = { path = "../crates/whinchat-policy" }
+whinchat-tls = { path = "../crates/whinchat-tls" }
+# OpenPGP: the detector, the key list, the message reader and the agent parsers; the throwaway keys
+# of pgp_message come from its `testing` feature.
+whinchat-pgp = { path = "../crates/whinchat-pgp", features = ["testing"] }
 
 [profile.release]
 debug = 1
@@ -127,6 +137,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decoder_png_filter"
+path = "fuzz_targets/decoder_png_filter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tracker_links"
+path = "fuzz_targets/tracker_links.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "cache_segment"
 path = "fuzz_targets/cache_segment.rs"
 test = false
@@ -218,6 +242,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "crashreport_scrub"
+path = "fuzz_targets/crashreport_scrub.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "preview_page"
+path = "fuzz_targets/preview_page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_net"
+path = "fuzz_targets/plugin_net.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin_host_api"
 path = "fuzz_targets/plugin_host_api.rs"
 test = false
@@ -234,6 +279,132 @@ bench = false
 [[bin]]
 name = "telegram_updates"
 path = "fuzz_targets/telegram_updates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "layout_journal"
+path = "fuzz_targets/layout_journal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_armor"
+path = "fuzz_targets/pgp_armor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_settings"
+path = "fuzz_targets/ai_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quick_snippet"
+path = "fuzz_targets/quick_snippet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_registry"
+path = "fuzz_targets/ai_registry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_message"
+path = "fuzz_targets/pgp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_summary_json"
+path = "fuzz_targets/ai_summary_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gui_alarm_focus"
+path = "fuzz_targets/gui_alarm_focus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_endpoint"
+path = "fuzz_targets/ai_endpoint.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_keys"
+path = "fuzz_targets/pgp_keys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quick_fuzzy"
+path = "fuzz_targets/quick_fuzzy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_parse"
+path = "fuzz_targets/policy_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "net_settings"
+path = "fuzz_targets/net_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "contact_book"
+path = "fuzz_targets/contact_book.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "quick_data"
+path = "fuzz_targets/quick_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_agent"
+path = "fuzz_targets/pgp_agent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rules_json"
+path = "fuzz_targets/rules_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "translate_frame"
+path = "fuzz_targets/translate_frame.rs"
 test = false
 doc = false
 bench = false

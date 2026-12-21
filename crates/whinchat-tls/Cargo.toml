@@ -14,6 +14,10 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", 
 # System roots (rustls-native-certs on Linux), webpki verification.
 rustls-platform-verifier = "0.7"
 tokio = { version = "1", features = ["rt", "sync"] }
+# The own CA and proxy settings (src/netconf.rs): URL checks, fingerprints, option encoding.
+url = "2"
+sha2 = "0.11"
+base64 = "0.23"
 # Only for `test_server` (the local servers of the backends' tests).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"], optional = true }
 

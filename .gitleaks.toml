@@ -65,3 +65,9 @@ description = "Non-secret identifier in a doc comment"
 targetRules = ["generic-api-key"]
 paths = ['''^crates/whinchat-backend-corp/src/auth/token_hosts\.rs$''']
 regexes = ['''X25519MLKEM768''']
+
+# The public fingerprint of the release signing key (published in SECURITY.md and README.md).
+[[allowlists]]
+description = "Fingerprint of the public release signing key"
+targetRules = ["generic-api-key"]
+regexes = ['''CC83BA26499923C3DCE94C83FC297F71B3DBAFC6''']

@@ -88,7 +88,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
 
 /// Where each backend keeps what is stored for a profile, for
 /// `deleteAllLocalData`: the config folder of a corporate profile, the
-/// profile file of a Talk or Matrix profile. The first account's profile (`""`) is the
+/// folder of a Talk or Matrix profile. The first account's profile (`""`) is the
 /// backend's own config folder: signing out empties it, nothing removes it.
 #[cfg(all(debug_assertions, feature = "in-process"))]
 fn profile_dir() -> core::ProfileDir {
@@ -96,10 +96,35 @@ fn profile_dir() -> core::ProfileDir {
     let matrix = MatrixFactory::new();
     Arc::new(move |backend, profile| match backend {
         "corp" if !profile.is_empty() => whinchat_backend_corp::config::profile_dir(profile).ok(),
-        "talk" => talk.profile_file(profile),
-        "matrix" => matrix.profile_file(profile),
+        "talk" => talk.profile_folder(profile),
+        "matrix" => matrix.profile_folder(profile),
         _ => None,
     })
+}
+
+/// Moves the profile folders of an older version to the layout with one folder
+/// per profile (`whinchat_protocol::layout`). It must be done before a host of
+/// Talk, Matrix or Telegram starts: the supervisor makes every start wait for it
+/// (and tries it itself if this did not), so this runs beside the start of the
+/// window; a backend running in this process (debug builds) needs it done first.
+/// A failure leaves the old data as it was; it is shown like any backend error.
+#[cfg(unix)]
+fn migrate_folder_layout(wait: bool) {
+    // The folders are read here, on the main thread: the other thread must not
+    // read the environment while this one may still change it.
+    let Some(bases) = whinchat_protocol::layout::Bases::from_env() else {
+        return;
+    };
+    let run = move || {
+        for e in whinchat_protocol::layout::ensure_all(&bases) {
+            eprintln!("whinchat: {e}");
+        }
+    };
+    if wait {
+        run();
+    } else {
+        std::thread::spawn(run);
+    }
 }
 
 /// Where a backend reads the files that go out by path, by (backend, profile): the
@@ -134,6 +159,99 @@ fn image_decoder(demo: bool) -> Option<Arc<dyn core::decode::ImageDecoder>> {
     None
 }
 
+/// Link previews on click. The page is fetched in this process (a demo run uses canned pages and
+/// never the network) and parsed by a decoder process of its own, beside this program; without it
+/// every preview fails with "not available" (no parser runs in this process).
+fn link_previews_config(
+    demo: bool,
+    paths: &core::LocalPaths,
+) -> core::linkpreview::LinkPreviewsConfig {
+    use core::linkpreview as lp;
+    #[cfg(unix)]
+    let parser: Arc<dyn lp::PreviewParser> =
+        match whinchat_ipc::decoder::Decoder::default_exe().filter(|p| p.is_file()) {
+            Some(exe) => Arc::new(lp::ProcessParser(whinchat_ipc::decoder::Decoder::new(exe))),
+            None => Arc::new(lp::NoParser),
+        };
+    #[cfg(not(unix))]
+    let parser: Arc<dyn lp::PreviewParser> = Arc::new(lp::NoParser);
+    lp::LinkPreviewsConfig {
+        settings: paths
+            .settings
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|d| d.join(lp::SETTINGS_FILE)),
+        fetch: if demo {
+            Arc::new(lp::MockFetch::new())
+        } else {
+            Arc::new(lp::NetFetch::new())
+        },
+        parser,
+    }
+}
+
+/// Crash reports: the recorder that keeps local reports (only while the person switched it on),
+/// and the service the settings page talks to. A demo run keeps its files in a private temporary
+/// folder and never uploads.
+fn crash_reports(
+    demo: bool,
+    paths: &core::LocalPaths,
+    rt: &tokio::runtime::Handle,
+    ring: whinchat_crashreport::LogRing,
+) -> (
+    Arc<whinchat_crashreport::Recorder>,
+    Arc<core::crashreport::CrashService>,
+) {
+    use whinchat_crashreport::upload::{FakeUploader, HttpsUploader, Uploader};
+    let env = whinchat_crashreport::Environment {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        build_id: env!("WHINCHAT_BUILD_ID").to_string(),
+        build_profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+        .to_string(),
+        qt_version: String::new(),
+    };
+    let (dir, settings) = if demo {
+        (
+            std::env::temp_dir().join(format!("whinchat-demo-crash-{}", std::process::id())),
+            None,
+        )
+    } else {
+        (
+            paths
+                .drafts
+                .as_deref()
+                .and_then(|d| d.parent())
+                .map_or_else(
+                    || std::env::temp_dir().join("whinchat-crash-reports"),
+                    |d| d.join(core::crashreport::REPORTS_DIR),
+                ),
+            paths
+                .settings
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|d| d.join(whinchat_crashreport::config::FILE)),
+        )
+    };
+    let recorder = whinchat_crashreport::Recorder::open(dir, settings, env, ring);
+    let uploader: Arc<dyn Uploader> = if demo {
+        Arc::new(FakeUploader::default())
+    } else {
+        Arc::new(HttpsUploader::new())
+    };
+    let service = core::crashreport::CrashService::new(
+        recorder.clone(),
+        uploader,
+        rt,
+        Arc::new(bridge::notify_change),
+    );
+    core::crashreport::install_global(&service);
+    (recorder, service)
+}
+
 /// The EXPERIMENTAL plugins: the folder the person puts them in, the state of the switch and the
 /// permissions, and the plugin host program beside this one (without it the page says so).
 fn plugins_config(paths: &core::LocalPaths) -> Option<core::plugins::PluginsConfig> {
@@ -145,7 +263,7 @@ fn plugins_config(paths: &core::LocalPaths) -> Option<core::plugins::PluginsConf
             plugin_dir,
             state_dir,
             host_exe,
-            fetch: Arc::new(core::plugins::HttpsFetch),
+            fetch: Arc::new(core::plugins::HttpsFetch::new()),
             process: whinchat_ipc::plugin::PluginConfig::default(),
         })
     }
@@ -159,6 +277,25 @@ fn plugins_config(paths: &core::LocalPaths) -> Option<core::plugins::PluginsConf
 /// Seconds the local time is ahead of UTC, as Qt knows it.
 fn local_offset() -> i32 {
     cxx_qt_lib::QDateTime::current_date_time().offset_from_utc()
+}
+
+/// The system clock with the zone rules of Qt: the offset of the local zone at any moment,
+/// so a daylight saving change between now and a scheduled time is accounted for.
+struct ZoneClock(SystemClock);
+
+impl Clock for ZoneClock {
+    fn now_ms(&self) -> i64 {
+        self.0.now_ms()
+    }
+
+    fn utc_offset_secs(&self) -> i32 {
+        self.0.utc_offset_secs()
+    }
+
+    fn utc_offset_at(&self, ms: i64) -> i32 {
+        let zone = cxx_qt_lib::QTimeZone::system_time_zone();
+        cxx_qt_lib::QDateTime::from_msecs_since_epoch(ms, &zone).offset_from_utc()
+    }
 }
 
 /// Where notifications go: the desktop, or in the demo a list that the settings page shows.
@@ -257,12 +394,15 @@ fn main() {
             unsafe { std::env::set_var(name, path) };
         }
     }
+    // The tail of the (already scrubbed) log is kept in memory for a crash report; it is written
+    // nowhere unless the person switched crash reports on and something crashed.
+    let log_ring = whinchat_crashreport::LogRing::new();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("WHINCHAT_LOG")
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
-        .with_writer(whinchat_redact::Scrubbed(std::io::stderr))
+        .with_writer(whinchat_redact::Scrubbed(log_ring.tee(std::io::stderr)))
         .init();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -273,6 +413,10 @@ fn main() {
     let in_process = cfg!(all(debug_assertions, feature = "in-process"))
         && !options.demo
         && (options.in_process || env("WHINCHAT_IN_PROCESS").is_some_and(|v| v == "1"));
+    #[cfg(unix)]
+    if !options.demo {
+        migrate_folder_layout(in_process);
+    }
     let (factories, controls, initial_store): (Vec<Arc<dyn BackendFactory>>, _, _) = if options.demo
     {
         (
@@ -301,6 +445,19 @@ fn main() {
     let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
         .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
     let paths = local_paths(&options, in_process);
+    // The organisation's policy (the demo has none, so screenshots stay the same). Loaded before
+    // the crash recorder starts, so a forbidden report is never written, not even by an early panic.
+    let policy = if options.demo {
+        whinchat_policy::PolicyView::none()
+    } else {
+        whinchat_policy::load_default()
+    };
+    let (recorder, crash_service) = crash_reports(options.demo, &paths, rt.handle(), log_ring);
+    recorder.set_policy_locked(!policy.crash_reports_allowed());
+    whinchat_crashreport::recorder::install_panic_hook(recorder.clone(), "gui");
+    // A marker of the previous run that was not removed means that run ended unclean (only
+    // looked at, and only written, while crash reports are on).
+    recorder.start_run();
     let core = core::Core::start(
         rt.handle(),
         CoreConfig {
@@ -319,15 +476,26 @@ fn main() {
             app_version: None,
             key_store,
             notify_sink: Some(notification_sink(options.demo, rt.handle())),
-            clock: Some(Arc::new(SystemClock {
+            clock: Some(Arc::new(ZoneClock(SystemClock {
                 offset: local_offset,
-            }) as Arc<dyn Clock>),
+            })) as Arc<dyn Clock>),
             tray: tray_icon(rt.handle()),
             controls,
             demo_process: options.demo.then(|| options.process.clone()).flatten(),
             staging: (!options.demo).then(staging_resolver),
             decoder: image_decoder(options.demo),
             plugins: (!options.demo).then(|| plugins_config(&paths)).flatten(),
+            // The keyring holds the proxy credentials (a real run only).
+            secrets: (!options.demo && !in_process).then(|| {
+                Arc::new(whinchat_keyring::DirectStore::new())
+                    as Arc<dyn whinchat_protocol::secrets::SecretStore>
+            }),
+            policy,
+            // Key lookups and the GnuPG agent: only in a real run, and only on the person's request.
+            pgp: (!options.demo).then(core::pgp::Wiring::system),
+            link_previews: Some(link_previews_config(options.demo, &paths)),
+            crash_reports: Some(crash_service),
+            ai: None,
         },
         Arc::new(bridge::notify_change),
     );
@@ -360,6 +528,7 @@ fn main() {
     if let Some(app) = app.as_mut() {
         let code = app.exec();
         core.shutdown();
+        recorder.clean_shutdown();
         std::process::exit(code);
     }
 }
@@ -375,7 +544,7 @@ mod tests {
         assert!(dir("corp", "").is_none());
         assert!(dir("corp", "../x").is_none());
         assert!(dir("corp", "acct-1").is_some_and(|p| p.ends_with("profiles/acct-1")));
-        assert!(dir("talk", "acct-1").is_some_and(|p| p.ends_with("talk/acct-1.json")));
+        assert!(dir("talk", "acct-1").is_some_and(|p| p.ends_with("talk/acct-1")));
         assert!(dir("talk", "../x").is_none() && dir("talk", "").is_none());
         assert!(dir("other", "acct-1").is_none());
     }

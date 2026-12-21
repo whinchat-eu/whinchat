@@ -1,0 +1,6 @@
+policy_version = 1
+strict_on_error = true
+[servers]
+talk = []
+
+https://a@b.example/

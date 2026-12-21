@@ -862,8 +862,8 @@ impl Core {
     /// Removes what is stored for this profile.
     pub fn forget(&self) {
         if let Some(root) = &self.env.root {
+            // The database, the marker and the staging folder.
             crate::profile::remove_profile(root, &self.profile);
-            let _ = std::fs::remove_dir_all(attachments::staging_path(root, &self.profile));
         }
         let _ = self.env.key_store.delete();
         let mut st = self.st();
@@ -1203,10 +1203,10 @@ pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
     Some((next()?, next()?, next()?))
 }
 
-/// `<root>/profiles/<profile>/telegram-db`: below the folder the host's sandbox
-/// already gives to the profile.
+/// `<root>/telegram/<profile>/db`: below the folder the host's sandbox gives to
+/// the profile (and to nobody else).
 pub fn profile_data(root: &Path, profile: &str) -> PathBuf {
-    root.join("profiles").join(profile).join("telegram-db")
+    crate::profile::folder(root, profile).join("db")
 }
 
 #[cfg(test)]

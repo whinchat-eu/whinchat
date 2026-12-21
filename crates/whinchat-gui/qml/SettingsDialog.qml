@@ -7,10 +7,12 @@ import eu.whinchat.app
 // A list of pages on the left (a row of buttons above on narrow windows).
 Popup {
     id: root
-    readonly property var pages: ["general", "accounts", "areas", "notifications", "security", "privacy", "cache", "plugins", "backup", "connections"]
+    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "rules", "security", "privacy", "cache", "pgp", "plugins", "network", "policy", "support", "snippets", "crash", "translation", "summary", "backup", "connections"]
     property string page: "general"
     readonly property bool compact: width < 640
     signal addAccountRequested
+    signal contactsRequested
+    signal scheduledRequested
 
     // Opens the settings on `name`; `accountId` selects an account (accounts) or its data sheet (privacy).
     function openPage(name, accountId) {
@@ -27,7 +29,13 @@ Popup {
         securityPage.closePopups()
         privacyPage.closePopups()
         cachePage.closePopups()
+        pgpPage.closePopups()
         pluginsPage.closePopups()
+        snippetsPage.closePopups()
+        crashPage.closePopups()
+        rulesPage.closePopups()
+        translationPage.closePopups()
+        summaryPage.closePopups()
         close()
     }
 
@@ -116,6 +124,14 @@ Popup {
                     id: areasPage
                 }
                 SettingsNotifications {}
+                SettingsFocus {}
+                SettingsAlarm {
+                    onContactsRequested: root.contactsRequested()
+                }
+                SettingsRules {
+                    id: rulesPage
+                    onScheduledRequested: root.scheduledRequested()
+                }
                 SettingsSecurity {
                     id: securityPage
                 }
@@ -125,8 +141,26 @@ Popup {
                 SettingsCache {
                     id: cachePage
                 }
+                SettingsPgp {
+                    id: pgpPage
+                }
                 SettingsPlugins {
                     id: pluginsPage
+                }
+                SettingsNetwork {}
+                SettingsPolicy {}
+                SettingsSupport {}
+                SnippetsSettings {
+                    id: snippetsPage
+                }
+                SettingsCrashReports {
+                    id: crashPage
+                }
+                SettingsTranslation {
+                    id: translationPage
+                }
+                SettingsSummary {
+                    id: summaryPage
                 }
                 SettingsBackup {}
                 TrafficLog {}

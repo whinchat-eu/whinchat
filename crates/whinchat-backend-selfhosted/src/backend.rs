@@ -572,7 +572,14 @@ impl TalkFactory {
             .map(|d| profile::path(d, profile))
     }
 
-    /// The staging folder of `profile` (`<state dir>/staging/<profile>`, see
+    /// The folder of `profile` (its file and its staging folder); it need not exist.
+    /// `None` for a name that is not a profile's or without a config dir.
+    #[must_use]
+    pub fn profile_folder(&self, profile: &str) -> Option<PathBuf> {
+        whinchat_protocol::paths::file_profile_dir_in(self.state_dir.as_deref()?, profile)
+    }
+
+    /// The staging folder of `profile` (`<state dir>/<profile>/staging`, see
     /// `staging_dir` of the backend); it need not exist. `None` for a name that is
     /// not a profile's. A front end copies a file there before it sends it by path.
     #[must_use]
@@ -620,11 +627,12 @@ impl BackendFactory for TalkFactory {
         )?))
     }
 
-    /// Deletes the profile file and the keyring secret of `profile`.
+    /// Deletes the profile's folder (its file and its staging folder) and the
+    /// keyring secret of `profile`.
     fn remove_profile(&self, profile: &str) -> Result<()> {
         profile::check_name(profile)?;
         if let Some(dir) = &self.state_dir {
-            profile::remove_file(dir, profile);
+            profile::remove_folder(dir, profile);
         }
         (self.secrets)(profile).delete().map_err(|_| {
             Error::new(

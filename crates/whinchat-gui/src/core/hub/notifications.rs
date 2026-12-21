@@ -57,6 +57,14 @@ impl Notify {
         }
     }
 
+    pub(super) fn clock_now(&self) -> i64 {
+        self.clock.now_ms()
+    }
+
+    pub(super) fn clock_offset(&self) -> i32 {
+        self.clock.utc_offset_secs()
+    }
+
     pub(super) fn sink(&self) -> &Arc<dyn NotificationSink> {
         &self.sink
     }
@@ -67,9 +75,28 @@ impl Notify {
 }
 
 impl Inner {
+    /// The time of the notification clock (the one the tests set).
+    pub(super) fn notify_now_ms(&self) -> i64 {
+        self.notify.clock.now_ms()
+    }
+
+    /// The panic lock: waiting notices go, those on screen are withdrawn.
+    pub(super) fn notify_withdraw_all(&self) {
+        let shown = lock(&self.notify.notifier).take_all();
+        for id in shown {
+            self.notify.sink.withdraw(&id);
+        }
+    }
+
     /// A new message came in: shows a notification when the rules say so.
-    pub(super) fn notify_incoming(&self, incoming: &Incoming) {
-        let hide = self.read(|s| s.notification_hide_content);
+    pub(super) fn notify_incoming(self: &Arc<Self>, incoming: &Incoming) {
+        // The rules of the person decide first what is held back or let through.
+        let incoming = &self.rules_apply(incoming);
+        // An alarm contact or keyword of the person breaks through the quiet (see `core::alarm`).
+        let mut incoming = incoming.clone();
+        incoming.alarm |= self.alarm_check(&incoming);
+        let incoming = &incoming;
+        let hide = self.read(|s| s.notification_hide_content) || self.is_locked();
         let (now, offset) = (
             self.notify.clock.now_ms(),
             self.notify.clock.utc_offset_secs(),
@@ -82,11 +109,69 @@ impl Inner {
         self.deliver(outs);
     }
 
+    /// The time of the notification clock and the offset of the local zone (`hub/quick.rs`
+    /// sets reminders by it, so tests that set the clock steer them too).
+    pub(super) fn notify_clock(&self) -> (i64, i32) {
+        (
+            self.notify.clock.now_ms(),
+            self.notify.clock.utc_offset_secs(),
+        )
+    }
+
+    /// Whether a notification about this conversation may be shown now by the rules of
+    /// the notifications (pause, quiet hours, area, presence); `Ok(hidden)` says that the
+    /// content must stay private. For notices that are not messages (`hub/quick.rs`).
+    pub(super) fn notify_decide(
+        &self,
+        incoming: &Incoming,
+    ) -> Result<bool, crate::core::notify::Skip> {
+        let hide = self.read(|s| s.notification_hide_content);
+        let (now, offset) = self.notify_clock();
+        let mut n = lock(&self.notify.notifier);
+        n.hide_content = hide;
+        n.decide(incoming, now, offset)?;
+        let area = incoming.area.as_deref().unwrap_or("");
+        Ok(n.hide_content || n.prefs.for_area(area).hide_content)
+    }
+
+    /// Whether the manual pause is on at `now_ms`.
+    pub(super) fn notify_paused(&self, now_ms: i64) -> bool {
+        lock(&self.notify.notifier).paused_until(now_ms).is_some()
+    }
+
+    /// Takes a notice away that is not a message (the sink forgets what it does not know).
+    pub(super) fn notify_withdraw(&self, id: &str) {
+        self.notify.sink.withdraw(id);
+    }
+
+    /// Hands a notice that is not a message to the sink.
+    pub(super) fn notify_send(&self, n: &Notification) {
+        self.notify.sink.send(n);
+        (self.on_change)();
+    }
+
+    /// Whether a notice about a conversation (that is not a message) may be shown now: the
+    /// pause, the quiet hours, the area and the presence decide as for a message. `Some(hidden)`
+    /// says whether the content must stay private; `None` holds the notice back.
+    pub(super) fn notify_allows(&self, incoming: &Incoming) -> Option<bool> {
+        // Locked: the title of a conversation is content too.
+        let hide = self.is_locked() || self.read(|s| s.notification_hide_content);
+        let (now, offset) = (
+            self.notify.clock.now_ms(),
+            self.notify.clock.utc_offset_secs(),
+        );
+        let mut n = lock(&self.notify.notifier);
+        n.hide_content = hide;
+        n.decide(incoming, now, offset).ok()?;
+        let area = incoming.area.as_deref().unwrap_or("");
+        Some(n.hide_content || n.prefs.for_area(area).hide_content)
+    }
+
     /// Tells that someone asked to verify keys. It is a security matter, so it
     /// does not wait for the pause or the quiet hours; with hidden content the
     /// text does not name the person.
     pub(super) fn notify_verification(&self, account: &str, person: &str) {
-        let hide = self.read(|s| s.notification_hide_content);
+        let hide = self.read(|s| s.notification_hide_content) || self.is_locked();
         let body = self.read(|s| {
             if person.is_empty() {
                 s.tr("notify-verify-device", None)
@@ -105,23 +190,34 @@ impl Inner {
             body,
             account: account.to_string(),
             conversation: String::new(),
+            ..Notification::default()
         });
         (self.on_change)();
     }
 
     /// Translates what was decided and gives it to the sink.
     fn deliver(&self, outs: Vec<Out>) {
+        // While the panic lock is on, neither the text nor the name of a conversation is shown.
+        let locked = self.is_locked();
         for out in outs {
             let n = match out {
                 Out::Notice(n) => Notification {
                     body: match n.body {
-                        Body::Text(t) => t,
-                        Body::Hidden => self.read(|s| s.tr("notify-new-message", None)),
+                        Body::Text(t) if !locked => t,
+                        _ => self.read(|s| s.tr("notify-new-message", None)),
+                    },
+                    title: if locked {
+                        self.read(|s| s.tr("notify-title", None))
+                    } else if n.alarm {
+                        self.alarm_title(&n.title)
+                    } else {
+                        n.title
                     },
                     id: n.id,
-                    title: n.title,
                     account: n.account,
                     conversation: n.conversation,
+                    urgent: n.alarm,
+                    sound: n.alarm && self.alarm_sound(),
                 },
                 Out::Summary(count) => Notification {
                     id: SUMMARY_ID.into(),
@@ -130,6 +226,7 @@ impl Inner {
                         .read(|s| s.tr("notify-summary", Some(&format!("{{\"n\": {count}}}")))),
                     account: String::new(),
                     conversation: String::new(),
+                    ..Notification::default()
                 },
             };
             self.notify.sink.send(&n);
@@ -158,12 +255,14 @@ impl Inner {
     pub(super) fn notify_tray(&self) {
         let now = self.notify.clock.now_ms();
         let paused = lock(&self.notify.notifier).paused_until(now).is_some();
+        let focus = self.focus_for_tray();
         let state = self.read(|s| {
             let unread = s.unread_total();
             let tr = |key: &str| s.tr(key, None);
             TrayState {
                 unread,
                 paused,
+                focus,
                 labels: TrayLabels {
                     title: tr("tray-tooltip"),
                     tooltip: if unread == 0 {
@@ -173,11 +272,14 @@ impl Inner {
                     },
                     open: tr("tray-open"),
                     pause: tr("tray-pause"),
+                    lock: tr("tray-lock"),
                     pause_30m: tr("notify-pause-30m"),
                     pause_1h: tr("notify-pause-1h"),
                     pause_tomorrow: tr("notify-pause-tomorrow"),
                     resume: tr("notify-pause-off"),
                     quit: tr("tray-quit"),
+                    focus: tr("tray-focus"),
+                    focus_end: tr("tray-focus-end"),
                 },
             }
         });
@@ -192,7 +294,12 @@ impl Inner {
     pub(super) fn tray_event(self: &Arc<Self>, event: TrayEvent) {
         match event {
             TrayEvent::Open => self.show_window(),
+            TrayEvent::Lock => self.panic_lock(),
             TrayEvent::Pause(how) => self.notify_command(NotifyCommand::Pause(how.to_string())),
+            // Locked: nobody at the tray changes the status of the accounts.
+            TrayEvent::Focus(_) if self.is_locked() => {}
+            TrayEvent::Focus(None) => self.focus_command(crate::core::FocusCommand::End),
+            TrayEvent::Focus(Some(i)) => self.focus_quick(i),
             TrayEvent::Quit => {
                 self.notify.quit_request.fetch_add(1, Ordering::SeqCst);
                 (self.on_change)();
@@ -204,8 +311,14 @@ impl Inner {
         }
     }
 
+    /// The focus profile that is on holds back what its rules say.
+    pub(super) fn notify_set_focus(&self, rules: Option<crate::core::focus::Rules>) {
+        lock(&self.notify.notifier).focus = rules;
+    }
+
     /// The settings were replaced as a whole (import, undo, wipe).
     pub(super) fn notify_reload(&self, settings: &Settings) {
+        self.focus_reload(settings);
         let mut n = lock(&self.notify.notifier);
         n.prefs = settings.notifications.clone();
         n.hide_content = settings.notification_hide_content;

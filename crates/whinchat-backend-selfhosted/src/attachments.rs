@@ -458,14 +458,17 @@ impl Source {
 
 impl Inner {
     /// The folder `AttachmentSource::Path` must lie in, below the state
-    /// folder of the backend: `<state dir>/staging/<profile>`; made
+    /// folder of the backend: `<state dir>/<profile>/staging`; made
     /// owner-only when asked for. `Unsupported` for a backend that has no
     /// state folder (one that keeps nothing on disk).
     pub fn staging_dir(&self) -> Result<PathBuf> {
         let base = self.env.state_dir.as_ref().ok_or_else(|| {
             Error::new(ErrorKind::Unsupported, "This backend has no staging folder")
         })?;
-        let dir = base.join("staging").join(&self.profile);
+        let dir =
+            whinchat_protocol::paths::talk_staging_in(base, &self.profile).ok_or_else(|| {
+                Error::new(ErrorKind::Unsupported, "This profile has no staging folder")
+            })?;
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true);
         #[cfg(unix)]

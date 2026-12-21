@@ -116,8 +116,8 @@ fn harden(p: &Profile) -> Result<(), SandboxError> {
         p.max_open_files,
         Some(p.max_open_files),
     )?;
-    // Soft only; the filter keeps the process from raising it.
-    setrlimit(libc::RLIMIT_AS, p.address_space, None)?;
+    // Soft and hard: a process that may call `prlimit64` (the translator's engine) cannot raise it.
+    setrlimit(libc::RLIMIT_AS, p.address_space, Some(p.address_space))?;
     Ok(())
 }
 
@@ -160,6 +160,12 @@ fn landlock(p: &Profile, rep: &mut SandboxReport) -> Result<(), SandboxError> {
         };
         ruleset = ruleset
             .add_rule(PathBeneath::new(fd, access))
+            .map_err(|e| failed("landlock rule", e))?;
+    }
+    for path in &p.exec_paths {
+        let Some(fd) = open(path) else { continue };
+        ruleset = ruleset
+            .add_rule(PathBeneath::new(fd, AccessFs::Execute | AccessFs::ReadFile))
             .map_err(|e| failed("landlock rule", e))?;
     }
     for dir in &p.list_dirs {
@@ -248,9 +254,20 @@ fn seccomp(p: &Profile, mode: Mode, rep: &mut SandboxReport) -> Result<(), Sandb
         (SeccompAction::KillProcess, SeccompState::Kill)
     };
     let rules: BTreeMap<i64, Vec<SeccompRule>> = crate::syscalls::rules(&p.syscalls, arch);
-    let main: BpfProgram = SeccompFilter::new(rules, miss, SeccompAction::Allow, arch)
-        .and_then(TryInto::try_into)
-        .map_err(|e| failed("seccomp", e))?;
+    // An allow-list kills on a call that is not listed; a deny-list (the translation worker)
+    // answers "not permitted" to the listed calls and lets the rest through.
+    let main: BpfProgram = if crate::syscalls::is_deny_list(&p.syscalls) {
+        let deny = if mode == Mode::Log {
+            SeccompAction::Log
+        } else {
+            SeccompAction::Errno(libc::EPERM as u32)
+        };
+        SeccompFilter::new(rules, SeccompAction::Allow, deny, arch)
+    } else {
+        SeccompFilter::new(rules, miss, SeccompAction::Allow, arch)
+    }
+    .and_then(TryInto::try_into)
+    .map_err(|e| failed("seccomp", e))?;
     // clone3 takes its flags from a struct the filter cannot read: answer
     // "not implemented" and glibc falls back to clone, whose flags it can.
     let enosys: BpfProgram = SeccompFilter::new(

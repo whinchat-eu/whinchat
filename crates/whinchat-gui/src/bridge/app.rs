@@ -73,6 +73,9 @@ pub mod qobject {
         #[qproperty(bool, check_updates, cxx_name = "checkUpdates")]
         #[qproperty(bool, plugins_enabled, cxx_name = "pluginsEnabled")]
         #[qproperty(QString, plugins_json, cxx_name = "pluginsJson")]
+        #[qproperty(QString, policy_json, cxx_name = "policyJson")]
+        #[qproperty(QString, support_json, cxx_name = "supportJson")]
+        #[qproperty(QString, net_json, cxx_name = "netJson")]
         #[qproperty(QString, update_version, cxx_name = "updateVersion")]
         #[qproperty(QString, update_url, cxx_name = "updateUrl")]
         #[qproperty(i32, font_scale, cxx_name = "fontScale")]
@@ -334,6 +337,25 @@ pub mod qobject {
         #[cxx_name = "rescanPlugins"]
         fn rescan_plugins(self: &App);
         #[qinvokable]
+        #[cxx_name = "setProxy"]
+        fn set_proxy(
+            self: &App,
+            mode: &QString,
+            url: &QString,
+            user: &QString,
+            password: &QString,
+            no_proxy: &QString,
+        );
+        #[qinvokable]
+        #[cxx_name = "addCaFile"]
+        fn add_ca_file(self: &App, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "removeCa"]
+        fn remove_ca(self: &App, fingerprint: &QString);
+        #[qinvokable]
+        #[cxx_name = "writeSupportBundle"]
+        fn write_support_bundle(self: &App, folder: &QString, include_hosts: bool);
+        #[qinvokable]
         #[cxx_name = "setCacheRetention"]
         fn set_cache_retention(self: &App, account_id: &QString, retention: &QString);
         #[qinvokable]
@@ -342,6 +364,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "clearAllCaches"]
         fn clear_all_caches(self: &App);
+        #[qinvokable]
+        #[cxx_name = "rotateLocalKeys"]
+        fn rotate_local_keys(self: &App);
         #[qinvokable]
         #[cxx_name = "refreshCache"]
         fn refresh_cache(self: &App);
@@ -438,6 +463,9 @@ pub struct AppRust {
     check_updates: bool,
     plugins_enabled: bool,
     plugins_json: QString,
+    policy_json: QString,
+    support_json: QString,
+    net_json: QString,
     update_version: QString,
     update_url: QString,
     screenshot_spec: QString,
@@ -549,6 +577,9 @@ impl qobject::App {
         self.as_mut().set_check_updates(s.check_updates);
         self.as_mut().set_plugins_enabled(s.plugins_enabled);
         self.as_mut().set_plugins_json(q(&s.plugins_json));
+        self.as_mut().set_policy_json(q(&s.policy_json));
+        self.as_mut().set_support_json(q(&s.support_json));
+        self.as_mut().set_net_json(q(&s.net_json));
         self.as_mut().set_update_version(q(&s.update_version));
         self.as_mut().set_update_url(q(&s.update_url));
         self.as_mut().set_font_scale(s.font_scale);
@@ -842,6 +873,38 @@ impl qobject::App {
         send(Command::RescanPlugins);
     }
 
+    pub fn set_proxy(
+        &self,
+        mode: &QString,
+        url: &QString,
+        user: &QString,
+        password: &QString,
+        no_proxy: &QString,
+    ) {
+        send(Command::SetProxy {
+            mode: mode.to_string(),
+            url: url.to_string(),
+            user: user.to_string(),
+            password: crate::core::Password(password.to_string()),
+            no_proxy: no_proxy.to_string(),
+        });
+    }
+
+    pub fn add_ca_file(&self, path: &QString) {
+        send(Command::AddCaFile(path.to_string()));
+    }
+
+    pub fn remove_ca(&self, fingerprint: &QString) {
+        send(Command::RemoveCa(fingerprint.to_string()));
+    }
+
+    pub fn write_support_bundle(&self, folder: &QString, include_hosts: bool) {
+        send(Command::WriteSupportBundle {
+            folder: folder.to_string(),
+            include_hosts,
+        });
+    }
+
     pub fn dismiss_update(&self) {
         send(Command::DismissUpdate);
     }
@@ -859,6 +922,10 @@ impl qobject::App {
 
     pub fn clear_all_caches(&self) {
         send(Command::ClearAllCaches);
+    }
+
+    pub fn rotate_local_keys(&self) {
+        send(Command::RotateKeys);
     }
 
     pub fn refresh_cache(&self) {

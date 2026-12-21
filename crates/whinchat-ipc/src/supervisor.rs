@@ -175,6 +175,12 @@ pub trait ProcessControl {
     /// What the host's sandbox enforces, as the host reported in its last
     /// handshake; `None` when this factory never created the profile.
     fn sandbox_report(&self, profile: &str) -> Option<SandboxReport>;
+    /// Options every later start of every process of this factory gets besides
+    /// its own (the network settings: own CAs, proxy). Replaces the earlier
+    /// ones; a process that runs keeps what it started with until it restarts.
+    fn set_extra_options(&self, options: &std::collections::BTreeMap<String, String>) {
+        let _ = options;
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -415,6 +421,40 @@ struct Spec {
     allow_rw: Vec<PathBuf>,
     /// The keyring the hosts' secret requests are answered from.
     secrets: Option<Arc<dyn SecretStore>>,
+    /// See [`ProcessControl::set_extra_options`].
+    extra_options: Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl Spec {
+    /// The app folders the host of this backend works in: below `--data-dir` when
+    /// given, else those of this process's environment (the host inherits them).
+    fn layout_bases(&self) -> Option<whinchat_protocol::layout::Bases> {
+        match &self.data_dir {
+            Some(d) => Some(whinchat_protocol::layout::Bases::under(d)),
+            // The environment the host gets: what was set for it explicitly, else this
+            // process's own (never the real folders when a test points the host elsewhere).
+            None => whinchat_protocol::layout::Bases::from_lookup(&|k| {
+                self.env
+                    .iter()
+                    .rev()
+                    .find(|(n, _)| n == k)
+                    .map(|(_, v)| std::ffi::OsString::from(v))
+                    .or_else(|| std::env::var_os(k))
+            }),
+        }
+    }
+
+    /// Talk, Matrix and Telegram keep a folder per profile; a layout of an older
+    /// version is moved first (`whinchat_protocol::layout`): before any host of the
+    /// backend starts, so the host's sandbox never sees the old layout and never has
+    /// to move it. A failure is an error of the backend, shown like any other; the
+    /// old data is untouched then.
+    fn ensure_layout(&self) -> Result<()> {
+        match self.layout_bases() {
+            Some(bases) => whinchat_protocol::layout::ensure(&bases, self.id).map_err(Into::into),
+            None => Ok(()),
+        }
+    }
 }
 
 /// A `BackendFactory` whose backends run in their own host process.
@@ -437,6 +477,7 @@ impl ProcessBackendFactory {
                 data_dir: None,
                 allow_rw: Vec::new(),
                 secrets: None,
+                extra_options: Mutex::new(std::collections::BTreeMap::new()),
             }),
             entries: Mutex::new(HashMap::new()),
         }
@@ -513,6 +554,7 @@ impl ProcessBackendFactory {
                 "No async runtime to run the backend process in",
             )
         })?;
+        self.spec.ensure_layout()?;
         if !self.spec.host_exe.is_file() {
             return Err(Error::new(
                 ErrorKind::Service,
@@ -582,6 +624,7 @@ impl ProcessBackendFactory {
     /// channel.
     fn one_shot(&self, args: &[&str], secrets_of: Option<&str>) -> Result<String> {
         let fail = |why: &str| Error::new(ErrorKind::Service, why.to_string());
+        self.spec.ensure_layout()?;
         let mut cmd = std::process::Command::new(&self.spec.host_exe);
         cmd.arg("--backend").arg(self.spec.id).args(args);
         let channel = match (secrets_of, &self.spec.secrets) {
@@ -661,8 +704,13 @@ impl BackendFactory for ProcessBackendFactory {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        self.one_shot(&["--profile", profile, "--remove-profile"], Some(profile))
-            .map(|_| ())
+        self.one_shot(&["--profile", profile, "--remove-profile"], Some(profile))?;
+        // The host has rights inside the profile's folder, not on it: what it made
+        // empty is removed here (only empty folders go).
+        if let Some(bases) = self.spec.layout_bases() {
+            whinchat_protocol::layout::forget_profile_folders(&bases, self.spec.id, profile);
+        }
+        Ok(())
     }
 
     fn profiles(&self) -> Vec<String> {
@@ -703,6 +751,10 @@ impl ProcessControl for ProcessBackendFactory {
     fn sandbox_report(&self, profile: &str) -> Option<SandboxReport> {
         let cell = lock(&self.entry(profile)?.sandbox).clone()?;
         Some(lock(&cell).clone())
+    }
+
+    fn set_extra_options(&self, options: &std::collections::BTreeMap<String, String>) {
+        *lock(&self.spec.extra_options) = options.clone();
     }
 }
 
@@ -834,6 +886,9 @@ impl Actor {
         };
         for p in &self.spec.allow_rw {
             cmd.arg("--allow-rw").arg(p);
+        }
+        for (k, v) in lock(&self.spec.extra_options).iter() {
+            cmd.arg("--option").arg(format!("{k}={v}"));
         }
         for (k, v) in &self.options {
             cmd.arg("--option").arg(format!("{k}={v}"));

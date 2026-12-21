@@ -19,7 +19,7 @@ Item {
             App.language = "en"
             App.init()
             App.cacheJson = JSON.stringify({ available: true, building: false, indexed: 12,
-                retentions: ["off", "7d", "30d", "1y", "forever"],
+                retentions: ["off", "1h", "1d", "7d", "30d", "90d", "1y", "forever"],
                 accounts: [{ accountId: "corp:alpha", retention: "30d", state: "ok", bytes: 2048, messages: 12 },
                            { accountId: "corp:beta", retention: "off", state: "no-keyring", bytes: 0, messages: 0 }] })
         }
@@ -52,6 +52,17 @@ Item {
             verify(findText(page, "Clear all caches"))
             verify(findText(page, "No system keyring is available for at least one account. The cache is off for it: nothing is stored and nothing is written unencrypted."))
             verify(findText(page, "No system keyring: the cache is off for this account."))
+        }
+        function test_key_rotation_is_offered_and_its_state_is_shown() {
+            verify(findText(page, "Rotate encryption key"))
+            verify(!findText(page, "The encryption key was replaced."))
+            const c = Util.parseObject(App.cacheJson)
+            c.rotation = "failed"
+            App.cacheJson = JSON.stringify(c)
+            verify(findText(page, "The key could not be replaced. The old key is still in use. It will be tried again at the next start.").visible)
+            c.rotation = "ok"
+            App.cacheJson = JSON.stringify(c)
+            verify(findText(page, "The encryption key was replaced.").visible)
         }
         function test_page_without_a_cache_says_so() {
             App.cacheJson = JSON.stringify({ available: false, building: false, indexed: 0, retentions: [], accounts: [] })

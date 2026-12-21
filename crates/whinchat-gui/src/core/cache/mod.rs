@@ -12,8 +12,10 @@
 mod crypto;
 mod index;
 mod keystore;
+mod lock;
 mod record;
 mod retention;
+mod rotate;
 mod segment;
 #[cfg(test)]
 mod tests;
@@ -21,7 +23,7 @@ mod text;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -32,10 +34,15 @@ pub use crypto::DataKey;
 use index::{Change, Index};
 pub use index::{Filters, Found};
 #[cfg(test)]
+pub use keystore::KeyStoreError;
+#[cfg(test)]
 pub use keystore::MemoryKeyStore;
+pub(crate) use keystore::init_store;
 pub use keystore::{KeyRecord, KeyStore, SystemKeyStore};
 use record::{CachedMsg, ConvMeta, Rec};
 pub use retention::Retention;
+#[cfg(test)]
+pub use rotate::RotateError;
 use segment::AccountStore;
 
 #[cfg(fuzzing)]
@@ -49,7 +56,6 @@ const CHECKPOINT_EVERY: usize = 256;
 const KEYRING_RETRY_MS: i64 = 5 * 60 * 1000;
 /// Messages per record.
 const PAGE: usize = 100;
-const DAY_MS: i64 = 86_400_000;
 
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -63,6 +69,8 @@ pub struct Config {
     pub clock: Clock,
     /// Used when `settings.json` names no bound.
     pub max_indexed: usize,
+    /// An organisation's limit on what is kept, in days; no setting keeps more.
+    pub max_days: Option<u32>,
 }
 
 impl Config {
@@ -72,6 +80,7 @@ impl Config {
             keys,
             clock: Arc::new(crate::core::state::now_ms),
             max_indexed: DEFAULT_MAX_INDEXED,
+            max_days: None,
         }
     }
 }
@@ -128,8 +137,13 @@ struct Shared {
     accounts: Mutex<HashMap<String, Arc<Mutex<Entry>>>>,
     index: RwLock<Index>,
     building: AtomicBool,
-    /// The day number (ms / day) of the last daily prune.
-    pruned_day: AtomicI64,
+    /// A key rotation was interrupted and could not be finished yet (the keyring did not
+    /// answer): no account is opened until it is (see `rotate.rs`).
+    rotation_pending: AtomicBool,
+    /// One rotation at a time.
+    rotating: Mutex<()>,
+    /// The panic lock is on: no key is loaded and nothing is read or written (`lock.rs`).
+    locked: AtomicBool,
 }
 
 /// The cache of all accounts. Cheap to clone; all clones are the same cache.
@@ -178,14 +192,18 @@ impl Cache {
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
         let max = settings.max_indexed.unwrap_or(cfg.max_indexed);
-        Self(Arc::new(Shared {
+        let cache = Self(Arc::new(Shared {
             cfg,
             settings: Mutex::new(settings),
             accounts: Mutex::new(HashMap::new()),
             index: RwLock::new(Index::new(max)),
             building: AtomicBool::new(false),
-            pruned_day: AtomicI64::new(i64::MIN),
-        }))
+            rotation_pending: AtomicBool::new(false),
+            rotating: Mutex::new(()),
+            locked: AtomicBool::new(false),
+        }));
+        cache.recover_rotation();
+        cache
     }
 
     fn now(&self) -> i64 {
@@ -204,7 +222,8 @@ impl Cache {
                     .retention
                     .get(account)
                     .and_then(|n| Retention::from_name(n))
-                    .unwrap_or(Retention::DEFAULT);
+                    .unwrap_or(Retention::DEFAULT)
+                    .clamped(self.0.cfg.max_days);
                 Arc::new(Mutex::new(Entry {
                     retention,
                     slot: Slot::Idle,
@@ -245,7 +264,10 @@ impl Cache {
         entry: &'a mut Entry,
         create: bool,
     ) -> Option<&'a mut Acct> {
-        if entry.retention == Retention::Off {
+        if entry.retention == Retention::Off
+            || self.0.rotation_pending.load(Ordering::SeqCst)
+            || self.0.locked.load(Ordering::SeqCst)
+        {
             return None;
         }
         let now = self.now();
@@ -392,6 +414,7 @@ impl Cache {
     /// Reads every account that has a cache on disk, applies the retention and the
     /// bound. Blocks; `start_loading` runs it in a thread.
     pub fn load_all(&self) {
+        self.recover_rotation();
         for name in self.accounts_on_disk() {
             let entry = self.entry(&name);
             {
@@ -436,7 +459,11 @@ impl Cache {
             .flatten()
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .filter_map(|e| decode_name(e.file_name().to_str()?))
+            // Only the canonical spelling: the rotation workspace (`.rotation`) is no account.
+            .filter_map(|e| {
+                decode_name(e.file_name().to_str()?)
+                    .filter(|a| encode_name(a) == e.file_name().to_str().unwrap_or_default())
+            })
             .collect();
         v.sort();
         v
@@ -527,6 +554,11 @@ impl Cache {
             Self::append(acct, &Rec::DelConv { conv: id });
         }
         self.upkeep(account, acct);
+        if removed > 0 {
+            // The expired records leave the disk too: the log is written again without them and
+            // the old segments are overwritten and unlinked.
+            self.compact(account, acct);
+        }
     }
 
     /// Drops the oldest messages above the memory bound, and records the cutoffs so
@@ -725,6 +757,7 @@ impl Cache {
 
     /// Sets the retention. `Off` wipes the account's cache at once; a shorter one prunes now.
     pub fn set_retention(&self, account: &str, retention: Retention) {
+        let retention = retention.clamped(self.0.cfg.max_days);
         {
             let entry = self.entry(account);
             lock(&entry).retention = retention;
@@ -751,7 +784,7 @@ impl Cache {
         e.slot = Slot::Idle;
         self.index_write().remove_account(account);
         if let Some(dir) = self.dir_of(account) {
-            let _ = std::fs::remove_dir_all(dir);
+            let _ = super::shred::remove_dir_all(&dir);
         }
         let _ = self.0.cfg.keys.delete(account);
     }
@@ -790,19 +823,19 @@ impl Cache {
 
     // ---- upkeep, status ----
 
-    /// Call about once a minute: the keyring's counters, the daily prune.
+    /// Call about once a minute: the keyring's counters and the pruning by the retention.
     pub fn tick(&self) {
+        if self.0.rotation_pending.load(Ordering::SeqCst) {
+            self.recover_rotation();
+        }
         let entries: Vec<(String, Arc<Mutex<Entry>>)> = lock(&self.0.accounts)
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let day = self.now() / DAY_MS;
-        let prune = self.0.pruned_day.swap(day, Ordering::SeqCst) != day;
         for (account, entry) in entries {
             let mut e = lock(&entry);
-            if prune {
-                self.prune_entry(&account, &mut e);
-            }
+            // Every minute, so that a short self-destruct period (one hour) is kept to the minute.
+            self.prune_entry(&account, &mut e);
             if let Slot::Ready(acct) = &mut e.slot {
                 self.checkpoint_acct(&account, acct);
             }

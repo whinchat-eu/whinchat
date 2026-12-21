@@ -253,7 +253,8 @@ impl Inner {
             if env.direct {
                 b = b.no_proxy();
             }
-            for der in &env.extra_roots {
+            let own = whinchat_tls::netconf::extra_roots();
+            for der in env.extra_roots.iter().chain(&own) {
                 let cert = reqwest::Certificate::from_der(der).map_err(|_| {
                     Error::new(ErrorKind::InvalidInput, "A root certificate is invalid")
                 })?;

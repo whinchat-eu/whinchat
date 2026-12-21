@@ -108,6 +108,36 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## Organisation settings (Rust crates)
+
+The policy files, the own certificate authorities, the proxy settings and the support
+bundle use crates that were already in the tree for other parts; none is new to the
+build (checked by `cargo deny check`):
+
+- `toml` (MIT OR Apache-2.0): the strict reader of the policy files
+- `url` (MIT OR Apache-2.0): checks of the proxy and server addresses
+- `sha2` (MIT OR Apache-2.0) and `base64` (MIT OR Apache-2.0): the fingerprint and
+  the PEM form of an added certificate
+- `flate2` (MIT OR Apache-2.0): the gzip layer of the support bundle (the tar layer
+  is written by Whinchat itself)
+
+## OpenPGP (Rust crates)
+
+The OpenPGP messages (`crates/whinchat-pgp`, experimental) use Sequoia PGP:
+
+- `sequoia-openpgp` and `buffered-reader` (LGPL-2.0-or-later): the OpenPGP
+  implementation. The LGPL lets a GPL-3.0-or-later program use and relicense it
+  (version 2 "or any later version", with section 3 of the LGPL v2). The library is linked as an
+  ordinary Rust dependency, unmodified; its source is on crates.io and at
+  https://gitlab.com/sequoia-pgp/sequoia. These two crates are the only exceptions
+  for LGPL in `deny.toml`.
+- The pure-Rust crypto backend of Sequoia (`crypto-rust`): RustCrypto crates (`aes`,
+  `cipher`, `cfb-mode`, `eax`, `ocb3`, `aes-gcm`, `sha2`, `sha3`, `ripemd`, `md-5`,
+  `hkdf`, `rsa`, `p256`/`p384`/`p521`, `ecdsa`, `dsa`, `ed25519-dalek`, `x25519-dalek`,
+  `cx448`, `ml-kem`, `ml-dsa`, `slh-dsa`, ... all MIT OR Apache-2.0 or similar) and
+  `sha1collisiondetection` (MIT). `flate2` (MIT OR Apache-2.0) for compression. No
+  Nettle, no OpenSSL.
+
 ## Message cache (Rust crates)
 
 The encrypted message cache uses these crates, all permissive licences (checked by
@@ -117,6 +147,8 @@ The encrypted message cache uses these crates, all permissive licences (checked 
   and `universal-hash` (Apache-2.0 OR MIT): XChaCha20-Poly1305 from RustCrypto
 - `zeroize` (Apache-2.0 OR MIT): clears the key from memory
 - `getrandom` (MIT OR Apache-2.0): random keys and nonces from the system
+- `pbkdf2` (MIT OR Apache-2.0) with `hmac` (MIT OR Apache-2.0): the salted hash of the optional
+  lock passphrase (`docs/privacy-features.md`)
 - `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
   backends use): the data key is kept in the system keyring
 
@@ -174,6 +206,15 @@ GPL-3.0, and the LLVM exception only widens it:
   (MIT)
 - for tests only: `wat` and `wast` (Apache-2.0 WITH LLVM-exception OR
   Apache-2.0 OR MIT)
+## Local AI (Rust crates, EXPERIMENTAL feature)
+
+`whinchat-ai` links `whatlang` (MIT, https://github.com/greyblake/whatlang-rs), a pure Rust
+language detector with its data compiled in, and its dependency `hashbrown` (MIT OR
+Apache-2.0) with `foldhash` (Zlib). The translation engine (`bergamot`, bergamot-translator,
+MPL-2.0) and the translation models are **not** part of Whinchat: the user installs and
+downloads them, and Whinchat ships neither. `cargo deny check` checks the licences against
+`deny.toml`.
+
 ## matrix-rust-sdk and the Matrix test instance
 
 `whinchat-backend-matrix` links matrix-sdk (matrix-rust-sdk, with ruma and

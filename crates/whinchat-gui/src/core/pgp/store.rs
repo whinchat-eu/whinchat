@@ -1,0 +1,333 @@
+//! The OpenPGP key list on disk: `pgp-keys.bin`, sealed like the drafts.
+//!
+//! XChaCha20-Poly1305 with a random 256-bit key in the system keyring (entry
+//! `whinchat` / `cache:pgp-v1`), never in a file. The file (mode 0600) holds a
+//! magic number, a nonce and the sealed JSON of the key list, the per-conversation
+//! choices and the settings. The own secret keys inside stay protected by their
+//! own passphrase when they had one; the seal is a second layer.
+//!
+//! - Without a keyring nothing is written: keys stay in memory until the program
+//!   ends (`Status::Memory`). Secret keys are never put on disk unsealed.
+//! - A file that does not open (altered, key lost) or whose write counter is below
+//!   the keyring's (an older copy put back) is not used. It is kept as
+//!   `pgp-keys.bin.unreadable` (one copy) and the next save writes a new file,
+//!   so nothing is silently destroyed and an old state is never silently restored.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use whinchat_pgp::keyring::Keyring;
+use zeroize::Zeroizing;
+
+use crate::core::cache::{DataKey, KeyRecord, KeyStore};
+use crate::core::fsutil;
+
+const MAGIC: &[u8; 8] = b"WCPGP001";
+const NONCE_BYTES: usize = 24;
+const KEY_NAME: &str = "pgp-v1";
+const MAX_FILE_BYTES: u64 = 80 * 1024 * 1024;
+/// The most conversations with their own choices.
+pub const MAX_CONVERSATIONS: usize = 2000;
+
+/// What the person set for one conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConvSettings {
+    /// Messages of this conversation are encrypted before they are sent.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Fingerprints of the contacts' keys that can read them.
+    #[serde(default)]
+    pub recipients: Vec<String>,
+    /// Sign with the own key (`None`: the global default).
+    #[serde(default)]
+    pub sign: Option<bool>,
+}
+
+/// The settings of the feature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    /// The feature is on: messages are looked at, keys are used. Off by default.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Asking a key server is allowed (off by default).
+    #[serde(default)]
+    pub keyserver_enabled: bool,
+    /// Asking the Web Key Directory of an address is allowed (when the feature is on).
+    #[serde(default = "yes")]
+    pub wkd_enabled: bool,
+    #[serde(default = "default_url")]
+    pub keyserver_url: String,
+    /// `vks` or `hkp`.
+    #[serde(default = "default_kind")]
+    pub keyserver_kind: String,
+    /// The agent asks for PINs through this program instead of its own pinentry.
+    #[serde(default)]
+    pub agent_loopback: bool,
+    /// Sign what is encrypted, by default.
+    #[serde(default = "yes")]
+    pub sign: bool,
+    /// The own key that signs and that every message is also encrypted to.
+    #[serde(default)]
+    pub own_key: String,
+}
+
+fn default_url() -> String {
+    "https://keys.openpgp.org".into()
+}
+fn default_kind() -> String {
+    "vks".into()
+}
+fn yes() -> bool {
+    true
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            keyserver_enabled: false,
+            wkd_enabled: true,
+            keyserver_url: default_url(),
+            keyserver_kind: default_kind(),
+            agent_loopback: false,
+            sign: true,
+            own_key: String::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct File {
+    pub v: u32,
+    /// Counts the writes; the keyring keeps the last one, so an older copy is noticed.
+    pub counter: u64,
+    pub ring: Keyring,
+    #[serde(default)]
+    pub conv: HashMap<String, ConvSettings>,
+    #[serde(default)]
+    pub config: Config,
+}
+
+impl File {
+    pub fn new() -> Self {
+        Self {
+            v: 1,
+            counter: 0,
+            ring: Keyring::new(),
+            conv: HashMap::new(),
+            config: Config::default(),
+        }
+    }
+}
+
+/// How the key list is kept, as the interface shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Sealed on disk.
+    Stored,
+    /// In memory only: no keyring or no place to store.
+    Memory,
+    /// The file did not open; set aside, a new one is written on the next change.
+    Unreadable,
+    /// The file is older than the last write the keyring knows of.
+    RolledBack,
+}
+
+impl Status {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stored => "stored",
+            Self::Memory => "memory",
+            Self::Unreadable => "unreadable",
+            Self::RolledBack => "rolled-back",
+        }
+    }
+}
+
+pub struct Store {
+    path: Option<PathBuf>,
+    keys: Option<Arc<dyn KeyStore>>,
+    key: Option<DataKey>,
+    /// The write counter the keyring held when it was last read or written.
+    counter: u64,
+    /// A file exists but the keyring did not answer: nothing is written over it.
+    blocked: bool,
+}
+
+fn seal(key: &DataKey, plain: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, sealed) = key.seal(MAGIC, plain)?;
+    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_BYTES + sealed.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&sealed);
+    Some(out)
+}
+
+fn open(key: &DataKey, bytes: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let rest = bytes.strip_prefix(MAGIC.as_slice())?;
+    if rest.len() < NONCE_BYTES + 16 {
+        return None;
+    }
+    let (nonce, sealed) = rest.split_at(NONCE_BYTES);
+    key.open(MAGIC, &nonce.try_into().ok()?, sealed)
+}
+
+/// The place of the key list: beside the drafts.
+pub fn path_beside(drafts: &Option<PathBuf>) -> Option<PathBuf> {
+    drafts
+        .as_deref()
+        .and_then(Path::parent)
+        .map(|d| d.join("pgp-keys.bin"))
+}
+
+impl Store {
+    /// The list has a file and a keyring (it can be read again after the lock).
+    pub fn persistent(&self) -> bool {
+        self.path.is_some() && self.keys.is_some()
+    }
+
+    /// A file exists but the keyring did not answer, so nothing is known about it.
+    pub fn is_blocked(&self) -> bool {
+        self.blocked
+    }
+
+    pub fn open(path: Option<PathBuf>, keys: Option<Arc<dyn KeyStore>>) -> (Self, File, Status) {
+        let mut store = Self {
+            path,
+            keys,
+            key: None,
+            counter: 0,
+            blocked: false,
+        };
+        let (file, status) = store.reload();
+        (store, file, status)
+    }
+
+    /// Reads the file again (after the panic lock took the list out of memory).
+    pub fn reload(&mut self) -> (File, Status) {
+        self.key = None;
+        self.counter = 0;
+        self.blocked = false;
+        let mut file = File::new();
+        let (Some(p), Some(keys)) = (self.path.clone(), self.keys.clone()) else {
+            return (file, Status::Memory);
+        };
+        // Nothing stored yet: the keyring is not asked (a person who never uses this
+        // feature never sees a keyring prompt because of it).
+        if std::fs::symlink_metadata(&p).is_err() {
+            return (file, Status::Stored);
+        }
+        let Ok(record) = keys.load(KEY_NAME) else {
+            // The file stays as it is until the keyring answers.
+            self.blocked = true;
+            return (file, Status::Memory);
+        };
+        let counter = record.as_ref().map_or(0, |r| r.counter);
+        self.counter = counter;
+        self.key = record.map(|r| r.key);
+        let Some(bytes) = fsutil::read_bytes_bounded(&p, MAX_FILE_BYTES) else {
+            self.set_aside();
+            return (file, Status::Unreadable);
+        };
+        let opened = self
+            .key
+            .as_ref()
+            .and_then(|k| open(k, &bytes))
+            .and_then(|plain| serde_json::from_slice::<File>(&plain).ok())
+            .filter(|f| f.v == 1);
+        let status = match opened {
+            Some(f) if f.counter >= counter => {
+                file = f;
+                Status::Stored
+            }
+            Some(_) => {
+                self.set_aside();
+                Status::RolledBack
+            }
+            None => {
+                self.set_aside();
+                Status::Unreadable
+            }
+        };
+        (file, status)
+    }
+
+    fn set_aside(&self) {
+        if let Some(p) = &self.path {
+            let mut aside = p.as_os_str().to_owned();
+            aside.push(".unreadable");
+            let _ = std::fs::rename(p, PathBuf::from(aside));
+        }
+    }
+
+    /// Writes the list. `Status::Memory` when it could not be written.
+    pub fn save(&mut self, file: &mut File) -> Status {
+        let (Some(path), Some(keys)) = (self.path.clone(), self.keys.clone()) else {
+            return Status::Memory;
+        };
+        if self.blocked {
+            return Status::Memory;
+        }
+        if self.key.is_none() {
+            match keys.load(KEY_NAME) {
+                Ok(Some(r)) => {
+                    self.counter = r.counter;
+                    self.key = Some(r.key);
+                }
+                Ok(None) => {
+                    let Some(fresh) = DataKey::generate() else {
+                        return Status::Memory;
+                    };
+                    let record = KeyRecord {
+                        key: fresh.clone(),
+                        counter: 0,
+                    };
+                    if keys.store(KEY_NAME, &record).is_err() {
+                        return Status::Memory;
+                    }
+                    self.key = Some(fresh);
+                }
+                Err(_) => return Status::Memory,
+            }
+        }
+        let Some(key) = self.key.clone() else {
+            return Status::Memory;
+        };
+        let before = file.counter;
+        file.counter = before.max(self.counter) + 1;
+        let plain = Zeroizing::new(serde_json::to_vec(file).unwrap_or_default());
+        let written = seal(&key, &plain)
+            .is_some_and(|bytes| fsutil::write_private_atomic(&path, &bytes).is_ok());
+        if !written {
+            file.counter = before;
+            return Status::Memory;
+        }
+        self.counter = file.counter;
+        // The keyring's counter follows the file, so an older copy is noticed.
+        let _ = keys.store(
+            KEY_NAME,
+            &KeyRecord {
+                key,
+                counter: file.counter,
+            },
+        );
+        Status::Stored
+    }
+
+    /// Forgets everything: the file, the set-aside copy and the key in the keyring.
+    pub fn destroy(&mut self) {
+        if let Some(p) = &self.path {
+            let _ = std::fs::remove_file(p);
+            let mut aside = p.as_os_str().to_owned();
+            aside.push(".unreadable");
+            let _ = std::fs::remove_file(PathBuf::from(aside));
+        }
+        if let Some(keys) = &self.keys {
+            let _ = keys.delete(KEY_NAME);
+        }
+        self.key = None;
+        self.counter = 0;
+    }
+}

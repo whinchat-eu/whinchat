@@ -35,6 +35,11 @@ pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
     /// Seconds the local time is ahead of UTC (negative west of it).
     fn utc_offset_secs(&self) -> i32;
+    /// The same at another moment (daylight saving changes); a clock that knows no zone
+    /// rules says the current offset for every moment.
+    fn utc_offset_at(&self, _ms: i64) -> i32 {
+        self.utc_offset_secs()
+    }
 }
 
 /// The real time; the zone offset comes from `offset` (the interface asks Qt).
@@ -90,7 +95,7 @@ pub struct Rule {
 fn parse_time(text: &str) -> Option<u16> {
     let (h, m) = text.trim().split_once(':')?;
     let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
-    (h < 24 && m < 60).then_some(h * 60 + m)
+    (h < 24 && m < 60).then(|| h * 60 + m)
 }
 
 fn time_text(minute: u16) -> String {
@@ -317,6 +322,8 @@ pub struct Incoming {
     /// The name of the conversation (or of the person in a direct chat).
     pub title: String,
     pub sender: String,
+    /// The writer's id in the account; `""` when the service gives none.
+    pub sender_id: String,
     pub text: String,
     /// A group or channel: the body says who wrote.
     pub group: bool,
@@ -330,6 +337,9 @@ pub struct Incoming {
     pub presence_dnd: bool,
     /// The area of the account; `None` for an account without one.
     pub area: Option<String>,
+    /// The message is an alarm (see `core::alarm`): it breaks through the mute of the
+    /// conversation, do not disturb, the pause, the quiet hours and a focus profile.
+    pub alarm: bool,
 }
 
 /// Why no notification is shown.
@@ -344,6 +354,8 @@ pub enum Skip {
     Presence,
     Paused,
     Schedule,
+    /// A focus profile holds it back.
+    Focus,
 }
 
 /// The text of a notification.
@@ -363,6 +375,8 @@ pub struct Notice {
     pub body: Body,
     pub account: String,
     pub conversation: String,
+    /// An alarm: shown even when the notifications are limited.
+    pub alarm: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,7 +387,7 @@ pub enum Out {
 }
 
 /// A notification with its final texts, as the sink gets it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Notification {
     pub id: String,
     pub title: String,
@@ -381,6 +395,10 @@ pub struct Notification {
     /// Where a click leads; both empty for the summary (it only shows the window).
     pub account: String,
     pub conversation: String,
+    /// An alarm: the desktop is asked to show it as urgent.
+    pub urgent: bool,
+    /// An alarm that may make a sound (the person chose it).
+    pub sound: bool,
 }
 
 /// The id of the notification of a conversation.
@@ -550,6 +568,8 @@ pub struct Notifier {
     pub hide_content: bool,
     /// The window is shown and in use.
     pub window_active: bool,
+    /// What the focus profile that is on holds back; `None` without one.
+    pub focus: Option<super::focus::Rules>,
     paused_until: Option<i64>,
     /// When the last notification of a conversation went out.
     last: HashMap<String, i64>,
@@ -573,6 +593,7 @@ impl Notifier {
             prefs,
             hide_content,
             window_active: false,
+            focus: None,
             paused_until: None,
             last: HashMap::new(),
             pending: BTreeMap::new(),
@@ -616,7 +637,7 @@ impl Notifier {
         if i.from_me {
             return Err(Skip::Own);
         }
-        if i.muted {
+        if i.muted && !i.alarm {
             return Err(Skip::Muted);
         }
         if i.blocked {
@@ -624,6 +645,19 @@ impl Notifier {
         }
         if i.viewed && self.window_active {
             return Err(Skip::Viewing);
+        }
+        let key = super::state::conv_key(&i.account, &i.conversation);
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|f| f.blocks(&i.account, area, &key, i.alarm))
+        {
+            return Err(Skip::Focus);
+        }
+        if i.alarm {
+            // Named by the person: it needs neither the mute of the conversation, nor the
+            // area's switch, the presence, the pause or the quiet hours.
+            return Ok(());
         }
         if !self.prefs.for_area(area).enabled {
             return Err(Skip::Disabled);
@@ -658,6 +692,7 @@ impl Notifier {
             body,
             account: i.account.clone(),
             conversation: i.conversation.clone(),
+            alarm: i.alarm,
         };
         if self
             .last
@@ -691,7 +726,8 @@ impl Notifier {
     }
 
     fn emit(&mut self, notice: Notice, now_ms: i64, out: &mut Vec<Out>) {
-        if self.sent.len() >= GLOBAL_MAX {
+        // An alarm is never folded into the summary.
+        if self.sent.len() >= GLOBAL_MAX && !notice.alarm {
             self.overflow += 1;
             return;
         }
@@ -734,6 +770,13 @@ impl Notifier {
             out.push(Out::Summary(std::mem::take(&mut self.overflow)));
         }
         out
+    }
+
+    /// The panic lock: every notice that waits is dropped, and the ids of those on screen are
+    /// handed out (the sink withdraws them).
+    pub fn take_all(&mut self) -> Vec<String> {
+        self.pending.clear();
+        std::mem::take(&mut self.shown).into_iter().collect()
     }
 
     /// The conversation was opened or read: drops what waits for it. `true` when it had a
@@ -1205,6 +1248,7 @@ mod tests {
             body: body.into(),
             account: "a".into(),
             conversation: "c".into(),
+            ..Notification::default()
         };
         sink.send(&n("x", "one"));
         sink.send(&n("y", "other"));
@@ -1231,5 +1275,13 @@ mod tests {
             offset: 3600,
         };
         assert_eq!(local_parts(c.now_ms(), c.utc_offset_secs()), (2, 10 * 60));
+    }
+
+    #[test]
+    fn a_time_far_out_of_range_is_refused_without_overflowing() {
+        for bad in ["65535:0", "24:00", "0:60", "1:65535", "-1:00", "x:y", "12"] {
+            assert_eq!(parse_time(bad), None, "{bad}");
+        }
+        assert_eq!(parse_time(" 22:30 "), Some(22 * 60 + 30));
     }
 }

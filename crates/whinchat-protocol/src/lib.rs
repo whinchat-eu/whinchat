@@ -12,6 +12,8 @@ pub mod event;
 pub mod filename;
 pub mod i18n;
 pub mod keybackup;
+#[cfg(unix)]
+pub mod layout;
 pub mod model;
 pub mod paths;
 pub mod privacy;

@@ -28,7 +28,33 @@ fn collect(dir: &Path, ext: &[&str], out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Where the build came from: a short commit id (or `WHINCHAT_BUILD_ID` from the environment),
+/// `unknown` without one. It only goes into an opt-in crash report.
+fn build_id() -> String {
+    println!("cargo:rerun-if-env-changed=WHINCHAT_BUILD_ID");
+    if let Ok(id) = std::env::var("WHINCHAT_BUILD_ID") {
+        let id: String = id
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(16)
+            .collect();
+        if !id.is_empty() {
+            return id;
+        }
+    }
+    std::process::Command::new("git")
+        .args(["rev-parse", "--short=12", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_hexdigit()))
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
 fn main() {
+    println!("cargo:rustc-env=WHINCHAT_BUILD_ID={}", build_id());
     println!("cargo:rerun-if-changed=qml");
     println!("cargo:rerun-if-changed=src/bridge");
     println!("cargo:rerun-if-changed=cpp");
@@ -62,11 +88,20 @@ fn main() {
         .include_dir("cpp")
         .cpp_file("cpp/webview_init.cpp")
         .files([
+            "src/bridge/ai.rs",
             "src/bridge/app.rs",
             "src/bridge/calendar.rs",
+            "src/bridge/contacts.rs",
+            "src/bridge/focus.rs",
+            "src/bridge/crashreports.rs",
+            "src/bridge/linkpreviews.rs",
             "src/bridge/models.rs",
             "src/bridge/messaging.rs",
             "src/bridge/notifications.rs",
+            "src/bridge/quick.rs",
+            "src/bridge/privlock.rs",
+            "src/bridge/pgp.rs",
+            "src/bridge/sched.rs",
         ])
         .build();
 }

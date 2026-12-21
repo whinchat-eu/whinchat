@@ -64,7 +64,7 @@ impl SystemKeyStore {
 
 /// Sets the platform's default credential store when nobody did yet (the
 /// backends do the same).
-fn init_store() -> bool {
+pub(crate) fn init_store() -> bool {
     static STORE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *STORE.get_or_init(|| {
         if keyring_core::get_default_store().is_some() {
@@ -120,6 +120,8 @@ impl KeyStore for SystemKeyStore {
 pub struct MemoryKeyStore {
     keys: Mutex<HashMap<String, KeyRecord>>,
     pub down: std::sync::atomic::AtomicBool,
+    /// How often a key was asked for (the panic lock tests).
+    loads: std::sync::atomic::AtomicUsize,
 }
 
 #[cfg(test)]
@@ -145,6 +147,10 @@ impl MemoryKeyStore {
         v
     }
 
+    pub fn loads(&self) -> usize {
+        self.loads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn counter(&self, account: &str) -> Option<u64> {
         self.keys
             .lock()
@@ -157,6 +163,7 @@ impl MemoryKeyStore {
 #[cfg(test)]
 impl KeyStore for MemoryKeyStore {
     fn load(&self, account: &str) -> Result<Option<KeyRecord>, KeyStoreError> {
+        self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.check()?;
         Ok(self
             .keys

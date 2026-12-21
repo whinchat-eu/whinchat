@@ -4,6 +4,11 @@
 //! The profile file: the server address of a signed-in profile, so the
 //! interface finds it again after a restart. No secret is in it; the app
 //! password and the login name are in the keyring.
+//!
+//! A profile has a folder of its own, `<config dir>/whinchat/talk/<profile>/`, with
+//! `profile.json` and the staging folder in it, so the sandbox of its host gets
+//! that folder and not the files of the other profiles (see `whinchat_protocol::layout`
+//! for the move from the shared folder of earlier versions).
 
 use std::fs;
 use std::io::Write;
@@ -41,8 +46,10 @@ pub fn default_dir() -> Option<PathBuf> {
     whinchat_protocol::paths::talk_dir()
 }
 
+/// The profile file of `profile` below the Talk folder `dir`.
 pub fn path(dir: &Path, profile: &str) -> PathBuf {
-    dir.join(format!("{profile}.json"))
+    dir.join(profile)
+        .join(whinchat_protocol::paths::PROFILE_FILE)
 }
 
 /// The server a profile was signed in on, when it has a (valid) file.
@@ -61,17 +68,17 @@ pub fn read_server(dir: &Path, profile: &str) -> Option<Server> {
     .ok()
 }
 
-/// The profiles that have a file, sorted.
+/// The profiles that have a file, sorted. A folder without the file is not one
+/// (the sandbox makes the folder before the profile is signed in); a link is
+/// never followed.
 pub fn list(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            (p.extension()? == "json").then(|| p.file_stem()?.to_str().map(str::to_string))?
-        })
-        .filter(|n| valid_name(n))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| valid_name(n) && path(dir, n).is_file())
         .collect();
     v.sort();
     v
@@ -92,6 +99,7 @@ impl Inner {
         let _ = write_private(dir, &self.profile, &json);
     }
 
+    /// Signing out: the file goes, the folder stays (the host runs in it).
     pub fn remove_profile(&self) {
         if let Some(dir) = &self.env.state_dir {
             remove_file(dir, &self.profile);
@@ -101,7 +109,18 @@ impl Inner {
 
 /// Deletes a profile's file; none is not an error.
 pub fn remove_file(dir: &Path, profile: &str) {
-    let _ = fs::remove_file(path(dir, profile));
+    if valid_name(profile) {
+        let _ = fs::remove_file(path(dir, profile));
+    }
+}
+
+/// Deletes everything of a profile in the Talk folder `dir`: its file and its
+/// staging folder, and the folder when the process may (a sandboxed host has rights
+/// in the folder, not on it; the interface removes the empty folder).
+pub fn remove_folder(dir: &Path, profile: &str) {
+    if valid_name(profile) {
+        whinchat_protocol::paths::clear_profile_folder(&dir.join(profile));
+    }
 }
 
 fn write_private(dir: &Path, profile: &str, text: &str) -> std::io::Result<()> {
@@ -109,8 +128,9 @@ fn write_private(dir: &Path, profile: &str, text: &str) -> std::io::Result<()> {
     dirs.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut dirs, 0o700);
-    dirs.create(dir)?;
-    let tmp = dir.join(format!("{profile}.json.tmp"));
+    let folder = dir.join(profile);
+    dirs.create(&folder)?;
+    let tmp = folder.join("profile.json.tmp");
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]

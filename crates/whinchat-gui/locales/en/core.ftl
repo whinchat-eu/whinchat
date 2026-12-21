@@ -41,3 +41,27 @@ attach-error-save = The file could not be saved. Check the free space and the fo
 attach-error-refused-up = The service refused this file. It may be too big or of a type that is not allowed.
 attach-error-refused-down = The service did not hand out this file. It may be too big.
 attach-error-off = Files are switched off for this account.
+
+error-policy-backend = Your organisation does not allow this kind of account.
+error-policy-server = Your organisation does not allow this server.
+error-policy-locked = This setting is managed by your organisation.
+error-policy-plugins = Your organisation does not allow plugins.
+error-policy-strict = Your organisation's policy has an error. No accounts can be added until it is fixed.
+error-policy-quantum = Your organisation requires quantum-safe connections, and this service cannot make one.
+
+## OpenPGP: reasons a message was not sent.
+
+error-pgp-disabled = OpenPGP is switched off, so this message was not sent.
+error-pgp-no-own-key = Not sent: you have no own OpenPGP key. Import one in the settings.
+error-pgp-no-recipients = Not sent: no one was chosen who can read the message. Open the OpenPGP button next to the message field.
+error-pgp-key-change = Not sent: a different key appeared for a recipient. Decide about it in the OpenPGP settings first.
+error-pgp-expired = Not sent: a key has expired.
+error-pgp-revoked = Not sent: a key was revoked.
+error-pgp-unknown-recipient = Not sent: a chosen key is no longer in the list.
+error-pgp-no-encryption-key = Not sent: a key cannot be used to encrypt.
+error-pgp-locked = Not sent: your key needs its passphrase or PIN. Enter it and send again.
+error-pgp-unavailable = Not sent: the OpenPGP keys are not available right now (locked, or the key store did not answer). Nothing is sent in the clear.
+error-pgp-too-large = Not sent: the message is too long to encrypt (at most 128 KiB).
+error-pgp-token = Not sent: the GnuPG agent or the token did not sign. Check that it is plugged in and unlocked.
+error-pgp-failed = Not sent: the message could not be encrypted.
+error-pgp-files = Files are not encrypted by OpenPGP, so none is sent in this conversation. Switch OpenPGP off here to send it.

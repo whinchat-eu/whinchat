@@ -11,6 +11,7 @@ Rectangle {
     signal settingsRequested
     signal accountsRequested(string accountId)
     signal splitRequested(string accountId, string convId)
+    signal laterRequested(string accountId, string convId, string title)
     signal messageRequested(string accountId, string convId, string messageId)
 
     readonly property alias conversationList: list
@@ -25,8 +26,14 @@ Rectangle {
     function openPresence() {
         presenceMenu.openMenu()
     }
+    function openFocus() {
+        focusMenu.openMenu()
+    }
+    signal focusSettingsRequested
+    signal contactRequested(string accountId, string name)
     function closePopups() {
         presenceMenu.closeMenu()
+        focusMenu.closeMenu()
     }
 
     color: Theme.sidebar
@@ -63,6 +70,12 @@ Rectangle {
             night: true
             visible: App.currentKey === "" || App.currentCapPresence
         }
+        FocusMenu {
+            id: focusMenu
+            night: true
+            Layout.fillWidth: true
+            onEditRequested: root.focusSettingsRequested()
+        }
         InputField {
             id: search
             glyph: "magnifying-glass"
@@ -86,6 +99,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             onOpened: (accountId, convId, messageId) => root.messageRequested(accountId, convId, messageId)
+            onContactRequested: (accountId, name) => root.contactRequested(accountId, name)
         }
         ConversationList {
             id: list
@@ -95,6 +109,7 @@ Rectangle {
             Layout.fillHeight: true
             onChosen: (accountId, convId) => root.chosen(accountId, convId)
             onSplitRequested: (accountId, convId) => root.splitRequested(accountId, convId)
+            onLaterRequested: (accountId, convId, title) => root.laterRequested(accountId, convId, title)
         }
         Rectangle {
             color: Theme.sidebarLine

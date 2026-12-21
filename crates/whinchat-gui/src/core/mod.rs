@@ -5,27 +5,47 @@
 //! callback fires. Nothing in here depends on Qt; everything is
 //! unit-testable.
 
+mod ai;
+mod alarm;
+mod applock;
+pub use ai::{AiCommand, AiConfig, AiView, SecretStore};
 mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
+pub mod contacts;
+pub mod crashreport;
 pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;
+mod focus;
 mod fsutil;
 mod hub;
 mod i18n;
+pub mod linkpreview;
 pub mod markdown;
 pub mod mention;
+pub mod netconf;
 pub mod notify;
 pub mod options;
+pub mod pgp;
 pub mod plugins;
+pub mod policy;
+mod privlock;
+pub use privlock::{KeyRotator, LockEvent, LockHook, PrivacyCommand, PrivacyView};
+mod privprefs;
 pub mod process;
+pub mod quick;
 pub mod rows;
+mod rules;
+mod sched;
+mod schedvault;
+pub mod support;
 pub use themes::builtin as builtin_theme;
 mod settings;
+mod shred;
 #[cfg(target_os = "linux")]
 pub mod sni;
 mod state;
@@ -36,6 +56,7 @@ mod suggest;
 #[cfg(test)]
 mod tests;
 mod themes;
+mod tracker;
 mod traffic;
 pub mod tray;
 mod trayicon;
@@ -75,6 +96,24 @@ impl Drop for Password {
 /// A user action. Never blocks; the work runs on the tokio runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// The proxy of the network settings (`mode`: `system`, `direct`, `manual`).
+    SetProxy {
+        mode: String,
+        url: String,
+        user: String,
+        password: Password,
+        no_proxy: String,
+    },
+    /// Adds the certificates of a PEM file as trusted authorities (besides the system's).
+    AddCaFile(String),
+    /// Removes an added authority by its fingerprint.
+    RemoveCa(String),
+    /// Writes the support bundle (no content, no secrets) into `folder`; server host
+    /// names only with `include_hosts`.
+    WriteSupportBundle {
+        folder: String,
+        include_hosts: bool,
+    },
     BeginSignIn {
         backend: String,
         kind: AccountKind,
@@ -218,6 +257,11 @@ pub enum Command {
     ClearCache(String),
     /// Deletes the caches of all accounts.
     ClearAllCaches,
+    /// Gives the cache and the drafts new encryption keys (re-encrypts them).
+    RotateKeys,
+    /// Asks for that at the next start (the panic lock sets it when it cannot rotate now).
+    #[allow(dead_code)] // sent by the panic lock
+    RotateKeysOnNextStart,
     /// Reads the cache numbers again (the settings page was opened).
     RefreshCache,
     /// The global search; `filters` is JSON, see `docs/gui-contract.md`.
@@ -243,6 +287,20 @@ pub enum Command {
     Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
+    /// The contact book, see [`ContactsCommand`].
+    Contacts(ContactsCommand),
+    /// Focus profiles and alarm mode, see [`FocusCommand`].
+    Focus(FocusCommand),
+    /// Reply later, bookmarks, text snippets and the command palette, see [`QuickCommand`].
+    Quick(QuickCommand),
+    /// The panic lock, its passphrase and the tracker remover, see [`PrivacyCommand`].
+    Privacy(PrivacyCommand),
+    /// Scheduled messages, see [`SchedCommand`].
+    Sched(SchedCommand),
+    /// The rules that filter incoming messages, see [`RulesCommand`].
+    Rules(RulesCommand),
+    /// The local translation and summary (off by default), see [`AiCommand`].
+    Ai(AiCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -349,6 +407,94 @@ pub enum MessageCommand {
     FlushDrafts,
 }
 
+/// A user action of the quick-access features (see `core::quick`, `docs/quick-access.md`).
+/// An empty `message` means the conversation itself. Everything stays on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuickCommand {
+    /// Marks a conversation "reply later". `when` is `10m`, `1h`, `3h`, `evening`, `tomorrow`,
+    /// `custom` (then `at_ms`) or `none` (a mark without a reminder).
+    LaterSet {
+        account: String,
+        conversation: String,
+        message: String,
+        when: String,
+        at_ms: i64,
+    },
+    /// Moves the reminder of a mark (`when` as above, not `none`).
+    LaterSnooze {
+        account: String,
+        conversation: String,
+        when: String,
+        at_ms: i64,
+    },
+    /// The mark goes: done.
+    LaterDone {
+        account: String,
+        conversation: String,
+    },
+    /// Bookmarks a message (or the conversation). The text and the sender are kept only
+    /// with `keep_copy`.
+    BookmarkSave {
+        account: String,
+        conversation: String,
+        message: String,
+        note: String,
+        tag: String,
+        keep_copy: bool,
+        text: String,
+        sender: String,
+        sent_ms: i64,
+    },
+    BookmarkUpdate {
+        id: String,
+        note: String,
+        tag: String,
+    },
+    /// Drops the kept copy of a bookmark, the reference stays.
+    BookmarkDropCopy(String),
+    BookmarkRemove(String),
+    /// Saves a snippet; an empty `id` adds one.
+    SnippetSave {
+        id: String,
+        name: String,
+        text: String,
+    },
+    SnippetRemove(String),
+    /// Reads snippets from the file the person chose (a path or a `file://` address).
+    SnippetImport(String),
+    /// Writes all snippets to the file the person chose.
+    SnippetExport(String),
+    /// Runs a command of the palette by its id.
+    RunCommand(String),
+    /// The person has read the last result.
+    DismissResult,
+}
+
+/// What the `Quick` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuickView {
+    /// `stored`, `memory`, `unreadable` or `rolled-back`: how the lists are kept.
+    pub status: String,
+    /// Grows whenever a list changed (bindings that call the lookup functions use it).
+    pub revision: i32,
+    /// `[{key, accountId, convId, message, title, accountName, accountColor, accountAbbr,
+    /// dueMs, due, createdMs, gone}]`, in the order of the view.
+    pub later_json: String,
+    /// `{conversationKey: "due" | "set"}` for the markers in the conversation list.
+    pub marks_json: String,
+    /// How many marks are due.
+    pub due_count: i32,
+    /// `[{id, name, text}]`, by name.
+    pub snippets_json: String,
+    /// The tags of the bookmarks.
+    pub tags_json: String,
+    pub bookmark_count: i32,
+    /// `{n, action, arg}`: the last command that is for the interface; `n` grows.
+    pub ui_action_json: String,
+    /// `{n, kind, ...}`: the result of the last import or export, or a refusal; `""` for none.
+    pub result_json: String,
+}
+
 /// A user action of the calendar (see `core::calendar`). Accounts are the ids of
 /// `AccountsModel`. Every kind of mirroring is off until the person switches it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -398,6 +544,213 @@ pub enum CalendarCommand {
     DismissEditResult,
 }
 
+/// A user action on the contact book (see `core::contacts`). `a`, `b` and `id` are the ids of
+/// the entries `ContactsView::json` lists. Nothing is merged unless one of these is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContactsCommand {
+    Merge {
+        a: String,
+        b: String,
+    },
+    /// Takes the identity at `part` out of a contact, with its own name and notes.
+    Unmerge {
+        id: String,
+        part: usize,
+    },
+    /// Gives every identity of a contact back.
+    SplitAll(String),
+    /// Makes a lone identity a contact of the book.
+    Keep(String),
+    Rename {
+        id: String,
+        name: String,
+    },
+    SetNotes {
+        id: String,
+        notes: String,
+    },
+    SetAvatar {
+        id: String,
+        avatar: String,
+    },
+    /// "Not the same person": the pair is not suggested again.
+    Dismiss {
+        a: String,
+        b: String,
+    },
+    ClearDismissed,
+}
+
+/// What the `Contacts` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContactsView {
+    /// `{"status","dismissed","entries","suggestions"}`, see `docs/gui-contract.md`.
+    pub json: String,
+    /// `stored`, `memory` or `unreadable`: how the book is kept.
+    pub status: String,
+}
+
+/// A user action on the focus profiles and the alarm mode (see `core::focus`, `core::alarm`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FocusCommand {
+    /// Starts a profile; `minutes` 0 uses the end the profile has. Ends the one that is on first
+    /// without putting the presences back in between.
+    Start {
+        id: String,
+        minutes: u32,
+    },
+    /// Ends the profile that is on and puts the presences back.
+    End,
+    /// Saves a profile (JSON); an empty or unknown `id` makes a new one.
+    Save(String),
+    Delete(String),
+    SetAlarmEnabled(bool),
+    SetAlarmSound(bool),
+    SetAlarmContact {
+        id: String,
+        on: bool,
+    },
+    SetAlarmSender {
+        account: String,
+        person: String,
+        name: String,
+        on: bool,
+    },
+    AddKeyword {
+        text: String,
+        whole_word: bool,
+    },
+    RemoveKeyword(usize),
+    /// Shows a test notification the way an alarm looks.
+    TestAlarm,
+}
+
+/// What the `Focus` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FocusView {
+    /// `[{"id","name","presence","accounts",...}]`, see `docs/gui-contract.md`.
+    pub profiles_json: String,
+    /// `null` or `{"id","name","startedMs","endMs","bySchedule","ending","policy","presence","results"}`.
+    pub active_json: String,
+    /// The alarm settings, as in `gui.json`.
+    pub alarm_json: String,
+    pub active_id: String,
+    pub active_name: String,
+    pub end_ms: i64,
+}
+
+/// What the person decides about a message whose time passed (or whose send is uncertain).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissedChoice {
+    /// Send it now.
+    SendNow,
+    /// Send it at this moment instead (milliseconds since the epoch).
+    Reschedule(i64),
+    /// Throw it away.
+    Discard,
+}
+
+/// A user action on scheduled messages (see `core::sched`). Ids are the ones `SchedView` gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchedCommand {
+    /// Keeps a message for later. `files` are paths or `file://` addresses; they are copied
+    /// into the sealed store. `token` comes back in `SchedView::result_json`.
+    Add {
+        token: String,
+        account: String,
+        conversation: String,
+        text: String,
+        picked_json: String,
+        reply_to: String,
+        files: Vec<String>,
+        due_ms: i64,
+    },
+    /// Another time (milliseconds since the epoch).
+    SetTime { id: String, due_ms: i64 },
+    /// Another text (only while nothing of the item went out).
+    SetText { id: String, text: String },
+    /// Send now.
+    SendNow { id: String },
+    /// Delete the item and its files.
+    Cancel { id: String },
+    /// The answer to the question about a missed time or an uncertain send.
+    Resolve { id: String, choice: MissedChoice },
+    /// The interface has read the result of the last `Add`.
+    ClearResult,
+}
+
+/// What the `Scheduler` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SchedView {
+    /// `[{"id","account","accountLabel","accountColor","conversation","title","text","dueMs",
+    /// "createdMs","phase","reason","progress","parts","replyTo","files":[{"name","size"}],
+    /// "editable"}]`; `phase` is `waiting`, `due`, `sending`, `missed`, `uncertain`, `failed`
+    /// or `cannot`.
+    pub items_json: String,
+    /// The items that wait for a decision (`missed`, `uncertain`), same shape.
+    pub missed_json: String,
+    /// `{"<account>|<conversation>": {"count","nextMs"}}`.
+    pub by_conv_json: String,
+    /// `stored`, `memory`, `unreadable` or `rolledback`: how the items are kept.
+    pub status: String,
+    /// `{"token","ok","id"}` or `{"token","ok":false,"error"}` of the last `Add`; `""` for none.
+    pub result_json: String,
+}
+
+/// A user action on the rules (see `core::rules`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RulesCommand {
+    /// Adds a rule or replaces the one with the same `id` (one rule as JSON, see
+    /// `docs/scheduling-rules.md`).
+    Save {
+        rule_json: String,
+    },
+    Delete {
+        id: String,
+    },
+    /// One place up or down.
+    Move {
+        id: String,
+        up: bool,
+    },
+    SetEnabled {
+        id: String,
+        on: bool,
+    },
+    /// Which of the recent messages the rule would catch; the answer is `RulesView::test_json`.
+    Test {
+        rule_json: String,
+    },
+    /// Writes the rules to this file (a path or a `file://` address).
+    Export {
+        path: String,
+    },
+    /// Reads rules from this file; `replace` drops the present ones first.
+    Import {
+        path: String,
+        replace: bool,
+    },
+    /// Forgets what rules did to conversations (area, order, mute).
+    ClearRoutes,
+    /// The interface has read the last answer.
+    ClearStatus,
+}
+
+/// What the `Rules` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RulesView {
+    /// `[{"id","name","enabled","match","conditions":[...],"actions":[...],"stop"}]`.
+    pub rules_json: String,
+    /// `{"op","ok","count","warnings"}` or `{"op","ok":false,"error","rule"}` of the last action.
+    pub status_json: String,
+    /// `{"ok","checked","matches":[{"account","sender","title","text"}]}` or an error.
+    pub test_json: String,
+    /// How many conversations a rule changed.
+    pub route_count: u32,
+    /// The rules file did not read and was moved aside (`rules.json.rejected`).
+    pub rejected: bool,
+}
+
 /// What the `Calendar` singleton shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CalendarView {
@@ -426,7 +779,7 @@ pub struct MessagingView {
     /// `[{"id","name","detail"}]` found for `people_query`.
     pub people_json: String,
     pub people_query: String,
-    /// `stored`, `memory` or `unreadable`: how the drafts are kept.
+    /// `stored`, `memory`, `unreadable` or `rolledback`: how the drafts are kept.
     pub drafts_status: String,
 }
 
@@ -576,6 +929,14 @@ pub struct Snapshot {
     pub plugins_enabled: bool,
     /// `{"available", "plugins": [...], "problems": [...]}`, see `docs/gui-contract.md`.
     pub plugins_json: String,
+    /// `{"present", "active", "files", "warnings", "locked", "rules"}`: the organisation's
+    /// policy, see `docs/gui-contract.md`.
+    pub policy_json: String,
+    /// `{"state": "idle|done|failed", "name"}` of the support bundle.
+    pub support_json: String,
+    /// `{"mode", "url", "user", "hasPassword", "noProxy", "ca", "error", "systemProxy"}` of the
+    /// network settings.
+    pub net_json: String,
     /// The newer version, `""` for none (or dismissed).
     pub update_version: String,
     /// The release page of `update_version`.
@@ -638,11 +999,23 @@ pub struct LocalPaths {
     pub cache_dir: Option<PathBuf>,
     /// `<data>/whinchat/drafts.bin`: the encrypted drafts; `delete_all` removes it.
     pub drafts: Option<PathBuf>,
+    /// `<data>/whinchat/contacts.bin`: the encrypted contact book; `delete_all` removes it.
+    pub contacts: Option<PathBuf>,
+    /// `<data>/whinchat/quick.bin`: the encrypted reply-later list, bookmarks and snippets;
+    /// `delete_all` removes it.
+    pub quick: Option<PathBuf>,
     /// `<data>/whinchat/plugins`: where the person puts plugins (never deleted by the program).
     pub plugin_dir: Option<PathBuf>,
     /// `<config>/plugin-state`: the plugin switch and the permission decisions; `delete_all`
     /// removes it.
     pub plugin_state: Option<PathBuf>,
+    /// The app folders (`<config>/whinchat`, `<data>/whinchat`) in which a copy of an old
+    /// folder layout may lie (`talk.pre-migration-1`, ...): `delete_all` removes those too.
+    pub layout_copies_in: Vec<PathBuf>,
+    /// `<config>/ai.json`: what the person chose for the local AI features; `delete_all` removes it.
+    pub ai_state: Option<PathBuf>,
+    /// `<data>/whinchat/models`: the downloaded translation models; `delete_all` removes it.
+    pub ai_models: Option<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -659,6 +1032,32 @@ fn whinchat_dir(xdg: Option<&str>, home: Option<&str>, fallback: &str) -> Option
 }
 
 impl LocalPaths {
+    /// The folder of the scheduled messages (`scheduled.bin` and `scheduled/`), beside the
+    /// drafts; `None` when the drafts are not stored.
+    pub fn sched_dir(&self) -> Option<PathBuf> {
+        self.drafts.as_ref()?.parent().map(PathBuf::from)
+    }
+
+    /// The rules file, beside `gui.json`.
+    pub fn rules_file(&self) -> Option<PathBuf> {
+        Some(self.settings.as_ref()?.parent()?.join("rules.json"))
+    }
+
+    /// What "Delete all local data" removes besides the other files: the scheduled messages
+    /// with their sealed files, the rules and the copy of a rejected rules file.
+    pub fn sched_doomed(&self) -> Vec<PathBuf> {
+        let mut v = Vec::new();
+        if let Some(d) = self.sched_dir() {
+            v.extend([d.join("scheduled.bin"), d.join("scheduled")]);
+        }
+        if let Some(r) = self.rules_file() {
+            let mut aside = r.as_os_str().to_owned();
+            aside.push(".rejected");
+            v.extend([r, PathBuf::from(aside)]);
+        }
+        v
+    }
+
     /// The places of a normal run, from the environment (`var` reads one
     /// variable): `gui.json` and its siblings in the config directory; the
     /// data, cache and state directories of Whinchat are deletable roots too.
@@ -686,7 +1085,15 @@ impl LocalPaths {
             // Not `accounts.json`: the corporate backend keeps its own list there.
             store: Some(dir.join("gui-accounts.json")),
             traffic: Some(dir.join("traffic.jsonl")),
-            extra: vec![dir.join("chat-names.json"), dir.join("plugin-state")],
+            extra: vec![
+                dir.join("chat-names.json"),
+                dir.join("plugin-state"),
+                // The network settings: the file and the added authorities.
+                dir.join("netconf.json"),
+                dir.join("trust"),
+                dir.join(linkpreview::SETTINGS_FILE),
+                dir.join(whinchat_crashreport::config::FILE),
+            ],
             contents: Vec::new(),
             settings: Some(settings),
             roots,
@@ -695,8 +1102,13 @@ impl LocalPaths {
             update_state: Some(dir.join("update-state.json")),
             cache_dir: None,
             drafts: None,
+            contacts: None,
+            quick: None,
             plugin_dir: None,
             plugin_state: Some(dir.join("plugin-state")),
+            layout_copies_in: Vec::new(),
+            ai_state: Some(dir.join("ai.json")),
+            ai_models: None,
         }
     }
 
@@ -720,7 +1132,17 @@ impl LocalPaths {
         }
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
+        self.contacts = data.as_ref().map(|d| d.join("contacts.bin"));
+        self.quick = data.as_ref().map(|d| d.join("quick.bin"));
+        self.extra
+            .extend(data.as_ref().map(|d| d.join(crashreport::REPORTS_DIR)));
         self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
+        self.ai_models = data.as_ref().map(|d| d.join("models"));
+        self.layout_copies_in.extend(
+            [dir("XDG_CONFIG_HOME", ".config"), data.clone()]
+                .into_iter()
+                .flatten(),
+        );
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));
@@ -777,6 +1199,19 @@ pub struct CoreConfig {
     pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
     /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
     pub plugins: Option<plugins::PluginsConfig>,
+    /// What the organisation allows and fixes; none by default (demo, tests).
+    pub policy: whinchat_policy::PolicyView,
+    /// The keyring, for the proxy credentials; `None` has none (demo, tests).
+    pub secrets: Option<Arc<dyn whinchat_protocol::secrets::SecretStore>>,
+    /// How `OpenPGP` key lookups are made and where the `GnuPG` agent is; `None` makes no
+    /// lookup and finds no agent (demo, tests).
+    pub pgp: Option<pgp::Wiring>,
+    /// Link previews on click; `None` has none (tests).
+    pub link_previews: Option<linkpreview::LinkPreviewsConfig>,
+    /// Crash reports (opt-in); `None` has none (demo, tests).
+    pub crash_reports: Option<Arc<crashreport::CrashService>>,
+    /// Plug-in points of the local AI features; `None` is a real run (tests hand in fakes).
+    pub ai: Option<AiConfig>,
 }
 
 /// See [`CoreConfig::staging`].

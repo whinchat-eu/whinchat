@@ -158,6 +158,8 @@ fn sandbox(args: &Args) -> Result<whinchat_sandbox::SandboxReport, String> {
         "matrix" => extra_ports.extend(whinchat_backend_matrix::stored_server_port(&args.profile)),
         _ => {}
     }
+    // The proxy of the network settings is the one more place this host connects to.
+    extra_ports.extend(whinchat_tls::netconf::NetConf::from_options(&args.options).proxy_port());
     let setup = whinchat_sandbox::HostSetup {
         backend: args.backend.clone(),
         server: args.options.get(whinchat_protocol::option::SERVER).cloned(),
@@ -218,6 +220,9 @@ fn main() -> ExitCode {
     };
     eprintln!("whinchat-host: {}", report.summary());
     install_secret_store(args.secret_fd);
+    if matches!(args.mode, Mode::Serve { .. }) {
+        apply_network_settings(&args.options);
+    }
     let Some(factory) = registry(&args.backend) else {
         eprintln!("whinchat-host: unknown backend");
         return ExitCode::from(2);
@@ -237,6 +242,33 @@ fn main() -> ExitCode {
             }
         },
         Mode::Serve { fd } => serve(factory, &args, fd, report),
+    }
+}
+
+/// The own CAs and the proxy of the network settings (`whinchat_tls::netconf`) for
+/// every client this process builds from now on: the roots are added to the system's,
+/// the proxy goes into the environment the HTTP clients read. The credentials come from
+/// the secret store, never from the command line.
+#[cfg(unix)]
+fn apply_network_settings(options: &BTreeMap<String, String>) {
+    use whinchat_tls::netconf::{NetConf, PROXY_SECRET_KEY, ProxyMode};
+    let net = NetConf::from_options(options);
+    whinchat_tls::netconf::set_extra_roots(net.extra_roots.clone());
+    let credentials = matches!(net.proxy, ProxyMode::Manual { auth: true, .. })
+        .then(|| {
+            whinchat_protocol::secrets::Entry::open(PROXY_SECRET_KEY)
+                .and_then(|e| e.get().ok().flatten())
+                .map(whinchat_protocol::secrets::SecretValue::into_string)
+        })
+        .flatten();
+    for (name, value) in net.env(credentials.as_deref()) {
+        // SAFETY: still single-threaded here (the runtime starts after this).
+        unsafe {
+            match value {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+        }
     }
 }
 

@@ -1,0 +1,2 @@
+{"version":1,"enabled":true,"sound":true,"contacts":["c:1"],"senders":[{"account":"corp:alpha","person":"u1","name":"Alex Example"}],"keywords":[{"text":"urgent","wholeWord":true}],"profiles":[{"id":"work","name":"Deep work","presence":"busy","policy":"alarm","autoEndMinutes":30,"muteAccounts":["corp:alpha"],"schedule":[{"days":[1,2,3],"start":"09:00","end":"12:00"}]}]}
+This is URGENT, please call

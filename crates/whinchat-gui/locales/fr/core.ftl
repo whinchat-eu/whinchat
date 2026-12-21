@@ -43,3 +43,27 @@ attach-error-save = Le fichier n'a pas pu être enregistré. Vérifiez l'espace 
 attach-error-refused-up = Le service a refusé ce fichier. Il est peut-être trop gros ou d'un type non autorisé.
 attach-error-refused-down = Le service n'a pas fourni ce fichier. Il est peut-être trop gros.
 attach-error-off = Les fichiers sont désactivés pour ce compte.
+
+error-policy-backend = Votre organisation n'autorise pas ce type de compte.
+error-policy-server = Votre organisation n'autorise pas ce serveur.
+error-policy-locked = Ce réglage est géré par votre organisation.
+error-policy-plugins = Votre organisation n'autorise pas les modules externes.
+error-policy-strict = La politique de votre organisation contient une erreur. Aucun compte ne peut être ajouté tant qu'elle n'est pas corrigée.
+error-policy-quantum = Votre organisation exige des connexions résistantes aux ordinateurs quantiques, et ce service ne peut pas en établir.
+
+## Machine translated: OpenPGP, raisons pour lesquelles un message n'a pas été envoyé.
+
+error-pgp-disabled = OpenPGP est désactivé, le message n'a donc pas été envoyé.
+error-pgp-no-own-key = Non envoyé : vous n'avez pas de clé OpenPGP personnelle. Importez-en une dans les réglages.
+error-pgp-no-recipients = Non envoyé : personne n'a été choisi pour lire le message. Ouvrez le bouton OpenPGP à côté du champ de message.
+error-pgp-key-change = Non envoyé : une autre clé est apparue pour un destinataire. Décidez-en d'abord dans les réglages OpenPGP.
+error-pgp-expired = Non envoyé : une clé a expiré.
+error-pgp-revoked = Non envoyé : une clé a été révoquée.
+error-pgp-unknown-recipient = Non envoyé : une clé choisie n'est plus dans la liste.
+error-pgp-no-encryption-key = Non envoyé : une clé ne peut pas servir à chiffrer.
+error-pgp-locked = Non envoyé : votre clé a besoin de sa phrase secrète ou de son code PIN. Saisissez-la et renvoyez.
+error-pgp-unavailable = Non envoyé : les clés OpenPGP ne sont pas disponibles pour le moment (verrouillées, ou le trousseau n’a pas répondu). Rien n’est envoyé en clair.
+error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré (128 Kio au plus).
+error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifiez qu'il est branché et déverrouillé.
+error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.
+error-pgp-files = Les fichiers ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactivez OpenPGP ici pour l'envoyer.

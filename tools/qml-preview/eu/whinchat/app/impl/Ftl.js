@@ -51,5 +51,5 @@ function format(messages, key, args) {
         }
         text = text.replace(sel[0], chosen !== null ? chosen : fallback)
     }
-    return text.replace(/\{\s*\$(\w+)\s*\}/g, (_, name) => String(args[name]))
+    return text.replace(/\{\s*\$(\w+)\s*\}/g, (_, name) => String(args[name])).trim()
 }

@@ -1,0 +1,111 @@
+# Contacts, focus profiles and alarm mode
+
+Three front end features that work across all accounts. They live in the core of the
+front end (`crates/whinchat-gui/src/core/`: `contacts/`, `focus.rs`, `alarm.rs`,
+`hub/contactbook.rs`, `hub/focusmode.rs`); the backends know nothing about them. Nothing here
+is uploaded, synced between devices or written back to a service.
+
+## Unified contacts
+
+One person often has an account on several services. The contact book lets you treat them as
+one contact (name, colour, notes) and see all their accounts and conversations in one place.
+
+- **Where.** The contacts button in the rail, Ctrl+Shift+C, or "Show contact" in the menu of a
+  message of somebody else (it opens the contact of the writer).
+- **Where the people come from.** Direct chats (one person per conversation) and the writers
+  seen in conversations that are open. No backend is asked for its whole address book. An
+  address or a number is shown only where a backend already exposes it.
+- **Merging is always your decision.** "Join with …" on a contact, or "Join" on a suggestion.
+  Nothing is joined by itself, ever.
+- **Suggestions** are hints in their own tab: the same name, the same address or number (where a
+  backend exposes one), a similar user name or a similar name, only between *different*
+  accounts. "Not the same person" remembers the pair (it is not suggested again; "Show the
+  dismissed suggestions again" brings them back). A merge clears the dismissals inside it.
+- **Unmerge is lossless.** "Separate" gives one account back with the name and the notes it had
+  before it was joined; "Separate all" dissolves the contact. Nothing else changes.
+- **Open conversation** per account goes to the conversation of that account.
+- **Search and mentions.** The unified list also feeds the people search of the mention
+  completion (so it finds a person by any of their names, also where a backend has no people
+  search). Messages in the global search are unchanged.
+
+### Storage
+
+`<data>/whinchat/contacts.bin`, encrypted like the drafts: XChaCha20-Poly1305, a random data key
+that lives in the keyring entry `cache:contacts-v1`, the file magic `WCCONTA1` as associated
+data, written atomically with mode 0600. Without a keyring the book stays in memory only (the
+dialog says so) and is lost on exit. The file holds only what you made: the contacts you
+joined, renamed, coloured or annotated, and the dismissed pairs; a person you did not touch is
+not stored. It is removed by "Delete all local data"; signing out of an account removes that
+account's identities from the book. It is **not** part of the settings export (the export lists
+allowed keys only; a test checks it).
+
+## Focus profiles
+
+A profile is a named set of choices:
+
+- a **status** to show (available, busy, do not disturb, away, be right back, or "do not change
+  my status") on all or on chosen accounts,
+- what is **muted** while it runs: accounts, areas, single conversations,
+- what may still **notify**: all (except the muted), only alarm contacts and keywords, or
+  nothing at all (not even the alarm),
+- an optional **auto end** after N minutes,
+- an optional weekly **schedule** (days and times, local time, same editor as the notification
+  schedule of an area).
+
+A profile starts by hand (sidebar menu under the own status, tray menu, Ctrl+Shift+F which ends
+the running profile or opens the menu, or the settings page) or by its schedule when you wrote
+one. Without a schedule it never starts by itself.
+
+### The status, and what is skipped
+
+The status goes out through the same path as the status you set by hand, only to accounts
+
+- whose service has a status feature (capability `presence`),
+- where the "Status" feature is not switched off in the account's data sheet (privacy), and
+- that are not blocked.
+
+Every skipped account is listed with its reason on the profile card ("This service has no
+status", "Status is switched off for this account", "Account is blocked"). An account that is
+not connected yet is retried every few seconds while the profile runs.
+
+### Ending restores the previous status
+
+On start the app notes, per account, the status you had set by hand in Whinchat (or "automatic",
+which gives control back to the service). Ending the profile - by hand, by the timer, by its
+schedule or when the app starts and finds one that ran out - puts exactly that back. If you
+change the status by hand while a profile runs, the new status is what is restored. A status
+that was set elsewhere (another device) is not known to Whinchat and is not restored; the service
+decides then.
+
+The running profile survives a restart (the state is in the settings file); a profile whose end
+passed while the app was closed is ended at the next start.
+
+Profiles are stored in `gui.json` (the normal settings file) and are **not** part of the settings
+export or import.
+
+## Alarm mode
+
+Off by default. When on, only what you add breaks through:
+
+- **contacts** (a unified contact, so every account of it) and single **accounts of a person**,
+- **keywords**: plain words, case-insensitive, optionally whole word only. No patterns or regular
+  expressions (the text is only searched; the first 16 KiB of a message at most).
+
+A message that matches notifies with the title "Alarm: …" and, if you chose so, asks the desktop
+for an alarm sound and urgent priority (whether it sounds is up to the desktop). It breaks
+through: do not disturb status, muted conversations and areas, areas switched off, notification
+schedules and quiet hours, the pause, and focus profiles - except a profile with notifications
+"None". It does **not** break through for the conversation you are looking at, for blocked
+accounts or for your own messages. The setting "no message text in notifications" still applies
+(the alarm shows only the title then). "Test alarm" shows one test notification the same way.
+
+Matching is a pure function (`core/alarm.rs`) with fixed limits (200 contacts, 200 senders, 50
+keywords of 64 characters). Fuzz targets: `gui_alarm_focus` and `contact_book`.
+
+## Privacy summary
+
+| What | Where | Leaves the device |
+| --- | --- | --- |
+| Contact book | `contacts.bin`, encrypted | never |
+| Focus profiles, alarm settings | `gui.json` | never (only the chosen status goes out, as when set by hand) |
+| Suggestions | computed in memory | never |

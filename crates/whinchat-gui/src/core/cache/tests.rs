@@ -11,7 +11,7 @@ use whinchat_protocol::{
 use super::*;
 use crate::core::settings::temp_dir;
 
-const DAY: i64 = DAY_MS;
+const DAY: i64 = 86_400_000;
 const T0: i64 = 2_000 * DAY;
 
 struct Rig {
@@ -34,6 +34,20 @@ impl Rig {
         self.open_with(DEFAULT_MAX_INDEXED)
     }
 
+    /// A cache under an organisation's limit (days).
+    fn open_limited(&self, max_days: u32) -> Cache {
+        let clock = self.clock.clone();
+        let c = Cache::new(Config {
+            dir: self.dir.clone(),
+            keys: self.keys.clone(),
+            clock: Arc::new(move || clock.load(Ordering::SeqCst)),
+            max_indexed: DEFAULT_MAX_INDEXED,
+            max_days: Some(max_days),
+        });
+        c.load_all();
+        c
+    }
+
     fn open_with(&self, max: usize) -> Cache {
         let clock = self.clock.clone();
         let c = Cache::new(Config {
@@ -41,6 +55,7 @@ impl Rig {
             keys: self.keys.clone(),
             clock: Arc::new(move || clock.load(Ordering::SeqCst)),
             max_indexed: max,
+            max_days: None,
         });
         c.load_all();
         c
@@ -473,6 +488,96 @@ fn retention_prunes_with_the_injected_clock_and_stays_pruned() {
     assert!(texts(&rig.open(), "a:1", "c").is_empty());
 }
 
+const HOUR: i64 = 3_600_000;
+
+#[test]
+fn the_short_periods_remove_messages_when_the_clock_passes_them() {
+    for (retention, period) in [
+        (Retention::Hour1, HOUR),
+        (Retention::Day1, DAY),
+        (Retention::Days90, 90 * DAY),
+    ] {
+        let rig = Rig::new(&format!("cache-period-{period}"));
+        let c = rig.open();
+        c.set_retention("a:1", retention);
+        c.store_messages(
+            "a:1",
+            &[
+                msg("m1", "c", "first", T0 - period / 2),
+                msg("m2", "c", "second", T0 - period / 4),
+            ],
+        );
+        assert_eq!(texts(&c, "a:1", "c"), ["first", "second"]);
+        // Just before the first one is due: still there. The sweep runs on every tick.
+        rig.set_time(T0 + period / 2 - 1);
+        c.tick();
+        assert_eq!(texts(&c, "a:1", "c"), ["first", "second"], "{retention:?}");
+        rig.set_time(T0 + period / 2 + 1);
+        c.tick();
+        assert_eq!(texts(&c, "a:1", "c"), ["second"], "{retention:?}");
+        // The search index is purged with it.
+        let found = c.search("first", &Filters::default(), 10).0;
+        assert!(found.hits.is_empty(), "{retention:?}: still found");
+        rig.set_time(T0 + 2 * period);
+        c.tick();
+        assert!(texts(&c, "a:1", "c").is_empty());
+        assert_eq!(c.indexed(), 0);
+    }
+}
+
+#[test]
+fn expired_messages_leave_the_disk_and_the_old_files_are_gone() {
+    let rig = Rig::new("cache-expire-disk");
+    let c = rig.open();
+    c.set_retention("a:1", Retention::Day1);
+    let marker = "needle-text-that-must-not-stay";
+    c.store_messages("a:1", &[msg("m1", "c", marker, T0 - HOUR)]);
+    c.store_messages("a:1", &[msg("m2", "c", "later", T0)]);
+    let before = rig.segments("a:1");
+    assert!(!before.is_empty());
+    rig.set_time(T0 + DAY);
+    c.tick();
+    assert_eq!(texts(&c, "a:1", "c"), ["later"]);
+    // The files were rewritten: none of the old file names is left.
+    for old in &before {
+        assert!(!old.exists(), "{old:?} was not removed");
+    }
+    assert!(!rig.segments("a:1").is_empty());
+    drop(c);
+    assert_eq!(texts(&rig.open(), "a:1", "c"), ["later"]);
+}
+
+#[test]
+fn locking_drops_the_keys_and_the_index_and_unlocking_brings_them_back() {
+    let rig = Rig::new("cache-lock");
+    let c = rig.open();
+    c.set_retention("a:1", Retention::Forever);
+    c.store_messages("a:1", &[msg("m1", "c", "kept apart", T0)]);
+    assert_eq!(c.indexed(), 1);
+    c.set_locked(true);
+    // Nothing is served and nothing is stored while the lock is on.
+    assert!(texts(&c, "a:1", "c").is_empty());
+    assert_eq!(
+        c.store_messages("a:1", &[msg("m2", "c", "while locked", T0)]),
+        0
+    );
+    c.lock_keys();
+    assert!(c.is_locked());
+    assert_eq!(c.indexed(), 0);
+    assert!(c.search("kept", &Filters::default(), 10).0.hits.is_empty());
+    let loads = rig.keys.loads();
+    // Unlock: the key is read from the keyring again and the index is rebuilt.
+    let (tx, rx) = std::sync::mpsc::channel();
+    c.unlock(move || {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    assert!(!c.is_locked());
+    assert!(rig.keys.loads() > loads, "the key was not read again");
+    assert_eq!(texts(&c, "a:1", "c"), ["kept apart"]);
+    assert_eq!(c.indexed(), 1);
+}
+
 #[test]
 fn the_default_is_30_days_and_forever_keeps_everything() {
     let rig = Rig::new("cache-default");
@@ -760,4 +865,181 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
     // Generous bounds: this also runs in a debug build on a busy machine.
     assert!(build.as_secs() < 120, "{build:?}");
     assert!(worst.as_millis() < 2000, "{worst:?}");
+}
+
+// ---- key rotation ----
+
+fn key_of(rig: &Rig, account: &str) -> KeyRecord {
+    rig.keys.load(account).unwrap().unwrap()
+}
+
+/// Reads the log of an account under `key`: how many frames open.
+fn frames_under(rig: &Rig, account: &str, key: &DataKey) -> usize {
+    let (_, report) = segment::AccountStore::open(
+        &rig.dir.join(encode_name(account)),
+        account,
+        key.clone(),
+        &mut |_| {},
+    )
+    .unwrap();
+    report.good
+}
+
+fn filled(rig: &Rig) -> Cache {
+    let c = rig.open();
+    c.store_messages(
+        "a:1",
+        &[
+            msg("1", "c", "alpha rotation word", T0 - 2000),
+            msg("2", "c", "beta", T0 - 1000),
+        ],
+    );
+    c.store_conversations("a:1", &[conv("c", "Team")]);
+    c.store_messages("b:2", &[msg("9", "d", "gamma other account", T0)]);
+    c.checkpoint();
+    c
+}
+
+fn no_leftovers(rig: &Rig) {
+    assert!(!rig.dir.join(JOURNAL_FOR_TESTS).exists(), "journal");
+    assert!(!rig.dir.join(".rotation").exists(), "work folder");
+    assert_eq!(
+        rig.keys.accounts(),
+        ["a:1", "b:2"],
+        "only the account keys are left"
+    );
+}
+
+const JOURNAL_FOR_TESTS: &str = "rotation.journal";
+
+#[test]
+fn rotation_gives_new_keys_and_the_old_ones_open_nothing() {
+    let rig = Rig::new("cache-rotate");
+    let c = filled(&rig);
+    let (old_a, old_b) = (key_of(&rig, "a:1"), key_of(&rig, "b:2"));
+    assert!(frames_under(&rig, "a:1", &old_a.key) > 0);
+    let report = c.rotate_keys().unwrap();
+    assert_eq!((report.rotated, report.skipped), (2, 0));
+    no_leftovers(&rig);
+    let (new_a, new_b) = (key_of(&rig, "a:1"), key_of(&rig, "b:2"));
+    assert_ne!(old_a.key.to_hex().as_str(), new_a.key.to_hex().as_str());
+    assert_ne!(old_b.key.to_hex().as_str(), new_b.key.to_hex().as_str());
+    // The old key opens nothing any more; the new one opens everything.
+    assert_eq!(frames_under(&rig, "a:1", &old_a.key), 0);
+    assert!(frames_under(&rig, "a:1", &new_a.key) >= 2);
+    // A wrong key (the other account's) does not open it either.
+    assert_eq!(frames_under(&rig, "a:1", &new_b.key), 0);
+    // The counter never went down.
+    assert!(new_a.counter >= old_a.counter);
+    // Search works at once and after a restart; new records go in under the new key.
+    let found = |c: &Cache, q: &str| c.search(q, &Filters::default(), 10).0.hits.len();
+    assert_eq!(found(&c, "rotation"), 1);
+    c.store_messages("a:1", &[msg("3", "c", "delta after rotation", T0 + 1)]);
+    c.checkpoint();
+    drop(c);
+    let again = rig.open();
+    assert_eq!(
+        texts(&again, "a:1", "c"),
+        ["alpha rotation word", "beta", "delta after rotation"]
+    );
+    assert_eq!(texts(&again, "b:2", "d"), ["gamma other account"]);
+    assert_eq!(found(&again, "rotation"), 2);
+    assert_eq!(
+        again.status(&["a:1".into(), "b:2".into()])["a:1"].state,
+        "ok"
+    );
+    assert_eq!(again.conversations("a:1")[0].title, "Team");
+    // The files hold no plain text.
+    for p in rig.segments("a:1") {
+        let raw = std::fs::read(p).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("alpha"));
+    }
+}
+
+#[test]
+fn a_crash_at_any_step_of_a_rotation_loses_nothing_and_leaves_no_litter() {
+    let mut finished = false;
+    for steps in 0..40 {
+        let rig = Rig::new(&format!("cache-rotate-crash-{steps}"));
+        let c = filled(&rig);
+        let before = (key_of(&rig, "a:1"), key_of(&rig, "b:2"));
+        let result = c.rotate_keys_crashing_after(steps);
+        drop(c); // the program ends here
+        // The next start finishes or takes back the rotation.
+        let again = rig.open();
+        let who = format!("crash after {steps} steps");
+        assert_eq!(
+            texts(&again, "a:1", "c"),
+            ["alpha rotation word", "beta"],
+            "{who}"
+        );
+        assert_eq!(texts(&again, "b:2", "d"), ["gamma other account"], "{who}");
+        assert_eq!(again.status(&["a:1".into()])["a:1"].state, "ok", "{who}");
+        no_leftovers(&rig);
+        // Whatever happened, the key in the keyring opens the files (and the other way round).
+        let now = key_of(&rig, "a:1");
+        assert!(frames_under(&rig, "a:1", &now.key) >= 2, "{who}");
+        if result.is_ok() {
+            finished = true;
+            assert_ne!(before.0.key.to_hex().as_str(), now.key.to_hex().as_str());
+            break;
+        }
+        // And it can be rotated again.
+        again.rotate_keys().unwrap();
+        no_leftovers(&rig);
+    }
+    assert!(finished, "the loop covers every step of a rotation");
+}
+
+#[test]
+fn an_unreachable_keyring_stops_a_rotation_and_changes_nothing() {
+    let rig = Rig::new("cache-rotate-nokeyring");
+    let c = filled(&rig);
+    let before = key_of(&rig, "a:1");
+    rig.keys.down.store(true, Ordering::SeqCst);
+    assert_eq!(c.rotate_keys(), Err(RotateError::Failed));
+    rig.keys.down.store(false, Ordering::SeqCst);
+    assert_eq!(
+        key_of(&rig, "a:1").key.to_hex().as_str(),
+        before.key.to_hex().as_str()
+    );
+    assert_eq!(texts(&c, "a:1", "c").len(), 2);
+    no_leftovers(&rig);
+}
+
+#[test]
+fn forgetting_the_memory_empties_the_index_and_the_next_load_brings_it_back() {
+    let rig = Rig::new("cache-forget");
+    let c = filled(&rig);
+    let found = |c: &Cache| c.search("rotation", &Filters::default(), 10).0.hits.len();
+    assert_eq!(found(&c), 1);
+    c.forget_memory();
+    assert_eq!((found(&c), c.indexed()), (0, 0));
+    // The files and the keys are untouched; the keyring opens them again.
+    c.load_all();
+    assert_eq!(found(&c), 1);
+    assert_eq!(texts(&c, "b:2", "d"), ["gamma other account"]);
+}
+
+#[test]
+fn an_organisations_limit_caps_the_choice_and_what_was_chosen_before() {
+    let rig = Rig::new("cache-limit");
+    let c = rig.open();
+    c.set_retention("a:1", Retention::Forever);
+    assert_eq!(c.retention("a:1"), Retention::Forever);
+    drop(c);
+    // The limit applies to a choice that was made before it...
+    let c = rig.open_limited(30);
+    assert_eq!(c.retention("a:1"), Retention::Days30);
+    // ...and to the next choice.
+    c.set_retention("a:1", Retention::Year);
+    assert_eq!(c.retention("a:1"), Retention::Days30);
+    c.set_retention("a:1", Retention::Days7);
+    assert_eq!(c.retention("a:1"), Retention::Days7);
+    drop(c);
+    // Below 7 days the shorter steps are left; at 0 days the cache is off.
+    assert_eq!(rig.open_limited(3).retention("a:1"), Retention::Day1);
+    assert_eq!(rig.open_limited(0).retention("a:1"), Retention::Off);
+    // Without the limit the person's own setting is back.
+    assert_eq!(rig.open().retention("a:1"), Retention::Days7);
 }

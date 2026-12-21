@@ -26,6 +26,19 @@ struct Doc {
     msg: CachedMsg,
 }
 
+impl Drop for Doc {
+    /// The text of a removed message does not stay behind in freed memory.
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.msg.text.zeroize();
+        self.msg.sender.zeroize();
+        self.msg.sender_id.zeroize();
+        self.msg.id.zeroize();
+        self.msg.conv.zeroize();
+        self.msg.attachments.iter_mut().for_each(Zeroize::zeroize);
+    }
+}
+
 /// The filters of a search. Empty or `None` means no restriction.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filters {
@@ -169,6 +182,19 @@ pub struct Index {
     max_docs: usize,
 }
 
+impl Drop for Index {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        // The words are in plain text; the documents wipe themselves (`Doc`).
+        for (mut word, _) in std::mem::take(&mut self.postings) {
+            word.zeroize();
+        }
+        for ((_, mut id), _) in std::mem::take(&mut self.lookup) {
+            id.zeroize();
+        }
+    }
+}
+
 /// The document lists of one query term: (all that match, those that match exactly).
 type TermLists<'a> = Vec<(Cow<'a, [u32]>, &'a [u32])>;
 
@@ -181,6 +207,11 @@ pub enum Change {
 }
 
 impl Index {
+    #[allow(dead_code)] // used by `Cache::forget_memory`, which the panic lock calls
+    pub fn max_docs(&self) -> usize {
+        self.max_docs
+    }
+
     pub fn new(max_docs: usize) -> Self {
         Self {
             accounts: Vec::new(),
@@ -195,6 +226,16 @@ impl Index {
             live: 0,
             stale: 0,
             max_docs: max_docs.max(1),
+        }
+    }
+
+    /// Overwrites the texts of all messages held (before the index is dropped).
+    pub fn scrub(&mut self) {
+        use zeroize::Zeroize;
+        for doc in self.docs.iter_mut().flatten() {
+            doc.msg.text.zeroize();
+            doc.msg.sender.zeroize();
+            doc.msg.attachments.iter_mut().for_each(Zeroize::zeroize);
         }
     }
 

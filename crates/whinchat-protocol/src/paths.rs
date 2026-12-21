@@ -10,14 +10,20 @@
 //! |------------|------------------------------|-----------------------------------------------|
 //! | `corp`     | config of a profile          | `<config>/whinchat[/profiles/<p>]`            |
 //! | `corp`     | staging                      | `<config>/whinchat[/profiles/<p>]/staging`    |
-//! | `talk`     | profile files                | `<config>/whinchat/talk/<p>.json`             |
-//! | `talk`     | staging                      | `<config>/whinchat/talk/staging/<p>`          |
-//! | `matrix`   | profile files                | `<config>/whinchat/matrix/<p>.json`           |
-//! | `matrix`   | stores and staging           | `<data>/whinchat/matrix/<p>`, `.../staging/<p>` |
-//! | `telegram` | markers and databases        | `<data>/whinchat/telegram/<p>.json`           |
-//! | `telegram` | staging                      | `<data>/whinchat/staging/<p>`                 |
+//! | `talk`     | profile file                 | `<config>/whinchat/talk/<p>/profile.json`     |
+//! | `talk`     | staging                      | `<config>/whinchat/talk/<p>/staging`          |
+//! | `matrix`   | profile file                 | `<config>/whinchat/matrix/<p>/profile.json`   |
+//! | `matrix`   | store and staging            | `<data>/whinchat/matrix/<p>`, `.../<p>/staging` |
+//! | `telegram` | marker                       | `<data>/whinchat/telegram/<p>/profile.json`   |
+//! | `telegram` | database and staging         | `<data>/whinchat/telegram/<p>/db`, `.../staging` |
+//!
+//! Talk, Matrix and Telegram keep everything of one profile in one folder of its
+//! own below the folder of the backend (`<backend>/<p>`), so the sandbox of a host
+//! can give it exactly that folder and no other profile's (see `layout` for the
+//! move from the shared layout of earlier versions).
 
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
@@ -28,6 +34,10 @@ pub const APP_DIR: &str = "whinchat";
 /// The folder below a profile's folder that holds the files a front end
 /// copies there before it sends them by path.
 pub const STAGING_DIR: &str = "staging";
+
+/// The file in a Talk, Matrix or Telegram profile's folder that says the profile
+/// was signed in (the server address; no secret).
+pub const PROFILE_FILE: &str = "profile.json";
 
 /// The longest profile name accepted.
 pub const MAX_PROFILE_LEN: usize = 64;
@@ -114,28 +124,64 @@ pub fn telegram_root() -> Option<PathBuf> {
     project().map(|d| d.data_dir().to_path_buf())
 }
 
+/// Deletes what is in a profile's folder, and the folder if the process may
+/// (a host has rights below the folder, not on the folder itself). A link is
+/// removed, never followed. Errors are not reported: what cannot go is left.
+pub fn clear_profile_folder(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => {
+                    let _ = fs::remove_dir_all(&p);
+                }
+                _ => {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir(dir);
+}
+
 // ---- staging ----
 
+/// The folder of one profile of Talk, Matrix or Telegram below the backend's
+/// folder `dir`: `<dir>/<profile>`. `None` for a name that is not a profile's.
+#[must_use]
+pub fn file_profile_dir_in(dir: &Path, profile: &str) -> Option<PathBuf> {
+    valid_file_profile_name(profile).then(|| dir.join(profile))
+}
+
 /// The staging folder of a Talk profile below the Talk folder `dir`:
-/// `<dir>/staging/<profile>`. `None` for a name that is not a profile's.
+/// `<dir>/<profile>/staging`. `None` for a name that is not a profile's.
 #[must_use]
 pub fn talk_staging_in(dir: &Path, profile: &str) -> Option<PathBuf> {
-    valid_file_profile_name(profile).then(|| dir.join(STAGING_DIR).join(profile))
+    file_profile_dir_in(dir, profile).map(|d| d.join(STAGING_DIR))
 }
 
 /// The staging folder of a Matrix profile below the Matrix data folder `data`:
-/// `<data>/staging/<profile>`. `None` for a name that is not a profile's.
+/// `<data>/<profile>/staging`. `None` for a name that is not a profile's.
 #[must_use]
 pub fn matrix_staging_in(data: &Path, profile: &str) -> Option<PathBuf> {
-    valid_file_profile_name(profile).then(|| data.join(STAGING_DIR).join(profile))
+    file_profile_dir_in(data, profile).map(|d| d.join(STAGING_DIR))
+}
+
+/// The folder of the Telegram backend below the Telegram root `root`:
+/// `<root>/telegram`.
+#[must_use]
+pub fn telegram_dir_in(root: &Path) -> PathBuf {
+    root.join("telegram")
 }
 
 /// The staging folder of a Telegram profile below the Telegram root `root`:
-/// `<root>/staging/<profile>`. `None` for a name that is not a profile's.
+/// `<root>/telegram/<profile>/staging`. `None` for a name that is not a profile's.
 #[must_use]
 pub fn telegram_staging_in(root: &Path, profile: &str) -> Option<PathBuf> {
-    (valid_file_profile_name(profile) && profile.len() <= MAX_PROFILE_LEN)
-        .then(|| root.join(STAGING_DIR).join(profile))
+    (profile.len() <= MAX_PROFILE_LEN)
+        .then(|| file_profile_dir_in(&telegram_dir_in(root), profile))
+        .flatten()
+        .map(|d| d.join(STAGING_DIR))
 }
 
 /// The staging folder of `profile` of the backend `backend` (`corp`, `talk`,
@@ -233,20 +279,20 @@ mod tests {
             assert_eq!(talk_dir(), p("/x/config/whinchat/talk"));
             assert_eq!(
                 staging_path("talk", "Home_1"),
-                p("/x/config/whinchat/talk/staging/Home_1")
+                p("/x/config/whinchat/talk/Home_1/staging")
             );
             // matrix: profile files in the config folder, stores and staging in the data folder.
             assert_eq!(matrix_dir(), p("/x/config/whinchat/matrix"));
             assert_eq!(matrix_data_dir(), p("/x/data/whinchat/matrix"));
             assert_eq!(
                 staging_path("matrix", "Home_1"),
-                p("/x/data/whinchat/matrix/staging/Home_1")
+                p("/x/data/whinchat/matrix/Home_1/staging")
             );
             // telegram keeps its markers, databases and staging below the data folder.
             assert_eq!(telegram_root(), p("/x/data/whinchat"));
             assert_eq!(
                 staging_path("telegram", "Home_1"),
-                p("/x/data/whinchat/staging/Home_1")
+                p("/x/data/whinchat/telegram/Home_1/staging")
             );
             assert_eq!(
                 staging_path("telegram", &"a".repeat(MAX_PROFILE_LEN + 1)),

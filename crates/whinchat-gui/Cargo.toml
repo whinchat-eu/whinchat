@@ -19,6 +19,8 @@ whinchat-keyring = { path = "../whinchat-keyring" }
 # The log writer that scrubs secrets (and the staging folders come from `whinchat-protocol`):
 # the interface links no backend. They run in their own processes (below).
 whinchat-redact = { path = "../whinchat-redact" }
+# Crash-report engine (opt-in, local reports, user-triggered upload):
+whinchat-crashreport = { path = "../whinchat-crashreport" }
 # Only for `--in-process` (see the feature `in-process`).
 whinchat-backend-corp = { path = "../whinchat-backend-corp", optional = true }
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", optional = true }
@@ -28,7 +30,20 @@ whinchat-backend-telegram = { path = "../whinchat-backend-telegram", optional = 
 whinchat-ipc = { path = "../whinchat-ipc" }
 # The plugin interface without a WebAssembly engine: manifest, permissions, URL rules. The engine
 # lives in the plugin process (whinchat-plugin-host), never in this program.
+# OpenPGP messages (EXPERIMENTAL, off by default): the interface process does the key handling,
+# never a backend host (core/pgp).
+whinchat-pgp = { path = "../whinchat-pgp" }
 whinchat-plugins = { path = "../whinchat-plugins" }
+# The HTTPS GET behind a plugin's http_get (core/plugins.rs): granted hosts only, addresses checked
+# and pinned, redirects re-checked, limits. Runs in this process, never in the plugin process.
+whinchat-plugin-net = { path = "../whinchat-plugin-net" }
+# What the organisation allows and fixes (core/policy.rs and the checks of the hub).
+whinchat-policy = { path = "../whinchat-policy" }
+# Local translation and summary (core/ai.rs, core/hub/ai.rs): the model registry and its
+# downloads (on a click), the summary client of a local model server, and the sandboxed
+# translation worker's client. Opt-in, offline, nothing leaves the machine but a model download.
+whinchat-ai = { path = "../whinchat-ai" }
+whinchat-translate = { path = "../whinchat-translate" }
 # The class of a host's sandbox report (core/process.rs).
 whinchat-sandbox = { path = "../whinchat-sandbox" }
 cxx = "1"
@@ -46,12 +61,17 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1"
 base64 = "0.23"
+# The support bundle (core/support.rs): a tar.gz written by hand-made tar headers and flate2.
+flate2 = "1"
 # The message cache (core/cache): XChaCha20-Poly1305 (pure Rust), random keys, and
 # the key in the OS keyring (keyring-core with the same stores as the backends).
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 getrandom = "0.4"
 zeroize = "1"
 keyring-core = "1"
+# The app-lock passphrase (core/applock.rs): PBKDF2-HMAC-SHA-256, already in the tree through
+# the keyring stores; no new crate. Argon2 is not in the tree.
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # The credential store per platform, as the backends use it (see their Cargo.toml).
@@ -84,6 +104,8 @@ in-process = [
 # Hostile and sample plugin modules of the plugin tests are written in the text format.
 wat = "1"
 tempfile = "3"
+# Throwaway keys for the OpenPGP tests (core/pgp/tests.rs).
+whinchat-pgp = { path = "../whinchat-pgp", features = ["testing"] }
 # The Talk backend's hooks for the integration test against the local instance.
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", features = ["test-support"] }
 

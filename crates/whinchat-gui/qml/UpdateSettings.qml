@@ -40,8 +40,10 @@ Rectangle {
             label: App.tr("update-switch", App.revision)
             hint: App.tr("update-switch-hint", App.revision)
             value: App.checkUpdates
+            enabled: Util.policyLock(App.policyJson, "check_updates") === null
             onToggledTo: on => App.setCheckUpdates(on)
         }
+        PolicyNote { lockKey: "check_updates" }
         AppButton {
             text: App.tr("update-data-sheet", App.revision)
             onClicked: root.dataSheetRequested()

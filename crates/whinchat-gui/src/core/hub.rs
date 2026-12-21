@@ -20,10 +20,24 @@ use whinchat_protocol::{
     SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
+mod ai;
 mod calendar;
+mod contactbook;
+mod crashreport;
+mod focusmode;
 mod keys;
+mod linkpreview;
 mod messaging;
+mod net;
 mod notifications;
+mod pgp;
+mod policy;
+mod privlock;
+mod quick;
+mod rules;
+mod sched;
+mod support;
+mod wiring;
 
 use super::backup::{self, Backup, Parsed};
 use super::process::{Control, Phase, SandboxStatus};
@@ -37,10 +51,13 @@ use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{
-    BackendInfo, CalendarView, Command, CoreConfig, LocalPaths, NotifyCommand, NotifyView, Snapshot,
+    BackendInfo, CalendarView, Command, ContactsView, CoreConfig, FocusView, KeyRotator,
+    LocalPaths, LockHook, NotifyCommand, NotifyView, PrivacyCommand, PrivacyView, QuickView,
+    Snapshot,
 };
 
 mod cachewire;
+mod rotatewire;
 
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
@@ -169,12 +186,36 @@ struct Inner {
     decoder: Option<Arc<dyn super::decode::ImageDecoder>>,
     /// The EXPERIMENTAL plugins; `None` has none.
     plugins: Option<super::plugins::Plugins>,
+    /// Link previews on click (decoder-parsed); `None` has none (tests).
+    link_previews: Option<Arc<super::linkpreview::LinkPreviews>>,
+    /// Crash reports (opt-in); `None` has none (tests).
+    crash_reports: Option<Arc<super::crashreport::CrashService>>,
     /// At most this many previews are fetched at a time.
     previews: tokio::sync::Semaphore,
     /// What the person typed and did not send, sealed on disk.
     drafts: Arc<super::vault::Drafts>,
     /// The calendar view, the mirroring engine and what they show.
     cal: calendar::Cal,
+    /// What the organisation allows and fixes.
+    policy: whinchat_policy::PolicyView,
+    /// Own authorities and the proxy.
+    net: net::Net,
+    /// The local contact book (sealed on disk).
+    contacts: contactbook::ContactBook,
+    /// Focus profiles and the alarm mode.
+    focus: focusmode::FocusMode,
+    /// Reply later, bookmarks, snippets and the command palette (sealed on disk).
+    quick: quick::Quick,
+    /// The panic lock, its passphrase and the tracker remover.
+    privlock: privlock::PrivLock,
+    /// `OpenPGP` messages (EXPERIMENTAL, off by default): keys, reading, encrypting.
+    pgp: Arc<super::pgp::Pgp>,
+    /// Scheduled messages: the sealed store and the timer's bookkeeping.
+    sched: sched::Sched,
+    /// The rules that filter incoming messages, and what they did to conversations.
+    rules: rules::RulesHub,
+    /// The local translation and summary (EXPERIMENTAL, off by default).
+    ai: ai::AiHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -187,7 +228,19 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
         .collect();
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
-    doomed.extend(paths.cache_dir.iter().chain(&paths.drafts).cloned());
+    doomed.extend(
+        paths
+            .cache_dir
+            .iter()
+            .chain(&paths.drafts)
+            .chain(&paths.contacts)
+            .chain(&paths.quick)
+            .cloned(),
+    );
+    doomed.extend(privlock::priv_file(paths));
+    doomed.extend(super::pgp::files_of(&paths.drafts));
+    doomed.extend(paths.sched_doomed());
+    doomed.extend(paths.ai_state.iter().chain(&paths.ai_models).cloned());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -195,6 +248,11 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     if let Some(dir) = &paths.profile_dir {
         doomed.extend(profiles.iter().filter_map(|(b, p)| dir(b, p)));
     }
+    // The copies of an old folder layout that the move to one folder per profile left.
+    #[cfg(unix)]
+    doomed.extend(whinchat_protocol::layout::copies_in(
+        &paths.layout_copies_in,
+    ));
     doomed
 }
 
@@ -339,10 +397,18 @@ impl Inner {
                 s.notification_hide_content,
             )
         });
+        // A setting the organisation fixes is not written: the file keeps the person's choice.
+        let p = self.policy.clone();
         self.save_settings(|f| {
-            f.require_quantum_safe = q;
-            f.load_external_on_click = e;
-            f.notification_hide_content = n;
+            if p.forced("require_quantum_safe").is_none() {
+                f.require_quantum_safe = q;
+            }
+            if p.forced("load_external_on_click").is_none() {
+                f.load_external_on_click = e;
+            }
+            if p.forced("notification_hide_content").is_none() {
+                f.notification_hide_content = n;
+            }
         });
     }
 
@@ -357,6 +423,18 @@ impl Inner {
         let meta = self
             .update(|s| s.take_stored(&backend, &profile))
             .unwrap_or_else(|| AccountMeta::new(&backend, &profile));
+        // An account the policy does not allow (any more) is kept, but not started.
+        if let Err(why) = self
+            .policy
+            .check_account(&backend, meta.server.as_deref(), false)
+        {
+            self.update(|s| {
+                if self.epoch() == epoch {
+                    s.park_meta(meta);
+                }
+            });
+            return self.policy_denied(&why);
+        }
         // The policy holds from the first request of the instance on.
         let mut options = BTreeMap::new();
         let policy = self.read(|s| s.policy_for(meta.allow_unprotected));
@@ -810,9 +888,16 @@ impl Inner {
             };
             // A message for an account whose process restarts waits for it (it is
             // shown as pending); it is never dropped, at worst it is marked as failed.
+            // The same rule as for the composer: a conversation set to OpenPGP never gets the
+            // text in the clear.
+            let key = crate::core::state::conv_key(&job.account_key, &job.conversation.0);
+            let text = match inner.pgp_wire_text(&key, &job.text).await {
+                Ok(t) => t,
+                Err(reason) => return inner.pgp_send_failed(&job.local_id, reason),
+            };
             let result = match inner.wait_for_process(&job.account_key).await {
                 Ok(()) => instance
-                    .send_message(&job.account, &job.conversation, &job.text)
+                    .send_message(&job.account, &job.conversation, &text)
                     .await
                     .map_err(|e| e.kind()),
                 Err(kind) => Err(kind),
@@ -855,11 +940,21 @@ impl Inner {
             return;
         };
         let (inner, k, profile) = (self.clone(), key.to_string(), profile.to_string());
+        let backend = backend.to_string();
         let handle = self.spawn(async move {
             loop {
                 let phase = Phase::of(&rx.borrow_and_update());
                 let running = matches!(phase, Phase::Running);
-                inner.update(|s| s.set_process(&k, Some(phase)));
+                inner.update(|s| s.set_process(&k, Some(phase.clone())));
+                if inner.crash_reports.is_some() {
+                    let ended = matches!(phase, Phase::Restarting { .. } | Phase::Failed { .. });
+                    let log = if ended {
+                        control.recent_log(&profile)
+                    } else {
+                        Vec::new()
+                    };
+                    inner.note_process_phase(&k, &backend, phase.name(), &log);
+                }
                 // The host reports its sandbox in the handshake, so a running
                 // process has one to show.
                 if running && let Some(report) = control.sandbox_report(&profile) {
@@ -1169,7 +1264,15 @@ impl Inner {
                 return inner.backup_view("failed", Some(backup::Error::NoBackup), "", None);
             };
             let target = backup.undo_from(&inner.read(State::store_data));
-            match inner.commit(backup.settings.clone(), target, None).await {
+            // The alarm and the focus profiles are never part of a backup: undoing keeps what
+            // the person changed since, like the import itself does.
+            let current = lock(&inner.saved).clone();
+            let settings = Settings {
+                alarm: current.alarm.clone(),
+                focus: current.focus.clone(),
+                ..backup.settings.clone()
+            };
+            match inner.commit(settings, target, None).await {
                 Ok(()) => {
                     *lock(&inner.undo) = None;
                     if let Some(path) = inner.paths.backup.clone() {
@@ -1214,9 +1317,11 @@ impl Inner {
         }
         let before = self.read(State::store_data);
         let before_quantum = self.read(|s| s.require_quantum_safe);
-        self.update(|s| s.apply_import(&settings, &store));
-        self.notify_reload(&settings);
-        let quantum = settings.require_quantum_safe;
+        // What the organisation fixes stays, whatever the file says.
+        let shown = policy::shown(&self.policy, &settings);
+        self.update(|s| s.apply_import(&shown, &store));
+        self.notify_reload(&shown);
+        let quantum = shown.require_quantum_safe;
         self.save_settings(|f| *f = settings);
         self.persist_store();
         // What the backends hear: a changed policy restarts the account, a
@@ -1886,6 +1991,9 @@ impl Inner {
                     inner.stop_events(&key);
                     inner.cache_remove_account(&key);
                     inner.drafts.remove_account(&key);
+                    inner.contacts_forget_account(&key);
+                    inner.quick_forget_account(&key);
+                    inner.sched_account_gone(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.calendar_forget(&key);
@@ -1962,6 +2070,7 @@ impl Inner {
                 return inner.update(|s| s.set_error(ErrorKind::Service));
             }
             inner.calendar_clear();
+            inner.ai_forget();
             let io = inner.clone();
             let _ = inner
                 .rt
@@ -1976,6 +2085,11 @@ impl Inner {
                         .collect();
                     io.cache_wipe_everything(&known);
                     io.drafts.destroy();
+                    io.contacts.destroy();
+                    io.quick.store.destroy();
+                    io.privlock.reset();
+                    io.pgp.destroy();
+                    io.sched_wipe();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -1985,9 +2099,15 @@ impl Inner {
                     // The check is off again; nothing may write its state back.
                     *lock(&io.update_stored) = Stored::default();
                     io.update_dirty.store(false, Ordering::SeqCst);
-                    io.notify_reload(&defaults);
+                    // What the organisation fixes stays fixed after a wipe, too.
+                    let shown = policy::shown(&io.policy, &defaults);
+                    io.notify_reload(&shown);
+                    io.net_forget();
+                    io.ai_wipe();
+                    io.reset_link_previews();
+                    io.reset_crash_reports();
                     io.update(|s| {
-                        s.reset(&defaults);
+                        s.reset(&shown);
                         if wiped.is_err() {
                             s.set_error(ErrorKind::Service);
                         }
@@ -2012,12 +2132,24 @@ impl Inner {
     }
 
     fn dispatch(self: &Arc<Self>, command: Command) {
+        // While the panic lock is on, almost nothing is accepted.
+        let command = if self.is_locked() {
+            let Some(c) = Self::locked_filter(command) else {
+                return;
+            };
+            c
+        } else {
+            command
+        };
         // Changes of the stored per-account choices, then saved.
         let stored = |inner: &Arc<Self>, changed: bool| {
             if changed {
                 inner.persist_store();
             }
         };
+        if let Err(why) = self.policy_gate(&command) {
+            return self.policy_denied(&why);
+        }
         match command {
             Command::BeginSignIn {
                 backend,
@@ -2078,7 +2210,10 @@ impl Inner {
                     self.push_privacy(&key);
                 }
             }
-            Command::SetPresence { account, name } => self.set_presence(&account, name.as_deref()),
+            Command::SetPresence { account, name } => {
+                self.focus_note_manual(&account, name.as_deref());
+                self.set_presence(&account, name.as_deref());
+            }
             Command::SetSyncOut(key, on) => {
                 let c = self.update(|s| s.set_sync_out(&key, on));
                 stored(self, c);
@@ -2121,6 +2256,12 @@ impl Inner {
                     self.set_check_updates(enabled);
                 } else if feature == super::plugins::FEATURE {
                     self.plugins_command(Command::SetPluginsEnabled(enabled));
+                } else if feature == super::linkpreview::FEATURE {
+                    self.set_link_previews(enabled);
+                } else if feature == super::crashreport::FEATURE {
+                    self.set_crash_reports(enabled);
+                } else if self.pgp.set_feature(&feature, enabled) {
+                    // The switch is on the data sheet; the key page shows it too.
                 }
             }
             Command::SetFeatureEnabled {
@@ -2208,15 +2349,30 @@ impl Inner {
             | Command::ClearSearch
             | Command::OpenMessage { .. }
             | Command::ClearJump) => self.cache_command(c),
+            c @ (Command::RotateKeys | Command::RotateKeysOnNextStart) => self.rotation_command(c),
             Command::RestartProcess(key) => self.restart_process(&key),
+            Command::Privacy(c) => self.privacy_command(c),
             Command::Message(c) => self.message_command(c),
             Command::Keys(c) => self.keys_command(c),
             Command::Calendar(c) => self.calendar_command(c),
+            Command::Contacts(c) => self.contacts_command(c),
+            Command::Focus(c) => self.focus_command(c),
+            Command::Quick(c) => self.quick_command(c),
+            Command::Sched(c) => self.sched_command(c),
+            Command::Rules(c) => self.rules_command(c),
+            Command::Ai(c) => self.ai_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
             } => self.load_older(&account, &conversation),
             Command::SetCheckUpdates(on) => self.set_check_updates(on),
+            c @ (Command::SetProxy { .. } | Command::AddCaFile(_) | Command::RemoveCa(_)) => {
+                self.net_command(c);
+            }
+            Command::WriteSupportBundle {
+                folder,
+                include_hosts,
+            } => self.write_support_bundle(&folder, include_hosts),
             c @ (Command::SetPluginsEnabled(_)
             | Command::SetPluginEnabled { .. }
             | Command::GrantPlugin { .. }
@@ -2251,6 +2407,7 @@ impl Core {
         on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
         let lang_env = std::env::var("LANG").ok();
+        let settings_path = config.paths.settings.clone();
         let paths = config.paths;
         let saved = paths.settings.as_deref().map_or_else(
             || Settings::defaults(lang_env.as_deref()),
@@ -2281,6 +2438,8 @@ impl Core {
             ui,
             ..saved.clone()
         };
+        // What the organisation fixes replaces the saved choice (the file keeps the choice).
+        let shown = policy::shown(&config.policy, &shown);
         let stored = config.initial_store.unwrap_or_else(|| {
             paths
                 .store
@@ -2296,7 +2455,7 @@ impl Core {
             .iter()
             .map(|f| BackendInfo::of(f.id()))
             .collect();
-        let state = State::new(Init {
+        let mut state = State::new(Init {
             backends,
             store: stored,
             settings: &shown,
@@ -2320,16 +2479,56 @@ impl Core {
             .and_then(Version::parse)
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
+        let ai_paths = paths.clone();
         let keys = config.key_store.clone();
+        let contacts = contactbook::ContactBook::new(super::contacts::sealed::ContactStore::open(
+            paths.contacts.clone(),
+            keys.clone(),
+        ));
+        let quick_store = Arc::new(super::quick::QuickStore::open(
+            paths.quick.clone(),
+            keys.clone(),
+        ));
+        let pgp = super::pgp::Pgp::new(
+            rt.clone(),
+            super::pgp::path_beside(&paths.drafts),
+            keys.clone(),
+            config.pgp.unwrap_or_else(super::pgp::Wiring::none),
+            on_change.clone(),
+        );
+        state.set_pgp(pgp.clone());
+        let sched_keys = keys.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
-            (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
-                super::cache::Config::new(dir.clone(), keys),
-            ))),
+            (Some(dir), Some(keys)) => {
+                let mut cfg = super::cache::Config::new(dir.clone(), keys);
+                cfg.max_days = config.policy.retention_cap_days();
+                Some(cachewire::Wire::start(super::cache::Cache::new(cfg)))
+            }
             _ => None,
         };
+        let saved_for_focus = saved.clone();
+        let privlock = privlock::PrivLock::new(&paths);
+        let sched = sched::Sched::new(
+            Arc::new(super::schedvault::Scheduled::open(
+                paths.sched_dir(),
+                sched_keys,
+            )),
+            config
+                .clock
+                .clone()
+                .unwrap_or_else(|| Arc::new(super::notify::SystemClock { offset: || 0 })),
+        );
+        let rules = rules::RulesHub::load(paths.rules_file());
         let notify =
-            notifications::Notify::new(config.notify_sink, config.clock, config.tray, &saved);
+            notifications::Notify::new(config.notify_sink, config.clock, config.tray, &shown);
+        let link_previews = config.link_previews.map(|c| {
+            Arc::new(super::linkpreview::LinkPreviews::start(
+                rt,
+                c,
+                on_change.clone(),
+            ))
+        });
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -2362,10 +2561,30 @@ impl Core {
             plugins: config
                 .plugins
                 .map(|c| super::plugins::Plugins::open(rt.clone(), c)),
+            link_previews,
+            crash_reports: config.crash_reports,
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
+            policy: config.policy,
+            net: net::Net::open(settings_path.as_deref(), config.secrets),
+            contacts,
+            focus: focusmode::FocusMode::new(&saved_for_focus),
+            quick: quick::Quick::new(quick_store),
+            privlock,
+            pgp,
+            sched,
+            rules,
+            ai: ai::AiHub::new(&ai_paths, config.ai),
         });
+        let traffic = Arc::downgrade(&inner);
+        inner
+            .pgp
+            .set_traffic_hook(Arc::new(move |host, feature, out, received| {
+                if let Some(inner) = traffic.upgrade() {
+                    inner.pgp_traffic(host, feature, out, received);
+                }
+            }));
         let activate = Arc::downgrade(&inner);
         inner
             .notify
@@ -2389,8 +2608,26 @@ impl Core {
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
         });
         inner.backup_view("idle", None, "", None);
+        inner.apply_policy_at_start();
+        inner.net_apply(false);
         inner.sync_plugins_view();
+        if let Some(p) = &inner.plugins {
+            // Every request a plugin makes is a line of the connection log (host and size only).
+            let weak = Arc::downgrade(&inner);
+            p.on_traffic(Arc::new(move |rec| {
+                if let Some(inner) = weak.upgrade() {
+                    let entry = inner.update(|s| s.push_app_traffic(&rec));
+                    inner.append_traffic(entry);
+                }
+            }));
+        }
+        inner.wire_link_previews();
+        inner.wire_crash_reports();
+        inner.wire_features();
+        inner.ai_start();
         inner.start_cache();
+        inner.rules_init();
+        inner.rotate_if_requested();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
             let backend = factory.id().to_string();
@@ -2410,6 +2647,11 @@ impl Core {
         Self::check_updates_periodically(&inner);
         Self::notify_periodically(&inner);
         inner.flush_drafts_periodically();
+        inner.focus_resume();
+        Self::focus_periodically(&inner);
+        inner.quick_register_builtin();
+        inner.quick_flush_periodically();
+        Self::sched_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -2434,6 +2676,31 @@ impl Core {
                 tokio::time::sleep(NOTIFY_EVERY).await;
                 let Some(inner) = weak.upgrade() else { return };
                 inner.notify_tick();
+                inner.quick_tick();
+            }
+        });
+    }
+
+    /// The schedule and the timer of the focus profiles, and the presences that wait.
+    fn focus_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(NOTIFY_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.focus_tick();
+            }
+        });
+    }
+
+    /// Sends what is due and asks about what was missed, once a second.
+    fn sched_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(sched::SCHED_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.sched_tick().await;
             }
         });
     }
@@ -2472,14 +2739,37 @@ impl Core {
         self.inner.calendar_tick().await;
     }
 
+    /// What the `Ai` singleton shows.
+    pub fn ai_view(&self) -> super::AiView {
+        self.inner.ai_view()
+    }
+
+    /// The hook of the policy: `true` switches the local AI features off (they are refused and
+    /// their memory is cleared); `false` gives them back to the person's own switches.
+    #[allow(dead_code)] // called by the policy once merged
+    pub fn set_ai_policy_forbidden(&self, forbidden: bool) {
+        self.inner.ai_set_forbidden(forbidden);
+    }
+
+    /// Whether the local AI features may be used at all (the policy does not forbid them).
+    pub fn ai_allowed(&self) -> bool {
+        self.inner.ai_allowed()
+    }
+
     /// What the `Calendar` singleton shows.
     pub fn calendar_view(&self) -> CalendarView {
+        if self.inner.is_locked() {
+            return CalendarView::default();
+        }
         self.inner.calendar_view()
     }
 
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
         self.inner.drafts.flush();
+        self.inner.contacts.flush();
+        self.inner.quick.store.flush();
+        self.inner.sched.store.flush();
         {
             let _io = lock(&self.inner.io);
             self.inner.write_update_state();
@@ -2495,6 +2785,83 @@ impl Core {
         self.inner.dispatch(command);
     }
 
+    /// What the `Contacts` singleton shows.
+    pub fn contacts_view(&self) -> ContactsView {
+        self.inner.contacts_view()
+    }
+
+    /// The entries that match a search text, as JSON.
+    pub fn contacts_find(&self, query: &str) -> String {
+        self.inner.contacts_find(query)
+    }
+
+    /// The contact of a writer of an account, as JSON; `""` for none.
+    pub fn contacts_card(&self, account: &str, name: &str, sender_id: &str) -> String {
+        self.inner.contacts_card(account, name, sender_id)
+    }
+
+    /// What the `Focus` singleton shows.
+    pub fn focus_view(&self) -> FocusView {
+        self.inner.focus_view()
+    }
+
+    /// One step of the timer of the focus profiles (tests drive it by hand).
+    #[cfg(test)]
+    pub fn focus_tick(&self) {
+        self.inner.focus_tick();
+    }
+
+    /// What the `Quick` singleton shows.
+    pub fn quick_view(&self) -> QuickView {
+        self.inner.quick_view()
+    }
+
+    /// The bookmarks that match, as JSON, newest first (see `docs/gui-contract.md`).
+    pub fn quick_bookmarks(&self, query: &str, tag: &str, account: &str) -> String {
+        self.inner.quick_bookmarks_json(query, tag, account)
+    }
+
+    /// The bookmark of a message (`message` empty: of the conversation); `""` for none.
+    pub fn quick_bookmark_of(&self, account: &str, conversation: &str, message: &str) -> String {
+        self.inner
+            .quick_bookmark_of_json(account, conversation, message)
+    }
+
+    /// The reply-later mark of a conversation as JSON; `""` for none.
+    pub fn quick_later_of(&self, account: &str, conversation: &str) -> String {
+        self.inner.quick_later_of_json(account, conversation)
+    }
+
+    /// The commands of the palette that match `query`, `[{id, title}]`, best first.
+    pub fn quick_commands(&self, query: &str, limit: usize) -> String {
+        self.inner.quick_commands_json(query, limit)
+    }
+
+    /// A snippet with its placeholders filled in for a conversation; `""` for no snippet.
+    pub fn quick_expand(&self, id: &str, account: &str, conversation: &str) -> String {
+        self.inner.quick_expand(id, account, conversation)
+    }
+
+    /// Registers a command for the palette. `false` when the id is empty or taken. Features
+    /// call this after `Core::start`; see `docs/quick-access.md`.
+    #[allow(dead_code)] // the API for features that add commands
+    pub fn register_command(&self, entry: super::quick::Entry) -> bool {
+        self.inner.quick_register(entry)
+    }
+
+    /// Seals the quick-access data under a new key (for the store key rotation); `true`
+    /// when the new key is in use.
+    #[allow(dead_code)] // called by the key rotation
+    pub fn quick_rotate_key(&self) -> bool {
+        self.inner.quick.store.rotate_key()
+    }
+
+    /// One step of the timer that announces reminders (tests drive it by hand).
+    #[cfg(test)]
+    pub fn quick_tick(&self) {
+        self.inner.quick_tick();
+    }
+
     /// What the `Notifications` singleton shows.
     pub fn notify_view(&self) -> NotifyView {
         self.inner.notify_view()
@@ -2507,7 +2874,11 @@ impl Core {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.inner.read(State::snapshot)
+        let mut s = self.inner.read(State::snapshot);
+        if self.inner.is_locked() {
+            privlock::blank(&mut s);
+        }
+        s
     }
 
     pub fn accounts_rows(&self) -> Vec<AccountRow> {
@@ -2518,16 +2889,67 @@ impl Core {
         self.inner.read(State::areas_rows)
     }
 
+    /// Empty while the panic lock is on (also the two lists below).
     pub fn conversation_rows(&self) -> Vec<ConvRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
         self.inner.read(State::conversation_rows)
     }
 
     pub fn message_rows(&self) -> Vec<MsgRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
         self.inner.read(State::message_rows)
     }
 
     pub fn second_message_rows(&self) -> Vec<MsgRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
         self.inner.read(State::second_message_rows)
+    }
+
+    // ---- the panic lock and the tracker remover (`hub/privlock.rs`) ----
+
+    /// Locks at once: the interface shows only the lock screen, the keys and the decrypted data
+    /// leave the memory. The command palette and the shortcut call this too.
+    pub fn panic_lock(&self) {
+        self.inner
+            .dispatch(Command::Privacy(PrivacyCommand::PanicLock));
+    }
+
+    #[allow(dead_code)] // for the interface and for stores that register a hook
+    pub fn is_locked(&self) -> bool {
+        self.inner.is_locked()
+    }
+
+    /// What the `Privacy` singleton shows.
+    pub fn privacy_view(&self) -> PrivacyView {
+        self.inner.privacy_view()
+    }
+
+    /// A link cleaned by the person's choices: `{"url","removed","unwrapped","changed"}`.
+    pub fn clean_link(&self, url: &str) -> String {
+        self.inner.clean_link_json(url)
+    }
+
+    /// The rich text of a message, its links cleaned when the person chose that display.
+    pub fn display_html(&self, html: &str) -> String {
+        self.inner.display_html(html)
+    }
+
+    /// Another store that keeps keys or decrypted data registers here to hear of the lock.
+    #[allow(dead_code)] // the entry for the other stores (contacts); none registers yet
+    pub fn add_lock_hook(&self, hook: LockHook) {
+        self.inner.privlock.add_hook(hook);
+    }
+
+    /// Registers what changes the keys of the local stores (see [`KeyRotator`]).
+    #[allow(dead_code)] // the entry for the key rotation; none registers yet
+    pub fn set_key_rotator(&self, rotator: KeyRotator) {
+        self.inner.privlock.set_rotator(rotator);
     }
 
     pub fn traffic_rows(&self) -> Vec<TrafficRow> {

@@ -6,11 +6,20 @@
     clippy::unnecessary_box_returns,
     clippy::unused_self
 )]
+pub mod ai;
 pub mod app;
 pub mod calendar;
+pub mod contacts;
+pub mod crashreports;
+pub mod focus;
+pub mod linkpreviews;
 pub mod messaging;
 pub mod models;
 pub mod notifications;
+pub mod pgp;
+pub mod privlock;
+pub mod quick;
+pub mod sched;
 
 use core::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};

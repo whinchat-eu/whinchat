@@ -26,6 +26,15 @@ pub enum SyscallSet {
     /// (executable mappings, signal handlers for traps, a timer thread). Still no
     /// file, no socket, no new process.
     PluginHost,
+    /// The translation worker, which starts one third-party engine program. Not an
+    /// allow-list (the engine is code nobody here could trace): a deny-list of everything
+    /// that reaches beyond the process (sockets, tracing, mounting, new privileges,
+    /// namespaces, kernel interfaces). Files and programs are Landlock's job: only the
+    /// model folder is readable, only the engine (and its dynamic loader) can be executed.
+    Translator,
+    /// The engine program the worker starts: the worker's list plus every way to signal
+    /// another process (the worker, which only has to end its own child, keeps `kill`).
+    TranslatorEngine,
 }
 
 /// What the profile of a host needs to know about its start.
@@ -37,13 +46,16 @@ pub struct HostSetup {
     pub server: Option<String>,
     /// Further ports the backend may connect to (a stored profile's server).
     pub extra_ports: Vec<u16>,
-    /// The profile this host serves; empty is the first account, whose data
-    /// lies in the base folder itself.
+    /// The profile this host serves. Empty is the corporate backend's first account,
+    /// whose data lies in the base folder itself; the other backends have no
+    /// such account (their one-shot listing uses `list_profiles`).
     pub profile: String,
     /// Files and folders (absolute, existing) the supervisor allows in
     /// addition: for the first account, which cannot get its base folder.
     pub extra_rw: Vec<PathBuf>,
-    /// The one-shot listing of profiles: may list the names in `profiles/`.
+    /// The one-shot listing of profiles: may list the names in the folder that holds
+    /// them (`profiles/`, or `<backend>/` for Talk, Matrix and Telegram), and gets no
+    /// other right.
     pub list_profiles: bool,
 }
 
@@ -61,6 +73,8 @@ pub struct Profile {
     pub list_dirs: Vec<PathBuf>,
     /// Unix sockets the process may connect to (a local resolver; never the session bus).
     pub unix_sockets: Vec<PathBuf>,
+    /// Programs that may be executed (Landlock `Execute`; everything else cannot be).
+    pub exec_paths: Vec<PathBuf>,
     pub net: NetPolicy,
     /// Abstract unix sockets of other processes are out of reach.
     pub scope_abstract_unix: bool,
@@ -171,6 +185,7 @@ impl Profile {
             rw_files,
             list_dirs,
             unix_sockets,
+            exec_paths: Vec::new(),
             net: NetPolicy::ConnectPorts(ports),
             scope_abstract_unix: true,
             syscalls: SyscallSet::Host(setup.backend.clone()),
@@ -190,11 +205,14 @@ impl Profile {
             rw_files: Vec::new(),
             list_dirs: Vec::new(),
             unix_sockets: Vec::new(),
+            exec_paths: Vec::new(),
             net: NetPolicy::None,
             scope_abstract_unix: true,
             syscalls: SyscallSet::Decoder,
             max_open_files: 16,
-            address_space: 2 << 30,
+            // The decoded picture is at most 256 MiB, the request 32 MiB (twice while it is
+            // read), the thumbnail steps a few hundred MiB more; the rest is code and stacks.
+            address_space: 1 << 30,
         }
     }
 
@@ -208,6 +226,52 @@ impl Profile {
             name: "plugin-host".into(),
             syscalls: SyscallSet::PluginHost,
             address_space: 4 << 30,
+            ..Self::decoder()
+        }
+    }
+
+    /// The translation worker: reads the models folder (read-only, nothing else of the user's
+    /// data), the system's libraries, and may execute exactly the engine program and the
+    /// dynamic loader it needs; no write anywhere (`/dev/null` excepted), no network (no TCP
+    /// at all; the filter also refuses every socket), no other program.
+    #[must_use]
+    pub fn translator(models: &Path, engine: &Path) -> Self {
+        let mut exec = vec![engine.to_path_buf()];
+        // The dynamic loader is opened with the right to execute when the engine starts.
+        for loader in [
+            "/lib64/ld-linux-x86-64.so.2",
+            "/lib/ld-linux-aarch64.so.1",
+            "/lib/ld-linux.so.2",
+            "/lib/ld-musl-x86_64.so.1",
+            "/lib/ld-musl-aarch64.so.1",
+        ] {
+            if let Ok(real) = std::fs::canonicalize(loader) {
+                exec.push(real);
+            }
+        }
+        let mut ro: Vec<PathBuf> = [
+            "/usr",
+            "/lib",
+            "/lib64",
+            "/etc/ld.so.cache",
+            "/proc/self",
+            "/sys/devices/system/cpu",
+            "/dev/urandom",
+            "/dev/random",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        ro.push(models.to_path_buf());
+        Self {
+            name: "translator".into(),
+            ro_paths: ro,
+            rw_files: vec![PathBuf::from("/dev/null")],
+            exec_paths: exec,
+            syscalls: SyscallSet::Translator,
+            max_open_files: 64,
+            // Marian reserves its workspace and maps the model: generous, but a cap.
+            address_space: 8 << 30,
             ..Self::decoder()
         }
     }
@@ -239,15 +303,82 @@ impl Profile {
     }
 }
 
+/// The backends whose profiles each have a folder of their own below the
+/// backend's folder (`<dir>/<backend>/<profile>`), not below `profiles/`.
+pub const PER_PROFILE_BACKENDS: [&str; 3] = ["talk", "matrix", "telegram"];
+
+/// Top-level entries of the app's folder that belong to other accounts or to the
+/// interface: the corporate backend's first account never gets them (the folders of
+/// the other backends and of the other corporate accounts, the interface's own
+/// settings, cache and drafts). A copy of an old layout (`<backend>.pre-migration-<n>`)
+/// is out too (see `whinchat_protocol::layout`).
+const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
+    "profiles",
+    "talk",
+    "matrix",
+    "telegram",
+    "cache",
+    "drafts.bin",
+    "scheduled.bin",
+    "scheduled",
+    "rules.json",
+    "rules.json.rejected",
+    "plugins",
+    "plugin-state",
+    "models",
+    "ai.json",
+    "ai-models.json",
+    "contacts.bin",
+    "quick.bin",
+    "pgp-keys.bin",
+    "privacy.json",
+    "link-previews.json",
+    "crash-reports.json",
+    "crash-reports",
+    "running.marker",
+    "netconf.json",
+    "trust",
+    "gui.json",
+    "gui-accounts.json",
+    "traffic.jsonl",
+    "settings-backup.json",
+    "update-state.json",
+    "rotate-keys-on-next-start",
+];
+
+fn not_for_the_first_account(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    // A set-aside or half-written copy of a file belongs to the same owner.
+    let mut base = name;
+    while let Some(rest) = [".unreadable", ".tmp", ".rejected", ".bak", ".new"]
+        .iter()
+        .find_map(|s| base.strip_suffix(s))
+    {
+        base = rest;
+    }
+    NOT_THE_FIRST_ACCOUNTS.contains(&base)
+        || NOT_THE_FIRST_ACCOUNTS.contains(&name)
+        || name.contains(".pre-migration-")
+        || name.starts_with(".layout")
+}
+
 /// What of the app's folder `dir` (`<XDG dir>/whinchat`) this host may use.
 ///
-/// A named profile lives in `dir/profiles/<name>`; the first account's data
-/// lies in `dir` itself, next to the `profiles/` folder of all others.
-/// Landlock rules add up and cannot exclude a subfolder, so the first account
-/// gets the entries that exist in `dir` now, except `profiles`, and not `dir`
-/// itself: it cannot read or write another account. The price: it cannot
-/// create new top-level entries (the supervisor lists those with
-/// `--allow-rw`; see `docs/sandbox.md`).
+/// A profile of Talk, Matrix or Telegram lives in `dir/<backend>/<profile>`: its
+/// host gets that one folder, no other profile's and not the backend's folder.
+/// A profile of the corporate backend lives in `dir/profiles/<name>`, the same
+/// way. Landlock rules add up and cannot exclude a subfolder, so a rule on a
+/// folder that holds other profiles' folders would give all of them.
+///
+/// Only the corporate backend has a first account (empty profile name), whose
+/// data lies in `dir` itself, next to the folders of everything else. Its host
+/// gets the entries that exist in `dir` now except those of
+/// [`NOT_THE_FIRST_ACCOUNTS`], not `dir` itself, so it cannot read or write another
+/// account. The price: it cannot create new top-level entries (the supervisor lists
+/// those with `--allow-rw`; see `docs/sandbox.md`). The one-shot listing of profiles
+/// gets no write right at all, only the names in the folder that holds the profiles.
 fn own_folders(
     dir: &Path,
     setup: &HostSetup,
@@ -255,29 +386,45 @@ fn own_folders(
     rw_files: &mut Vec<PathBuf>,
     list_dirs: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
+    let per_profile = PER_PROFILE_BACKENDS.contains(&setup.backend.as_str());
     if setup.list_profiles {
-        let profiles = dir.join("profiles");
-        if profiles.is_dir() {
-            list_dirs.push(profiles);
-        }
-    }
-    if !setup.profile.is_empty() {
-        let own = dir.join("profiles").join(&setup.profile);
-        private_dir(&own)?;
-        rw_dirs.push(own);
-        // Talk, Matrix and Telegram keep one small file per profile in a shared
-        // folder of their own (`talk`, `matrix`, `telegram`); Matrix's data folder
-        // (the SDK's encrypted store, one folder per profile) is the same name
-        // below the data dir. Telegram's database lies in the profile's own folder.
-        if matches!(setup.backend.as_str(), "talk" | "matrix" | "telegram") {
-            let shared = dir.join(&setup.backend);
-            private_dir(&shared)?;
-            rw_dirs.push(shared);
+        let folder = if per_profile {
+            dir.join(&setup.backend)
+        } else {
+            dir.join("profiles")
+        };
+        if folder.is_dir() {
+            list_dirs.push(folder);
         }
         return Ok(());
     }
+    if !setup.profile.is_empty() {
+        // The name becomes a folder name: nothing else than a plain name.
+        if !setup
+            .profile
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a profile name",
+            ));
+        }
+        let own = if per_profile {
+            dir.join(&setup.backend).join(&setup.profile)
+        } else {
+            dir.join("profiles").join(&setup.profile)
+        };
+        private_dir(&own)?;
+        rw_dirs.push(own);
+        return Ok(());
+    }
+    if per_profile {
+        // These backends have no first account: nothing to give.
+        return Ok(());
+    }
     for entry in std::fs::read_dir(dir)?.flatten() {
-        if entry.file_name() == "profiles" {
+        if not_for_the_first_account(&entry.file_name()) {
             continue;
         }
         let path = entry.path();
@@ -356,6 +503,38 @@ mod tests {
         }
     }
 
+    /// A proxy set in Whinchat (not in the environment) reaches the profile through
+    /// `extra_ports`. The ports are plain Landlock net rules (ABI 4 and later), so this
+    /// does not depend on anything newer than the CI kernel has.
+    #[test]
+    fn a_proxy_port_from_the_settings_is_allowed_without_any_environment() {
+        let env = env_of(&[]);
+        let p = Profile::for_host(
+            &HostSetup {
+                backend: "matrix".into(),
+                server: Some("https://matrix.example.invalid".into()),
+                extra_ports: vec![3128],
+                profile: "acc1".into(),
+                ..HostSetup::default()
+            },
+            &env,
+        )
+        .unwrap();
+        assert_eq!(p.net, NetPolicy::ConnectPorts(vec![53, 443, 3128]));
+        // Without the setting the port is not there.
+        let q = Profile::for_host(
+            &HostSetup {
+                backend: "matrix".into(),
+                server: Some("https://matrix.example.invalid".into()),
+                profile: "acc1".into(),
+                ..HostSetup::default()
+            },
+            &env,
+        )
+        .unwrap();
+        assert_eq!(q.net, NetPolicy::ConnectPorts(vec![53, 443]));
+    }
+
     #[test]
     fn host_profile_collects_the_accounts_own_folders_and_ports() {
         let tmp = std::env::temp_dir().join(format!("whinchat-sbx-profile-{}", std::process::id()));
@@ -413,6 +592,40 @@ mod tests {
         std::fs::create_dir_all(base.join("profiles/other")).unwrap();
         std::fs::create_dir_all(base.join("cache-dir")).unwrap();
         std::fs::write(base.join("config.json"), "{}").unwrap();
+        // What belongs to other backends and to the interface, and the copies of an
+        // old layout, stay out of the first account's reach.
+        for d in [
+            "talk/p",
+            "matrix/p",
+            "telegram/p",
+            "cache",
+            "talk.pre-migration-1",
+            ".layout-x",
+        ] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        for f in [
+            "drafts.bin",
+            "gui.json",
+            "traffic.jsonl",
+            "scheduled.bin",
+            "rules.json",
+            "contacts.bin",
+            "quick.bin",
+            "pgp-keys.bin",
+            "privacy.json",
+            "link-previews.json",
+            "crash-reports.json",
+            "netconf.json",
+            "running.marker",
+            "pgp-keys.bin.unreadable",
+            "contacts.bin.tmp",
+        ] {
+            std::fs::write(base.join(f), "x").unwrap();
+        }
+        for d in ["scheduled", "crash-reports", "trust"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
         let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
         let setup = HostSetup {
             backend: "corp".into(),
@@ -423,6 +636,38 @@ mod tests {
         assert!(!p.rw_dirs.contains(&base), "{:?}", p.rw_dirs);
         assert!(p.rw_dirs.contains(&base.join("cache-dir")));
         assert!(p.rw_files.contains(&base.join("config.json")));
+        for name in [
+            "talk",
+            "matrix",
+            "telegram",
+            "cache",
+            "talk.pre-migration-1",
+            ".layout-x",
+        ] {
+            assert!(!p.rw_dirs.contains(&base.join(name)), "{name}");
+        }
+        for name in [
+            "drafts.bin",
+            "gui.json",
+            "traffic.jsonl",
+            "scheduled.bin",
+            "rules.json",
+            "contacts.bin",
+            "quick.bin",
+            "pgp-keys.bin",
+            "privacy.json",
+            "link-previews.json",
+            "crash-reports.json",
+            "netconf.json",
+            "running.marker",
+            "pgp-keys.bin.unreadable",
+            "contacts.bin.tmp",
+        ] {
+            assert!(!p.rw_files.contains(&base.join(name)), "{name}");
+        }
+        for name in ["scheduled", "crash-reports", "trust"] {
+            assert!(!p.rw_dirs.contains(&base.join(name)), "{name}");
+        }
         assert!(
             ![&p.rw_dirs, &p.rw_files]
                 .iter()
@@ -447,23 +692,131 @@ mod tests {
     }
 
     #[test]
-    fn telegram_gets_its_profile_folder_and_its_shared_folder_only() {
-        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-tg-{}", std::process::id()));
-        let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
-        let base = tmp.join("whinchat");
-        let setup = |backend: &str| HostSetup {
-            backend: backend.into(),
-            profile: "acct-1".into(),
+    fn a_profile_of_the_file_backends_gets_its_own_folder_and_no_sibling() {
+        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let t = tmp.to_str().unwrap();
+        let bases = ["c", "d", "k", "s"].map(|d| format!("{t}/{d}"));
+        let env = env_of(&[
+            ("XDG_CONFIG_HOME", &bases[0]),
+            ("XDG_DATA_HOME", &bases[1]),
+            ("XDG_CACHE_HOME", &bases[2]),
+            ("XDG_STATE_HOME", &bases[3]),
+        ]);
+        for backend in PER_PROFILE_BACKENDS {
+            // The folders of two profiles of the same backend, one of them with data.
+            for b in &bases {
+                let app = Path::new(b).join("whinchat").join(backend);
+                std::fs::create_dir_all(app.join("other")).unwrap();
+                std::fs::write(app.join("other/secret"), "x").unwrap();
+                std::fs::write(app.join("old-style.json"), "x").unwrap();
+            }
+            let setup = HostSetup {
+                backend: backend.into(),
+                profile: "mine".into(),
+                ..HostSetup::default()
+            };
+            let p = Profile::for_host(&setup, &env).unwrap();
+            let want: Vec<PathBuf> = bases
+                .iter()
+                .map(|b| Path::new(b).join("whinchat").join(backend).join("mine"))
+                .collect();
+            assert_eq!(p.rw_dirs, want, "{backend}");
+            assert!(p.rw_dirs.iter().all(|d| d.is_dir()), "{backend}");
+            assert!(p.rw_files.iter().all(|f| f == Path::new("/dev/null")));
+            assert!(p.list_dirs.is_empty());
+            // Neither the backend's folder nor the shared `profiles/` is given, so
+            // no sibling's folder is reachable.
+            for d in &p.rw_dirs {
+                assert!(!d.ends_with(backend), "{d:?}");
+                assert!(!d.starts_with(d.parent().unwrap().join("other")));
+            }
+            assert!(
+                !p.rw_dirs
+                    .iter()
+                    .any(|d| d.components().any(|c| c.as_os_str() == "profiles")),
+                "{backend}: no profiles/ folder"
+            );
+        }
+        // A corporate profile stays below `profiles/`.
+        let corp = HostSetup {
+            backend: "corp".into(),
+            profile: "mine".into(),
             ..HostSetup::default()
         };
-        let p = Profile::for_host(&setup("telegram"), &env).unwrap();
-        assert_eq!(
-            p.rw_dirs,
-            [base.join("profiles/acct-1"), base.join("telegram")]
+        let p = Profile::for_host(&corp, &env).unwrap();
+        assert!(
+            p.rw_dirs
+                .iter()
+                .all(|d| d.ends_with("whinchat/profiles/mine"))
         );
-        // Another backend does not get it.
-        let p = Profile::for_host(&setup("corp"), &env).unwrap();
-        assert_eq!(p.rw_dirs, [base.join("profiles/acct-1")]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_file_backends_have_no_first_account() {
+        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-nofirst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let base = tmp.join("whinchat");
+        std::fs::create_dir_all(base.join("talk/p")).unwrap();
+        std::fs::write(base.join("top.txt"), "x").unwrap();
+        let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
+        for backend in PER_PROFILE_BACKENDS {
+            let setup = HostSetup {
+                backend: backend.into(),
+                ..HostSetup::default()
+            };
+            let p = Profile::for_host(&setup, &env).unwrap();
+            assert!(p.rw_dirs.is_empty(), "{backend}: {:?}", p.rw_dirs);
+            assert_eq!(p.rw_files, [PathBuf::from("/dev/null")], "{backend}");
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_one_shot_listing_may_list_names_and_nothing_else() {
+        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let base = tmp.join("whinchat");
+        for d in ["profiles/a", "talk/p", "matrix", "telegram"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        std::fs::write(base.join("config.toml"), "x").unwrap();
+        let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
+        for (backend, folder) in [
+            ("corp", "profiles"),
+            ("talk", "talk"),
+            ("matrix", "matrix"),
+            ("telegram", "telegram"),
+        ] {
+            let setup = HostSetup {
+                backend: backend.into(),
+                list_profiles: true,
+                ..HostSetup::default()
+            };
+            let p = Profile::for_host(&setup, &env).unwrap();
+            assert_eq!(p.list_dirs, [base.join(folder)], "{backend}");
+            assert!(p.rw_dirs.is_empty(), "{backend}: {:?}", p.rw_dirs);
+            assert_eq!(p.rw_files, [PathBuf::from("/dev/null")], "{backend}");
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_profile_name_that_is_a_path_is_refused() {
+        let tmp = std::env::temp_dir().join(format!("whinchat-sbx-badname-{}", std::process::id()));
+        let env = env_of(&[("XDG_DATA_HOME", tmp.to_str().unwrap())]);
+        for backend in ["corp", "talk"] {
+            for bad in ["../x", "a/b", "a.b", "a b", "\0"] {
+                let setup = HostSetup {
+                    backend: backend.into(),
+                    profile: bad.into(),
+                    ..HostSetup::default()
+                };
+                assert!(Profile::for_host(&setup, &env).is_err(), "{backend} {bad}");
+            }
+        }
+        assert!(!tmp.join("x").exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

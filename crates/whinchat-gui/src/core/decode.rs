@@ -22,11 +22,13 @@ pub struct ProcessDecoder(pub whinchat_ipc::decoder::Decoder);
 impl ImageDecoder for ProcessDecoder {
     fn decode<'a>(&'a self, bytes: &'a [u8], max_dim: u32) -> BoxFuture<'a, Option<Vec<u8>>> {
         Box::pin(async move {
-            self.0
-                .decode_image(bytes, max_dim)
-                .await
-                .ok()
-                .map(|i| i.png)
+            match self.0.decode_image(bytes, max_dim).await {
+                Ok(i) => Some(i.png),
+                Err(e) => {
+                    super::crashreport::note_decoder(&e);
+                    None
+                }
+            }
         })
     }
 }

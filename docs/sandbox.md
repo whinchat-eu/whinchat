@@ -22,7 +22,7 @@ before it builds its async runtime or opens the first connection:
 1. `PR_SET_NO_NEW_PRIVS`, `PR_SET_DUMPABLE=0` (nobody else can read its memory,
    environment or descriptors through `/proc`), `RLIMIT_CORE=0`,
    `RLIMIT_NOFILE` (hosts 4096, decoder 16, soft and hard), `RLIMIT_AS` soft
-   (hosts 16 GiB, decoder 2 GiB; the filter does not let the process raise it),
+   (hosts 16 GiB, decoder 1 GiB; the filter does not let the process raise it),
    `PR_SET_PDEATHSIG(SIGKILL)` (the supervisor also sets it between `fork` and
    `exec`, so the window before the host's own call is closed).
 2. Landlock, with the best ABI the kernel has:
@@ -77,7 +77,7 @@ first log line is `SandboxReport::summary()`. The interface does not show it yet
 
 | Profile | Files read-write | Files read-only | TCP connect | Calls |
 |---|---|---|---|---|
-| `corp`, `talk`, `telegram` (and `matrix`: they take the common host list; Telegram has its shared folder `telegram`, see below, and has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
+| `corp`, `talk`, `telegram` (and `matrix`: they take the common host list; Telegram has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
 | `decoder` | none | none | none, no bind | 12 |
 
 The ports are ports, not hosts: Landlock cannot filter by host (see the next
@@ -93,23 +93,47 @@ side effect: the folder of a named profile exists as soon as its host has starte
 so a backend that lists profiles by their folders (corp) lists an account that was
 created but never signed in.
 
-- A named profile (`--profile p`) gets `<folder>/profiles/p` in each of them.
-  Talk additionally gets `<folder>/talk`, where all Talk profiles keep their
-  small sign-in file (so one Talk host can read the server and user name of the
-  other Talk accounts; the passwords are in the keyring).
-- The first account (empty profile name) keeps its files in `<folder>` itself,
-  which also holds `profiles/` with every other account. Landlock rules add up
-  and cannot leave a subfolder out, so this host does **not** get `<folder>`:
-  it gets each entry that exists in it at start, except `profiles`, plus the
-  files and folders the supervisor adds with `--allow-rw <path>`
+- A named profile (`--profile p`) gets exactly one folder in each of them, and
+  never the folder that holds the other profiles' folders (a Landlock rule on a
+  folder covers everything below it, and there is no way to leave one subfolder out):
+  - Talk, Matrix and Telegram: `<folder>/<backend>/p` (`<folder>/talk/p`, ...).
+    One host of Talk therefore cannot read the sign-in file, the staging files or
+    the encrypted store of another Talk, Matrix or Telegram profile, also not one of
+    its own backend. Before this change (see `docs/data-layout.md`) the three
+    backends shared one folder per backend, which every profile's host could read
+    and write (Matrix's encrypted stores, Talk's and Telegram's sign-in files).
+  - Corporate: `<folder>/profiles/p`.
+- Only the corporate backend has a first account (empty profile name); its files are
+  in `<folder>` itself, which also holds `profiles/` with every other account and the
+  folders of the other backends. Landlock rules add up and cannot leave a subfolder
+  out, so this host does **not** get `<folder>`: it gets each entry that exists in it
+  at start, except `profiles`, `talk`, `matrix`, `telegram`, the interface's own
+  entries (`cache`, `drafts.bin`, `scheduled.bin`, `scheduled`, `rules.json`, `plugins`, `plugin-state`, `gui.json`,
+  `gui-accounts.json`, `traffic.jsonl`, `settings-backup.json`, `update-state.json`)
+  and the copies of an old layout (`<backend>.pre-migration-<n>`), plus the files and
+  folders the supervisor adds with `--allow-rw <path>`
   (`ProcessBackendFactory::with_allowed_rw`). It cannot read or write
-  `profiles/<other>/` (test `an_account_cannot_reach_the_folders_of_the_others`).
+  `profiles/<other>/` or any folder of another backend (test
+  `an_account_cannot_reach_the_folders_of_the_others`, which also proves that a host
+  of profile A cannot read or write profile B of the same backend, for every backend).
   The price: a new top-level entry cannot be created by that host (it would
   need write rights on `<folder>`). The supervisor must create or list such
   entries first. Give the first account its own `--data-dir` if that is not
   acceptable; whoever wires the interface decides (open point, see the end).
+  The other backends have no first account: an empty profile name gets them nothing.
+- The one-shot listing of profiles (`--list-profiles`) gets no write right and no
+  file right at all, only the right to list the names in the one folder that holds
+  the profiles (`profiles/`, or `<backend>/`). A Landlock rule covers what is below, so
+  it can also list the names of the entries inside a profile's folder, never read them.
 - `--data-dir` moves all of this below one directory for all hosts of a
   factory; it is not a per-account isolation by itself.
+- A host cannot remove its own folder (it has rights inside, not on it). Removing a
+  profile empties the folder; the interface then removes the empty folders
+  (`whinchat_protocol::layout::forget_profile_folders`), so the account really is gone.
+- The sandbox makes the profile's folder in every XDG folder at start, empty if the
+  backend does not use it there (before, `profiles/<p>` was made for every backend
+  and showed up as an account of the corporate backend in its listing; that no longer
+  happens for the other backends).
 
 An upload by path (`AttachmentSource::Path`) must lie inside the account's
 folders (staging below the data folder, as the trait already requires); a file
@@ -215,8 +239,15 @@ let decoder = Decoder::new(Decoder::default_exe().unwrap());
 let image = decoder.decode_image(&bytes, 256).await?;     // DecodedImage: a PNG of at most 256 x 256
 let page = decoder.link_preview(&html).await?;              // title, description, site name, picture address
 let file = decoder.check_attachment(name, mime, &head, size).await?;
+let shown = decoder.parse_preview(&html, &image, "https://example.com/page").await?; // ParsedPreview, see below
 ```
 
+- `parse_preview(html, image, base_url)` is the call of the click-only link previews
+  (`docs/link-previews.md`): the interface fetches the page (and the picture) and hands over
+  only bytes. At most 1 MiB of page, 2 MiB of picture and a 2048-byte `https` base address; the
+  answer is the cleaned `LinkPreview`, the picture as a PNG of at most 240 pixels, or a typed
+  `Refusal` for the picture. Requests are appended to the protocol (no variant changes its
+  index); `bad address` is a refusal of its own.
 - The process has no network, no file and cannot start anything (profile above).
   It reads framed requests on stdin and answers on stdout (`u32` big-endian
   length, `postcard` value; requests up to 32 MiB plus 64 KiB, answers up to
@@ -225,8 +256,19 @@ let file = decoder.check_attachment(name, mime, &head, size).await?;
   a process that cannot sandbox itself ends and the call fails with `Unavailable`.
 - Images: PNG, JPEG, GIF (first frame), WebP, by the bytes and not by the claimed
   type. Limits: input 32 MiB, each side at most 16 384 pixels, at most 64 million
-  pixels (checked from the header before a pixel is allocated), the image
-  crate's `Limits` (`max_alloc` 512 MiB), `RLIMIT_AS` 2 GiB. The answer is
+  pixels and at most 256 MiB decoded (`MAX_DECODED_BYTES`, width x height x bytes per
+  pixel as the decoder reports it, so 16 bits per channel count double; both checked from
+  the header before a buffer is made, refusal `TooLarge`), the image crate's `Limits`
+  (`max_alloc` 384 MiB), `RLIMIT_AS` 1 GiB (soft, set before the first request; an
+  allocation beyond it fails and ends the process, which the interface counts as a
+  crash and restarts, never an out-of-memory kill of anything else). A PNG is cut down to
+  its critical chunks and a small `eXIf` before the PNG library reads it (`png_filter.rs`,
+  fuzz target `decoder_png_filter`): text, profile and animation chunks are compressed
+  and could inflate far beyond their size, so they never reach a decompressor (at most
+  4096 other chunks, else `TooLarge`). Animated GIF and WebP give the first frame only (no
+  frame loop, so no frame count to bound); JPEG metadata is bounded by the 32 MiB input. The
+  picture is made small first and rotated and converted to RGBA after, so no second full
+  size copy exists. The answer is
   an RGBA PNG without any other data (EXIF and the rest are dropped, the camera
   rotation is applied first), scaled down to `max_dim` (1 to 4096), never up.
 - Link previews: html5ever's tokenizer (as in the Teams backend's sanitiser,
@@ -387,8 +429,8 @@ Not protected, said plainly:
   thread that forked the host, so the supervisor must start hosts from a thread
   that lives as long as the runtime (it does: an async task on a worker thread;
   not from `spawn_blocking`).
-- The first account without `--allow-rw` cannot create new top-level files in its
-  base folder (above).
+- The corporate backend's first account without `--allow-rw` cannot create new
+  top-level files in its base folder (above).
 
 ## Fuzzing
 
@@ -424,12 +466,12 @@ once the interface starts the host and the decoder.
 - `matrix` runs on the common list: traced with the integration tests against the
   local Synapse (`TRACE_ALL=1 TRACE_BACKEND=matrix syscall-trace <integration test binary>`:
   sign-in, rooms, attachments, encrypted rooms, restart; nothing outside the list but
-  the tracer's own `execve`). Its folders are `<config>/whinchat/matrix` (profile files)
-  and `<data>/whinchat/matrix` (one encrypted SDK store per profile), shared by the
-  profiles of the backend like Talk's; the port of the stored homeserver is allowed.
-- `telegram` reuses the common list too, with the shared folder
-  `<data>/whinchat/telegram` (profile markers) next to the profile's own folder,
-  where TDLib's database lies. The host starts under this profile and `dlopen` of a
+  the tracer's own `execve`). Its folders per profile are `<config>/whinchat/matrix/<p>`
+  (profile file) and `<data>/whinchat/matrix/<p>` (the encrypted SDK store and the
+  staging folder); the port of the stored homeserver is allowed. The trace predates the
+  folder per profile; the system calls did not change.
+- `telegram` reuses the common list too, with the profile's folder
+  `<data>/whinchat/telegram/<p>` (marker, TDLib's database, staging). The host starts under this profile and `dlopen` of a
   system library works under it (both tested, no TDLib needed), but it was **not**
   traced with a real TDLib: see `docs/telegram.md` for what is verified, the trace
   command and what to extend. Landlock cannot restrict TCP to Telegram's
@@ -437,6 +479,34 @@ once the interface starts the host and the decoder.
 - Hardening ideas that were left out: a separate user id for hosts, cgroup limits
   for memory and tasks (they need the service manager), a per-account Secret Service
   collection (needs the keyring side).
+
+## The translation worker (experimental)
+
+`whinchat-translate` (`docs/ai.md`) reads one text at a time over a pipe, runs the external
+program `bergamot` on it and writes the translation back. Its profile is
+`Profile::translator(models, engine)`:
+
+- Landlock: read-only on the model folder and on the system library folders (the engine is a
+  dynamically linked C++ program), `Execute` only on the engine program and the dynamic
+  loader, no write right at all except `/dev/null`, and no TCP port, so no network. The
+  rules work without ABI 9 (the CI has ABI 8).
+- Seccomp, a **deny list** (`SyscallSet::Translator`): everything not listed is allowed,
+  because the third-party engine could not be traced in development and an allow list would
+  have to be guessed. The list refuses (`EPERM`) sockets, `ptrace`, `process_vm_*`, `mount`
+  and the other namespace and administration calls, `bpf`, `perf_event_open`, `kexec`,
+  `keyctl`, `io_uring` and similar. The engine child additionally gets `SyscallSet::TranslatorEngine`
+  (also no `kill`, `tkill`, `pidfd_*` and `socketpair`), installed between fork and exec.
+- `RLIMIT_AS` 8 GiB, `RLIMIT_NOFILE` 64, no core files, not dumpable, dies with its parent; the
+  environment is scrubbed and inherited descriptors are closed.
+- A request over 96 KiB, text over 64 KiB, an answer over 512 KiB, a wrong frame, a timeout or
+  a crash ends the process (the interface kills its process group) and the next request starts a
+  new one. A refusal of one request (no model, engine error) keeps it.
+
+Escape test: `crates/whinchat-translate/tests/process.rs` runs the real worker with a hostile
+program as the engine and checks that it cannot open a TCP, UDP or unix socket, read a file
+outside the model folder or `/etc`, write to the model folder or `/tmp`, start a program, or
+signal its parent or `init`. An allow list derived from a trace with the real engine is an open
+point (`docs/ai.md`, owner checklist).
 
 ## The plugin host process
 

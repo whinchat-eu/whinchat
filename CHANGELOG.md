@@ -7,6 +7,248 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Plugin `http_get` now has a real provider, in the interface process (new crate
+  `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
+  trailing dot are normalised), name lookup by the application with **every** resolved address
+  checked (private, loopback, link-local, unique-local, CGNAT, multicast, reserved,
+  documentation and benchmarking ranges, and IPv4-mapped, 6to4 and NAT64 forms of those; one
+  blocked address in the answer refuses the request) and the connection pinned to the checked
+  addresses, so DNS rebinding cannot redirect it. Redirects are followed (at most 3) only to
+  hosts that are on the list too, over https, and the lookup and checks run again for every
+  hop; no cookies, credentials or referrer. Answers: 200 only, 16 KiB of headers, no
+  compression (refused), 128 KiB of body at most (reading stops at the limit and the call
+  fails), 10 s in all; 30 requests a minute and 2 under way per plugin. Every request is a line
+  of the connection log (host and sizes, feature `plugins:<name>`). The permission dialog says
+  that redirects, addresses inside the user's network and credentials are never involved.
+  Fuzz target `plugin_net`.
+- CI on other distributions: `.github/workflows/distros.yml` builds and tests the workspace
+  and runs the QML tests on Ubuntu 24.04, Debian 13 and the current Fedora in containers
+  (`scripts/ci-distro.sh`, the same script runs in rootless podman). Skipped tests are
+  listed as warnings and in the job summary. Reports only; `ci.yml` and its required checks
+  are unchanged. Overview of all workflows: `docs/ci.md`.
+- `scripts/flatpak-lint.sh` runs `flatpak-builder-lint`, `appstreamcli` and
+  `desktop-file-validate` on the Flatpak manifest and the metadata (also a warn-only CI job
+  and a step of `scripts/package-check.sh`). The metainfo gained `vcs-browser` and keywords,
+  and says that the app wants an internet connection.
+- CycloneDX SBOM per shipped binary: `scripts/make-sbom.sh` (cargo-cyclonedx pinned, output
+  deterministic, an archive added to `SHA256SUMS`), and the workflow
+  `.github/workflows/release-artifacts.yml` that builds tarball and SBOM on a tag or on demand
+  and keeps them as a workflow artifact. It signs and publishes nothing: the owner signs
+  (`docs/releasing.md`). `scripts/check-release-ready.sh` warns if the SBOM script is missing.
+- Reproducible-build check: `scripts/repro-check.sh` builds the release binaries twice in
+  different directories and compares them; `.github/workflows/reproducible.yml` runs it
+  weekly and on `main`/`dev` as a warning that never blocks.
+- **Organisation policy.** Files in `/etc/whinchat/policy.d/*.toml` (Flatpak:
+  the host's `/etc` when given to the sandbox) can fix settings, allow only some
+  backends and servers, require quantum-safe connections, limit how long the
+  cache keeps messages, forbid plugins, crash reports, local AI and OpenPGP key
+  lookups, and force the update check on or off. A policy only restricts; files
+  that are not root-owned, are writable by others, are links or are invalid are
+  ignored with a warning (`strict_on_error` refuses new accounts instead). The
+  new Policy page in Settings shows what is fixed and by which file; fixed
+  controls are disabled with "Managed by your organisation". See
+  [docs/enterprise.md](docs/enterprise.md).
+- **Own certificate authorities and proxy.** Settings, Network adds root
+  certificates (to the system's, checks stay on) and an HTTP(S) proxy over
+  `CONNECT` with an optional login (only for an `https://` proxy, kept in the
+  keyring) and a `NO_PROXY` list; the environment is the default. TLS stays end
+  to end and the backend sandboxes allow exactly the proxy's port. The security
+  details show them.
+- **Support bundle.** Settings, Support writes a `.tar.gz` with versions, system
+  facts, a fixed list of settings, the policy summary, process states and
+  scrubbed log tails, but no messages, tokens or keys, and host names only when
+  asked. It is never uploaded.
+- Fuzz targets `policy_parse` and `net_settings`.
+- Unified contacts across all accounts (`docs/contacts-focus.md`): a local, encrypted contact
+  book (`contacts.bin`, wiped by "Delete all local data", never exported) that joins the identities
+  of one person into a contact with a name, colour and notes. Joining is always manual
+  ("Join with …" or an accepted suggestion); suggestions (same name, same address or number where a
+  backend exposes it, similar names) are only hints, "Not the same person" is remembered, and an
+  unmerge gives every account back as it was. Contacts dialog (rail button, Ctrl+Shift+C), "Show
+  contact" in the message menu, and the unified list feeds the mention completion.
+- Focus profiles: named profiles with a status to show on all or chosen accounts (only where the
+  service has a status and its privacy switch allows it, with the reason shown for every account
+  that is skipped), muted accounts, areas and conversations, a notification policy (all, only
+  alarm, none), an optional end timer and an optional weekly schedule. Quick switch in the sidebar,
+  the tray menu and Ctrl+Shift+F; ending restores the previous status. Settings page "Focus".
+- Alarm mode (off by default): chosen contacts, accounts of a person and plain keywords break
+  through do not disturb, mute, schedules, pause and focus (except the policy "None") with an
+  "Alarm" notification, optional alarm sound and a test button. Settings page "Alarm".
+- Fuzz targets `gui_alarm_focus` and `contact_book`.
+- Quick access (`docs/quick-access.md`): "Reply later" marks with a reminder (presets or a
+  time of your own, a list with snooze and done, a notification that follows the pause, quiet
+  hours and hide-content rules, a marker in the conversation list); local bookmarks of messages
+  and conversations with a note and a tag (a reference only unless you keep a copy); text
+  snippets with `{date}`, `{time}`, `{name}` and `{me}` (a `/` trigger in the composer, a
+  picker, JSON import and export); and Ctrl+K as a command palette next to the quick switcher,
+  with a registry in the core that other features add commands to. The lists live in an
+  encrypted local file (`quick.bin`) with rollback protection and a replaceable key, and
+  "Delete all local data" removes it. New fuzz targets: `quick_snippet`, `quick_fuzzy`,
+  `quick_data`.
+- Panic lock: Ctrl+Alt+L (changeable) or the tray entry covers the window, empties the views,
+  drops the cache and draft keys from memory and withholds notification content. Optional
+  passphrase (salted PBKDF2 hash, with a wait after wrong tries), optional deletion of the
+  cache, optional disconnect, and a hook for key rotation at unlock. See
+  `docs/privacy-features.md` for what it does not protect.
+- Self-destructing cache: the retention per account now has 1 hour, 1 day and 90 days besides
+  7 days, 30 days, 1 year and forever. The check runs every minute, at start and at unlock;
+  segment files are rewritten when something expired and the old files are overwritten before
+  they are removed (best effort).
+- Tracker remover for links: tracking parameters (utm_\*, fbclid, gclid and others) are taken
+  out of links when they are opened or copied; redirect wrappers of Safe Links, Facebook,
+  Google, Instagram and YouTube are unwrapped locally. The list is editable in the settings.
+  Optional display of cleaned links in messages. A "Copy link" entry in the link menu.
+- Fuzz target `tracker_links`.
+- Experimental OpenPGP messages (off by default, `docs/pgp.md`) on top of any account: a
+  conversation can encrypt what you send with the public keys of the people you pick (and your own
+  key, so you can read it later), signed unless you switch that off, and sent as ordinary armor text
+  through the account. Incoming armor is detected (a bounded, fuzzed detector that tolerates quoting,
+  line wrapping and invisible characters), decrypted when a key of yours can read it, and shown with
+  an honest line: signed by a key you verified (the verification shield), signed by an unverified
+  key, not signed, or a bad, expired, revoked, unknown or weak signature. A failed encryption never
+  falls back to plain text. Files are not encrypted and are not sent in an encrypted conversation.
+- New crate `whinchat-pgp` (Sequoia-PGP, pure-Rust crypto back end, no C library). Policy: no MD5,
+  SHA-1, 3DES, CAST5, IDEA, DSA, ElGamal or RSA under 2048 bits; only integrity-protected messages;
+  plaintext capped at 128 KiB; nothing read before its integrity check. Secret keys held by the
+  program must be Curve25519; RSA and NIST-curve keys stay in the GnuPG agent (this also keeps the
+  RSA private-key code of the pure-Rust back end, which has a known advisory, out of use).
+- Keys: public keys from a file, pasted text, the Web Key Directory or a key server (the last two
+  only when you press a button, key server off by default, each with a data sheet row and traffic
+  log entries); own keys from a secret key file (stored sealed, key in the system keyring, a rollback
+  of the file is noticed) or from the GnuPG agent (smartcard, YubiKey): PIN in the agent's dialog or,
+  by choice, in this program, never stored; an incoming message never starts a PIN prompt. A
+  different key for an address you already have is held back with a dialog showing both
+  fingerprints; nothing is encrypted to that address until you decide.
+- Settings page "OpenPGP", a button next to the message field, a line under each message that holds
+  armor, and "Remove keys from memory". English, German and French texts.
+- Fuzz targets `pgp_armor`, `pgp_message`, `pgp_keys`, `pgp_agent`.
+- Link previews on click. A link in a message shows its host and a "Preview" button; nothing is
+  requested before the click and there is no "always preview" setting. The click makes the
+  interface fetch the page through the plugin provider's open mode (new in
+  `whinchat-plugin-net`: https and port 443 only, no IP literals or local names, every resolved
+  address checked and pinned, redirects to any public https host with the checks repeated at each
+  hop, 256 KiB of page and 2 MiB of picture at most, 10 s, no cookies, credentials, referrer or
+  language header, a generic user agent). Known tracking parameters are removed from the address
+  first. Only bytes go to the sandboxed decoder process, whose protocol gains `ParsePreview` (Open
+  Graph, Twitter card, title, and the picture decoded to 240 pixels with the existing caps);
+  strings are cut and cleaned again by the interface. One connection log line per request (host
+  only), a data sheet entry `link-previews` and a switch in Settings > Privacy. Backend-side
+  previews stay separate. Fuzz target `preview_page`; `docs/link-previews.md`.
+- Opt-in crash reports (new crate `whinchat-crashreport`, Settings > Crash reports). Off by
+  default, and then nothing is written. When on: a local report (mode 0600, kept for 7 to 90
+  days, 20 at most) when the interface panics, a helper process dies or times out, or the last
+  run ended without a normal end (marker file, no signal handler, no new C code). A report
+  holds the component, versions, build id, system and kernel, Qt version, sandbox state, the
+  place of a panic (file and line), signal or exit code, function names, a re-scrubbed tail of
+  the log and counts; never message content, names, addresses, tokens, keys, URLs with queries
+  or server names (unless ticked). *Review* shows each field with its real value, optional parts
+  can be unticked, the exact text can be copied or saved, and *Send* posts exactly that text
+  once to an https address the person entered (empty by default: there is no server and no
+  default address; TLS stack, connection log and data sheet apply). A policy hook
+  `crash_reports_allowed()` and the setting `crash_reports_policy_locked` switch it off.
+  Fuzz target `crashreport_scrub`; `docs/crash-reports.md`.
+
+- Scheduled messages ("Send later" in the composer, `docs/scheduling-rules.md`): text,
+  mentions, the quoted message and up to 10 files are kept encrypted on this computer
+  (XChaCha20-Poly1305, own keyring entry, rollback protection, covered by the key rotation and
+  by "Delete all local data") and sent through the normal send path at the chosen time, while
+  Whinchat is running; the dialog says so. Presets or a typed local time with the exact time
+  shown, summer time handled. A time that was missed by more than 5 minutes is never sent by
+  itself: one dialog asks per item (send now, later, discard). The state `sending` is written
+  before a send, so after a crash the item is asked about instead of sent twice. A list shows
+  every item with its state; an item of a removed account stays visible as "Cannot be sent".
+  Notices respect pause, quiet hours, do not disturb and "hide content".
+- Rules (Settings, Rules): if account, sender, conversation or a word in the text matches,
+  mute, bookmark, move to an area, sort lower, no notification, or never mute. In order, with a
+  stop flag, switch per rule, a test over the recent messages, and JSON import and export.
+  No regular expressions; the rules file is read strictly and with size limits (fuzz target
+  `rules_json`).
+
+
+- Local translation and summary (EXPERIMENTAL, off by default, forced off by the policy,
+  `docs/ai.md`). Translation of single messages by the program `bergamot` (not part of
+  Whinchat; the settings page says when it is not installed), run by a new sandboxed helper
+  `whinchat-translate` (Landlock without network and read-only on exactly one model folder,
+  seccomp deny list, memory limit; escape tests with a hostile engine) over a framed protocol.
+  Language detection with `whatlang`, locally. Model manager: a versioned registry (the one
+  shipped is empty; the user adds their own entries in `ai-models.json`), a download only on a
+  click in a dialog that shows host, size and SHA-256 of every file (https, one host,
+  public addresses only and pinned, same-host redirects, size cap, SHA-256 and size verified
+  before the atomic install, no resume), delete and disk use. A message menu entry, a
+  per-conversation toggle for incoming messages and a settings page. Summary of a
+  conversation by an OpenAI-compatible server on this computer (or, after a confirmation,
+  in the user's own network, never a public address): the dialog shows the number of
+  messages and characters and the address before anything is sent; only the selected
+  messages go out, quoted as data; the answer is untrusted plain text, shown and not stored;
+  optional bearer token in the keyring; typed errors. Translations and summaries stay in
+  memory and are forgotten on lock and wipe. Data sheet flows
+  `translation-models-download` and `summary-local-server`. New crates `whinchat-ai`
+  and `whinchat-translate`; fuzz targets `ai_registry`, `ai_summary_json`, `ai_endpoint`,
+  `ai_settings`, `translate_frame`.
+
+### Changed
+
+- The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed
+  host and requests the one normalised spelling.
+
+- On the first start after the update, the files of existing Talk, Matrix and Telegram
+  accounts are moved to the new layout, before any host starts. Before it moves anything it
+  copies the old layout to `<backend>.pre-migration-<n>` next to it (owner-only; kept, the
+  program never deletes it; delete it yourself when everything works; "Delete all local
+  data" removes it), moves by rename with a journal (a crash is resumed), and on any
+  error rolls back and leaves your data untouched. The files of Telegram uploads by path
+  (`staging`) now lie in the profile's own folder, where the host can read them.
+  Going back to an older version needs the copy (`docs/data-layout.md`).
+
+- The cache no longer checks the retention once a day but every minute, and compacts the files
+  when messages expired.
+
+### Security
+
+- Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
+  `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
+  the host of every profile could read and write one folder shared by all profiles of its
+  backend (Matrix's encrypted stores, Talk's and Telegram's sign-in files), and the
+  corporate backend's first account also got the folders of the other backends, the
+  interface's own files and the copies of an old layout. Now a compromised host of one
+  account cannot read or write another account's folder of the same or of another
+  backend (`an_account_cannot_reach_the_folders_of_the_others` covers all four
+  backends). The one-shot listing of profiles has no write or file right any more. The
+  sandbox also stops making `profiles/<profile>` for the other backends (which showed up
+  as an empty account of the corporate backend).
+
+- Plugin folder: files are opened without a race (`O_NOFOLLOW`, `O_NONBLOCK`, `openat`
+  relative to an opened folder descriptor) and checked on the opened descriptor (regular
+  file, one link, owned by you, not writable by group or others, size). A FIFO, link,
+  device or folder swapped in after the listing is refused and never blocks. The state
+  files (`settings.json`, `permissions.json`) are read the same way.
+- Drafts (`drafts.bin`) have rollback protection like the message cache: a write counter
+  bound into the encryption and kept in the keyring; an older copy of the file is not
+  applied (neutral note in the composer). Format 2; a file of the first format is read once
+  and replaced.
+- Settings > Cache: "Rotate encryption key" re-encrypts the message cache and the drafts
+  under new keys and deletes the old ones from the keyring (crash-safe with a journal, a
+  cut-off rotation is finished or undone at the next start); also the entry point for the
+  panic lock, with a "rotate on next start" flag. Messages that leave the in-memory
+  index are zeroised.
+- Decoder: hard memory bounds per request (at most 256 MiB decoded, `RLIMIT_AS` 1 GiB,
+  text/profile/animation chunks of a PNG dropped before decoding, the picture is made small
+  before it is converted). Frames: the nested lists of one frame are bounded to 20 000
+  elements together, so a 4 MiB frame cannot grow to about 100 MiB in memory.
+
+- `deny.toml` ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387` (RustCrypto `rsa` and
+  `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
+  key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
+  licence.
+
+### Fixed
+
+- The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
+  moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.
+
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

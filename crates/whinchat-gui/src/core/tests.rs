@@ -26,13 +26,20 @@ use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapshot};
 
+mod ai;
 mod cache;
 mod calendar;
 mod calendar_edit;
+mod focus;
 mod keys;
 mod messaging;
 mod notify;
+mod policy;
+mod privlock;
 mod process;
+mod quick;
+mod rules;
+mod sched;
 mod settingsio;
 mod stepwise;
 mod sync;
@@ -115,6 +122,7 @@ fn sheet() -> DataSheet {
             flow(feature::READ_RECEIPTS, true, false),
             flow(feature::CALENDAR, true, false),
             flow(feature::CALENDAR_SYNC, true, false),
+            flow(feature::PRESENCE, true, false),
         ],
     }
 }
@@ -620,8 +628,8 @@ fn the_data_sheet_reflects_the_privacy_settings_and_only_optional_features_toggl
     let (mut s, a, _) = two_accounts();
     s.set_sheet_account(&a);
     let rows = s.sheet_rows();
-    // messages, gifs, read receipts, calendar, calendar mirroring
-    assert_eq!(rows.len(), 5);
+    // messages, gifs, read receipts, calendar, calendar mirroring, presence
+    assert_eq!(rows.len(), 6);
     assert_eq!(rows[0].hosts, "messages.example.invalid, b.example.invalid");
     assert_eq!(rows[0].categories, "messages,metadata");
     assert!(rows[1].third_party && rows[1].optional && rows[1].enabled);
@@ -2203,7 +2211,7 @@ async fn privacy_settings_are_pushed_per_account_and_saved() {
     let rows = h.core.sheet_rows();
     assert_eq!(
         rows.iter().map(|r| r.enabled).collect::<Vec<_>>(),
-        [true, false, false, true, true]
+        [true, false, false, true, true, true]
     );
     until_ok("store", || {
         let a = &read_json(&h.dir.join("gui-accounts.json"))["accounts"][0];

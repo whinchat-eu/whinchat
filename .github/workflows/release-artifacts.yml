@@ -1,0 +1,88 @@
+name: Release artifacts
+
+# Builds what a release consists of, without publishing or signing anything: the
+# reproducible source tarball with its SHA256SUMS, and the CycloneDX SBOM. The files are
+# kept as a workflow artifact. The owner downloads them (or builds them by hand with the same
+# scripts), signs SHA256SUMS and the tarballs on the hardware token and creates the GitHub
+# release (docs/releasing.md). No key, no token and no release step is in this workflow.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v (empty: the workspace version). A dry run from the selected ref."
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_CYCLONEDX_VERSION: "0.5.10"
+
+jobs:
+  artifacts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo-cyclonedx
+        id: cyclonedx
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-cyclonedx
+          key: cargo-cyclonedx-${{ env.CARGO_CYCLONEDX_VERSION }}-${{ runner.os }}
+      - name: Install cargo-cyclonedx
+        if: steps.cyclonedx.outputs.cache-hit != 'true'
+        run: cargo install cargo-cyclonedx --version "${CARGO_CYCLONEDX_VERSION}" --locked
+      - name: Tests of the release scripts
+        run: tools/test-release-scripts.sh
+      - name: Work out the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+            echo "ref_args=" >> "$GITHUB_OUTPUT"
+          else
+            version=${INPUT_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' Cargo.toml | head -1)}
+            # A dry run: the tarball is made from this commit, not from a release tag.
+            echo "ref_args=--ref $GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Source tarball and checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REF_ARGS: ${{ steps.version.outputs.ref_args }}
+        run: |
+          # shellcheck disable=SC2086
+          scripts/make-release-artifacts.sh "$VERSION" $REF_ARGS --out "$RUNNER_TEMP/dist"
+      - name: SBOM
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cargo fetch --locked
+          scripts/make-sbom.sh "$VERSION" --out "$RUNNER_TEMP/dist"
+      - name: Summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "### Release artifacts for $VERSION (not signed)"
+            echo '```'
+            (cd "$RUNNER_TEMP/dist" && cat SHA256SUMS)
+            echo '```'
+            echo "Download the artifact, verify it against a local build with the same scripts, then sign (docs/releasing.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-${{ steps.version.outputs.version }}
+          path: |
+            ${{ runner.temp }}/dist/whinchat-*.tar.gz
+            ${{ runner.temp }}/dist/SHA256SUMS
+            ${{ runner.temp }}/dist/sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 30

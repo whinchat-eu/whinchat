@@ -1,0 +1,796 @@
+//! The OpenPGP module with throwaway keys, a fake lookup and a key store in memory. No real
+//! profile, no real keyring and no real server is touched; the one network test talks to a
+//! server on 127.0.0.1.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::Value;
+use whinchat_pgp::keyring::Source;
+use whinchat_pgp::testing::{generate, public_armor, secret_armor};
+use whinchat_protocol::BoxFuture;
+
+use super::*;
+use crate::core::cache::MemoryKeyStore;
+
+/// Answers what was put in, and remembers what was asked.
+#[derive(Default)]
+struct FakeFetch {
+    answers: Mutex<HashMap<String, Result<Vec<u8>, FetchError>>>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Fetcher for FakeFetch {
+    fn get(&self, url: String) -> BoxFuture<'static, Result<Vec<u8>, FetchError>> {
+        self.asked.lock().unwrap().push(url.clone());
+        let a = self
+            .answers
+            .lock()
+            .unwrap()
+            .get(&url)
+            .cloned()
+            .unwrap_or(Err(FetchError::NotFound));
+        Box::pin(async move { a })
+    }
+}
+
+struct Rig {
+    rt: tokio::runtime::Runtime,
+    pgp: Arc<Pgp>,
+    fetch: Arc<FakeFetch>,
+    changes: Receiver<()>,
+    traffic: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+fn rig_with(path: Option<std::path::PathBuf>, keys: Option<Arc<MemoryKeyStore>>) -> Rig {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let fetch = Arc::new(FakeFetch::default());
+    let (tx, changes): (Sender<()>, Receiver<()>) = channel();
+    let tx = Mutex::new(tx);
+    let pgp = Pgp::new(
+        rt.handle().clone(),
+        path,
+        keys.map(|k| k as Arc<dyn KeyStore>),
+        Wiring {
+            fetcher: fetch.clone(),
+            agent: Arc::new(NoAgent),
+        },
+        Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        }),
+    );
+    let traffic = Arc::new(Mutex::new(Vec::new()));
+    let seen = traffic.clone();
+    pgp.set_traffic_hook(Arc::new(move |host, feature, _, _| {
+        seen.lock().unwrap().push((host.into(), feature.into()));
+    }));
+    Rig {
+        rt,
+        pgp,
+        fetch,
+        changes,
+        traffic,
+    }
+}
+
+fn rig() -> Rig {
+    rig_with(None, None)
+}
+
+impl Rig {
+    /// Waits until `cond` holds; every change of the module wakes it, no sleeping in between.
+    fn wait(&self, cond: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if cond() {
+                return;
+            }
+            let _ = self.changes.recv_timeout(Duration::from_millis(100));
+        }
+        assert!(cond(), "timed out");
+    }
+
+    fn state_of(&self, text: &str) -> String {
+        match self.pgp.row_view(text) {
+            Some(v) => {
+                let j: Value = serde_json::from_str(&v.json).unwrap();
+                j["state"].as_str().unwrap().to_string()
+            }
+            None => "none".into(),
+        }
+    }
+
+    fn notice_kind(&self) -> String {
+        let v: Value = serde_json::from_str(&self.pgp.view_json(&[])).unwrap();
+        v["notice"]["kind"].as_str().unwrap_or("").to_string()
+    }
+
+    fn view(&self, conv: &str) -> Value {
+        serde_json::from_str(&self.pgp.view_json(&[(conv.to_string(), false)])).unwrap()
+    }
+}
+
+/// Two people, each with a rig that holds the own key and the other's public key.
+struct Duo {
+    alice: Rig,
+    bob: Rig,
+    alice_fp: String,
+    bob_fp: String,
+}
+
+fn fingerprint_of(rig: &Rig, kind: &str) -> String {
+    let v: Value = serde_json::from_str(&rig.pgp.view_json(&[])).unwrap();
+    v[kind][0]["fingerprint"].as_str().unwrap().to_string()
+}
+
+fn duo() -> Duo {
+    let (a, b) = (
+        generate("alice@example.invalid", None),
+        generate("bob@example.invalid", None),
+    );
+    let (alice, bob) = (rig(), rig());
+    for (rig, own, other) in [(&alice, &a, &b), (&bob, &b, &a)] {
+        rig.pgp.set_enabled(true);
+        rig.pgp
+            .import_bytes(&secret_armor(own), ImportKind::Secret, Source::File);
+        rig.pgp
+            .import_bytes(&public_armor(other), ImportKind::Public, Source::File);
+    }
+    let (alice_fp, bob_fp) = (fingerprint_of(&alice, "own"), fingerprint_of(&bob, "own"));
+    Duo {
+        alice,
+        bob,
+        alice_fp,
+        bob_fp,
+    }
+}
+
+fn encrypt(from: &Rig, conv: &str, to_fp: &str, text: &str) -> Result<String, SendError> {
+    from.pgp.set_conv(conv, true, &[to_fp.to_string()], None);
+    from.rt.block_on(from.pgp.encrypt_message(conv, text))
+}
+
+const PLAIN: &str = "meet at the usual place at nine, bring the blue folder";
+
+#[test]
+fn nothing_happens_while_the_feature_is_off() {
+    let r = rig();
+    assert!(!r.pgp.enabled());
+    let armor_like = format!(
+        "-----BEGIN PGP MESSAGE-----\n\n{}\n-----END PGP MESSAGE-----",
+        "A".repeat(200)
+    );
+    assert!(r.pgp.row_view(&armor_like).is_none());
+    // Import, lookups and encryption are refused, and say why.
+    r.pgp.import_bytes(b"x", ImportKind::Public, Source::File);
+    assert_eq!(r.notice_kind(), "disabled");
+    r.pgp.fetch_wkd("bob@example.invalid");
+    assert!(r.fetch.asked.lock().unwrap().is_empty());
+    assert!(!r.pgp.encrypts("a|c"));
+}
+
+#[test]
+fn a_message_is_encrypted_before_it_is_sent_and_read_on_the_other_side() {
+    let d = duo();
+    let armor = encrypt(&d.alice, "a|c", &d.bob_fp, PLAIN).unwrap();
+    assert!(armor.starts_with("-----BEGIN PGP MESSAGE-----"));
+    assert!(!armor.contains("usual place"));
+    // The own side reads the echo from what was sent, at once.
+    assert_eq!(d.alice.state_of(&armor), "done");
+    // The other side reads it in the background.
+    assert_eq!(d.bob.state_of(&armor), "pending");
+    d.bob.wait(|| d.bob.state_of(&armor) == "done");
+    let v = d.bob.pgp.row_view(&armor).unwrap();
+    assert_eq!(v.text, PLAIN);
+    let j: Value = serde_json::from_str(&v.json).unwrap();
+    // Signed by a key in the list that the person has not verified.
+    assert_eq!(j["signature"]["state"], "good");
+    assert_eq!(j["signature"]["verified"], false);
+    d.bob.pgp.set_trust(&d.alice_fp, true);
+    // Verified keys are known in the next reading (a new message).
+    let armor2 = encrypt(&d.alice, "a|c", &d.bob_fp, "second").unwrap();
+    d.bob.pgp.row_view(&armor2);
+    d.bob.wait(|| d.bob.state_of(&armor2) == "done");
+    let j: Value = serde_json::from_str(&d.bob.pgp.row_view(&armor2).unwrap().json).unwrap();
+    assert_eq!(j["signature"]["verified"], true);
+}
+
+#[test]
+fn text_beside_the_block_is_flagged_and_not_taken_as_encrypted() {
+    let d = duo();
+    let armor = encrypt(&d.alice, "a|c", &d.bob_fp, PLAIN).unwrap();
+    let wrapped = format!("see below\n> {}\ncheers", armor.replace('\n', "\n> "));
+    d.bob.pgp.row_view(&wrapped);
+    d.bob.wait(|| d.bob.state_of(&wrapped) == "done");
+    let v = d.bob.pgp.row_view(&wrapped).unwrap();
+    let j: Value = serde_json::from_str(&v.json).unwrap();
+    assert_eq!(j["outside"], true);
+    assert!(v.text.contains(PLAIN) && v.text.contains("see below"));
+}
+
+#[test]
+fn a_message_for_another_key_and_damaged_ones_say_so() {
+    let d = duo();
+    let carol = generate("carol@example.invalid", None);
+    let stranger = rig();
+    stranger.pgp.set_enabled(true);
+    stranger
+        .pgp
+        .import_bytes(&secret_armor(&carol), ImportKind::Secret, Source::File);
+    let armor = encrypt(&d.alice, "a|c", &d.bob_fp, PLAIN).unwrap();
+    stranger.pgp.row_view(&armor);
+    stranger.wait(|| stranger.state_of(&armor) == "no-key");
+    // Flip a character in the body.
+    let mut damaged: Vec<char> = armor.chars().collect();
+    let at = damaged.len() / 2;
+    damaged[at] = if damaged[at] == 'A' { 'B' } else { 'A' };
+    let damaged: String = damaged.into_iter().collect();
+    d.bob.pgp.row_view(&damaged);
+    d.bob
+        .wait(|| matches!(d.bob.state_of(&damaged).as_str(), "invalid" | "no-key"));
+}
+
+#[test]
+fn a_failed_encryption_never_falls_back_to_plain_text() {
+    let d = duo();
+    // No recipient chosen.
+    d.alice.pgp.set_conv("a|none", true, &[], None);
+    assert!(d.alice.pgp.encrypts("a|none"));
+    assert_eq!(
+        d.alice
+            .rt
+            .block_on(d.alice.pgp.encrypt_message("a|none", PLAIN)),
+        Err(SendError::NoRecipients)
+    );
+    // A recipient that is not in the list.
+    let stray = "AB".repeat(20);
+    d.alice.pgp.set_conv("a|stray", true, &[stray], None);
+    assert_eq!(
+        d.alice
+            .rt
+            .block_on(d.alice.pgp.encrypt_message("a|stray", PLAIN)),
+        Err(SendError::UnknownRecipient)
+    );
+    // Too large.
+    d.alice
+        .pgp
+        .set_conv("a|big", true, std::slice::from_ref(&d.bob_fp), None);
+    let big = "x".repeat(whinchat_pgp::engine::MAX_PLAINTEXT + 1);
+    assert_eq!(
+        d.alice
+            .rt
+            .block_on(d.alice.pgp.encrypt_message("a|big", &big)),
+        Err(SendError::TooLarge)
+    );
+    // Every refusal has a translated sentence.
+    for e in [
+        SendError::NoOwnKey,
+        SendError::Locked,
+        SendError::KeyChange,
+        SendError::Token,
+    ] {
+        assert!(e.key().starts_with("error-pgp-"));
+    }
+}
+
+#[test]
+fn without_an_own_key_nothing_is_encrypted() {
+    let r = rig();
+    r.pgp.set_enabled(true);
+    let bob = generate("bob@example.invalid", None);
+    r.pgp
+        .import_bytes(&public_armor(&bob), ImportKind::Public, Source::File);
+    let fp = fingerprint_of(&r, "contacts");
+    r.pgp.set_conv("a|c", true, &[fp], None);
+    assert_eq!(
+        r.rt.block_on(r.pgp.encrypt_message("a|c", PLAIN)),
+        Err(SendError::NoOwnKey)
+    );
+}
+
+#[test]
+fn a_new_key_for_a_known_address_blocks_encryption_until_it_is_decided() {
+    let d = duo();
+    let impostor = generate("bob@example.invalid", None);
+    d.alice.pgp.import_bytes(
+        &public_armor(&impostor),
+        ImportKind::Public,
+        Source::Keyserver,
+    );
+    assert_eq!(d.alice.notice_kind(), "key-change");
+    let v = d.alice.view("a|c");
+    assert_eq!(v["pending"].as_array().unwrap().len(), 1);
+    // The old key is still pinned, but nothing is encrypted to this address now.
+    assert_eq!(
+        encrypt(&d.alice, "a|c", &d.bob_fp, PLAIN),
+        Err(SendError::KeyChange)
+    );
+    // Reject: the old key works again.
+    let new_fp = v["pending"][0]["new"]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    d.alice.pgp.resolve(&new_fp, "reject");
+    assert!(encrypt(&d.alice, "a|c", &d.bob_fp, PLAIN).is_ok());
+    // Replace: the conversation follows to the new key.
+    d.alice.pgp.import_bytes(
+        &public_armor(&impostor),
+        ImportKind::Public,
+        Source::Keyserver,
+    );
+    d.alice.pgp.resolve(&new_fp, "replace");
+    let v = d.alice.view("a|c");
+    assert_eq!(
+        v["convs"]["a|c"]["recipients"][0]["fingerprint"],
+        new_fp.as_str()
+    );
+}
+
+#[test]
+fn a_locked_key_asks_and_reads_after_the_passphrase() {
+    let (a, b) = (
+        generate("alice@example.invalid", None),
+        generate("bob@example.invalid", Some("correct horse")),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let alice = rig();
+    let bob = rig_with(
+        Some(dir.path().join("pgp-keys.bin")),
+        Some(Arc::new(MemoryKeyStore::default())),
+    );
+    for (rig, own, other) in [(&alice, &a, &b), (&bob, &b, &a)] {
+        rig.pgp.set_enabled(true);
+        rig.pgp
+            .import_bytes(&secret_armor(own), ImportKind::Secret, Source::File);
+        rig.pgp
+            .import_bytes(&public_armor(other), ImportKind::Public, Source::File);
+    }
+    let (bob_fp, bob_own) = (
+        fingerprint_of(&alice, "contacts"),
+        fingerprint_of(&bob, "own"),
+    );
+    let armor = encrypt(&alice, "a|c", &bob_fp, PLAIN).unwrap();
+    bob.pgp.row_view(&armor);
+    bob.wait(|| bob.state_of(&armor) == "locked");
+    let j: Value = serde_json::from_str(&bob.pgp.row_view(&armor).unwrap().json).unwrap();
+    assert_eq!(
+        (j["kind"].as_str(), j["fingerprint"].as_str()),
+        (Some("passphrase"), Some(bob_own.as_str()))
+    );
+    // A wrong passphrase is said to be wrong, and is not kept.
+    bob.pgp.provide_secret(&bob_own, "wrong");
+    bob.pgp.row_view(&armor);
+    bob.wait(|| {
+        let j: Value = serde_json::from_str(&bob.pgp.row_view(&armor).unwrap().json).unwrap();
+        j["state"] == "locked" && j["wrong"] == true
+    });
+    bob.pgp.provide_secret(&bob_own, "correct horse");
+    bob.pgp.row_view(&armor);
+    bob.wait(|| bob.state_of(&armor) == "done");
+    // Locking forgets the passphrase, what was read and the keys in memory; opening reads
+    // the sealed list again, and the message has to be unlocked again.
+    bob.pgp.lock_keys();
+    assert!(!bob.pgp.enabled());
+    assert!(bob.pgp.row_view(&armor).is_none());
+    assert!(bob.view("")["own"].as_array().unwrap().is_empty());
+    assert_eq!(
+        bob.rt.block_on(bob.pgp.encrypt_message("a|c", PLAIN)),
+        Err(SendError::Disabled)
+    );
+    // Nothing can change the list while it is locked, and nothing is written over it.
+    bob.pgp.set_enabled(false);
+    bob.pgp.unlock_keys();
+    assert!(bob.pgp.enabled());
+    assert_eq!(bob.view("")["own"].as_array().unwrap().len(), 1);
+    bob.pgp.row_view(&armor);
+    bob.wait(|| bob.state_of(&armor) == "locked");
+}
+
+#[test]
+fn sending_with_a_locked_signing_key_asks_for_the_passphrase_and_sends_nothing_before() {
+    let (a, b) = (
+        generate("alice@example.invalid", Some("correct horse")),
+        generate("bob@example.invalid", None),
+    );
+    let alice = rig();
+    alice.pgp.set_enabled(true);
+    alice
+        .pgp
+        .import_bytes(&secret_armor(&a), ImportKind::Secret, Source::File);
+    alice
+        .pgp
+        .import_bytes(&public_armor(&b), ImportKind::Public, Source::File);
+    let (own, bob) = (
+        fingerprint_of(&alice, "own"),
+        fingerprint_of(&alice, "contacts"),
+    );
+    assert_eq!(encrypt(&alice, "a|c", &bob, PLAIN), Err(SendError::Locked));
+    let v = alice.view("a|c");
+    assert_eq!(v["prompt"]["purpose"], "sign");
+    assert_eq!(v["prompt"]["fingerprint"], own.as_str());
+    assert_eq!(v["prompt"]["wrong"], false);
+    // A wrong passphrase asks again and says so.
+    alice.pgp.provide_secret(&own, "wrong");
+    assert_eq!(
+        alice.rt.block_on(alice.pgp.encrypt_message("a|c", PLAIN)),
+        Err(SendError::Locked)
+    );
+    assert_eq!(alice.view("a|c")["prompt"]["wrong"], true);
+    alice.pgp.provide_secret(&own, "correct horse");
+    assert!(
+        alice
+            .rt
+            .block_on(alice.pgp.encrypt_message("a|c", PLAIN))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_conversation_set_to_encrypt_never_goes_out_in_the_clear_when_the_keys_are_away() {
+    use crate::core::pgp::Plan;
+    let r = rig();
+    r.pgp.set_enabled(true);
+    r.pgp.set_conv("a|c", true, &[], None);
+    assert_eq!(r.pgp.plan("a|c"), Plan::Encrypt);
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    // The lock took the list: the conversation that was set to encrypt is refused.
+    r.pgp.lock_keys();
+    assert_eq!(r.pgp.plan("a|c"), Plan::Refuse);
+    assert_eq!(r.pgp.plan("a|other"), Plan::Plain);
+    r.pgp.unlock_keys();
+    assert_eq!(r.pgp.plan("a|c"), Plan::Encrypt);
+}
+
+#[test]
+fn locking_without_a_stored_list_keeps_the_keys_in_memory() {
+    let r = rig();
+    r.pgp.set_enabled(true);
+    r.pgp.import_bytes(
+        &secret_armor(&generate("alice@example.invalid", None)),
+        ImportKind::Secret,
+        Source::File,
+    );
+    // Nowhere else to read them from: wiping would lose them for good.
+    r.pgp.lock_keys();
+    r.pgp.unlock_keys();
+    assert_eq!(r.view("")["own"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn wkd_and_key_server_lookups_happen_only_on_request_and_are_logged() {
+    let r = rig();
+    r.pgp.set_enabled(true);
+    let bob = generate("bob@example.invalid", None);
+    let urls = whinchat_pgp::discovery::wkd_urls("bob@example.invalid").unwrap();
+    // The advanced method has nothing, the direct one has the key.
+    r.fetch
+        .answers
+        .lock()
+        .unwrap()
+        .insert(urls.direct.clone(), Ok(public_armor(&bob)));
+    assert!(r.fetch.asked.lock().unwrap().is_empty());
+    r.pgp.fetch_wkd("bob@example.invalid");
+    r.wait(|| r.notice_kind() == "imported");
+    assert_eq!(
+        *r.fetch.asked.lock().unwrap(),
+        vec![urls.advanced.clone(), urls.direct.clone()]
+    );
+    let seen = r.traffic.lock().unwrap().clone();
+    assert!(seen.iter().all(|(_, f)| f == FEATURE_WKD));
+    assert_eq!(seen.len(), 2);
+    // The key server is off until the person turns it on.
+    r.pgp.fetch_keyserver("bob@example.invalid");
+    assert_eq!(r.notice_kind(), "disabled");
+    let asked = r.fetch.asked.lock().unwrap().len();
+    r.pgp
+        .set_keyserver(true, "https://keys.example.invalid", "vks");
+    r.pgp.fetch_keyserver("carol@example.invalid");
+    r.wait(|| r.notice_kind() == "not-found");
+    assert_eq!(
+        r.fetch.asked.lock().unwrap()[asked],
+        "https://keys.example.invalid/vks/v1/by-email/carol%40example.invalid"
+    );
+    assert!(
+        r.traffic
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(h, f)| h == "keys.example.invalid" && f == FEATURE_KEYSERVER)
+    );
+    // An address that is not https is refused.
+    r.pgp
+        .set_keyserver(true, "http://keys.example.invalid", "vks");
+    assert_eq!(r.notice_kind(), "bad-server");
+    // A key for another address than the one asked for is not imported.
+    r.fetch.answers.lock().unwrap().insert(
+        "https://keys.example.invalid/vks/v1/by-email/dave%40example.invalid".into(),
+        Ok(public_armor(&bob)),
+    );
+    r.pgp.fetch_keyserver("dave@example.invalid");
+    r.wait(|| r.notice_kind() == "unknown-recipient");
+}
+
+#[test]
+fn the_key_list_is_sealed_on_disk_and_an_old_copy_is_not_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let alice = generate("alice@example.invalid", None);
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(true);
+        r.pgp
+            .import_bytes(&secret_armor(&alice), ImportKind::Secret, Source::File);
+        assert_eq!(r.view("")["status"], "stored");
+    }
+    let first = std::fs::read(&path).unwrap();
+    assert!(first.starts_with(b"WCPGP001"));
+    let text = String::from_utf8_lossy(&first).into_owned();
+    assert!(!text.contains("PRIVATE KEY") && !text.contains("example.invalid"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    // A restart finds the key.
+    let bob = generate("bob@example.invalid", None);
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        assert!(r.pgp.enabled());
+        assert_eq!(r.view("")["own"].as_array().unwrap().len(), 1);
+        r.pgp
+            .import_bytes(&public_armor(&bob), ImportKind::Public, Source::File);
+    }
+    // The first file put back: the keyring knows a later write, so it is not used.
+    std::fs::write(&path, &first).unwrap();
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "rolled-back");
+    assert!(r.view("")["own"].as_array().unwrap().is_empty());
+    assert!(dir.path().join("pgp-keys.bin.unreadable").exists());
+}
+
+#[test]
+fn an_altered_file_is_set_aside_and_without_a_keyring_nothing_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    {
+        let r = rig_with(Some(path.clone()), Some(keys.clone()));
+        r.pgp.set_enabled(true);
+    }
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    let r = rig_with(Some(path.clone()), Some(keys));
+    assert_eq!(r.view("")["status"], "unreadable");
+    assert!(!r.pgp.enabled());
+    // No keyring: memory only, and no file.
+    let other = dir.path().join("none.bin");
+    let r = rig_with(Some(other.clone()), None);
+    r.pgp.set_enabled(true);
+    assert_eq!(r.view("")["status"], "memory");
+    assert!(!other.exists());
+}
+
+#[test]
+fn the_keyring_is_not_asked_before_anything_is_stored_and_a_stored_file_is_never_overwritten_blind()
+{
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    // Unused: no keyring entry is made or read.
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert!(keys.accounts().is_empty() && !path.exists());
+    r.pgp.set_enabled(true);
+    r.pgp.import_bytes(
+        &secret_armor(&generate("alice@example.invalid", None)),
+        ImportKind::Secret,
+        Source::File,
+    );
+    drop(r);
+    let stored = std::fs::read(&path).unwrap();
+    // The keyring does not answer at the start: the list is in memory, and the file stays.
+    keys.down.store(true, Ordering::SeqCst);
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(r.view("")["status"], "memory");
+    keys.down.store(false, Ordering::SeqCst);
+    r.pgp.set_enabled(true);
+    r.pgp.import_bytes(
+        &public_armor(&generate("bob@example.invalid", None)),
+        ImportKind::Public,
+        Source::File,
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), stored);
+    // Opening again reads the old list.
+    r.pgp.lock_keys();
+    r.pgp.unlock_keys();
+    assert_eq!(r.view("")["own"].as_array().unwrap().len(), 1);
+    assert_eq!(r.view("")["status"], "stored");
+}
+
+#[test]
+fn deleting_everything_removes_the_file_and_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pgp-keys.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let r = rig_with(Some(path.clone()), Some(keys.clone()));
+    r.pgp.set_enabled(true);
+    assert!(path.exists() && !keys.accounts().is_empty());
+    r.pgp.destroy();
+    assert!(!path.exists());
+    assert!(keys.accounts().is_empty());
+    assert!(!r.pgp.enabled());
+}
+
+#[test]
+fn hostile_texts_are_bounded() {
+    let d = duo();
+    // A huge text with no block, many blocks and a block that is too big.
+    assert!(d.bob.pgp.row_view(&"a".repeat(2_000_000)).is_none());
+    let one = "-----BEGIN PGP MESSAGE-----\n\nAAAAAAAA\n-----END PGP MESSAGE-----\n";
+    assert_eq!(d.bob.state_of(&one.repeat(10)), "multiple");
+    let big = format!(
+        "-----BEGIN PGP MESSAGE-----\n\n{}\n-----END PGP MESSAGE-----",
+        "A".repeat(300_000)
+    );
+    assert_eq!(d.bob.state_of(&big), "too-large");
+    // Junk inside a block is reported, not trusted.
+    d.bob.pgp.row_view(one);
+    d.bob
+        .wait(|| !matches!(d.bob.state_of(one).as_str(), "pending" | "done"));
+    assert_ne!(d.bob.state_of(one), "done");
+}
+
+#[test]
+fn the_readable_messages_in_memory_are_capped() {
+    let d = duo();
+    let mut last = String::new();
+    for i in 0..(MAX_ENTRIES + 20) {
+        last = encrypt(&d.alice, "a|c", &d.bob_fp, &format!("message {i}")).unwrap();
+    }
+    assert_eq!(d.alice.state_of(&last), "done");
+    assert!(d.alice.pgp.lock().overlay.len() <= MAX_ENTRIES);
+}
+
+#[test]
+fn the_conversation_hint_needs_every_recent_message_to_be_read() {
+    let d = duo();
+    let a1 = encrypt(&d.alice, "a|c", &d.bob_fp, "one").unwrap();
+    let a2 = encrypt(&d.alice, "a|c", &d.bob_fp, "two").unwrap();
+    assert!(d.alice.pgp.all_encrypted(&[&a1, &a2]));
+    assert!(!d.alice.pgp.all_encrypted(&[&a1, "plain text"]));
+    assert!(!d.alice.pgp.all_encrypted(&[&a1, &format!("before\n{a2}")]));
+    assert!(!d.alice.pgp.all_encrypted(&[]));
+}
+
+#[test]
+fn only_a_server_on_this_computer_may_be_asked_over_plain_http() {
+    assert!(fetch::is_loopback("http://127.0.0.1:8080/x"));
+    assert!(fetch::is_loopback("http://localhost/x"));
+    assert!(!fetch::is_loopback("http://keys.example.invalid/x"));
+    assert!(!fetch::is_loopback("https://127.0.0.1/x"));
+}
+
+mod network {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    use super::*;
+
+    /// A server on loopback that answers every request with `reply(request line)`.
+    fn serve(reply: impl Fn(&str) -> Vec<u8> + Send + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut b).is_ok_and(|n| n == 1) {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let _ = stream.write_all(&reply(head.lines().next().unwrap_or("")));
+            }
+        });
+        base
+    }
+
+    fn http(status: &str, extra: &str, body: &[u8]) -> Vec<u8> {
+        let mut v = format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n{extra}\r\n",
+            body.len()
+        )
+        .into_bytes();
+        v.extend_from_slice(body);
+        v
+    }
+
+    #[tokio::test]
+    async fn answers_are_read_bounded_and_redirects_are_not_followed() {
+        let body = b"key bytes".to_vec();
+        let base = serve(move |line| {
+            if line.contains("/ok") {
+                http("200 OK", "", &body)
+            } else if line.contains("/gone") {
+                http("404 Not Found", "", b"")
+            } else if line.contains("/redirect") {
+                http(
+                    "302 Found",
+                    "location: http://127.0.0.1:9/elsewhere\r\n",
+                    b"",
+                )
+            } else {
+                http("200 OK", "", &vec![b'x'; fetch::MAX_BODY + 1])
+            }
+        });
+        assert_eq!(
+            fetch::fetch(format!("{base}/ok"), false).await,
+            Ok(b"key bytes".to_vec())
+        );
+        assert_eq!(
+            fetch::fetch(format!("{base}/gone"), false).await,
+            Err(FetchError::NotFound)
+        );
+        assert_eq!(
+            fetch::fetch(format!("{base}/redirect"), false).await,
+            Err(FetchError::Failed)
+        );
+        assert_eq!(
+            fetch::fetch(format!("{base}/big"), false).await,
+            Err(FetchError::Failed)
+        );
+        // Plain http is refused when https is required.
+        assert_eq!(
+            fetch::fetch(format!("{base}/ok"), true).await,
+            Err(FetchError::Failed)
+        );
+    }
+
+    #[test]
+    fn a_lookup_against_a_local_key_server_imports_the_key() {
+        let bob = generate("bob@example.invalid", None);
+        let armored = public_armor(&bob);
+        let base = serve(move |line| {
+            assert!(
+                line.starts_with("GET /vks/v1/by-email/bob%40example.invalid"),
+                "{line}"
+            );
+            http("200 OK", "", &armored)
+        });
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = channel::<()>();
+        let tx = Mutex::new(tx);
+        let pgp = Pgp::new(
+            rt.handle().clone(),
+            None,
+            None,
+            Wiring {
+                fetcher: Arc::new(Https),
+                agent: Arc::new(NoAgent),
+            },
+            Arc::new(move || {
+                let _ = tx.lock().unwrap().send(());
+            }),
+        );
+        pgp.set_enabled(true);
+        pgp.set_keyserver(true, &base, "vks");
+        pgp.fetch_keyserver("bob@example.invalid");
+        for _ in 0..100 {
+            let v: Value = serde_json::from_str(&pgp.view_json(&[])).unwrap();
+            if v["notice"]["kind"] == "imported" {
+                assert_eq!(v["contacts"].as_array().unwrap().len(), 1);
+                assert_eq!(v["contacts"][0]["source"], "keyserver");
+                return;
+            }
+            let _ = rx.recv_timeout(Duration::from_millis(100));
+        }
+        panic!("no answer");
+    }
+}

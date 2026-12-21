@@ -7,21 +7,21 @@ use crate::core::update::{FetchError, ReleaseProvider, UPDATE_REPO};
 
 type Answer = std::result::Result<String, FetchError>;
 
-struct Mock {
+pub(super) struct Mock {
     answers: Mutex<Vec<Answer>>,
     calls: AtomicUsize,
     repos: Mutex<Vec<String>>,
 }
 
 impl Mock {
-    fn new(answers: Vec<Answer>) -> Arc<Self> {
+    pub(super) fn new(answers: Vec<Answer>) -> Arc<Self> {
         Arc::new(Self {
             answers: Mutex::new(answers),
             calls: AtomicUsize::new(0),
             repos: Mutex::new(Vec::new()),
         })
     }
-    fn calls(&self) -> usize {
+    pub(super) fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
 }
@@ -113,12 +113,14 @@ async fn switching_it_on_asks_once_shows_the_notice_and_logs_the_request() {
     // The same through the data sheet row of the privacy page.
     h.send(Command::LoadDataSheet("app".into()));
     h.until("sheet", |s| s.data_sheet_account == "app").await;
-    let rows = h.core.sheet_rows();
+    let rows: Vec<_> = h
+        .core
+        .sheet_rows()
+        .into_iter()
+        .filter(|r| r.feature == "updates")
+        .collect();
     assert_eq!(rows.len(), 1);
-    assert_eq!(
-        (rows[0].feature.as_str(), rows[0].hosts.as_str()),
-        ("updates", "api.github.com")
-    );
+    assert_eq!(rows[0].hosts.as_str(), "api.github.com");
     assert!(rows[0].optional && rows[0].third_party && rows[0].enabled);
     h.send(Command::SetFeatureEnabled {
         account: "app".into(),
@@ -126,7 +128,12 @@ async fn switching_it_on_asks_once_shows_the_notice_and_logs_the_request() {
         enabled: false,
     });
     h.until("off by sheet", |s| !s.check_updates).await;
-    assert!(!h.core.sheet_rows()[0].enabled);
+    assert!(
+        h.core
+            .sheet_rows()
+            .iter()
+            .any(|r| r.feature == "updates" && !r.enabled)
+    );
 }
 
 #[tokio::test]

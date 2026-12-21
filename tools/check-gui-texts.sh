@@ -18,21 +18,27 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family process-state- starting running restarting failed stopped
   family process-sandbox- active files-only calls-only unsupported off developer
   family category- account messages contacts presence files calendar metadata
-  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup
+  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup crash-reports
   family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint
   family verify-state- starting waiting requested ready emojis confirmed done cancelled failed
   family verify-person- waiting requested emojis confirmed done
   family keybackup-state- idle checking unknown disabled enabled incomplete
   family keybackup-working- checking enabling restoring
   family security-verification- not-applicable unverified verified unknown
+  family security-proxy- environment manual blocked
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications security privacy cache plugins backup connections
+  family settings-page- general accounts areas notifications focus alarm rules security privacy cache plugins network policy support snippets crash backup connections
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
   family settings-io-change- added changed removed
   family settings-io-group- settings areas accounts
-  family cache-retention- off 7d 30d 1y forever
+  family cache-retention- off 1h 1d 7d 30d 90d 1y forever
+  family lock-pass-result- set removed wrong short wait
+  family preview-error- fetch blocked address limit parser empty
+  family crash-field- component kind time-utc version build-id build-profile os kernel arch qt-version sandbox panic-location signal exit-code stack log-tail states hosts
+  family crash-url-error- long invalid https credentials query host
+  family crash-send-error- url body status network
   family cache-state- off no-keyring altered rolled-back
   family search-date- any day week month year
   family notify- new-message summary title
@@ -50,9 +56,54 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family calendar-confirm- create update delete
   family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
+  family policy-setting- require-quantum-safe plugins-enabled check-updates load-external-on-click notification-hide-content
+  family policy-rule- backends servers-talk servers-matrix max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network strict-on-error
+  family net-proxy-mode- system direct manual
+  family net-error- ca-empty ca-too-big ca-too-many ca-private-key ca-invalid proxy-url proxy-extra proxy-https proxy-no-proxy proxy-user proxy-password write no-keyring
+  family sched-preset- in-30m in-1h in-3h evening tomorrow monday
+  family sched-phase- waiting due sending missed uncertain failed cannot
+  family sched-reason- network rate-limited service sign-in insecure conversation account denied unsupported refused pgp file too-big store
+  family sched-error- past empty too-long too-many-files account no-attachments pgp-files not-file too-big total full no-store io
+  family sched-error-time- date time past
+  family rules-field- account sender conversation keyword
+  family rules-op- is contains word
+  family rules-values-hint- sender conversation keyword
+  family rules-action- mute bookmark area low-priority no-notification never-mute
+  family rules-action-hint- mute bookmark area low-priority no-notification never-mute
+  family rules-form-error- conditions values long actions
+  family rules-status- save delete move enable import export routes warnings
+  family rules-error- too-big not-rules too-new too-many rule write read
+  family notify-sched- sent-title sent-body sent-hidden failed-title failed-body failed-hidden missed-title missed-body
   family plugin-perm- log http-get
+  family settings-page- translation summary
+  family feature- translation-models-download summary-local-server
+  family ai-engine- ready missing-engine missing-worker
+  family ai-error- unavailable timeout too-long failed not-installed no-model same-language damaged missing-worker no-engine
+  family ai-lang- en de fr es it pt nl pl cs ru uk tr sv da fi nb ja zh ko ar
+  family ai-model-error- checksum size exists failed disk blocked status timeout network
+  family ai-summary-endpoint- syntax not-local
+  family ai-summary-range- last20 last50 last200 since1 since24 since168
+  family ai-summary-error- empty address unreachable timeout too-large unauthorized not-found rate-limited client server redirect malformed endpoint endpoint-not-local not-open failed
   family plugin-grant- log http
+  family contacts-color- auto blue green orange pink purple teal red gray
+  family contacts-why- same-name same-detail similar-id similar-name
+  family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
+  family focus-policy-hint- all alarm none
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
+  # The command palette's titles, the reminder texts and the refusals are used by the core.
+  family cmd-settings- general accounts areas notifications focus alarm rules security privacy cache pgp plugins network policy support snippets crash translation summary backup connections
+  family cmd- panic-lock later-show later-add bookmarks-show bookmarks-add snippets-insert search calendar person shortcuts pause resume area-all area account later-show-keywords bookmarks-show-keywords snippets-insert-keywords person-keywords pause-keywords resume-keywords
+  family later-notify- title body summary
+  family quick-status- memory unreadable rolled-back
+  family quick-error- invalid full duplicate time snippet-name snippet-name-bad snippet-empty snippet-long file not-snippets
+  family settings-page- pgp
+  family feature- pgp-wkd pgp-keyserver
+  family pgp-state- valid expired revoked invalid
+  family pgp-source- file wkd keyserver
+  family pgp-status- memory unreadable rolled-back
+  family pgp-badge- pending locked token no-key invalid too-large not-text multiple
+  family pgp-badge-sig- none bad unknown-key expired revoked weak
+  family pgp-notice- policy imported unchanged key-change own-imported disabled locked unreadable-file not-found fetch-failed bad-server empty too-large too-many malformed unsupported-secret no-secret unsupported-recipient no-recipients unknown-recipient expired revoked no-encryption-key no-signing-key unknown-own-key token not-text failed
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do

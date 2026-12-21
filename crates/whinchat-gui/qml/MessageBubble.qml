@@ -23,6 +23,10 @@ Column {
     signal reactionToggled(string messageId, string emoji, bool add)
     signal reactionPickerRequested(var bubble, Item anchorItem)
     signal downloadRequested(var bubble, var attachment)
+    // The local translation of this message (an object of `Ai.translationsJson`), or null.
+    property var translation: null
+    signal translationSourcePicked(string source)
+    signal translationHidden
     // The conversation of the pane the message is in.
     property string accountId: App.currentAccountId
     property string convId: App.currentConvId
@@ -36,7 +40,8 @@ Column {
     readonly property var externals: deleted ? [] : Util.externalUrls(text).filter(e => e.kind !== "link" || root.linkPreviews)
     readonly property bool mine: fromMe
     // The roles of the message functions; a model without them (an older mock) shows a plain text.
-    readonly property string html: model.html !== undefined ? String(model.html) : ""
+    // With the setting "show links without tracking" the core cleans the addresses of the text.
+    readonly property string html: model.html !== undefined ? Privacy.displayHtml(String(model.html), Privacy.revision) : ""
     readonly property string plain: model.plain !== undefined && model.plain !== "" ? String(model.plain) : text
     readonly property bool edited: model.edited === true
     readonly property bool deleted: model.deleted === true
@@ -45,6 +50,9 @@ Column {
     readonly property var attachments: Util.parse(model.attachmentsJson !== undefined ? model.attachmentsJson : "")
     readonly property string msgId: model ? String(model.id) : ""
     readonly property var links: Util.linksOf(html)
+    // Links that get a "Preview" button (on click only, see LinkPreviewCard). A backend that delivers
+    // its own server-side preview (`linkPreviews`) has its placeholder above; these are the others.
+    readonly property var previewLinks: deleted || linkPreviews || !settled ? [] : links.slice(0, 3)
     readonly property bool settled: !pending && !failed && !deleted
     readonly property bool canReply: settled && caps.replies === true
     readonly property bool canEdit: settled && mine && caps.edit === true
@@ -96,7 +104,7 @@ Column {
             x: root.mine ? root.width - width - Theme.s4 : Theme.s4
             width: Math.max(body.width, deletedText.visible ? deletedText.width : 0, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
                              root.externals.length > 0 ? root.extWidth : 0, root.cardWidth, root.reactionsWidth,
-                             quote.visible ? quote.implicitWidth : 0) + 2 * Theme.s3
+                             quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0) + 2 * Theme.s3
             height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
@@ -180,6 +188,12 @@ Column {
                     color: root.fgMuted
                     font.italic: true
                 }
+                PgpBadge {
+                    pgp: root.model && root.model.pgpJson !== undefined && root.model.pgpJson !== "" ? Util.parseObject(root.model.pgpJson) : null
+                    width: Math.min(Theme.px(300), root.maxWidth)
+                    fg: root.fg
+                    fgMuted: root.fgMuted
+                }
                 TextEdit {
                     id: body
                     visible: !root.deleted
@@ -203,6 +217,16 @@ Column {
                     HoverHandler {
                         cursorShape: body.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
                     }
+                }
+                TranslationNote {
+                    id: note
+                    entry: root.deleted ? null : root.translation
+                    maxWidth: root.maxWidth
+                    fg: root.fg
+                    fgMuted: root.fgMuted
+                    panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    onSourcePicked: source => root.translationSourcePicked(source)
+                    onHideRequested: root.translationHidden()
                 }
                 Repeater {
                     model: root.deleted ? [] : root.attachments
@@ -233,6 +257,17 @@ Column {
                         kind: modelData.kind
                         messageId: root.model ? String(root.model.id) : ""
                         unlocked: root.externalUnlocked
+                        fg: root.fg
+                        fgMuted: root.fgMuted
+                        panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    }
+                }
+                Repeater {
+                    model: root.previewLinks
+                    delegate: LinkPreviewCard {
+                        required property var modelData
+                        width: root.extWidth
+                        url: modelData
                         fg: root.fg
                         fgMuted: root.fgMuted
                         panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover

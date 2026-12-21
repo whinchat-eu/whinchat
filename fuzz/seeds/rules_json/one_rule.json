@@ -1,0 +1,2 @@
+{"name":"one rule","conditions":[{"field":"sender","op":"is","values":["Demo Bravo"]}],"actions":[{"type":"mute"}],"match":"all"}
+second line of text

@@ -4,7 +4,11 @@
 //! The profile file: the homeserver address of a signed-in profile, so the
 //! interface finds it again after a restart. No secret is in it; the
 //! session and the store passphrase are in the keyring. The SDK's sqlite
-//! store (encrypted) of a profile lives in `<data dir>/whinchat/matrix/<profile>`.
+//! store (encrypted) of a profile lives in `<data dir>/whinchat/matrix/<profile>`,
+//! and the profile file in `<config dir>/whinchat/matrix/<profile>/profile.json`:
+//! each profile has a folder of its own (the staging folder is below the store's),
+//! so the sandbox of its host gets that folder and nothing of the other profiles
+//! (see `whinchat_protocol::layout` for the move from the shared files of earlier versions).
 
 use std::fs;
 use std::io::Write;
@@ -51,8 +55,10 @@ pub fn store_dir(data: &Path, profile: &str) -> PathBuf {
     data.join(profile)
 }
 
+/// The profile file of `profile` below the Matrix folder `dir`.
 pub fn path(dir: &Path, profile: &str) -> PathBuf {
-    dir.join(format!("{profile}.json"))
+    dir.join(profile)
+        .join(whinchat_protocol::paths::PROFILE_FILE)
 }
 
 /// The server a profile was signed in on, when it has a (valid) file.
@@ -71,17 +77,17 @@ pub fn read_server(dir: &Path, profile: &str) -> Option<Server> {
     .ok()
 }
 
-/// The profiles that have a file, sorted.
+/// The profiles that have a file, sorted. A folder without the file is not one
+/// (the sandbox makes the folder before the profile is signed in); a link is
+/// never followed.
 pub fn list(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            (p.extension()? == "json").then(|| p.file_stem()?.to_str().map(str::to_string))?
-        })
-        .filter(|n| valid_name(n))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| valid_name(n) && path(dir, n).is_file())
         .collect();
     v.sort();
     v
@@ -96,17 +102,29 @@ pub fn write(dir: &Path, profile: &str, server: &Server) -> std::io::Result<()> 
     write_private(dir, profile, &json)
 }
 
-/// Deletes a profile's store directory (the SDK's database); none is not an
-/// error. Only ever a direct child of `data`.
+/// Deletes a profile's store directory (the SDK's database) and its staging folder
+/// below it; none is not an error. Only ever a direct child of `data`; the folder
+/// itself goes when the process may (a sandboxed host has rights in it, not on it;
+/// the interface removes the empty folder).
 pub fn remove_store(data: &Path, profile: &str) {
     if valid_name(profile) {
-        let _ = fs::remove_dir_all(store_dir(data, profile));
+        whinchat_protocol::paths::clear_profile_folder(&store_dir(data, profile));
     }
 }
 
-/// Deletes a profile's file; none is not an error.
+/// Deletes a profile's file; none is not an error. The folder stays (the host runs in it).
 pub fn remove_file(dir: &Path, profile: &str) {
-    let _ = fs::remove_file(path(dir, profile));
+    if valid_name(profile) {
+        let _ = fs::remove_file(path(dir, profile));
+    }
+}
+
+/// Deletes everything of a profile in the Matrix folder `dir`: file and folder
+/// (the folder when the process may, see [`remove_store`]).
+pub fn remove_folder(dir: &Path, profile: &str) {
+    if valid_name(profile) {
+        whinchat_protocol::paths::clear_profile_folder(&dir.join(profile));
+    }
 }
 
 fn write_private(dir: &Path, profile: &str, text: &str) -> std::io::Result<()> {
@@ -114,8 +132,9 @@ fn write_private(dir: &Path, profile: &str, text: &str) -> std::io::Result<()> {
     dirs.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut dirs, 0o700);
-    dirs.create(dir)?;
-    let tmp = dir.join(format!("{profile}.json.tmp"));
+    let folder = dir.join(profile);
+    dirs.create(&folder)?;
+    let tmp = folder.join("profile.json.tmp");
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -171,8 +190,10 @@ mod tests {
             let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(&path(&dir, "p")), 0o600);
             assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&dir.join("p")), 0o700);
         }
-        assert!(!dir.join("p.json.tmp").exists());
+        assert!(path(&dir, "p").ends_with("p/profile.json"));
+        assert!(!dir.join("p/profile.json.tmp").exists());
         assert_eq!(
             read_server(&dir, "p").unwrap().as_str(),
             "https://matrix.example.invalid"
@@ -192,17 +213,30 @@ mod tests {
         }
         fs::write(dir.join("not a profile.json"), "{}").unwrap();
         fs::write(dir.join("c.txt"), "x").unwrap();
+        // A folder without the file (the sandbox makes it before a sign-in), a file of
+        // the old layout and a link to a folder are no profiles.
+        fs::create_dir_all(dir.join("no-file")).unwrap();
+        fs::write(dir.join("old.json"), "{}").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("b"), dir.join("linked")).unwrap();
         assert_eq!(list(&dir), ["a", "b"]);
         remove_file(&dir, "a");
         remove_file(&dir, "a");
         assert_eq!(list(&dir), ["b"]);
+        // Removing a profile's folder takes its staging folder too.
+        fs::create_dir_all(dir.join("b/staging")).unwrap();
+        fs::write(dir.join("b/staging/x"), "x").unwrap();
+        remove_folder(&dir, "b");
+        remove_folder(&dir, "../x");
+        assert!(list(&dir).is_empty() && !dir.join("b").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_broken_file_is_no_profile_server() {
         let dir = scratch("broken");
-        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(dir.join("p")).unwrap();
+        fs::create_dir_all(dir.join("q")).unwrap();
         fs::write(path(&dir, "p"), "not json").unwrap();
         assert!(read_server(&dir, "p").is_none());
         fs::write(path(&dir, "q"), r#"{"server":"ftp://x.invalid"}"#).unwrap();

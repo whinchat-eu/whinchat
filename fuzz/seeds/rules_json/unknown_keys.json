@@ -1,0 +1,1 @@
+{"version":1,"future":{"a":1},"rules":[{"name":"x","extra":true,"conditions":[{"field":"keyword","values":["a"],"flag":1}],"actions":[{"type":"mute","level":3}]}]}

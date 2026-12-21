@@ -12,6 +12,8 @@ whinchat-ipc = { path = "../whinchat-ipc" }
 whinchat-protocol = { path = "../whinchat-protocol" }
 whinchat-sandbox = { path = "../whinchat-sandbox" }
 html5ever = "0.40"
+# Resolves the picture address of a page against the address of the page (no I/O).
+url = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [dev-dependencies]

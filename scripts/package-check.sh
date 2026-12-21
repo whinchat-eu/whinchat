@@ -49,6 +49,11 @@ appstreamcli validate --no-net packaging/flatpak/$ID.metainfo.xml && ok "appstre
 if command -v desktop-file-validate >/dev/null; then
     desktop-file-validate assets/linux/$ID.desktop && ok "desktop-file-validate" || fail "desktop-file-validate"
 fi
+if command -v flatpak-builder-lint >/dev/null || flatpak info org.flatpak.Builder >/dev/null 2>&1; then
+    scripts/flatpak-lint.sh && ok "flatpak-builder-lint (manifest, appstream)" || fail "flatpak-builder-lint"
+else
+    echo "skip  flatpak-builder-lint is not installed (flatpak install --user flathub org.flatpak.Builder)"
+fi
 
 if [ "$DO_FLATPAK" = 1 ]; then
     step "Flatpak build"

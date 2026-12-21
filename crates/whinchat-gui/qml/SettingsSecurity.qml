@@ -10,6 +10,7 @@ SettingsPage {
     function closePopups() {
         security.close()
         allow.close()
+        panic.closePopups()
     }
 
     SecurityDialog {
@@ -23,8 +24,10 @@ SettingsPage {
         label: App.tr("security-require-quantum", App.revision)
         hint: App.tr("security-require-quantum-hint", App.revision)
         value: App.requireQuantumSafe
+        enabled: Util.policyLock(App.policyJson, "require_quantum_safe") === null
         onToggledTo: on => App.setRequireQuantumSafe(on)
     }
+    PolicyNote { lockKey: "require_quantum_safe" }
     Txt {
         text: App.tr("security-accounts", App.revision)
         font.bold: true
@@ -95,5 +98,9 @@ SettingsPage {
                 }
             }
         }
+    }
+    PanicLockSettings {
+        id: panic
+        Layout.fillWidth: true
     }
 }

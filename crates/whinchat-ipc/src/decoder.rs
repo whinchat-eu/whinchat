@@ -43,10 +43,23 @@ pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_IMAGE_SIDE: u32 = 16_384;
 /// The most pixels it decodes (a decoded RGBA image of this size is 256 MiB).
 pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+/// The most bytes the decoded picture may take before it is made smaller (width x height x
+/// bytes per pixel as the decoder reports it, so 16 bits per channel count double). Larger
+/// is refused before a buffer is made. 64 million pixels of 8-bit RGBA are exactly this.
+pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 /// The largest `max_dim` a caller may ask for.
 pub const MAX_THUMBNAIL_SIDE: u32 = 4096;
 /// The largest page for a link preview (more is cut off).
 pub const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
+/// The largest page for [`Request::ParsePreview`]; the interface reads at most 256 KiB of a
+/// page, so more than this is not from the interface.
+pub const MAX_PREVIEW_HTML_BYTES: usize = 1024 * 1024;
+/// The largest picture for [`Request::ParsePreview`] (encoded).
+pub const MAX_PREVIEW_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+/// The longest base address for [`Request::ParsePreview`].
+pub const MAX_PREVIEW_URL_BYTES: usize = 2048;
+/// The side of the picture of a link preview, in pixels.
+pub const PREVIEW_PICTURE_SIDE: u32 = 240;
 /// The attachment bytes the decoder needs: the head of the file is enough to
 /// tell what it is.
 pub const MAX_HEAD_BYTES: usize = 4096;
@@ -68,6 +81,18 @@ pub enum Request {
         claimed_mime: String,
         head: Vec<u8>,
         size: u64,
+    },
+    /// (Last in the list: the numbers of the variants above are part of the pipe's format.)
+    /// The link preview of a page the *interface* fetched (the decoder has no network):
+    /// `html` is the head of the page (may be empty), `image` the bytes of the preview
+    /// picture (may be empty), `base_url` the `https` address the page came from, against
+    /// which a relative picture address is resolved. At least one of `html` and `image`
+    /// is given. The answer is [`ParsedPreview`]; a picture that does not decode leaves
+    /// the text intact and is reported in `image_error`.
+    ParsePreview {
+        html: Vec<u8>,
+        image: Vec<u8>,
+        base_url: String,
     },
 }
 
@@ -112,6 +137,18 @@ pub struct LinkPreview {
     pub image_url: Option<String>,
 }
 
+/// The answer to [`Request::ParsePreview`].
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParsedPreview {
+    /// The strings of the page; `image_url` is absolute (resolved against the base) and
+    /// `https`, and is what the interface may fetch next.
+    pub preview: LinkPreview,
+    /// The picture, re-encoded as a PNG of at most [`PREVIEW_PICTURE_SIDE`] pixels a side.
+    pub image: Option<DecodedImage>,
+    /// Why the picture was not used, when one was given.
+    pub image_error: Option<Refusal>,
+}
+
 /// The verdict on an attachment.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentCheck {
@@ -143,6 +180,8 @@ pub enum Refusal {
     Malformed,
     /// A bad argument.
     BadRequest,
+    /// The base address of a preview is not an `https` address the interface may fetch.
+    BadUrl,
 }
 
 /// The answer to one request, or the first frame of a process (`Ready`).
@@ -154,6 +193,8 @@ pub enum Response {
     Preview(LinkPreview),
     Attachment(AttachmentCheck),
     Refused(Refusal),
+    /// The answer to [`Request::ParsePreview`].
+    PreviewParsed(ParsedPreview),
 }
 
 /// An answer with the id of its request.
@@ -322,6 +363,7 @@ impl std::fmt::Display for DecodeError {
             Self::Refused(Refusal::TooLarge) => "too large",
             Self::Refused(Refusal::Malformed) => "cannot be decoded",
             Self::Refused(Refusal::BadRequest) => "bad request",
+            Self::Refused(Refusal::BadUrl) => "bad address",
             Self::Timeout => "the decoder took too long",
             Self::Crashed => "the decoder stopped",
             Self::Unavailable => "the decoder cannot be started",
@@ -423,6 +465,44 @@ impl Decoder {
             .await?
         {
             Response::Preview(p) if preview_is_sane(&p) => Ok(p),
+            other => refusal_or_crash(other),
+        }
+    }
+
+    /// The link preview of a page the interface fetched: the strings of `html` (the head of
+    /// the page, may be empty), the picture in `image` (may be empty) as a small PNG, and
+    /// `base_url`, the `https` address the page came from. At least one of the two byte
+    /// strings must be given. The decoder has no network; everything it needs comes in
+    /// this call.
+    ///
+    /// # Errors
+    /// [`DecodeError::BadArgument`] before anything is sent for nothing to parse, a page or
+    /// picture over the limits or an address that is no `https` address;
+    /// otherwise as [`Self::decode_image`].
+    pub async fn parse_preview(
+        &self,
+        html: &[u8],
+        image: &[u8],
+        base_url: &str,
+    ) -> CallResult<ParsedPreview> {
+        if (html.is_empty() && image.is_empty())
+            || html.len() > MAX_PREVIEW_HTML_BYTES
+            || image.len() > MAX_PREVIEW_IMAGE_BYTES
+            || base_url.len() > MAX_PREVIEW_URL_BYTES
+            || !base_url.starts_with("https://")
+        {
+            return Err(DecodeError::BadArgument);
+        }
+        let want_picture = !image.is_empty();
+        match self
+            .call(Request::ParsePreview {
+                html: html.to_vec(),
+                image: image.to_vec(),
+                base_url: base_url.to_string(),
+            })
+            .await?
+        {
+            Response::PreviewParsed(p) if parsed_preview_is_sane(&p, want_picture) => Ok(p),
             other => refusal_or_crash(other),
         }
     }
@@ -586,6 +666,17 @@ fn preview_is_sane(p: &LinkPreview) -> bool {
         && p.image_url
             .as_ref()
             .is_none_or(|u| u.len() <= 2048 && u.starts_with("https://"))
+}
+
+/// As [`preview_is_sane`], and the picture is a small PNG that matches its header; a picture
+/// or an error only when one was given.
+fn parsed_preview_is_sane(p: &ParsedPreview, want_picture: bool) -> bool {
+    preview_is_sane(&p.preview)
+        && (want_picture || (p.image.is_none() && p.image_error.is_none()))
+        && (p.image.is_none() || p.image_error.is_none())
+        && p.image
+            .as_ref()
+            .is_none_or(|i| image_is_sane(i, PREVIEW_PICTURE_SIDE))
 }
 
 /// A file name without folders or control characters, and short strings.

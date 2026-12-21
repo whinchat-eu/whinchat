@@ -306,10 +306,17 @@ impl Inner {
     /// Computes the numbers of the settings page and puts them into the state.
     pub(super) fn refresh_cache_view(self: &Arc<Self>) {
         let Some(w) = self.cache.clone() else {
-            self.update(|s| s.set_cache_json(json!({"available": false}).to_string()));
+            self.update(|s| {
+                s.set_cache_json(
+                    json!({"available": false, "rotation": super::rotatewire::status_name()})
+                        .to_string(),
+                );
+            });
             return;
         };
         let (inner, keys) = (self.clone(), self.read(State::keys));
+        let max_days = self.policy.retention_cap_days();
+        let ticket = self.privlock.view_ticket();
         self.rt.spawn_blocking(move || {
             let status = w.cache.status(&keys);
             let accounts: Vec<Value> = keys
@@ -329,10 +336,20 @@ impl Inner {
                 "available": true,
                 "building": w.cache.building(),
                 "indexed": w.cache.indexed(),
-                "retentions": Retention::ALL.map(Retention::name),
+                "retentions": Retention::ALL
+                    .into_iter()
+                    .filter(|r| r.clamped(max_days) == *r)
+                    .map(Retention::name)
+                    .collect::<Vec<_>>(),
                 "accounts": accounts,
+                "rotation": super::rotatewire::status_name(),
             });
-            inner.update(|s| s.set_cache_json(out.to_string()));
+            // A refresh that was overtaken by a newer one (a lock, an unlock) does not write.
+            inner.update(|s| {
+                if inner.privlock.view_current(ticket) {
+                    s.set_cache_json(out.to_string());
+                }
+            });
         });
     }
 

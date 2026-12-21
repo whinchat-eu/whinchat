@@ -13,7 +13,7 @@
 //! connections, no credentials, query or fragment in it, no odd hosts. A
 //! profile that signed in before is found again with
 //! [`whinchat_protocol::BackendFactory::profiles`] and `create`, which reads
-//! the server from the profile file (`<config dir>/whinchat/talk/<profile>.json`,
+//! the server from the profile file (`<config dir>/whinchat/talk/<profile>/profile.json`,
 //! the address only).
 //!
 //! # Sign-in

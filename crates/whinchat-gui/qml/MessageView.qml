@@ -17,6 +17,12 @@ Rectangle {
     signal closeRequested
     signal securityRequested(string accountId, string convId, string subject)
     signal membersRequested(string accountId, string convId)
+    // "Show contact" of a message: the contact card of the sender.
+    signal contactRequested(string accountId, string name)
+    // Reply later and bookmarks (local, see docs/quick-access.md); the window opens the dialogs.
+    signal replyLaterRequested(string accountId, string convId, string messageId, string title)
+    signal bookmarkRequested(string accountId, string convId, string messageId, string title, string text, string sender, double sentMs)
+    signal laterSnoozeRequested(string accountId, string convId, string title)
 
     readonly property bool second: pane === 1
     readonly property var info: second ? Util.parseObject(App.second) : null
@@ -53,6 +59,13 @@ Rectangle {
     readonly property alias linkConfirm: linkDialog
     readonly property alias reactionPicker: picker
     readonly property alias transferBar: transfersBar
+    // The local translations (EXPERIMENTAL, in memory) and whether this conversation translates by itself.
+    readonly property var aiTranslations: Util.parseObject(Ai.translationsJson) || ({})
+    readonly property bool aiAuto: Ai.allowed && ((Util.parseObject(Ai.stateJson) || {}).translation || {}).enabled === true
+        && (((Util.parseObject(Ai.stateJson) || {}).translation || {}).auto || []).indexOf(accountId + "|" + convId) >= 0
+    function aiKey(id) {
+        return accountId + "\u001f" + convId + "\u001f" + id
+    }
 
     Component.onCompleted: rows = msgModel.rowCount()
     Connections {
@@ -114,6 +127,12 @@ Rectangle {
         const e = Util.parseObject(Messaging.textForEdit(accountId, convId, b.msgId))
         if (e)
             composer.startEdit(b.msgId, e.text, e.picked || [])
+    }
+    function replyLater(b) {
+        replyLaterRequested(accountId, convId, b ? b.msgId : "", title)
+    }
+    function bookmark(b) {
+        bookmarkRequested(accountId, convId, b ? b.msgId : "", title, b ? b.plain : "", b ? (b.mine ? App.tr("message-from-me", App.revision) : b.sender) : "", b ? b.sentAtMs : 0)
     }
     function askDelete(b) {
         deleteDialog.messageId = b.msgId
@@ -181,10 +200,35 @@ Rectangle {
             onTriggered: root.askReaction(msgMenu.b, msgMenu.b)
         }
         MenuItem {
+            objectName: "translateItem"
+            visible: msgMenu.b && !msgMenu.b.deleted && Ai.allowed && ((Util.parseObject(Ai.stateJson) || {}).translation || {}).enabled === true
+            height: visible ? implicitHeight : 0
+            text: App.tr("ai-translate-action", App.revision)
+            onTriggered: Ai.translate(root.accountId, root.convId, msgMenu.b.msgId, "", false)
+        }
+        MenuItem {
             visible: msgMenu.b && !msgMenu.b.deleted
             height: visible ? implicitHeight : 0
             text: App.tr("message-copy", App.revision)
             onTriggered: root.copyText(msgMenu.b)
+        }
+        MenuItem {
+            visible: msgMenu.b && !msgMenu.b.mine && msgMenu.b.sender !== ""
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-show-contact", App.revision)
+            onTriggered: root.contactRequested(root.accountId, msgMenu.b.sender)
+        }
+        MenuItem {
+            visible: msgMenu.b && !msgMenu.b.deleted
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-reply-later", App.revision)
+            onTriggered: root.replyLater(msgMenu.b)
+        }
+        MenuItem {
+            visible: msgMenu.b && !msgMenu.b.deleted
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-bookmark", App.revision)
+            onTriggered: root.bookmark(msgMenu.b)
         }
         Repeater {
             model: msgMenu.b && msgMenu.b.canDownload && !msgMenu.b.deleted ? msgMenu.b.attachments : []
@@ -202,6 +246,14 @@ Rectangle {
                 onTriggered: root.askLink(modelData)
             }
         }
+        Repeater {
+            model: msgMenu.b ? msgMenu.b.links : []
+            delegate: MenuItem {
+                required property string modelData
+                text: App.trArgs("message-copy-link", JSON.stringify({ host: Util.hostOf(modelData) }), App.revision)
+                onTriggered: root.copyLink(modelData)
+            }
+        }
         MenuItem {
             visible: msgMenu.b && msgMenu.b.canDelete
             height: visible ? implicitHeight : 0
@@ -213,9 +265,20 @@ Rectangle {
         picker.bubble = b
         picker.openFor(anchorItem)
     }
+    // The address a link really goes to: without the tracking parameters when that is chosen.
+    function cleaned(url) {
+        return Util.parseObject(Privacy.cleanLink(url)) || { url: url, changed: false }
+    }
     function askLink(url) {
-        linkDialog.url = url
+        const c = cleaned(url)
+        linkDialog.url = c.url
+        linkDialog.trackingRemoved = c.changed === true
         linkDialog.open()
+    }
+    function copyLink(url) {
+        clip.text = cleaned(url).url
+        clip.selectAll()
+        clip.copy()
     }
     EmojiPicker {
         id: picker
@@ -238,8 +301,10 @@ Rectangle {
     ConfirmDialog {
         id: linkDialog
         property string url
+        property bool trackingRemoved: false
         title: App.tr("link-open-title", App.revision)
         message: App.tr("link-open-body", App.revision) + "\n\n" + url
+            + (trackingRemoved ? "\n\n" + App.tr("link-tracking-removed", App.revision) : "")
         confirmText: App.tr("link-open-confirm", App.revision)
         onConfirmed: Qt.openUrlExternally(url)
     }
@@ -251,6 +316,13 @@ Rectangle {
         title: App.tr("attach-save-title", App.revision)
         onAccepted: if (bubble && attachment)
             Messaging.downloadAttachment(root.accountId, root.convId, bubble.msgId, String(attachment.id), String(selectedFolder))
+    }
+    SendLaterDialog {
+        id: sendLater
+        onScheduled: composer.scheduledNow()
+    }
+    ScheduledList {
+        id: plannedList
     }
     FileDialog {
         id: fileDialog
@@ -329,6 +401,24 @@ Rectangle {
                         }
                     }
                 }
+                AiConversationButton {
+                    visible: root.hasConversation && (translationOn || summaryOn)
+                    accountId: root.accountId
+                    convId: root.convId
+                }
+                IconButton {
+                    visible: root.hasConversation
+                    glyph: "clock"
+                    tip: App.tr("later-header", App.revision)
+                    iconColor: laterBar.marked ? Theme.accent : Theme.text
+                    onClicked: root.replyLater(null)
+                }
+                IconButton {
+                    visible: root.hasConversation
+                    glyph: "bookmark-simple"
+                    tip: App.tr("bookmark-header", App.revision)
+                    onClicked: root.bookmark(null)
+                }
                 IconButton {
                     // Backends that can verify keys list the people with the state of their keys.
                     visible: root.hasConversation && root.caps.verification === true
@@ -367,6 +457,14 @@ Rectangle {
                 height: 1
                 color: Theme.line
             }
+        }
+        ReplyLaterBar {
+            id: laterBar
+            Layout.fillWidth: true
+            accountId: root.hasConversation ? root.accountId : ""
+            convId: root.convId
+            title: root.title
+            onSnoozeRequested: (account, conv, name) => root.laterSnoozeRequested(account, conv, name)
         }
         ConnectionBanner {
             Layout.fillWidth: true
@@ -454,6 +552,8 @@ Rectangle {
                     else if (b && event.key === Qt.Key_Escape) { cursor = -1; event.accepted = true }
                     else if (b && event.key === Qt.Key_R && b.canReply) { root.replyTo(b); composer.focusInput(); event.accepted = true }
                     else if (b && event.key === Qt.Key_E && b.canEdit) { root.editMessage(b); composer.focusInput(); event.accepted = true }
+                    else if (b && event.key === Qt.Key_L && !b.deleted && !ctrl) { root.replyLater(b); event.accepted = true }
+                    else if (b && event.key === Qt.Key_B && !b.deleted && !ctrl) { root.bookmark(b); event.accepted = true }
                     else if (b && event.key === Qt.Key_Delete && b.canDelete) { root.askDelete(b); event.accepted = true }
                     else if (event.key === Qt.Key_PageUp) { contentY = Math.max(originY - topMargin, contentY - height * 0.9); event.accepted = true }
                     else if (event.key === Qt.Key_PageDown) { contentY = Math.min(originY + contentHeight + bottomMargin - height, contentY + height * 0.9); event.accepted = true }
@@ -526,6 +626,11 @@ Rectangle {
                     caps: root.caps
                     transfers: root.transfers
                     cursor: ListView.view.cursor === index
+                    translation: root.aiTranslations[root.aiKey(model.id)] || null
+                    Component.onCompleted: if (root.aiAuto && !fromMe && !deleted && translation === null)
+                        Ai.translate(root.accountId, root.convId, String(model.id), "", true)
+                    onTranslationSourcePicked: source => Ai.translate(root.accountId, root.convId, msgId, source, false)
+                    onTranslationHidden: Ai.clearTranslation(root.aiKey(model.id))
                     onMenuRequested: (b, x, y) => root.openMenu(b, x, y)
                     onLinkRequested: url => root.askLink(url)
                     onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)
@@ -579,6 +684,9 @@ Rectangle {
             caps: root.caps
             transfers: root.transfers
             onAttachRequested: root.chooseFile()
+            onSendLaterRequested: (text, pickedJson, replyId) => sendLater.startFor(root.accountId, root.convId, text, pickedJson, replyId,
+                root.caps.attachments === true && root.caps.maxAttachmentBytes > 0, Number(root.caps.maxAttachmentBytes || 0))
+            onScheduledListRequested: plannedList.open()
             visible: root.hasConversation
             active: root.hasConversation
             offline: root.offline

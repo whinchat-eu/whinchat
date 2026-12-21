@@ -7,5 +7,5 @@ Exec=whinchat
 Icon=eu.whinchat.Whinchat
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
-Keywords=chat;teams;
+Keywords=chat;matrix;telegram;teams;nextcloud;
 StartupWMClass=eu.whinchat.Whinchat

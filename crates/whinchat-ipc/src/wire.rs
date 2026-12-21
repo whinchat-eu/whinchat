@@ -42,6 +42,14 @@ pub const MAX_CHUNK_ITEMS: usize = 1000;
 /// The most items a list result may have, whatever the caller asked for.
 pub const MAX_LIST_ITEMS: usize = 100_000;
 
+/// The most elements that all nested lists of one frame may hold together (reactions,
+/// attachments and mentions of the messages in it, items of a list answer, emoji of a
+/// verification). A decoded element takes up to 24 times its size on the wire (an empty
+/// `String` is one byte there and 24 in memory), so without this bound a 4 MiB frame of
+/// empty strings becomes about 100 MiB in memory. With it the extra memory of a frame is a
+/// few MiB; what remains is the frame's own bytes (see `docs/ipc.md`).
+pub const MAX_NESTED_ITEMS: usize = 20_000;
+
 /// Event frames the server may have in flight per event stream without
 /// receiving credit.
 pub const EVENT_WINDOW: u32 = 256;
@@ -469,9 +477,61 @@ pub enum Frame {
     Shutdown,
 }
 
+/// Elements in the lists nested inside a message.
+fn message_nested(m: &Message) -> usize {
+    m.attachments.len() + m.attachment_info.len() + m.reactions.len() + m.mentions.len()
+}
+
+fn event_nested(e: &Event) -> usize {
+    match e {
+        Event::Message(m) | Event::MessageEdited(m) => message_nested(m),
+        Event::ReactionsChanged { reactions, .. } => reactions.len(),
+        Event::Verification(i) => match &i.state {
+            whinchat_protocol::VerificationState::EmojisReady(v) => v.len(),
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
 impl Frame {
+    /// The number of elements in all lists of the frame that decoding had to allocate for
+    /// (top-level lists of an answer, lists nested in messages and events, the options and
+    /// mentions of a request). Cheap: it only reads lengths.
+    fn nested_items(&self) -> usize {
+        match self {
+            Frame::Data { data, .. } => match data {
+                Data::Messages(v) => v.iter().map(message_nested).sum::<usize>() + v.len(),
+                Data::Conversations(v) => v.len(),
+                Data::CalendarEvents(v) => v.len(),
+                Data::People(v) => v.len(),
+                Data::Attachment(_) => 0,
+                Data::Event(WireEvent::Event(e)) => event_nested(e),
+                Data::Event(WireEvent::Resync { .. }) => 0,
+            },
+            Frame::Response { response, .. } => match response {
+                Response::Strings(v) => v.len(),
+                Response::Accounts(v) => v.len(),
+                Response::VerificationEmojis(v) => v.len(),
+                Response::Members(v) => v.len(),
+                Response::Calendars(v) => v.len(),
+                _ => 0,
+            },
+            Frame::Request { request, .. } => match request {
+                Request::SendMessageWith { message, .. } => message.mentions.len(),
+                Request::EditMessage { mentions, .. } => mentions.len(),
+                Request::FactoryCreate { options, .. } => options.len(),
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+
     /// Range checks on a decoded frame; what the type system does not say.
     fn check(&self) -> Result<(), WireError> {
+        if self.nested_items() > MAX_NESTED_ITEMS {
+            return Err(WireError::Malformed("too many list elements".into()));
+        }
         let too_many = |n: usize| {
             (n > MAX_CHUNK_ITEMS).then(|| WireError::Malformed(format!("{n} items in a chunk")))
         };

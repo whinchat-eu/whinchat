@@ -1,0 +1,28 @@
+[package]
+name = "whinchat-crashreport"
+description = "Opt-in crash reports: a scrubbed local report, a review step, and one explicit upload to a target the person configured"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The same scrubber the logs go through.
+whinchat-redact = { path = "../whinchat-redact" }
+# The upload goes through the application's TLS stack (TLS 1.2 or newer, no switch that turns the check off).
+whinchat-tls = { path = "../whinchat-tls" }
+reqwest = { version = "0.13", features = ["rustls"], default-features = false }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "time"] }
+url = "2"
+tracing-subscriber = "0.3"
+
+[dev-dependencies]
+whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+
+[lints]
+workspace = true

@@ -5,19 +5,22 @@
 //!
 //! The plugin process has no network. When a plugin asks for a URL, [`PluginBroker`] (this
 //! side) checks the permission the user granted, the host allowlist of the manifest, the
-//! URL rules and the size limit, and only then does the HTTPS request ([`Fetch`]). See
+//! URL rules and the size limit, and only then does the HTTPS request ([`Fetch`], really
+//! `whinchat-plugin-net`: addresses checked and pinned, redirects re-checked, limits). See
 //! `docs/plugins.md`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use whinchat_ipc::plugin::{
     Broker, LoadSpec, PluginConfig, PluginError, PluginProcess, PluginState,
 };
-use whinchat_plugins::host::{ERR_DENIED, ERR_PROVIDER, ERR_TOO_LARGE, check_url};
+use whinchat_plugin_net::{Contact, Fail, PluginHttp, Request};
+use whinchat_plugins::host::{
+    ERR_DENIED, ERR_LIMIT, ERR_PROVIDER, ERR_TOO_LARGE, ERR_URL, check_url,
+};
 use whinchat_plugins::manager::PluginManager;
 use whinchat_plugins::{LoadedPlugin, Permission, gif};
 use whinchat_protocol::BoxFuture;
@@ -29,64 +32,71 @@ pub const FEATURE: &str = "plugins";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchFail {
     TooLarge,
+    /// The URL, or a redirect it led to, breaks the rules.
+    Url,
+    /// The plugin asks too often.
+    Limit,
     Failed,
 }
 
-/// The HTTPS GET behind the broker. The URL has passed `check_url` already.
+/// A line of the connection log: one request that reached a server (host only).
+pub type LogFn = Arc<dyn Fn(Contact) + Send + Sync>;
+
+/// The HTTPS GET behind the broker. The URL has passed `check_url` already; the fetch checks
+/// it again (and every redirect) against `hosts`.
 pub trait Fetch: Send + Sync {
     fn get<'a>(
         &'a self,
+        plugin: &'a str,
+        hosts: &'a [String],
         url: &'a str,
         max_bytes: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, FetchFail>>;
+
+    /// Where the lines of the connection log go (the interface sets it once).
+    fn set_log(&self, _log: LogFn) {}
 }
 
-/// The real thing: HTTPS only, TLS 1.2 or newer, no redirect followed, at most `max_bytes`
-/// read, a time limit.
-pub struct HttpsFetch;
+/// The real thing: `whinchat_plugin_net::PluginHttp` (HTTPS only, TLS 1.2 or newer, granted
+/// hosts only, every resolved address public and pinned, redirects re-checked, size, time and
+/// rate limits).
+pub struct HttpsFetch(PluginHttp);
+
+impl HttpsFetch {
+    pub fn new() -> Self {
+        Self(PluginHttp::new())
+    }
+}
 
 impl Fetch for HttpsFetch {
     fn get<'a>(
         &'a self,
+        plugin: &'a str,
+        hosts: &'a [String],
         url: &'a str,
         max_bytes: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, FetchFail>> {
-        Box::pin(fetch_limited(url, max_bytes, true))
+        Box::pin(async move {
+            self.0
+                .get(Request {
+                    plugin,
+                    hosts,
+                    url: url.as_bytes(),
+                    max_bytes,
+                })
+                .await
+                .map_err(|f| match f {
+                    Fail::Url => FetchFail::Url,
+                    Fail::Limit => FetchFail::Limit,
+                    Fail::TooLarge => FetchFail::TooLarge,
+                    Fail::Blocked | Fail::Failed => FetchFail::Failed,
+                })
+        })
     }
-}
 
-/// One GET of `url`, never following a redirect (a redirect is a failure), reading at most
-/// `max` bytes. `https_only` is `false` for the tests' loopback server only.
-pub async fn fetch_limited(url: &str, max: usize, https_only: bool) -> Result<Vec<u8>, FetchFail> {
-    whinchat_tls::install_default();
-    let client = reqwest::Client::builder()
-        .no_gzip()
-        .user_agent("whinchat-plugin")
-        .https_only(https_only)
-        .tls_version_min(reqwest::tls::Version::TLS_1_2)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|_| FetchFail::Failed)?;
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| FetchFail::Failed)?;
-    if response.status().as_u16() != 200 {
-        return Err(FetchFail::Failed);
+    fn set_log(&self, log: LogFn) {
+        self.0.set_log(log);
     }
-    if response.content_length().is_some_and(|n| n > max as u64) {
-        return Err(FetchFail::TooLarge);
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| FetchFail::Failed)? {
-        if body.len() + chunk.len() > max {
-            return Err(FetchFail::TooLarge);
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
 }
 
 /// Answers every `.invalid` host with a canned GIF search result and refuses everything
@@ -95,7 +105,13 @@ pub async fn fetch_limited(url: &str, max: usize, https_only: bool) -> Result<Ve
 pub struct MockFetch;
 
 impl Fetch for MockFetch {
-    fn get<'a>(&'a self, url: &'a str, _max: usize) -> BoxFuture<'a, Result<Vec<u8>, FetchFail>> {
+    fn get<'a>(
+        &'a self,
+        _plugin: &'a str,
+        _hosts: &'a [String],
+        url: &'a str,
+        _max: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>, FetchFail>> {
         Box::pin(async move {
             let host = url
                 .strip_prefix("https://")
@@ -120,6 +136,8 @@ pub struct PluginBroker {
     pub granted: BTreeSet<Permission>,
     /// The hosts of the manifest.
     pub hosts: Vec<String>,
+    /// The plugin's name (the rate limit and the connection log are per plugin).
+    pub plugin: String,
     pub fetch: Arc<dyn Fetch>,
 }
 
@@ -134,9 +152,15 @@ impl Broker for PluginBroker {
                 return Err(ERR_DENIED);
             }
             let url = check_url(url, &self.hosts)?;
-            match self.fetch.get(url.as_str(), max_bytes).await {
+            match self
+                .fetch
+                .get(&self.plugin, &self.hosts, url.as_str(), max_bytes)
+                .await
+            {
                 Ok(body) if body.len() <= max_bytes => Ok(body),
                 Ok(_) | Err(FetchFail::TooLarge) => Err(ERR_TOO_LARGE),
+                Err(FetchFail::Url) => Err(ERR_URL),
+                Err(FetchFail::Limit) => Err(ERR_LIMIT),
                 Err(FetchFail::Failed) => Err(ERR_PROVIDER),
             }
         })
@@ -184,6 +208,8 @@ pub struct Plugins {
     rt: tokio::runtime::Handle,
     cfg: PluginsConfig,
     parts: Mutex<Parts>,
+    /// The organisation forbids plugins: nothing starts, whatever the switch says.
+    forbidden: std::sync::atomic::AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -210,15 +236,50 @@ impl Plugins {
                 procs: HashMap::new(),
                 tests: HashMap::new(),
             }),
+            forbidden: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
+    /// Forbids (or allows again) every plugin; a forbidden one ends all processes.
+    pub fn set_forbidden(&self, on: bool) {
+        self.forbidden
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+        if on {
+            self.stop_all(&mut lock(&self.parts));
+        }
+    }
+
+    fn is_forbidden(&self) -> bool {
+        self.forbidden.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn enabled(&self) -> bool {
-        lock(&self.parts).mgr.enabled()
+        !self.is_forbidden() && lock(&self.parts).mgr.enabled()
+    }
+
+    /// Hands every request a plugin makes to the connection log (once, at start).
+    pub fn on_traffic(&self, sink: Arc<dyn Fn(whinchat_protocol::TrafficRecord) + Send + Sync>) {
+        self.cfg.fetch.set_log(Arc::new(move |c: Contact| {
+            let time_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
+            sink(whinchat_protocol::TrafficRecord {
+                time_ms,
+                host: c.host,
+                // The plugin's name follows the feature key; the log line shows both.
+                feature: format!("{FEATURE}:{}", c.plugin),
+                category: whinchat_protocol::DataCategory::Messages,
+                bytes_out: c.bytes_out,
+                bytes_in: c.bytes_in,
+            });
+        }));
     }
 
     /// The master switch. Off ends every plugin process at once.
     pub fn set_enabled(&self, on: bool) -> Result<(), ActionError> {
+        if on && self.is_forbidden() {
+            return Err(ActionError::Refused("forbidden by policy".into()));
+        }
         let mut p = lock(&self.parts);
         p.mgr
             .set_enabled(on)
@@ -327,6 +388,9 @@ impl Plugins {
     /// What a call of an enabled, found plugin: everything a call needs. `None` when the plugin
     /// is not found, not switched on, or the feature is off.
     fn call_parts(&self, name: &str) -> Option<CallParts> {
+        if self.is_forbidden() {
+            return None;
+        }
         let mut p = lock(&self.parts);
         let granted = p.mgr.granted_for_call(name).ok()?;
         let info = p.mgr.plugins().into_iter().find(|i| i.name == name)?;
@@ -371,12 +435,16 @@ impl Plugins {
         let broker = PluginBroker {
             granted,
             hosts,
+            plugin: name.to_string(),
             fetch,
         };
         let out = proc
             .call(&spec, &names, &request, &broker)
             .await
-            .map_err(|e: PluginError| e.to_string())?;
+            .map_err(|e: PluginError| {
+                super::crashreport::note_plugin(&e);
+                e.to_string()
+            })?;
         gif::parse_response(&out.response).map_err(|e| e.to_string())
     }
 
@@ -507,9 +575,8 @@ fn spec_of(p: &LoadedPlugin) -> LoadSpec {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     use super::*;
 
@@ -522,7 +589,13 @@ mod tests {
     }
 
     impl Fetch for Counting {
-        fn get<'a>(&'a self, _: &'a str, _: usize) -> BoxFuture<'a, Result<Vec<u8>, FetchFail>> {
+        fn get<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a [String],
+            _: &'a str,
+            _: usize,
+        ) -> BoxFuture<'a, Result<Vec<u8>, FetchFail>> {
             self.hits.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move { self.answer.clone() })
         }
@@ -539,6 +612,7 @@ mod tests {
         PluginBroker {
             granted: granted.iter().copied().collect(),
             hosts: vec![HOST.into()],
+            plugin: "mock".into(),
             fetch,
         }
     }
@@ -605,6 +679,13 @@ mod tests {
                 .await,
             Err(ERR_TOO_LARGE)
         );
+        // The fetch's own refusals keep their codes.
+        for (fail, code) in [(FetchFail::Url, ERR_URL), (FetchFail::Limit, ERR_LIMIT)] {
+            assert_eq!(
+                broker(&g, counting(Err(fail))).http_get(url, 10).await,
+                Err(code)
+            );
+        }
         // A fetch that ignores the limit is cut by the broker.
         assert_eq!(
             broker(&g, counting(Ok(vec![0; 11])))
@@ -617,7 +698,12 @@ mod tests {
     #[tokio::test]
     async fn the_mock_fetch_answers_invalid_names_only() {
         let ok = MockFetch
-            .get("https://gifs.example.invalid/v1/search?q=cat", 1000)
+            .get(
+                "mock",
+                &[],
+                "https://gifs.example.invalid/v1/search?q=cat",
+                1000,
+            )
             .await;
         let hits = gif::parse_response(&ok.unwrap()).unwrap();
         assert_eq!(hits[0].url, "https://gifs.example.invalid/cat.gif");
@@ -627,156 +713,64 @@ mod tests {
             "https://invalid.example/",
         ] {
             assert_eq!(
-                MockFetch.get(bad, 1000).await,
+                MockFetch.get("mock", &[], bad, 1000).await,
                 Err(FetchFail::Failed),
                 "{bad}"
             );
         }
     }
 
-    // ---- the real fetch against a local mock server (127.0.0.1, any free port) ----
+    /// Keeps the log function the interface hands over, so a test can fire a request line.
+    struct Logging(Mutex<Option<LogFn>>);
 
-    /// A server on loopback: `reply` gets the request line and writes the answer.
-    fn serve(
-        reply: impl Fn(&str, &mut std::net::TcpStream) + Send + 'static,
-    ) -> (String, Arc<AtomicUsize>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let hits = Arc::new(AtomicUsize::new(0));
-        let count = hits.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                count.fetch_add(1, Ordering::SeqCst);
-                let mut head = Vec::new();
-                let mut b = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut b).is_ok_and(|n| n == 1) {
-                    head.push(b[0]);
-                }
-                let head = String::from_utf8_lossy(&head).into_owned();
-                reply(head.lines().next().unwrap_or(""), &mut stream);
-            }
-        });
-        (base, hits)
-    }
-
-    fn respond(stream: &mut std::net::TcpStream, status: &str, extra: &str, body: &[u8]) {
-        let head = format!(
-            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n{extra}\r\n",
-            body.len()
-        );
-        let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(body);
-    }
-
-    /// The real limited fetch, with the plugin's `https://gifs.example.invalid` mapped to the
-    /// loopback server (the one place a test may use plain HTTP).
-    struct Loopback(String);
-
-    impl Fetch for Loopback {
+    impl Fetch for Logging {
         fn get<'a>(
             &'a self,
-            url: &'a str,
-            max: usize,
+            _: &'a str,
+            _: &'a [String],
+            _: &'a str,
+            _: usize,
         ) -> BoxFuture<'a, Result<Vec<u8>, FetchFail>> {
-            let local = url.replacen("https://gifs.example.invalid", &self.0, 1);
-            Box::pin(async move { fetch_limited(&local, max, false).await })
+            Box::pin(async { Err(FetchFail::Failed) })
+        }
+
+        fn set_log(&self, log: LogFn) {
+            *lock(&self.0) = Some(log);
         }
     }
 
-    fn through(base: &str) -> PluginBroker {
-        broker(&[Permission::HttpGet], Arc::new(Loopback(base.into())))
-    }
-
     #[tokio::test]
-    async fn a_normal_answer_comes_through_the_broker_and_the_request_is_plain() {
-        let (base, hits) = serve(|line, s| {
-            assert!(line.starts_with("GET /v1/search?q=cat HTTP/1.1"), "{line}");
-            respond(s, "200 OK", "", b"hello");
+    async fn a_request_of_a_plugin_becomes_a_line_of_the_connection_log_without_the_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetch = Arc::new(Logging(Mutex::new(None)));
+        let p = Plugins::open(
+            tokio::runtime::Handle::current(),
+            PluginsConfig {
+                plugin_dir: dir.path().join("plugins"),
+                state_dir: dir.path().join("state"),
+                host_exe: None,
+                fetch: fetch.clone(),
+                process: PluginConfig::default(),
+            },
+        );
+        let lines: Arc<Mutex<Vec<whinchat_protocol::TrafficRecord>>> = Arc::default();
+        let l = lines.clone();
+        p.on_traffic(Arc::new(move |r| lock(&l).push(r)));
+        let log = lock(&fetch.0)
+            .clone()
+            .expect("the fetch got the log function");
+        log(Contact {
+            plugin: "gifs".into(),
+            host: HOST.into(),
+            bytes_out: 40,
+            bytes_in: 5,
         });
-        let b = through(&base);
-        assert_eq!(
-            b.http_get(b"https://gifs.example.invalid/v1/search?q=cat", 100)
-                .await,
-            Ok(b"hello".to_vec())
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn a_redirect_is_not_followed_not_even_inside_the_allowlist() {
-        let (other, other_hits) = serve(|_, s| respond(s, "200 OK", "", b"stolen"));
-        let target = format!("{other}/stolen");
-        let (base, hits) = serve(move |_, s| {
-            respond(s, "302 Found", &format!("location: {target}\r\n"), b"");
-        });
-        assert_eq!(
-            through(&base)
-                .http_get(b"https://gifs.example.invalid/x", 100)
-                .await,
-            Err(ERR_PROVIDER)
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            other_hits.load(Ordering::SeqCst),
-            0,
-            "the other host is never asked"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_oversize_answer_is_refused_by_length_and_while_streaming() {
-        // By the announced length: nothing is read.
-        let (base, _) = serve(|_, s| respond(s, "200 OK", "", &vec![b'x'; 5000]));
-        assert_eq!(
-            through(&base)
-                .http_get(b"https://gifs.example.invalid/x", 1000)
-                .await,
-            Err(ERR_TOO_LARGE)
-        );
-        // Without a length (the connection ends the body): cut while reading.
-        let (base, _) = serve(|_, s| {
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n");
-            for _ in 0..1000 {
-                if s.write_all(&[b'x'; 4096]).is_err() {
-                    return;
-                }
-            }
-        });
-        assert_eq!(
-            through(&base)
-                .http_get(b"https://gifs.example.invalid/x", 1000)
-                .await,
-            Err(ERR_TOO_LARGE)
-        );
-        // Exactly the limit passes.
-        let (base, _) = serve(|_, s| respond(s, "200 OK", "", &[b'x'; 1000]));
-        assert_eq!(
-            through(&base)
-                .http_get(b"https://gifs.example.invalid/x", 1000)
-                .await
-                .map(|b| b.len()),
-            Ok(1000)
-        );
-    }
-
-    #[tokio::test]
-    async fn a_status_other_than_200_and_plain_http_are_failures() {
-        let (base, hits) = serve(|_, s| respond(s, "500 Oops", "", b"no"));
-        assert_eq!(
-            through(&base)
-                .http_get(b"https://gifs.example.invalid/x", 100)
-                .await,
-            Err(ERR_PROVIDER)
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        // The real fetch refuses plain HTTP before any connection.
-        let (base, hits) = serve(|_, s| respond(s, "200 OK", "", b"x"));
-        assert_eq!(
-            HttpsFetch.get(&format!("{base}/x"), 100).await,
-            Err(FetchFail::Failed)
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        let lines = lock(&lines);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].host, HOST);
+        assert_eq!(lines[0].feature, "plugins:gifs");
+        assert_eq!((lines[0].bytes_out, lines[0].bytes_in), (40, 5));
+        assert!(lines[0].time_ms > 0);
     }
 
     // ---- the plugin list and the user's decisions ----
@@ -849,6 +843,24 @@ mod tests {
         assert_eq!(view(&p)["plugins"], json!([]));
         assert!(!plugins(d.path(), None).enabled());
         assert_eq!(view(&plugins(d.path(), None))["available"], false);
+    }
+
+    #[tokio::test]
+    async fn forbidden_plugins_never_start_whatever_the_switches_say() {
+        let d = tempfile::tempdir().unwrap();
+        install(&d.path().join("plugins"), "mock", MOCK);
+        let p = plugins(d.path(), Some("/bin/true".into()));
+        p.set_enabled(true).unwrap();
+        p.grant("mock", "log", "").unwrap();
+        p.set_plugin_enabled("mock", true).unwrap();
+        assert!(p.enabled());
+        p.set_forbidden(true);
+        assert!(!p.enabled());
+        assert!(matches!(p.set_enabled(true), Err(ActionError::Refused(_))));
+        // No call reaches a process, not even one that is switched on and granted.
+        assert!(p.search_gifs("mock", "cat").await.is_err());
+        p.set_forbidden(false);
+        assert!(p.enabled());
     }
 
     #[tokio::test]
@@ -950,9 +962,12 @@ mod tests {
     // ---- the whole path through the real plugin process, when it is built ----
 
     fn plugin_host() -> Option<PathBuf> {
+        // Not `parent().parent()`: with cargo's newer build-dir layout the test binary is
+        // below `<target>/debug/build/<package>/<hash>/out/`, not in `debug/deps/`.
         let exe = std::env::current_exe().ok()?;
-        let p = exe.parent()?.parent()?.join("whinchat-plugin-host");
-        p.is_file().then_some(p)
+        exe.ancestors()
+            .map(|d| d.join("whinchat-plugin-host"))
+            .find(|p| p.is_file())
     }
 
     /// The sample plugin's contract, in text form: one `http_get`, answer = what it got.

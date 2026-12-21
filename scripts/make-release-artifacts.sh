@@ -8,9 +8,8 @@
 #   scripts/make-release-artifacts.sh 0.1.0-alpha.1 [--out DIR] [--ref REF]
 #
 # WHINCHAT_SIGN_CMD is run with the file as its last argument and must leave
-# <file>.minisig, <file>.asc or <file>.sig next to it, for example
-#   WHINCHAT_SIGN_CMD='minisign -S -s /path/to/secret.key -m'      (-> .minisig)
-#   WHINCHAT_SIGN_CMD='gpg --armor --detach-sign --local-user KEYID' (-> .asc)
+# an armoured OpenPGP detached signature <file>.asc next to it, for example
+#   WHINCHAT_SIGN_CMD='gpg --armor --detach-sign --local-user FINGERPRINT'
 # See docs/releasing.md. Run it from the repository root (or any folder in it).
 set -euo pipefail
 
@@ -69,20 +68,20 @@ if [ -z "${WHINCHAT_SIGN_CMD:-}" ]; then
     cat <<MSG
 
 Not signed: WHINCHAT_SIGN_CMD is not set. To sign (the owner's key, never in the repository):
-  minisign -S -s <secret.key> -m $OUT/$NAME.tar.gz $OUT/SHA256SUMS
-  gpg --armor --detach-sign --local-user <KEYID> $OUT/$NAME.tar.gz   (and SHA256SUMS)
+  gpg --armor --detach-sign --local-user <FINGERPRINT> $OUT/$NAME.tar.gz
+  gpg --armor --detach-sign --local-user <FINGERPRINT> $OUT/SHA256SUMS
 or set WHINCHAT_SIGN_CMD (see the header of this script) and run it again.
 MSG
     exit 0
 fi
 for f in "$OUT/$NAME.tar.gz" "$OUT/SHA256SUMS"; do
-    rm -f "$f.minisig" "$f.asc" "$f.sig"
+    rm -f "$f.asc"
     # The command is the owner's own configuration; the file is passed as one argument.
     bash -c "$WHINCHAT_SIGN_CMD \"\$1\"" _ "$f"
-    if ! { [ -s "$f.minisig" ] || [ -s "$f.asc" ] || [ -s "$f.sig" ]; }; then
-        echo "WHINCHAT_SIGN_CMD left no signature (.minisig, .asc or .sig) for $f" >&2
+    if ! [ -s "$f.asc" ]; then
+        echo "WHINCHAT_SIGN_CMD left no signature ($f.asc)" >&2
         exit 1
     fi
 done
-echo "signed: $(cd "$OUT" && ls ./*.minisig ./*.asc ./*.sig 2>/dev/null | tr '\n' ' ')"
+echo "signed: $(cd "$OUT" && ls ./*.asc 2>/dev/null | tr '\n' ' ')"
 echo "now verify with the public key (docs/releasing.md) before uploading."

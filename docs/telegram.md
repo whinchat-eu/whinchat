@@ -163,7 +163,7 @@ may differ between TDLib versions. Check them in the first real test below.
 - **Fetch.** The message is read again, its size is checked against the limit
   (the smaller of the caller's and 100 MiB) **before** `downloadFile` is sent,
   then TDLib downloads the file below its files folder
-  (`<profile>/telegram-db/files`). The backend opens it there (a path outside
+  (`<profile folder>/db/files`). The backend opens it there (a path outside
   that folder is `PermissionDenied`, links are not followed), checks that its
   size is the one announced, and hands it out in chunks of at most 64 KiB
   through the common download guard (limit, announced size, content against
@@ -173,7 +173,7 @@ may differ between TDLib versions. Check them in the first real test below.
   size of a photo or the thumbnail of a document or video (JPEG, PNG or WebP,
   at most 8 MiB).
 - **Send.** The file comes by `AttachmentSource::Path` (it must lie in the
-  staging folder `<data dir>/whinchat/staging/<profile>`, owner-only; the
+  staging folder `<data dir>/whinchat/telegram/<profile>/staging`, owner-only; the
   interface copies it there first; `TelegramBackend::staging_dir` and
   `staging_path`) or inline (up to 1 MiB). `upload.size` above the limit, an
   inline buffer above 1 MiB and a file whose real size is not the declared one
@@ -181,7 +181,7 @@ may differ between TDLib versions. Check them in the first real test below.
   that leads out of the staging folder (`..`, a link, an absolute path
   elsewhere) is `PermissionDenied`; a file that is not there is `NotFound`.
   TDLib takes the name from the path, so the file is copied (counted while
-  copying) to `staging/<profile>/.send-<unique>/<safe name>` and sent from
+  copying) to `<profile folder>/staging/.send-<unique>/<safe name>` and sent from
   there; the copy is removed when Telegram confirmed or refused the message.
   A message that stays pending (offline) keeps its copy for TDLib to upload;
   signing out removes the whole staging folder. The call waits up to 30 minutes
@@ -194,14 +194,18 @@ may differ between TDLib versions. Check them in the first real test below.
 
 ## Data at rest
 
-TDLib's database (and its file cache) lives in
-`<data dir>/whinchat/profiles/<profile>/telegram-db`, mode 0700, in the folder
-that the host's sandbox already allows for exactly this profile. TDLib encrypts
-the database with a key that Whinchat makes (32 random bytes from the system)
-and keeps in the keyring (service `whinchat`, entry `telegram:<profile>`).
-`<data dir>/whinchat/telegram/<profile>.json` is a marker without any secret
-or content: it tells the host which profiles were signed in (the host can list
-a shared folder, not the inside of the profile folders).
+Everything of a profile lies in one folder, `<data dir>/whinchat/telegram/<profile>/`
+(mode 0700), and that folder is all the host's sandbox gives it (no other
+profile's folder, not the folder of the backend). TDLib's database (and its file
+cache) is `db/` in it. TDLib encrypts the database with a key that Whinchat makes
+(32 random bytes from the system) and keeps in the keyring (service `whinchat`,
+entry `telegram:<profile>`). `profile.json` in the folder is a marker without any
+secret or content: it tells the one-shot listing which profiles were signed in (it
+may list the names below the backend's folder, not read the inside of the profile
+folders). `staging/` is where the interface copies a file before it goes out by path.
+Versions before the folder per profile kept the marker in a shared folder and the
+database in `profiles/<profile>/telegram-db`; the first start of the new version
+moves them (`docs/data-layout.md`).
 
 Without a working keyring there is no way to open the database again, so the
 key stays in memory, nothing is marked as signed in and the old database is
@@ -333,10 +337,10 @@ account you do not mind testing with.
    (`password`) and then the account.
 4. `conversations`, `messages`, `send_message` to "Saved Messages" (the chat
    with yourself), `edit_message`, `react`, `delete_message`; watch `events`.
-   Files (experimental): put a small file in `staging/<profile>` and
+   Files (experimental): put a small file in `<profile folder>/staging` and
    `send_attachment` it to "Saved Messages"; check the name and that
    `.send-*` is empty afterwards; list the messages and check that
-   `telegram-db/files` stays empty (no auto-download); `fetch_attachment` the
+   `db/files` stays empty (no auto-download); `fetch_attachment` the
    file and `fetch_thumbnail` of a photo, compare the bytes, and check that
    TDLib's copy is gone afterwards.
 5. Check that the database folder is 0700, that the keyring has the entry
