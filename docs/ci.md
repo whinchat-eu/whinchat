@@ -1,0 +1,188 @@
+# Continuous integration
+
+What each workflow does, how long it takes, and whether it can block. All workflows have
+`permissions: contents: read`, use no secrets and no token, and pin actions by major version.
+Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.md`).
+
+| Workflow | Trigger | Job | Blocks? | Runtime (GitHub runner, estimate) |
+| --- | --- | --- | --- | --- |
+| `ci.yml` | every push and pull request | `build-test`, `lint`, `gui-tests`, `audit`, `deny`, `secrets` | yes (required checks) | 15-25 min |
+| `ci.yml` | same | `release-ready` (`scripts/check-release-ready.sh --warn-only`) | no, only warnings | 2 min |
+| `ci.yml` | same | `fuzz-smoke` (30 s per fuzz target) | no (`continue-on-error`) | up to 60 min |
+| `fuzz-nightly.yml` | daily 02:17 UTC, on demand | one job per fuzz target, 10 min each | a finding fails its own job; nothing else depends on it | 15 min each |
+| `distros.yml` | push and pull request on `main`/`dev`, Mondays 03:41 UTC, on demand | `distro` (Ubuntu 24.04, Debian 13, Fedora latest) | no (`continue-on-error`) | 25-45 min each |
+| `distros.yml` | same | `flatpak-lint` | no (`continue-on-error`) | 5 min |
+| `reproducible.yml` | push on `main`/`dev`, Mondays 04:23 UTC, on demand | `repro` | no (`continue-on-error`, a difference is a warning) | 40-90 min |
+| `release-artifacts.yml` | tag `v*`, on demand | `artifacts` | not a check: makes files | 10 min |
+
+Required checks are the ones of `ci.yml` (`build-test`, `lint`, `gui-tests`, `audit`, `deny`,
+`secrets`). The other workflows add checks to a commit but are not part of the branch
+protection, so adding or changing them never blocks a merge.
+
+## `distros.yml`: other distributions
+
+The runner is Ubuntu; the workspace is also built on the distributions people install it on,
+because Qt, the C and C++ compilers and the system libraries differ between them.
+
+| Name | Image | Qt | Notes |
+| --- | --- | --- | --- |
+| `ubuntu-24.04` | `ubuntu:24.04` | 6.4.2 | too old for the interface (needs 6.5): Rust build and tests only, QML tests skipped loudly (below) |
+| `debian-13` | `debian:13` (trixie) | 6.8.x | |
+| `fedora-latest` | `fedora:latest` | the current release's | **floats**: the image tag moves to the next Fedora when it is released; the weekly run notices a new Fedora, Qt or GCC early. A red `fedora-latest` after a Fedora upgrade is a finding, not a flaw of the job. Pin to a number (`fedora:43`) to stop that. |
+
+Each job runs `scripts/ci-distro.sh container <image> all` on the runner's Docker. The same
+command runs on a developer machine with rootless podman (the default engine):
+
+```sh
+scripts/ci-distro.sh container docker.io/library/ubuntu:24.04          # build, test, QML tests
+scripts/ci-distro.sh container docker.io/library/debian:13 build       # one step only
+WHINCHAT_CI_CACHE=$HOME/ci-cache CARGO_BUILD_JOBS=5 scripts/ci-distro.sh container docker.io/library/fedora:latest
+```
+
+The script mounts the checkout, installs the build dependencies in the container (`deps`),
+and then runs `cargo build --workspace --locked`, `cargo test --workspace --locked
+--no-fail-fast` and `tools/run-gui-tests.sh`. Nothing of the host profile is mounted; the
+tests use the container's own home.
+
+### Build dependencies
+
+| | Debian and Ubuntu | Fedora |
+| --- | --- | --- |
+| compilers, `pkg-config` | `build-essential pkg-config` | `gcc gcc-c++ make pkgconf-pkg-config` |
+| D-Bus (`libdbus-sys`) | `libdbus-1-dev` | `dbus-devel` |
+| SQLite (`libsqlite3-sys`, the system library, not bundled) | `libsqlite3-dev` | `sqlite-devel` |
+| Qt base, tools (cxx-qt asks `qmake`) | `qt6-base-dev qt6-base-dev-tools` | `qt6-qtbase-devel qt6-qttools-devel` |
+| Qt Quick, QML | `qt6-declarative-dev qt6-declarative-dev-tools` | `qt6-qtdeclarative-devel` |
+| Qt SVG (icons; the image plugin too) | `qt6-svg-dev qt6-svg-plugins` | `qt6-qtsvg-devel` |
+| Qt WebEngine (sign-in window, linked by `whinchat-gui`) | `qt6-webengine-dev qt6-webengine-dev-tools` | `qt6-qtwebengine-devel` |
+| GL, Vulkan headers (Qt's link line) | `libgl1-mesa-dev libvulkan-dev` | `mesa-libGL-devel vulkan-headers` |
+| QML test modules | `qml6-module-qttest`, `-qtqml`, `-qtqml-models`, `-qtqml-workerscript`, `-qtquick`, `-qtquick-controls`, `-dialogs`, `-layouts`, `-templates`, `-window`, `qml6-module-qtwebengine` | in `qt6-qtdeclarative-devel` and the Qt packages above |
+| keyring and D-Bus tests | `dbus gnome-keyring` | `dbus-daemon gnome-keyring` |
+| fetching | `ca-certificates curl git` | `ca-certificates curl git` |
+
+TLS is rustls with aws-lc-rs: no OpenSSL headers, no `cmake`, no `clang`. `aws-lc-sys` builds
+its C code with the distribution's GCC (prebuilt bindings).
+
+### Rust version
+
+The distributions' own `cargo` is older than the dependencies and edition 2024 need (Ubuntu
+24.04 ships 1.75), so each container installs the toolchain with `rustup` (`--profile
+minimal`), as the runner does with `dtolnay/rust-toolchain`. The channel is `RUST_TOOLCHAIN`
+in `distros.yml` and defaults to `stable`, the same as `ci.yml`; there is no `rust-version` in
+the manifests, so the minimal version is whatever the newest dependency needs (edition 2024
+alone needs 1.85). To pin, put an exact version into `RUST_TOOLCHAIN`.
+
+### Caches
+
+Only the cargo registry and git database are cached (`actions/cache`, key
+`distro-cargo-<name>-<hash of Cargo.lock>`, one per distribution, about 1 GB each). The
+`target` directory is not: three of them would use the 10 GB cache budget of the repository
+on their own, and a cold build is the more honest check of a distribution. Rustup and the
+distribution packages are fetched on every run. Rust-cache is not used for the same reason.
+
+### Skipped tests are loud
+
+Some tests skip themselves when the system cannot run them: the sandbox and keyring tests
+without Landlock or seccomp (a container may forbid both) or without `dbus-daemon` and
+`gnome-keyring-daemon`, and the plugin tests when the sample plugin or `whinchat-plugin-host`
+was not built. `cargo test` hides the output of passing tests, so the script runs it with
+`--show-output`, counts the `SKIPPED` lines, prints them grouped, emits a `::warning` and writes
+them to the job summary. A skip never passes silently. `WHINCHAT_REQUIRE_SANDBOX=1` makes the
+tests that honour it fail instead of skipping; it is not set here because a container on a
+hosted runner may legitimately have no Landlock.
+
+The runner's kernel has Landlock ABI 8; the developer machine has 9 or more. Tests of the
+sandbox must pass without ABI 9 (`docs/sandbox.md`); the job prints the kernel and the active
+security modules before the tests. A Docker or container-runtime seccomp profile that blocks the
+`landlock_*` calls shows up as SKIPPED lines, not as a pass.
+
+### Qt 6.5 or newer
+
+The interface needs Qt 6.5 (`Qt.styleHints.colorScheme` and `Overlay.overlay` in the QML
+code). Ubuntu 24.04 ships Qt 6.4.2: the workspace builds there and all Rust tests pass, but
+the QML tests fail (48 of 166 on the Qt 6.4 engine: `Type ... unavailable`, `Overlay is not
+defined`) and the application would not run. The script therefore skips the QML tests when
+`qmake -query QT_VERSION` is below 6.5, with a `SKIPPED` line, a warning and a line in the
+job summary (`QML_FORCE=1` runs them anyway). On Ubuntu 24.04 use the Flatpak or a newer Qt.
+This is a finding about the product's minimum, not about the job; the README says Qt 6.5.
+
+### Container notes
+
+- `gnome-keyring-daemon` of Fedora carries file capabilities and aborts with "error dropping
+  process capabilities" when the container lacks `CAP_IPC_LOCK`; the keyring test of
+  `whinchat-host` starts one and failed on Fedora for this reason. The container runs with
+  `--cap-add=IPC_LOCK` (nothing else is added).
+- Debian 13 has the Qt SVG image plugin in its own package (`qt6-svg-plugins`); without it
+  every icon fails to load in the QML tests (they still pass). Ubuntu 24.04 has it in
+  `libqt6svg6`.
+- The QML test modules (`qml6-module-qtqml-workerscript`, `-qtqml-models`, ...) are not
+  pulled in when recommended packages are off, which the job does to keep the image small.
+- Two plugin tests skip when `whinchat-plugin-host` or the sample plugin (needs the
+  `wasm32-unknown-unknown` target, `scripts/build-plugins.sh`) was not built; they are shown
+  in the list of skips on every distribution (and in the main `ci.yml`, where nobody sees it).
+
+### Status
+
+Verified on the development machine in rootless podman with exactly these commands
+(`scripts/ci-distro.sh container <image> all`; not yet on a GitHub runner, which is why the
+jobs report but do not block). Cold target directory, `CARGO_BUILD_JOBS=5`, dev profile with
+line tables only, a machine that other builds were using at the same time:
+
+| Distribution | Build | Rust tests | QML tests | Wall time |
+| --- | --- | --- | --- | --- |
+| Ubuntu 24.04 (Qt 6.4.2) | ok | 2306 passed, 0 failed, 29 ignored | skipped (Qt < 6.5), loud | 5:39 |
+| Debian 13 (Qt 6.8) | ok | 2306 passed, 0 failed, 29 ignored | 306 passed | 9:47 |
+| Fedora 45 (Qt 6.x current) | ok | 2306 passed, 0 failed, 29 ignored (after `IPC_LOCK`; before it the keyring test failed) | 306 passed | 12:00 (first run), 3:00 (warm rerun) |
+
+Each run has four skipped tests: three tests of the sample plugin and one of the plugin host
+(neither was built, see above). The sandbox tests ran and passed in all three containers
+(rootless podman, kernel Landlock ABI 9 or newer); on a hosted runner (ABI 8, Docker's
+seccomp profile) they may skip, and then the list says so. A GitHub runner needs roughly
+three to five times the wall time of the table (4 cores, no shared cache): the estimates in
+the workflow table are 25-45 minutes.
+
+Flip `continue-on-error` to `false` for a distribution once it has been green on GitHub for a
+while, and add the job to the branch protection only after that.
+
+## `flatpak-lint`
+
+`scripts/flatpak-lint.sh` runs, on the manifest and the metainfo, `flatpak-builder-lint`
+(from the Flatpak app `org.flatpak.Builder`, installed from Flathub in the job),
+`appstreamcli validate --no-net` and `desktop-file-validate`. Findings that only say that an
+address does not answer (`url-not-reachable`, `screenshot-image-not-found`: the project site
+is not published yet) are listed as pending and do not fail the script; any other finding does.
+The job itself never blocks. Not covered: the lint of a finished build (`builddir`, `repo`),
+which needs the Flatpak build of `scripts/package-check.sh`.
+
+## `release-artifacts.yml`
+
+On a tag `v*` (or by hand, as a dry run from the selected ref) it runs the release script
+tests, then builds the reproducible source tarball (`scripts/make-release-artifacts.sh`),
+the CycloneDX SBOM (`scripts/make-sbom.sh`, `cargo-cyclonedx` 0.5.10 pinned and cached) and
+`SHA256SUMS`, and uploads them as a workflow artifact (30 days). It does not sign, does not
+create a release and does not upload to one: the owner downloads or rebuilds the files, signs
+on the hardware token and creates the release (`docs/releasing.md`). Because the tarball is a
+function of the commit, the owner can compare the checksum of the workflow's tarball with a
+local build.
+
+## `reproducible.yml`
+
+`scripts/repro-check.sh` builds the five release binaries twice from `git archive HEAD`, in two
+directories with different names and lengths, with the same `SOURCE_DATE_EPOCH`, `--locked`,
+`CARGO_INCREMENTAL=0` and fixed path remapping (`--remap-path-prefix` for Rust and
+`-ffile-prefix-map` for C and C++), and compares the SHA-256 sums. On a difference it prints
+the first differing binary, the sizes, and the strings or sections that differ (diffoscope
+when installed), the job warns and uploads both sets of binaries. What is known to differ
+is in `docs/releasing.md` ("Reproducible builds").
+
+## Running the checks locally
+
+| What | Command |
+| --- | --- |
+| the required checks | `scripts/dev.sh check`, `cargo test --workspace --locked`, `tools/run-gui-tests.sh` |
+| a distribution | `scripts/ci-distro.sh container docker.io/library/debian:13` |
+| Flatpak lint | `scripts/flatpak-lint.sh` (needs `flatpak install --user flathub org.flatpak.Builder`) |
+| release scripts | `tools/test-release-scripts.sh` |
+| SBOM | `scripts/make-sbom.sh X --out dist` |
+| reproducible build | `scripts/repro-check.sh --work /path/with/12/GB/free` |
+| validate the workflow files | `actionlint .github/workflows/*.yml` |

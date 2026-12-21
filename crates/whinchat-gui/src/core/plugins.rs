@@ -950,9 +950,12 @@ mod tests {
     // ---- the whole path through the real plugin process, when it is built ----
 
     fn plugin_host() -> Option<PathBuf> {
+        // Not `parent().parent()`: with cargo's newer build-dir layout the test binary is
+        // below `<target>/debug/build/<package>/<hash>/out/`, not in `debug/deps/`.
         let exe = std::env::current_exe().ok()?;
-        let p = exe.parent()?.parent()?.join("whinchat-plugin-host");
-        p.is_file().then_some(p)
+        exe.ancestors()
+            .map(|d| d.join("whinchat-plugin-host"))
+            .find(|p| p.is_file())
     }
 
     /// The sample plugin's contract, in text form: one `http_get`, answer = what it got.

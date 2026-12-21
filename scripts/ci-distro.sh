@@ -50,9 +50,13 @@ install_deps() {
     case "$(os_id)" in
         ubuntu|debian)
             export DEBIAN_FRONTEND=noninteractive
+            extra=
+            # Debian 13 ships the SVG image plugin in its own package (without it every icon
+            # fails to load, "Unsupported image format"); Ubuntu 24.04 has it in libqt6svg6.
+            [ "$(os_id)" = debian ] && extra=qt6-svg-plugins
             apt-get update
             # shellcheck disable=SC2086
-            apt-get install -y --no-install-recommends $deb_packages $deb_gui_test_packages
+            apt-get install -y --no-install-recommends $deb_packages $deb_gui_test_packages $extra
             ;;
         fedora)
             # shellcheck disable=SC2086
@@ -95,6 +99,8 @@ run_tests() {
     echo
     echo "=== test summary ==="
     grep -E '^test result:' "$log" | awk '{p+=$4; f+=$6; i+=$8} END {print "passed " p ", failed " f ", ignored " i}'
+    # Test binaries without the libtest harness (the keyring test) print no "test result" line.
+    grep -aE '^error: test failed|^error: [0-9]+ targets? failed|^test .* FAILED$' "$log" | sed 's/^/FAILURE: /' || true
     skips=$(grep -ac 'SKIPPED' "$log" || true)
     if [ "$skips" -gt 0 ]; then
         echo "SKIPPED lines: $skips (the sandbox or an external tool is not available here):"
@@ -121,9 +127,22 @@ run_build() {
     cargo build --workspace --locked
 }
 
+# The interface needs Qt 6.5 (Qt.styleHints.colorScheme and Overlay.overlay in the QML code).
+# Ubuntu 24.04 ships Qt 6.4: the program builds and the Rust tests pass there, but the QML
+# tests fail by design, so they are skipped there, loudly. QML_FORCE=1 runs them anyway.
 run_gui_tests() {
     cd "$here"
     step "QML tests"
+    local qmake qt
+    qmake=$(command -v qmake6 || command -v qmake || true)
+    qt=$("$qmake" -query QT_VERSION 2>/dev/null || true)
+    echo "Qt $qt"
+    if [ -n "$qt" ] && [ "${QML_FORCE:-0}" != 1 ] && [ "$(printf '%s\n6.5\n' "$qt" | sort -V | head -1)" != 6.5 ]; then
+        echo "SKIPPED QML tests: Qt $qt is older than 6.5, which the interface needs (docs/ci.md)"
+        [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning title=QML tests skipped on $(os_id)::Qt $qt is older than 6.5"
+        [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- QML tests skipped on $(os_id): Qt $qt is older than 6.5 (the interface needs 6.5)" >> "$GITHUB_STEP_SUMMARY"
+        return 0
+    fi
     tools/run-gui-tests.sh
 }
 
@@ -134,7 +153,10 @@ run_podman() {
     mkdir -p "$cache"/{cargo,rustup,target}
     # The checkout is mounted read-write (cargo does not write to it with --locked); the
     # container's root is the invoking user. Nothing of the host profile is mounted.
-    exec "${CONTAINER_ENGINE:-podman}" run --rm --security-opt label=disable --pull=missing \
+    # IPC_LOCK: gnome-keyring-daemon of Fedora carries file capabilities and aborts ("error
+    # dropping process capabilities") when the container's bounding set lacks it; the keyring
+    # test starts one. No other capability is added.
+    exec "${CONTAINER_ENGINE:-podman}" run --rm --security-opt label=disable --cap-add=IPC_LOCK --pull=missing \
         -v "$here:/src" -w /src \
         -v "$cache/cargo:/root/.cargo" -v "$cache/rustup:/root/.rustup" -v "$cache/target:/target" \
         -e CARGO_TARGET_DIR=/target -e TEST_LOG=/target/test.log -e CARGO_TERM_COLOR=never \
