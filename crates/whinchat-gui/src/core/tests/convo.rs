@@ -539,3 +539,226 @@ async fn the_panic_lock_and_a_removed_account_close_the_panel_and_forget_the_pin
     })
     .await;
 }
+
+// ---- polls ----
+
+fn poll_msg(id: &str, from_me: bool, multiple: bool) -> Message {
+    let mut m = msg("c1", id, "Lunch?", from_me, 10);
+    let option = |i: &str, text: &str, votes: u32| whinchat_protocol::PollOption {
+        id: i.into(),
+        text: text.into(),
+        votes,
+        mine: false,
+    };
+    m.poll = Some(whinchat_protocol::Poll {
+        question: "Lunch?".into(),
+        options: vec![option("0", "Soup", 2), option("1", "Salad", 1)],
+        multiple,
+        closed: false,
+    });
+    m
+}
+
+fn poll_of(h: &Harness, id: &str) -> serde_json::Value {
+    let row = h
+        .core
+        .message_rows()
+        .into_iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    serde_json::from_str::<serde_json::Value>(&row.convo_json).unwrap()["poll"].clone()
+}
+
+fn vote(h: &Harness, id: &str, options: &[&str]) {
+    convo(
+        h,
+        ConvoCommand::PollVote {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            message: id.into(),
+            options: options.iter().map(ToString::to_string).collect(),
+        },
+    );
+}
+
+fn with_poll(multiple: bool, from_me: bool) -> Box<dyn Fn(&Fake) + Send> {
+    Box::new(move |f: &Fake| {
+        f.caps.lock().unwrap().polls = true;
+        f.history
+            .lock()
+            .unwrap()
+            .insert("c1".to_string(), vec![poll_msg("p1", from_me, multiple)]);
+    })
+}
+
+#[tokio::test]
+async fn a_vote_shows_at_once_goes_to_the_service_and_its_state_replaces_it() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(with_poll(false, false));
+    let h = start("convo-poll-vote", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 1).await;
+    assert_eq!(poll_of(&h, "p1")["total"], 3);
+    vote(&h, "p1", &["1"]);
+    until_ok("sent", || f.calls().contains(&"vote c1 p1 1".to_string())).await;
+    until_ok("shown", || poll_of(&h, "p1")["options"][1]["mine"] == true).await;
+    let p = poll_of(&h, "p1");
+    assert_eq!(p["options"][1]["votes"], 2);
+    assert_eq!(p["total"], 4);
+    // Somebody else votes: the service's state replaces ours.
+    let mut other = poll_msg("p1", false, false).poll.unwrap();
+    other.options[0].votes = 5;
+    f.emit(Event::PollChanged {
+        conversation: ConversationId("c1".into()),
+        message: MessageId("p1".into()),
+        poll: other,
+    });
+    until_ok("event", || poll_of(&h, "p1")["options"][0]["votes"] == 5).await;
+    assert_eq!(poll_of(&h, "p1")["options"][1]["mine"], false);
+    // Withdrawing sends an empty list.
+    vote(&h, "p1", &[]);
+    until_ok("withdrawn", || {
+        f.calls().contains(&"vote c1 p1 ".to_string())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_impossible_vote_is_not_sent_and_a_refused_one_is_taken_back() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(with_poll(false, false));
+    let h = start("convo-poll-refused", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 1).await;
+    // Two answers to a single-choice poll, an option that is not there, a message without poll.
+    vote(&h, "p1", &["0", "1"]);
+    vote(&h, "p1", &["7"]);
+    vote(&h, "nope", &["0"]);
+    h.idle().await;
+    assert!(
+        !f.calls().iter().any(|c| c.starts_with("vote")),
+        "{:?}",
+        f.calls()
+    );
+    // The service refuses: the old counts come back and the error shows.
+    *f.action_error.lock().unwrap() = Some(ErrorKind::Conflict);
+    vote(&h, "p1", &["0"]);
+    until_ok("error", || !h.core.snapshot().error_text.is_empty()).await;
+    until_ok("back", || {
+        let p = poll_of(&h, "p1");
+        p["options"][0]["mine"] == false && p["options"][0]["votes"] == 2
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_poll_is_created_trimmed_and_checked_and_only_the_author_closes_one() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(with_poll(false, false));
+    let h = start("convo-poll-create", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 1).await;
+    let create = |q: &str, options: &[&str]| {
+        convo(
+            &h,
+            ConvoCommand::PollCreate {
+                account: "corp:p1".into(),
+                conversation: "c1".into(),
+                question: q.into(),
+                options: options.iter().map(ToString::to_string).collect(),
+                multiple: true,
+            },
+        );
+    };
+    create(" Tea? ", &["Yes ", " No"]);
+    until_ok("created", || {
+        f.calls().contains(&"poll c1 Tea? Yes/No true".to_string())
+    })
+    .await;
+    // One option, twice the same, no question: nothing goes out and the error shows.
+    let before = f.calls().len();
+    create("Q", &["only"]);
+    until_ok("error", || !h.core.snapshot().error_text.is_empty()).await;
+    create("Q", &["a", "a "]);
+    create("  ", &["a", "b"]);
+    h.idle().await;
+    assert_eq!(f.calls().len(), before);
+    // The poll of somebody else cannot be closed from here.
+    convo(
+        &h,
+        ConvoCommand::PollClose {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            message: "p1".into(),
+        },
+    );
+    h.idle().await;
+    assert!(!f.calls().iter().any(|c| c.starts_with("close")));
+}
+
+#[tokio::test]
+async fn the_author_closes_a_poll_and_an_account_without_polls_gets_no_calls() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(with_poll(true, true));
+    let h = start("convo-poll-close", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 1).await;
+    let close = || {
+        convo(
+            &h,
+            ConvoCommand::PollClose {
+                account: "corp:p1".into(),
+                conversation: "c1".into(),
+                message: "p1".into(),
+            },
+        );
+    };
+    close();
+    until_ok("closed", || f.calls().contains(&"close c1 p1".to_string())).await;
+    let mut done = poll_msg("p1", true, true).poll.unwrap();
+    done.closed = true;
+    f.emit(Event::PollChanged {
+        conversation: ConversationId("c1".into()),
+        message: MessageId("p1".into()),
+        poll: done,
+    });
+    until_ok("shown closed", || poll_of(&h, "p1")["closed"] == true).await;
+    // A closed poll takes no vote and is not closed twice.
+    let n = f.calls().len();
+    vote(&h, "p1", &["0"]);
+    close();
+    h.idle().await;
+    assert_eq!(f.calls().len(), n);
+
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("convo-nopolls", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    vote(&h, "p1", &["0"]);
+    convo(
+        &h,
+        ConvoCommand::PollCreate {
+            account: "corp:p1".into(),
+            conversation: "c1".into(),
+            question: "Q".into(),
+            options: vec!["a".into(), "b".into()],
+            multiple: false,
+        },
+    );
+    h.idle().await;
+    assert!(
+        !f.calls()
+            .iter()
+            .any(|c| c.starts_with("vote") || c.starts_with("poll")),
+        "{:?}",
+        f.calls()
+    );
+}

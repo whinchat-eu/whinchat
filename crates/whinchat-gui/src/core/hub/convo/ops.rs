@@ -96,7 +96,7 @@ impl Pins {
 
 impl Inner {
     /// The backend of an account that may be talked to and whether it offers `feature`.
-    fn convo_backend(
+    pub(in crate::core::hub) fn convo_backend(
         &self,
         account: &str,
         feature: impl Fn(&whinchat_protocol::Capabilities) -> bool,

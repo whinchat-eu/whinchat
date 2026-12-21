@@ -1463,17 +1463,15 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("pin {conversation} {message}"));
-            match *self.action_error.lock().unwrap() {
-                Some(k) => Err(Error::new(k, "x")),
-                None => {
-                    let found = self.history.lock().unwrap()[&conversation.0]
-                        .iter()
-                        .find(|m| m.id == *message)
-                        .cloned();
-                    self.pinned.lock().unwrap().extend(found);
-                    Ok(())
-                }
+            if let Some(k) = *self.action_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
             }
+            let found = self.history.lock().unwrap()[&conversation.0]
+                .iter()
+                .find(|m| m.id == *message)
+                .cloned();
+            self.pinned.lock().unwrap().extend(found);
+            Ok(())
         })
     }
     fn unpin_message<'a>(
@@ -1496,6 +1494,57 @@ impl Backend for Fake {
         Box::pin(async move {
             self.log(format!("pinned {conversation}"));
             Ok(self.pinned.lock().unwrap().clone())
+        })
+    }
+    fn create_poll<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a whinchat_protocol::NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!(
+                "poll {conversation} {} {} {}",
+                poll.question,
+                poll.options.join("/"),
+                poll.multiple
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn vote_poll<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!(
+                "vote {conversation} {message} {}",
+                options.join(",")
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn close_poll<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("close {conversation} {message}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
         })
     }
     fn send_in_thread<'a>(

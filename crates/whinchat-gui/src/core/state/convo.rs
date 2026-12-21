@@ -73,6 +73,30 @@ pub fn reply_counts(list: &[Msg]) -> HashMap<String, usize> {
     out
 }
 
+/// The poll as it is once the own vote is exactly `options`; `None` when that vote is not
+/// possible (the poll is closed, too many answers, an option that is not there).
+pub fn voted(poll: &Poll, options: &[String]) -> Option<Poll> {
+    if poll.closed
+        || (options.len() > 1 && !poll.multiple)
+        || options
+            .iter()
+            .any(|o| !poll.options.iter().any(|p| p.id == *o))
+    {
+        return None;
+    }
+    let mut after = poll.clone();
+    for o in &mut after.options {
+        let now = options.contains(&o.id);
+        if now && !o.mine {
+            o.votes = o.votes.saturating_add(1);
+        } else if !now && o.mine {
+            o.votes = o.votes.saturating_sub(1);
+        }
+        o.mine = now;
+    }
+    Some(after)
+}
+
 impl State {
     /// What the "@ me" list needs of a conversation: its title, whether it is muted, and the
     /// area of its account. `None` when the account is gone or blocked.
@@ -148,6 +172,46 @@ impl State {
         }
     }
 
+    /// Runs `f` on every shown list of the conversation (both panes may show it).
+    fn convo_each(&mut self, key: &str, conversation: &str, mut f: impl FnMut(&mut Msg)) {
+        let ck = conv_key(key, conversation);
+        if self.selected.as_ref().is_some_and(|s| s.key == ck) {
+            self.messages.iter_mut().for_each(&mut f);
+        }
+        if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
+            p.messages.iter_mut().for_each(&mut f);
+        }
+    }
+
+    /// The poll of a shown message as the service tells it now.
+    pub fn convo_set_poll(&mut self, key: &str, conversation: &str, id: &str, poll: &Poll) {
+        self.convo_each(key, conversation, |m| {
+            if m.id == id && m.convo.poll.is_some() {
+                m.convo.poll = Some(poll.clone());
+            }
+        });
+    }
+
+    /// The own vote as it will be once the service confirms it (the event that follows
+    /// replaces it). Returns the poll as it was, to put back when the vote fails; `None` when
+    /// there is nothing to vote on.
+    pub fn convo_vote_local(
+        &mut self,
+        key: &str,
+        conversation: &str,
+        id: &str,
+        options: &[String],
+    ) -> Option<Poll> {
+        let before = self
+            .convo_message(key, conversation, id)?
+            .convo
+            .poll
+            .clone()?;
+        let after = voted(&before, options)?;
+        self.convo_set_poll(key, conversation, id, &after);
+        Some(before)
+    }
+
     /// A shown message of a conversation.
     pub fn convo_message(&self, key: &str, conversation: &str, id: &str) -> Option<&Msg> {
         self.convo_shown(key, conversation)?
@@ -220,6 +284,37 @@ mod tests {
         };
         let b = Msg::from_message(&gone).convo;
         assert!(!b.mentions_me && b.poll.is_none() && b.thread_root.is_none());
+    }
+
+    #[test]
+    fn a_local_vote_moves_the_counts() {
+        let ids = |xs: &[&str]| xs.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let counts = |p: &Poll| {
+            p.options
+                .iter()
+                .map(|o| (o.votes, o.mine))
+                .collect::<Vec<_>>()
+        };
+        let p = voted(&poll(), &ids(&["2"])).unwrap();
+        assert_eq!(counts(&p), [(1, false), (2, true)]);
+        // Changing the vote, withdrawing it.
+        assert_eq!(
+            counts(&voted(&p, &ids(&["1"])).unwrap()),
+            [(2, true), (1, false)]
+        );
+        assert_eq!(counts(&voted(&p, &[]).unwrap()), [(1, false), (1, false)]);
+        // Nothing to vote on: two answers to a single-choice poll, no such option, a closed poll.
+        assert!(voted(&poll(), &ids(&["1", "2"])).is_none());
+        assert!(voted(&poll(), &ids(&["9"])).is_none());
+        let mut closed = poll();
+        closed.closed = true;
+        assert!(voted(&closed, &ids(&["1"])).is_none());
+        let mut many = poll();
+        many.multiple = true;
+        assert_eq!(
+            counts(&voted(&many, &ids(&["1", "2"])).unwrap()),
+            [(2, true), (2, true)]
+        );
     }
 
     #[test]

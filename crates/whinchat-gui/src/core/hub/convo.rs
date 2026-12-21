@@ -5,6 +5,7 @@
 //! again here. Nothing here logs a title, a name or a text.
 
 mod ops;
+mod polls;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,7 +41,7 @@ impl Convo {
         let seen_path = mentions::seen_file(drafts);
         Self {
             log: Mutex::new(Log::default()),
-            seen: Mutex::new(seen_path.as_deref().map(Seen::load).unwrap_or_default()),
+            seen: Mutex::new(seen_path.as_deref().map_or_else(Seen::default, Seen::load)),
             seen_path,
             open: AtomicBool::new(false),
             revision: AtomicI32::new(1),
@@ -110,11 +111,9 @@ impl Inner {
             Event::MessageDeleted {
                 conversation,
                 message,
-            } => {
-                if lock(&self.convo.log).drop_message(key, &conversation.0, &message.0) {
-                    self.convo.bump();
-                    (self.on_change)();
-                }
+            } if lock(&self.convo.log).drop_message(key, &conversation.0, &message.0) => {
+                self.convo.bump();
+                (self.on_change)();
             }
             _ => {}
         }
@@ -187,7 +186,24 @@ impl Inner {
                 text,
                 picked_json,
             } => self.convo_send_in_thread(&account, &conversation, &root, &text, &picked_json),
-            _ => {}
+            ConvoCommand::PollCreate {
+                account,
+                conversation,
+                question,
+                options,
+                multiple,
+            } => self.convo_poll_create(&account, &conversation, &question, &options, multiple),
+            ConvoCommand::PollVote {
+                account,
+                conversation,
+                message,
+                options,
+            } => self.convo_poll_vote(&account, &conversation, &message, &options),
+            ConvoCommand::PollClose {
+                account,
+                conversation,
+                message,
+            } => self.convo_poll_close(&account, &conversation, &message),
         }
     }
 

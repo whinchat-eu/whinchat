@@ -132,6 +132,7 @@ fn mention_ids(content: &Value) -> Vec<&str> {
 }
 
 /// What an event is, for the [`Timeline`].
+#[allow(clippy::large_enum_variant)] // short-lived values, one per event
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decoded {
     /// A message (text, notice, emote, file) or a tombstone of a deleted one.
@@ -178,7 +179,7 @@ fn mentions_own_id(content: &Value, ctx: &Ctx<'_>) -> bool {
     !ctx.own.is_empty() && mention_ids(content).contains(&ctx.own)
 }
 
-/// The `m.new_content` of an edit, as (text, mentions, mentions_me).
+/// The `m.new_content` of an edit, as (`text`, `mentions`, `mentions_me`).
 fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>, bool)> {
     let c = ev.get("content")?;
     let rel = c.get("m.relates_to")?;

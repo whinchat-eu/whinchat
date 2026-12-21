@@ -1018,6 +1018,11 @@ impl State {
                 applied.reload = self.apply_message(key, &m);
             }
             Event::MessageEdited(m) => self.apply_edit(key, &m),
+            Event::PollChanged {
+                conversation,
+                message,
+                poll,
+            } => self.convo_set_poll(key, &conversation.0, &message.0, &poll),
             Event::ReactionsChanged {
                 conversation,
                 message,

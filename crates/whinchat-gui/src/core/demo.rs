@@ -19,7 +19,7 @@ mod calendar;
 mod convo;
 mod files;
 
-use self::convo::{seed_thread, seeded_pins};
+use self::convo::{seed_poll, seed_thread, seeded_pins};
 use super::state::now_ms;
 use super::store::{AccountMeta, Area, StoreData};
 
@@ -174,6 +174,8 @@ struct Data {
     convs: Vec<Conv>,
     counter: u64,
     policy: SecurityPolicy,
+    /// Events caused by the person's own actions (a poll sent, a vote), told by the stream.
+    outbox: Vec<Event>,
 }
 
 struct Shared {
@@ -232,6 +234,7 @@ impl DemoBackend {
                 convs: make_conversations(spec.name, seed, spec.level),
                 counter: 0,
                 policy: SecurityPolicy::default(),
+                outbox: Vec::new(),
             }),
             calendar: calendar::DemoCalendar::new(spec.kind == AccountKind::Work),
         };
@@ -436,6 +439,9 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
             if i == 4 {
                 seed_thread(&mut messages);
             }
+            if i == 2 {
+                seed_poll(&mut messages);
+            }
             let latest = messages.last();
             Conv {
                 info: Conversation {
@@ -493,6 +499,7 @@ impl Shared {
             mentions: true,
             pins: true,
             threads: true,
+            polls: true,
             people_search: true,
             // The unprotected demo account cannot change what it sent, so the
             // interface shows how it hides those functions.
@@ -813,9 +820,23 @@ fn event_stream(shared: Arc<Shared>) -> BoxStream<'static, Event> {
                 if let Some(event) = queue.pop_front() {
                     return Some((event, (shared, queue, tick)));
                 }
-                tokio::time::sleep(shared.event_every).await;
-                tick += 1;
-                queue.extend(shared.tick_events(tick));
+                // Own actions are told at once; the rest of the pace is the tick's.
+                let mut waited = Duration::ZERO;
+                let own = loop {
+                    let step = (shared.event_every - waited).min(Duration::from_millis(50));
+                    tokio::time::sleep(step).await;
+                    waited += step;
+                    let own = std::mem::take(&mut lock(&shared.data).outbox);
+                    if !own.is_empty() || waited >= shared.event_every {
+                        break own;
+                    }
+                };
+                if own.is_empty() {
+                    tick += 1;
+                    queue.extend(shared.tick_events(tick));
+                } else {
+                    queue.extend(own);
+                }
             }
         },
     ))
@@ -1155,6 +1176,34 @@ impl Backend for DemoBackend {
             }
             Ok(())
         })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a whinchat_protocol::NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.create_poll(conversation, poll) })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.vote_poll(conversation, message, options) })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.close_poll(conversation, message) })
     }
 
     fn pin_message<'a>(

@@ -146,7 +146,7 @@ impl Inner {
         let now = self.current_pins(&room).await?;
         let Some(next) = pins_after(&now, &message.0, pin) else {
             // Already as asked; a full list is the one case that is not fine.
-            if pin && now.len() >= MAX_PINS && !now.iter().any(|i| *i == message.0) {
+            if pin && now.len() >= MAX_PINS && !now.contains(&message.0) {
                 return Err(Error::new(
                     ErrorKind::InvalidInput,
                     "Too many pinned messages",
@@ -178,17 +178,16 @@ impl Inner {
         let mut out = Vec::new();
         for id in ids.into_iter().take(MAX_PINS) {
             let known = lock(&self.timeline).get(&id).cloned();
-            let message = match known {
-                Some(m) => Some(m),
-                None => {
-                    let Ok(ev) = room.event(&event_id(&id)?, None).await else {
-                        continue;
-                    };
-                    json_of(&ev).and_then(|v| match decode(&v, &ctx) {
-                        Decoded::Message(m) => Some(m),
-                        _ => None,
-                    })
-                }
+            let message = if known.is_some() {
+                known
+            } else {
+                let Ok(ev) = room.event(&event_id(&id)?, None).await else {
+                    continue;
+                };
+                json_of(&ev).and_then(|v| match decode(&v, &ctx) {
+                    Decoded::Message(m) => Some(m),
+                    _ => None,
+                })
             };
             if let Some(m) = message.filter(|m| !m.deleted) {
                 out.push(m);

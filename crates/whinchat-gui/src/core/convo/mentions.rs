@@ -93,6 +93,7 @@ impl Log {
         &self.entries
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -176,8 +177,7 @@ impl Seen {
         crate::core::fsutil::read_bounded(path, MAX_FILE)
             .and_then(|t| serde_json::from_str::<File>(&t).ok())
             .filter(|f| f.v == 1)
-            .map(|f| f.seen)
-            .unwrap_or_default()
+            .map_or_else(Self::default, |f| f.seen)
     }
 
     /// Writes the file (private, atomic).
@@ -212,13 +212,16 @@ pub struct ConvLine {
     pub quiet: bool,
 }
 
+/// The label, area and kind of an account, as the state shows them.
+pub type AccountCard = (String, String, String);
+
 /// The groups of the view as `[{accountId, convId, title, quiet, unseen, latestMs, items}]`,
 /// the group with the newest mention first, the items of a group newest first.
 pub fn groups_json(
     log: &Log,
     seen: &Seen,
     info: &dyn Fn(&str, &str) -> Option<ConvLine>,
-    card: &dyn Fn(&str) -> Option<(String, String, String)>,
+    card: &dyn Fn(&str) -> Option<AccountCard>,
 ) -> String {
     let mut order: Vec<(String, String)> = Vec::new();
     let mut by: HashMap<(String, String), Vec<&Entry>> = HashMap::new();
