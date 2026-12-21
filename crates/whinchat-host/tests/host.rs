@@ -55,6 +55,8 @@ fn isolated(id: &'static str, scratch: &Scratch) -> ProcessBackendFactory {
         ("XDG_CONFIG_HOME", "config"),
         ("XDG_DATA_HOME", "data"),
         ("XDG_CACHE_HOME", "cache"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_RUNTIME_DIR", "run"),
     ] {
         f = f.with_env(var, scratch.0.join(sub).to_str().unwrap());
     }
@@ -290,4 +292,140 @@ async fn host_start_time_and_memory() {
             starts[starts.len() - 1]
         );
     }
+}
+
+/// The layout of an earlier version (one shared folder per backend), written into
+/// the scratch folders: `profile` of `backend`, with a file in the staging folder.
+fn write_old_layout(scratch: &Scratch, backend: &str, profile: &str) {
+    let put = |path: PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let (c, d) = (
+        scratch.0.join("config/whinchat"),
+        scratch.0.join("data/whinchat"),
+    );
+    let server = r#"{"server":"https://cloud.example.invalid"}"#;
+    match backend {
+        "talk" => {
+            put(c.join(format!("talk/{profile}.json")), server);
+            put(c.join(format!("talk/staging/{profile}/up.bin")), "upload");
+        }
+        "matrix" => {
+            put(c.join(format!("matrix/{profile}.json")), server);
+            put(d.join(format!("matrix/{profile}/state.sqlite3")), "store");
+            put(d.join(format!("matrix/staging/{profile}/up.bin")), "upload");
+        }
+        _ => {
+            put(
+                d.join(format!("telegram/{profile}.json")),
+                r#"{"signed_in":true}"#,
+            );
+            put(
+                d.join(format!("profiles/{profile}/telegram-db/td.binlog")),
+                "db",
+            );
+            put(d.join(format!("staging/{profile}/up.bin")), "upload");
+        }
+    }
+    // Another profile of the same backend, which must stay apart.
+    if backend == "talk" {
+        put(c.join("talk/other.json"), server);
+    }
+}
+
+/// The first start with an old layout: the supervisor moves it before any host starts
+/// (the one-shot listing included, which is sandboxed to the new layout), keeps a copy,
+/// and the account is found again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_layout_is_moved_before_a_host_starts_and_the_account_is_found() {
+    for backend in ["talk", "matrix", "telegram"] {
+        let scratch = Scratch::new(&format!("old-layout-{backend}"));
+        write_old_layout(&scratch, backend, "acc");
+        let f = std::sync::Arc::new(isolated(
+            match backend {
+                "talk" => "talk",
+                "matrix" => "matrix",
+                _ => "telegram",
+            },
+            &scratch,
+        ));
+        let g = f.clone();
+        let listed = tokio::task::spawn_blocking(move || g.profiles())
+            .await
+            .unwrap();
+        let want: &[&str] = if backend == "talk" {
+            &["acc", "other"]
+        } else {
+            &["acc"]
+        };
+        assert_eq!(listed, want, "{backend}");
+        let (c, d) = (
+            scratch.0.join("config/whinchat"),
+            scratch.0.join("data/whinchat"),
+        );
+        let moved = match backend {
+            "talk" => c.join("talk/acc/profile.json"),
+            "matrix" => c.join("matrix/acc/profile.json"),
+            _ => d.join("telegram/acc/profile.json"),
+        };
+        assert!(moved.is_file(), "{backend}");
+        assert!(!c.join(format!("{backend}/acc.json")).exists());
+        assert!(!d.join(format!("{backend}/acc.json")).exists());
+        // The copy of the old layout is there and private.
+        let copy = if backend == "telegram" {
+            d.join("telegram.pre-migration-1")
+        } else {
+            c.join(format!("{backend}.pre-migration-1"))
+        };
+        assert!(copy.is_dir(), "{backend}");
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        if backend == "telegram" {
+            assert!(!d.join("profiles/acc/telegram-db").exists());
+            assert!(d.join("telegram/acc/db/td.binlog").is_file());
+            assert!(d.join("telegram/acc/staging/up.bin").is_file());
+            assert!(copy.join("profiles/acc/telegram-db/td.binlog").is_file());
+        } else {
+            assert!(!c.join(format!("{backend}/staging")).exists());
+        }
+        // A host of that profile starts in the new layout (the Telegram host needs
+        // TDLib, which is not part of this test).
+        if backend != "telegram" {
+            let _b = f.create("acc").unwrap();
+            running(&f, "acc").await;
+        }
+    }
+}
+
+/// A move that cannot be done is an error of the backend, not a start in the old
+/// layout, and the old data stays as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_that_fails_stops_the_start_and_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new("old-layout-fails");
+    write_old_layout(&scratch, "talk", "acc");
+    let talk = scratch.0.join("config/whinchat/talk");
+    let unreadable = talk.join("staging/acc/up.bin");
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0)).unwrap();
+    if std::fs::File::open(&unreadable).is_ok() {
+        eprintln!("SKIPPED: this user can read a mode 000 file");
+        return;
+    }
+    let f = isolated("talk", &scratch);
+    let e = f.create("acc").err().expect("the start is refused");
+    assert_eq!(e.kind(), ErrorKind::Service);
+    assert!(e.message().contains("Nothing was changed"), "{e:?}");
+    assert!(talk.join("acc.json").is_file() && unreadable.exists());
+    assert!(!talk.join("acc").exists());
+    assert!(
+        !scratch
+            .0
+            .join("config/whinchat/talk.pre-migration-1")
+            .exists()
+    );
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
