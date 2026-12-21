@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Inner, lock};
-use crate::core::state::WinOpen;
+use crate::core::state::{State, WinOpen};
 use crate::core::winprefs::Geometry;
 use crate::core::{WindowCommand, WindowsView};
 
@@ -109,7 +109,7 @@ impl Inner {
     /// Without the choice to restore, the list of what was open is cleared at the start, so
     /// that it does not come back by surprise when the choice is switched on later.
     pub(super) fn windows_init(self: &Arc<Self>) {
-        if !self.read(|s| s.ui_restore_windows()) && lock(&self.saved).windows.open_count() > 0 {
+        if !self.read(State::ui_restore_windows) && lock(&self.saved).windows.open_count() > 0 {
             self.save_settings(|f| f.windows.close_all());
         }
     }
