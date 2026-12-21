@@ -1,0 +1,33 @@
+[package]
+name = "whinchat-media"
+description = "The media process of voice and video calls: a sandboxed program that holds the WebRTC engine and no secret, no file and no socket, and the protocol the interface speaks to it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["client"]
+# The interface's side: starts the process (or the synthetic engine in-process) and speaks the
+# protocol over pipes. The sandboxed program itself does not need it.
+client = ["dep:tokio", "dep:whinchat-ipc"]
+
+[dependencies]
+whinchat-protocol = { path = "../whinchat-protocol" }
+whinchat-sandbox = { path = "../whinchat-sandbox" }
+whinchat-ipc = { path = "../whinchat-ipc", optional = true }
+libc = "0.2"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "io-util", "process", "macros"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util"] }
+
+[[bin]]
+name = "whinchat-media"
+path = "src/main.rs"
+
+[lints]
+workspace = true

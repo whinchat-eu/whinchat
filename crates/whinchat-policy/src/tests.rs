@@ -36,6 +36,40 @@ fn no_folder_means_no_policy() {
             .is_ok()
     );
     assert!(v.plugins_allowed() && v.ai_allowed() && v.crash_reports_allowed());
+    assert!(v.calls_allowed() && v.call_video_allowed() && v.screen_share_allowed());
+}
+
+#[test]
+fn calls_video_and_screen_share_can_be_forbidden_one_by_one() {
+    let view = |text: &str| {
+        let (l, w) = parse(&format!("policy_version = 1\n{text}")).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let p = Policy::merge(&[("10-x.toml".into(), l)], Vec::new(), Vec::new());
+        PolicyView::from(p)
+    };
+    let none = view("");
+    assert!(none.calls_allowed() && none.call_video_allowed() && none.screen_share_allowed());
+    let screen = view("screen_share = \"forbidden\"");
+    assert!(screen.call_video_allowed() && !screen.screen_share_allowed());
+    // Video off also takes the screen with it: it is a video track.
+    let video = view("call_video = \"forbidden\"");
+    assert!(video.calls_allowed() && !video.call_video_allowed() && !video.screen_share_allowed());
+    let calls = view("calls = \"forbidden\"");
+    assert!(!calls.calls_allowed() && !calls.call_video_allowed() && !calls.screen_share_allowed());
+    assert_eq!(calls.source("calls"), Some("10-x.toml"));
+    // "allowed" is the default and widens nothing; other values make the file invalid.
+    assert!(view("calls = \"allowed\"").calls_allowed());
+    assert!(parse("policy_version = 1\ncalls = true").is_err());
+    assert!(parse("policy_version = 1\ncall_video = \"off\"").is_err());
+    // Two files: one forbidding is enough.
+    let (a, _) = parse("policy_version = 1\ncalls = \"allowed\"").unwrap();
+    let (b, _) = parse("policy_version = 1\ncalls = \"forbidden\"").unwrap();
+    let p = Policy::merge(
+        &[("10-a.toml".into(), a), ("20-b.toml".into(), b)],
+        Vec::new(),
+        Vec::new(),
+    );
+    assert!(!PolicyView::from(p).calls_allowed());
 }
 
 #[test]
@@ -48,6 +82,9 @@ plugins = "forbidden"
 crash_reports = "forbidden"
 ai = "forbidden"
 pgp_network = "forbidden"
+calls = "forbidden"
+call_video = "forbidden"
+screen_share = "forbidden"
 require_proxy = true
 [network]
 deny_hosts = ["Tracker.example.com", "*.corp.example"]
@@ -66,6 +103,7 @@ load_external_on_click = true
     let (l, warnings) = parse(text).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(l.require_quantum_safe && l.plugins_forbidden && l.ai_forbidden);
+    assert!(l.calls_forbidden && l.call_video_forbidden && l.screen_share_forbidden);
     assert_eq!(
         l.backends_allow.as_deref(),
         Some(&["talk".to_string(), "matrix".to_string()][..])

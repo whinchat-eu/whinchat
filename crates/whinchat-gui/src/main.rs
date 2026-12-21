@@ -434,6 +434,19 @@ fn main() {
     }
     let (factories, controls, initial_store): (Vec<Arc<dyn BackendFactory>>, _, _) = if options.demo
     {
+        // `WHINCHAT_DEMO_CALL=audio|video`: the first demo account rings once, a few seconds
+        // after the start (the synthetic media engine carries the call).
+        match env("WHINCHAT_DEMO_CALL").as_deref() {
+            Some("audio") => core::demo::script_incoming_call(
+                std::time::Duration::from_secs(4),
+                whinchat_protocol::CallKind::Audio,
+            ),
+            Some("video") => core::demo::script_incoming_call(
+                std::time::Duration::from_secs(4),
+                whinchat_protocol::CallKind::Video,
+            ),
+            _ => {}
+        }
         (
             vec![Arc::new(DemoFactory)],
             Vec::new(),
@@ -511,6 +524,18 @@ fn main() {
             link_previews: Some(link_previews_config(options.demo, &paths)),
             crash_reports: Some(crash_service),
             ai: None,
+            calls: core::calls::CallsConfig {
+                // The demo connects calls through the synthetic engine (no device, no network);
+                // a real run uses the sandboxed program next to this one, if it is there.
+                media: if options.demo {
+                    core::calls::MediaMode::Synthetic
+                } else {
+                    whinchat_media::client::default_exe()
+                        .filter(|p| p.is_file())
+                        .map_or(core::calls::MediaMode::Off, core::calls::MediaMode::Process)
+                },
+                ..core::calls::CallsConfig::default()
+            },
         },
         Arc::new(bridge::notify_change),
     );

@@ -7153,6 +7153,7 @@ dependencies = [
  "whinchat-crashreport",
  "whinchat-ipc",
  "whinchat-keyring",
+ "whinchat-media",
  "whinchat-pgp",
  "whinchat-plugin-net",
  "whinchat-plugins",
@@ -7209,6 +7210,19 @@ dependencies = [
  "tracing",
  "whinchat-protocol",
  "windows-native-keyring-store",
+]
+
+[[package]]
+name = "whinchat-media"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "libc",
+ "postcard",
+ "serde",
+ "tokio",
+ "whinchat-ipc",
+ "whinchat-protocol",
+ "whinchat-sandbox",
 ]
 
 [[package]]

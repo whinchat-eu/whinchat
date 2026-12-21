@@ -15,12 +15,13 @@ use tokio::sync::mpsc;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, CHUNK_BYTES, Calendar, CalendarEvent, CalendarEventId,
-    CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
-    DataSheet, EndToEndInfo, Error, ErrorKind, Event, IdentityProvider, KeyBackupState, Member,
-    Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence,
-    PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender,
-    SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceChildKind, SpaceRoom, SsoOptions,
-    TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
+    CalendarId, CallDirection, CallId, CallInfo, CallKind, CallSecurity, CallSignal, Capabilities,
+    ConnectionState, Conversation, ConversationId, ConversationKind, DataSheet, EndToEndInfo,
+    Error, ErrorKind, Event, IceServer, IdentityProvider, KeyBackupState, Member, Mention, Message,
+    MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
+    ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod,
+    SignInOutcome, SignInPrompt, Space, SpaceChildKind, SpaceRoom, SsoOptions, TimeRange,
+    TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
 /// The account of [`FakeBackend`].
@@ -863,6 +864,95 @@ impl Backend for FakeBackend {
         Box::pin(async move {
             self.check(account)?;
             self.optional("join_space_room", ())
+        })
+    }
+
+    fn start_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        kind: CallKind,
+    ) -> BoxFuture<'a, Result<CallInfo>> {
+        self.note("start_call");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "start_call",
+                CallInfo {
+                    id: CallId("call-1".into()),
+                    conversation: conversation.clone(),
+                    direction: CallDirection::Outgoing,
+                    kind,
+                    peer: "Demo Person".into(),
+                    group: false,
+                    security: CallSecurity::TransportOnly,
+                },
+            )
+        })
+    }
+
+    fn accept_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a CallId,
+        _: CallKind,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("accept_call");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("accept_call", ())
+        })
+    }
+
+    fn decline_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("decline_call");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("decline_call", ())
+        })
+    }
+
+    fn hangup<'a>(&'a self, account: &'a AccountId, _: &'a CallId) -> BoxFuture<'a, Result<()>> {
+        self.note("hangup");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("hangup", ())
+        })
+    }
+
+    fn send_call_signal<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a CallId,
+        _: &'a str,
+        _: &'a CallSignal,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("send_call_signal");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("send_call_signal", ())
+        })
+    }
+
+    fn call_ice_servers<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<IceServer>>> {
+        self.note("call_ice_servers");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "call_ice_servers",
+                vec![IceServer {
+                    urls: vec!["stun:stun.example.invalid:3478".into()],
+                    username: None,
+                    credential: None,
+                }],
+            )
         })
     }
 

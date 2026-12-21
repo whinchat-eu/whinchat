@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
+  a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
+  a sandboxed process, the interface owns every socket and capture, honest lock levels); the call
+  types, the call state machine and the capabilities `call_audio`, `call_video`,
+  `call_screen_share`, `call_group` and `call_security` in `whinchat-protocol` with optional
+  backend methods (`start_call`, `accept_call`, `decline_call`, `hangup`, `send_call_signal`,
+  `call_ice_servers`) and `Event::Call`, appended to the wire (version 8); the new crate
+  `whinchat-media` (the sandboxed program, its checked pipe, a validator for SDP and ICE
+  candidates and a synthetic engine without devices or network); the policy keys `calls`,
+  `call_video` and `screen_share`; a call book, log and actor in the interface core; scripted calls
+  in the demo (`WHINCHAT_DEMO_CALL=audio|video`); fuzz targets `media_ipc` and `media_sdp`.
 - Telegram, prepared for the real TDLib (still **only tested against fakes**, never against the
   real library or a Telegram server): the `libtdjson` file is checked before it is loaded
   (absolute path, regular file, owned by root or you, not writable by others, in a folder others

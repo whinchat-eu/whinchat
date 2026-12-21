@@ -6434,6 +6434,7 @@ dependencies = [
  "whinchat-crashreport",
  "whinchat-decoder",
  "whinchat-ipc",
+ "whinchat-media",
  "whinchat-pgp",
  "whinchat-plugin-host",
  "whinchat-plugin-net",
@@ -6458,6 +6459,17 @@ dependencies = [
  "whinchat-protocol",
  "whinchat-sandbox",
  "zeroize",
+]
+
+[[package]]
+name = "whinchat-media"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "libc",
+ "postcard",
+ "serde",
+ "whinchat-protocol",
+ "whinchat-sandbox",
 ]
 
 [[package]]

@@ -1,0 +1,176 @@
+//! The fuzz seeds are real messages of the current protocol: they decode, so a change of the
+//! protocol that leaves them behind is noticed here and not by a fuzz run that silently starts
+//! from nothing. `WHINCHAT_WRITE_SEEDS=1 cargo test -p whinchat-media --test seeds` rewrites them.
+
+use std::path::PathBuf;
+
+use whinchat_media::frame::{decode_command, decode_event, encode};
+use whinchat_media::proto::{
+    Command, Event, FrameData, MediaFrame, MediaPolicy, MediaState, NetTarget, NetTransport,
+    SdpKind, SessionConfig, SessionId, SocketId, Track,
+};
+use whinchat_protocol::{CallKind, CallSecurity, IceServer};
+
+const S: SessionId = SessionId(1);
+const FP: &str = "a=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF";
+
+fn dir(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/seeds")
+        .join(name)
+}
+
+fn commands() -> Vec<(&'static str, Command)> {
+    vec![
+        (
+            "open",
+            Command::Open {
+                session: S,
+                config: SessionConfig {
+                    kind: CallKind::Video,
+                    ice_servers: vec![IceServer {
+                        urls: vec![
+                            "stun:stun.example.invalid:3478".into(),
+                            "turns:turn.example.invalid:5349?transport=tcp".into(),
+                        ],
+                        username: Some("user".into()),
+                        credential: Some("secret".into()),
+                    }],
+                    policy: MediaPolicy::default(),
+                },
+            },
+        ),
+        ("create_offer", Command::CreateOffer { session: S }),
+        (
+            "set_remote",
+            Command::SetRemote {
+                session: S,
+                kind: SdpKind::Answer,
+                sdp: "v=0\r\ns=-\r\n".into(),
+            },
+        ),
+        (
+            "candidate",
+            Command::AddRemoteCandidate {
+                session: S,
+                candidate: "candidate:1 1 udp 2130706431 192.0.2.10 50000 typ host".into(),
+            },
+        ),
+        (
+            "audio_frame",
+            Command::Frame {
+                session: S,
+                frame: MediaFrame {
+                    track: Track::Audio,
+                    pts_us: 20_000,
+                    data: FrameData::Audio { pcm: vec![0; 1920] },
+                },
+            },
+        ),
+        (
+            "net_recv",
+            Command::NetRecv {
+                session: S,
+                socket: SocketId(3),
+                from: Some("192.0.2.1:3478".parse().unwrap()),
+                data: vec![0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42],
+            },
+        ),
+        (
+            "set_mute",
+            Command::SetMute {
+                session: S,
+                muted: true,
+            },
+        ),
+        ("shutdown", Command::Shutdown),
+    ]
+}
+
+fn events() -> Vec<(&'static str, Event)> {
+    vec![
+        (
+            "sdp",
+            Event::Sdp {
+                session: S,
+                kind: SdpKind::Offer,
+                sdp: format!("v=0\r\ns=-\r\n{FP}\r\n"),
+            },
+        ),
+        (
+            "candidate",
+            Event::LocalCandidate {
+                session: S,
+                candidate: "candidate:3 1 udp 16777215 203.0.113.5 50002 typ relay".into(),
+            },
+        ),
+        (
+            "state",
+            Event::State {
+                session: S,
+                state: MediaState::Connected,
+            },
+        ),
+        (
+            "security",
+            Event::Security {
+                session: S,
+                security: CallSecurity::TransportOnly,
+            },
+        ),
+        (
+            "net_open",
+            Event::NetOpen {
+                session: S,
+                socket: SocketId(3),
+                transport: NetTransport::TcpTls,
+                target: Some(NetTarget {
+                    host: "turn.example.invalid".into(),
+                    port: 5349,
+                }),
+            },
+        ),
+        (
+            "net_send",
+            Event::NetSend {
+                session: S,
+                socket: SocketId(3),
+                to: Some("192.0.2.1:3478".parse().unwrap()),
+                data: vec![1, 2, 3],
+            },
+        ),
+    ]
+}
+
+#[test]
+fn the_seeds_are_current() {
+    let write = std::env::var_os("WHINCHAT_WRITE_SEEDS").is_some();
+    for (target, files) in [("media_ipc", true), ("media_sdp", false)] {
+        let d = dir(target);
+        if files && write {
+            std::fs::create_dir_all(&d).unwrap();
+            for (name, c) in commands() {
+                std::fs::write(d.join(format!("command_{name}.bin")), encode(&c).unwrap()).unwrap();
+            }
+            for (name, e) in events() {
+                std::fs::write(d.join(format!("event_{name}.bin")), encode(&e).unwrap()).unwrap();
+            }
+        }
+        let entries: Vec<_> = std::fs::read_dir(&d)
+            .unwrap_or_else(|e| panic!("{}: {e}", d.display()))
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert!(entries.len() >= 4, "{target}: {} seeds", entries.len());
+        if target == "media_ipc" {
+            for p in entries {
+                let bytes = std::fs::read(&p).unwrap();
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                if name.starts_with("command_") {
+                    assert!(decode_command(&bytes).is_ok(), "{name}");
+                } else if name.starts_with("event_") {
+                    assert!(decode_event(&bytes).is_ok(), "{name}");
+                }
+            }
+        }
+    }
+}

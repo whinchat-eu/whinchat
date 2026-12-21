@@ -23,6 +23,7 @@ use whinchat_protocol::{
 mod ai;
 mod backupenc;
 mod calendar;
+mod calls;
 mod comfort;
 mod contactbook;
 mod convo;
@@ -229,6 +230,8 @@ struct Inner {
     win: windows::WinHub,
     /// The "@ me" list, pins, threads and polls.
     convo: convo::Convo,
+    /// Voice and video calls: the book of calls and the actor that moves them.
+    calls: calls::CallsHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -782,6 +785,7 @@ impl Inner {
                 }
                 inner.cache_event(&k, &event);
                 inner.convo_pins_event(&k, &event);
+                inner.calls_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
                 if let Event::Unread {
                     conversation,
@@ -2096,6 +2100,7 @@ impl Inner {
                     inner.quick_forget_account(&key);
                     inner.comfort_forget_account(&key);
                     inner.convo_forget_account(&key);
+                    inner.calls_forget_account(&key);
                     inner.sched_account_gone(&key);
                     inner.windows_forget_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
@@ -2478,6 +2483,7 @@ impl Inner {
             Command::Quick(c) => self.quick_command(c),
             Command::Comfort(c) => self.comfort_command(c),
             Command::Convo(c) => self.convo_command(c),
+            Command::Call(c) => self.calls_command(c),
             Command::Sched(c) => self.sched_command(c),
             Command::Rules(c) => self.rules_command(c),
             Command::Ai(c) => self.ai_command(c),
@@ -2703,7 +2709,9 @@ impl Core {
                 saved_for_focus.windows.open_list(),
             ),
             convo,
+            calls: calls::CallsHub::new(config.calls),
         });
+        inner.calls_start_actor();
         let traffic = Arc::downgrade(&inner);
         inner
             .pgp
@@ -2958,6 +2966,19 @@ impl Core {
     #[cfg(test)]
     pub fn focus_tick(&self) {
         self.inner.focus_tick();
+    }
+
+    /// Ends every call at once (the lock screen and the panic shortcut use this; `why` is what
+    /// the log says).
+    #[allow(dead_code, reason = "hooked up with the privacy rules of calls")]
+    pub fn end_all_calls(&self, why: whinchat_protocol::Block) {
+        self.inner.calls_end_all(why);
+    }
+
+    /// What the calls look like now: the calls that exist and the log.
+    #[allow(dead_code, reason = "read by the call interface")]
+    pub fn calls_view(&self) -> super::CallsView {
+        self.inner.calls_view()
     }
 
     /// What the `Convo` singleton shows.
