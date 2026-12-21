@@ -3,8 +3,9 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Backup: export the settings to a file, import them from one (with a preview
-// of what changes and an Apply/Cancel step), take the last import back.
+// Backup: export the settings to a file (encrypted with a passphrase, or plain), import them from
+// one (an encrypted file asks for its passphrase; the preview lists what changes, with a switch for
+// each section, and an Apply/Cancel step), take the last import back.
 SettingsPage {
     id: root
     readonly property var view: JSON.parse(App.backupJson || "{}")
@@ -15,6 +16,18 @@ SettingsPage {
     // `file:///path` to `/path`.
     function localPath(url) {
         return decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
+    }
+    readonly property alias exportDialog: exportPass
+    readonly property alias importDialog: importPass
+    readonly property bool exportedEncrypted: state === "exported-encrypted"
+    readonly property var facts: view.facts || ({ sections: [], unknown: 0 })
+    // "Encrypted file, version 1" and a hint when the file is from another version.
+    function factsText() {
+        const parts = []
+        parts.push(App.tr(facts.encrypted ? "settings-io-facts-encrypted" : "settings-io-facts-plain", App.revision))
+        if (facts.fileVersion !== undefined)
+            parts.push(App.trArgs("settings-io-facts-version", JSON.stringify({ v: facts.fileVersion }), App.revision))
+        return parts.join(" · ")
     }
     function on(v) {
         if (v === "true") return App.tr("settings-io-on", App.revision)
@@ -33,6 +46,11 @@ SettingsPage {
     }
     function chooseExport() {
         saveDialog.createObject(root).open()
+    }
+    // The file of an encrypted export is chosen first, then the passphrase is asked.
+    property string encryptedTarget: ""
+    function chooseExportEncrypted() {
+        saveEncryptedDialog.createObject(root).open()
     }
     function chooseImport() {
         openDialog.createObject(root).open()
@@ -53,11 +71,50 @@ SettingsPage {
         }
     }
     Component {
+        id: saveEncryptedDialog
+        FileDialog {
+            fileMode: FileDialog.SaveFile
+            title: App.tr("settings-io-choose-export", App.revision)
+            nameFilters: [App.tr("settings-io-filter-age", App.revision)]
+            defaultSuffix: "age"
+            onAccepted: {
+                root.encryptedTarget = root.localPath(selectedFile)
+                exportPass.ask()
+                destroy()
+            }
+            onRejected: destroy()
+        }
+    }
+    BackupPassphraseDialog {
+        id: exportPass
+        objectName: "exportPass"
+        confirm: true
+        onPassphraseChosen: pass => {
+            App.exportSettingsEncrypted(root.encryptedTarget, pass)
+            root.encryptedTarget = ""
+        }
+    }
+    BackupPassphraseDialog {
+        id: importPass
+        objectName: "importPass"
+        fileName: root.view.file || ""
+        errorKey: root.state === "passphrase" ? (root.view.error || "") : ""
+        onPassphraseChosen: pass => App.importPassphrase(pass)
+        onClosed: {
+            // Closing without a passphrase drops the file that waits.
+            if (root.state === "passphrase" && !submitted)
+                App.cancelImport()
+        }
+    }
+    // An encrypted file asks for its passphrase; a wrong one asks again (every answer of the core
+    // is a new view, `seq` makes two equal ones differ). `state` is not yet updated here.
+    onViewChanged: if (view.state === "passphrase") importPass.ask()
+    Component {
         id: openDialog
         FileDialog {
             fileMode: FileDialog.OpenFile
             title: App.tr("settings-io-choose-import", App.revision)
-            nameFilters: [App.tr("settings-io-filter", App.revision)]
+            nameFilters: [App.tr("settings-io-filter-all", App.revision)]
             onAccepted: {
                 App.previewImport(root.localPath(selectedFile))
                 destroy()
@@ -80,6 +137,12 @@ SettingsPage {
         spacing: Theme.s2
         Layout.fillWidth: true
         AppButton {
+            objectName: "exportEncryptedButton"
+            kind: "primary"
+            text: App.tr("settings-io-export-encrypted", App.revision)
+            onClicked: root.chooseExportEncrypted()
+        }
+        AppButton {
             objectName: "exportButton"
             text: App.tr("settings-io-export", App.revision)
             onClicked: root.chooseExport()
@@ -95,6 +158,7 @@ SettingsPage {
         objectName: "status"
         visible: text !== ""
         text: root.state === "exported" ? App.trArgs("settings-io-exported", JSON.stringify({ file: root.view.file }), App.revision)
+            : root.exportedEncrypted ? App.trArgs("settings-io-exported-encrypted", JSON.stringify({ file: root.view.file }), App.revision)
             : root.state === "applied" ? App.tr("settings-io-applied", App.revision)
             : root.state === "undone" ? App.tr("settings-io-undone", App.revision)
             : root.state === "failed" ? App.tr("settings-io-error-" + root.view.error, App.revision) : ""
@@ -129,6 +193,40 @@ SettingsPage {
                 color: Theme.muted
                 Layout.fillWidth: true
             }
+            Txt {
+                objectName: "facts"
+                text: root.factsText()
+                color: Theme.muted
+                font.pixelSize: Theme.fontSmall
+                Layout.fillWidth: true
+            }
+            Txt {
+                objectName: "unknown"
+                visible: root.facts.unknown > 0
+                text: App.trArgs("settings-io-unknown", JSON.stringify({ n: root.facts.unknown, names: (root.facts.unknownNames || []).join(", ") }), App.revision)
+                color: Theme.warn
+                Layout.fillWidth: true
+                Accessible.role: Accessible.StaticText
+            }
+            Txt {
+                text: App.tr("settings-io-sections", App.revision)
+                font.bold: true
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.s1
+            }
+            Repeater {
+                model: root.facts.sections || []
+                delegate: SwitchRow {
+                    required property var modelData
+                    objectName: "section-" + modelData.name
+                    label: App.tr("settings-io-group-" + modelData.name, App.revision)
+                        + " (" + App.trArgs("settings-io-section-changes", JSON.stringify({ n: modelData.changes }), App.revision) + ")"
+                    value: modelData.on
+                    enabled: modelData.changes > 0
+                    onToggledTo: on => App.setImportSection(modelData.name, on)
+                    Layout.fillWidth: true
+                }
+            }
             Flow {
                 spacing: Theme.s2
                 Layout.fillWidth: true
@@ -136,6 +234,7 @@ SettingsPage {
                 AppButton {
                     objectName: "applyButton"
                     kind: "primary"
+                    enabled: (root.facts.sections || []).some(x => x.on)
                     text: App.tr("settings-io-apply", App.revision)
                     onClicked: App.applyImport()
                 }
