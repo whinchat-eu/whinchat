@@ -1,0 +1,20 @@
+[package]
+name = "whinchat-policy"
+description = "Organisation policy for Whinchat: reads /etc/whinchat/policy.d/*.toml, merges it (a policy only restricts) and answers what is allowed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+toml = "1"
+url = "2"
+libc = "0.2"
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
