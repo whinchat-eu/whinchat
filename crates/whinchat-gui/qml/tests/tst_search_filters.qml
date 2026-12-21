@@ -36,6 +36,8 @@ Item {
             return find(filters, c => c.label === label && c.toggledTo !== undefined)
         }
         function day(iso, where) {
+            // The grid lays its cells out lazily: a click before that lands on another cell.
+            wait(30)
             return find(where || picker, c => c.objectName === "day-" + iso)
         }
         function json() { return JSON.parse(filters.filtersJson) }
