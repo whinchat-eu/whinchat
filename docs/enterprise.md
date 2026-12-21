@@ -50,6 +50,10 @@ plugins = "forbidden"                 # "allowed" (default) or "forbidden"
 crash_reports = "forbidden"           # same, for the crash report feature
 ai = "forbidden"                      # same, for local AI features
 pgp_network = "forbidden"             # same, for OpenPGP key lookups (WKD, key servers)
+require_proxy = true                  # plugins, link previews, model downloads and Telegram only through a proxy
+
+[network]
+deny_hosts = ["*.corp.example", "tracker.example.com"]   # those paths never contact these names
 
 [backends]
 allow = ["talk", "matrix"]            # corp, talk, matrix, telegram
@@ -78,6 +82,8 @@ require_quantum_safe = true
 | `require_quantum_safe` | Same as the setting in Security. Telegram cannot report a post-quantum key exchange, so it cannot be added while this is on. |
 | `plugins` | `"forbidden"`: no plugin starts, the switch is off and disabled. |
 | `crash_reports`, `ai`, `pgp_network` | `"forbidden"` switches off the feature of that name where it exists. The core offers `PolicyView::crash_reports_allowed()`, `ai_allowed()` and `pgp_network_allowed()`; a feature has to ask before it starts. |
+| `require_proxy` | The paths that make their own connections (plugin HTTP, link previews, model downloads, PGP key lookup, crash report upload, update check, Telegram) never connect directly. With a proxy in force they use it; with none (or a host on the exception list) the connection is refused with a message. See "Proxy and SSRF". |
+| `network.deny_hosts` | Host names those paths never contact: an exact name or `*.suffix` (subdomains only, like `servers`). The lists of all files add up. It applies with and without a proxy. |
 | `backends.allow` | The backends that may be used. Accounts of other backends cannot be added, and stored ones are not started (they stay in the list, marked as blocked by the policy). |
 | `servers.<backend>` | Host names a server may have. An entry is an exact name or `*.suffix`, which matches subdomains of the suffix but not the suffix itself. A port in the address does not matter. |
 | `retention.max_cache_days` | Longest time the encrypted message cache may keep messages. The choices in the cache settings are limited to what fits; a longer saved choice is shortened. The steps offered are 1 hour, 1 day, 7 days, 30 days, 90 days and one year, so a limit rounds down to a step (a limit of 0 days turns the cache off). |
@@ -106,8 +112,9 @@ untouched.
 Files are merged in the order of their names. Because a policy only restricts,
 the merge never lets one file undo another:
 
-- yes/no restrictions (`require_quantum_safe`, the `"forbidden"` gates,
+- yes/no restrictions (`require_quantum_safe`, `require_proxy`, the `"forbidden"` gates,
   `strict_on_error`) are true when any file says so;
+- `network.deny_hosts` lists of all files are added together;
 - `backends.allow` lists are intersected;
 - each file's `servers` list for a backend is a separate condition: a server
   must match the list of every file that has one;
@@ -134,8 +141,7 @@ typing mistake in one file cannot lock people out of their conversations.
 - While the policy files cannot be read at all (a damaged folder, a missing permission), the
   application behaves as without a policy, unless a valid file sets `strict_on_error`.
 - Flatpak: the policy path is trusted when its owner is root or the overflow user (65534).
-- Plugin HTTP clients, link previews and the AI model download use their own connections and do
-  not go through the proxy of the policy page; the Telegram backend ignores it, too.
+- The proxy rules have gaps that are listed, with the residual risk, in "Proxy and SSRF" below.
 
 ### Policy page
 
@@ -194,6 +200,29 @@ are in use. Telegram's library has its own trust handling and is not covered.
 An administrator who installs the company root in the system trust store needs
 none of this: Whinchat reads the system roots too (see [tls.md](tls.md)).
 
+## Matrix single sign-on
+
+The sign-in with single sign-on opens the homeserver's page in the system browser, which uses
+its own proxy and certificate settings, not Whinchat's. Whinchat itself listens on `127.0.0.1`
+(a random port, one request, five minutes at most) for the browser's return; a host firewall
+that blocks loopback connections breaks only this sign-in. Requests that are not the return
+(a probe by a local program or by a web page) get a `404` and do not end the sign-in; only
+the five minutes do. Each connection is read with its own three-second limit, side by side.
+
+**Residual risk on a computer that several people use.** The return address holds a random
+nonce (128 bits, in the path) that only the browser and this program know. The page is opened
+through Qt's `openUrlExternally`, which hands the address to the system's opener (`xdg-open`
+or the browser) on its command line; another user of the same computer who can read
+`/proc/<pid>/cmdline` (no `hidepid`) could read the nonce and send a login token of their own
+account to the listener before the browser does. The result would be a sign-in to the other
+person's account (login CSRF). Qt offers no way to open an address without a command line
+in an ordinary (not Flatpak) installation, and a second secret that only the browser holds
+would need a first page served by this program, which the homeserver flow does not leave
+room for. On a single-user computer this does not apply; on a shared one mount `/proc` with
+`hidepid=2` or do not use the browser sign-in. In a Flatpak the portal opens the address over
+D-Bus and the command line holds nothing. The policy's `allow` and `[servers]`
+rules apply to it like to a password sign-in.
+
 ## Proxy
 
 Settings, Network offers three modes:
@@ -212,11 +241,13 @@ certificate check, the post-quantum requirement and the transport details work
 as without a proxy.
 
 The proxy and the company certificate authority apply to the connections of the
-account backends and of the update check. The connections of the plugin HTTP
-provider, of link previews and of the download of AI or translation models pin
-their own addresses and certificates and connect directly; they do not use the
-proxy. On a network that blocks direct connections they fail, and they never
-fall back to something less safe. The Telegram backend does not use the proxy.
+account backends, of the update check, of the PGP key lookup, of the crash report
+upload, of the plugin HTTP provider, of link previews and of the download of AI or
+translation models. Telegram is a
+special case, see "Telegram" below. Settings, Network lists for each
+of these paths whether it goes "through the proxy", "direct", is "refused" or
+(the summary of a conversation, which only talks to a model server on this
+computer or your own network) is a "local server, no proxy" by design.
 
 Rules that keep this safe:
 
@@ -233,51 +264,146 @@ Rules that keep this safe:
   addition to the ports of its servers. This works with Landlock ABI 8 and
   ABI 9 alike (the ports come from the profile, not from a kernel feature that
   only newer kernels have).
-- Telegram's library does not use the proxy. An account of that backend
-  connects directly; the policy keys `require_quantum_safe` and
-  `backends.allow` can keep it out.
+- Telegram: see "Proxy and SSRF" below.
 
 The settings are in `netconf.json` in the configuration folder.
 
-## Support bundle
+## Proxy and SSRF
 
-Settings, Support, "Create support bundle" writes
-`whinchat-support-<time>.tar.gz` into a folder you choose. It is made on your
-computer and never uploaded; you decide whether to send it.
+Plugin HTTP, link previews, model downloads, the PGP key lookup, the crash report
+upload and the update check fetch addresses that a plugin, a message, a registry
+entry, a mail address or a setting names. Without protection a hostile address could
+make Whinchat talk to a server inside your network (SSRF). Before the proxy
+support these paths protected themselves by resolving the name themselves,
+refusing every non-public address, and connecting to exactly the addresses they
+had checked (pinning). A proxy resolves names itself, so pinning cannot work
+through it. Because of that, these paths used to ignore the proxy and connect
+directly; on a network that blocks direct connections they failed.
 
-It holds:
+### What happens now
 
-- `versions.txt`, `system.txt`: Whinchat and Qt versions, kernel, Landlock ABI,
-  seccomp, whether Flatpak is in use;
-- `settings.json`: a fixed list of settings (language, theme, switches), no
-  account data;
-- `policy.txt`: a summary of the policy;
-- `features.txt`, `processes.txt`, `traffic.txt`: which features are on, the
-  state and sandbox of each backend process, and counts of requests per
-  feature and data category;
-- `logs/`: the last lines of each process log, scrubbed with the same redaction
-  as the application's logs;
-- `MANIFEST.txt`: every file with its size.
+All of these paths use one function (`whinchat_plugin_net::Egress::connect`), which
+decides per connection, from the network settings and the policy. Plugin HTTP,
+link previews and model downloads call it in `whinchat-plugin-net`; the update
+check and the PGP key lookup call it through `core/netconf.rs` (`guard`), the crash
+report upload from `whinchat-crashreport`:
 
-It never holds messages, tokens, keys, passwords, proxy credentials, contact
-names, account names or the contents of the cache. Server host names are left
-out unless you tick "include server host names".
+| Situation | What happens |
+| --- | --- |
+| No proxy applies (setting "No proxy", or "System" without a proxy variable, or the host is on the exception list) | As before: the name is resolved here, every address must be public, the connection is pinned to those addresses. |
+| A proxy applies | The name is **checked** instead of resolved, then the client sends `CONNECT name:443` to the proxy. TLS runs end to end to the server; the certificate and the name are checked as always. |
+| The proxy setting is broken, or `require_proxy` is set and no proxy applies | The connection is refused ("proxy setting or policy does not allow this connection"). Nothing is contacted. |
+| The proxy does not answer, answers `407`, `403`, `5xx`, a redirect, or something too big | The request fails. There is **no fallback** to a direct connection, and no policy key that would allow one: a policy can only restrict. |
 
-## Data sheet
+The checks before a proxied connection, for the first URL and again for **every
+redirect hop**:
 
-None of these features adds a host to the data sheets, because none of them
-contacts one of its own: policy files and the support bundle are local and send
-nothing, and a proxy only carries the connections that the data sheets already
-list. The proxy you configure is the one extra address Whinchat connects to
-(every connection goes through it); it is shown in Settings, Network and, as a
-mode, in the security details of an account.
+- `https`, port 443, no user name or password in the address (this part is checked for
+  a direct connection too);
+- the host is a DNS name. Address literals are refused in every spelling the URL
+  parser or an old resolver reads as an address: decimal (`2130706433`), hex
+  (`0x7f.1`), octal (`0177.0.0.1`), short forms (`127.1`), IPv6, IPv4-mapped IPv6
+  (`[::ffff:7f00:1]`), with a zone. Any name whose last label is a number is
+  refused;
+- not `localhost`, not a single label (`intranet`), not a name that ends in
+  `.localhost`, `.local`, `.internal`, `.lan`, `.intranet`, `.corp`, `.home`,
+  `.private`, `.localdomain`, `.arpa` (this includes `.home.arpa`), `.svc`
+  (Kubernetes services), `.test`, `.intra`, `.domain` or `.localnet`;
+- no address spelled into the name: four numbers in a row, separated by dots or
+  dashes (`10.0.0.1.nip.io`, `a-10-0-0-1.sslip.io`), the form of wildcard-DNS
+  services that answer with that address;
+- the name is not on `network.deny_hosts` of the policy (also checked without a
+  proxy);
+- user-name tricks (`https://good.example@127.0.0.1/`, `https://127.0.0.1#@good.example/`,
+  a backslash) are decided by what the URL parser says the host is; the check
+  and the connection use that same host.
 
-## For developers
+The three further paths:
 
-- The policy is loaded once into a `PolicyView` (crate `whinchat-policy`) that
-  the core holds. Features ask it; none of them parses files.
-- Everything that is not the GUI process's own (the plugin HTTP provider, for
-  instance) has to apply `core::netconf::configure` to its HTTP client so it
-  uses the proxy and the extra roots.
-- The parser and the certificate loader are fuzzed: targets `policy_parse` and
-  `net_settings`, see [fuzzing.md](fuzzing.md).
+- **PGP key lookup** (Web Key Directory and key server). The mail address comes from a
+  conversation partner, so its domain is not trusted: `bob@127.0.0.1`, `bob@2130706433`
+  and a mail domain such as `wiki.corp` reach nothing (no address in any spelling as a mail domain; a
+  name goes through the checks above, or through the address check when it is resolved
+  here). A key server that is `https` must be on port 443 (any other port is refused);
+  a key server on this computer (`http://localhost`, `127.0.0.1`, `::1`) is asked
+  directly and never through a proxy, as before.
+- **Crash report upload.** The address is the one you configured; it is checked like any
+  other (public name, `https`, port 443). A collector on another port, or on an address
+  of your own network, is refused: the upload needs a public name on port 443 (through a
+  proxy the proxy decides where that goes). The refusal shows as "network" error in the
+  crash dialog; nothing is sent.
+- **Update check.** `api.github.com`, as before, now also under `require_proxy`,
+  `deny_hosts` and a broken proxy setting.
+
+The paths keep their own limits through the proxy: plugin HTTP still accepts
+only the hosts the person granted to that plugin (also after a redirect); link
+previews are still capped (256 KiB of a page, 2 MiB of a picture), refuse
+redirects to anything that fails the rules above, and accept only the content
+type that was asked for; model downloads still stay on the host of the registry
+entry and are verified by size and SHA-256 before anything is installed. The
+timeouts, the redirect limit (3) and the header limits are the same.
+
+### Residual risk
+
+What the proxy path cannot do, honestly:
+
+- **The proxy resolves the name.** Whinchat cannot see where it points. A name
+  that is public on the internet but resolves to an internal address on the
+  proxy's side (split-horizon DNS, a hostile name with a short TTL that the
+  proxy resolves to a private address, a wildcard-DNS service that the list
+  above does not recognise) makes the proxy connect to that internal address.
+  This is an SSRF through the proxy. Whinchat has no way to check the address
+  after `CONNECT` (the tunnel is opaque). Even then the server must present a
+  valid certificate for the name, so content is only read from a host that
+  controls that certificate; but a request is sent.
+- **Mitigations you control.** The proxy should refuse `CONNECT` to private,
+  loopback and link-local ranges and to internal zones; most proxies can.
+  `network.deny_hosts` can name internal zones that the built-in suffixes do
+  not cover. Plugin HTTP only reaches hosts that a person granted to that
+  plugin, and model downloads only the registry host, so for them the
+  exposure is small; link previews can reach any public name that a message
+  contains, which is why they are the path to look at first. `require_proxy`
+  keeps the paths from silently using a direct route, and `plugins =
+  "forbidden"` / `ai = "forbidden"` switch the paths off.
+- **No allow list for link previews.** The policy has no list of allowed
+  preview hosts. A list of the names a person may preview would defeat the
+  feature. (Plugins and models do have such lists, see above.)
+- **The built-in suffixes and the "four numbers" rule are lists and a rule of
+  thumb, not proof.** A name such as `a1-2-3-4.example.com` is refused although
+  harmless; a wildcard-DNS service with a different spelling is not recognised.
+- **The mail domain of a key lookup** can still name a public host that an attacker runs
+  (a request goes there, as for any key lookup the person starts). Without a proxy such a
+  name that resolves to a private address is refused; through a proxy the proxy decides.
+- **`NO_PROXY` exceptions** go direct with the old, stricter check (public
+  addresses only), so an internal host on the exception list cannot be reached
+  by these paths. That is intended.
+- **Credentials in the proxy address of the environment** are passed on to the
+  proxy as `Proxy-Authorization` over the proxy hop, as most programs do. An
+  `http://` proxy with credentials carries them in the clear (a decision of
+  whoever sets the variable; the settings page refuses it).
+
+### Telegram
+
+Telegram's library (TDLib) opens its own connections to Telegram's data centres
+by address, so no name checks, exception lists or pinning of ours can apply, and
+the application cannot see them. What exists:
+
+- **The decision** is one function, `whinchat_tls::netconf::NetConf::transport_proxy`
+  (wrapped as `whinchat_plugin_net::Egress::telegram`), which reads the same
+  settings: **Manual**, or **System** with a proxy variable: that proxy for
+  everything (the exception list is not applied, since the library dials
+  addresses, not names); **No proxy**: direct; a broken setting, an `https://`
+  proxy (the library cannot speak TLS to its proxy) or `require_proxy` without a
+  proxy: an error, the account must not connect.
+- **The wiring** is in `whinchat-host`: for a Telegram account it builds the proxy
+  from the host's options (`NetConf::from_options(&options).transport_proxy(credentials, &env)`),
+  turns it into a `ProxyPolicy` and hands it to `TelegramFactory::with_proxy`. The
+  backend then sends TDLib's `addProxy` (type `proxyTypeHttp`, `CONNECT`) or
+  `disableProxy` right after `setTdlibParameters`, before any sign-in prompt. An error
+  (broken setting, `https` proxy, `require_proxy` without a proxy) becomes
+  `ProxyPolicy::Blocked`: no client is started and nothing falls back to a direct
+  connection. `whinchat_tls::route::TELEGRAM_APPLIES_PROXY` is `true`. Only tested
+  against the fake `libtdjson`, never with a real proxy and a real TDLib (see
+  [telegram.md](telegram.md), "Needs a human test").
+- A proxy carries only the library's own encrypted transport; the hosts are the
+  same as without a proxy.

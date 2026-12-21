@@ -1,0 +1,16 @@
+{
+  "rules": [
+    {"match": {"@type": "setAuthenticationPhoneNumber", "phone_number": "+4915550000001"},
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateWaitCode",
+          "code_info": {"@type": "authenticationCodeInfo", "phone_number": "4915550000001",
+            "type": {"@type": "authenticationCodeTypeTelegramMessage", "length": 5},
+            "next_type": {"@type": "authenticationCodeTypeSms", "length": 5},
+            "timeout": 60}}}
+     ]},
+    {"match": {"@type": "setAuthenticationPhoneNumber"},
+     "reply": [{"@type": "error", "code": 400, "message": "PHONE_NUMBER_INVALID", "$answer": true}]}
+  ]
+}

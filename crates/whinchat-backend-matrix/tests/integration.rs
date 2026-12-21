@@ -15,9 +15,9 @@ use whinchat_backend_matrix::MatrixBackend;
 use whinchat_backend_matrix::test_support::{TestFactory, backend};
 use whinchat_protocol::{
     AccountId, AccountKind, AttachmentSource, AttachmentUpload, Backend, BackendFactory, BoxStream,
-    ConnectionState, ConversationId, ConversationKind, ErrorKind, Event, Mention, OutgoingMessage,
-    Presence, PrivacySettings, ReactionAction, SecurityPolicy, SignInMethod, Verification,
-    VerificationState, option,
+    ConnectionState, Conversation, ConversationId, ConversationKind, ErrorKind, Event, Mention,
+    MuteSetting, OutgoingMessage, Presence, PrivacySettings, ReactionAction, SecurityPolicy,
+    SignInMethod, Verification, VerificationState, option,
 };
 
 struct Instance {
@@ -352,6 +352,48 @@ async fn send_receive_reply_and_mention() {
             .kind(),
         ErrorKind::InvalidInput
     );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn mute_and_mark_unread_are_kept_on_the_server() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let g = room(&a, &ame, "Demo Group").await;
+    let _events = stream(&a, &ame).await;
+    // Polls the list until the room shows what is asked (the push rule and the account
+    // data come back with the next sync).
+    async fn until(
+        a: &MatrixBackend,
+        me: &AccountId,
+        g: &ConversationId,
+        ok: fn(&Conversation) -> bool,
+    ) {
+        for _ in 0..80 {
+            let list = a.conversations(me, 100).await.unwrap();
+            if list.iter().any(|c| c.id == *g && ok(c)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        panic!("the room never showed the change");
+    }
+    a.set_muted(&ame, &g, MuteSetting::Forever).await.unwrap();
+    until(&a, &ame, &g, |c| c.muted).await;
+    a.set_muted(&ame, &g, MuteSetting::Off).await.unwrap();
+    until(&a, &ame, &g, |c| !c.muted).await;
+    // A mute with a time is a mute for good on Matrix; the caller takes it back.
+    a.set_muted(&ame, &g, MuteSetting::Until(u64::MAX))
+        .await
+        .unwrap();
+    until(&a, &ame, &g, |c| c.muted).await;
+    a.set_muted(&ame, &g, MuteSetting::Off).await.unwrap();
+
+    a.mark_unread(&ame, &g, true).await.unwrap();
+    until(&a, &ame, &g, |c| c.unread >= 1).await;
+    // Reading it takes the mark back.
+    a.mark_read(&ame, &g).await.unwrap();
+    until(&a, &ame, &g, |c| c.unread == 0).await;
 }
 
 #[tokio::test]
@@ -794,6 +836,7 @@ async fn attachments_up_and_down() {
             &ame,
             &g,
             &AttachmentUpload {
+                voice: None,
                 name: name.clone(),
                 mime: "application/octet-stream".into(),
                 size: small.len() as u64,
@@ -829,6 +872,7 @@ async fn attachments_up_and_down() {
             &ame,
             &g,
             &AttachmentUpload {
+                voice: None,
                 name: bigname.clone(),
                 mime: String::new(),
                 size: big.len() as u64,
@@ -885,6 +929,7 @@ async fn uploads_stay_inside_the_staging_folder() {
     let outside = scratch("outside").join("secret.txt");
     std::fs::write(&outside, b"not for upload").unwrap();
     let upload = |path: &std::path::Path, size: u64| AttachmentUpload {
+        voice: None,
         name: "x.txt".into(),
         mime: "text/plain".into(),
         size,
@@ -915,6 +960,7 @@ async fn uploads_stay_inside_the_staging_folder() {
     );
     // Over the limit: refused before anything is read.
     let over = AttachmentUpload {
+        voice: None,
         size: a.capabilities().max_attachment_bytes + 1,
         ..upload(&outside, 0)
     };
@@ -923,6 +969,7 @@ async fn uploads_stay_inside_the_staging_folder() {
         ErrorKind::InvalidInput
     );
     let bad_name = AttachmentUpload {
+        voice: None,
         name: "../evil".into(),
         ..upload(&outside, 14)
     };
@@ -1085,4 +1132,405 @@ async fn a_restarted_instance_finds_its_sign_in() {
     assert!(!f.has_sign_in("acct-1") && f.profiles().is_empty());
     assert!(!f.store_dir("acct-1").exists());
     f.remove_profile("acct-1").unwrap(); // nothing stored is no error
+}
+
+// ---- own devices, spaces and single sign-on ---------------------------------
+
+fn raw_http(i: &Instance) -> reqwest::Client {
+    reqwest::Client::builder()
+        .add_root_certificate(reqwest::Certificate::from_pem(&i.ca).unwrap())
+        .no_proxy()
+        .build()
+        .unwrap()
+}
+
+/// A raw password login (a second session the backend does not know about).
+async fn raw_login(i: &Instance, http: &reqwest::Client, name: &str) -> String {
+    let (user, pw, _) = &i.users[name];
+    let login: serde_json::Value = http
+        .post(format!("{}/_matrix/client/v3/login", i.url))
+        .json(&serde_json::json!({"type": "m.login.password",
+            "identifier": {"type": "m.id.user", "user": user}, "password": pw}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    login["access_token"].as_str().unwrap().to_string()
+}
+
+fn path_part(s: &str) -> String {
+    s.replace('!', "%21")
+        .replace('#', "%23")
+        .replace(':', "%3A")
+        .replace('@', "%40")
+}
+
+/// Creates a room (a space with `space`) and returns its id.
+async fn raw_room(
+    i: &Instance,
+    http: &reqwest::Client,
+    token: &str,
+    name: &str,
+    space: bool,
+    invite: &[&str],
+) -> String {
+    let mut body = serde_json::json!({
+        "name": name, "preset": "public_chat", "invite": invite,
+    });
+    if space {
+        body["creation_content"] = serde_json::json!({"type": "m.space"});
+    }
+    let r: serde_json::Value = http
+        .post(format!("{}/_matrix/client/v3/createRoom", i.url))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    r["room_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no room created: {r}"))
+        .to_string()
+}
+
+async fn raw_state(
+    i: &Instance,
+    http: &reqwest::Client,
+    token: &str,
+    room: &str,
+    kind: &str,
+    key: &str,
+    content: serde_json::Value,
+) {
+    let r = http
+        .put(format!(
+            "{}/_matrix/client/v3/rooms/{}/state/{kind}/{}",
+            i.url,
+            path_part(room),
+            path_part(key)
+        ))
+        .bearer_auth(token)
+        .json(&content)
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        r.status().is_success(),
+        "state event refused: {}",
+        r.status()
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn two_sessions_of_one_account_verify_each_other() {
+    let i = instance!();
+    if !i.users.contains_key("frank") {
+        eprintln!("skipped: the instance has no user frank (run `down`, `up`)");
+        return;
+    }
+    // The first session sets the cross-signing keys up at sign-in.
+    let (a, me) = i.login("frank").await;
+    let b = i.backend("it-frank-2", SecurityPolicy::default());
+    let (user, pw, _) = &i.users["frank"];
+    b.sign_in_with_password(user, pw, AccountKind::Personal)
+        .await
+        .unwrap();
+    let mut sa = stream(&a, &me).await;
+    let mut sb = stream(&b, &me).await;
+
+    // The first session asks the other one; the other one sees the request.
+    let id = a.start_verification(&me, &me).await.unwrap();
+    let Event::Verification(req) = wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Verification(v) if v.state == VerificationState::Requested),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!((req.id.clone(), req.with.clone()), (id.clone(), me.clone()));
+    b.accept_verification(&me, &id).await.unwrap();
+    let emojis = |ev: Event| match ev {
+        Event::Verification(v) => match v.state {
+            VerificationState::EmojisReady(x) => x,
+            _ => unreachable!(),
+        },
+        _ => unreachable!(),
+    };
+    let ready = |e: &Event| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)));
+    let xa = emojis(wait_for(&mut sa, ready).await);
+    let xb = emojis(wait_for(&mut sb, ready).await);
+    assert_eq!(xa.len(), 7);
+    assert_eq!(xa, xb);
+    // A mismatch is answered with cancel, not with a confirmation: both
+    // sides finish only when both confirm.
+    a.confirm_verification(&me, &id, true).await.unwrap();
+    b.confirm_verification(&me, &id, true).await.unwrap();
+    let done =
+        |e: &Event| matches!(e, Event::Verification(v) if v.state == VerificationState::Done);
+    wait_for(&mut sa, done).await;
+    wait_for(&mut sb, done).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn a_mismatch_cancels_the_verification_of_both_sides() {
+    let i = instance!();
+    let (a, ame) = i.login("alice").await;
+    let (b, bme) = i.login("bob").await;
+    let mut sa = stream(&a, &ame).await;
+    let mut sb = stream(&b, &bme).await;
+    let id = a.start_verification(&ame, &bme).await.unwrap();
+    wait_for(
+        &mut sb,
+        |e| matches!(e, Event::Verification(v) if v.state == VerificationState::Requested),
+    )
+    .await;
+    b.accept_verification(&bme, &id).await.unwrap();
+    let ready = |e: &Event| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::EmojisReady(_)));
+    wait_for(&mut sa, ready).await;
+    wait_for(&mut sb, ready).await;
+    // "They do not match": nothing is verified, both sides are told.
+    a.confirm_verification(&ame, &id, false).await.unwrap();
+    let cancelled = |e: &Event| matches!(e, Event::Verification(v) if matches!(v.state, VerificationState::Cancelled { .. }));
+    wait_for(&mut sa, cancelled).await;
+    wait_for(&mut sb, cancelled).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn spaces_are_listed_walked_and_joined() {
+    let i = instance!();
+    let http = raw_http(&i);
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let ta = raw_login(&i, &http, "alice").await;
+    let bob_id = i.id("bob").0;
+
+    // A space with a room and a nested space with a room of its own.
+    let top = unique("Top space");
+    let top_room = unique("Top room");
+    let sub = unique("Sub space");
+    let sub_room = unique("Sub room");
+    let s_top = raw_room(&i, &http, &ta, &top, true, &[&bob_id]).await;
+    let s_sub = raw_room(&i, &http, &ta, &sub, true, &[]).await;
+    let r_top = raw_room(&i, &http, &ta, &top_room, false, &[]).await;
+    let r_sub = raw_room(&i, &http, &ta, &sub_room, false, &[]).await;
+    let via = serde_json::json!({"via": ["localhost"]});
+    for (parent, child) in [(&s_top, &r_top), (&s_top, &s_sub), (&s_sub, &r_sub)] {
+        raw_state(&i, &http, &ta, parent, "m.space.child", child, via.clone()).await;
+    }
+    // The room names its parent, too (the claim is accepted: the parent lists it).
+    raw_state(
+        &i,
+        &http,
+        &ta,
+        &r_top,
+        "m.space.parent",
+        &s_top,
+        via.clone(),
+    )
+    .await;
+    let _sa = stream(&a, &ame).await;
+
+    let find =
+        |list: &[whinchat_protocol::Space], id: &str| list.iter().find(|s| s.id.0 == id).cloned();
+    // The owner: both spaces, the nesting and the children.
+    let mut spaces = Vec::new();
+    for _ in 0..40 {
+        spaces = a.list_spaces(&ame).await.unwrap();
+        if find(&spaces, &s_top).is_some() && find(&spaces, &s_sub).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let top_space = find(&spaces, &s_top).expect("top space listed");
+    assert_eq!(top_space.name, top);
+    assert!(!top_space.invited);
+    assert!(
+        top_space.children.iter().any(|c| c.0 == r_top),
+        "{spaces:?} {r_top}"
+    );
+    assert!(top_space.children.iter().any(|c| c.0 == s_sub));
+    let sub_space = find(&spaces, &s_sub).expect("sub space listed");
+    assert_eq!(
+        sub_space
+            .parents
+            .iter()
+            .map(|p| p.0.as_str())
+            .collect::<Vec<_>>(),
+        [s_top.as_str()]
+    );
+    // A space is not a conversation; its rooms are.
+    let convs = a.conversations(&ame, 200).await.unwrap();
+    assert!(!convs.iter().any(|c| c.title == top || c.title == sub));
+    assert!(convs.iter().any(|c| c.title == top_room));
+
+    // Bob is invited to the top space; the invitation is listed.
+    let _sb = stream(&b, &bme).await;
+    let mut invited = None;
+    for _ in 0..40 {
+        invited = find(&b.list_spaces(&bme).await.unwrap(), &s_top);
+        if invited.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let invited = invited.expect("invitation listed");
+    assert!(invited.invited);
+    // The hierarchy lists what the server shows him, nothing joined yet.
+    let rooms = b
+        .space_hierarchy(&bme, &ConversationId(s_top.clone()), 100)
+        .await
+        .unwrap();
+    let ids: Vec<&str> = rooms.iter().map(|r| r.id.0.as_str()).collect();
+    for want in [&r_top, &s_sub, &r_sub] {
+        assert!(ids.contains(&want.as_str()), "missing {want} in {ids:?}");
+    }
+    assert!(
+        !ids.contains(&s_top.as_str()),
+        "the root is not its own child"
+    );
+    assert!(rooms.iter().all(|r| !r.joined));
+    let leaf = rooms.iter().find(|r| r.id.0 == r_top).unwrap();
+    assert_eq!(leaf.name, top_room);
+    assert_eq!(leaf.via, ["localhost"]);
+    assert_eq!(
+        rooms.iter().find(|r| r.id.0 == s_sub).unwrap().kind,
+        whinchat_protocol::SpaceChildKind::Space
+    );
+    // Joining the room of a space: it is joined in the next listing.
+    b.join_space_room(&bme, &ConversationId(r_top.clone()), &leaf.via)
+        .await
+        .unwrap();
+    let again = b
+        .space_hierarchy(&bme, &ConversationId(s_top.clone()), 100)
+        .await
+        .unwrap();
+    assert!(again.iter().find(|r| r.id.0 == r_top).unwrap().joined);
+    // The room shows in the conversation list once the sync has delivered it.
+    let mut listed = false;
+    for _ in 0..40 {
+        listed = b
+            .conversations(&bme, 200)
+            .await
+            .unwrap()
+            .iter()
+            .any(|c| c.title == top_room);
+        if listed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(listed, "the joined room is not listed");
+    // Hostile input is refused before it reaches the server.
+    assert_eq!(
+        b.space_hierarchy(&bme, &ConversationId("../x".into()), 10)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        b.join_space_room(&bme, &ConversationId("#alias:localhost".into()), &[])
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn single_sign_on_trades_a_login_token() {
+    let i = instance!();
+    if !i.users.contains_key("grace") {
+        eprintln!("skipped: the instance has no user grace (run `down`, `up`)");
+        return;
+    }
+    let http = raw_http(&i);
+    // The test instance has no identity provider: only the password.
+    let probe = i.backend("it-sso-probe", SecurityPolicy::default());
+    let options = probe.sso_options().await.unwrap();
+    assert!(options.password && !options.sso && options.providers.is_empty());
+
+    // A login token as an identity provider's callback would deliver it: the
+    // server issues one to a signed-in session (`login_via_existing_session`).
+    let session = raw_login(&i, &http, "grace").await;
+    let get_token = || async {
+        let r: serde_json::Value = http
+            .post(format!("{}/_matrix/client/v1/login/get_token", i.url))
+            .bearer_auth(&session)
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        r["login_token"]
+            .as_str()
+            .expect("a login token")
+            .to_string()
+    };
+    let redirect = "http://127.0.0.1:39001/sso/0123456789abcdef";
+
+    // A callback with another path or without a token never reaches the server.
+    let b = i.backend("it-sso", SecurityPolicy::default());
+    let prompt = b.begin_sso_sign_in(None, redirect).await.unwrap();
+    assert!(prompt.needs_response && prompt.url.contains("/login/sso/redirect"));
+    let first = get_token().await;
+    let wrong = format!("http://127.0.0.1:39001/sso/other?loginToken={first}");
+    assert_eq!(
+        b.complete_sign_in(&prompt, Some(&wrong))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::SignInDeclined
+    );
+    // The attempt is used up: a start is needed again.
+    let prompt = b.begin_sso_sign_in(None, redirect).await.unwrap();
+    assert_eq!(
+        b.complete_sign_in(&prompt, Some(redirect))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::SignInDeclined
+    );
+    // A token the server did not issue is declined.
+    let prompt = b.begin_sso_sign_in(None, redirect).await.unwrap();
+    assert_eq!(
+        b.complete_sign_in(&prompt, Some(&format!("{redirect}?loginToken=nope")))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::SignInDeclined
+    );
+    // The real token signs in; the same one a second time does not.
+    let prompt = b.begin_sso_sign_in(None, redirect).await.unwrap();
+    let acc = b
+        .complete_sign_in(&prompt, Some(&format!("{redirect}?loginToken={first}")))
+        .await
+        .unwrap();
+    assert_eq!(acc.id, i.id("grace"));
+    assert_eq!(b.accounts().await.unwrap(), vec![acc.clone()]);
+    // The sign-in works: the account can read its rooms.
+    assert!(b.conversations(&acc.id, 10).await.is_ok());
+    let again = b.begin_sso_sign_in(None, redirect).await.unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::Conflict);
+    let c = i.backend("it-sso-2", SecurityPolicy::default());
+    let prompt = c.begin_sso_sign_in(None, redirect).await.unwrap();
+    assert_eq!(
+        c.complete_sign_in(&prompt, Some(&format!("{redirect}?loginToken={first}")))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::SignInDeclined
+    );
 }

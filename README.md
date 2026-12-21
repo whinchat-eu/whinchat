@@ -37,30 +37,49 @@ What exists today:
   matrix-rust-sdk with rustls: password sign-in, rooms, messages with edit,
   delete, reactions, replies and mentions, attachments, typing, read receipts,
   presence, end-to-end encrypted rooms with emoji verification of devices and
-  people. It asks for the homeserver address; the sign-in is kept in the system
-  keyring and the SDK's encrypted store. Limits: no single sign-on (SSO/OIDC),
-  no key backup or recovery key, verification of a person needs an existing
-  direct chat. The interface asks for server, user name and password (no
-  browser step). The interface has a dialog to verify your own devices; verifying
-  other people has no entry point yet.
+  people, an opt-in key backup with a recovery key, single sign-on in the browser
+  (a loopback address on this computer, no real identity provider is contacted by the
+  program) and Spaces (a switcher that filters the list, nested spaces, invitations and
+  the rooms of a space you have not joined). It asks for the homeserver address; the
+  sign-in is kept in the system keyring and the SDK's encrypted store. Limits: verifying
+  a person needs an existing direct chat; after a single sign-on this device is not
+  verified until another device of the account verifies it.
 - `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
   TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
-  library; sign-in is stepwise (phone number, code, password). Tested against a
-  fake client only so far: `docs/telegram.md`.
+  library (never bundled; the file is checked before it is loaded); sign-in is stepwise
+  (phone number, code with resend, two-step password with its hint). Tested only against
+  fakes of TDLib, including a fake `libtdjson` that replays JSON transcripts, never
+  against the real library or a Telegram server: `docs/telegram.md`.
 - `whinchat-cli`: a small command-line client on top of the trait.
 - Each account runs in its own backend process (`whinchat-host`) under Landlock and
   seccomp; images are decoded by `whinchat-decoder` with no network and no files
   (`docs/ipc.md`, `docs/sandbox.md`). TLS is rustls with a post-quantum hybrid
   key exchange (`docs/tls.md`).
-- Messages: replies with quotes, edit, delete, reactions, mentions, Markdown, emoji,
+- Messages: replies with quotes, edit, delete, reactions, mentions, formatting (bold, italic, underline, strike-through, code, quotes, lists, headings,
+  links, a fixed palette of colours; a formatting bar with a preview, and a note when a service cannot show
+  something, which then arrives as plain text; `docs/formatting.md`), emoji,
   encrypted drafts, attachments (download only on click). An encrypted local cache
   with full-text search across accounts (`docs/cache.md`), notifications with a tray
-  icon and Do Not Disturb, themes, a compact and a split view, keyboard shortcuts.
+  icon and Do Not Disturb, themes, a compact and a split view, chats in windows of their own
+  (position and size remembered, restored at the start), keyboard shortcuts.
+- Pictures, files and voice messages: a picture viewer (zoom, pan, next and previous, save as;
+  the picture is decoded in the sandboxed decoder only), a file gallery per conversation, and
+  voice messages that play and, with Matrix and Telegram, record (Opus in Ogg; the microphone
+  opens only after a click and a consent text). `docs/media.md`.
+- Conversations (`docs/conversations.md`): an "@ me" view of everything that mentions you across
+  all accounts, and, shown only where the account's service offers them: pinned messages
+  (Matrix, Telegram), threads (Matrix) and polls (Matrix, Talk with the server feature
+  `talk-polls`, Telegram); the demo has all three, Teams none.
 - Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
   with a status on all accounts and an alarm mode that lets chosen people and words through
   do not disturb; all local (`docs/contacts-focus.md`).
 - Quick access (`docs/quick-access.md`): reply-later marks with reminders, bookmarks, text
   snippets and a command palette (Ctrl+K), all local and encrypted.
+- Small comforts (`docs/comfort.md`): recently used emoji, Up edits your last message, quote
+  from the message menu, drafts that keep their quote, "Mark as unread" and "Mute…" for an
+  hour, a day, a week or until you turn it on (kept on this computer; "Mute" is also sent to
+  Matrix, Telegram, Talk and Teams where they can hold it, "Mark as unread" to Matrix and
+  Telegram).
 - Scheduled messages with files (kept encrypted, sent only while the program runs, never
   silently after a missed time) and local rules that mute, sort or route incoming messages
   (`docs/scheduling-rules.md`).
@@ -74,8 +93,8 @@ What exists today:
   a cloud service), see `docs/ai.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
-  unread markers, history, sending, live incoming messages, presence, English
-  and German texts (Fluent), light and dark theme. `whinchat --demo` starts
+  unread markers, history, sending, live incoming messages, presence, English,
+  German and French (machine translated) texts (Fluent), light and dark theme. `whinchat --demo` starts
   with synthetic data and no network. See the next section for accounts,
   protection levels and privacy.
 
@@ -108,6 +127,10 @@ What exists today:
   every optional feature of the data sheet (for example link previews, GIFs, external
   images, presence). Globally: load external content only on click (on by
   default), notifications without message text, and "delete all local data".
+- **Settings backup.** Export your settings (look, areas, account names and choices; never
+  passwords, tokens or messages) to a file, plain or **encrypted with a passphrase** in the age
+  format (`age -d` opens it), and import them with a preview, one switch per part, and an undo.
+  See [docs/backup.md](docs/backup.md).
 - **Data sheet.** For each account, which feature talks to which hosts, which
   kinds of data it sends, whether a host belongs to a third party and whether
   you can switch the feature off.
@@ -118,13 +141,15 @@ What exists today:
   Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so
-  you can read them offline and search all accounts. The cache is local only and never
+  you can read them offline and search all accounts (filters: accounts, area, person, days
+  from a calendar picker or presets, attachment kind, one conversation). The cache is local only and never
   sent anywhere; retention per account, and it is deleted by sign-out and "delete all
   local data". See [docs/cache.md](docs/cache.md).
 - **For organisations.** Policy files in `/etc/whinchat/policy.d` that can only
   restrict (fixed settings, allowed backends and servers, quantum-safe only,
-  retention limits, no plugins), an own certificate authority, an HTTP(S) proxy
-  and a support bundle that holds no content; see
+  retention limits, no plugins, a required proxy), an own certificate authority, an
+  HTTP(S) proxy (also for plugins, link previews and model downloads, with the checks that
+  replace address pinning) and a support bundle that holds no content; see
   [docs/enterprise.md](docs/enterprise.md).
 - **Panic lock, self-destructing cache, tracker remover.** One key press (Ctrl+Alt+L) or the
   tray menu locks Whinchat: the window is covered, the cache and draft keys leave memory, an
@@ -179,7 +204,7 @@ gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
 ## Build and test
 
 Rust (edition 2024), a C++ compiler, Qt 6.5 or newer with Quick and Quick Controls
-(`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-webengine` on Arch) and libdbus are needed.
+(`qt6-base`, `qt6-declarative`, `qt6-svg`, `qt6-multimedia`, `qt6-webengine` on Arch) and libdbus are needed.
 Secret storage needs a running Secret Service (GNOME Keyring, KeePassXC and
 similar).
 

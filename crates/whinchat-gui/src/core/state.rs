@@ -160,6 +160,8 @@ pub struct Msg {
     pub reactions: Vec<Reaction>,
     pub attachments: Vec<Attachment>,
     pub mentions: Vec<Mention>,
+    /// The conversation features of the message (`state/convo.rs`).
+    pub convo: ConvoBits,
 }
 
 impl Msg {
@@ -186,6 +188,7 @@ impl Msg {
             reactions: m.reactions.clone(),
             attachments: m.attachment_info.clone(),
             mentions: m.mentions.clone(),
+            convo: ConvoBits::of(m),
             ..Self::default()
         }
     }
@@ -276,15 +279,20 @@ pub struct SendJob {
     pub text: String,
     pub reply_to: Option<MessageId>,
     pub mentions: Vec<Mention>,
+    /// The formatting the backend of the account shows.
+    pub rich: whinchat_protocol::RichText,
 }
 
 impl SendJob {
+    /// The text as typed (source syntax), reduced to what the backend shows.
     pub fn outgoing(&self) -> OutgoingMessage {
-        OutgoingMessage {
-            text: self.text.clone(),
-            reply_to: self.reply_to.clone(),
-            mentions: self.mentions.clone(),
-        }
+        super::richsend::outgoing(
+            &self.text,
+            &self.mentions,
+            self.reply_to.clone(),
+            &self.rich,
+        )
+        .0
     }
 }
 
@@ -311,8 +319,13 @@ pub struct Applied {
 
 mod actions;
 mod ai_view;
+mod comfort;
+mod convo;
+pub use convo::ConvoBits;
 mod extras;
 mod keys;
+mod media;
+pub use media::{Clip, is_voice};
 mod notices;
 mod offline;
 mod people;
@@ -323,16 +336,21 @@ mod process;
 mod quick;
 mod sched;
 pub use sched::Route;
+mod spaces;
 mod transfers;
 mod verify;
+mod windows;
 
 use extras::Extras;
 use keys::{KeyBackupView, MembersView};
 use process::Procs;
 pub use quick::{AccountInfo, ConvInfo};
+use spaces::{SpacesState, SsoView};
 use transfers::Transfers;
 pub use transfers::file_key;
 pub use verify::VerifyView;
+pub use windows::WinOpen;
+use windows::Windows;
 
 pub struct Init<'a> {
     pub backends: Vec<BackendInfo>,
@@ -364,6 +382,8 @@ pub struct State {
     /// The split view's second conversation, and which pane the person works in (0 or 1).
     second: Option<Pane>,
     focus: u8,
+    /// Chats in windows of their own.
+    wins: Windows,
     ui: Ui,
     unlocked: HashSet<(String, String)>,
     next_local: u64,
@@ -376,12 +396,17 @@ pub struct State {
     sign_in_backend: String,
     /// The input a `step` sign-in asks for (`phone`, `code`, `password`).
     sign_in_step: &'static str,
+    /// JSON of the current step's extras (`hint`, `resendAt`), `""` without.
+    sign_in_info: String,
     /// The device verification the dialog shows.
     verify: VerifyView,
     /// The people of the conversation the dialog shows.
     members: MembersView,
     /// The key backup of the account the settings show.
     kb: KeyBackupView,
+    /// The Matrix spaces and the single sign-on the typed server offers.
+    spaces: SpacesState,
+    sso: SsoView,
     /// Fluent key of the shown error (`""` for none), translated when shown.
     error: &'static str,
     busy: u32,
@@ -395,10 +420,14 @@ pub struct State {
     procs: Procs,
     /// Files in flight, previews and the people found for a mention.
     mx: Transfers,
+    /// The viewer's pictures and the decoded voice messages (memory only).
+    media: media::MediaState,
     /// `OpenPGP` messages: what a row shows of a message with a block.
     pgp: Option<std::sync::Arc<super::pgp::Pgp>>,
     /// What the rules did to conversations (area, order, mute).
     routes: sched::Routes,
+    /// Conversations muted or marked as unread on this computer (`core::comfort`).
+    marks: comfort::Marks,
 }
 
 impl State {
@@ -420,6 +449,7 @@ impl State {
             messages: Vec::new(),
             second: None,
             focus: 0,
+            wins: Windows::default(),
             ui: init.settings.ui.clone(),
             unlocked: HashSet::new(),
             next_local: 0,
@@ -431,9 +461,12 @@ impl State {
             sign_in_code: String::new(),
             sign_in_backend: String::new(),
             sign_in_step: "",
+            sign_in_info: String::new(),
             verify: VerifyView::default(),
             members: MembersView::default(),
             kb: KeyBackupView::default(),
+            spaces: SpacesState::default(),
+            sso: SsoView::default(),
             error: "",
             busy: 0,
             language: init.language.to_string(),
@@ -445,8 +478,10 @@ impl State {
             cache_ui: offline::CacheUi::default(),
             procs: Procs::default(),
             mx: Transfers::default(),
+            media: media::MediaState::default(),
             pgp: None,
             routes: sched::Routes::default(),
+            marks: comfort::Marks::default(),
         }
     }
 
@@ -487,6 +522,7 @@ impl State {
             if let (Some(title), Some(p)) = (second, self.second.as_mut()) {
                 p.title = title;
             }
+            self.win_retitle();
         }
     }
 
@@ -649,10 +685,12 @@ impl State {
         self.unread.retain(|k, _| !k.starts_with(&prefix));
         self.unlocked.retain(|(k, _)| !k.starts_with(&prefix));
         self.traffic.remove_account(key);
+        self.spaces_forget(key);
         if self.selected.as_ref().is_some_and(|s| s.account == key) {
             self.deselect();
         }
         self.close_second_of(key);
+        self.close_windows_of(key);
         if self.sheet_account == key {
             self.sheet_account.clear();
         }
@@ -694,6 +732,7 @@ impl State {
                 self.deselect();
             }
             self.close_second_of(key);
+            self.close_windows_of(key);
         }
     }
 
@@ -1013,6 +1052,11 @@ impl State {
                 applied.reload = self.apply_message(key, &m);
             }
             Event::MessageEdited(m) => self.apply_edit(key, &m),
+            Event::PollChanged {
+                conversation,
+                message,
+                poll,
+            } => self.convo_set_poll(key, &conversation.0, &message.0, &poll),
             Event::ReactionsChanged {
                 conversation,
                 message,
@@ -1051,6 +1095,9 @@ impl State {
         if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
             upsert(&mut p.messages, Msg::from_message(m));
         }
+        if let Some(w) = self.win_by_key_mut(&ck) {
+            upsert(&mut w.pane.messages, Msg::from_message(m));
+        }
         // What is shown in the pane that is not worked in still counts as unread.
         if !self.reading(&ck) && !m.from_me && counts {
             *self.unread.entry(ck).or_insert(0) += 1;
@@ -1072,6 +1119,9 @@ impl State {
     /// Whether the person works in this conversation: it is open in the focused pane. Only
     /// then it counts as read.
     fn reading(&self, key: &str) -> bool {
+        if let Some(r) = self.win_reading(key) {
+            return r;
+        }
         if self.focus == 1 {
             self.second.as_ref().is_some_and(|p| p.sel.key == key)
         } else {
@@ -1100,6 +1150,11 @@ impl State {
             conversation: id.clone(),
         };
         let key = conv_key(account, conversation);
+        // The conversation has a window: that comes to the front instead.
+        if let Some(id) = self.win_by_key(&key).map(|w| w.id) {
+            self.window_raise(id);
+            return None;
+        }
         // The conversation moves over from the second pane.
         if self.second.as_ref().is_some_and(|p| p.sel.key == key) {
             self.second = None;
@@ -1124,6 +1179,10 @@ impl State {
     pub fn select_second(&mut self, account: &str, conversation: &str) -> Option<SelectJob> {
         if conversation.is_empty() {
             self.close_second();
+            return None;
+        }
+        if let Some(id) = self.window_id_of(account, conversation) {
+            self.window_raise(id);
             return None;
         }
         let slot = self
@@ -1217,6 +1276,9 @@ impl State {
         } else if let Some(p) = self.second.as_mut().filter(|p| is(&p.sel)) {
             p.messages = merge_history(std::mem::take(&mut p.messages), loaded);
             true
+        } else if let Some(list) = self.win_messages_mut(account, conversation) {
+            *list = merge_history(std::mem::take(list), loaded);
+            true
         } else {
             false
         }
@@ -1272,8 +1334,12 @@ impl State {
             .collect();
         let is = |s: &Selected| s.account == account && s.id.0 == conversation;
         let in_second = self.second.as_ref().is_some_and(|p| is(&p.sel));
+        let in_window = self.window_id_of(account, conversation).is_some();
         let sel = if in_second {
             self.second.as_ref().map(|p| &p.sel)
+        } else if in_window {
+            self.win_by_key(&conv_key(account, conversation))
+                .map(|w| &w.pane.sel)
         } else {
             self.selected.as_ref().filter(|s| is(s))
         }?;
@@ -1282,12 +1348,16 @@ impl State {
             .slot(&account_key)
             .filter(|s| s.state != AccState::Blocked)?;
         let (account, sender) = (slot.account.id.clone(), slot.account.display_name.clone());
+        let rich = slot.caps.rich_text;
         self.next_local += 1;
         let local_id = format!("{LOCAL_PREFIX}{}", self.next_local);
         let now = now_ms();
         let quoted = reply_to.and_then(|id| {
             let shown = if in_second {
                 self.second.as_ref().map(|p| &p.messages)
+            } else if in_window {
+                self.win_by_key(&conv_key(&account_key, &conversation.0))
+                    .map(|w| &w.pane.messages)
             } else {
                 Some(&self.messages)
             };
@@ -1314,9 +1384,13 @@ impl State {
             mentions: mentions.clone(),
             ..Msg::default()
         };
+        let at_key = conv_key(&account_key, &conversation.0);
         match self.second.as_mut().filter(|_| in_second) {
             Some(p) => p.messages.push(msg),
-            None => self.messages.push(msg),
+            None => match self.win_by_key_mut(&at_key).filter(|_| in_window) {
+                Some(w) => w.pane.messages.push(msg),
+                None => self.messages.push(msg),
+            },
         }
         if let Some(conv) = self
             .slot_mut(&account_key)
@@ -1333,6 +1407,7 @@ impl State {
             text: text.to_string(),
             reply_to: reply_to.map(|id| MessageId(id.to_string())),
             mentions,
+            rich,
         })
     }
 
@@ -1343,10 +1418,16 @@ impl State {
         }
         // The echo event may have replaced the local message already.
         let second = self.second.iter_mut().flat_map(|p| p.messages.iter_mut());
+        let wins = self
+            .wins
+            .list
+            .iter_mut()
+            .flat_map(|w| w.pane.messages.iter_mut());
         if let Some(m) = self
             .messages
             .iter_mut()
             .chain(second)
+            .chain(wins)
             .find(|m| m.id == local_id)
         {
             m.pending = false;
@@ -1362,6 +1443,7 @@ impl State {
         self.sign_in_code.clear();
         self.sign_in_backend.clear();
         self.sign_in_step = "";
+        self.sign_in_info.clear();
     }
 
     pub fn sign_in_started(&mut self, backend: &str) {
@@ -1391,6 +1473,19 @@ impl State {
         true
     }
 
+    /// What the step that was just shown adds: the hint the account set for
+    /// its password (plain text) and when a code can be asked for again
+    /// (`wait_secs` from now; 0: not at all). Not called again when the same
+    /// step is shown after a wrong input, so the countdown keeps running.
+    pub fn sign_in_step_info(&mut self, hint: &str, wait_secs: u64) {
+        let resend_at = if wait_secs == 0 {
+            0
+        } else {
+            now_ms().saturating_add(i64::try_from(wait_secs.min(86_400)).unwrap_or(0) * 1000)
+        };
+        self.sign_in_info = json!({"hint": hint, "resendAt": resend_at}).to_string();
+    }
+
     /// A stepwise sign-in that ended: Telegram's own words for what the
     /// person can do about it.
     pub fn sign_in_failed_stepwise(&mut self, kind: ErrorKind) {
@@ -1401,6 +1496,7 @@ impl State {
     pub fn sign_in_done(&mut self, added: &str) {
         let backend = std::mem::take(&mut self.sign_in_backend);
         self.sign_in_step = "";
+        self.sign_in_info.clear();
         self.sign_in_state = "done";
         self.sign_in_url.clear();
         self.sign_in_code.clear();
@@ -1438,14 +1534,25 @@ impl State {
     fn account_unread(&self, slot: &Slot) -> u32 {
         slot.conversations
             .iter()
-            .filter(|c| !c.muted && !self.rule_muted(&conv_key(&slot.meta.id, &c.id.0)))
-            .map(|c| {
-                self.unread
-                    .get(&conv_key(&slot.meta.id, &c.id.0))
-                    .copied()
-                    .unwrap_or(0)
-            })
+            .map(|c| self.counted_unread(&slot.meta.id, c))
             .sum()
+    }
+
+    /// What one conversation adds to a badge: nothing when it is muted (by the
+    /// service, a rule or locally), one when it is only marked as unread.
+    /// The account and the space counters share it.
+    fn counted_unread(&self, account: &str, c: &Conversation) -> u32 {
+        let key = conv_key(account, &c.id.0);
+        if c.muted || self.rule_muted(&key) || self.local_muted(&key) {
+            return 0;
+        }
+        let n = self.unread.get(&key).copied().unwrap_or(0);
+        // A conversation marked as unread counts as one until it is opened.
+        if n == 0 && self.marked_unread(&key) {
+            1
+        } else {
+            n
+        }
     }
 
     fn selected_slot(&self) -> Option<&Slot> {
@@ -1527,12 +1634,13 @@ impl State {
                 s.conversations.iter().filter_map(move |c| {
                     let key = conv_key(&s.meta.id, &c.id.0);
                     // A rule may list the conversation under another area.
-                    if !self.conv_in_area(s, &key) {
+                    if !self.conv_in_area(s, &key) || !self.in_current_space(&s.meta.id, &c.id.0) {
                         return None;
                     }
                     Some(ConvRow {
                         unread: self.unread.get(&key).copied().unwrap_or(0),
-                        muted: c.muted || self.rule_muted(&key),
+                        muted: c.muted || self.rule_muted(&key) || self.local_muted(&key),
+                        marked_unread: self.marked_unread(&key),
                         key,
                         account_id: s.meta.id.clone(),
                         conv_id: c.id.0.clone(),
@@ -1559,9 +1667,10 @@ impl State {
         let Some(sel) = &self.selected else {
             return Vec::new();
         };
+        let counts = convo::reply_counts(&self.messages);
         self.messages
             .iter()
-            .map(|m| self.row_of(&sel.key, m))
+            .map(|m| self.row_of(&sel.key, m, &counts))
             .collect()
     }
 
@@ -1569,13 +1678,14 @@ impl State {
         let Some(p) = &self.second else {
             return Vec::new();
         };
+        let counts = convo::reply_counts(&p.messages);
         p.messages
             .iter()
-            .map(|m| self.row_of(&p.sel.key, m))
+            .map(|m| self.row_of(&p.sel.key, m, &counts))
             .collect()
     }
 
-    fn row_of(&self, conv_key: &str, m: &Msg) -> MsgRow {
+    fn row_of(&self, conv_key: &str, m: &Msg, counts: &HashMap<String, usize>) -> MsgRow {
         let (shown, pgp_json) = self.pgp_shown(m);
         let m = shown.as_ref().unwrap_or(m);
         let row = MsgRow {
@@ -1591,6 +1701,7 @@ impl State {
                 .unlocked
                 .contains(&(conv_key.to_string(), m.id.clone())),
             cached: m.cached,
+            convo_json: m.convo.json(counts.get(&m.id).copied().unwrap_or(0)),
             ..MsgRow::default()
         };
         actions::fill_row(row, m)
@@ -1598,9 +1709,13 @@ impl State {
 
     /// What the header of the second pane shows, as JSON for QML; `""` without a second pane.
     fn second_json(&self) -> String {
-        let Some(p) = &self.second else {
-            return String::new();
-        };
+        self.second
+            .as_ref()
+            .map_or_else(String::new, |p| self.pane_value(p).to_string())
+    }
+
+    /// What the header of a pane or window shows.
+    fn pane_value(&self, p: &Pane) -> Value {
         let slot = self.slot(&p.sel.account);
         let text = |f: fn(&Slot) -> String| slot.map_or_else(String::new, f);
         let process = self.process_pair(slot);
@@ -1617,7 +1732,6 @@ impl State {
             "processState": process.0, "processText": process.1,
             "hasOlder": older.0, "loadingOlder": older.1,
         })
-        .to_string()
     }
 
     pub fn traffic_rows(&self) -> Vec<TrafficRow> {
@@ -1783,9 +1897,12 @@ impl State {
             sign_in_code: self.sign_in_code.clone(),
             sign_in_backend: self.sign_in_backend.clone(),
             sign_in_step: self.sign_in_step.into(),
+            sign_in_info: self.sign_in_info.clone(),
             verify_json: self.verify_json(),
             members_json: self.members_json(),
             key_backup_json: self.kb_json(),
+            spaces_json: self.spaces_json(),
+            sso_json: self.sso_json(),
             last_added_account: self.last_added.clone(),
             backends_json: Value::Array(backends).to_string(),
             current_area: self.current_area.clone(),
@@ -1831,6 +1948,7 @@ impl State {
             font_scale: i32::from(self.ui.font_scale),
             compact: self.ui.compact,
             show_abbr: self.ui.show_abbr,
+            format_bar: self.ui.format_bar,
             split: self.ui.split,
             split_ratio: i32::from(self.ui.split_ratio),
             send_mode: self.ui.send_mode.clone(),

@@ -7,8 +7,169 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The messaging and conversation objects were never started in `Main.qml`: the composer had no attach, voice, poll or formatting buttons (what the backends offer never reached the interface), and pins, threads and polls got no state. Both are started now, and a test checks that `Main.qml` starts every object with an `init`.
+- Final UI review: chat windows no longer offer thread entries they cannot open, the pin bar jumps in its own pane or window, shortcuts rest and the panic lock closes every dialog (viewer, gallery, poll, space rooms, chat window dialogs), dates in lists follow the app language, a missing import preview text, gallery voice durations round like the voice card, the panic key cannot be a writing or app shortcut, and smaller accessibility and text fixes.
+- Matrix: `matrix-sdk` and its crypto crates are updated from 0.20.0 to 0.20.1, which fixes five
+  advisories in the verification and cross-signing code (RUSTSEC-2026-0699 to 0703: a
+  homeserver could add keys to an identity, replace a running emoji verification, inject its own
+  master key during QR verification, get a recovery-key entry to verify its identity, or use
+  in-room verification invites to reach encrypted history). `Cargo.lock`, `fuzz/Cargo.lock` and
+  the Flatpak crate list are updated.
+- Rich text, after a review: HTML with a link over many line breaks no longer grows to
+  megabytes (the link is written once, link addresses and repeated marks have a budget); a
+  backslash before an ordinary character is text again (`\\server\share` goes out as typed);
+  code blocks keep their lines in the display and the preview; a `*` or `~` in a link address
+  no longer breaks the link inside bold or italic; a mention is one unit for marks; links with
+  non-ASCII host names, bad ports or `mailto:` queries are no links; Matrix refuses formatting
+  that does not fit instead of sending it without the formatting, and Telegram refuses more
+  than 500 entities instead of cutting mentions; an OpenPGP edit encrypts the same text as a
+  send.
+- Final bug hunt (Rust side): single sign-on and the capabilities that a backend reports after
+  its handshake (Talk, privacy dependent features) now reach the interface when the backend
+  runs in its own process; a space counts unread like the account does; the panic lock also
+  hides spaces and the sign-in, verification and key backup views; notifications, alarm words,
+  rules, "@ me" and pin snippets and the search use the text people read, not its Markdown
+  source; a poll, a voice note or a bare file is not offered for editing; the settings import
+  marks settings it makes less private; Telegram gets an IPv6 proxy host without brackets.
+
 ### Added
 
+- Telegram, prepared for the real TDLib (still **only tested against fakes**, never against the
+  real library or a Telegram server): the `libtdjson` file is checked before it is loaded
+  (absolute path, regular file, owned by root or you, not writable by others, in a folder others
+  cannot write to; no search by the dynamic loader); `loadChats` before `getChats`; the history
+  no longer repeats the message a page starts from; flood waits are read from all three
+  wordings TDLib uses (`FLOOD_WAIT_n`, `retry after n`, `retry_after`); a refused API id or hash
+  ends the sign-in as "not set up". The sign-in shows the two-step password's hint, a countdown
+  until a new code can be asked for and a "Send the code again" button
+  (`resendAuthenticationCode`). `apply_proxy` and `TelegramFactory::with_proxy` hand a proxy
+  policy to TDLib before the person is asked for anything (the host turns it on from the network settings). New fake
+  `libtdjson` (an example crate target) with hand-written JSON transcripts; 20 new tests; the
+  `telegram_updates` fuzz target covers the new shapes. `SignInPrompt` has a new field `hint`
+  (IPC wire version 8). See `docs/telegram.md` ("Needs a human test") and `docs/packaging.md`.
+
+- **Plugins, link previews and model downloads now go through the proxy.** They used
+  to connect directly because the SSRF protection (resolve, check, pin the address)
+  cannot work when a proxy resolves the name. One shared function
+  (`whinchat_plugin_net::Egress::connect`) now decides per connection: no proxy applies:
+  as before (pinned, public addresses only); a proxy applies: the name is checked in
+  front (no address in any spelling, no `localhost`/`.local`/`.internal`/... names, no
+  address spelled into a name, `https` on 443, no login), on every redirect hop too, and
+  the proxy resolves it. A broken proxy setting, or a policy that requires a proxy while
+  none applies, refuses the connection; a proxy that fails fails the request; there is
+  never a fallback to a direct connection. The plugins' host lists, the link preview caps
+  and the model checksums are unchanged. New policy keys `require_proxy` and
+  `[network] deny_hosts` (restrictions only). Settings, Network shows for each path whether
+  it goes through the proxy, direct, is refused or is a local server. The residual risk
+  (the proxy resolves names) is described in `docs/enterprise.md`, "Proxy and SSRF".
+  Telegram: `whinchat-host` hands the proxy decision (`NetConf::transport_proxy`) to TDLib; a
+  policy `require_proxy` without a proxy keeps Telegram accounts from connecting. Fuzz target `proxy_route`.
+
+- Small comfort features (`docs/comfort.md`): a "Recently used" tab in the emoji picker and
+  first in the reaction picker (24 at most, local, not exported, removed by "Delete all local
+  data"); Up in an empty composer edits your last message; "Quote" in the message menu (key Q)
+  quotes the selection or the whole message without making it an answer; a quote bar is now part
+  of the encrypted draft; "Mark as unread" / "Mark as read" and "Mute…" (1 hour, 8 hours, 1 day,
+  1 week, until turned on) and "Unmute" in the conversation menu, with the mutes listed in
+  Settings > Notifications. Mutes and marks work locally for every backend (alarm contacts and
+  keywords still break through a mute); `Backend::mark_unread` and `Backend::set_muted`
+  (unsupported by default) pass them on to Matrix (`m.marked_unread`, push rule), Telegram
+  (`toggleChatIsMarkedAsUnread`, `setChatNotificationSettings` with a duration), Talk
+  (notification level) and Teams (`alerts`). IPC wire version 8 (`MarkUnread`, `SetMuted`).
+- Matrix: single sign-on in the browser (`m.login.sso`, finished with `m.login.token`). The
+  sign-in form looks up what the typed homeserver offers (`GET /_matrix/client/v3/login`) and
+  shows "Sign in with single sign-on" (or one button per identity provider) only when the
+  server offers it. The interface listens once on `127.0.0.1` (a port the system picks, a
+  random 128-bit state in the path, the exact `Host` header, one good request, 5 minutes at
+  most, no redirect and a page without secrets) and opens the server's page in the system
+  browser; the one-time token goes to the backend and nowhere else. Capability `sso_sign_in`
+  (Matrix only); new trait methods `sso_options` and `begin_sso_sign_in`. Fuzz targets
+  `matrix_sso` and `gui_sso_request`.
+- Matrix: Spaces. The backend reads `m.space.child` / `m.space.parent` (a claimed parent counts
+  only when the parent lists the room), lists joined and invited spaces and asks the server's
+  `/hierarchy` for the rooms of a space; spaces no longer appear as conversations. The sidebar
+  has a space switcher (nested spaces, unread counts, invitations) that filters the
+  conversation list, and a dialog with the rooms of the chosen space you have not joined, each
+  with a "Join" button. Capability `spaces` (Matrix only); new trait methods `list_spaces`,
+  `space_hierarchy` and `join_space_room`.
+- Matrix: the key backup dialog has a "Copy the key" button; the recovery key still reaches the
+  clipboard only on that click, is shown once, and is never stored or logged. Integration tests
+  for the verification of another device of the same account and for a mismatch; the local
+  Synapse test instance gets users `frank` and `grace` and `login_via_existing_session`.
+- IPC wire version 8: requests `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy`
+  and `JoinSpaceRoom`, responses `SsoOptions`, `Spaces` and `SpaceRooms` (appended).
+
+- Chat windows: a conversation can be opened in a window of its own ("Open in new window" in
+  the list menu and the header, Ctrl+Shift+N, the command palette). Each window has its own
+  message list, composer state and scroll position; only the window you work in marks its chat
+  as read; a chat that has a window is brought to the front instead of opened twice (also from a
+  notification); up to 8 windows. Ctrl+W closes a chat window, Ctrl+Tab and Ctrl+Shift+Tab go
+  through the windows, F6 moves between messages and composer, every window's title is its
+  accessible name ("Chat: <name>"). Position and size are remembered per conversation, the open
+  windows come back at the next start (setting "Restore chat windows", on by default) and are
+  moved onto the screens that exist. The settings file keeps ids only; the list is not exported
+  and goes with "Delete all local data". `--view chatWindow` for screenshots. See
+  `docs/windows.md`.
+
+- Encrypted settings export and import (Settings → Backup): "Export encrypted…" writes the
+  settings as an age v1 passphrase file (scrypt 2^18, ChaCha20-Poly1305; `age -d` opens it, and a
+  file made by `age -p` opens here); the passphrase needs 12 characters, is asked twice and is
+  wiped after use. Import accepts `.json` and `.age`, refuses files over the size limit and work
+  factors above 2^20 before any key work, shows a preview (file version, encrypted or not, unknown
+  entries ignored), lets you switch the parts Settings, Areas and Accounts on or off, applies
+  atomically with a rollback copy and an undo, and migrates older file versions step by step.
+  Never in the file: tokens, passwords, keys, messages. age and scrypt are written in
+  `core/agefile.rs` from parts already in the tree (`hkdf` and `hmac` are now direct dependencies of
+  the interface, no new package). Fuzz target `age_import`; see `docs/backup.md`.
+- Global search: filter by person (picked from the people the encrypted index knows, by account and
+  stable id; a person you joined in the contact book counts as one entry over all their accounts),
+  by any two days with a keyboard-accessible calendar picker (the presets stay), and by kind of
+  attachment (image, audio, video, document, archive, other, or any). All filters combine; a
+  reversed date range or an unknown person finds nothing, never everything. Nothing new is written
+  to disk: the index stays in memory, the cache stays sealed. Fuzz target `search_query`.
+
+- Pictures, files and voice messages (`docs/media.md`). A **picture viewer** opens on a click on
+  a picture: zoom by wheel, pinch, keys and buttons, fit and 100 %, pan, next and previous
+  picture, save as, Esc. The full picture is fetched only then and decoded only in the sandboxed
+  decoder, which hands back a re-encoded PNG. A **file gallery** per conversation lists the
+  files of the loaded history (pictures as thumbnails, audio, other files; filter; newest
+  first; view, save, show in the conversation); nothing is stored for it. **Voice messages**
+  play in a voice card (waveform, seek, speed 1x, 1.5x, 2x) and can be recorded (5 minutes at
+  most, consent text, visible indicator, cancel) where the backend has them: Matrix (`m.audio`
+  with the voice marker, length and waveform) and Telegram (voice note, EXPERIMENTAL, fake
+  TDLib only); Corp and Nextcloud Talk have no record button. Opus in Ogg is decoded and encoded
+  in the decoder process by the pure Rust `rusty-opus` (new decoder requests `DecodeVoice` and
+  `EncodeVoice`, a bounded Ogg reader, fuzz target `decoder_voice`); the sandbox profile did not
+  change. Sound goes through Qt Multimedia: new build dependency `qt6-multimedia` (Flatpak:
+  `--socket=pulseaudio`). Wire version 8: `AttachmentUpload` has an optional `voice` field.
+
+- Conversation features (`docs/conversations.md`, wire version 8): an "@ me" view of the
+  messages that mention you, across accounts, with an unseen badge on a rail button, Ctrl+Shift+M
+  and a palette action (the service says who is mentioned, never the text; the encrypted cache
+  keeps the flag, a `mentions-seen.json` beside the drafts holds only ids and times); pinned
+  messages with a bar above the history (Matrix, Telegram, demo); threads with a chip, a side
+  panel and a composer of its own (Matrix, demo; a backend without threads gets a quote of the
+  root); polls with a card in the message, a "Create a poll" dialog, voting and closing (Matrix,
+  Talk with `talk-polls`, Telegram, demo). Every control is gated on the new capabilities `pins`,
+  `threads` and `polls`. Protocol: `Message::mentions_me`, `thread_root` and `poll`, the types
+  `Poll`, `PollOption` and `NewPoll`, the events `PinsChanged` and `PollChanged`, the requests
+  `PinMessage`, `UnpinMessage`, `ListPinned`, `SendInThread`, `CreatePoll`, `VotePoll` and
+  `ClosePoll`. Parsers for the new data have hostile-input tests and fuzz seeds
+  (`matrix_events/polls.json`, `talk_json/poll*.json`, `telegram_updates/poll.json`). More tests for
+  reactions.
+- Formatting of messages. The composer has a formatting bar (buttons only for what the
+  conversation's service shows, a preview of the message as the other side gets it, a note before
+  sending that names what will arrive as plain text; the bar can be hidden and the choice is
+  kept) and the shortcuts Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X and Ctrl+Shift+C. Typed
+  Markdown works. A new document model in `whinchat-protocol` (`richtext`) holds the
+  parser, the degradation (what a service cannot show becomes plain text, never dropped), the
+  one allowlist sanitizer for received HTML and the writers; Teams gets HTML (through the same
+  sanitizer as received HTML), Matrix `org.matrix.custom.html` with a plain `body`, Talk Markdown
+  and Telegram entities; edits carry the formatting too. Colours come from a fixed palette,
+  links are `http`, `https` or `mailto` only. IPC protocol version 8 (`OutgoingMessage.format`,
+  request `EditMessageWith`). Fuzz target `richtext_parse`; `docs/formatting.md`.
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address
@@ -207,6 +368,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Importing an encrypted settings file accepts a scrypt work factor of at most 2^20 (1 GiB), not
+  2^22 (4 GiB): a hostile `.age` file could make the program allocate gigabytes before the
+  passphrase was checked. Export stays at 2^18, as `age` itself writes.
+- A voice recording stops when the window is hidden to the tray (main and chat windows), when the
+  screen locks, and when the conversation or account changes.
+- The import preview marks an account change that makes it less private (read receipts, typing
+  indicator, features switched back on, status sync) with a warning, and shows the names of
+  unknown entries without bidi, zero-width and control characters.
+- The import refuses a FIFO or a device as the file (no wait for a writer).
+
+- **PGP key lookup, crash report upload and update check now follow the network settings
+  and the policy.** The key lookup and the crash report upload used their own HTTP clients and
+  ignored a manual proxy, a broken proxy setting, `require_proxy` and `deny_hosts` (with "No
+  proxy" the proxy of the environment still applied); the update check ignored `require_proxy`
+  and `deny_hosts`. All three now call the one function that plugin HTTP, link
+  previews and model downloads use (`Egress::connect`): the proxy of the settings, a refusal
+  when the setting is broken or a proxy is required and none applies, `deny_hosts`, and a
+  direct connection only to public addresses (resolved and pinned). The mail domain of a key
+  lookup comes from the other side of a conversation: `bob@127.0.0.1`, `bob@2130706433` and
+  a mail domain that is an internal name (`wiki.corp`) no longer reach anything. Consequences: these paths need `https` on port
+  443 (a key server or crash collector on another port, or on an address of your own
+  network, is refused); a key server on this computer (`http://localhost`) is unchanged.
+  Settings > Network lists the three paths. `Egress::connect` now checks scheme, port and
+  login also for a direct connection, and the local-name list has `.svc`, `.test`, `.intra`,
+  `.domain` and `.localnet`.
+- Telegram: `libtdjson` is opened once and checked on the open descriptor (owner, mode),
+  every folder above it and above the target of a link is checked, and the loader gets
+  `/proc/self/fd/<n>`: no second path lookup between check and load. The start of a stored
+  account may still connect before TDLib has the proxy; documented as a residual risk and
+  a step of the human test (`docs/telegram.md`).
+- Matrix single sign-on: the listener serves each connection on its own task with its own
+  time limit and no longer ends the sign-in after 32 stray requests (a probe from a local
+  program or a web page could cancel the sign-in or hold up the browser's return); only the
+  five minutes end the wait. The nonce in the address that the system opener gets is a
+  residual risk on shared computers (`docs/enterprise.md`, "Matrix single sign-on").
+- Matrix single sign-on: a redirect address or a returned address with a blank, tab, line
+  break or other control character is refused before it is parsed (the URL parser silently
+  drops tabs and line breaks, so the checked address was not the given text; found by the
+  `matrix_sso` fuzz target, kept as a seed).
+- Matrix spaces: the servers to join a room through come from the space that lists the room
+  and that the space asked for reaches, nearest first, not from whichever space of the page
+  comes first. Names and topics lose bidirectional marks and zero-width characters (as the
+  names of sign-in providers do now).
+- The sign-in page link only opens `http`, `https` and `mailto` addresses. The policy's
+  `deny_hosts` and `require_proxy` are set before the link previews and plugins can connect.
+
 - Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
   `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
   the host of every profile could read and write one folder shared by all profiles of its
@@ -245,6 +452,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Applying an import reports `write` when the settings file or the account store cannot be
+  written (nothing is applied, the way back is kept), instead of "applied".
+- The microphone no longer drops the rest of a chunk that ends inside a sample frame.
+
+- Review fixes for the conversation, comfort and window features: "Delete all local data"
+  also forgets the seen marks of the "@ me" list in memory, so they are not written back; polls,
+  threads and pins work in chats in windows of their own; a message dated far in the future no
+  longer sets the seen mark (and the list order) for good (at most 5 minutes ahead of the clock
+  count); the panic lock ends the focus of a window; `Spaces`, `SpaceRooms`, `SsoOptions` and the
+  `via` list of a join count towards the limit of nested list elements of an IPC frame; a
+  deeply nested formatted text (more than 32 levels) is refused when read instead of
+  overflowing the stack of the process; a mute the service holds is kept (and tried again at
+  every tick) until the service has taken it back, also after a restart and after "Clear all";
+  a damaged end time of a mute drops the entry instead of muting for ever; a mute can be lifted
+  for a conversation that is gone; the mute list, the "@ me" list, the pins, the thread panel
+  and the window titles are empty while the panic lock is on; `gui.json` is read up to
+  2 MiB, so a full list of mutes and marks cannot make every other setting fall back to
+  defaults; loading the history of a chat in a window nobody works in no longer clears its
+  "unread" mark or its notification, a new window counts as worked in only when it reports
+  focus, and unlocking loads each window once. `docs/data-layout.md` lists the keys `comfort` and
+  `windows` of `gui.json` and the quote of a draft.
 - The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
   moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.
 

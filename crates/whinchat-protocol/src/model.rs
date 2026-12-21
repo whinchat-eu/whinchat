@@ -130,6 +130,69 @@ pub struct Message {
     /// People mentioned in `text`.
     #[serde(default)]
     pub mentions: Vec<Mention>,
+    /// The message mentions the signed-in account, as the service says it (an id in the
+    /// message's mention data, never a guess from the text). Set by the backend that
+    /// knows the own id; `false` when the service does not tell.
+    #[serde(default)]
+    pub mentions_me: bool,
+    /// The root of the thread this message belongs to (`Capabilities::threads`); `None`
+    /// for a message outside a thread and for the root itself.
+    #[serde(default)]
+    pub thread_root: Option<MessageId>,
+    /// The poll this message is (`Capabilities::polls`); `text` then holds the question.
+    #[serde(default)]
+    pub poll: Option<Poll>,
+}
+
+/// A poll as a message shows it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Poll {
+    pub question: String,
+    pub options: Vec<PollOption>,
+    /// A voter may pick more than one option.
+    pub multiple: bool,
+    /// Voting has ended; the counts are final.
+    pub closed: bool,
+}
+
+/// One answer of a [`Poll`].
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PollOption {
+    /// Names the option within its poll (`vote_poll` takes these).
+    pub id: String,
+    pub text: String,
+    /// Votes for this option, as far as the service tells.
+    pub votes: u32,
+    /// The signed-in account voted for it.
+    pub mine: bool,
+}
+
+/// A poll to create (`Backend::create_poll`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewPoll {
+    pub question: String,
+    pub options: Vec<String>,
+    pub multiple: bool,
+}
+
+/// The most options a poll has (the smallest limit among the services).
+pub const MAX_POLL_OPTIONS: usize = 10;
+
+impl NewPoll {
+    /// Whether the poll can be created: a question and two to [`MAX_POLL_OPTIONS`] options,
+    /// none empty or equal to another, each of reasonable length.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        let ok = |t: &str| !t.trim().is_empty() && t.chars().count() <= 300;
+        ok(&self.question)
+            && (2..=MAX_POLL_OPTIONS).contains(&self.options.len())
+            && self.options.iter().all(|o| ok(o))
+            && self
+                .options
+                .iter()
+                .enumerate()
+                .all(|(i, o)| self.options[..i].iter().all(|p| p.trim() != o.trim()))
+    }
 }
 
 /// The message an answer refers to, with what an interface needs to show a
@@ -173,17 +236,39 @@ pub enum ReactionAction {
     Remove,
 }
 
+/// How long a conversation stays muted (`Backend::set_muted`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MuteSetting {
+    /// Notifications are on again.
+    Off,
+    /// Muted until this moment (milliseconds since the Unix epoch).
+    Until(u64),
+    /// Muted until the person turns it off.
+    Forever,
+}
+
 /// A message to send: the text plus what makes it more than plain text.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutgoingMessage {
+    /// The text without markup; what a service that shows no formatting gets. When
+    /// `format` is set it is the plain text of that document, and `mentions` count
+    /// characters of it.
     pub text: String,
     /// Quote this message.
     pub reply_to: Option<MessageId>,
     pub mentions: Vec<Mention>,
+    /// The formatted message, already reduced to what the service shows
+    /// (`Document::degrade`); `None` for plain text. A backend that takes formatting
+    /// (`Capabilities::rich_text`) writes this in its own form and sends `text` as the
+    /// fallback; every other backend ignores it.
+    #[serde(default)]
+    pub format: Option<crate::richtext::Document>,
 }
 
 impl OutgoingMessage {
-    /// Nothing but text: what `send_message` can carry.
+    /// Nothing but text: what `send_message` can carry. (`format` is an extra the
+    /// text already stands in for.)
     #[must_use]
     pub fn is_plain(&self) -> bool {
         self.reply_to.is_none() && self.mentions.is_empty()
@@ -249,6 +334,10 @@ pub struct SignInPrompt {
     /// The interface has to pass the address the browser ended on to
     /// `complete_sign_in`.
     pub needs_response: bool,
+    /// Text the person's own account set for this step and that helps them
+    /// answer it (Telegram: the hint of the two-step password). Never a
+    /// secret; empty when there is none. Shown as plain text, never logged.
+    pub hint: String,
 }
 
 /// How a step of a sign-in with several inputs ended
@@ -304,4 +393,102 @@ pub struct Capabilities {
     /// code, a password): the interface drives it with `continue_sign_in`
     /// instead of `complete_sign_in`.
     pub stepwise_sign_in: bool,
+    /// Which text formatting the service shows (see [`RichText`]); all off means plain text.
+    pub rich_text: RichText,
+    /// Replies form threads the service knows (`reply_to` opens or continues one).
+    pub threads: bool,
+    /// The service has polls (create, vote, close).
+    pub polls: bool,
+    /// The service has pinned messages.
+    pub pins: bool,
+    /// A conversation can be muted on the service, for a time or for good.
+    pub mute_chats: bool,
+    /// A conversation can be marked unread on the service.
+    pub mark_unread: bool,
+    /// The service takes voice messages (recorded audio as a file with a duration).
+    pub voice_messages: bool,
+    /// The service groups conversations in spaces (Matrix).
+    pub spaces: bool,
+    /// The sign-in can go through the service's single sign-on page in the browser.
+    pub sso_sign_in: bool,
+}
+
+/// The text formatting a service can show. The composer offers only what is on; whatever
+/// a service cannot show is turned into plain text before sending, never dropped.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RichText {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    /// Inline code.
+    pub code: bool,
+    /// A block of code.
+    pub code_block: bool,
+    pub quote: bool,
+    /// Bulleted and numbered lists.
+    pub lists: bool,
+    /// A link with its own text (`[text](url)`); bare addresses are plain text.
+    pub links: bool,
+    /// Text colour, from the fixed palette only.
+    pub color: bool,
+    pub headings: bool,
+}
+
+impl RichText {
+    /// Every kind of formatting on (for tests and the demo).
+    #[must_use]
+    pub const fn all() -> Self {
+        Self {
+            bold: true,
+            italic: true,
+            underline: true,
+            strike: true,
+            code: true,
+            code_block: true,
+            quote: true,
+            lists: true,
+            links: true,
+            color: true,
+            headings: true,
+        }
+    }
+
+    /// Whether any formatting is on.
+    #[must_use]
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poll(options: &[&str]) -> NewPoll {
+        NewPoll {
+            question: "Lunch?".into(),
+            options: options.iter().map(|o| (*o).to_string()).collect(),
+            multiple: false,
+        }
+    }
+
+    #[test]
+    fn a_poll_needs_a_question_and_two_to_ten_distinct_options() {
+        assert!(poll(&["a", "b"]).is_valid());
+        assert!(!poll(&["a"]).is_valid());
+        assert!(!poll(&["a", "a"]).is_valid());
+        assert!(!poll(&["a", " a "]).is_valid());
+        assert!(!poll(&["a", " "]).is_valid());
+        let many: Vec<String> = (0..=MAX_POLL_OPTIONS).map(|i| i.to_string()).collect();
+        let refs: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(!poll(&refs).is_valid());
+        assert!(poll(&refs[..MAX_POLL_OPTIONS]).is_valid());
+        let mut p = poll(&["a", "b"]);
+        p.question = " ".into();
+        assert!(!p.is_valid());
+        p.question = "x".repeat(301);
+        assert!(!p.is_valid());
+    }
 }

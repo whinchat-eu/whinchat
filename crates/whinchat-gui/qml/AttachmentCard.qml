@@ -20,6 +20,8 @@ Rectangle {
     property color fgMuted: Theme.muted
     property color panelColor: Theme.hover
     signal downloadRequested(var attachment)
+    // The picture opens in the viewer (MediaViewer.qml): by the button, or a click on the preview.
+    signal viewRequested(var attachment)
 
     readonly property string kind: attachment.kind || "other"
     readonly property string key: Messaging.thumbnailKey(accountId, convId, messageId, String(attachment.id))
@@ -59,6 +61,12 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             Accessible.role: Accessible.Graphic
             Accessible.name: App.trArgs("attach-preview", JSON.stringify({ name: root.attachment.name || "" }), App.revision)
+            MouseArea {
+                objectName: "previewArea"
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.viewRequested(root.attachment)
+            }
         }
         RowLayout {
             spacing: Theme.s2
@@ -89,6 +97,15 @@ Rectangle {
                     wrapMode: Text.NoWrap
                     Layout.fillWidth: true
                 }
+            }
+            IconButton {
+                objectName: "viewButton"
+                visible: root.kind === "image"
+                glyph: "images"
+                focusPolicy: Qt.ClickFocus
+                iconColor: root.fg
+                tip: App.trArgs("attach-view", JSON.stringify({ name: root.attachment.name || "" }), App.revision)
+                onClicked: root.viewRequested(root.attachment)
             }
             IconButton {
                 visible: root.canDownload

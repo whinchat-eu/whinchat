@@ -35,9 +35,12 @@ pub mod qobject {
         #[qproperty(QString, sign_in_code, cxx_name = "signInCode")]
         #[qproperty(QString, sign_in_backend, cxx_name = "signInBackend")]
         #[qproperty(QString, sign_in_step, cxx_name = "signInStep")]
+        #[qproperty(QString, sign_in_info, cxx_name = "signInInfo")]
         #[qproperty(QString, verify_json, cxx_name = "verifyJson")]
         #[qproperty(QString, members_json, cxx_name = "membersJson")]
         #[qproperty(QString, key_backup_json, cxx_name = "keyBackupJson")]
+        #[qproperty(QString, spaces_json, cxx_name = "spacesJson")]
+        #[qproperty(QString, sso_json, cxx_name = "ssoJson")]
         #[qproperty(QString, last_added_account, cxx_name = "lastAddedAccount")]
         #[qproperty(QString, backends_json, cxx_name = "backendsJson")]
         #[qproperty(QString, current_area, cxx_name = "currentArea")]
@@ -81,6 +84,7 @@ pub mod qobject {
         #[qproperty(i32, font_scale, cxx_name = "fontScale")]
         #[qproperty(bool, compact)]
         #[qproperty(bool, show_abbr, cxx_name = "showAbbr")]
+        #[qproperty(bool, format_bar, cxx_name = "formatBar")]
         #[qproperty(bool, split)]
         #[qproperty(i32, split_ratio, cxx_name = "splitRatio")]
         #[qproperty(QString, send_mode, cxx_name = "sendMode")]
@@ -128,6 +132,24 @@ pub mod qobject {
             user: &QString,
             password: &QString,
         );
+        #[qinvokable]
+        #[cxx_name = "discoverSso"]
+        fn discover_sso(self: &App, backend: &QString, server: &QString);
+        #[qinvokable]
+        #[cxx_name = "beginSsoSignIn"]
+        fn begin_sso_sign_in(self: &App, backend: &QString, server: &QString, provider: &QString);
+        #[qinvokable]
+        #[cxx_name = "selectSpace"]
+        fn select_space(self: &App, account_id: &QString, space_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadSpaceRooms"]
+        fn load_space_rooms(self: &App, account_id: &QString, space_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeSpaceRooms"]
+        fn close_space_rooms(self: &App);
+        #[qinvokable]
+        #[cxx_name = "joinSpaceRoom"]
+        fn join_space_room(self: &App, account_id: &QString, room_id: &QString);
         #[qinvokable]
         #[cxx_name = "beginStepwiseSignIn"]
         fn begin_stepwise_sign_in(self: &App, backend: &QString);
@@ -295,6 +317,18 @@ pub mod qobject {
         #[cxx_name = "exportSettings"]
         fn export_settings(self: &App, path: &QString);
         #[qinvokable]
+        #[cxx_name = "exportSettingsEncrypted"]
+        fn export_settings_encrypted(self: &App, path: &QString, passphrase: &QString);
+        #[qinvokable]
+        #[cxx_name = "importPassphrase"]
+        fn import_passphrase(self: &App, passphrase: &QString);
+        #[qinvokable]
+        #[cxx_name = "setImportSection"]
+        fn set_import_section(self: &App, name: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "passphraseStrength"]
+        fn passphrase_strength(self: &App, text: &QString) -> i32;
+        #[qinvokable]
         #[cxx_name = "previewImport"]
         fn preview_import(self: &App, path: &QString);
         #[qinvokable]
@@ -379,6 +413,9 @@ pub mod qobject {
         #[cxx_name = "clearSearch"]
         fn clear_search(self: &App);
         #[qinvokable]
+        #[cxx_name = "searchWho"]
+        fn search_who(self: &App, query: &QString, accounts_json: &QString) -> QString;
+        #[qinvokable]
         #[cxx_name = "openMessage"]
         fn open_message(self: &App, account_id: &QString, conv_id: &QString, message_id: &QString);
         #[qinvokable]
@@ -402,7 +439,7 @@ use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use whinchat_protocol::AccountKind;
 
-use crate::core::{Command, KeyCommand, Snapshot};
+use crate::core::{Command, KeyCommand, Snapshot, SpaceCommand, SsoCommand};
 
 /// JSON of the `--screenshot` test hook (empty in normal runs).
 static SCREENSHOT: OnceLock<String> = OnceLock::new();
@@ -432,9 +469,12 @@ pub struct AppRust {
     sign_in_code: QString,
     sign_in_backend: QString,
     sign_in_step: QString,
+    sign_in_info: QString,
     verify_json: QString,
     members_json: QString,
     key_backup_json: QString,
+    spaces_json: QString,
+    sso_json: QString,
     last_added_account: QString,
     backends_json: QString,
     current_area: QString,
@@ -475,6 +515,7 @@ pub struct AppRust {
     font_scale: i32,
     compact: bool,
     show_abbr: bool,
+    format_bar: bool,
     split: bool,
     split_ratio: i32,
     send_mode: QString,
@@ -534,9 +575,12 @@ impl qobject::App {
         self.as_mut().set_sign_in_code(q(&s.sign_in_code));
         self.as_mut().set_sign_in_backend(q(&s.sign_in_backend));
         self.as_mut().set_sign_in_step(q(&s.sign_in_step));
+        self.as_mut().set_sign_in_info(q(&s.sign_in_info));
         self.as_mut().set_verify_json(q(&s.verify_json));
         self.as_mut().set_members_json(q(&s.members_json));
         self.as_mut().set_key_backup_json(q(&s.key_backup_json));
+        self.as_mut().set_spaces_json(q(&s.spaces_json));
+        self.as_mut().set_sso_json(q(&s.sso_json));
         self.as_mut()
             .set_last_added_account(q(&s.last_added_account));
         self.as_mut().set_backends_json(q(&s.backends_json));
@@ -588,6 +632,7 @@ impl qobject::App {
         self.as_mut().set_font_scale(s.font_scale);
         self.as_mut().set_compact(s.compact);
         self.as_mut().set_show_abbr(s.show_abbr);
+        self.as_mut().set_format_bar(s.format_bar);
         self.as_mut().set_split(s.split);
         self.as_mut().set_split_ratio(s.split_ratio);
         self.as_mut().set_send_mode(q(&s.send_mode));
@@ -740,6 +785,46 @@ impl qobject::App {
         }));
     }
 
+    pub fn discover_sso(&self, backend: &QString, server: &QString) {
+        send(Command::Sso(SsoCommand::Discover {
+            backend: backend.to_string(),
+            server: server.to_string(),
+        }));
+    }
+
+    pub fn begin_sso_sign_in(&self, backend: &QString, server: &QString, provider: &QString) {
+        send(Command::Sso(SsoCommand::Begin {
+            backend: backend.to_string(),
+            server: server.to_string(),
+            provider: provider.to_string(),
+        }));
+    }
+
+    pub fn select_space(&self, account_id: &QString, space_id: &QString) {
+        send(Command::Spaces(SpaceCommand::Select {
+            account: account_id.to_string(),
+            space: space_id.to_string(),
+        }));
+    }
+
+    pub fn load_space_rooms(&self, account_id: &QString, space_id: &QString) {
+        send(Command::Spaces(SpaceCommand::LoadRooms {
+            account: account_id.to_string(),
+            space: space_id.to_string(),
+        }));
+    }
+
+    pub fn close_space_rooms(&self) {
+        send(Command::Spaces(SpaceCommand::CloseRooms));
+    }
+
+    pub fn join_space_room(&self, account_id: &QString, room_id: &QString) {
+        send(Command::Spaces(SpaceCommand::Join {
+            account: account_id.to_string(),
+            room: room_id.to_string(),
+        }));
+    }
+
     pub fn close_key_backup(&self) {
         send(Command::Keys(KeyCommand::CloseBackup));
     }
@@ -817,6 +902,31 @@ impl qobject::App {
 
     pub fn export_settings(&self, path: &QString) {
         send(Command::ExportSettings(path.to_string()));
+    }
+
+    pub fn export_settings_encrypted(&self, path: &QString, passphrase: &QString) {
+        send(Command::ExportSettingsEncrypted {
+            path: path.to_string(),
+            passphrase: crate::core::Passphrase::new(passphrase.to_string()),
+        });
+    }
+
+    pub fn import_passphrase(&self, passphrase: &QString) {
+        send(Command::ImportPassphrase(crate::core::Passphrase::new(
+            passphrase.to_string(),
+        )));
+    }
+
+    pub fn set_import_section(&self, name: &QString, on: bool) {
+        send(Command::ImportSection {
+            name: name.to_string(),
+            on,
+        });
+    }
+
+    /// 0 empty, 1 too short, 2 long enough, 3 long and mixed (see `agefile::strength`).
+    pub fn passphrase_strength(&self, text: &QString) -> i32 {
+        i32::from(crate::core::passphrase_strength(&text.to_string()))
     }
 
     pub fn preview_import(&self, path: &QString) {
@@ -949,6 +1059,14 @@ impl qobject::App {
             query: query.to_string(),
             filters: filters_json.to_string(),
         });
+    }
+
+    /// The people the search can filter by (JSON, see `docs/gui-contract.md`).
+    pub fn search_who(&self, query: &QString, accounts_json: &QString) -> QString {
+        super::core().map_or_else(
+            || q("[]"),
+            |c| q(&c.search_who(&query.to_string(), &accounts_json.to_string())),
+        )
     }
 
     pub fn clear_search(&self) {

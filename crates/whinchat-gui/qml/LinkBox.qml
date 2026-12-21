@@ -6,6 +6,9 @@ import eu.whinchat.app
 ColumnLayout {
     id: root
     property string url
+    // Only web and mail addresses go to the system: the page may come from a server, which
+    // could name any other scheme (a local file, a handler of some program).
+    readonly property bool openable: /^(https?|mailto):/i.test(url)
 
     spacing: Theme.s2
 
@@ -32,7 +35,11 @@ ColumnLayout {
             kind: "primary"
             glyph: "arrow-square-out"
             text: App.tr("sign-in-open-page", App.revision)
-            onClicked: Qt.openUrlExternally(root.url)
+            enabled: root.openable
+            onClicked: {
+                if (root.openable)
+                    Qt.openUrlExternally(root.url)
+            }
         }
         CopyButton {
             value: root.url

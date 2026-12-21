@@ -682,6 +682,64 @@ mod network {
     use std::net::TcpListener;
 
     use super::*;
+    use crate::core::netconf::test_net::{FakeResolver, direct, manual, proxy};
+
+    /// Key lookups are made under the network settings and the policy, like every other path:
+    /// the proxy in force is used, `require_proxy` and `deny_hosts` hold, and a mail domain
+    /// that is an address or an internal name reaches nothing.
+    #[tokio::test]
+    async fn lookups_follow_the_proxy_and_the_policy_and_no_internal_target() {
+        let r = FakeResolver {
+            known: vec![
+                ("keys.example.com", "93.184.216.34"),
+                ("wiki.corp", "10.0.0.5"),
+            ],
+            ..FakeResolver::default()
+        };
+        let get = |e: whinchat_plugin_net::Egress, url: &'static str| {
+            let r = &r;
+            async move { fetch::fetch_via(&e, r, &|ip| ip, url.into(), true).await }
+        };
+        let (purl, seen) = proxy();
+        assert_eq!(
+            get(manual(&purl, true), "https://keys.example.com/pks/lookup").await,
+            Err(FetchError::Failed)
+        );
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            ["CONNECT keys.example.com:443 HTTP/1.1"]
+        );
+        assert!(r.asked.lock().unwrap().is_empty(), "the proxy resolves");
+        // The addresses that `wkd_urls` makes of such mail domains.
+        for url in [
+            "https://127.0.0.1/.well-known/openpgpkey/hu/x?l=bob",
+            "https://openpgpkey.127.0.0.1/.well-known/openpgpkey/127.0.0.1/hu/x",
+            "https://wiki.corp/.well-known/openpgpkey/hu/x?l=bob",
+            "https://openpgpkey.wiki.corp/x",
+        ] {
+            for e in [direct(false, &[]), manual(&purl, false)] {
+                assert_eq!(get(e, url).await, Err(FetchError::Failed), "{url}");
+            }
+        }
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            1,
+            "the proxy was asked only once"
+        );
+        // `require_proxy` without a proxy, and a denied host.
+        assert_eq!(
+            get(direct(true, &[]), "https://keys.example.com/x").await,
+            Err(FetchError::Failed)
+        );
+        assert_eq!(
+            get(
+                direct(false, &["keys.example.com"]),
+                "https://keys.example.com/x"
+            )
+            .await,
+            Err(FetchError::Failed)
+        );
+    }
 
     /// A server on loopback that answers every request with `reply(request line)`.
     fn serve(reply: impl Fn(&str) -> Vec<u8> + Send + 'static) -> String {

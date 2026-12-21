@@ -106,7 +106,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   (`MAX_FRAME_BYTES`) ends the connection.
 - The codec is `postcard` (MIT or Apache-2.0): compact and deterministic. It is
   not self-describing, so every change of a wire type, including a type of
-  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 6; version 6 added `ListMembers`, `KeyBackupState`, `EnableKeyBackup` and `RestoreKeyBackup` with the responses `Members`, `KeyBackupState` and `RecoveryKey`; version 5 is the secret broker: the host has no session bus and gets a second inherited descriptor, `--secret-fd`, with a protocol of its own, below; the frames themselves are unchanged. Version 4 added the stepwise sign-in `ContinueSignIn`, answered with `SignInPrompt` or `Account`; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
+  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 8; version 8 added the field `hint` to `SignInPrompt` (Telegram's two-step password hint), the field `format` (`Option<Document>`, the formatted text, see `docs/formatting.md`) to `OutgoingMessage`, the request `EditMessageWith` (an edit that carries an `OutgoingMessage`), the conversation features (`Message` got `mentions_me`, `thread_root` and `poll`; the types `Poll`, `PollOption` and `NewPoll`; the events `PinsChanged` and `PollChanged`; the requests `PinMessage`, `UnpinMessage`, `ListPinned` (answered like `Messages`), `CreatePoll`, `VotePoll`, `ClosePoll` and `SendInThread`), appended the requests `MarkUnread` and `SetMuted` (with the type `MuteSetting`), `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy` and `JoinSpaceRoom` and the responses `SsoOptions`, `Spaces` and `SpaceRooms`, and the optional `voice` field (type `VoiceMeta`: length and waveform) to `AttachmentUpload` (always present in the frame, postcard is not self-describing); version 7 added the new capability fields `rich_text` (type `RichText`), `threads`, `polls`, `pins`, `mute_chats`, `mark_unread`, `voice_messages`, `spaces` and `sso_sign_in`; version 6 added `ListMembers`, `KeyBackupState`, `EnableKeyBackup` and `RestoreKeyBackup` with the responses `Members`, `KeyBackupState` and `RecoveryKey`; version 5 is the secret broker: the host has no session bus and gets a second inherited descriptor, `--secret-fd`, with a protocol of its own, below; the frames themselves are unchanged. Version 4 added the stepwise sign-in `ContinueSignIn`, answered with `SignInPrompt` or `Account`; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
   refuses a peer with another version instead of misreading it.
 - Decoders are total: hostile input gives a `WireError`, never a panic, and
   memory is bounded by the frame limit (a claimed list length is not trusted:
@@ -228,7 +228,10 @@ A supervisor is a `Link` that hands over the stream of the newest process;
   weaker settings than the person chose. (Presence is the service's state and is
   not replayed; the interface sets it again when it sees the reconnect.)
 - The synchronous methods `id`, `capabilities`, `data_sheet` answer from the
-  handshake snapshot; `refresh_static` fetches them again.
+  handshake snapshot (nothing before the first connection);
+  `refresh_static` (the trait's `refresh_capabilities`) fetches them again. The
+  GUI calls it before it reads the capabilities of a fresh instance, after
+  every `Connected` event and after every `set_privacy`.
 
 ## Supervisor
 

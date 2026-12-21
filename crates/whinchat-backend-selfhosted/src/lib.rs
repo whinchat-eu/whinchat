@@ -79,7 +79,9 @@ mod ical;
 mod login;
 mod observe;
 mod ops;
+mod polls;
 mod profile;
+mod rich;
 mod secret;
 mod server;
 mod talk;
@@ -91,6 +93,8 @@ pub mod test_support;
 mod actions_tests;
 #[cfg(test)]
 mod mock;
+#[cfg(test)]
+mod polls_tests;
 #[cfg(test)]
 mod tests;
 
@@ -130,8 +134,13 @@ pub mod fuzzing {
             for m in &list {
                 let _ = (m.is_noise(), render(m));
                 let _ = message_from(m, "token", "me");
+                let _ = (
+                    crate::polls::poll_id_of(m),
+                    crate::polls::poll_id_of_change(m),
+                );
             }
         }
+        let _ = crate::polls::parse_poll(body);
     }
 
     /// Login flow, user data and refusal answers.

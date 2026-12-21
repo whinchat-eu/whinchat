@@ -27,6 +27,7 @@ pub mod net;
 pub mod policy;
 pub mod private_files;
 pub mod private_fs;
+pub mod rich_out;
 // The log redaction lives in its own crate, so the front end uses it without linking this backend.
 pub use whinchat_redact as redact;
 pub mod security;

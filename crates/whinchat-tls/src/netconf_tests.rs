@@ -125,6 +125,7 @@ fn manual(auth: bool) -> NetConf {
             no_proxy: "localhost,.corp.example".into(),
             auth,
         },
+        require_proxy: false,
     }
 }
 
@@ -141,6 +142,7 @@ fn options_round_trip_and_never_carry_credentials() {
     NetConf {
         extra_roots: vec![],
         proxy: ProxyMode::Direct,
+        require_proxy: false,
     }
     .to_options(&mut opts);
     assert_eq!(NetConf::from_options(&opts).proxy, ProxyMode::Direct);
@@ -149,6 +151,7 @@ fn options_round_trip_and_never_carry_credentials() {
     NetConf {
         extra_roots: vec![],
         proxy: ProxyMode::Blocked,
+        require_proxy: false,
     }
     .to_options(&mut opts);
     assert_eq!(NetConf::from_options(&opts).proxy, ProxyMode::Blocked);

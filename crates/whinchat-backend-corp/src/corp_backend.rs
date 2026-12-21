@@ -21,8 +21,8 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, ConnectionState, Conversation,
     ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
-    SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt, sanitize_filename,
+    MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt, sanitize_filename,
 };
 use whinchat_protocol::{Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
 
@@ -392,7 +392,7 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         conversation: conversation.clone(),
         from_me: is_me(&m.sender_mri, me),
         sender: sender_of(&m.sender, &m.sender_mri),
-        text: m.content,
+        text: crate::rich_out::display_text(&m.html, &m.content),
         sent_at_ms: iso_to_ms(&m.timestamp),
         attachments: m.files.iter().map(|n| sanitize_filename(n)).collect(),
         attachment_info: crate::attachments::infos(&m.file_records),
@@ -400,6 +400,7 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         edited: m.actions.edited,
         reply_to: m.actions.reply_to,
         mentions: m.actions.mentions,
+        mentions_me: m.actions.mentions_me,
         ..Default::default()
     }
 }
@@ -473,6 +474,7 @@ pub(crate) fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool
                     attachments: Vec::new(),
                     reply_to: p.quote.as_ref().map(crate::trait_actions::reply_of),
                     mentions,
+                    mentions_me: p.mentions.iter().any(|x| is_me(x, me)),
                     ..Default::default()
                 })
             })
@@ -695,9 +697,13 @@ impl Backend for CorpBackend {
             people_search: true,
             edit_messages: guard.feature_allowed(feature::EDIT),
             delete_messages: guard.feature_allowed(feature::EDIT),
+            // The chat property `alerts`; "marked as unread" stays local (its service form is
+            // a per-message bookmark, not a flag of the chat).
+            mute_chats: true,
             password_sign_in: false,
             device_verification: false,
             key_backup: false,
+            rich_text: whinchat_protocol::RichText::all(),
             ..Capabilities::default()
         }
     }
@@ -820,6 +826,7 @@ impl Backend for CorpBackend {
                         user_code: Some(p.user_code().to_string()),
                         expires_in_secs: p.expires_in_secs(),
                         needs_response: false,
+                        hint: String::new(),
                     };
                     (prompt, Pending::Device(p))
                 }
@@ -836,6 +843,7 @@ impl Backend for CorpBackend {
                         user_code: None,
                         expires_in_secs: None,
                         needs_response: true,
+                        hint: String::new(),
                     };
                     (prompt, Pending::Browser(b))
                 }
@@ -1096,6 +1104,16 @@ impl Backend for CorpBackend {
         self.act_edit(account, conversation, message, text, mentions)
     }
 
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_edit_with(account, conversation, message, edit)
+    }
+
     fn delete_message<'a>(
         &'a self,
         account: &'a AccountId,
@@ -1114,6 +1132,15 @@ impl Backend for CorpBackend {
         action: ReactionAction,
     ) -> BoxFuture<'a, Result<()>> {
         self.act_react(account, conversation, message, emoji, action)
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_set_muted(account, conversation, mute)
     }
 
     fn search_people<'a>(
@@ -1938,6 +1965,7 @@ mod tests {
             .unwrap();
         assert_eq!(e.kind(), ErrorKind::NotFound);
         let up = AttachmentUpload {
+            voice: None,
             name: "a.txt".into(),
             mime: String::new(),
             size: 9,

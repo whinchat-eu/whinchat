@@ -47,6 +47,7 @@ error-policy-locked = Diese Einstellung wird von deiner Organisation verwaltet.
 error-policy-plugins = Deine Organisation erlaubt keine Plugins.
 error-policy-strict = Die Richtlinie deiner Organisation enthält einen Fehler. Bis er behoben ist, lassen sich keine Konten hinzufügen.
 error-policy-quantum = Deine Organisation verlangt quantensichere Verbindungen, und dieser Dienst kann keine aufbauen.
+error-policy-proxy = Deine Organisation verlangt einen Proxy, und diesem Dienst lässt sich keiner mitgeben.
 
 ## OpenPGP: Gründe, warum eine Nachricht nicht gesendet wurde.
 
@@ -64,3 +65,23 @@ error-pgp-too-large = Nicht gesendet: Die Nachricht ist zu lang zum Verschlüsse
 error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfe, ob er eingesteckt und entsperrt ist.
 error-pgp-failed = Nicht gesendet: Die Nachricht ließ sich nicht verschlüsseln.
 error-pgp-files = Dateien werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalte OpenPGP hier aus, um sie zu senden.
+
+# Bilder und Sprachnachrichten: Gründe aus dem Kern (docs/media.md)
+viewer-error-off = für dieses Konto sind keine Dateien verfügbar
+viewer-error-too-large = das Bild ist zu groß
+viewer-error-unavailable = der Dekodierer ist nicht verfügbar
+viewer-error-fetch = die Datei konnte nicht geholt werden
+viewer-error-failed = das Bild konnte nicht dekodiert werden
+viewer-error-unsupported = diese Art von Bild wird nicht unterstützt
+voice-error-off = Sprachnachrichten sind hier nicht verfügbar.
+voice-error-too-long = Die Sprachnachricht ist zu lang.
+voice-error-unavailable = Der Dekodierer ist nicht verfügbar.
+voice-error-fetch = Die Sprachnachricht konnte nicht geholt werden.
+voice-error-encode = Die Aufnahme konnte nicht zum Senden vorbereitet werden.
+voice-error-unsupported = Dieses Audioformat wird nicht unterstützt. Abgespielt wird nur Opus in Ogg.
+voice-error-bad = Die Sprachnachricht ist beschädigt und lässt sich nicht abspielen.
+voice-error-short = Die Aufnahme ist zu kurz.
+voice-error-no-output = Es wurde kein Audioausgang gefunden.
+voice-error-no-input = Es wurde kein Mikrofon gefunden, oder der Zugriff ist nicht erlaubt.
+voice-error-output = Die Audioausgabe ist fehlgeschlagen.
+voice-error-input = Das Mikrofon ist ausgefallen.

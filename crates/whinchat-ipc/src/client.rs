@@ -20,9 +20,10 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities,
     ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event,
-    KeyBackupState, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInOutcome, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
+    KeyBackupState, Member, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage,
+    Person, Presence, PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo,
+    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceRoom, SsoOptions,
+    TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -935,6 +936,10 @@ impl Backend for RemoteBackend {
         lock(&self.shared.statics).0
     }
 
+    fn refresh_capabilities(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(self.refresh_static())
+    }
+
     fn data_sheet(&self) -> DataSheet {
         lock(&self.shared.statics).1.clone()
     }
@@ -1257,6 +1262,21 @@ impl Backend for RemoteBackend {
         }))
     }
 
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::EditMessageWith {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+            edit: edit.clone(),
+        }))
+    }
+
     fn delete_message<'a>(
         &'a self,
         account: &'a AccountId,
@@ -1284,6 +1304,131 @@ impl Backend for RemoteBackend {
             message: message.clone(),
             emoji: emoji.to_string(),
             action,
+        }))
+    }
+
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::MarkUnread {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            unread,
+        }))
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::SetMuted {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            mute,
+        }))
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::SendInThread {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            root: root.clone(),
+            message: message.clone(),
+        }))
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::PinMessage {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+        }))
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::UnpinMessage {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+        }))
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        let limit = 100;
+        let request = Request::ListPinned {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            limit: limit as u64,
+        };
+        Box::pin(self.shared.list(request, limit, |d| match d {
+            Data::Messages(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::CreatePoll {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            poll: poll.clone(),
+        }))
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::VotePoll {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+            options: options.to_vec(),
+        }))
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::ClosePoll {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
         }))
     }
 
@@ -1381,6 +1526,68 @@ impl Backend for RemoteBackend {
         Box::pin(self.shared.unary_as(request, |r| match r {
             Response::Members(v) => Some(v),
             _ => None,
+        }))
+    }
+
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        Box::pin(self.shared.unary_as(Request::SsoOptions, |r| match r {
+            Response::SsoOptions(o) => Some(o),
+            _ => None,
+        }))
+    }
+
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        let request = Request::BeginSsoSignIn {
+            provider: provider.map(str::to_string),
+            redirect: redirect.to_string(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::SignInPrompt(p) => Some(p),
+            _ => None,
+        }))
+    }
+
+    fn list_spaces<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        let request = Request::ListSpaces {
+            account: account.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::Spaces(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn space_hierarchy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        space: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        let request = Request::SpaceHierarchy {
+            account: account.clone(),
+            space: space.clone(),
+            limit: limit as u64,
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::SpaceRooms(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn join_space_room<'a>(
+        &'a self,
+        account: &'a AccountId,
+        room: &'a ConversationId,
+        via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::JoinSpaceRoom {
+            account: account.clone(),
+            room: room.clone(),
+            via: via.to_vec(),
         }))
     }
 

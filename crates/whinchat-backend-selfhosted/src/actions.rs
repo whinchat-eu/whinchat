@@ -27,8 +27,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    AccountId, ConversationId, DataCategory, Error, ErrorKind, Mention, MessageId, OutgoingMessage,
-    Person, ReactionAction, Result,
+    AccountId, ConversationId, DataCategory, Error, ErrorKind, Mention, MessageId, MuteSetting,
+    OutgoingMessage, Person, ReactionAction, Result,
 };
 
 use crate::client::{Inner, Req, Session, lock};
@@ -38,6 +38,7 @@ const CAPABILITIES: &str = "/ocs/v2.php/cloud/capabilities";
 const AUTOCOMPLETE: &str = "/ocs/v2.php/core/autocomplete/get";
 const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
 const REACTION: &str = "/ocs/v2.php/apps/spreed/api/v1/reaction";
+const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
 /// Talk's limit for one message, in characters.
 const MAX_TEXT: usize = 32_000;
 /// The most mentions in one message.
@@ -247,14 +248,14 @@ impl Inner {
 
     /// `Backend::send_message_with`.
     pub async fn send_with(&self, c: &ConversationId, m: &OutgoingMessage) -> Result<()> {
-        if m.is_plain() {
+        if m.is_plain() && m.format.is_none() {
             return self.send_message(c, &m.text).await;
         }
         let t = token(c)?;
         if m.text.trim().is_empty() {
             return Err(Error::new(ErrorKind::InvalidInput, "The message is empty"));
         }
-        let text = wire_text(&m.text, &m.mentions)?;
+        let text = crate::rich::wire_message(m)?;
         if text.chars().count() > MAX_TEXT {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -283,6 +284,22 @@ impl Inner {
         text: &str,
         mentions: &[Mention],
     ) -> Result<()> {
+        let edit = OutgoingMessage {
+            text: text.to_string(),
+            mentions: mentions.to_vec(),
+            ..OutgoingMessage::default()
+        };
+        self.edit_with(c, id, &edit).await
+    }
+
+    /// `Backend::edit_message_with`.
+    pub async fn edit_with(
+        &self,
+        c: &ConversationId,
+        id: &MessageId,
+        edit: &OutgoingMessage,
+    ) -> Result<()> {
+        let text = edit.text.as_str();
         if !self.privacy().feature_enabled(feature::EDIT) {
             return Err(off("Editing messages"));
         }
@@ -291,7 +308,7 @@ impl Inner {
         if text.trim().is_empty() {
             return Err(Error::new(ErrorKind::InvalidInput, "The message is empty"));
         }
-        let text = wire_text(text, mentions)?;
+        let text = crate::rich::wire_message(edit)?;
         if text.chars().count() > MAX_TEXT {
             return Err(Error::new(
                 ErrorKind::InvalidInput,
@@ -407,6 +424,31 @@ impl Inner {
                     "This reaction action is not supported",
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// `Backend::set_muted`: the room's notification level, "never" (3) for a mute and the
+    /// person's default (0, or "always" (1) on a Talk that does not take 0) for no mute.
+    /// Talk has no time for it: `Until` sets "never" and the caller sets it back at the time.
+    pub async fn set_muted(&self, c: &ConversationId, mute: MuteSetting) -> Result<()> {
+        let t = token(c)?;
+        if !self.talk_caps().await?.has("notification-levels") {
+            return Err(unsupported("muting a conversation"));
+        }
+        let level = if mute == MuteSetting::Off { 0 } else { 3 };
+        let path = format!("{ROOMS}/{t}/notify");
+        let post = |level: u8| {
+            self.send(
+                Req::post(&path, "messages", DataCategory::Metadata)
+                    .json(json!({ "level": level })),
+            )
+        };
+        let r = post(level).await?;
+        if level == 0 && r.status == 400 {
+            post(1).await?.ok()?;
+        } else {
+            r.ok()?;
         }
         Ok(())
     }

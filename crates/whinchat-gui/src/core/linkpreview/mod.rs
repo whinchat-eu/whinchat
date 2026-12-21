@@ -69,6 +69,8 @@ pub enum Failure {
     Address,
     /// Too many requests; try again in a minute.
     Limit,
+    /// The proxy setting or the policy stops the connection (nothing was contacted).
+    Proxy,
     /// The decoder is missing or stopped.
     Parser,
     /// The page has nothing to show.
@@ -82,6 +84,7 @@ impl Failure {
             Self::Blocked => "blocked",
             Self::Address => "address",
             Self::Limit => "limit",
+            Self::Proxy => "proxy",
             Self::Parser => "parser",
             Self::Empty => "empty",
         }
@@ -92,6 +95,7 @@ impl Failure {
             Fail::Url => Self::Address,
             Fail::Blocked => Self::Blocked,
             Fail::Limit => Self::Limit,
+            Fail::Proxy => Self::Proxy,
             Fail::TooLarge | Fail::Failed => Self::Fetch,
         }
     }

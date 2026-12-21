@@ -227,6 +227,17 @@ fn main() -> ExitCode {
         eprintln!("whinchat-host: unknown backend");
         return ExitCode::from(2);
     };
+    // TDLib opens its own sockets and ignores the proxy variables: it gets the proxy of the
+    // network settings as a request of its own (fail closed, see `telegram_proxy`).
+    let factory: Box<dyn BackendFactory> =
+        if args.backend == "telegram" && matches!(args.mode, Mode::Serve { .. }) {
+            Box::new(
+                whinchat_backend_telegram::TelegramFactory::new()
+                    .with_proxy(telegram_proxy(&args.options)),
+            )
+        } else {
+            factory
+        };
     match args.mode {
         Mode::ListProfiles => {
             for p in factory.profiles() {
@@ -269,6 +280,31 @@ fn apply_network_settings(options: &BTreeMap<String, String>) {
                 None => std::env::remove_var(name),
             }
         }
+    }
+}
+
+/// What the network settings mean for Telegram's library: `Direct`, an HTTP proxy, or
+/// `Blocked` (a broken setting, an `https` proxy `TDLib` cannot speak to, or a policy that
+/// requires a proxy while none applies): then no client is started.
+#[cfg(unix)]
+fn telegram_proxy(options: &BTreeMap<String, String>) -> whinchat_backend_telegram::ProxyPolicy {
+    use whinchat_backend_telegram::{ProxyPolicy, Secret};
+    use whinchat_tls::netconf::{NetConf, PROXY_SECRET_KEY};
+    let credentials = whinchat_protocol::secrets::Entry::open(PROXY_SECRET_KEY)
+        .and_then(|e| e.get().ok().flatten())
+        .map(whinchat_protocol::secrets::SecretValue::into_string);
+    let env = |name: &str| std::env::var(name).ok();
+    match NetConf::from_options(options).transport_proxy(credentials.as_deref(), &env) {
+        Ok(None) => ProxyPolicy::Direct,
+        Ok(Some(target)) => match target.host_port() {
+            Some((host, port)) => ProxyPolicy::Http {
+                host,
+                port,
+                credentials: target.credentials.map(|(u, p)| (u, Secret::new(p))),
+            },
+            None => ProxyPolicy::Blocked,
+        },
+        Err(_) => ProxyPolicy::Blocked,
     }
 }
 
@@ -433,6 +469,48 @@ mod tests {
             args("--backend corp --list-profiles").unwrap().mode,
             Mode::ListProfiles
         );
+    }
+
+    #[test]
+    fn telegram_gets_the_proxy_of_the_settings_and_never_a_silent_direct_connection() {
+        use whinchat_backend_telegram::ProxyPolicy;
+        let opts = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        assert!(matches!(
+            telegram_proxy(&opts(&[("proxy", "direct")])),
+            ProxyPolicy::Direct
+        ));
+        match telegram_proxy(&opts(&[("proxy", "http://proxy.example.invalid:3128")])) {
+            ProxyPolicy::Http {
+                host,
+                port,
+                credentials,
+            } => {
+                assert_eq!((host.as_str(), port), ("proxy.example.invalid", 3128));
+                assert!(credentials.is_none());
+            }
+            other => panic!("expected an HTTP proxy, got {other:?}"),
+        }
+        // An IPv6 address goes to the library without its brackets.
+        match telegram_proxy(&opts(&[("proxy", "http://[::1]:3128")])) {
+            ProxyPolicy::Http { host, port, .. } => {
+                assert_eq!((host.as_str(), port), ("::1", 3128));
+            }
+            other => panic!("expected an HTTP proxy, got {other:?}"),
+        }
+        // TDLib cannot speak TLS to its proxy; a policy that needs a proxy cannot be met
+        // by "direct"; a broken setting blocks.
+        for o in [
+            opts(&[("proxy", "https://proxy.example.invalid:3128")]),
+            opts(&[("proxy", "direct"), ("require_proxy", "true")]),
+            opts(&[("proxy", "not a url")]),
+        ] {
+            assert!(matches!(telegram_proxy(&o), ProxyPolicy::Blocked), "{o:?}");
+        }
     }
 
     #[test]

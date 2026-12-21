@@ -28,17 +28,35 @@ Rectangle {
     readonly property bool usable: active && !offline && processOk
     readonly property bool ctrlToSend: App.sendMode === "ctrl-enter"
     readonly property alias input: input
+    readonly property alias recorderItem: recorder
+    readonly property alias bar: formatBar
+    readonly property alias previewBox: previewBox
+    readonly property alias note: formatNote
+    readonly property alias formatToggle: formatToggle
     // What the backend of the account offers (an entry of Messaging.capsJson), and the files in flight.
     property var caps: ({})
     property var transfers: []
     readonly property bool canAttach: caps.attachments === true && caps.maxAttachmentBytes > 0
     readonly property bool canMention: caps.mentions === true && caps.peopleSearch === true
+    // The formatting the service of the conversation shows (an entry of `caps`), and what the
+    // text in the field becomes there (`Messaging.formatPreview`).
+    readonly property var richText: caps.richText || ({})
+    readonly property bool canFormat: Object.keys(richText).some(k => richText[k] === true)
+    readonly property bool barShown: canFormat && App.formatBar
+    property bool previewOn: false
+    property var fmt: ({ html: "", plain: "", lost: [], formatted: false })
+    readonly property var lostKinds: fmt.lost || []
+    readonly property string lostText: lostKinds.map(l => App.tr("format-kind-" + l.kind.replace("_", "-"), App.revision)).join(", ")
     // The message that is answered ({id, sender, preview}) or edited, and the people picked for the text.
     property var replyInfo: null
     property string editId: ""
     property string stashedText: ""
     property var picked: []
     signal attachRequested
+    // Up in an empty field: the window edits the person's last message of the conversation.
+    signal editLastRequested
+    // The poll button was used (`caps.polls`).
+    signal pollRequested
     // "Send later": the text, the picked people and the quoted message go to the dialog.
     signal sendLaterRequested(string text, string pickedJson, string replyId)
     signal scheduledListRequested
@@ -130,7 +148,7 @@ Rectangle {
     // The draft of the shown conversation goes to the core, and the one of the new one comes back.
     function swapDraft() {
         if (loadedKey !== "" && !editing)
-            Messaging.saveDraft(loadedAccount, loadedConv, input.text, JSON.stringify(picked), "")
+            Messaging.saveDraft(loadedAccount, loadedConv, input.text, JSON.stringify(picked), replyJson())
         editId = ""
         stashedText = ""
         replyInfo = null
@@ -139,7 +157,14 @@ Rectangle {
         loadedConv = convId
         const d = loadedKey === "" ? null : Util.parseObject(Messaging.draftOf(accountId, convId))
         picked = d && d.picked ? d.picked : []
+        // The quote comes back with its sender and preview (the core keeps them with the draft).
+        const q = d && d.replyTo ? Util.parseObject(d.replyTo) : null
+        replyInfo = q && q.id ? { id: String(q.id), sender: String(q.sender || ""), preview: String(q.preview || "") } : null
         setText(d ? d.text : "")
+    }
+    // The quote as the core keeps it with the draft: `""` for none.
+    function replyJson() {
+        return replyInfo ? JSON.stringify({ id: replyInfo.id, sender: replyInfo.sender, preview: replyInfo.preview }) : ""
     }
     function saveSoon() {
         if (!loading && !editing && loadedKey !== "")
@@ -154,18 +179,110 @@ Rectangle {
         input.insert(input.cursorPosition, text)
         focusInput()
     }
-    // Wraps the selection in a Markdown mark, or inserts the pair and puts the cursor between.
-    function mark(m) {
+    // The text as a quoted block: every line starts with "> " (an empty one with ">"), and the
+    // block ends with a line break so that the answer starts on a line of its own. A very long text is cut.
+    function quoted(text) {
+        const chars = Array.from(String(text).replace(/\r\n?/g, "\n").replace(/\n+$/, ""))
+        const body = chars.slice(0, maxQuote).join("") + (chars.length > maxQuote ? "\u2026" : "")
+        return body.split("\n").map(l => l === "" ? ">" : "> " + l).join("\n") + "\n"
+    }
+    readonly property int maxQuote: 2000
+    // Puts a quoted block at the cursor; the quote bar (the answer to a message) is not touched.
+    function insertQuote(text) {
+        if (!usable || editing || String(text).trim() === "")
+            return
+        const at = input.cursorPosition
+        const lead = at > 0 && input.text.charAt(at - 1) !== "\n" ? "\n" : ""
+        input.insert(at, lead + quoted(text))
+        focusInput()
+    }
+    // Up in an empty field starts editing the last own message (only when the field holds nothing:
+    // no text, no picked person, no quote, no edit under way).
+    function emptyForEdit() {
+        return usable && !editing && replyInfo === null && picked.length === 0 && input.length === 0
+            && !input.inputMethodComposing && !mentionOpen
+    }
+    // Wraps the selection in a pair of marks, or inserts the pair and puts the cursor between.
+    function wrapWith(open, close) {
         const a = input.selectionStart
         const b = input.selectionEnd
         if (a !== b) {
-            input.insert(b, m)
-            input.insert(a, m)
-            input.select(a + m.length, b + m.length)
+            input.insert(b, close)
+            input.insert(a, open)
+            input.select(a + open.length, b + open.length)
         } else {
-            input.insert(input.cursorPosition, m + m)
-            input.cursorPosition -= m.length
+            input.insert(input.cursorPosition, open + close)
+            input.cursorPosition -= close.length
         }
+    }
+    function mark(m) { wrapWith(m, m) }
+    // The lines the selection touches, as [start, end) in the text.
+    function selectedLines() {
+        const t = input.text
+        const a = Math.min(input.selectionStart, input.selectionEnd)
+        const b = Math.max(input.selectionStart, input.selectionEnd)
+        const start = t.lastIndexOf("\n", a - 1) + 1
+        const stop = t.indexOf("\n", b)
+        return { start: start, stop: stop < 0 ? t.length : stop }
+    }
+    // Starts each selected line with a marker, or takes it off when all of them have it.
+    function prefixLines(marker) {
+        const r = selectedLines()
+        const lines = input.text.slice(r.start, r.stop).split("\n")
+        const has = l => (marker === "1. " ? /^\d+\. /.test(l) : l.indexOf(marker) === 0)
+        const strip = l => (marker === "1. " ? l.replace(/^\d+\. /, "") : l.slice(marker.length))
+        const off = lines.every(has)
+        const out = lines.map((l, i) => off ? strip(l) : (marker === "1. " ? (i + 1) + ". " : marker) + l)
+        input.remove(r.start, r.stop)
+        input.insert(r.start, out.join("\n"))
+        input.select(r.start, r.start + out.join("\n").length)
+    }
+    // # to ###: each press makes the heading of the lines one level deeper, the fourth takes it off.
+    function cycleHeading() {
+        const r = selectedLines()
+        const first = input.text.slice(r.start, r.stop).split("\n")[0]
+        const m = /^(#{1,3}) /.exec(first)
+        const next = m ? (m[1].length < 3 ? "#".repeat(m[1].length + 1) + " " : "") : "# "
+        const lines = input.text.slice(r.start, r.stop).split("\n").map(l => next + l.replace(/^#{1,3} /, ""))
+        input.remove(r.start, r.stop)
+        input.insert(r.start, lines.join("\n"))
+    }
+    function formatAction(kind) {
+        switch (kind) {
+        case "bold": mark("**"); break
+        case "italic": mark("*"); break
+        case "underline": wrapWith("<u>", "</u>"); break
+        case "strike": mark("~~"); break
+        case "code": mark("`"); break
+        case "codeBlock": wrapWith("```\n", "\n```"); break
+        case "quote": prefixLines("> "); break
+        case "bullets": prefixLines("- "); break
+        case "numbers": prefixLines("1. "); break
+        case "heading": cycleHeading(); break
+        case "link": linkMark(); break
+        }
+        focusInput()
+    }
+    // [text](address): the selection is the text, the cursor goes where the address is typed.
+    function linkMark() {
+        const a = input.selectionStart
+        const b = input.selectionEnd
+        if (a !== b) {
+            input.insert(b, "]()")
+            input.insert(a, "[")
+            input.cursorPosition = b + 3
+        } else {
+            input.insert(input.cursorPosition, "[]()")
+            input.cursorPosition -= 3
+        }
+    }
+    function formatColor(name) {
+        wrapWith("{color:" + name + "}", "{/color}")
+        focusInput()
+    }
+    function updateFormat() {
+        const t = input.text
+        fmt = t.trim() === "" ? ({ html: "", plain: "", lost: [], formatted: false }) : (Util.parseObject(Messaging.formatPreview(accountId, t)) || ({ html: "", plain: "", lost: [], formatted: false }))
     }
     // Looks for an @word before the cursor and asks the backend for people with that name.
     function updateMention() {
@@ -198,11 +315,12 @@ Rectangle {
         mentionQuery = ""
         Messaging.clearPeople()
     }
+    onReplyInfoChanged: saveSoon()
     onDraftKeyChanged: swapDraft()
     Component.onCompleted: swapDraft()
 
     color: Theme.panel
-    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height + planned.height
+    implicitHeight: row.implicitHeight + 2 * Theme.s3 + hint.height + bar.height + note.height + planned.height + recorder.height + formatArea.height
 
     Rectangle {
         width: parent.width
@@ -229,7 +347,7 @@ Rectangle {
     Timer {
         id: draftTimer
         interval: 600
-        onTriggered: Messaging.saveDraft(root.loadedAccount, root.loadedConv, input.text, JSON.stringify(root.picked), "")
+        onTriggered: Messaging.saveDraft(root.loadedAccount, root.loadedConv, input.text, JSON.stringify(root.picked), root.replyJson())
     }
     Timer {
         id: mentionTimer
@@ -355,12 +473,93 @@ Rectangle {
             }
         }
     }
+    // A voice message is being recorded (VoiceRecorder.qml).
+    VoiceRecorder {
+        id: recorder
+        anchors.top: planned.bottom
+        width: parent.width
+        accountId: root.accountId
+        convId: root.convId
+        usable: root.usable && !root.editing && !root.offline
+    }
+    Timer {
+        id: formatTimer
+        interval: 150
+        onTriggered: root.updateFormat()
+    }
+    onAccountIdChanged: formatTimer.restart()
+    onCapsChanged: formatTimer.restart()
+    // The formatting bar, the preview of the message as the service gets it, and the note about
+    // what it cannot show (the note never blocks sending).
+    Column {
+        id: formatArea
+        objectName: "formatArea"
+        anchors.top: recorder.bottom
+        width: parent.width
+        FormatBar {
+            id: formatBar
+            width: parent.width
+            visible: root.barShown
+            height: visible ? implicitHeight : 0
+            richText: root.richText
+            previewOn: root.previewOn
+            usable: root.usable
+            onAction: kind => root.formatAction(kind)
+            onColorPicked: name => root.formatColor(name)
+            onPreviewToggled: root.previewOn = !root.previewOn
+        }
+        Rectangle {
+            id: previewBox
+            objectName: "formatPreview"
+            width: parent.width - 2 * Theme.s3
+            x: Theme.s3
+            readonly property bool shown: root.previewOn && root.barShown && input.text.trim() !== ""
+            visible: shown
+            height: shown ? previewText.implicitHeight + 2 * Theme.s2 : 0
+            radius: Theme.radiusM
+            color: Theme.card
+            border.color: Theme.line
+            Accessible.role: Accessible.StaticText
+            Accessible.name: App.tr("format-preview-title", App.revision) + ": " + root.fmt.plain
+            Text {
+                id: previewText
+                x: Theme.s3
+                y: Theme.s2
+                width: parent.width - 2 * Theme.s3
+                text: root.fmt.html
+                textFormat: Text.RichText
+                wrapMode: Text.Wrap
+                color: Theme.text
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontBody
+                Accessible.ignored: true
+            }
+        }
+        Item {
+            id: formatNote
+            objectName: "formatNote"
+            width: parent.width
+            readonly property bool shown: root.lostKinds.length > 0 && input.text.trim() !== ""
+            visible: shown
+            height: shown ? formatNoteText.implicitHeight + Theme.s1 : 0
+            Accessible.role: Accessible.StaticText
+            Accessible.name: formatNoteText.text
+            Txt {
+                id: formatNoteText
+                x: Theme.s3
+                width: parent.width - 2 * Theme.s3
+                text: App.trArgs("format-notice", JSON.stringify({ kinds: root.lostText }), App.revision)
+                color: Theme.muted
+                font.pixelSize: Theme.fontSmall
+            }
+        }
+    }
     RowLayout {
         id: row
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.top: planned.bottom
+        anchors.top: formatArea.bottom
         anchors.margins: Theme.s3
         spacing: Theme.s2
 
@@ -371,6 +570,25 @@ Rectangle {
             glyph: "paperclip"
             tip: App.tr("composer-attach", App.revision)
             onClicked: root.attachRequested()
+        }
+        IconButton {
+            objectName: "recordButton"
+            // Only where the backend has voice messages; the microphone opens after the consent text.
+            visible: root.caps.voiceMessages === true && root.canAttach && !root.editing
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable && !recorder.busyElsewhere
+            glyph: "microphone"
+            tip: App.tr("composer-record", App.revision)
+            onClicked: recorder.ask()
+        }
+        IconButton {
+            objectName: "pollButton"
+            visible: root.caps.polls === true && !root.editing
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable
+            glyph: "chart-bar-horizontal"
+            tip: App.tr("poll-create", App.revision)
+            onClicked: root.pollRequested()
         }
         PgpComposerButton {
             Layout.alignment: Qt.AlignBottom
@@ -393,6 +611,18 @@ Rectangle {
             glyph: "clock"
             tip: App.tr("sched-send-later", App.revision)
             onClicked: root.sendLater()
+        }
+        FormatButton {
+            id: formatToggle
+            objectName: "formatToggle"
+            visible: root.canFormat
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable
+            label: ("Aa")
+            tip: App.tr(App.formatBar ? "format-hide" : "format-show", App.revision)
+            checkable: true
+            checked: App.formatBar
+            onClicked: App.setUi("formatBar", App.formatBar ? "false" : "true")
         }
         IconButton {
             id: emojiButton
@@ -446,6 +676,7 @@ Rectangle {
                     enabled: root.usable
                     wrapMode: TextEdit.Wrap
                     selectByMouse: true
+                    persistentSelection: true
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontBody
                     color: Theme.text
@@ -461,8 +692,13 @@ Rectangle {
                     Accessible.description: App.tr(root.ctrlToSend ? "shortcut-send-ctrl-hint" : "composer-send-hint", App.revision)
                     Accessible.role: Accessible.EditableText
                     background: null
-                    onTextChanged: { root.saveSoon(); root.updateMention() }
+                    onTextChanged: { root.saveSoon(); root.updateMention(); formatTimer.restart() }
                     onCursorPositionChanged: root.updateMention()
+                    // Ctrl+Shift+C is code here, not the contacts of the window.
+                    Keys.onShortcutOverride: event => {
+                        if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier) && event.key === Qt.Key_C)
+                            event.accepted = true
+                    }
                     Keys.onPressed: event => {
                         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                         const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
@@ -473,6 +709,11 @@ Rectangle {
                             if (event.key === Qt.Key_Up) { root.mentionIndex = (root.mentionIndex + n - 1) % n; event.accepted = true; return }
                             if ((enter && !ctrl) || event.key === Qt.Key_Tab) { root.pickPerson(root.people[root.mentionIndex]); event.accepted = true; return }
                             if (event.key === Qt.Key_Escape) { root.mentionStart = -1; event.accepted = true; return }
+                        }
+                        if (event.key === Qt.Key_Up && event.modifiers === Qt.NoModifier && root.emptyForEdit()) {
+                            root.editLastRequested()
+                            event.accepted = root.editing
+                            return
                         }
                         if (event.key === Qt.Key_Escape && (root.editing || root.replyInfo !== null)) {
                             root.cancelBar()
@@ -487,7 +728,10 @@ Rectangle {
                         }
                         if (ctrl && !shift && event.key === Qt.Key_B) { root.mark("**"); event.accepted = true; return }
                         if (ctrl && !shift && event.key === Qt.Key_I) { root.mark("*"); event.accepted = true; return }
+                        if (ctrl && !shift && event.key === Qt.Key_U) { root.formatAction("underline"); event.accepted = true; return }
                         if (ctrl && !shift && event.key === Qt.Key_E) { root.mark("`"); event.accepted = true; return }
+                        if (ctrl && shift && event.key === Qt.Key_X) { root.formatAction("strike"); event.accepted = true; return }
+                        if (ctrl && shift && event.key === Qt.Key_C) { root.formatAction("code"); event.accepted = true; return }
                         // Ctrl+Enter sends in both modes; plain Enter only in the default one.
                         if (enter && !input.inputMethodComposing && (ctrl || (!root.ctrlToSend && !shift))) {
                             event.accepted = true

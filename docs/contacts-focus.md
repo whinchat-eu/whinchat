@@ -109,3 +109,4 @@ keywords of 64 characters). Fuzz targets: `gui_alarm_focus` and `contact_book`.
 | Contact book | `contacts.bin`, encrypted | never |
 | Focus profiles, alarm settings | `gui.json` | never (only the chosen status goes out, as when set by hand) |
 | Suggestions | computed in memory | never |
+| Which chats were in windows of their own, and where (ids and numbers only, `docs/windows.md`) | `gui.json` | never |

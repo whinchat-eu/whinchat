@@ -16,8 +16,10 @@ use whinchat_protocol::{
 };
 
 mod calendar;
+mod convo;
 mod files;
 
+use self::convo::{seed_poll, seed_thread, seeded_pins};
 use super::state::now_ms;
 use super::store::{AccountMeta, Area, StoreData};
 
@@ -94,6 +96,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Conv {
     info: Conversation,
     messages: Vec<Message>,
+    /// The pinned messages, oldest pin first (`demo/convo.rs`).
+    pins: Vec<MessageId>,
 }
 
 /// How well a demo account's connection is protected.
@@ -170,6 +174,8 @@ struct Data {
     convs: Vec<Conv>,
     counter: u64,
     policy: SecurityPolicy,
+    /// Events caused by the person's own actions (a poll sent, a vote), told by the stream.
+    outbox: Vec<Event>,
 }
 
 struct Shared {
@@ -228,6 +234,7 @@ impl DemoBackend {
                 convs: make_conversations(spec.name, seed, spec.level),
                 counter: 0,
                 policy: SecurityPolicy::default(),
+                outbox: Vec::new(),
             }),
             calendar: calendar::DemoCalendar::new(spec.kind == AccountKind::Work),
         };
@@ -298,6 +305,37 @@ impl BackendFactory for DemoFactory {
     }
 }
 
+/// The text and mentions the demo shows for something sent: a formatted message keeps its
+/// formatting (as source text, which the interface renders), so the demo shows what the
+/// service would show; a plain one is its text.
+fn shown(message: &OutgoingMessage) -> (String, Vec<Mention>) {
+    let Some(doc) = &message.format else {
+        return (message.text.clone(), message.mentions.clone());
+    };
+    let source = doc.to_source();
+    // The mentions move with their words: each is found again, in order.
+    let chars: Vec<char> = message.text.chars().collect();
+    let mut from = 0;
+    let mut mentions = Vec::new();
+    for m in &message.mentions {
+        let Some(words) = chars.get(m.start..m.start + m.len) else {
+            continue;
+        };
+        let words: String = words.iter().collect();
+        let rest: String = source.chars().skip(from).collect();
+        if let Some(at) = rest.find(&words) {
+            let start = from + rest[..at].chars().count();
+            mentions.push(Mention {
+                start,
+                len: m.len,
+                account_or_user_id: m.account_or_user_id.clone(),
+            });
+            from = start + m.len;
+        }
+    }
+    (source, mentions)
+}
+
 /// Gives a few messages of the second and the fifth conversation what the
 /// message functions show: formatting, a quote, reactions, files, an edited
 /// and a deleted message.
@@ -345,10 +383,24 @@ fn decorate(messages: &mut [Message], index: usize) {
                 "build-logs.zip".to_string(),
             ];
             messages[6].text = "Notes and the logs of the last run.".to_string();
+            messages[9].attachment_info = vec![file("demo-voice")];
+            messages[9].attachments = vec!["voice-message.ogg".to_string()];
+            messages[9].text = String::new();
             messages[7].text = "This line was changed after it was sent.".to_string();
             messages[7].edited = true;
             messages[8].text = String::new();
             messages[8].deleted = true;
+            // Someone names the account: the "@ me" view has something to show.
+            if !messages[9].from_me {
+                messages[9].text = "Could you look at the release notes before noon?".to_string();
+                messages[9].mentions_me = true;
+            }
+            messages[1].text = "# Plan for Friday\n\
+                - **Build** the release, ~~skip~~ *check* the notes\n\
+                - <u>Underlined</u> and {color:green}green{/color} on the first two accounts only\n\
+                > A quote from the notes\n\
+                1. Tag it\n2. Announce it"
+                .to_string();
         }
         4 => {
             messages[3].text = "@Demo Bravo can you take the notes today?".to_string();
@@ -424,6 +476,12 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                 .collect();
             let mut messages = messages;
             decorate(&mut messages, i);
+            if i == 4 {
+                seed_thread(&mut messages);
+            }
+            if i == 2 {
+                seed_poll(&mut messages);
+            }
             let latest = messages.last();
             Conv {
                 info: Conversation {
@@ -435,6 +493,7 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                     muted,
                     unread: [0, 0, 2, 0, 0, 1, 0, 0][i % 8],
                 },
+                pins: seeded_pins(&messages, i),
                 messages,
             }
         })
@@ -478,6 +537,9 @@ impl Shared {
             attachments: true,
             replies: true,
             mentions: true,
+            pins: true,
+            threads: true,
+            polls: true,
             people_search: true,
             // The unprotected demo account cannot change what it sent, so the
             // interface shows how it hides those functions.
@@ -488,6 +550,25 @@ impl Shared {
             typing_indicator: true,
             presence: true,
             link_previews: true,
+            // The unprotected demo account keeps both on this side only, to show the
+            // interface's "only on this computer" notes.
+            mute_chats: self.level != DemoLevel::Unprotected,
+            mark_unread: self.level != DemoLevel::Unprotected,
+            // A recording is sent as a voice message; the demo plays and hears nothing real.
+            voice_messages: true,
+            rich_text: match self.level {
+                DemoLevel::Quantum => whinchat_protocol::RichText::all(),
+                // Like a chat service with a small set: marks, code and links only.
+                DemoLevel::Encrypted => whinchat_protocol::RichText {
+                    bold: true,
+                    italic: true,
+                    code: true,
+                    links: true,
+                    ..whinchat_protocol::RichText::default()
+                },
+                // No formatting at all: everything is sent as plain text.
+                DemoLevel::Unprotected => whinchat_protocol::RichText::default(),
+            },
             ..Capabilities::default()
         }
     }
@@ -798,9 +879,23 @@ fn event_stream(shared: Arc<Shared>) -> BoxStream<'static, Event> {
                 if let Some(event) = queue.pop_front() {
                     return Some((event, (shared, queue, tick)));
                 }
-                tokio::time::sleep(shared.event_every).await;
-                tick += 1;
-                queue.extend(shared.tick_events(tick));
+                // Own actions are told at once; the rest of the pace is the tick's.
+                let mut waited = Duration::ZERO;
+                let own = loop {
+                    let step = (shared.event_every - waited).min(Duration::from_millis(50));
+                    tokio::time::sleep(step).await;
+                    waited += step;
+                    let own = std::mem::take(&mut lock(&shared.data).outbox);
+                    if !own.is_empty() || waited >= shared.event_every {
+                        break own;
+                    }
+                };
+                if own.is_empty() {
+                    tick += 1;
+                    queue.extend(shared.tick_events(tick));
+                } else {
+                    queue.extend(own);
+                }
             }
         },
     ))
@@ -933,6 +1028,7 @@ impl Backend for DemoBackend {
                 user_code: (!browser).then(|| "DEMO-4F7K".to_string()),
                 expires_in_secs: Some(900),
                 needs_response: browser,
+                hint: String::new(),
             })
         })
     }
@@ -1048,8 +1144,7 @@ impl Backend for DemoBackend {
                 return Err(Error::new(ErrorKind::InvalidInput, "empty message"));
             }
             self.shared.push_own(conversation, |m, quoted| {
-                m.text.clone_from(&message.text);
-                m.mentions.clone_from(&message.mentions);
+                (m.text, m.mentions) = shown(message);
                 m.reply_to = message.reply_to.as_ref().map(|id| {
                     let q = quoted.iter().find(|q| q.id == *id);
                     ReplyRef {
@@ -1064,14 +1159,32 @@ impl Backend for DemoBackend {
 
     fn edit_message<'a>(
         &'a self,
-        _account: &'a AccountId,
+        account: &'a AccountId,
         conversation: &'a ConversationId,
         message: &'a MessageId,
         text: &'a str,
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
+        let edit = OutgoingMessage {
+            text: text.to_string(),
+            mentions: mentions.to_vec(),
+            ..OutgoingMessage::default()
+        };
         Box::pin(async move {
-            if text.trim().is_empty() {
+            self.edit_message_with(account, conversation, message, &edit)
+                .await
+        })
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if edit.text.trim().is_empty() {
                 return Err(Error::new(ErrorKind::InvalidInput, "empty message"));
             }
             let mut d = lock(&self.shared.data);
@@ -1080,8 +1193,7 @@ impl Backend for DemoBackend {
             if !m.from_me {
                 return Err(Error::new(ErrorKind::PermissionDenied, "not your message"));
             }
-            m.text = text.to_string();
-            m.mentions = mentions.to_vec();
+            (m.text, m.mentions) = shown(edit);
             m.edited = true;
             Ok(())
         })
@@ -1142,6 +1254,70 @@ impl Backend for DemoBackend {
         })
     }
 
+    fn create_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a whinchat_protocol::NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.create_poll(conversation, poll) })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.vote_poll(conversation, message, options) })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.close_poll(conversation, message) })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.pin(conversation, message, true) })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.pin(conversation, message, false) })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move { self.shared.pinned(conversation) })
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.send_in_thread(conversation, root, message) })
+    }
+
     fn search_people<'a>(
         &'a self,
         _account: &'a AccountId,
@@ -1193,12 +1369,22 @@ impl Backend for DemoBackend {
                     d.counter
                 };
                 m.attachments = vec![upload.name.clone()];
+                // A voice message plays the demo's tone again; other files are invented text.
+                let voice = upload.voice.is_some();
                 m.attachment_info = vec![Attachment {
-                    id: AttachmentId(format!("demo-sent-{n}")),
+                    id: AttachmentId(if voice {
+                        "demo-voice".to_string()
+                    } else {
+                        format!("demo-sent-{n}")
+                    }),
                     name: upload.name.clone(),
                     mime: upload.mime.clone(),
                     size: Some(upload.size),
-                    kind: whinchat_protocol::AttachmentKind::Other,
+                    kind: if voice {
+                        whinchat_protocol::AttachmentKind::Audio
+                    } else {
+                        whinchat_protocol::AttachmentKind::Other
+                    },
                     thumbnail_available: false,
                 }];
             })
@@ -1244,6 +1430,44 @@ impl Backend for DemoBackend {
             Shared::require_sign_in(&d)?;
             if let Some(c) = d.convs.iter_mut().find(|c| c.info.id == *conversation) {
                 c.info.unread = 0;
+            }
+            Ok(())
+        })
+    }
+
+    fn mark_unread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if !self.shared.capabilities().mark_unread {
+                return Err(Error::new(ErrorKind::Unsupported, "no mark as unread"));
+            }
+            let mut d = lock(&self.shared.data);
+            Shared::require_sign_in(&d)?;
+            if let Some(c) = d.convs.iter_mut().find(|c| c.info.id == *conversation) {
+                c.info.unread = if unread { c.info.unread.max(1) } else { 0 };
+            }
+            Ok(())
+        })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: whinchat_protocol::MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if !self.shared.capabilities().mute_chats {
+                return Err(Error::new(ErrorKind::Unsupported, "no mute"));
+            }
+            let mut d = lock(&self.shared.data);
+            Shared::require_sign_in(&d)?;
+            if let Some(c) = d.convs.iter_mut().find(|c| c.info.id == *conversation) {
+                c.info.muted = mute != whinchat_protocol::MuteSetting::Off;
             }
             Ok(())
         })
@@ -1335,6 +1559,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mark_unread_and_mute_work_where_the_account_offers_them() {
+        let b = demo();
+        assert!(b.capabilities().mark_unread && b.capabilities().mute_chats);
+        let c = b.conversations(&acct(), 8).await.unwrap().remove(0).id;
+        b.mark_unread(&acct(), &c, true).await.unwrap();
+        b.set_muted(&acct(), &c, whinchat_protocol::MuteSetting::Forever)
+            .await
+            .unwrap();
+        let row = b
+            .conversations(&acct(), 8)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|x| x.id == c)
+            .unwrap();
+        assert!(row.unread >= 1 && row.muted);
+        b.set_muted(&acct(), &c, whinchat_protocol::MuteSetting::Off)
+            .await
+            .unwrap();
+        assert!(
+            !b.conversations(&acct(), 8)
+                .await
+                .unwrap()
+                .iter()
+                .any(|x| x.id == c && x.muted)
+        );
+    }
+
+    #[tokio::test]
     async fn every_conversation_has_10_to_30_messages_oldest_first() {
         let b = demo();
         for c in b.conversations(&acct(), 50).await.unwrap() {
@@ -1364,6 +1617,44 @@ mod tests {
             b.send_message(&acct(), &c, "  ").await.unwrap_err().kind(),
             ErrorKind::InvalidInput
         );
+    }
+
+    #[test]
+    fn the_accounts_differ_in_formatting() {
+        let f = DemoFactory;
+        let caps: Vec<_> = f
+            .profiles()
+            .iter()
+            .map(|p| f.create(p).unwrap().capabilities().rich_text)
+            .collect();
+        assert_eq!(caps[0], whinchat_protocol::RichText::all());
+        assert!(caps[1].bold && caps[1].links && !caps[1].underline && !caps[1].color);
+        assert_eq!(caps[2], whinchat_protocol::RichText::default());
+    }
+
+    #[tokio::test]
+    async fn a_formatted_message_and_its_edit_keep_their_formatting() {
+        let b = demo();
+        let c = b.conversations(&acct(), 1).await.unwrap().remove(0).id;
+        let source = "**bold** and <u>under</u>";
+        let doc = whinchat_protocol::richtext::Document::parse(source, &[], false);
+        let msg = OutgoingMessage {
+            text: doc.to_plain(),
+            format: Some(doc),
+            ..OutgoingMessage::default()
+        };
+        b.send_message_with(&acct(), &c, &msg).await.unwrap();
+        let last = b.messages(&acct(), &c, 100).await.unwrap().pop().unwrap();
+        assert_eq!(last.text, source);
+        let edit = OutgoingMessage {
+            text: "now plain".to_string(),
+            ..OutgoingMessage::default()
+        };
+        b.edit_message_with(&acct(), &c, &last.id, &edit)
+            .await
+            .unwrap();
+        let last = b.messages(&acct(), &c, 100).await.unwrap().pop().unwrap();
+        assert!(last.edited && last.text == "now plain");
     }
 
     #[tokio::test]

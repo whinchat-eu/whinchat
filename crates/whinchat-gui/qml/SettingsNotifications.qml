@@ -44,7 +44,7 @@ SettingsPage {
             spacing: Theme.s2
             Txt {
                 text: root.paused
-                    ? App.trArgs("notify-paused-until", JSON.stringify({ time: Qt.formatTime(new Date(Notifications.pausedUntilMs), Locale.ShortFormat) }), App.revision)
+                    ? App.trArgs("notify-paused-until", JSON.stringify({ time: Util.clockTime(Notifications.pausedUntilMs) }), App.revision)
                     : App.tr("notify-pause", App.revision)
                 font.bold: true
                 Layout.fillWidth: true
@@ -90,6 +90,10 @@ SettingsPage {
             areaName: model.name
             prefs: root.prefs
         }
+    }
+
+    MuteList {
+        Layout.fillWidth: true
     }
 
     Txt {

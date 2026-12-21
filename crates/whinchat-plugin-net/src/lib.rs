@@ -6,7 +6,9 @@
 //! 1. The URL: https, port 443, no credentials, no IP literal, and a host that is exactly one
 //!    of the hosts the user granted (`whinchat_plugins::host::check_url`).
 //! 2. A limit per plugin: requests per minute and requests under way.
-//! 3. The name is resolved here ([`Resolve`]). **Every** address of the answer must be a
+//! 3. (With a proxy configured the order changes: the name is checked, not resolved, and the
+//!    proxy resolves it. See [`egress`] and `docs/enterprise.md`, "Proxy and SSRF".)
+//!    The name is resolved here ([`Resolve`]). **Every** address of the answer must be a
 //!    public one ([`addr::is_public`]); one blocked address in the set refuses the request
 //!    (an attacker's name that also lists `127.0.0.1` is not "mostly fine").
 //! 4. The connection goes to the checked addresses and nowhere else (pinned: the client is
@@ -40,11 +42,13 @@
 //! ```
 
 pub mod addr;
+pub mod egress;
 pub mod limits;
 pub mod open;
 mod provider;
 pub mod redirect;
 
+pub use egress::{Egress, PathStatus, Refusal, Rules, Via};
 pub use limits::Limits;
 pub use open::{Fetched, Kind, MAX_PAGE_BYTES, MAX_PICTURE_BYTES};
 pub use provider::{

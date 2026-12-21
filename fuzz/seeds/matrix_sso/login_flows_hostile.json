@@ -1,0 +1,1 @@
+{"flows":[{"type":"m.login.sso","identity_providers":[{"id":"../../x","name":"a"},{"id":"a b","name":"b"},{"id":"ok.id","name":"\u0007\u202e"},{"id":"..","name":"d"}]},5,null]}

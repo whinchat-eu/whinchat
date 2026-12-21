@@ -184,6 +184,7 @@ pub fn prepare_upload(
         }
         return Ok(Prepared {
             upload: AttachmentUpload {
+                voice: None,
                 name,
                 mime,
                 size,
@@ -222,6 +223,7 @@ pub fn prepare_upload(
     }
     Ok(Prepared {
         upload: AttachmentUpload {
+            voice: None,
             name,
             mime,
             size,
@@ -255,6 +257,7 @@ pub fn prepare_from(
         }
         return Ok(Prepared {
             upload: AttachmentUpload {
+                voice: None,
                 name,
                 mime,
                 size,
@@ -281,6 +284,7 @@ pub fn prepare_from(
     }
     Ok(Prepared {
         upload: AttachmentUpload {
+            voice: None,
             name,
             mime,
             size,

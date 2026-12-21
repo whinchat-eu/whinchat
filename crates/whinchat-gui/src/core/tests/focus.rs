@@ -216,6 +216,38 @@ async fn a_scheduled_profile_starts_and_ends_with_the_clock() {
 }
 
 #[tokio::test]
+async fn an_alarm_keyword_matches_the_text_not_the_source_syntax() {
+    let r = rig("focus-alarm-plain", &["p1"]).await;
+    focus(&r, FocusCommand::SetAlarmEnabled(true));
+    for text in ["server_down", "[URGENT]", "please confirm"] {
+        focus(
+            &r,
+            FocusCommand::AddKeyword {
+                text: text.into(),
+                whole_word: false,
+            },
+        );
+    }
+    r.h.send(Command::Notify(NotifyCommand::Pause("1h".into())));
+    r.h.idle().await;
+    let fake = r.factory.fake("p1");
+    for (i, text) in [
+        r"**server\_down** in prod",
+        r"\[URGENT\] call me",
+        "please **confirm** it",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        r.clock.advance(60_000);
+        let before = r.sink.calls();
+        fake.emit(incoming("c2", &format!("k{i}"), text));
+        until_ok(&format!("alarm for {text}"), || r.sink.calls() > before).await;
+        assert!(r.sink.sent()[0].title.starts_with("Alarm: "), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn the_alarm_breaks_through_a_pause_and_a_focus_profile_but_not_policy_none() {
     let r = rig("focus-alarm", &["p1"]).await;
     focus(&r, FocusCommand::SetAlarmEnabled(true));

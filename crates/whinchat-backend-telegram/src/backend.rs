@@ -11,8 +11,8 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
     DataFlow, DataSheet, Error, ErrorKind, Event, MAX_ATTACHMENT_BYTES, Mention, Message,
-    MessageId, OutgoingMessage, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
+    MessageId, MuteSetting, NewPoll, OutgoingMessage, Presence, PrivacySettings, ReactionAction,
+    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, option,
 };
 
 use crate::core::{Core, Env, Timing};
@@ -75,6 +75,7 @@ fn system_env(profile: &str) -> Env {
         key_store: secret::database_key_store(profile),
         root: profile::default_root(),
         timing: Timing::default(),
+        proxy: None,
     }
 }
 
@@ -116,13 +117,21 @@ impl Backend for TelegramBackend {
             read_receipts: true,
             replies: true,
             mentions: true,
+            pins: true,
+            polls: true,
             reactions: privacy.feature_enabled(feature::REACTIONS),
             edit_messages: privacy.feature_enabled(feature::EDIT),
             delete_messages: privacy.feature_enabled(feature::EDIT),
             stepwise_sign_in: true,
+            rich_text: crate::rich::TELEGRAM_RICH_TEXT,
+            // EXPERIMENTAL, never run against a real TDLib.
+            mark_unread: true,
+            mute_chats: true,
             // EXPERIMENTAL, never run against a real TDLib.
             attachments: files,
             max_attachment_bytes: if files { MAX_ATTACHMENT_BYTES } else { 0 },
+            // A recording goes out as a voice note (`inputMessageVoiceNote`); EXPERIMENTAL like the rest.
+            voice_messages: files,
             // Not offered: people search, typing, own presence, link previews, calendar, calls.
             ..Capabilities::default()
         }
@@ -264,10 +273,23 @@ impl Backend for TelegramBackend {
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
         let core = self.core.clone();
-        Box::pin(async move {
-            core.edit(account, conversation, message, text, mentions)
-                .await
-        })
+        let edit = OutgoingMessage {
+            text: text.to_string(),
+            mentions: mentions.to_vec(),
+            ..OutgoingMessage::default()
+        };
+        Box::pin(async move { core.edit(account, conversation, message, &edit).await })
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.edit(account, conversation, message, edit).await })
     }
 
     fn delete_message<'a>(
@@ -295,6 +317,69 @@ impl Backend for TelegramBackend {
         })
     }
 
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.pin(account, conversation, message, true).await })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.pin(account, conversation, message, false).await })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.pinned(account, conversation).await })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.create_poll(account, conversation, poll).await })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            core.vote_poll(account, conversation, message, options)
+                .await
+        })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.close_poll(account, conversation, message).await })
+    }
+
     fn mark_read<'a>(
         &'a self,
         account: &'a AccountId,
@@ -302,6 +387,26 @@ impl Backend for TelegramBackend {
     ) -> BoxFuture<'a, Result<()>> {
         let core = self.core.clone();
         Box::pin(async move { core.mark_read(account, conversation).await })
+    }
+
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.mark_unread(account, conversation, unread).await })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        let core = self.core.clone();
+        Box::pin(async move { core.set_muted(account, conversation, mute).await })
     }
 
     fn presence<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
@@ -410,6 +515,7 @@ impl Backend for TelegramBackend {
 /// Creates [`TelegramBackend`]s.
 pub struct TelegramFactory {
     env: Box<dyn Fn(&str) -> Env + Send + Sync>,
+    proxy: Option<crate::proxy::ProxyPolicy>,
 }
 
 impl Default for TelegramFactory {
@@ -422,12 +528,24 @@ impl TelegramFactory {
     pub fn new() -> Self {
         Self {
             env: Box::new(system_env),
+            proxy: None,
         }
+    }
+
+    /// Routes every account of this factory through TDLib's own proxy setting
+    /// (`apply_proxy`); without it TDLib's setting is left as it is.
+    #[must_use]
+    pub fn with_proxy(mut self, proxy: crate::proxy::ProxyPolicy) -> Self {
+        self.proxy = Some(proxy);
+        self
     }
 
     #[cfg(test)]
     pub(crate) fn with_env(env: impl Fn(&str) -> Env + Send + Sync + 'static) -> Self {
-        Self { env: Box::new(env) }
+        Self {
+            env: Box::new(env),
+            proxy: None,
+        }
     }
 }
 
@@ -445,9 +563,13 @@ impl BackendFactory for TelegramFactory {
         profile: &str,
         options: &BTreeMap<String, String>,
     ) -> Result<Arc<dyn Backend>> {
+        let mut env = (self.env)(profile);
+        if self.proxy.is_some() {
+            env.proxy.clone_from(&self.proxy);
+        }
         Ok(Arc::new(TelegramBackend::with_env(
             profile,
-            (self.env)(profile),
+            env,
             option::policy(options),
         )?))
     }

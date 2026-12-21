@@ -50,6 +50,7 @@ error-policy-locked = Ce réglage est géré par ton organisation.
 error-policy-plugins = Ton organisation n'autorise pas les modules externes.
 error-policy-strict = La politique de ton organisation contient une erreur. Aucun compte ne peut être ajouté tant qu'elle n'est pas corrigée.
 error-policy-quantum = Ton organisation exige des connexions résistantes aux ordinateurs quantiques, et ce service ne peut pas en établir.
+error-policy-proxy = Ton organisation exige un proxy, et on ne peut pas en donner un à ce service.
 
 ## Machine translated: OpenPGP, raisons pour lesquelles un message n'a pas été envoyé.
 
@@ -67,3 +68,23 @@ error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré
 error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifie qu'il est branché et déverrouillé.
 error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.
 error-pgp-files = Les fichiers ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactive OpenPGP ici pour l'envoyer.
+
+## Machine translated: Images et messages vocaux : motifs du noyau (docs/media.md)
+viewer-error-off = les fichiers ne sont pas disponibles pour ce compte
+viewer-error-too-large = l'image est trop grande
+viewer-error-unavailable = le décodeur n'est pas disponible
+viewer-error-fetch = le fichier n'a pas pu être récupéré
+viewer-error-failed = l'image n'a pas pu être décodée
+viewer-error-unsupported = ce type d'image n'est pas pris en charge
+voice-error-off = Les messages vocaux ne sont pas disponibles ici.
+voice-error-too-long = Le message vocal est trop long.
+voice-error-unavailable = Le décodeur n'est pas disponible.
+voice-error-fetch = Le message vocal n'a pas pu être récupéré.
+voice-error-encode = L'enregistrement n'a pas pu être préparé pour l'envoi.
+voice-error-unsupported = Ce format audio n'est pas pris en charge. Seul Opus dans Ogg peut être lu.
+voice-error-bad = Le message vocal est endommagé et ne peut pas être lu.
+voice-error-short = L'enregistrement est trop court.
+voice-error-no-output = Aucune sortie audio trouvée.
+voice-error-no-input = Aucun microphone trouvé, ou l'accès n'est pas autorisé.
+voice-error-output = La sortie audio a échoué.
+voice-error-input = Le microphone a échoué.

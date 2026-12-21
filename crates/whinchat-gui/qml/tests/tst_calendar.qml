@@ -563,6 +563,16 @@ Item {
             tryCompare(help, "opened", true)
             verify(named(help.contentItem, "Ctrl+Shift+K").length > 0)
         }
+        function test_the_list_has_the_message_viewer_and_panic_keys() {
+            const help = createTemporaryObject(helpComp, this)
+            const heads = help.groups.map(g => g.head)
+            verify(heads.indexOf("Messages") >= 0, heads.join())
+            verify(heads.indexOf("Pictures and voice messages") >= 0)
+            const keys = help.groups.reduce((a, g) => a.concat(g.items.map(i => i.keys)), [])
+            verify(keys.indexOf("Ctrl+Up / Ctrl+Down") >= 0)
+            verify(keys.indexOf("0 / 1") >= 0)
+            verify(keys.indexOf(Privacy.panicShortcut) >= 0, "the panic key as set")
+        }
         Component { id: helpComp; ShortcutHelp {} }
     }
 }

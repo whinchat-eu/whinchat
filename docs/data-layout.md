@@ -9,6 +9,10 @@ and `$XDG_DATA_HOME/whinchat`.
 | Backend | Folder per profile | What is in it |
 |---|---|---|
 | Corporate | `<config>/profiles/<p>` (the first account: `<config>` itself) | configuration, staging, caches of the backend |
+| (all) | `<config>/mentions-seen.json` beside the drafts file | the "@ me" view's seen marks: account keys, conversation ids and times, never a text or a name (`docs/conversations.md`) |
+| (all) | `<config>/gui.json`, key `comfort` | mutes on this computer (conversation key and end time, and whether the service holds the mute too; one that has ended but not yet been taken back on the service stays, expired, until it was), conversations marked as unread, the emoji used last. Bounded: 500 mutes and 500 marks; the file is read up to 2 MiB. Local only: not in the settings export, removed by "Delete all local data" and, per account, when the account is removed (`docs/comfort.md`) |
+| (all) | `<config>/gui.json`, key `windows` | which conversations are open in windows of their own and where: account and conversation ids and numbers only, at most 32 entries, never a title or a text. Local only; removed like the key above (`docs/windows.md`) |
+| (all) | `<config>/drafts.bin` (sealed), the `reply_to` of a draft | the quoted message of an unsent reply as a small JSON text (`{"id","sender","preview"}`, at most 2 KiB; a longer one is dropped, not cut). It holds a sender name and a preview of a message, so it is sealed like the draft text and goes with it |
 | Talk | `<config>/talk/<p>` | `profile.json` (server address, no secret), `staging/` |
 | Matrix | `<config>/matrix/<p>` and `<data>/matrix/<p>` | `profile.json` (server address, no secret); the encrypted SDK store, `staging/` |
 | Telegram | `<data>/telegram/<p>` | `profile.json` (marker, no secret), `db/` (TDLib's encrypted database and files), `staging/` |

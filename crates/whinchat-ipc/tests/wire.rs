@@ -6,6 +6,7 @@ use whinchat_ipc::wire::{
     CHUNK_ITEMS, Data, Frame, Hello, MAX_FRAME_BYTES, Redacted, Request, Response, WIRE_VERSION,
     Welcome, WireError, WireEvent, decode_frame, decode_message, encode_frame,
 };
+use whinchat_protocol::richtext::Document;
 use whinchat_protocol::*;
 
 fn acc() -> AccountId {
@@ -36,6 +37,7 @@ fn prompt() -> SignInPrompt {
         user_code: Some("X".into()),
         expires_in_secs: Some(60),
         needs_response: true,
+        hint: String::new(),
     }
 }
 fn message() -> Message {
@@ -58,6 +60,19 @@ fn message() -> Message {
             len: 2,
             account_or_user_id: acc(),
         }],
+        mentions_me: true,
+        thread_root: Some(MessageId("root".into())),
+        poll: Some(Poll {
+            question: "q".into(),
+            options: vec![PollOption {
+                id: "1".into(),
+                text: "a".into(),
+                votes: 1,
+                mine: false,
+            }],
+            multiple: false,
+            closed: false,
+        }),
         attachment_info: vec![Attachment {
             id: att(),
             name: "n".into(),
@@ -108,8 +123,22 @@ fn security() -> SecurityInfo {
 }
 fn upload() -> AttachmentUpload {
     AttachmentUpload {
+        voice: None,
         name: "f".into(),
         mime: String::new(),
+        size: 3,
+        bytes_source: AttachmentSource::Inline(vec![1, 2, 3]),
+    }
+}
+/// A recording: the same file with the length and waveform of a voice message.
+fn voice_upload() -> AttachmentUpload {
+    AttachmentUpload {
+        voice: Some(whinchat_protocol::VoiceMeta {
+            duration_ms: 4200,
+            waveform: vec![0, 10, 255],
+        }),
+        name: "voice-message.ogg".into(),
+        mime: "audio/ogg".into(),
         size: 3,
         bytes_source: AttachmentSource::Inline(vec![1, 2, 3]),
     }
@@ -199,6 +228,11 @@ fn requests() -> Vec<Request> {
             conversation: c.clone(),
             upload: upload(),
         },
+        Request::SendAttachment {
+            account: a.clone(),
+            conversation: c.clone(),
+            upload: voice_upload(),
+        },
         Request::FetchAttachment {
             account: a.clone(),
             conversation: c.clone(),
@@ -218,6 +252,21 @@ fn requests() -> Vec<Request> {
                 text: "t".into(),
                 reply_to: Some(m.clone()),
                 mentions: Vec::new(),
+                format: Some(Document::parse(
+                    "**b** [l](https://example.invalid/)",
+                    &[],
+                    false,
+                )),
+            },
+        },
+        Request::EditMessageWith {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+            edit: OutgoingMessage {
+                text: "e".into(),
+                format: Some(Document::parse("# e", &[], false)),
+                ..OutgoingMessage::default()
             },
         },
         Request::EditMessage {
@@ -235,7 +284,7 @@ fn requests() -> Vec<Request> {
         Request::React {
             account: a.clone(),
             conversation: c.clone(),
-            message: m,
+            message: m.clone(),
             emoji: "+".into(),
             action: ReactionAction::Remove,
         },
@@ -292,7 +341,7 @@ fn requests() -> Vec<Request> {
             event: cal_event(),
         },
         Request::DeleteEvent {
-            account: a,
+            account: a.clone(),
             calendar: CalendarId("k".into()),
             event: CalendarEventId("e".into()),
             etag: None,
@@ -306,6 +355,78 @@ fn requests() -> Vec<Request> {
             profile: "p".into(),
         },
         Request::FactoryProfiles,
+        Request::MarkUnread {
+            account: a.clone(),
+            conversation: c.clone(),
+            unread: true,
+        },
+        Request::SetMuted {
+            account: a.clone(),
+            conversation: c.clone(),
+            mute: MuteSetting::Until(9),
+        },
+        Request::SsoOptions,
+        Request::BeginSsoSignIn {
+            provider: Some("oidc-demo".into()),
+            redirect: "http://127.0.0.1:1/x".into(),
+        },
+        Request::ListSpaces { account: a.clone() },
+        Request::SpaceHierarchy {
+            account: a.clone(),
+            space: ConversationId("!s:example.invalid".into()),
+            limit: 50,
+        },
+        Request::JoinSpaceRoom {
+            account: a.clone(),
+            room: ConversationId("!r:example.invalid".into()),
+            via: vec!["example.invalid".into()],
+        },
+        Request::PinMessage {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Request::UnpinMessage {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Request::ListPinned {
+            account: a.clone(),
+            conversation: c.clone(),
+            limit: 50,
+        },
+        Request::CreatePoll {
+            account: a.clone(),
+            conversation: c.clone(),
+            poll: NewPoll {
+                question: "q".into(),
+                options: vec!["a".into(), "b".into()],
+                multiple: true,
+            },
+        },
+        Request::VotePoll {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+            options: vec!["1".into()],
+        },
+        Request::ClosePoll {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Request::SendInThread {
+            account: a,
+            conversation: c,
+            root: m,
+            message: OutgoingMessage {
+                text: "t".into(),
+                reply_to: None,
+                mentions: vec![Mention::default()],
+                format: None,
+            },
+        },
     ]
 }
 
@@ -338,6 +459,7 @@ fn request_name(r: &Request) -> &'static str {
         FetchThumbnail { .. } => "FetchThumbnail",
         SendMessageWith { .. } => "SendMessageWith",
         EditMessage { .. } => "EditMessage",
+        EditMessageWith { .. } => "EditMessageWith",
         DeleteMessage { .. } => "DeleteMessage",
         React { .. } => "React",
         SearchPeople { .. } => "SearchPeople",
@@ -359,6 +481,20 @@ fn request_name(r: &Request) -> &'static str {
         FactoryCreate { .. } => "FactoryCreate",
         FactoryRemoveProfile { .. } => "FactoryRemoveProfile",
         FactoryProfiles => "FactoryProfiles",
+        MarkUnread { .. } => "MarkUnread",
+        SetMuted { .. } => "SetMuted",
+        SsoOptions => "SsoOptions",
+        BeginSsoSignIn { .. } => "BeginSsoSignIn",
+        ListSpaces { .. } => "ListSpaces",
+        SpaceHierarchy { .. } => "SpaceHierarchy",
+        JoinSpaceRoom { .. } => "JoinSpaceRoom",
+        PinMessage { .. } => "PinMessage",
+        UnpinMessage { .. } => "UnpinMessage",
+        ListPinned { .. } => "ListPinned",
+        CreatePoll { .. } => "CreatePoll",
+        VotePoll { .. } => "VotePoll",
+        ClosePoll { .. } => "ClosePoll",
+        SendInThread { .. } => "SendInThread",
     }
 }
 
@@ -398,6 +534,31 @@ fn responses() -> Vec<Response> {
         Response::CalendarEvent(cal_event()),
         Response::Done { total: 12 },
         Response::StreamOpen,
+        Response::SsoOptions(SsoOptions {
+            password: true,
+            sso: true,
+            providers: vec![IdentityProvider {
+                id: "i".into(),
+                name: "n".into(),
+            }],
+        }),
+        Response::Spaces(vec![Space {
+            id: conv(),
+            name: "s".into(),
+            parents: vec![],
+            children: vec![conv()],
+            invited: false,
+        }]),
+        Response::SpaceRooms(vec![SpaceRoom {
+            id: conv(),
+            name: "r".into(),
+            topic: None,
+            kind: SpaceChildKind::Room,
+            joined_members: 1,
+            joined: true,
+            suggested: false,
+            via: vec![],
+        }]),
     ]
 }
 
@@ -423,6 +584,9 @@ fn response_name(r: &Response) -> &'static str {
         CalendarEvent(_) => "CalendarEvent",
         Done { .. } => "Done",
         StreamOpen => "StreamOpen",
+        SsoOptions(_) => "SsoOptions",
+        Spaces(_) => "Spaces",
+        SpaceRooms(_) => "SpaceRooms",
     }
 }
 
@@ -483,6 +647,25 @@ fn events() -> Vec<Event> {
             bytes_out: 2,
             bytes_in: 3,
         }),
+        Event::PinsChanged {
+            conversation: conv(),
+            pinned: vec![msg_id()],
+        },
+        Event::PollChanged {
+            conversation: conv(),
+            message: msg_id(),
+            poll: Poll {
+                question: "q".into(),
+                options: vec![PollOption {
+                    id: "1".into(),
+                    text: "a".into(),
+                    votes: 3,
+                    mine: true,
+                }],
+                multiple: false,
+                closed: true,
+            },
+        },
     ]
 }
 
@@ -610,15 +793,15 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        45,
+        60,
         "one Request per Backend and BackendFactory method"
     );
-    assert_eq!(distinct(&responses(), response_name), 19);
+    assert_eq!(distinct(&responses(), response_name), 22);
     assert_eq!(distinct(&datas(), data_name), 6);
     assert_eq!(distinct(&frames(), frame_name), 11);
     // Event is `non_exhaustive`: ten variants today (the verification one twice,
     // with two of its states).
-    assert_eq!(events().len(), 12);
+    assert_eq!(events().len(), 14);
 }
 
 #[test]
@@ -645,6 +828,8 @@ fn requests_name_their_account() {
                 | "CompleteSignIn"
                 | "SignInWithPassword"
                 | "ContinueSignIn"
+                | "SsoOptions"
+                | "BeginSsoSignIn"
                 | "FactoryId"
                 | "FactoryCreate"
                 | "FactoryRemoveProfile"
@@ -821,4 +1006,106 @@ fn nested_lists_are_bounded_so_a_small_frame_cannot_become_a_huge_one_in_memory(
     assert!(decode_frame(&encode_frame(&data(Data::Messages(vec![small; 50]))).unwrap()).is_ok());
     let full = resp(Response::Strings(vec![String::new(); MAX_NESTED_ITEMS]));
     assert!(decode_frame(&encode_frame(&full).unwrap()).is_ok());
+}
+
+#[test]
+fn the_lists_of_spaces_rooms_and_sign_in_options_are_bounded_too() {
+    use whinchat_ipc::wire::MAX_NESTED_ITEMS;
+    let refused = |f: &Frame| {
+        let bytes = encode_frame(f).unwrap();
+        assert!(bytes.len() < MAX_FRAME_BYTES);
+        matches!(decode_frame(&bytes), Err(WireError::Malformed(_)))
+    };
+    let accepted = |f: &Frame| decode_frame(&encode_frame(f).unwrap()).is_ok();
+    let resp = |r| Frame::Response { id: 1, response: r };
+    let over = MAX_NESTED_ITEMS + 1;
+    let space = |parents: usize, children: usize| Space {
+        id: ConversationId(String::new()),
+        name: String::new(),
+        parents: vec![ConversationId(String::new()); parents],
+        children: vec![ConversationId(String::new()); children],
+        invited: false,
+    };
+    let room = |via: usize| SpaceRoom {
+        id: ConversationId(String::new()),
+        name: String::new(),
+        topic: None,
+        kind: SpaceChildKind::Room,
+        joined_members: 0,
+        joined: false,
+        suggested: false,
+        via: vec![String::new(); via],
+    };
+    // Many empty spaces, one space with a flood of empty ids, parents as well.
+    assert!(refused(&resp(Response::Spaces(vec![space(0, 0); over]))));
+    assert!(refused(&resp(Response::Spaces(vec![space(0, over)]))));
+    assert!(refused(&resp(Response::Spaces(vec![space(over, 0)]))));
+    assert!(refused(&resp(Response::SpaceRooms(vec![room(0); over]))));
+    assert!(refused(&resp(Response::SpaceRooms(vec![room(over)]))));
+    assert!(refused(&resp(Response::SsoOptions(SsoOptions {
+        password: true,
+        sso: true,
+        providers: vec![
+            IdentityProvider {
+                id: String::new(),
+                name: String::new()
+            };
+            over
+        ],
+    }))));
+    assert!(refused(&Frame::Request {
+        id: 1,
+        request: Request::JoinSpaceRoom {
+            account: acc(),
+            room: conv(),
+            via: vec![String::new(); over],
+        },
+    }));
+    // A realistic answer is fine.
+    assert!(accepted(&resp(Response::Spaces(vec![space(2, 300); 20]))));
+    assert!(accepted(&resp(Response::SpaceRooms(vec![room(3); 500]))));
+    assert!(accepted(&resp(Response::Spaces(vec![
+        space(0, 0);
+        MAX_NESTED_ITEMS
+    ]))));
+}
+
+/// The bytes of a document with one line that holds `depth` nested `Bold` spans around an empty
+/// text. Built by hand: serialising such a value would recurse as deeply as reading it.
+fn deep_document(depth: usize) -> Vec<u8> {
+    // blocks: one; `Block::Line`; its spans: one.
+    let mut bytes = vec![1, 0, 1];
+    for _ in 0..depth {
+        // `Inline::Bold` with one child.
+        bytes.extend_from_slice(&[2, 1]);
+    }
+    // `Inline::Text("")`.
+    bytes.extend_from_slice(&[0, 0]);
+    bytes
+}
+
+#[test]
+fn a_deeply_nested_document_is_an_error_and_not_a_stack_overflow() {
+    // Normal nesting reads as before.
+    let ok: Document = postcard::from_bytes(&deep_document(3)).unwrap();
+    assert_eq!(ok.node_count(), 5);
+    // `depth` spans around a text are `depth + 1` levels.
+    let limit = whinchat_protocol::richtext::MAX_NESTING;
+    assert!(postcard::from_bytes::<Document>(&deep_document(limit - 1)).is_ok());
+    // Past the limit: an error, however deep (about 200 KB of input, far below the frame limit).
+    for depth in [limit, 1_000, 100_000] {
+        assert!(
+            postcard::from_bytes::<Document>(&deep_document(depth)).is_err(),
+            "{depth}"
+        );
+    }
+    // As the format of a message to send: the frame is refused.
+    let mut message = vec![0, 0, 0, 1];
+    message.extend_from_slice(&deep_document(100_000));
+    assert!(postcard::from_bytes::<OutgoingMessage>(&message).is_err());
+    // The seeds of the fuzz target `wire_message`: a whole frame, nested a little and too much.
+    let ok = include_bytes!("../../../fuzz/seeds/wire_message/nested_format_ok.bin");
+    let deep = include_bytes!("../../../fuzz/seeds/wire_message/nested_format_deep.bin");
+    assert!(decode_message(ok).is_ok());
+    assert!(matches!(decode_message(deep), Err(WireError::Malformed(_))));
 }

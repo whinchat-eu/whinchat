@@ -16,9 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use whinchat_protocol::attachment::MAX_ATTACHMENT_BYTES;
-use whinchat_protocol::{
-    AccountId, Backend, Capabilities, ConversationId, ErrorKind, MessageId, OutgoingMessage,
-};
+use whinchat_protocol::{AccountId, Backend, Capabilities, ConversationId, ErrorKind, MessageId};
 
 use super::{Inner, lock};
 use crate::core::attach::{self, AttachError};
@@ -697,11 +695,8 @@ impl Inner {
                 } else {
                     Vec::new()
                 };
-                let message = OutgoingMessage {
-                    text,
-                    reply_to: reply,
-                    mentions,
-                };
+                let (message, _) =
+                    crate::core::richsend::outgoing(&text, &mentions, reply, &t.caps.rich_text);
                 let key = crate::core::state::conv_key(&item.account, &item.conversation);
                 let message = self
                     .pgp_outgoing(&key, message)

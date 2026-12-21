@@ -14,6 +14,19 @@ TestCase {
         verify(Util.clockTime(Date.now()) !== "")
         verify(Util.shortTime(Date.now() - 30 * 86400000) !== "")
     }
+    function test_durations_round_to_the_second_first() {
+        compare(Util.mmss(59600), "1:00")
+        compare(Util.mmss(119600), "2:00")
+        compare(Util.mmss(61000), "1:01")
+        compare(Util.mmss(0), "0:00")
+        compare(Util.mmss(-5), "0:00")
+    }
+    function test_date_time_is_not_iso() {
+        compare(Util.dateTime(0), "")
+        const t = Util.dateTime(Date.UTC(2026, 11, 21, 19, 9, 12))
+        verify(t !== "")
+        verify(t.indexOf("T") < 0, "no ISO separator: " + t)
+    }
     DaySeparator { id: sep }
     function test_day() {
         App.load("en")

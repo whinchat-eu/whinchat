@@ -17,5 +17,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 
+# The fake `libtdjson` of the tests: a shared library with the C functions of TDLib's JSON
+# interface (`cargo build --example fake_tdjson`; the tests build it when it is missing).
+[[example]]
+name = "fake_tdjson"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

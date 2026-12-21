@@ -151,8 +151,20 @@ fn serve(handler: Handler) -> Server {
     }
 }
 
+/// Direct connections whatever the environment of the machine says.
+fn direct() -> whinchat_plugin_net::Egress {
+    whinchat_plugin_net::Egress::new(
+        whinchat_tls::netconf::NetConf {
+            proxy: whinchat_tls::netconf::ProxyMode::Direct,
+            ..Default::default()
+        },
+        None,
+        Vec::new(),
+    )
+}
+
 fn fetcher(fake: &Arc<Fake>, server: &Server) -> HttpsFetcher {
-    let mut f = HttpsFetcher::with(fake.clone());
+    let mut f = HttpsFetcher::with(fake.clone()).with_egress(direct());
     f.total = Duration::from_secs(10);
     f.knobs = Some(Knobs {
         port: server.port,
@@ -496,7 +508,7 @@ async fn a_dropped_install_leaves_no_staging_folder_and_sweep_cleans_old_ones() 
             held.push(tcp);
         }
     });
-    let mut f = HttpsFetcher::with(public_fake());
+    let mut f = HttpsFetcher::with(public_fake()).with_egress(direct());
     f.knobs = Some(Knobs {
         port,
         ca_der: ca.ca_der(),
@@ -937,4 +949,151 @@ async fn an_unreachable_server_is_unreachable() {
         SummaryClient::new().summarize(&e, None, &p).await,
         Err(SummaryError::Unreachable)
     );
+}
+
+// ---- through a proxy ----
+
+mod proxy {
+    use super::*;
+    use std::net::SocketAddr;
+    use whinchat_plugin_net::Egress;
+    use whinchat_tls::netconf::{NetConf, ProxyMode};
+    use whinchat_tls::test_server::{MockProxy, ProxyBehaviour};
+
+    fn through(p: &MockProxy, fake: &Arc<Fake>, server: &Server, conf: NetConf) -> HttpsFetcher {
+        let _ = p;
+        let mut f = fetcher(fake, server).with_egress(Egress::new(conf, None, Vec::new()));
+        f.total = Duration::from_secs(5);
+        f
+    }
+
+    fn manual(p: &MockProxy) -> NetConf {
+        NetConf {
+            proxy: ProxyMode::Manual {
+                url: p.url(),
+                no_proxy: String::new(),
+                auth: false,
+            },
+            ..NetConf::default()
+        }
+    }
+
+    fn start(server: &Server, b: ProxyBehaviour) -> MockProxy {
+        MockProxy::start(b, SocketAddr::new(ip("127.0.0.1"), server.port))
+    }
+
+    #[tokio::test]
+    async fn a_model_comes_through_the_proxy_and_is_still_verified() {
+        let server = files_server();
+        let proxy = start(&server, ProxyBehaviour::Tunnel);
+        let fake = Fake::new(&[]);
+        let f = through(&proxy, &fake, &server, manual(&proxy));
+        let dir = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(dir.path().join("models"));
+        let model = model_entry(MODEL, VOCAB);
+        store.install(&model, &f, &no_progress()).await.unwrap();
+        assert!(store.verify(&model));
+        // The proxy was asked for the name, nothing was resolved here.
+        assert!(proxy.connects().iter().all(|c| c.starts_with(HOST)));
+        assert_eq!(proxy.connects().len(), 2);
+        assert!(lock(&fake.asked).is_empty());
+        // A wrong checksum is caught on this route, too, and nothing stays.
+        store.delete("en-de-1.0").unwrap();
+        let mut bad = model_entry(MODEL, VOCAB);
+        bad.files[1].sha256 = sha(b"fake vocabularY");
+        assert_eq!(
+            store.install(&bad, &f, &no_progress()).await,
+            Err(InstallError::Checksum)
+        );
+        assert!(leftovers(store.root()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failing_proxy_stops_the_download_without_a_direct_attempt() {
+        for b in [ProxyBehaviour::Status(407), ProxyBehaviour::Status(502)] {
+            let server = files_server();
+            let proxy = start(&server, b);
+            // A direct connection would work (public name, dial map): it must not be tried.
+            let f = through(&proxy, &public_fake(), &server, manual(&proxy));
+            let r = f
+                .fetch(
+                    &format!("https://{HOST}/en-de/1.0/model.bin"),
+                    100,
+                    &mut |_| Ok(()),
+                )
+                .await;
+            assert_eq!(r, Err(FetchError::Network), "{b:?}");
+            assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_broken_setting_or_a_demanded_proxy_is_a_clear_error() {
+        let server = files_server();
+        let proxy = start(&server, ProxyBehaviour::Tunnel);
+        for conf in [
+            NetConf {
+                proxy: ProxyMode::Blocked,
+                ..NetConf::default()
+            },
+            NetConf {
+                proxy: ProxyMode::Direct,
+                require_proxy: true,
+                ..NetConf::default()
+            },
+        ] {
+            let f = through(&proxy, &public_fake(), &server, conf);
+            let r = f
+                .fetch(
+                    &format!("https://{HOST}/en-de/1.0/model.bin"),
+                    100,
+                    &mut |_| Ok(()),
+                )
+                .await;
+            assert_eq!(r, Err(FetchError::Proxy));
+        }
+        assert!(proxy.connects().is_empty());
+        assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_off_the_host_is_refused_through_the_proxy_too() {
+        for location in [
+            "https://other.example.invalid/x",
+            "https://127.0.0.1/x",
+            "https://intranet/x",
+            "https://10.0.0.1.nip.io/x",
+        ] {
+            let loc = location.to_string();
+            let server = serve(Box::new(move |_| {
+                respond("302 Found", &format!("location: {loc}\r\n"), b"")
+            }));
+            let proxy = start(&server, ProxyBehaviour::Tunnel);
+            let f = through(&proxy, &public_fake(), &server, manual(&proxy));
+            let r = f
+                .fetch(
+                    &format!("https://{HOST}/en-de/1.0/model.bin"),
+                    100,
+                    &mut |_| Ok(()),
+                )
+                .await;
+            assert_eq!(r, Err(FetchError::Redirect), "{location}");
+            assert_eq!(proxy.connects().len(), 1, "{location}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_size_limit_holds_through_the_proxy() {
+        let server = files_server();
+        let proxy = start(&server, ProxyBehaviour::Tunnel);
+        let f = through(&proxy, &Fake::new(&[]), &server, manual(&proxy));
+        let r = f
+            .fetch(
+                &format!("https://{HOST}/en-de/1.0/model.bin"),
+                5,
+                &mut |_| Ok(()),
+            )
+            .await;
+        assert_eq!(r, Err(FetchError::TooLarge));
+    }
 }

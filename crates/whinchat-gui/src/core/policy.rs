@@ -57,6 +57,12 @@ pub fn view_json(view: &PolicyView) -> String {
             rule(id, n.to_string());
         }
     }
+    if p.require_proxy {
+        rule("require-proxy", "required".into());
+    }
+    if !p.deny_hosts.is_empty() {
+        rule("deny-hosts", p.deny_hosts.join(", "));
+    }
     for (id, on) in [
         ("crash-reports", p.crash_reports_forbidden),
         ("ai", p.ai_forbidden),
@@ -109,6 +115,12 @@ pub fn summary_text(view: &PolicyView, include_hosts: bool) -> String {
             out.push_str(&format!("servers {backend}: {} list(s)\n", lists.len()));
         }
     }
+    if include_hosts && !p.deny_hosts.is_empty() {
+        out.push_str(&format!(
+            "network deny hosts: {}\n",
+            p.deny_hosts.join(", ")
+        ));
+    }
     for (name, v) in [
         ("max cache days", p.max_cache_days),
         ("max history days", p.max_history_days),
@@ -123,6 +135,7 @@ pub fn summary_text(view: &PolicyView, include_hosts: bool) -> String {
         ("crash reports forbidden", p.crash_reports_forbidden),
         ("ai forbidden", p.ai_forbidden),
         ("pgp network forbidden", p.pgp_network_forbidden),
+        ("proxy required", p.require_proxy),
         ("strict on error", p.strict_on_error),
     ] {
         out.push_str(&format!("{name}: {on}\n"));
@@ -144,5 +157,33 @@ mod tests {
         assert_eq!(v["active"], false);
         assert!(v["locked"].as_object().unwrap().is_empty());
         assert!(v["rules"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_proxy_rules_are_listed_and_the_summary_names_them() {
+        let policy = whinchat_policy::Policy {
+            files: vec![whinchat_policy::FileState {
+                name: "10-test.toml".into(),
+                description: String::new(),
+                ignored: None,
+            }],
+            require_proxy: true,
+            deny_hosts: vec!["*.corp.example".into()],
+            ..Default::default()
+        };
+        let view = PolicyView::from(policy);
+        let v: Value = serde_json::from_str(&view_json(&view)).unwrap();
+        let rules = v["rules"].as_array().unwrap();
+        let find = |id: &str| rules.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!(find("require-proxy")["value"], "required");
+        assert_eq!(find("deny-hosts")["value"], "*.corp.example");
+        // Host names are only in the support bundle when the person includes them.
+        assert!(summary_text(&view, false).contains("proxy required: true"));
+        assert!(!summary_text(&view, false).contains("corp.example"));
+        assert!(summary_text(&view, true).contains("network deny hosts: *.corp.example"));
+        // A required proxy keeps a library that cannot use one from connecting.
+        assert!(view.check_transport_proxy("telegram", false).is_err());
+        assert!(view.check_transport_proxy("telegram", true).is_ok());
+        assert!(view.check_transport_proxy("talk", false).is_ok());
     }
 }

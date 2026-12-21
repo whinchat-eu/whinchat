@@ -8,6 +8,7 @@ Item {
     width: 700; height: 900
     SettingsBackup { id: backup; width: 660; height: 880 }
     StatusSyncCard { id: sync; width: 600; model: ({ accountId: "corp:alpha", capPresence: true, syncOut: App.accountOf("corp:alpha") ? App.accountOf("corp:alpha").syncOut : false, syncIn: false }) }
+    BackupPassphraseDialog { id: standalone; objectName: "standalone" }
     UpdateNotice { id: notice; width: 600 }
     UpdateSettings { id: updates; width: 600 }
     PlaceholderList { id: placeholders; width: 600 }
@@ -20,6 +21,10 @@ Item {
             App.backupJson = JSON.stringify({ state: "idle", error: "", file: "", counts: { added: 0, changed: 0, removed: 0 },
                                               policyRefused: 0, items: [], canUndo: false })
             App.canUndo = false
+            App.theme = "system"
+            App.cancelImport()
+            App.backupJson = JSON.stringify({ state: "idle", error: "", file: "", counts: { added: 0, changed: 0, removed: 0 },
+                                              policyRefused: 0, items: [], canUndo: false })
             App.placeholdersJson = "[]"
             App.checkUpdates = false
             App.updateVersion = ""
@@ -31,6 +36,30 @@ Item {
                 if (r) return r
             }
             return null
+        }
+        // Like `find`, also into popups, scroll views and their contents.
+        function deep(item, name) {
+            if (!item) return null
+            if (item.objectName === name) return item
+            const kids = []
+            if (item.children) for (const c of item.children) kids.push(c)
+            if (item.contentItem) kids.push(item.contentItem)
+            if (item.contentChildren) for (const c of item.contentChildren) kids.push(c)
+            for (const c of kids) {
+                const r = deep(c, name)
+                if (r) return r
+            }
+            return null
+        }
+        function popup(name) {
+            return name === "exportPass" ? backup.exportDialog : backup.importDialog
+        }
+        function type(field, text) {
+            field.forceActiveFocus()
+            field.text = text
+        }
+        function exportEncryptedTo(path) {
+            App.exportSettingsEncrypted(path, "x")
         }
         function findText(item, text) {
             for (const c of item.children) {
@@ -130,6 +159,138 @@ Item {
             verify(signIn)
             press(findText(placeholders, "Remove"))
             compare(App.placeholdersJson, "[]")
+        }
+
+        // --- encrypted files
+        function test_the_encrypted_export_button_asks_for_a_passphrase_twice() {
+            const b = find(backup, "exportEncryptedButton")
+            verify(b.visible)
+            const d = popup("exportPass")
+            verify(d)
+            d.ask()
+            tryVerify(() => d.opened)
+            compare(deep(d, "passphraseAgain").visible, true)
+            const ok = deep(d, "passOk")
+            verify(!ok.enabled, "nothing typed yet")
+            type(d.field, "short")
+            compare(d.strength, 1)
+            verify(!ok.enabled, "too short")
+            type(d.field, "correct horse battery staple")
+            verify(d.strength >= 2)
+            verify(!ok.enabled, "not repeated yet")
+            type(d.again, "correct horse battery stapl")
+            verify(deep(d, "mismatch").visible)
+            verify(!ok.enabled)
+            type(d.again, "correct horse battery staple")
+            verify(!deep(d, "mismatch").visible)
+            verify(ok.enabled)
+            d.close()
+        }
+        function test_the_export_dialog_hands_over_the_passphrase_once_and_forgets_it() {
+            const d = popup("exportPass")
+            d.ask()
+            tryVerify(() => d.opened)
+            type(d.field, "correct horse battery staple")
+            type(d.again, "correct horse battery staple")
+            let got = []
+            const keep = pass => got.push(pass)
+            d.passphraseChosen.connect(keep)
+            press(deep(d, "passOk"))
+            d.passphraseChosen.disconnect(keep)
+            compare(got, ["correct horse battery staple"])
+            compare(d.field.text, "", "cleared on close")
+            compare(d.again.text, "")
+            compare(JSON.parse(App.backupJson).state, "failed", "no target was chosen, so the write fails")
+        }
+        function test_a_weak_passphrase_is_refused_by_the_core_too() {
+            App.exportSettingsEncrypted("/tmp/out.age", "short")
+            const v = JSON.parse(App.backupJson)
+            compare(v.state, "failed")
+            compare(v.error, "weak-passphrase")
+            compare(find(backup, "status").text, "The passphrase is too short. Use at least 12 characters.")
+        }
+        function test_an_encrypted_export_is_reported() {
+            App.exportSettingsEncrypted("/tmp/out.age", "correct horse battery staple")
+            compare(JSON.parse(App.backupJson).state, "exported-encrypted")
+            compare(find(backup, "status").text, "Saved as out.age, protected by your passphrase.")
+        }
+        function test_an_encrypted_file_asks_for_its_passphrase_and_says_when_it_is_wrong() {
+            App.previewImport("/tmp/in.age")
+            const d = popup("importPass")
+            tryVerify(() => d.opened)
+            verify(!d.confirm)
+            verify(!deep(d, "passphraseAgain").visible, "opening needs no repeat")
+            verify(!deep(d, "error").visible)
+            type(d.field, "not the passphrase")
+            press(deep(d, "passOk"))
+            tryVerify(() => d.opened && deep(d, "error").visible, 2000)
+            compare(deep(d, "error").text, "The passphrase is wrong, or the file is damaged.")
+            compare(d.field.text, "", "the wrong try is gone")
+            verify(!find(backup, "preview").visible)
+            type(d.field, "correct horse battery staple")
+            press(deep(d, "passOk"))
+            tryVerify(() => find(backup, "preview").visible)
+            compare(find(backup, "facts").text, "Encrypted file · format version 1")
+            verify(!d.opened)
+        }
+        function test_closing_the_passphrase_dialog_drops_the_waiting_file() {
+            App.previewImport("/tmp/in.age")
+            const d = popup("importPass")
+            tryVerify(() => d.opened)
+            press(deep(d, "passCancel"))
+            tryVerify(() => !d.opened)
+            compare(JSON.parse(App.backupJson).state, "idle")
+            compare(App.pendingAge, "")
+        }
+        function test_the_preview_names_what_it_ignores_and_lets_parts_be_left_out() {
+            App.previewImport("/tmp/in.json")
+            compare(find(backup, "facts").text, "Plain file · format version 1")
+            verify(find(backup, "unknown").visible)
+            verify(findText(backup, "1 entries in the file are not known to this version and are ignored: file.futureThing"))
+            const accounts = find(backup, "section-accounts")
+            verify(accounts)
+            verify(accounts.value)
+            verify(findText(backup, "Accounts: Elsewhere (new, signed out)"))
+            press(accounts)
+            tryVerify(() => !findText(backup, "Accounts: Elsewhere (new, signed out)"))
+            verify(!find(backup, "section-accounts").value)
+            press(find(backup, "applyButton"))
+            compare(App.theme, "dark")
+            compare(App.placeholdersJson, "[]", "the accounts were left out")
+        }
+        function test_with_every_part_left_out_apply_is_off() {
+            App.previewImport("/tmp/in.json")
+            for (const n of ["settings", "areas", "accounts"])
+                press(find(backup, "section-" + n))
+            tryVerify(() => !find(backup, "applyButton").enabled)
+            compare(App.theme, "system")
+            App.cancelImport()
+        }
+        function test_an_unencrypted_export_is_still_offered_and_named() {
+            compare(find(backup, "exportButton").text, "Export unencrypted…")
+            compare(find(backup, "exportEncryptedButton").text, "Export encrypted…")
+        }
+        function test_the_passphrase_dialog_is_keyboard_operable() {
+            const d = standalone
+            d.confirm = true
+            d.ask()
+            tryVerify(() => d.opened)
+            verify(d.field.activeFocus, "focus starts in the first field")
+            let got = []
+            const keep = pass => got.push(pass)
+            d.passphraseChosen.connect(keep)
+            keyClick(Qt.Key_A)
+            verify(d.field.text === "a")
+            d.field.text = "correct horse battery staple"
+            keyClick(Qt.Key_Return)
+            verify(d.again.activeFocus, "Enter moves on to the repeat")
+            for (const ch of "correct horse battery staple")
+                keyClick(ch)
+            keyClick(Qt.Key_Return)
+            d.passphraseChosen.disconnect(keep)
+            compare(got, ["correct horse battery staple"])
+            tryVerify(() => !d.opened)
+            d.confirm = false
         }
     }
 }

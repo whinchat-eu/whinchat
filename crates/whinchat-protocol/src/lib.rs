@@ -17,14 +17,16 @@ pub mod layout;
 pub mod model;
 pub mod paths;
 pub mod privacy;
+pub mod richtext;
 pub mod secrets;
 pub mod security;
+pub mod spaces;
 pub mod transfer;
 pub mod verification;
 
 pub use attachment::{
     Attachment, AttachmentChunk, AttachmentKind, AttachmentSource, AttachmentUpload, CHUNK_BYTES,
-    MAX_ATTACHMENT_BYTES, MAX_INLINE_BYTES,
+    MAX_ATTACHMENT_BYTES, MAX_INLINE_BYTES, MAX_WAVEFORM_VALUES, VoiceMeta,
 };
 pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream, option};
 pub use calendar::{BusyStatus, Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
@@ -34,13 +36,15 @@ pub use filename::{MAX_FILENAME_BYTES, sanitize_filename};
 pub use keybackup::{KeyBackupState, RecoveryKey};
 pub use model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    ConversationKind, Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence,
-    Reaction, ReactionAction, ReplyRef, Sender, SignInMethod, SignInOutcome, SignInPrompt,
+    ConversationKind, MAX_POLL_OPTIONS, Member, Mention, Message, MessageId, MuteSetting, NewPoll,
+    OutgoingMessage, Person, Poll, PollOption, Presence, Reaction, ReactionAction, ReplyRef,
+    RichText, Sender, SignInMethod, SignInOutcome, SignInPrompt,
 };
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
 pub use security::{
     EndToEndInfo, ProtectionLevel, SecurityInfo, SecurityPolicy, TransportInfo, Verification,
 };
+pub use spaces::{IdentityProvider, Space, SpaceChildKind, SpaceRoom, SsoOptions};
 pub use transfer::{DownloadGuard, Expect};
 pub use verification::{VerificationEmoji, VerificationId, VerificationInfo, VerificationState};
 
@@ -114,6 +118,9 @@ mod wire_tests {
                 len: 2,
                 account_or_user_id: AccountId("a".into()),
             }],
+            mentions_me: false,
+            thread_root: None,
+            poll: None,
         };
         round_trip(&msg);
         round_trip(&SignInPrompt {
@@ -123,6 +130,7 @@ mod wire_tests {
             user_code: None,
             expires_in_secs: Some(5),
             needs_response: true,
+            hint: String::new(),
         });
         round_trip(&Capabilities::default());
         round_trip(&Capabilities {
@@ -140,6 +148,31 @@ mod wire_tests {
             verification: Verification::Verified,
         });
         round_trip(&KeyBackupState::Incomplete);
+        round_trip(&Space {
+            id: conv.clone(),
+            name: "S".into(),
+            parents: vec![ConversationId("p".into())],
+            children: vec![ConversationId("r".into())],
+            invited: true,
+        });
+        round_trip(&SpaceRoom {
+            id: conv.clone(),
+            name: "R".into(),
+            topic: Some("t".into()),
+            kind: SpaceChildKind::Space,
+            joined_members: 3,
+            joined: false,
+            suggested: true,
+            via: vec!["example.invalid".into()],
+        });
+        round_trip(&SsoOptions {
+            password: true,
+            sso: true,
+            providers: vec![IdentityProvider {
+                id: "oidc-demo".into(),
+                name: "Demo".into(),
+            }],
+        });
         round_trip(&RecoveryKey::new("k".into()));
         round_trip(&Capabilities {
             calendar_read: true,
@@ -151,6 +184,7 @@ mod wire_tests {
             AttachmentSource::Inline(vec![0, 1, 255]),
         ] {
             round_trip(&AttachmentUpload {
+                voice: None,
                 name: "f.bin".into(),
                 mime: "application/octet-stream".into(),
                 size: 3,
@@ -169,6 +203,27 @@ mod wire_tests {
                 len: 2,
                 account_or_user_id: AccountId("a".into()),
             }],
+            format: Some(richtext::Document::parse(
+                "**hi** {color:red}@a{/color}\n- x",
+                &[],
+                false,
+            )),
+        });
+        round_trip(&Message {
+            mentions_me: true,
+            thread_root: Some(MessageId("root".into())),
+            poll: Some(Poll {
+                question: "q".into(),
+                options: vec![PollOption {
+                    id: "1".into(),
+                    text: "a".into(),
+                    votes: 2,
+                    mine: true,
+                }],
+                multiple: true,
+                closed: false,
+            }),
+            ..Message::default()
         });
         round_trip(&Person {
             id: AccountId("a".into()),
@@ -177,6 +232,13 @@ mod wire_tests {
         });
         for a in [ReactionAction::Add, ReactionAction::Remove] {
             round_trip(&a);
+        }
+        for m in [
+            MuteSetting::Off,
+            MuteSetting::Until(1),
+            MuteSetting::Forever,
+        ] {
+            round_trip(&m);
         }
         let event = CalendarEvent {
             id: CalendarEventId("e".into()),

@@ -21,6 +21,11 @@ pub struct Layer {
     pub description: String,
     pub strict_on_error: bool,
     pub require_quantum_safe: bool,
+    /// No direct connections from the paths that make their own (plugins, previews, models,
+    /// Telegram): they go through a proxy or not at all.
+    pub require_proxy: bool,
+    /// Host names those paths never contact: exact names, or `*.suffix`.
+    pub deny_hosts: Vec<String>,
     pub plugins_forbidden: bool,
     pub crash_reports_forbidden: bool,
     pub ai_forbidden: bool,
@@ -135,6 +140,8 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
             "description",
             "strict_on_error",
             "require_quantum_safe",
+            "require_proxy",
+            "network",
             "plugins",
             "crash_reports",
             "ai",
@@ -161,6 +168,7 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
     }
     flag(&root, "strict_on_error", &mut l.strict_on_error)?;
     flag(&root, "require_quantum_safe", &mut l.require_quantum_safe)?;
+    flag(&root, "require_proxy", &mut l.require_proxy)?;
     gate(&root, "plugins", &mut l.plugins_forbidden)?;
     gate(&root, "crash_reports", &mut l.crash_reports_forbidden)?;
     gate(&root, "ai", &mut l.ai_forbidden)?;
@@ -198,6 +206,20 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
                 }
             }
             l.servers.insert(backend.clone(), out);
+        }
+    }
+    if let Some(v) = root.get("network") {
+        let Value::Table(t) = v else {
+            return Err("`network` must be a table".into());
+        };
+        known_keys(t, &["deny_hosts"], "network.", &mut w);
+        if let Some(list) = t.get("deny_hosts") {
+            for raw in strings(list, "`network.deny_hosts`")? {
+                match pattern(&raw) {
+                    Some(p) => l.deny_hosts.push(p),
+                    None => return Err("a `network.deny_hosts` entry is not a host name".into()),
+                }
+            }
         }
     }
     if let Some(v) = root.get("retention") {

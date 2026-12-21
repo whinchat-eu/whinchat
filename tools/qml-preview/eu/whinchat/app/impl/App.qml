@@ -26,11 +26,16 @@ QtObject {
     property string signInBackend: ""
     // The input a "step" sign-in (Telegram) asks for: phone, code or password.
     property string signInStep: ""
+    // JSON {hint, resendAt}: what the step adds (the password's hint, when a code can be asked for again).
+    property string signInInfo: ""
     // The device verification the dialog shows (docs/gui-contract.md).
     property string verifyJson: JSON.stringify({ state: "idle", account: "", with: "", emojis: [], reason: "", error: "" })
     // The people of a conversation and the key backup of an account (docs/gui-contract.md).
     property string membersJson: JSON.stringify({ state: "idle", account: "", conversation: "", members: [], error: "" })
     property string keyBackupJson: JSON.stringify({ state: "idle", account: "", working: "", keyWaiting: false, restored: false, error: "" })
+    // Matrix spaces and the single sign-on the typed server offers (docs/gui-contract.md).
+    property string spacesJson: JSON.stringify({ available: false, current: "", spaces: [], rooms: { state: "closed", account: "", space: "", items: [], error: "" } })
+    property string ssoJson: JSON.stringify({ state: "idle", server: "", providers: [] })
     property string lastAddedAccount: ""
     readonly property string backendsJson: JSON.stringify([
         { id: "corp", needsServer: false, needsPassword: false, kinds: ["work", "personal"] },
@@ -77,6 +82,7 @@ QtObject {
     // display and input choices (setUi); motionReduced is what follows from reducedMotion and the desktop
     property int fontScale: 100
     property bool compact: false
+    property bool formatBar: true
     property bool showAbbr: false
     property bool split: false
     property int splitRatio: 50
@@ -178,7 +184,7 @@ QtObject {
     }
     function conv(acc, id, title, kind, preview, ago, unread, muted, level) {
         return { accountId: acc, convId: id, key: acc + "|" + id, title: title, kind: kind, preview: preview,
-                 lastActivityMs: minutesAgo(ago), unread: unread, muted: muted, level: level || "" }
+                 lastActivityMs: minutesAgo(ago), unread: unread, muted: muted, markedUnread: false, level: level || "" }
     }
     function seed() {
         accounts = [
@@ -335,10 +341,18 @@ QtObject {
     function plainOf(text) {
         return text.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1").replace(/`([^`]+)`/g, "$1")
     }
+    function isVoice(a) {
+        const mime = (a.mime || "").toLowerCase()
+        const name = (a.name || "").toLowerCase()
+        return a.kind === "audio" && (mime.startsWith("audio/ogg") || mime.startsWith("audio/opus")
+            || name.endsWith(".ogg") || name.endsWith(".opus") || name.endsWith(".oga"))
+    }
     // A row with every role of the model of docs/gui-contract.md.
     function rowOf(m, unlockedNow) {
         const row = Object.assign({ edited: false, deleted: false, replyJson: "", reactionsJson: "[]",
-                                    attachmentsJson: "[]", mentionsJson: "[]" }, m, { externalUnlocked: unlockedNow })
+                                    attachmentsJson: "[]", mentionsJson: "[]", convoJson: "" }, m, { externalUnlocked: unlockedNow })
+        // The core marks voice messages (audio in Ogg) for the voice card (docs/media.md).
+        row.attachmentsJson = JSON.stringify(JSON.parse(row.attachmentsJson || "[]").map(a => Object.assign({ voice: isVoice(a) }, a)))
         row.html = m.html !== undefined ? m.html : htmlOf(m.text || "")
         row.plain = plainOf(m.text || "")
         return row
@@ -387,15 +401,20 @@ QtObject {
         signInBackend = backendId
         stepInputs = []
         signInStep = "phone"
+        signInInfo = ""
         signInState = "step"
     }
     function continueSignIn(input) {
         stepInputs = stepInputs.concat([input])
-        if (signInStep === "phone")
+        if (signInStep === "phone") {
+            signInInfo = JSON.stringify({ hint: "", resendAt: Date.now() + 60000 })
             signInStep = "code"
-        else if (signInStep === "code")
+        } else if (signInStep === "code" && input === "resend") {
+            signInInfo = JSON.stringify({ hint: "", resendAt: Date.now() + 60000 })
+        } else if (signInStep === "code") {
+            signInInfo = JSON.stringify({ hint: "your first pet", resendAt: 0 })
             signInStep = "password"
-        else
+        } else
             completeSignIn("")
     }
     function completeSignIn(address) {
@@ -410,7 +429,7 @@ QtObject {
         signInState = "idle"
     }
     function pickColor(i) { return ["#3A6593", "#1E7D4F", "#C2570C", "#8A3B9E", "#B3261E"][i % 5] }
-    function cancelSignIn() { signInBackend = ""; signInStep = ""; signInState = "idle" }
+    function cancelSignIn() { signInBackend = ""; signInStep = ""; signInInfo = ""; signInState = "idle" }
 
     // --- device verification: the calls a test can follow, and `verifyEmit` plays the service
     property var verifyCalls: []
@@ -435,6 +454,31 @@ QtObject {
     }
     function cancelVerification(accountId) { verifyCalls = verifyCalls.concat(["cancel " + accountId]); verifyEmit("cancelled", { account: accountId, with: verifyWith() }) }
     function closeVerification() { verifyCalls = verifyCalls.concat(["close"]); verifyEmit("idle") }
+
+    // --- spaces and single sign-on: the calls a test can follow; `spacesEmit` / `ssoEmit` play the core
+    property var spaceCalls: []
+    function spacesEmit(props) {
+        spacesJson = JSON.stringify(Object.assign({ available: true, current: "", spaces: [],
+                                                    rooms: { state: "closed", account: "", space: "", items: [], error: "" } }, props || {}))
+    }
+    function ssoEmit(state, server, providers) {
+        ssoJson = JSON.stringify({ state: state, server: server || "", providers: providers || [] })
+    }
+    function discoverSso(backendId, server) {
+        spaceCalls = spaceCalls.concat(["discover " + backendId + " " + server])
+        ssoEmit("checking", server)
+    }
+    function beginSsoSignIn(backendId, server, provider) {
+        spaceCalls = spaceCalls.concat(["sso " + backendId + " " + server + " " + provider])
+        signInBackend = backendId
+        signInUrl = "https://" + server + "/_matrix/client/v3/login/sso/redirect"
+        signInCode = ""
+        signInState = "waiting"
+    }
+    function selectSpace(accountId, spaceId) { spaceCalls = spaceCalls.concat(["select " + accountId + " " + spaceId]) }
+    function loadSpaceRooms(accountId, spaceId) { spaceCalls = spaceCalls.concat(["rooms " + accountId + " " + spaceId]) }
+    function closeSpaceRooms() { spaceCalls = spaceCalls.concat(["rooms-close"]) }
+    function joinSpaceRoom(accountId, roomId) { spaceCalls = spaceCalls.concat(["join " + accountId + " " + roomId]) }
 
     // --- people and key backup: `membersEmit` / `keyBackupEmit` play the service
     property var keyCalls: []
@@ -526,45 +570,101 @@ QtObject {
     function setSyncOut(accountId, on) { mutate(accountId, { syncOut: on }) }
     function setSyncIn(accountId, on) { mutate(accountId, { syncIn: on }) }
 
-    // --- settings export and import (a canned file: a path ending in "bad.json" is refused)
+    // --- settings export and import (a canned file: a path ending in "bad.json" is refused, one
+    // ending in ".age" is an encrypted file whose passphrase is "correct horse battery staple")
     property var pending: null
-    function backupView(state, error, file, plan) {
-        const items = plan ? plan.items : []
+    property string pendingAge: ""
+    property var importSections: ({ settings: true, areas: true, accounts: true })
+    readonly property string demoPassphrase: "correct horse battery staple"
+    function backupView(state, error, file, plan, encrypted) {
+        const all = plan ? plan.items : []
+        const items = all.filter(i => importSections[i.group] !== false)
         const n = c => items.filter(i => i.change === c).length
-        backupJson = JSON.stringify({ state: state, error: error, file: file,
+        const sections = ["settings", "areas", "accounts"].map(g => ({ name: g, on: importSections[g] !== false,
+                                                                      changes: all.filter(i => i.group === g).length }))
+        backupJson = JSON.stringify({ seq: ++backupSeq, state: state, error: error, file: file,
             counts: { added: n("added"), changed: n("changed"), removed: n("removed") },
-            policyRefused: plan ? plan.policyRefused : 0, items: items, canUndo: canUndo })
+            policyRefused: plan ? plan.policyRefused : 0, items: items, canUndo: canUndo,
+            facts: plan ? { encrypted: encrypted === true, fileVersion: 1, currentVersion: 1,
+                            unknown: plan.unknown || 0, unknownNames: plan.unknownNames || [], sections: sections } : null })
     }
+    property int backupSeq: 0
     property bool canUndo: false
     function fileName(path) { return path.split("/").pop() }
+    function passphraseStrength(text) {
+        const n = String(text).length
+        if (n === 0) return 0
+        if (n < 12) return 1
+        const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter(r => r.test(text)).length
+        return (n >= 20 || kinds >= 4) ? 3 : 2
+    }
     function exportSettings(path) {
         backupView(path.charAt(0) === "/" ? "exported" : "failed", path.charAt(0) === "/" ? "" : "write", fileName(path), null)
     }
+    function exportSettingsEncrypted(path, passphrase) {
+        if (path.charAt(0) !== "/")
+            return backupView("failed", "write", fileName(path), null)
+        if (passphraseStrength(passphrase) < 2)
+            return backupView("failed", "weak-passphrase", fileName(path), null)
+        backupView("exported-encrypted", "", fileName(path), null)
+    }
     function previewImport(path) {
         pending = null
+        pendingAge = ""
+        importSections = { settings: true, areas: true, accounts: true }
         if (/bad\.json$/.test(path))
             return backupView("failed", "not-ours", fileName(path), null)
-        pending = { policyRefused: 1, items: [
+        if (/\.age$/.test(path)) {
+            pendingAge = path
+            return backupView("passphrase", "", fileName(path), null)
+        }
+        openPreview(path, false)
+    }
+    function openPreview(path, encrypted) {
+        pending = { policyRefused: 1, unknown: 1, unknownNames: ["file.futureThing"], items: [
             { group: "settings", name: "theme", change: "changed", from: "system", to: "dark", fields: "" },
             { group: "settings", name: "load-external-on-click", change: "changed", from: "true", to: "false", fields: "" },
             { group: "areas", name: "Garden", change: "added", from: "", to: "Garden", fields: "" },
             { group: "areas", name: "Private", change: "removed", from: "Private", to: "", fields: "" },
             { group: "accounts", name: accounts.length > 0 ? accounts[0].label : "Work", change: "changed", from: "", to: "", fields: "label,color,sync" },
             { group: "accounts", name: "Elsewhere", change: "added", from: "", to: "", fields: "new" } ] }
-        backupView("preview", "", fileName(path), pending)
+        pendingEncrypted = encrypted
+        backupView("preview", "", fileName(path), pending, encrypted)
+    }
+    property bool pendingEncrypted: false
+    function importPassphrase(passphrase) {
+        if (pendingAge === "")
+            return
+        if (passphrase !== demoPassphrase)
+            return backupView("passphrase", "wrong-passphrase", fileName(pendingAge), null)
+        const path = pendingAge
+        pendingAge = ""
+        openPreview(path, true)
+    }
+    function setImportSection(name, on) {
+        if (!pending || ["settings", "areas", "accounts"].indexOf(name) < 0)
+            return
+        const next = Object.assign({}, importSections)
+        next[name] = on
+        importSections = next
+        backupView("preview", "", backupJson ? JSON.parse(backupJson).file : "", pending, pendingEncrypted)
     }
     function applyImport() {
         if (!pending)
             return
+        if (!importSections.settings && !importSections.areas && !importSections.accounts)
+            return backupView("failed", "nothing-selected", backupJson ? JSON.parse(backupJson).file : "", null)
         const plan = pending
         pending = null
         canUndo = true
-        theme = "dark"
-        placeholdersJson = JSON.stringify([{ id: "talk:ph-demo", backend: "talk", label: "Elsewhere", color: "#8A3B9E", abbr: "EW",
-                                              server: "cloud.example.invalid", area: "" }])
+        if (importSections.settings)
+            theme = "dark"
+        if (importSections.accounts)
+            placeholdersJson = JSON.stringify([{ id: "talk:ph-demo", backend: "talk", label: "Elsewhere", color: "#8A3B9E", abbr: "EW",
+                                                  server: "cloud.example.invalid", area: "" }])
         backupView("applied", "", backupJson ? JSON.parse(backupJson).file : "", plan)
     }
-    function cancelImport() { pending = null; backupView("idle", "", "", null) }
+    function cancelImport() { pending = null; pendingAge = ""; backupView("idle", "", "", null) }
     function undoImport() {
         theme = "system"
         placeholdersJson = "[]"
@@ -710,6 +810,7 @@ QtObject {
         case "fontScale": fontScale = num(value, 80, 200); break
         case "splitRatio": splitRatio = num(value, 25, 75); break
         case "compact": compact = value === "true"; break
+        case "formatBar": formatBar = value === "true"; break
         case "showAbbr": showAbbr = value === "true"; break
         case "split": split = value === "true"; break
         case "sendMode": if (value === "enter" || value === "ctrl-enter") sendMode = value; break
@@ -824,6 +925,20 @@ QtObject {
             for (const m of history[key]) {
                 if (m.text.toLowerCase().indexOf(q) < 0)
                     continue
+                if (f.fromMs > 0 && m.sentAtMs < f.fromMs)
+                    continue
+                if (f.toMs > 0 && m.sentAtMs > f.toMs)
+                    continue
+                if (f.fromMs > 0 && f.toMs > 0 && f.fromMs > f.toMs)
+                    continue
+                const files = m.attachments || []
+                if (f.hasAttachment && files.length === 0)
+                    continue
+                if (f.attachmentKind && !files.some(n => attachKindOf(n) === f.attachmentKind))
+                    continue
+                if (f.people && f.people.length > 0
+                        && !f.people.some(p => p.accountId === c.accountId && p.person === (m.senderId || ("name:" + m.sender.toLowerCase()))))
+                    continue
                 const a = accountOf(c.accountId)
                 hits.push({ accountId: c.accountId, accountName: a.label, accountColor: a.color, accountAbbr: a.abbr,
                             convId: c.convId, convTitle: c.title, messageId: String(m.id), sender: m.sender,
@@ -831,6 +946,36 @@ QtObject {
             }
         }
         searchJson = JSON.stringify({ query: q, building: false, total: hits.length, hits: hits.slice(0, 50) })
+    }
+    function attachKindOf(name) {
+        const ext = String(name).split(".").pop().toLowerCase()
+        const kinds = { png: "image", jpg: "image", gif: "image", mp3: "audio", ogg: "audio", mp4: "video",
+                        pdf: "document", txt: "document", zip: "archive" }
+        return kinds[ext] || "other"
+    }
+    // The people of the mock history, for the person filter: [{ id, name, messages, merged, idents }].
+    function searchWho(query, accountsJson) {
+        const q = String(query).trim().toLowerCase()
+        const only = accountsJson ? JSON.parse(accountsJson) : []
+        const seen = {}
+        for (const key in history) {
+            const c = convs.find(x => x.key === key)
+            if (!c || (only.length > 0 && only.indexOf(c.accountId) < 0))
+                continue
+            for (const m of history[key]) {
+                const person = m.senderId || ("name:" + m.sender.toLowerCase())
+                const id = c.accountId + "|" + person
+                if (!seen[id]) {
+                    const a = accountOf(c.accountId) || { label: "", color: "", abbr: "" }
+                    seen[id] = { id: id, name: m.sender, messages: 0, merged: false,
+                                 idents: [{ accountId: c.accountId, person: person, accountName: a.label,
+                                            accountColor: a.color, accountAbbr: a.abbr }] }
+                }
+                seen[id].messages += 1
+            }
+        }
+        return JSON.stringify(Object.values(seen).filter(p => q === "" || p.name.toLowerCase().indexOf(q) >= 0)
+            .sort((a, b) => b.messages - a.messages))
     }
     function clearSearch() { searchJson = "" }
     function openMessage(accountId, convId, messageId) {

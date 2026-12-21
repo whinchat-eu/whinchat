@@ -21,7 +21,11 @@ itself, and the program has **no server and no default address** for reports.
    most) when it is entered and again when sending.
 5. **One click, one request.** *Send* makes a single `POST` of the bytes the review shows (the same
    bytes, not a second rendering), over the program's TLS stack (TLS 1.2 or newer, certificates
-   checked, no redirects, no cookies, 20 s). Each send is a line of the connection log (host and
+   checked, no redirects, no cookies, 20 s) and under the network settings and the policy like plugin
+   HTTP (`Egress::connect`, `docs/enterprise.md`, "Proxy and SSRF"): the proxy of Settings > Network,
+   `require_proxy` and `deny_hosts` apply, and the address must be a public name on port 443; an
+   address that is not (a number, an internal name, another port) fails as a "network" error and
+   nothing is sent. Each send is a line of the connection log (host and
    sizes) and the data sheet lists the feature `crash-reports` with the host, once an address is set.
 6. **Policy.** `crash_reports_allowed()` is false when a policy forbids crash reports
    (`Recorder::set_policy_locked`, setting `crash_reports_policy_locked`, default false; never

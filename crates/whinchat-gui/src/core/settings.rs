@@ -17,8 +17,11 @@ pub const THEMES: &[&str] = &[
     "solarized-light",
     "solarized-dark",
 ];
-/// The settings file is a few lines; a bigger one is not ours.
-const MAX_FILE: u64 = 64 * 1024;
+/// The settings file is a few lines, but the lists in it are bounded and not small: 500 mutes
+/// and 500 marks of Matrix-sized keys come to about 150 KB, and the keys may be 1 KiB each. A
+/// bigger file is not ours. The limit must stay above what `save` can write, or one big list
+/// would cost every other setting at the next start.
+const MAX_FILE: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -40,6 +43,10 @@ pub struct Settings {
     pub alarm: super::alarm::AlarmPrefs,
     /// Focus profiles and the one that is on (never exported).
     pub focus: super::focus::FocusPrefs,
+    /// Recent emoji, mutes and unread marks of this computer (never exported).
+    pub comfort: super::comfort::Comfort,
+    /// Detached chat windows: what was open, where (never exported).
+    pub windows: super::winprefs::WinPrefs,
 }
 
 /// What the file holds, as a writer sees it.
@@ -57,6 +64,8 @@ struct File {
     notifications: serde_json::Value,
     alarm: serde_json::Value,
     focus: serde_json::Value,
+    comfort: serde_json::Value,
+    windows: serde_json::Value,
 }
 
 pub fn valid_language(code: &str) -> bool {
@@ -114,6 +123,8 @@ impl Settings {
             notifications: super::notify::NotifyPrefs::default(),
             alarm: super::alarm::AlarmPrefs::default(),
             focus: super::focus::FocusPrefs::default(),
+            comfort: super::comfort::Comfort::default(),
+            windows: super::winprefs::WinPrefs::default(),
         }
     }
 
@@ -153,6 +164,12 @@ impl Settings {
         s.focus = super::focus::FocusPrefs::from_value(
             v.get("focus").unwrap_or(&serde_json::Value::Null),
         );
+        s.comfort = super::comfort::Comfort::from_value(
+            v.get("comfort").unwrap_or(&serde_json::Value::Null),
+        );
+        s.windows = super::winprefs::WinPrefs::from_value(
+            v.get("windows").unwrap_or(&serde_json::Value::Null),
+        );
         s
     }
 
@@ -169,6 +186,8 @@ impl Settings {
             notifications: self.notifications.to_value(),
             alarm: self.alarm.to_value(),
             focus: self.focus.to_value(),
+            comfort: self.comfort.to_value(),
+            windows: self.windows.to_value(),
         };
         serde_json::to_value(file).unwrap_or_default()
     }
@@ -224,6 +243,8 @@ mod tests {
                 send_mode: "ctrl-enter".into(),
                 reduced_motion: "on".into(),
                 show_abbr: true,
+                restore_windows: false,
+                format_bar: false,
                 system_reduced_motion: false,
             },
             notifications: {
@@ -250,6 +271,21 @@ mod tests {
                 }],
                 ..Default::default()
             },
+            comfort: {
+                let mut c = super::super::comfort::Comfort::default();
+                c.use_emoji("\u{1F44D}");
+                c
+            },
+            windows: {
+                let mut w = super::super::winprefs::WinPrefs::default();
+                w.set_open("a1", "c1", true);
+                w.set_geometry(
+                    "a1",
+                    "c1",
+                    super::super::winprefs::Geometry::checked(10, 20, 400, 500).unwrap(),
+                );
+                w
+            },
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path, Some("en")), s);
@@ -260,6 +296,7 @@ mod tests {
         assert_eq!(json["theme"], "dark");
         assert_eq!(json["accent"], "#3a6593");
         assert_eq!(json["requireQuantumSafe"], true);
+        assert_eq!(json["comfort"]["recentEmoji"][0], "\u{1F44D}");
     }
 
     #[test]
@@ -317,6 +354,25 @@ mod tests {
         assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
         std::fs::write(&path, r#"{"theme":"neon"}"#).unwrap();
         assert_eq!(Settings::load(&path, None).theme, "system");
+    }
+
+    #[test]
+    fn a_full_list_of_mutes_and_marks_does_not_cost_the_other_settings() {
+        let dir = temp_dir("settings-full");
+        let path = dir.join("gui.json");
+        let mut s = Settings::defaults(None);
+        s.theme = "dark".into();
+        for i in 0..super::super::comfort::MAX_ENTRIES {
+            // Keys of the size a Matrix room has.
+            let key = format!("matrix:profile-{i:04}|!{}:example.invalid", "r".repeat(40));
+            s.comfort
+                .mute(&key, super::super::comfort::MuteFor::Forever, 1);
+            s.comfort.set_marked_unread(&key, true);
+        }
+        s.save(&path).unwrap();
+        let back = Settings::load(&path, None);
+        assert_eq!(back.theme, "dark", "the settings are still read");
+        assert_eq!(back.comfort, s.comfort);
     }
 
     #[test]

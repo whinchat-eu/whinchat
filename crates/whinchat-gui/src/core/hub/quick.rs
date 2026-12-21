@@ -547,7 +547,15 @@ impl Inner {
                 .when(|c| c.has_accounts),
         );
         r.register(
+            Entry::new("mentions.show", "cmd-mentions-show", ui("mentions", ""))
+                .when(|c| c.has_accounts),
+        );
+        r.register(
             Entry::new("bookmarks.add", "cmd-bookmarks-add", ui("bookmark-add", ""))
+                .when(|c| c.has_conversation),
+        );
+        r.register(
+            Entry::new("window.open", "cmd-window-open", ui("window", ""))
                 .when(|c| c.has_conversation),
         );
         r.register(

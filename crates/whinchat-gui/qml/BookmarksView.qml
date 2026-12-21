@@ -165,7 +165,7 @@ AppDialog {
                 Txt {
                     visible: row.modelData.message !== "" && row.modelData.copy === null
                     text: row.modelData.sentMs > 0
-                        ? App.trArgs("bookmarks-reference", JSON.stringify({ time: Qt.formatDateTime(new Date(row.modelData.sentMs), Locale.ShortFormat) }), App.revision)
+                        ? App.trArgs("bookmarks-reference", JSON.stringify({ time: Util.dateTime(row.modelData.sentMs) }), App.revision)
                         : App.tr("bookmarks-reference-unknown", App.revision)
                     color: Theme.muted
                     font.pixelSize: Theme.fontSmall

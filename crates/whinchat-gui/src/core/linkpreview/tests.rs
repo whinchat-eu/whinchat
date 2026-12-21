@@ -281,6 +281,7 @@ fn failures_have_a_reason_and_a_second_click_tries_again() {
         (Fail::Blocked, "blocked"),
         (Fail::Url, "address"),
         (Fail::Limit, "limit"),
+        (Fail::Proxy, "proxy"),
     ] {
         let fetch = Fake::new(move |_, _| Err(fail));
         let (s, _rt, _) = service(fetch.clone(), Parser::new(text_preview(), 1), None);

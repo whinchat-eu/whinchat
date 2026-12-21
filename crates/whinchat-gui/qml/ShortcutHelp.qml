@@ -19,8 +19,10 @@ AppDialog {
             { keys: "Ctrl+,", text: App.tr("shortcut-settings", App.revision) },
             { keys: "Ctrl+Shift+L", text: App.tr("shortcut-later", App.revision) },
             { keys: "Ctrl+Shift+B", text: App.tr("shortcut-bookmarks", App.revision) },
+            { keys: "Ctrl+Shift+M", text: App.tr("shortcut-mentions", App.revision) },
             { keys: "Ctrl+/  ?", text: App.tr("shortcut-help", App.revision) },
-            { keys: "Esc", text: App.tr("shortcut-escape", App.revision) } ] },
+            { keys: "Esc", text: App.tr("shortcut-escape", App.revision) },
+            { keys: Privacy.panicShortcut !== "" ? Privacy.panicShortcut : "-", text: App.tr("shortcut-panic", App.revision) } ] },
         { head: App.tr("shortcut-group-navigate", App.revision), items: [
             { keys: "Alt+Up / Alt+Down", text: App.tr("shortcut-prev-next", App.revision) },
             { keys: "Ctrl+Shift+U", text: App.tr("shortcut-next-unread", App.revision) },
@@ -30,7 +32,23 @@ AppDialog {
             { keys: "/", text: App.tr("shortcut-snippet", App.revision) },
             { keys: "Enter", text: App.tr("shortcut-send", App.revision) },
             { keys: "Shift+Enter", text: App.tr("shortcut-newline", App.revision) },
-            { keys: "Ctrl+Enter", text: App.tr("shortcut-send-ctrl", App.revision) } ] },
+            { keys: "Ctrl+Enter", text: App.tr("shortcut-send-ctrl", App.revision) },
+            { keys: "Ctrl+B / I / U / E", text: App.tr("shortcut-format", App.revision) },
+            { keys: "Ctrl+Shift+X / C", text: App.tr("shortcut-format-more", App.revision) },
+            { keys: "Up", text: App.tr("shortcut-edit-last", App.revision) },
+            { keys: "Q", text: App.tr("shortcut-quote", App.revision) } ] },
+        { head: App.tr("shortcut-group-messages", App.revision), items: [
+            { keys: "Ctrl+Up / Ctrl+Down", text: App.tr("shortcut-message-cursor", App.revision) },
+            { keys: "Enter / Menu", text: App.tr("shortcut-message-menu", App.revision) },
+            { keys: "R / E", text: App.tr("shortcut-message-reply", App.revision) },
+            { keys: "L / B", text: App.tr("shortcut-message-later", App.revision) } ] },
+        { head: App.tr("shortcut-group-media", App.revision), items: [
+            { keys: "+ / -", text: App.tr("shortcut-viewer-zoom", App.revision) },
+            { keys: "0 / 1", text: App.tr("shortcut-viewer-fit", App.revision) },
+            { keys: "Page Up / Page Down", text: App.tr("shortcut-viewer-step", App.revision) },
+            { keys: "Home / End", text: App.tr("shortcut-viewer-ends", App.revision) },
+            { keys: "Esc", text: App.tr("shortcut-viewer-close", App.revision) },
+            { keys: "Left / Right", text: App.tr("shortcut-voice-seek", App.revision) } ] },
         { head: App.tr("shortcut-group-calendar", App.revision), items: [
             { keys: "Ctrl+Shift+K", text: App.tr("shortcut-calendar", App.revision) },
             { keys: "Left / Right", text: App.tr("shortcut-calendar-period", App.revision) },
@@ -40,7 +58,13 @@ AppDialog {
         { head: App.tr("shortcut-group-split", App.revision), items: [
             { keys: "Ctrl+Alt+Right", text: App.tr("shortcut-split-open", App.revision) },
             { keys: "Ctrl+Alt+Left", text: App.tr("shortcut-split-close", App.revision) },
-            { keys: "Left / Right", text: App.tr("shortcut-split-resize", App.revision) } ] }
+            { keys: "Left / Right", text: App.tr("shortcut-split-resize", App.revision) } ] },
+        { head: App.tr("shortcut-group-window", App.revision), items: [
+            { keys: "Ctrl+Shift+N", text: App.tr("shortcut-window-open", App.revision) },
+            { keys: "Ctrl+Shift+N", text: App.tr("shortcut-window-back", App.revision) },
+            { keys: "Ctrl+W", text: App.tr("shortcut-window-close", App.revision) },
+            { keys: "Ctrl+Tab / Ctrl+Shift+Tab", text: App.tr("shortcut-window-cycle", App.revision) },
+            { keys: "F6 / Shift+F6", text: App.tr("shortcut-window-focus", App.revision) } ] }
     ]
 
     Repeater {

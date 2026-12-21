@@ -10,6 +10,7 @@ Item {
     property string filter: ""
     signal chosen(string accountId, string convId)
     signal splitRequested(string accountId, string convId)
+    signal windowRequested(string accountId, string convId)
     // "Reply later" from the context menu; the window opens the dialog.
     signal laterRequested(string accountId, string convId, string title)
     // The conversations marked "reply later": {conversationKey: "set" | "due"}.
@@ -27,6 +28,14 @@ Item {
     readonly property bool multiAccount: accountCount.count > 1
     readonly property int shown: view.count
 
+    // "Open in new window" is offered while there is room, or when the chat has its window (it
+    // comes to the front then).
+    function canDetach(accountId, convId) {
+        const w = Util.parseObject(Windows.stateJson)
+        if (!w || !w.windows)
+            return false
+        return w.windows.length < w.max || w.windows.some(x => x.accountId === accountId && x.convId === convId)
+    }
     function focusList() {
         view.forceActiveFocus()
     }
@@ -49,7 +58,7 @@ Item {
         const at = shownRows.findIndex(r => r.key === App.currentKey)
         for (let k = 1; k <= n; k++) {
             const i = (at + k + n) % n
-            if (shownRows[i].unread > 0 && !shownRows[i].muted)
+            if ((shownRows[i].unread > 0 || shownRows[i].markedUnread) && !shownRows[i].muted)
                 return pick(i)
         }
         return false
@@ -73,7 +82,8 @@ Item {
             it.inShown = matches(it.model, filter)
             if (it.inShown) {
                 const m = it.model
-                out.push({ key: m.key, accountId: m.accountId, convId: m.convId, unread: m.unread, muted: m.muted })
+                out.push({ key: m.key, accountId: m.accountId, convId: m.convId, unread: m.unread, muted: m.muted,
+                          markedUnread: m.markedUnread === true })
             }
         }
         shownRows = out
@@ -101,6 +111,7 @@ Item {
             required property var model
             width: ListView.view.width
             stale: model.stale === true
+            markedUnread: model.markedUnread === true
             showAccount: root.multiAccount
             later: root.laterMarks[key] || ""
             selected: key === App.currentKey || key === root.secondKey
@@ -111,10 +122,12 @@ Item {
             }
             onContextRequested: {
                 view.currentIndex = index
-                menu.accountId = accountId
-                menu.convId = convId
-                menu.convTitle = title
-                menu.popup()
+                convMenu.accountId = accountId
+                convMenu.convId = convId
+                convMenu.convTitle = title
+                convMenu.isMuted = muted
+                convMenu.unreadNow = unread > 0 || markedUnread
+                convMenu.popup()
             }
         }
     }
@@ -142,10 +155,16 @@ Item {
         }
     }
     Menu {
-        id: menu
+        id: convMenu
+        objectName: "conversationMenu"
         property string accountId
         property string convId
         property string convTitle
+        property bool isMuted: false
+        // Unread (a count or the mark): the entry then reads "Mark as read".
+        property bool unreadNow: false
+        // What the service of the account takes over; the rest is kept on this computer only.
+        readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
         background: Rectangle {
             radius: Theme.radiusM
             color: Theme.card
@@ -153,11 +172,55 @@ Item {
         }
         MenuItem {
             text: App.tr("view-split-open", App.revision)
-            onTriggered: root.splitRequested(menu.accountId, menu.convId)
+            onTriggered: root.splitRequested(convMenu.accountId, convMenu.convId)
+        }
+        MenuItem {
+            text: App.tr("window-open", App.revision)
+            enabled: root.canDetach(menu.accountId, menu.convId)
+            onTriggered: root.windowRequested(menu.accountId, menu.convId)
         }
         MenuItem {
             text: App.tr("conversation-reply-later", App.revision)
-            onTriggered: root.laterRequested(menu.accountId, menu.convId, menu.convTitle)
+            onTriggered: root.laterRequested(convMenu.accountId, convMenu.convId, convMenu.convTitle)
+        }
+        MenuItem {
+            objectName: "markUnreadItem"
+            text: App.tr(convMenu.unreadNow ? "conversation-mark-read" : "conversation-mark-unread", App.revision)
+                + (convMenu.caps.markUnread === true ? "" : " " + App.tr("conversation-local-only", App.revision))
+            onTriggered: Comfort.markUnread(convMenu.accountId, convMenu.convId, !convMenu.unreadNow)
+        }
+        Menu {
+            id: muteMenu
+            objectName: "muteMenu"
+            title: App.tr("conversation-mute", App.revision)
+            background: Rectangle {
+                radius: Theme.radiusM
+                color: Theme.card
+                border.color: Theme.line
+            }
+            Repeater {
+                model: [["1h", "conversation-mute-1h"], ["8h", "conversation-mute-8h"], ["1d", "conversation-mute-1d"],
+                        ["1w", "conversation-mute-1w"], ["forever", "conversation-mute-forever"]]
+                delegate: MenuItem {
+                    required property var modelData
+                    objectName: "mute-" + modelData[0]
+                    text: App.tr(modelData[1], App.revision)
+                    onTriggered: Comfort.muteChat(convMenu.accountId, convMenu.convId, modelData[0])
+                }
+            }
+            MenuItem {
+                enabled: false
+                visible: convMenu.caps.muteChats !== true
+                height: visible ? implicitHeight : 0
+                text: App.tr("conversation-local-only-note", App.revision)
+            }
+        }
+        MenuItem {
+            objectName: "unmuteItem"
+            visible: convMenu.isMuted
+            height: visible ? implicitHeight : 0
+            text: App.tr("conversation-unmute", App.revision)
+            onTriggered: Comfort.muteChat(convMenu.accountId, convMenu.convId, "off")
         }
     }
     EmptyState {

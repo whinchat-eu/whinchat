@@ -14,11 +14,12 @@ use crate::event::Event;
 use crate::keybackup::{KeyBackupState, RecoveryKey};
 use crate::model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    Member, Mention, Message, MessageId, OutgoingMessage, Person, Presence, ReactionAction,
-    SignInMethod, SignInOutcome, SignInPrompt,
+    Member, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence,
+    ReactionAction, SignInMethod, SignInOutcome, SignInPrompt,
 };
 use crate::privacy::{DataSheet, PrivacySettings};
 use crate::security::{SecurityInfo, SecurityPolicy};
+use crate::spaces::{Space, SpaceRoom, SsoOptions};
 use crate::verification::{VerificationEmoji, VerificationId};
 
 /// A boxed future, so that `dyn Backend` works.
@@ -87,6 +88,18 @@ pub trait Backend: Send + Sync {
 
     /// What this backend can do. An interface hides the rest.
     fn capabilities(&self) -> Capabilities;
+
+    /// Reads [`capabilities`](Self::capabilities) again from where they come
+    /// from. A backend that runs behind IPC reports its snapshot until it
+    /// is asked here, and a connection that is not up yet reports nothing
+    /// (`Capabilities::default()`); this also waits for the first connection.
+    /// An in-process backend answers live, so the default does nothing.
+    ///
+    /// # Errors
+    /// `ErrorKind::Network` when the backend cannot be reached.
+    fn refresh_capabilities(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 
     /// Which data goes to which host, by feature. Static.
     fn data_sheet(&self) -> DataSheet;
@@ -298,6 +311,21 @@ pub trait Backend: Send + Sync {
         }
     }
 
+    /// Sends a message into the thread of `root` (`Capabilities::threads`):
+    /// the message arrives with `Message::thread_root` set to `root`. `message`
+    /// may carry mentions; its `reply_to` is ignored (a thread reply answers
+    /// the thread). A backend without threads fails with `Unsupported`; the
+    /// interface then sends a plain quote reply instead.
+    fn send_in_thread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _root: &'a MessageId,
+        _message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("send_in_thread")
+    }
+
     /// Replaces the text of an own message (`Capabilities::edit_messages`).
     /// The result arrives as `Event::MessageEdited` as well.
     fn edit_message<'a>(
@@ -309,6 +337,19 @@ pub trait Backend: Send + Sync {
         _mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
         unsupported("edit_message")
+    }
+
+    /// Like [`edit_message`](Self::edit_message), with the formatting of the new
+    /// text (`OutgoingMessage::format`; `reply_to` is not used). A backend that takes
+    /// formatting overrides this; the default edits with the plain text.
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.edit_message(account, conversation, message, &edit.text, &edit.mentions)
     }
 
     /// Deletes a message (`Capabilities::delete_messages`).
@@ -334,6 +375,28 @@ pub trait Backend: Send + Sync {
         unsupported("react")
     }
 
+    /// Marks a conversation as unread (or as read again) on the service, so that every device
+    /// shows it (`Capabilities::mark_unread`). Not the read receipt of `mark_read`.
+    fn mark_unread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("mark_unread")
+    }
+
+    /// Mutes a conversation on the service, for a time or for good, or turns the
+    /// notifications on again (`Capabilities::mute_chats`).
+    fn set_muted<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("set_muted")
+    }
+
     /// People matching `query`, best first, at most `limit`, for mention
     /// completion (`Capabilities::people_search`).
     fn search_people<'a>(
@@ -343,6 +406,77 @@ pub trait Backend: Send + Sync {
         _limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Person>>> {
         unsupported("search_people")
+    }
+
+    // --- Optional: pinned messages (`Capabilities::pins`) ---
+
+    /// Pins a message of a conversation. The result arrives as
+    /// `Event::PinsChanged` as well.
+    fn pin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("pin_message")
+    }
+
+    /// Takes a pin away again.
+    fn unpin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("unpin_message")
+    }
+
+    /// The pinned messages of a conversation, oldest pin first, as far as the
+    /// backend can load them.
+    fn list_pinned<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        unsupported("list_pinned")
+    }
+
+    // --- Optional: polls (`Capabilities::polls`) ---
+
+    /// Sends a poll into a conversation. An invalid poll (see
+    /// [`NewPoll::is_valid`]) fails with `ErrorKind::InvalidInput`. The poll
+    /// arrives as a message with `Message::poll`.
+    fn create_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("create_poll")
+    }
+
+    /// Sets the account's vote on a poll to exactly `options` (ids of
+    /// `PollOption`); an empty list withdraws the vote. More than one option
+    /// for a single-choice poll fails with `ErrorKind::InvalidInput`, a
+    /// closed poll with `ErrorKind::Conflict`.
+    fn vote_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+        _options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("vote_poll")
+    }
+
+    /// Closes a poll of the account; the votes stay.
+    fn close_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("close_poll")
     }
 
     // --- Optional: password sign-in (`Capabilities::password_sign_in`) ---
@@ -452,6 +586,58 @@ pub trait Backend: Send + Sync {
         _recovery_key: &'a RecoveryKey,
     ) -> BoxFuture<'a, Result<()>> {
         unsupported("restore_key_backup")
+    }
+
+    // --- Optional: single sign-on in the browser (`Capabilities::sso_sign_in`) ---
+
+    /// What the server offers to sign in with (password, single sign-on and
+    /// its providers). Asks the server; nobody has to be signed in.
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        unsupported("sso_options")
+    }
+
+    /// Starts a single sign-on: returns the page to open in the browser (the
+    /// prompt has `needs_response`). The service sends the browser back to
+    /// `redirect`, a loopback address the interface listens on;
+    /// `complete_sign_in` takes the address the browser arrived at. `provider`
+    /// names one of the providers of `sso_options`; `None` lets the server
+    /// choose.
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        _provider: Option<&'a str>,
+        _redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        unsupported("begin_sso_sign_in")
+    }
+
+    // --- Optional: spaces (`Capabilities::spaces`) ---
+
+    /// The spaces of the account (joined and invited), with the rooms and
+    /// spaces each one lists.
+    fn list_spaces<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        unsupported("list_spaces")
+    }
+
+    /// The rooms and spaces below `space` as the server lists them, the
+    /// ones the account has not joined included (at most `limit`).
+    fn space_hierarchy<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _space: &'a ConversationId,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        unsupported("space_hierarchy")
+    }
+
+    /// Joins a room or space (or accepts the invitation to it). `via` are the
+    /// servers the hierarchy named for it.
+    fn join_space_room<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _room: &'a ConversationId,
+        _via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("join_space_room")
     }
 
     // --- Optional: calendar (`Capabilities::calendar_read`, `calendar_write`) ---
@@ -589,7 +775,9 @@ mod tests {
     use crate::attachment::AttachmentUpload;
     use crate::calendar::{CalendarEvent, CalendarEventId, CalendarId, TimeRange};
     use crate::error::{Error, ErrorKind};
-    use crate::model::{AccountId, AttachmentId, MessageId, OutgoingMessage, ReactionAction};
+    use crate::model::{
+        AccountId, AttachmentId, MessageId, MuteSetting, OutgoingMessage, ReactionAction,
+    };
 
     /// A backend that knows one account and nothing else.
     struct Fake;
@@ -734,6 +922,7 @@ mod tests {
         let m = MessageId("m".into());
         let unsupported = |e: crate::error::Error| e.kind() == ErrorKind::Unsupported;
         let upload = AttachmentUpload {
+            voice: None,
             name: "f".into(),
             mime: String::new(),
             size: 0,
@@ -759,7 +948,34 @@ mod tests {
                 .unwrap_err()
         ));
         assert!(unsupported(b.search_people(&a, "q", 5).await.unwrap_err()));
+        assert!(unsupported(b.mark_unread(&a, &c, true).await.unwrap_err()));
+        assert!(unsupported(
+            b.set_muted(&a, &c, MuteSetting::Forever).await.unwrap_err()
+        ));
+        assert!(unsupported(b.pin_message(&a, &c, &m).await.unwrap_err()));
+        assert!(unsupported(b.unpin_message(&a, &c, &m).await.unwrap_err()));
+        assert!(unsupported(b.list_pinned(&a, &c).await.unwrap_err()));
+        let poll = NewPoll::default();
+        assert!(unsupported(b.create_poll(&a, &c, &poll).await.unwrap_err()));
+        assert!(unsupported(b.vote_poll(&a, &c, &m, &[]).await.unwrap_err()));
+        assert!(unsupported(b.close_poll(&a, &c, &m).await.unwrap_err()));
+        assert!(unsupported(
+            b.send_in_thread(&a, &c, &m, &OutgoingMessage::default())
+                .await
+                .unwrap_err()
+        ));
         assert!(unsupported(b.list_members(&a, &c).await.unwrap_err()));
+        assert!(unsupported(b.sso_options().await.unwrap_err()));
+        assert!(unsupported(
+            b.begin_sso_sign_in(None, "http://127.0.0.1:1/")
+                .await
+                .unwrap_err()
+        ));
+        assert!(unsupported(b.list_spaces(&a).await.unwrap_err()));
+        assert!(unsupported(b.space_hierarchy(&a, &c, 5).await.unwrap_err()));
+        assert!(unsupported(
+            b.join_space_room(&a, &c, &[]).await.unwrap_err()
+        ));
         assert!(unsupported(b.key_backup_state(&a).await.unwrap_err()));
         assert!(unsupported(b.enable_key_backup(&a).await.unwrap_err()));
         let key = RecoveryKey::new("k".into());
@@ -792,6 +1008,7 @@ mod tests {
             user_code: None,
             expires_in_secs: None,
             needs_response: true,
+            hint: String::new(),
         };
         assert!(unsupported(
             b.continue_sign_in(&prompt, "x").await.unwrap_err()

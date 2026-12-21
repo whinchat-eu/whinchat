@@ -23,9 +23,16 @@ Rectangle {
     signal replyLaterRequested(string accountId, string convId, string messageId, string title)
     signal bookmarkRequested(string accountId, string convId, string messageId, string title, string text, string sender, double sentMs)
     signal laterSnoozeRequested(string accountId, string convId, string title)
+    // "Open in new window" of the header (docs/windows.md); the main window opens it.
+    signal windowRequested(string accountId, string convId)
+    // "Reply in thread": the window shows the thread panel (docs/conversations.md).
+    signal threadRequested(string accountId, string convId, string rootId)
 
-    readonly property bool second: pane === 1
-    readonly property var info: second ? Util.parseObject(App.second) : null
+    // A chat window of its own (ChatWindow.qml): its state (an entry of Windows.stateJson) and its rows.
+    property var windowInfo: null
+    property var windowModel: null
+    readonly property bool second: pane === 1 || windowInfo !== null
+    readonly property var info: windowInfo !== null ? windowInfo : (second ? Util.parseObject(App.second) : null)
     readonly property string convKey: second ? (info ? info.key : "") : App.currentKey
     readonly property string accountId: second ? (info ? info.accountId : "") : App.currentAccountId
     readonly property string convId: second ? (info ? info.convId : "") : App.currentConvId
@@ -42,7 +49,7 @@ Rectangle {
     // The message a search hit opened is marked for a moment.
     property string highlightId: ""
     readonly property bool worked: split && App.focusedPane === pane
-    readonly property var msgModel: second ? SecondMessagesModel : MessagesModel
+    readonly property var msgModel: windowModel !== null ? windowModel : (second ? SecondMessagesModel : MessagesModel)
     // Counted from the model's own signals: ListView.count does not announce a change that
     // evens out within one event (all rows removed, the new ones inserted).
     property int rows: 0
@@ -51,6 +58,9 @@ Rectangle {
     readonly property bool loadingOlder: second ? (info ? info.loadingOlder === true : false) : App.currentLoadingOlder
     // What the backend of this conversation's account offers, and the files in flight here.
     readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
+    // The thread panel lives in the main window: a chat window of its own offers no thread
+    // chip and no "Reply in thread" (docs/windows.md).
+    readonly property var bubbleCaps: windowInfo !== null && caps.threads === true ? Object.assign({}, caps, { threads: false }) : caps
     readonly property var transfers: Util.parse(Messaging.transfersJson).filter(t => t.accountId === accountId && t.convId === convId)
     readonly property alias messageList: list
     readonly property alias composerItem: composer
@@ -58,6 +68,9 @@ Rectangle {
     readonly property alias deleteConfirm: deleteDialog
     readonly property alias linkConfirm: linkDialog
     readonly property alias reactionPicker: picker
+    readonly property alias pictureViewer: viewer
+    readonly property alias fileGallery: gallery
+    readonly property alias pollAsk: pollDialog
     readonly property alias transferBar: transfersBar
     // The local translations (EXPERIMENTAL, in memory) and whether this conversation translates by itself.
     readonly property var aiTranslations: Util.parseObject(Ai.translationsJson) || ({})
@@ -109,6 +122,23 @@ Rectangle {
     onHasOlderChanged: Qt.callLater(requestOlder)
     onLoadingOlderChanged: if (!loadingOlder) Qt.callLater(requestOlder)
 
+    // Pinned messages and threads, where the account offers them (docs/conversations.md).
+    readonly property bool canPin: caps.pins === true
+    onCanPinChanged: loadPins()
+    // A picture or file list belongs to the conversation it was opened in.
+    onConvKeyChanged: {
+        loadPins()
+        viewer.close()
+        gallery.close()
+    }
+    function loadPins() {
+        if (hasConversation && canPin)
+            Convo.pinsLoad(accountId, convId)
+    }
+    function isPinned(id) {
+        return ((Util.parseObject(Convo.pinnedJson) || {})[accountId + "|" + convId] || []).some(p => p.id === id)
+    }
+
     function focusInput() {
         composer.focusInput()
     }
@@ -127,6 +157,43 @@ Rectangle {
         const e = Util.parseObject(Messaging.textForEdit(accountId, convId, b.msgId))
         if (e)
             composer.startEdit(b.msgId, e.text, e.picked || [])
+    }
+    // "Quote": the selected part of the message, or all of it, as a quoted block in the composer.
+    // The answer (`replyTo`) stays as it is; every backend can take it (it is plain text).
+    function quoteMessage(b, selected) {
+        if (b && !b.deleted)
+            composer.insertQuote(selected !== undefined && String(selected).trim() !== "" ? selected : b.plain)
+    }
+    // The person's last message of this conversation that can be edited, as a model row, or null.
+    // Up in the empty composer starts the edit of it. `caps.editWindowMs` (0 or absent: no limit)
+    // is the age a message may have at most.
+    function lastEditable() {
+        if (caps.edit !== true)
+            return null
+        const limit = Number(caps.editWindowMs || 0)
+        for (let i = lookup.items.count - 1; i >= 0; i--) {
+            const m = lookup.items.get(i).model
+            if (!m.fromMe)
+                continue
+            if (m.deleted)
+                continue
+            // A poll, a voice message or a bare attachment has no text to edit.
+            const cv = Util.parseObject(m.convoJson !== undefined ? m.convoJson : "")
+            if (cv && cv.editable === false)
+                continue
+            if (m.pending || m.failed)
+                return null
+            if (limit > 0 && Date.now() - Number(m.sentAtMs) > limit)
+                return null
+            const e = Util.parseObject(Messaging.textForEdit(accountId, convId, String(m.id)))
+            return e ? { id: String(m.id), text: e.text, picked: e.picked || [] } : null
+        }
+        return null
+    }
+    function editLast() {
+        const m = lastEditable()
+        if (m)
+            composer.startEdit(m.id, m.text, m.picked)
     }
     function replyLater(b) {
         replyLaterRequested(accountId, convId, b ? b.msgId : "", title)
@@ -152,7 +219,76 @@ Rectangle {
         folderDialog.attachment = att
         folderDialog.open()
     }
+    // ---- pictures and files of the conversation (MediaViewer.qml, MediaGallery.qml)
+    // The pictures of the shown history, oldest first, for the viewer's next and previous.
+    function pictures() {
+        const out = []
+        const all = Util.parse(Media.filesJson(accountId, convId))
+        for (let i = all.length - 1; i >= 0; i--)
+            if (all[i].kind === "image")
+                out.push(all[i])
+        return out
+    }
+    // Opens the viewer on a picture; with no id (the screenshot hook) on the newest one.
+    function viewPicture(messageId, attachmentId) {
+        const list = pictures()
+        const at = messageId === "" ? list.length - 1
+            : list.findIndex(f => String(f.messageId) === String(messageId) && String(f.attachmentId) === String(attachmentId))
+        if (at >= 0)
+            viewer.show(list, at)
+    }
+    function saveFile(messageId, attachmentId) {
+        folderDialog.bubble = { msgId: String(messageId) }
+        folderDialog.attachment = { id: String(attachmentId) }
+        folderDialog.open()
+    }
+    // Scrolls to a message of the shown history (the gallery's "show in conversation"); false
+    // when it is not loaded here.
+    function jumpToMessage(id) {
+        for (let i = 0; i < lookup.items.count; i++) {
+            if (String(lookup.items.get(i).model.id) === String(id)) {
+                highlightId = id
+                list.follow = false
+                list.positionViewAtIndex(i, ListView.Center)
+                highlightTimer.restart()
+                return true
+            }
+        }
+        return false
+    }
+    // A pinned message: shown here when it is loaded. Else only the first pane of the main
+    // window may ask the core to open it (App.openMessage selects there); a second pane or a
+    // chat window keeps its own place.
+    function jumpToPin(id) {
+        if (jumpToMessage(id))
+            return
+        if (pane === 0 && windowInfo === null)
+            App.openMessage(accountId, convId, id)
+    }
+    function openGallery() {
+        gallery.show()
+    }
+    // A dialog or popup of this view is open: the shortcuts of the window rest.
+    readonly property bool dialogOpen: viewer.visible || gallery.visible || pollDialog.visible || picker.visible
+        || msgMenu.visible || deleteDialog.visible || linkDialog.visible || sendLater.visible || plannedList.visible
+        || composer.recorderItem.dialog.visible
+    // The panic lock: no picture, file list, poll text, menu or consent text stays on the screen
+    // (and none comes back when the lock opens).
+    function closeMedia() {
+        viewer.close()
+        gallery.close()
+        composer.recorderItem.dialog.close()
+        pollDialog.close()
+        picker.close()
+        msgMenu.close()
+        deleteDialog.close()
+        linkDialog.close()
+        sendLater.close()
+        plannedList.close()
+    }
     function openMenu(b, x, y) {
+        // The selection is read now: the menu takes the focus, and a selection does not outlast it.
+        msgMenu.selected = b ? b.selectedPlain : ""
         msgMenu.bubble = b
         msgMenu.popup(b, x, y)
     }
@@ -173,6 +309,7 @@ Rectangle {
     Menu {
         id: msgMenu
         property var bubble: null
+        property string selected: ""
         readonly property var b: bubble
         background: Rectangle {
             implicitWidth: Theme.px(220)
@@ -186,6 +323,28 @@ Rectangle {
             height: visible ? implicitHeight : 0
             text: App.tr("message-reply", App.revision)
             onTriggered: root.replyTo(msgMenu.b)
+        }
+        MenuItem {
+            objectName: "quoteItem"
+            visible: msgMenu.b && !msgMenu.b.deleted && composer.usable
+            height: visible ? implicitHeight : 0
+            text: App.tr(msgMenu.selected !== "" ? "message-quote-selection" : "message-quote", App.revision)
+            onTriggered: root.quoteMessage(msgMenu.b, msgMenu.selected)
+        }
+        MenuItem {
+            objectName: "threadItem"
+            visible: msgMenu.b && msgMenu.b.canThread
+            height: visible ? implicitHeight : 0
+            text: App.tr("thread-reply", App.revision)
+            onTriggered: root.threadRequested(root.accountId, root.convId, msgMenu.b.threadRootId)
+        }
+        MenuItem {
+            objectName: "pinItem"
+            visible: msgMenu.b && msgMenu.b.canPin
+            height: visible ? implicitHeight : 0
+            text: App.tr(root.isPinned(msgMenu.b ? msgMenu.b.msgId : "") ? "message-unpin" : "message-pin", App.revision)
+            onTriggered: root.isPinned(msgMenu.b.msgId) ? Convo.unpin(root.accountId, root.convId, msgMenu.b.msgId)
+                                                        : Convo.pin(root.accountId, root.convId, msgMenu.b.msgId)
         }
         MenuItem {
             visible: msgMenu.b && msgMenu.b.canEdit
@@ -317,6 +476,20 @@ Rectangle {
         onAccepted: if (bubble && attachment)
             Messaging.downloadAttachment(root.accountId, root.convId, bubble.msgId, String(attachment.id), String(selectedFolder))
     }
+    MediaViewer {
+        id: viewer
+        accountId: root.accountId
+        convId: root.convId
+        onSaveRequested: item => root.saveFile(item.messageId, item.attachmentId)
+    }
+    MediaGallery {
+        id: gallery
+        accountId: root.accountId
+        convId: root.convId
+        onImageRequested: (messageId, attachmentId) => root.viewPicture(messageId, attachmentId)
+        onSaveRequested: (messageId, attachmentId) => root.saveFile(messageId, attachmentId)
+        onJumpRequested: messageId => Qt.callLater(root.jumpToMessage, messageId)
+    }
     SendLaterDialog {
         id: sendLater
         onScheduled: composer.scheduledNow()
@@ -414,6 +587,13 @@ Rectangle {
                     onClicked: root.replyLater(null)
                 }
                 IconButton {
+                    objectName: "galleryButton"
+                    visible: root.hasConversation
+                    glyph: "images"
+                    tip: App.tr("gallery-button", App.revision)
+                    onClicked: root.openGallery()
+                }
+                IconButton {
                     visible: root.hasConversation
                     glyph: "bookmark-simple"
                     tip: App.tr("bookmark-header", App.revision)
@@ -433,9 +613,15 @@ Rectangle {
                     onClicked: root.securityRequested(root.accountId, root.convId, root.title)
                 }
                 IconButton {
+                    visible: root.hasConversation && root.windowInfo === null
+                    glyph: "arrow-square-out"
+                    tip: App.tr("window-open", App.revision)
+                    onClicked: root.windowRequested(root.accountId, root.convId)
+                }
+                IconButton {
                     visible: root.second
                     glyph: "x"
-                    tip: App.tr("view-split-close", App.revision)
+                    tip: App.tr(root.windowInfo !== null ? "window-close" : "view-split-close", App.revision)
                     onClicked: root.closeRequested()
                 }
                 Item {
@@ -465,6 +651,14 @@ Rectangle {
             convId: root.convId
             title: root.title
             onSnoozeRequested: (account, conv, name) => root.laterSnoozeRequested(account, conv, name)
+        }
+        PinnedBar {
+            Layout.fillWidth: true
+            accountId: root.hasConversation ? root.accountId : ""
+            convId: root.convId
+            canPin: root.canPin
+            onJumpRequested: id => root.jumpToPin(id)
+            onUnpinRequested: id => Convo.unpin(root.accountId, root.convId, id)
         }
         ConnectionBanner {
             Layout.fillWidth: true
@@ -551,6 +745,7 @@ Rectangle {
                                    || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))) { root.menuAtCursor(); event.accepted = true }
                     else if (b && event.key === Qt.Key_Escape) { cursor = -1; event.accepted = true }
                     else if (b && event.key === Qt.Key_R && b.canReply) { root.replyTo(b); composer.focusInput(); event.accepted = true }
+                    else if (b && event.key === Qt.Key_Q && !b.deleted && !ctrl) { root.quoteMessage(b, b.selectedPlain); composer.focusInput(); event.accepted = true }
                     else if (b && event.key === Qt.Key_E && b.canEdit) { root.editMessage(b); composer.focusInput(); event.accepted = true }
                     else if (b && event.key === Qt.Key_L && !b.deleted && !ctrl) { root.replyLater(b); event.accepted = true }
                     else if (b && event.key === Qt.Key_B && !b.deleted && !ctrl) { root.bookmark(b); event.accepted = true }
@@ -623,7 +818,7 @@ Rectangle {
                     convId: root.convId
                     linkPreviews: root.linkPreviews
                     highlighted: root.highlightId !== "" && model.id === root.highlightId
-                    caps: root.caps
+                    caps: root.bubbleCaps
                     transfers: root.transfers
                     cursor: ListView.view.cursor === index
                     translation: root.aiTranslations[root.aiKey(model.id)] || null
@@ -632,10 +827,14 @@ Rectangle {
                     onTranslationSourcePicked: source => Ai.translate(root.accountId, root.convId, msgId, source, false)
                     onTranslationHidden: Ai.clearTranslation(root.aiKey(model.id))
                     onMenuRequested: (b, x, y) => root.openMenu(b, x, y)
+                    onThreadRequested: rootId => root.threadRequested(root.accountId, root.convId, rootId)
+                    onPollVoteRequested: (id, ids) => Convo.pollVote(root.accountId, root.convId, id, JSON.stringify(ids))
+                    onPollCloseRequested: id => Convo.pollClose(root.accountId, root.convId, id)
                     onLinkRequested: url => root.askLink(url)
                     onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)
                     onReactionPickerRequested: (b, item) => root.askReaction(b, item)
                     onDownloadRequested: (b, att) => root.download(b, att)
+                    onViewRequested: (b, att) => root.viewPicture(b.msgId, att.id)
                 }
             }
             // Shown while older messages come in.
@@ -678,15 +877,18 @@ Rectangle {
             visible: root.hasConversation && shown.length > 0
             transfers: root.transfers
         }
+        PollDialog { id: pollDialog }
         Composer {
             id: composer
             Layout.fillWidth: true
             caps: root.caps
             transfers: root.transfers
             onAttachRequested: root.chooseFile()
+            onPollRequested: pollDialog.ask(root.accountId, root.convId)
             onSendLaterRequested: (text, pickedJson, replyId) => sendLater.startFor(root.accountId, root.convId, text, pickedJson, replyId,
                 root.caps.attachments === true && root.caps.maxAttachmentBytes > 0, Number(root.caps.maxAttachmentBytes || 0))
             onScheduledListRequested: plannedList.open()
+            onEditLastRequested: root.editLast()
             visible: root.hasConversation
             active: root.hasConversation
             offline: root.offline

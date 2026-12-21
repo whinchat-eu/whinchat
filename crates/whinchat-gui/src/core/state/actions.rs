@@ -77,6 +77,8 @@ fn attachment_json(a: &Attachment) -> Value {
         "mime": a.mime,
         "kind": kind_name(a.kind),
         "thumb": a.thumbnail_available,
+        // A voice note: played in the app (docs/media.md).
+        "voice": super::is_voice(a.kind, &a.mime, &a.name),
     })
 }
 
@@ -89,6 +91,9 @@ impl State {
         }
         if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
             p.messages.iter_mut().for_each(&mut f);
+        }
+        if let Some(w) = self.win_by_key_mut(&ck) {
+            w.pane.messages.iter_mut().for_each(&mut f);
         }
     }
 
@@ -170,6 +175,8 @@ impl State {
         let ck = conv_key(key, conversation);
         let list = if self.selected.as_ref().is_some_and(|s| s.key == ck) {
             &self.messages
+        } else if let Some(w) = self.win_by_key(&ck) {
+            &w.pane.messages
         } else {
             &self.second.as_ref().filter(|p| p.sel.key == ck)?.messages
         };
@@ -188,6 +195,8 @@ impl State {
         let ck = conv_key(key, conversation);
         let list = if self.selected.as_ref().is_some_and(|s| s.key == ck) {
             &self.messages
+        } else if let Some(w) = self.win_by_key(&ck) {
+            &w.pane.messages
         } else {
             &self.second.as_ref().filter(|p| p.sel.key == ck)?.messages
         };
@@ -207,16 +216,27 @@ impl State {
     /// Whether the message is an own, confirmed one (the only kind that is edited
     /// or deleted).
     pub fn is_own_confirmed(&self, key: &str, conversation: &str, id: &str) -> bool {
+        self.own_confirmed(key, conversation, id).is_some()
+    }
+
+    /// An own, confirmed message whose text can be edited: not a poll, a voice note or a file
+    /// without text.
+    pub fn is_own_editable(&self, key: &str, conversation: &str, id: &str) -> bool {
+        self.own_confirmed(key, conversation, id)
+            .is_some_and(|m| !m.convo.no_edit)
+    }
+
+    fn own_confirmed(&self, key: &str, conversation: &str, id: &str) -> Option<&Msg> {
         let ck = conv_key(key, conversation);
         let list = if self.selected.as_ref().is_some_and(|s| s.key == ck) {
             &self.messages
         } else if let Some(p) = self.second.as_ref().filter(|p| p.sel.key == ck) {
             &p.messages
         } else {
-            return false;
+            &self.win_by_key(&ck)?.pane.messages
         };
         list.iter()
-            .any(|m| m.id == id && m.from_me && !m.is_local() && !m.deleted)
+            .find(|m| m.id == id && m.from_me && !m.is_local() && !m.deleted)
     }
 
     /// What the backend of the account offers now.
@@ -261,12 +281,26 @@ impl State {
                     "attachments": c.attachments,
                     "verification": c.device_verification,
                     "maxAttachmentBytes": c.max_attachment_bytes,
+                    "voiceMessages": c.voice_messages,
+                    "richText": rich_text_json(&c.rich_text),
                     "reactionSet": reaction_set(&s.meta.backend),
+                    "muteChats": c.mute_chats,
+                    "markUnread": c.mark_unread,
+                    "threads": c.threads, "pins": c.pins, "polls": c.polls,
                 }),
             );
         }
         Value::Object(out).to_string()
     }
+}
+
+/// The formatting a backend shows, for QML: `{bold, italic, ..., codeBlock, ...}`.
+fn rich_text_json(r: &whinchat_protocol::RichText) -> Value {
+    json!({
+        "bold": r.bold, "italic": r.italic, "underline": r.underline, "strike": r.strike,
+        "code": r.code, "codeBlock": r.code_block, "quote": r.quote, "lists": r.lists,
+        "links": r.links, "color": r.color, "headings": r.headings,
+    })
 }
 
 #[cfg(test)]

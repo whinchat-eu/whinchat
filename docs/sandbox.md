@@ -285,6 +285,12 @@ let shown = decoder.parse_preview(&html, &image, "https://example.com/page").awa
   for ZIP); `executable` for programs, scripts, installers, HTML and SVG (by bytes
   or by extension); a file name without folders, control or direction characters
   and at most 128 bytes; the size against `MAX_ATTACHMENT_BYTES`.
+- Voice messages (`docs/media.md`): `DecodeVoice` takes an Opus-in-Ogg file (at most 8 MiB, at
+  most 300 s) and answers mono PCM at 24 kHz, the length and 64 waveform bars; `EncodeVoice`
+  takes a recording (mono, 48 kHz, at most 5 minutes) and answers Opus in Ogg, the length and
+  the bars. The Ogg reader is bounded and checks the page checksums; chained streams, stereo
+  beyond two channels and other mappings are refused. The codec is pure Rust (`rusty-opus`), so
+  the profile did not change (no new call, no Landlock ABI 9). Fuzz target `decoder_voice`.
 - The handle gives each request 10 s (`with_timeout`). On a timeout or a crash
   (including `SIGSYS`, an out-of-memory kill, a wrong id or garbage on the pipe)
   it kills the process and the next call starts a new one; the failed call returns
@@ -393,13 +399,22 @@ Protected:
 - Processes: no new program (`execve`), no fork, no `ptrace`, no signal to other
   processes, no namespaces, no `io_uring`, `bpf`, mount, module loading; no
   change of the limits; the process dies with its supervisor.
-- Network: TCP only to the listed ports, no listening socket, no raw or packet
+- Network: TCP only to the listed ports, no listening socket (a Matrix single sign-on listens
+  in the interface process, which is not sandboxed: `127.0.0.1` only, one request, see
+  `docs/matrix.md`), no raw or packet
   socket, no unix socket except the local resolver's (ABI 9; the session bus is not
   reachable) and no abstract socket of other processes (ABI 6). The decoder has none of it.
 - Content: the interface sees decoded images only as a PNG that the decoder wrote,
   link previews as short plain strings, and bounded sizes everywhere.
 
 Not protected, said plainly:
+
+- The connections of plugin HTTP, link previews and model downloads are made by the interface
+  process, not by a sandboxed one, and through the proxy of the network settings when one
+  applies. With a proxy the address check cannot look at the resolved address (the proxy
+  resolves): see "Proxy and SSRF" in [enterprise.md](enterprise.md). The sandbox profiles
+  of the host and plugin processes did not change: they still allow only their own ports
+  (and the proxy port for backends).
 
 - Any host on the allowed ports. A compromised host can connect to every server on
   443 (and 53, the proxy ports, the server's port): it can exfiltrate what it
@@ -475,7 +490,10 @@ once the interface starts the host and the decoder.
   system library works under it (both tested, no TDLib needed), but it was **not**
   traced with a real TDLib: see `docs/telegram.md` for what is verified, the trace
   command and what to extend. Landlock cannot restrict TCP to Telegram's
-  addresses, only to ports.
+  addresses, only to ports; with a policy proxy handed to TDLib (`apply_proxy`) the
+  only peer is the proxy. TDLib needs: read of the library (checked for owner and
+  mode before `dlopen`, never bundled), write only to the profile's folder, TCP on
+  port 443; no rule or system call was added for it.
 - Hardening ideas that were left out: a separate user id for hosts, cgroup limits
   for memory and tasks (they need the service manager), a per-account Secret Service
   collection (needs the keyring side).

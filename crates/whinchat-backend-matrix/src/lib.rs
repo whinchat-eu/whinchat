@@ -8,12 +8,17 @@
 
 mod backend;
 mod client;
+mod convo;
 mod decode;
 mod observe;
 mod ops;
+mod poll;
 mod profile;
+mod rich;
 mod secret;
 mod server;
+mod spaces;
+mod sso;
 mod sync;
 mod verify;
 
@@ -67,6 +72,13 @@ pub mod fuzzing {
         let mut tl = Timeline::new();
         for ev in list {
             let _ = decode(ev, &ctx);
+            // The pins of a room, a thread relation and the poll parts read the same text.
+            let _ = crate::convo::pins_of_event(ev);
+            if let Some(content) = ev.get("content") {
+                let _ = crate::convo::thread_root_of(content);
+                let _ = crate::poll::parse_start(content);
+                let _ = crate::poll::parse_response(content);
+            }
             let _ = tl.apply(ev, &ctx);
             assert!(
                 tl.apply(ev, &ctx).iter().all(|c| matches!(
@@ -120,7 +132,7 @@ pub mod fuzzing {
             // A range found is a range of the text.
             assert!(m.start + m.len <= input.chars().count());
         }
-        let content = edit_content("$t:example.invalid", input, &[a.to_string()]);
+        let content = edit_content("$t:example.invalid", input, &[a.to_string()], None);
         let ev = serde_json::json!({
             "type": "m.room.message",
             "event_id": "$e:example.invalid",
@@ -153,6 +165,58 @@ pub mod fuzzing {
                     Some(s.as_str().to_string())
                 );
             }
+        }
+    }
+
+    /// The answer of `GET /_matrix/client/v3/login`: the options are bounded,
+    /// and every provider id they list is usable as a path segment.
+    pub fn login_flows(data: &[u8]) {
+        if let Ok(o) = crate::sso::parse_login_flows(data) {
+            assert!(o.providers.len() <= crate::sso::MAX_PROVIDERS);
+            let redirect = crate::sso::check_redirect("http://127.0.0.1:4000/sso/n").unwrap();
+            let server =
+                crate::server::Server::parse("https://example.invalid", SecurityPolicy::default())
+                    .unwrap();
+            for p in &o.providers {
+                let page = crate::sso::sso_page(&server, Some(&p.id), &redirect)
+                    .expect("a listed provider builds a page");
+                assert!(
+                    page.starts_with(
+                        "https://example.invalid/_matrix/client/v3/login/sso/redirect/"
+                    )
+                );
+            }
+        }
+    }
+
+    /// The answer of `/hierarchy`, and the state events of a space.
+    pub fn hierarchy(data: &[u8]) {
+        if let Ok(page) = crate::spaces::parse_hierarchy(data, "!s:example.invalid") {
+            assert!(page.rooms.len() <= crate::spaces::MAX_HIERARCHY);
+            for r in &page.rooms {
+                assert!(crate::spaces::good_room_id(&r.id.0));
+                assert!(r.via.len() <= 8);
+            }
+        }
+        if let Ok(v) = serde_json::from_slice::<Value>(data) {
+            let list = v.as_array().cloned().unwrap_or_else(|| vec![v]);
+            assert!(crate::spaces::parse_children(&list).len() <= crate::spaces::MAX_CHILDREN);
+            let _ = crate::spaces::parse_parent_claims(&list);
+        }
+    }
+
+    /// The address the browser arrived at, against the loopback address given
+    /// to the server: a token comes only from exactly that address.
+    pub fn sso_address(text: &str) {
+        let redirect = crate::sso::check_redirect("http://127.0.0.1:4000/sso/n").unwrap();
+        if let Ok(t) = crate::sso::login_token(text, &redirect) {
+            assert!(!t.expose().is_empty() && t.expose().len() <= 4096);
+            assert!(text.contains("127.0.0.1:4000/sso/n"));
+        }
+        // An accepted redirect is the text itself: no whitespace or control
+        // character the URL parser could have dropped.
+        if crate::sso::check_redirect(text).is_ok() {
+            assert!(!text.chars().any(|c| c.is_control() || c.is_whitespace()));
         }
     }
 

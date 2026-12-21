@@ -35,6 +35,15 @@ impl Inner {
         self.ai_set_forbidden(!self.policy.ai_allowed());
     }
 
+    /// The policy's `require_proxy` and `deny_hosts` for every path that connects
+    /// (`Egress::current`). Called before anything can connect (the link previews, the plugins).
+    pub(super) fn wire_network_rules(&self) {
+        whinchat_plugin_net::egress::set_rules(whinchat_plugin_net::Rules {
+            require_proxy: self.policy.proxy_required(),
+            deny_hosts: self.policy.deny_hosts(),
+        });
+    }
+
     /// The lock is on: keys and decrypted data of the other stores leave the memory.
     fn features_lock(self: &Arc<Self>) {
         self.contacts.lock_keys();
@@ -42,6 +51,7 @@ impl Inner {
         self.sched.store.forget_memory();
         self.rules_forget_samples();
         self.pgp.lock_keys();
+        self.convo_clear();
         self.ai_command(AiCommand::Forget);
     }
 
@@ -51,5 +61,6 @@ impl Inner {
         self.quick.store.unlock();
         self.sched.store.reload();
         self.pgp.unlock_keys();
+        self.convo_load_cached();
     }
 }

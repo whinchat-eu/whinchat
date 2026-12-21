@@ -12,10 +12,11 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
     DataFlow, DataSheet, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
-    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, VerificationEmoji,
-    VerificationId, option,
+    MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
+    ReactionAction, RecoveryKey, Result, RichText, SecurityInfo, SecurityPolicy, SignInMethod,
+    SignInPrompt, VerificationEmoji, VerificationId, option,
 };
+use whinchat_protocol::{Space, SpaceRoom, SsoOptions};
 
 use crate::client::{Env, Inner, Timing, lock};
 use crate::ops::MAX_ATTACHMENT;
@@ -116,7 +117,7 @@ fn no_browser<T: Send + 'static>() -> BoxFuture<'static, Result<T>> {
     Box::pin(async {
         Err(Error::new(
             ErrorKind::Unsupported,
-            "Matrix signs in with a user name and a password",
+            "Matrix signs in with a user name and a password, or with single sign-on in the browser",
         ))
     })
 }
@@ -130,11 +131,15 @@ impl Backend for MatrixBackend {
         Capabilities {
             reactions: true,
             attachments: true,
+            voice_messages: true,
             read_receipts: true,
             typing_indicator: true,
             presence: true,
             replies: true,
             mentions: true,
+            pins: true,
+            threads: true,
+            polls: true,
             people_search: true,
             edit_messages: true,
             delete_messages: true,
@@ -142,6 +147,11 @@ impl Backend for MatrixBackend {
             password_sign_in: true,
             device_verification: true,
             key_backup: true,
+            mute_chats: true,
+            mark_unread: true,
+            sso_sign_in: true,
+            spaces: true,
+            rich_text: RichText::all(),
             ..Capabilities::default()
         }
     }
@@ -181,6 +191,9 @@ impl Backend for MatrixBackend {
                 flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
                 flow("people-search", vec![DataCategory::Contacts], true),
+                // Single sign-on: the homeserver only; the identity provider
+                // is reached by the browser, not by this program.
+                flow("sso-sign-in", vec![DataCategory::Account], true),
                 // Only when the person sets up or restores a key backup.
                 flow("key-backup", vec![DataCategory::Account], false),
             ],
@@ -212,10 +225,27 @@ impl Backend for MatrixBackend {
 
     fn complete_sign_in<'a>(
         &'a self,
-        _prompt: &'a SignInPrompt,
-        _response: Option<&'a str>,
+        prompt: &'a SignInPrompt,
+        response: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Account>> {
-        no_browser()
+        Box::pin(async move {
+            let Some(address) = response else {
+                return no_browser().await;
+            };
+            self.inner.complete_sso(prompt, address).await
+        })
+    }
+
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        Box::pin(self.inner.sso_options())
+    }
+
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        Box::pin(async move { self.inner.begin_sso(provider, redirect) })
     }
 
     fn sign_in_with_password<'a>(
@@ -445,9 +475,29 @@ impl Backend for MatrixBackend {
         mentions: &'a [Mention],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            let edit = OutgoingMessage {
+                text: text.to_string(),
+                mentions: mentions.to_vec(),
+                ..OutgoingMessage::default()
+            };
             let (c, s) = self.inner.ready_rooms(account).await?;
             self.inner
-                .edit_message(&c, &s, conversation, message, text, mentions)
+                .edit_message(&c, &s, conversation, message, &edit)
+                .await
+        })
+    }
+
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .edit_message(&c, &s, conversation, message, edit)
                 .await
         })
     }
@@ -480,6 +530,123 @@ impl Backend for MatrixBackend {
         })
     }
 
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.mark_unread(&c, conversation, unread).await
+        })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.set_muted(&c, conversation, mute).await
+        })
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .send_in_thread(&c, conversation, root, message)
+                .await
+        })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .pin_message(&c, conversation, message, true)
+                .await
+        })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .pin_message(&c, conversation, message, false)
+                .await
+        })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner.list_pinned(&c, &s, conversation).await
+        })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.create_poll(&c, conversation, poll).await
+        })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .vote_poll(&c, &s, conversation, message, options)
+                .await
+        })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, s) = self.inner.ready_rooms(account).await?;
+            self.inner.close_poll(&c, &s, conversation, message).await
+        })
+    }
+
     fn search_people<'a>(
         &'a self,
         account: &'a AccountId,
@@ -500,6 +667,37 @@ impl Backend for MatrixBackend {
         Box::pin(async move {
             let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.list_members(&c, conversation).await
+        })
+    }
+
+    fn list_spaces<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.spaces(&c).await
+        })
+    }
+
+    fn space_hierarchy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        space: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.hierarchy(&c, space, limit).await
+        })
+    }
+
+    fn join_space_room<'a>(
+        &'a self,
+        account: &'a AccountId,
+        room: &'a ConversationId,
+        via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.join_room(&c, room, via).await
         })
     }
 
@@ -754,8 +952,16 @@ mod tests {
             .unwrap();
         let c = b.capabilities();
         assert!(c.edit_messages && c.delete_messages && c.reactions && c.attachments);
+        assert!(c.voice_messages);
         assert!(c.password_sign_in && c.device_verification && c.mentions && c.replies);
+        assert!(
+            c.pins && c.threads,
+            "pinned events and m.thread are supported"
+        );
+        assert!(c.polls, "MSC3381 polls are supported");
         assert!(!c.calendar && !c.calls);
+        // Marked unread is room account data, a mute is a push rule of the account.
+        assert!(c.mark_unread && c.mute_chats);
         assert_eq!(c.max_attachment_bytes, MAX_ATTACHMENT);
         assert_eq!(b.id(), "matrix");
     }

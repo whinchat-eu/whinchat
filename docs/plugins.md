@@ -225,8 +225,13 @@ this order, and any failure ends it:
 4. **Pinning**: the connection goes only to the addresses that were checked (the client is
    told "this name is these addresses", so there is no second lookup that a rebinding
    server could answer differently). The original name stays the TLS server name and the
-   `Host` header, and the certificate is verified for it. No proxy is used (a proxy would
-   resolve the name itself).
+   `Host` header, and the certificate is verified for it. This is the direct route. When a
+   proxy applies (network settings or the environment), the proxy resolves the name and
+   pinning is not possible: the name is checked in front instead (no address in any
+   spelling, no internal name, `https` on 443) on every hop, the host list of the plugin
+   still decides which names are allowed, and a failing proxy fails the request, never
+   falls back to a direct connection. See "Proxy and SSRF" in
+   [enterprise.md](enterprise.md) for the residual risk.
 5. **Redirects** (301, 302, 303, 307, 308; any other 3xx is a failure): the `Location` is
    read against the requested URL and must pass step 1 again with the same list of hosts
    (https only, so never a downgrade; a host that is not on the list, an IP literal, a

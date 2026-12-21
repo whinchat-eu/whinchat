@@ -20,7 +20,7 @@ AppDialog {
         if (it.dueMs <= 0)
             return App.tr("later-no-reminder-row", App.revision)
         return App.trArgs(it.due ? "later-due-since" : "later-due-at",
-            JSON.stringify({ time: Qt.formatDateTime(new Date(it.dueMs), Locale.ShortFormat) }), App.revision)
+            JSON.stringify({ time: Util.dateTime(it.dueMs) }), App.revision)
     }
 
     Txt {

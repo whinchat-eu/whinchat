@@ -23,6 +23,12 @@ Column {
     signal reactionToggled(string messageId, string emoji, bool add)
     signal reactionPickerRequested(var bubble, Item anchorItem)
     signal downloadRequested(var bubble, var attachment)
+    signal viewRequested(var bubble, var attachment)
+    // The thread chip of the message was used.
+    signal threadRequested(string rootId)
+    // The person voted on the poll of the message (the ids of the chosen options) or closed it.
+    signal pollVoteRequested(string messageId, var ids)
+    signal pollCloseRequested(string messageId)
     // The local translation of this message (an object of `Ai.translationsJson`), or null.
     property var translation: null
     signal translationSourcePicked(string source)
@@ -49,16 +55,23 @@ Column {
     readonly property var reactions: Util.parse(model.reactionsJson !== undefined ? model.reactionsJson : "")
     readonly property var attachments: Util.parse(model.attachmentsJson !== undefined ? model.attachmentsJson : "")
     readonly property string msgId: model ? String(model.id) : ""
+    // The part of the text the person selected with the mouse (plain text), "" for none.
+    readonly property string selectedPlain: body.selectedText
+    // The conversation features of the message (the `convoJson` role; docs/conversations.md).
+    readonly property var convo: Util.parseObject(model.convoJson !== undefined ? model.convoJson : "")
+    readonly property string threadRootId: convo !== null && convo.threadRoot !== undefined ? String(convo.threadRoot) : msgId
     readonly property var links: Util.linksOf(html)
     // Links that get a "Preview" button (on click only, see LinkPreviewCard). A backend that delivers
     // its own server-side preview (`linkPreviews`) has its placeholder above; these are the others.
     readonly property var previewLinks: deleted || linkPreviews || !settled ? [] : links.slice(0, 3)
     readonly property bool settled: !pending && !failed && !deleted
     readonly property bool canReply: settled && caps.replies === true
-    readonly property bool canEdit: settled && mine && caps.edit === true
+    readonly property bool canEdit: settled && mine && caps.edit === true && !(convo && convo.editable === false)
     readonly property bool canDelete: settled && mine && caps.delete === true
     readonly property bool canReact: settled && caps.reactions === true
     readonly property bool canDownload: caps.attachments === true
+    readonly property bool canThread: settled && caps.threads === true
+    readonly property bool canPin: settled && caps.pins === true
     readonly property bool hasMenu: !deleted || links.length > 0
     readonly property real maxWidth: Math.min(Theme.bubbleMax, root.width - 2 * Theme.s4 - 2 * Theme.s3)
     readonly property real cardWidth: attachments.length > 0 ? Math.min(Theme.px(300), maxWidth) : 0
@@ -104,7 +117,8 @@ Column {
             x: root.mine ? root.width - width - Theme.s4 : Theme.s4
             width: Math.max(body.width, deletedText.visible ? deletedText.width : 0, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
                              root.externals.length > 0 ? root.extWidth : 0, root.cardWidth, root.reactionsWidth,
-                             quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0) + 2 * Theme.s3
+                             quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0,
+                             convoCard.visible ? convoCard.implicitWidth : 0, pollCard.visible ? pollCard.wanted : 0) + 2 * Theme.s3
             height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
@@ -230,20 +244,44 @@ Column {
                 }
                 Repeater {
                     model: root.deleted ? [] : root.attachments
-                    delegate: AttachmentCard {
+                    delegate: Loader {
+                        id: card
                         required property var modelData
                         width: root.cardWidth
-                        attachment: modelData
-                        accountId: root.accountId
-                        convId: root.convId
-                        messageId: root.msgId
-                        canDownload: root.canDownload
-                        busy: root.attachmentTransfer(String(modelData.id), true) !== null
-                        savedPath: { const t = root.attachmentTransfer(String(modelData.id), false); return t && t.state === "done" ? t.path : "" }
-                        fg: root.fg
-                        fgMuted: root.fgMuted
-                        panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
-                        onDownloadRequested: att => root.downloadRequested(root, att)
+                        // A voice message gets the player, any other file the card.
+                        sourceComponent: modelData.voice === true ? voiceCard : fileCard
+                        Component {
+                            id: fileCard
+                            AttachmentCard {
+                                attachment: card.modelData
+                                accountId: root.accountId
+                                convId: root.convId
+                                messageId: root.msgId
+                                canDownload: root.canDownload
+                                busy: root.attachmentTransfer(String(card.modelData.id), true) !== null
+                                savedPath: { const t = root.attachmentTransfer(String(card.modelData.id), false); return t && t.state === "done" ? t.path : "" }
+                                fg: root.fg
+                                fgMuted: root.fgMuted
+                                panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                                onDownloadRequested: att => root.downloadRequested(root, att)
+                                onViewRequested: att => root.viewRequested(root, att)
+                            }
+                        }
+                        Component {
+                            id: voiceCard
+                            VoiceCard {
+                                attachment: card.modelData
+                                accountId: root.accountId
+                                convId: root.convId
+                                messageId: root.msgId
+                                canDownload: root.canDownload
+                                busy: root.attachmentTransfer(String(card.modelData.id), true) !== null
+                                fg: root.fg
+                                fgMuted: root.fgMuted
+                                panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                                onDownloadRequested: att => root.downloadRequested(root, att)
+                            }
+                        }
                     }
                 }
                 Repeater {
@@ -282,6 +320,27 @@ Column {
                     panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
                     onToggled: (emoji, add) => root.reactionToggled(root.msgId, emoji, add)
                     onAddRequested: item => root.reactionPickerRequested(root, item)
+                }
+                MessageConvo {
+                    id: convoCard
+                    convo: root.deleted ? null : root.convo
+                    canThread: root.caps.threads === true
+                    fg: root.fg
+                    panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    onThreadRequested: root.threadRequested(root.threadRootId)
+                }
+                PollCard {
+                    id: pollCard
+                    visible: !root.deleted && poll !== null
+                    poll: root.convo !== null && root.convo.poll !== undefined ? root.convo.poll : null
+                    canVote: root.settled && root.caps.polls === true
+                    canClose: root.settled && root.mine && root.caps.polls === true
+                    wanted: Math.min(Theme.px(300), root.maxWidth)
+                    fg: root.fg
+                    fgMuted: root.fgMuted
+                    panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    onVoted: ids => root.pollVoteRequested(root.msgId, ids)
+                    onCloseRequested: root.pollCloseRequested(root.msgId)
                 }
                 Row {
                     id: meta

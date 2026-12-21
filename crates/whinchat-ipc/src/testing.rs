@@ -16,9 +16,10 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, CHUNK_BYTES, Calendar, CalendarEvent, CalendarEventId,
     CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
-    DataSheet, EndToEndInfo, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
-    Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInOutcome, SignInPrompt,
+    DataSheet, EndToEndInfo, Error, ErrorKind, Event, IdentityProvider, KeyBackupState, Member,
+    Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence,
+    PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender,
+    SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceChildKind, SpaceRoom, SsoOptions,
     TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
@@ -194,6 +195,7 @@ impl Backend for FakeBackend {
                 user_code: Some("ABCD-1234".into()),
                 expires_in_secs: Some(900),
                 needs_response: method == SignInMethod::Browser,
+                hint: String::new(),
             })
         })
     }
@@ -487,6 +489,24 @@ impl Backend for FakeBackend {
         })
     }
 
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!(
+            "edit_message_with:{}:{}",
+            edit.text,
+            edit.format.is_some()
+        ));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("edit_message_with", ())
+        })
+    }
+
     fn delete_message<'a>(
         &'a self,
         account: &'a AccountId,
@@ -512,6 +532,132 @@ impl Backend for FakeBackend {
         Box::pin(async move {
             self.check(account)?;
             self.optional("react", ())
+        })
+    }
+
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("mark_unread:{unread}"));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("mark_unread", ())
+        })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("set_muted:{mute:?}"));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("set_muted", ())
+        })
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("send_in_thread:{}:{}", root.0, message.text));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("send_in_thread", ())
+        })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("pin_message");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("pin_message", ())
+        })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("unpin_message");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("unpin_message", ())
+        })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        c: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        self.note("list_pinned");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "list_pinned",
+                vec![Message {
+                    id: MessageId("pinned".into()),
+                    conversation: c.clone(),
+                    text: "pinned".into(),
+                    ..Message::default()
+                }],
+            )
+        })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("create_poll:{}", poll.question));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("create_poll", ())
+        })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!("vote_poll:{}", options.join(",")));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("vote_poll", ())
+        })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("close_poll");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("close_poll", ())
         })
     }
 
@@ -623,6 +769,100 @@ impl Backend for FakeBackend {
                     verification: Verification::Unverified,
                 }],
             )
+        })
+    }
+
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        self.note("sso_options");
+        Box::pin(async move {
+            self.optional(
+                "sso_options",
+                SsoOptions {
+                    password: true,
+                    sso: true,
+                    providers: vec![IdentityProvider {
+                        id: "demo".into(),
+                        name: "Demo".into(),
+                    }],
+                },
+            )
+        })
+    }
+
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        self.note(format!("begin_sso_sign_in:{}", provider.unwrap_or("")));
+        Box::pin(async move {
+            self.optional(
+                "begin_sso_sign_in",
+                SignInPrompt {
+                    id: 1,
+                    method: SignInMethod::Browser,
+                    url: format!("https://sso.example.invalid/?r={redirect}"),
+                    user_code: None,
+                    expires_in_secs: None,
+                    hint: String::new(),
+                    needs_response: true,
+                },
+            )
+        })
+    }
+
+    fn list_spaces<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        self.note("list_spaces");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "list_spaces",
+                vec![Space {
+                    id: ConversationId("!space:example.invalid".into()),
+                    name: "Demo Space".into(),
+                    parents: Vec::new(),
+                    children: vec![ConversationId("c0".into())],
+                    invited: false,
+                }],
+            )
+        })
+    }
+
+    fn space_hierarchy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        space: &'a ConversationId,
+        _: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        self.note("space_hierarchy");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "space_hierarchy",
+                vec![SpaceRoom {
+                    id: ConversationId(format!("{}-child", space.0)),
+                    name: "Demo Room".into(),
+                    topic: None,
+                    kind: SpaceChildKind::Room,
+                    joined_members: 2,
+                    joined: false,
+                    suggested: false,
+                    via: vec!["example.invalid".into()],
+                }],
+            )
+        })
+    }
+
+    fn join_space_room<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("join_space_room");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("join_space_room", ())
         })
     }
 

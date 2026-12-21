@@ -132,6 +132,7 @@ fn mention_ids(content: &Value) -> Vec<&str> {
 }
 
 /// What an event is, for the [`Timeline`].
+#[allow(clippy::large_enum_variant)] // short-lived values, one per event
 #[derive(Clone, Debug, PartialEq)]
 pub enum Decoded {
     /// A message (text, notice, emote, file) or a tombstone of a deleted one.
@@ -143,6 +144,7 @@ pub enum Decoded {
         sender: String,
         text: String,
         mentions: Vec<Mention>,
+        mentions_me: bool,
     },
     /// An emoji reaction to `target`.
     Reaction {
@@ -155,20 +157,45 @@ pub enum Decoded {
     Redaction { target: String },
     /// Anything the interface does not show (state events, receipts, ...).
     Other,
+    /// A response to the poll `target`: the answers `selected` (see `poll.rs`).
+    PollVote {
+        id: String,
+        target: String,
+        sender: String,
+        at: i64,
+        selected: Vec<String>,
+    },
+    /// The end of the poll `target`.
+    PollEnd {
+        target: String,
+        sender: String,
+        at: i64,
+    },
 }
 
-/// The `m.new_content` of an edit, as (text, mentions).
-fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>)> {
+/// Whether the content's `m.mentions` names the own account: the only source of
+/// `mentions_me` (the text is never searched).
+fn mentions_own_id(content: &Value, ctx: &Ctx<'_>) -> bool {
+    !ctx.own.is_empty() && mention_ids(content).contains(&ctx.own)
+}
+
+/// The `m.new_content` of an edit, as (`text`, `mentions`, `mentions_me`).
+fn edit_of(ev: &Value, ctx: &Ctx<'_>) -> Option<(String, Vec<Mention>, bool)> {
     let c = ev.get("content")?;
     let rel = c.get("m.relates_to")?;
     if s(rel, "rel_type") != Some("m.replace") {
         return None;
     }
     let new = c.get("m.new_content")?;
-    let text = s(new, "body")?.to_string();
+    let text = crate::rich::text_of(new)?;
     let ids = mention_ids(new);
     let mentions = find_mentions(&text, &ids, ctx.names);
-    Some((text, mentions))
+    Some((text, mentions, mentions_own_id(new, ctx)))
+}
+
+/// Whether the text of an event comes from its HTML body.
+fn is_html(c: &Value) -> bool {
+    s(c, "format") == Some(crate::rich::HTML_FORMAT) && s(c, "formatted_body").is_some()
 }
 
 fn media_of(c: &Value, msgtype: &str, event_id: &str) -> Option<Attachment> {
@@ -226,8 +253,48 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             }
         }
         "m.room.encrypted" => Decoded::Message(base(ev, ctx, UNDECRYPTABLE.to_string())),
+        k if crate::poll::is_start(k) => {
+            if ev.pointer("/unsigned/redacted_because").is_some() {
+                return Decoded::Message(Message {
+                    deleted: true,
+                    ..base(ev, ctx, String::new())
+                });
+            }
+            let Some(spec) = crate::poll::parse_start(content) else {
+                return Decoded::Other;
+            };
+            let text = crate::poll::fallback_text(content).unwrap_or_else(|| spec.question.clone());
+            let mut m = base(ev, ctx, text);
+            m.poll = Some(crate::poll::State::new(spec, &sender).poll(ctx.own));
+            m.thread_root = crate::convo::thread_root_of(content).map(|t| MessageId(t.to_string()));
+            Decoded::Message(m)
+        }
+        k if crate::poll::is_response(k) => match crate::poll::target_of(content) {
+            Some(target) => Decoded::PollVote {
+                id,
+                target: target.to_string(),
+                sender,
+                at: ev
+                    .get("origin_server_ts")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                selected: crate::poll::parse_response(content),
+            },
+            None => Decoded::Other,
+        },
+        k if crate::poll::is_end(k) => match crate::poll::target_of(content) {
+            Some(target) => Decoded::PollEnd {
+                target: target.to_string(),
+                sender,
+                at: ev
+                    .get("origin_server_ts")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+            },
+            None => Decoded::Other,
+        },
         "m.room.message" => {
-            if let Some((text, mentions)) = edit_of(ev, ctx) {
+            if let Some((text, mentions, mentions_me)) = edit_of(ev, ctx) {
                 let target = s(&content["m.relates_to"], "event_id").unwrap_or_default();
                 return Decoded::Edit {
                     id,
@@ -235,6 +302,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
                     sender,
                     text,
                     mentions,
+                    mentions_me,
                 };
             }
             if ev.pointer("/unsigned/redacted_because").is_some() || content.is_null() {
@@ -247,11 +315,12 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             if msgtype == "m.key.verification.request" {
                 return Decoded::Other;
             }
-            let mut body = s(content, "body").unwrap_or_default().to_string();
-            let reply_id = content
-                .pointer("/m.relates_to/m.in_reply_to/event_id")
-                .and_then(Value::as_str);
-            if reply_id.is_some() {
+            let thread = crate::convo::thread_root_of(content);
+            let reply_id = crate::convo::quoted_id(content);
+            // A body with HTML is read through the allowlist (the reply fallback is
+            // dropped there); the plain one has its quoted lines cut off.
+            let mut body = crate::rich::text_of(content).unwrap_or_default();
+            if reply_id.is_some() && !is_html(content) {
                 body = strip_reply_fallback(&body);
             }
             let media = media_of(content, msgtype, &id);
@@ -268,6 +337,7 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
                 m.attachments = vec![media.name.clone()];
                 m.attachment_info = vec![media];
             }
+            m.thread_root = thread.map(|t| MessageId(t.to_string()));
             m.reply_to = reply_id.map(|r| ReplyRef {
                 id: MessageId(r.to_string()),
                 sender_name: None,
@@ -275,13 +345,15 @@ pub fn decode(ev: &Value, ctx: &Ctx<'_>) -> Decoded {
             });
             let ids = mention_ids(content);
             m.mentions = find_mentions(&m.text, &ids, ctx.names);
+            m.mentions_me = mentions_own_id(content, ctx);
             // An edit the server bundled with the original.
             if let Some(rep) = ev.pointer("/unsigned/m.relations/m.replace")
                 && s(rep, "sender") == Some(sender.as_str())
-                && let Some((text, mentions)) = edit_of(rep, ctx)
+                && let Some((text, mentions, mentions_me)) = edit_of(rep, ctx)
             {
                 m.text = text;
                 m.mentions = mentions;
+                m.mentions_me = mentions_me;
                 m.edited = true;
             }
             Decoded::Message(m)
@@ -331,6 +403,12 @@ pub enum Change {
         message: MessageId,
         reactions: Vec<Reaction>,
     },
+    /// The counts or the state of a poll changed.
+    Poll {
+        conversation: ConversationId,
+        message: MessageId,
+        poll: whinchat_protocol::Poll,
+    },
     /// The event refers to a message the timeline has not seen: the caller
     /// fetches the event `target` and applies it, then this event again.
     NeedsTarget(String),
@@ -341,6 +419,8 @@ struct Entry {
     sender: String,
     /// (reaction event id, sender, key), in the order they arrived.
     reactions: Vec<(String, String, String)>,
+    /// The votes of a poll message.
+    poll: Option<crate::poll::State>,
 }
 
 /// The state of the messages seen so far.
@@ -350,6 +430,8 @@ pub struct Timeline {
     order: VecDeque<String>,
     /// Reaction event id to the message it belongs to.
     reaction_target: HashMap<String, String>,
+    /// Poll response event id to the poll message it belongs to.
+    vote_target: HashMap<String, String>,
 }
 
 fn reaction_list(own: &str, rs: &[(String, String, String)]) -> Vec<Reaction> {
@@ -396,6 +478,7 @@ impl Timeline {
                 if let Some(old) = self.order.pop_front() {
                     self.entries.remove(&old);
                     self.reaction_target.retain(|_, t| t != &old);
+                    self.vote_target.retain(|_, t| t != &old);
                 }
             }
         }
@@ -422,12 +505,21 @@ impl Timeline {
                 }
                 self.fill_reply(&mut m);
                 let sender = m.sender.id.clone().map_or_else(String::new, |a| a.0);
+                let author = sender.clone();
                 self.insert(
                     m.id.0.clone(),
                     Entry {
                         msg: m.clone(),
                         sender,
                         reactions: Vec::new(),
+                        poll: m
+                            .poll
+                            .is_some()
+                            .then(|| {
+                                crate::poll::parse_start(ev.get("content").unwrap_or(&Value::Null))
+                                    .map(|spec| crate::poll::State::new(spec, &author))
+                            })
+                            .flatten(),
                     },
                 );
                 vec![Change::New(m)]
@@ -437,6 +529,7 @@ impl Timeline {
                 sender,
                 text,
                 mentions,
+                mentions_me,
                 ..
             } => {
                 let Some(e) = self.entries.get_mut(&target) else {
@@ -451,6 +544,7 @@ impl Timeline {
                 }
                 e.msg.text = text;
                 e.msg.mentions = mentions;
+                e.msg.mentions_me = mentions_me;
                 e.msg.edited = true;
                 vec![Change::Edited(e.msg.clone())]
             }
@@ -476,7 +570,64 @@ impl Timeline {
                 self.reaction_target.insert(id, target);
                 vec![change]
             }
+            Decoded::PollVote {
+                id,
+                target,
+                sender,
+                at,
+                selected,
+            } => {
+                let Some(e) = self.entries.get_mut(&target) else {
+                    return vec![Change::NeedsTarget(target)];
+                };
+                let Some(p) = e.poll.as_mut() else {
+                    return Vec::new();
+                };
+                if !p.vote(&sender, at, &id, &selected) {
+                    return Vec::new();
+                }
+                let poll = p.poll(ctx.own);
+                e.msg.poll = Some(poll.clone());
+                let change = Change::Poll {
+                    conversation: e.msg.conversation.clone(),
+                    message: e.msg.id.clone(),
+                    poll,
+                };
+                self.vote_target.insert(id, target);
+                vec![change]
+            }
+            Decoded::PollEnd { target, sender, at } => {
+                let Some(e) = self.entries.get_mut(&target) else {
+                    return vec![Change::NeedsTarget(target)];
+                };
+                let Some(p) = e.poll.as_mut() else {
+                    return Vec::new();
+                };
+                if !p.end(&sender, at) {
+                    return Vec::new();
+                }
+                let poll = p.poll(ctx.own);
+                e.msg.poll = Some(poll.clone());
+                vec![Change::Poll {
+                    conversation: e.msg.conversation.clone(),
+                    message: e.msg.id.clone(),
+                    poll,
+                }]
+            }
             Decoded::Redaction { target } => {
+                if let Some(owner) = self.vote_target.remove(&target)
+                    && let Some(e) = self.entries.get_mut(&owner)
+                    && let Some(p) = e.poll.as_mut()
+                    && p.retract(&target)
+                {
+                    let poll = p.poll(ctx.own);
+                    e.msg.poll = Some(poll.clone());
+                    return vec![Change::Poll {
+                        conversation: e.msg.conversation.clone(),
+                        message: e.msg.id.clone(),
+                        poll,
+                    }];
+                }
                 if let Some(owner) = self.reaction_target.remove(&target)
                     && let Some(e) = self.entries.get_mut(&owner)
                 {
@@ -495,6 +646,8 @@ impl Timeline {
                         e.msg.reactions.clear();
                         e.msg.attachments.clear();
                         e.msg.attachment_info.clear();
+                        e.msg.poll = None;
+                        e.poll = None;
                         e.reactions.clear();
                         vec![Change::Deleted {
                             conversation: e.msg.conversation.clone(),
@@ -514,6 +667,30 @@ impl Timeline {
         }
     }
 
+    /// The poll `id` is, if it is one (the answers and the limit).
+    #[must_use]
+    pub fn poll_spec(&self, id: &str) -> Option<crate::poll::Spec> {
+        Some(self.entries.get(id)?.poll.as_ref()?.spec.clone())
+    }
+
+    /// Whether the poll `id` is known to be closed.
+    #[must_use]
+    pub fn poll_closed(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .and_then(|e| e.poll.as_ref())
+            .is_some_and(crate::poll::State::closed)
+    }
+
+    /// Whether `user` created the poll `id`.
+    #[must_use]
+    pub fn poll_is_by(&self, id: &str, user: &str) -> bool {
+        self.entries
+            .get(id)
+            .and_then(|e| e.poll.as_ref())
+            .is_some_and(|p| p.author == user)
+    }
+
     /// The id of the own reaction `key` on `target`, to take it back.
     #[must_use]
     pub fn own_reaction(&self, own: &str, target: &str, key: &str) -> Option<String> {
@@ -529,13 +706,19 @@ impl Timeline {
 /// The content of an outgoing edit: `m.replace` of `target` with the new text
 /// (the fallback `body` carries a `* ` as the specification asks).
 #[must_use]
-pub fn edit_content(target: &str, text: &str, mention_ids: &[String]) -> Value {
+pub fn edit_content(target: &str, text: &str, mention_ids: &[String], html: Option<&str>) -> Value {
     let mut new = serde_json::json!({ "msgtype": "m.text", "body": text });
     let mut c = serde_json::json!({
         "msgtype": "m.text",
         "body": format!("* {text}"),
         "m.relates_to": { "rel_type": "m.replace", "event_id": target },
     });
+    if let Some(html) = html {
+        new["format"] = crate::rich::HTML_FORMAT.into();
+        new["formatted_body"] = html.into();
+        c["format"] = crate::rich::HTML_FORMAT.into();
+        c["formatted_body"] = format!("* {html}").into();
+    }
     if !mention_ids.is_empty() {
         let m = serde_json::json!({ "user_ids": mention_ids });
         new["m.mentions"] = m.clone();

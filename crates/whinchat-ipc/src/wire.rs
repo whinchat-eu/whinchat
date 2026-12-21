@@ -17,9 +17,9 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, CHUNK_BYTES,
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
     ConversationId, DataSheet, Error, Event, KeyBackupState, MAX_INLINE_BYTES, Member, Mention,
-    Message, MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
-    RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, TimeRange,
-    VerificationEmoji, VerificationId,
+    Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
+    ReactionAction, RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, Space,
+    SpaceRoom, SsoOptions, TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -27,7 +27,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 6;
+pub const WIRE_VERSION: u32 = 8;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -323,6 +323,85 @@ pub enum Request {
         profile: String,
     },
     FactoryProfiles,
+    // --- appended in wire version 8 (variant numbers are the wire format: new ones go last) ---
+    /// `Backend::mark_unread`.
+    MarkUnread {
+        account: AccountId,
+        conversation: ConversationId,
+        unread: bool,
+    },
+    /// `Backend::set_muted`.
+    SetMuted {
+        account: AccountId,
+        conversation: ConversationId,
+        mute: MuteSetting,
+    },
+    /// `Backend::sso_options`.
+    SsoOptions,
+    /// `Backend::begin_sso_sign_in`.
+    BeginSsoSignIn {
+        provider: Option<String>,
+        redirect: String,
+    },
+    ListSpaces {
+        account: AccountId,
+    },
+    SpaceHierarchy {
+        account: AccountId,
+        space: ConversationId,
+        limit: u64,
+    },
+    JoinSpaceRoom {
+        account: AccountId,
+        room: ConversationId,
+        via: Vec<String>,
+    },
+    // --- Backend, version 8 ---
+    PinMessage {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    UnpinMessage {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    /// Answered with a chunked list of `Data::Messages`.
+    ListPinned {
+        account: AccountId,
+        conversation: ConversationId,
+        limit: u64,
+    },
+    CreatePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        poll: NewPoll,
+    },
+    VotePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+        options: Vec<String>,
+    },
+    ClosePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    SendInThread {
+        account: AccountId,
+        conversation: ConversationId,
+        root: MessageId,
+        message: OutgoingMessage,
+    },
+    /// `Backend::edit_message_with`: an edit with formatting.
+    EditMessageWith {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+        edit: OutgoingMessage,
+    },
 }
 
 impl Request {
@@ -348,6 +427,7 @@ impl Request {
             | FetchThumbnail { account, .. }
             | SendMessageWith { account, .. }
             | EditMessage { account, .. }
+            | EditMessageWith { account, .. }
             | DeleteMessage { account, .. }
             | React { account, .. }
             | SearchPeople { account, .. }
@@ -364,7 +444,19 @@ impl Request {
             | ListEvents { account, .. }
             | CreateEvent { account, .. }
             | UpdateEvent { account, .. }
-            | DeleteEvent { account, .. } => Some(account),
+            | DeleteEvent { account, .. }
+            | MarkUnread { account, .. }
+            | SetMuted { account, .. }
+            | ListSpaces { account }
+            | SpaceHierarchy { account, .. }
+            | JoinSpaceRoom { account, .. }
+            | PinMessage { account, .. }
+            | UnpinMessage { account, .. }
+            | ListPinned { account, .. }
+            | CreatePoll { account, .. }
+            | VotePoll { account, .. }
+            | ClosePoll { account, .. }
+            | SendInThread { account, .. } => Some(account),
             Id
             | Capabilities
             | DataSheet
@@ -373,6 +465,8 @@ impl Request {
             | CompleteSignIn { .. }
             | SignInWithPassword { .. }
             | ContinueSignIn { .. }
+            | SsoOptions
+            | BeginSsoSignIn { .. }
             | FactoryId
             | FactoryCreate { .. }
             | FactoryRemoveProfile { .. }
@@ -409,6 +503,10 @@ pub enum Response {
     /// The call succeeded and a stream of data frames follows, ended by
     /// `Frame::StreamEnd`.
     StreamOpen,
+    // --- appended in wire version 8 ---
+    SsoOptions(SsoOptions),
+    Spaces(Vec<Space>),
+    SpaceRooms(Vec<SpaceRoom>),
 }
 
 /// What the event stream carries besides backend events.
@@ -479,13 +577,19 @@ pub enum Frame {
 
 /// Elements in the lists nested inside a message.
 fn message_nested(m: &Message) -> usize {
-    m.attachments.len() + m.attachment_info.len() + m.reactions.len() + m.mentions.len()
+    m.attachments.len()
+        + m.attachment_info.len()
+        + m.reactions.len()
+        + m.mentions.len()
+        + m.poll.as_ref().map_or(0, |p| p.options.len())
 }
 
 fn event_nested(e: &Event) -> usize {
     match e {
         Event::Message(m) | Event::MessageEdited(m) => message_nested(m),
         Event::ReactionsChanged { reactions, .. } => reactions.len(),
+        Event::PinsChanged { pinned, .. } => pinned.len(),
+        Event::PollChanged { poll, .. } => poll.options.len(),
         Event::Verification(i) => match &i.state {
             whinchat_protocol::VerificationState::EmojisReady(v) => v.len(),
             _ => 0,
@@ -515,11 +619,30 @@ impl Frame {
                 Response::VerificationEmojis(v) => v.len(),
                 Response::Members(v) => v.len(),
                 Response::Calendars(v) => v.len(),
+                Response::Spaces(v) => {
+                    v.len()
+                        + v.iter()
+                            .map(|s| s.parents.len() + s.children.len())
+                            .sum::<usize>()
+                }
+                Response::SpaceRooms(v) => v.len() + v.iter().map(|r| r.via.len()).sum::<usize>(),
+                Response::SsoOptions(o) => o.providers.len(),
                 _ => 0,
             },
             Frame::Request { request, .. } => match request {
-                Request::SendMessageWith { message, .. } => message.mentions.len(),
+                Request::SendMessageWith { message, .. }
+                | Request::SendInThread { message, .. }
+                | Request::EditMessageWith { edit: message, .. } => {
+                    message.mentions.len()
+                        + message
+                            .format
+                            .as_ref()
+                            .map_or(0, whinchat_protocol::richtext::Document::node_count)
+                }
                 Request::EditMessage { mentions, .. } => mentions.len(),
+                Request::CreatePoll { poll, .. } => poll.options.len(),
+                Request::VotePoll { options, .. } => options.len(),
+                Request::JoinSpaceRoom { via, .. } => via.len(),
                 Request::FactoryCreate { options, .. } => options.len(),
                 _ => 0,
             },

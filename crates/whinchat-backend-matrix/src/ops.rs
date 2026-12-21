@@ -16,6 +16,7 @@ use matrix_sdk::attachment::{
 };
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::{MessagesOptions, Receipts};
 use matrix_sdk::ruma::api::client::presence::get_presence;
 use matrix_sdk::ruma::api::client::uiaa::{
@@ -28,8 +29,8 @@ use serde_json::{Value, json};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentSource, AttachmentUpload,
     CHUNK_BYTES, Conversation, ConversationId, ConversationKind, DataCategory, EndToEndInfo, Error,
-    ErrorKind, KeyBackupState, Member, Message, MessageId, OutgoingMessage, Person, Presence,
-    ReactionAction, RecoveryKey, Result, SecurityInfo, TransportInfo, Verification,
+    ErrorKind, KeyBackupState, Member, Message, MessageId, MuteSetting, OutgoingMessage, Person,
+    Presence, ReactionAction, RecoveryKey, Result, SecurityInfo, TransportInfo, Verification,
 };
 
 use crate::client::{Inner, Session, lock, map_err, map_http};
@@ -47,6 +48,17 @@ const SYNC_WAIT: Duration = Duration::from_secs(60);
 const MAX_ROOMS: usize = 500;
 /// The most members `list_members` returns.
 const MAX_MEMBERS: usize = 500;
+
+/// A fresh random passphrase for the SDK's encrypted store.
+pub fn new_store_passphrase() -> Result<Secret> {
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw)
+        .map_err(|_| Error::new(ErrorKind::Service, "No randomness for the store key"))?;
+    Ok(Secret::new(raw.iter().fold(String::new(), |mut s, b| {
+        s.push_str(&format!("{b:02x}"));
+        s
+    })))
+}
 
 fn invalid(text: &str) -> Error {
     Error::new(ErrorKind::InvalidInput, text)
@@ -76,9 +88,11 @@ pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
 }
 
 /// The unread count of a room: the larger of the server's and the SDK's.
+/// A room the person marked as unread (`m.marked_unread`) counts as one.
 pub fn unread_of(room: &Room) -> u32 {
     let server = room.unread_notification_counts().notification_count;
-    u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX)
+    let n = u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX);
+    if room.is_marked_unread() { n.max(1) } else { n }
 }
 
 /// The newest `n` events of a room, newest first.
@@ -97,7 +111,7 @@ fn presence_of(state: &PresenceState) -> Presence {
     }
 }
 
-fn room_of(client: &Client, conversation: &ConversationId) -> Result<Room> {
+pub(crate) fn room_of(client: &Client, conversation: &ConversationId) -> Result<Room> {
     let id: OwnedRoomId = conversation
         .0
         .parse()
@@ -107,7 +121,7 @@ fn room_of(client: &Client, conversation: &ConversationId) -> Result<Room> {
         .ok_or_else(|| not_found("The conversation does not exist"))
 }
 
-fn event_id(id: &str) -> Result<OwnedEventId> {
+pub(crate) fn event_id(id: &str) -> Result<OwnedEventId> {
     id.parse().map_err(|_| invalid("Not a Matrix event id"))
 }
 
@@ -139,13 +153,7 @@ impl Inner {
         if let Some(data) = &self.env.data_dir {
             crate::profile::remove_store(data, &self.profile);
         }
-        let mut raw = [0u8; 32];
-        getrandom::fill(&mut raw)
-            .map_err(|_| Error::new(ErrorKind::Service, "No randomness for the store key"))?;
-        let passphrase = Secret::new(raw.iter().fold(String::new(), |mut s, b| {
-            s.push_str(&format!("{b:02x}"));
-            s
-        }));
+        let passphrase = new_store_passphrase()?;
         let client = self.build_client(&server, Some(&passphrase)).await?;
         self.record("sign-in", DataCategory::Account, 0, 0);
         client
@@ -246,7 +254,13 @@ impl Inner {
         limit: usize,
     ) -> Result<Vec<Conversation>> {
         self.ensure_synced(client, &s.user).await?;
-        let rooms: Vec<Room> = client.joined_rooms().into_iter().take(MAX_ROOMS).collect();
+        // (A space is not a conversation: it is listed by `list_spaces`.)
+        let rooms: Vec<Room> = client
+            .joined_rooms()
+            .into_iter()
+            .filter(|r| !r.is_space())
+            .take(MAX_ROOMS)
+            .collect();
         let list = futures::stream::iter(rooms)
             .map(|room| async move { self.conversation_of(&room, &s.user).await })
             .buffer_unordered(8)
@@ -290,7 +304,7 @@ impl Inner {
             kind,
             last_activity_ms: last,
             preview,
-            muted: false,
+            muted: room.notification_mode().await == Some(RoomNotificationMode::Mute),
             unread: unread_of(room),
         }
     }
@@ -365,22 +379,8 @@ impl Inner {
         conversation: &ConversationId,
         msg: &OutgoingMessage,
     ) -> Result<()> {
-        if msg.text.trim().is_empty() {
-            return Err(invalid("The message is empty"));
-        }
-        if msg.text.len() > MAX_TEXT_BYTES {
-            return Err(invalid("The message is too long"));
-        }
+        let content = message_content(msg)?;
         let room = room_of(client, conversation)?;
-        let mut content = json!({ "msgtype": "m.text", "body": msg.text });
-        if let Some(q) = &msg.reply_to {
-            let q = event_id(&q.0)?;
-            content["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": q } });
-        }
-        let ids = mention_ids(msg)?;
-        if !ids.is_empty() {
-            content["m.mentions"] = json!({ "user_ids": ids });
-        }
         self.send_content(&room, content).await
     }
 
@@ -390,9 +390,9 @@ impl Inner {
         s: &Session,
         conversation: &ConversationId,
         message: &MessageId,
-        text: &str,
-        mentions: &[whinchat_protocol::Mention],
+        edit: &OutgoingMessage,
     ) -> Result<()> {
+        let text = edit.text.as_str();
         if text.trim().is_empty() {
             return Err(invalid("The message is empty"));
         }
@@ -401,22 +401,28 @@ impl Inner {
         }
         let room = room_of(client, conversation)?;
         self.know_event(&room, s, &message.0).await?;
-        let own = lock(&self.timeline)
+        let (own, text_event) = lock(&self.timeline)
             .get(&message.0)
-            .is_some_and(|m| m.from_me && !m.deleted);
+            .map_or((false, false), |m| {
+                (m.from_me && !m.deleted, text_message(m))
+            });
         if !own {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
                 "Only your own messages can be edited",
             ));
         }
-        let probe = OutgoingMessage {
-            text: text.to_string(),
-            reply_to: None,
-            mentions: mentions.to_vec(),
-        };
-        let ids = mention_ids(&probe)?;
-        self.send_content(&room, edit_content(&message.0, text, &ids))
+        if !text_event {
+            // A replacement text on a poll or a file event would show nowhere, and our
+            // own copy would differ from the room's.
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "Only text messages can be edited",
+            ));
+        }
+        let ids = mention_ids(edit)?;
+        let html = crate::rich::formatted_body(edit)?;
+        self.send_content(&room, edit_content(&message.0, text, &ids, html.as_deref()))
             .await
     }
 
@@ -471,7 +477,7 @@ impl Inner {
 
     /// Loads an event into the timeline when it is not there (an old message
     /// an action refers to), with the reactions on it.
-    async fn know_event(&self, room: &Room, s: &Session, id: &str) -> Result<()> {
+    pub(crate) async fn know_event(&self, room: &Room, s: &Session, id: &str) -> Result<()> {
         if lock(&self.timeline).get(id).is_some() {
             return Ok(());
         }
@@ -540,8 +546,61 @@ impl Inner {
         room.send_multiple_receipts(receipts)
             .await
             .map_err(|e| map_err(&e))?;
+        // Reading it also takes back "marked as unread" (a no-op when it is not set).
+        room.set_unread_flag(false).await.map_err(|e| map_err(&e))?;
         self.record("read-receipts", DataCategory::Presence, 0, 0);
         Ok(())
+    }
+
+    /// Sets or clears the room's `m.marked_unread` account data, which other clients show
+    /// as an unread dot. The same homeserver as for everything else; no read receipt.
+    pub async fn mark_unread(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        unread: bool,
+    ) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        room.set_unread_flag(unread).await.map_err(|e| map_err(&e))
+    }
+
+    /// Mutes the room with a push rule of the account (`Override`, no notify) or removes
+    /// that rule. Matrix has no time for a mute: `Until` mutes for good and the caller
+    /// takes the mute back at the time.
+    pub async fn set_muted(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        mute: MuteSetting,
+    ) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        let settings = client.notification_settings().await;
+        let failed = |_| {
+            Error::new(
+                ErrorKind::Service,
+                "The server refused the notification rule",
+            )
+        };
+        match mute {
+            MuteSetting::Off => {
+                // Only a mute is taken back; other choices of the person stay.
+                if settings
+                    .get_user_defined_room_notification_mode(room.room_id())
+                    .await
+                    == Some(RoomNotificationMode::Mute)
+                {
+                    settings
+                        .delete_user_defined_room_rules(room.room_id())
+                        .await
+                        .map_err(failed)?;
+                }
+                Ok(())
+            }
+            _ => settings
+                .set_room_notification_mode(room.room_id(), RoomNotificationMode::Mute)
+                .await
+                .map_err(failed),
+        }
     }
 
     pub async fn presence(&self, client: &Client, s: &Session) -> Result<Presence> {
@@ -791,21 +850,7 @@ impl Inner {
             .unwrap_or(mime::APPLICATION_OCTET_STREAM);
         let len = data.len() as u64;
         let size = UInt::try_from(len).ok();
-        let info = match mime.type_() {
-            mime::IMAGE => AttachmentInfo::Image(BaseImageInfo {
-                size,
-                ..Default::default()
-            }),
-            mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo {
-                size,
-                ..Default::default()
-            }),
-            mime::AUDIO => AttachmentInfo::Audio(BaseAudioInfo {
-                size,
-                ..Default::default()
-            }),
-            _ => AttachmentInfo::File(BaseFileInfo { size }),
-        };
+        let info = attachment_info(&mime, size, upload.voice.as_ref());
         room.send_attachment(
             upload.name.clone(),
             &mime,
@@ -1019,6 +1064,33 @@ impl Inner {
     }
 }
 
+/// The content of a text message: the text, the quote and the mentions. Checks the size and
+/// that something is there.
+pub(crate) fn message_content(msg: &OutgoingMessage) -> Result<Value> {
+    if msg.text.trim().is_empty() {
+        return Err(invalid("The message is empty"));
+    }
+    if msg.text.len() > MAX_TEXT_BYTES {
+        return Err(invalid("The message is too long"));
+    }
+    let mut content = json!({ "msgtype": "m.text", "body": msg.text });
+    if let Some(q) = &msg.reply_to {
+        let q = event_id(&q.0)?;
+        content["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": q } });
+    }
+    let ids = mention_ids(msg)?;
+    if !ids.is_empty() {
+        content["m.mentions"] = json!({ "user_ids": ids });
+    }
+    crate::rich::apply(&mut content, msg)?;
+    Ok(content)
+}
+
+/// Whether the event is a text one: a poll or a file (a voice note too) is not edited.
+fn text_message(m: &whinchat_protocol::Message) -> bool {
+    m.poll.is_none() && m.attachments.is_empty() && m.attachment_info.is_empty()
+}
+
 /// The Matrix ids of the mentions of a message, checked against its text.
 fn mention_ids(msg: &OutgoingMessage) -> Result<Vec<String>> {
     let chars = msg.text.chars().count();
@@ -1065,8 +1137,28 @@ mod tests {
     use super::*;
     use whinchat_protocol::{AccountId, Mention};
 
+    #[test]
+    fn only_text_events_are_edited() {
+        use whinchat_protocol::{Attachment, Message, Poll};
+        assert!(text_message(&Message::default()));
+        let poll = Message {
+            poll: Some(Poll::default()),
+            ..Message::default()
+        };
+        let file = Message {
+            attachment_info: vec![Attachment::default()],
+            ..Message::default()
+        };
+        let names = Message {
+            attachments: vec!["voice.ogg".into()],
+            ..Message::default()
+        };
+        assert!(![poll, file, names].iter().any(text_message));
+    }
+
     fn msg(text: &str, mentions: Vec<(usize, usize, &str)>) -> OutgoingMessage {
         OutgoingMessage {
+            format: None,
             text: text.into(),
             reply_to: None,
             mentions: mentions
@@ -1106,5 +1198,92 @@ mod tests {
         ] {
             assert_eq!(mention_ids(&m).unwrap_err().kind(), ErrorKind::InvalidInput);
         }
+    }
+}
+
+/// What the room event says about the file. A recording that carries voice details goes out as a
+/// voice message (`m.audio` with the voice marker, the length and the waveform, values 0 to 1);
+/// the length and waveform of anything that is not audio are ignored.
+fn attachment_info(
+    mime: &mime::Mime,
+    size: Option<UInt>,
+    voice: Option<&whinchat_protocol::VoiceMeta>,
+) -> AttachmentInfo {
+    match mime.type_() {
+        mime::IMAGE => AttachmentInfo::Image(BaseImageInfo {
+            size,
+            ..Default::default()
+        }),
+        mime::VIDEO => AttachmentInfo::Video(BaseVideoInfo {
+            size,
+            ..Default::default()
+        }),
+        mime::AUDIO => {
+            let audio = BaseAudioInfo {
+                size,
+                ..Default::default()
+            };
+            match voice {
+                Some(v) => AttachmentInfo::Voice(BaseAudioInfo {
+                    duration: Some(std::time::Duration::from_millis(u64::from(v.duration_ms))),
+                    waveform: Some(
+                        v.waveform
+                            .iter()
+                            .take(whinchat_protocol::MAX_WAVEFORM_VALUES)
+                            .map(|b| f32::from(*b) / 255.0)
+                            .collect(),
+                    ),
+                    ..audio
+                }),
+                None => AttachmentInfo::Audio(audio),
+            }
+        }
+        _ => AttachmentInfo::File(BaseFileInfo { size }),
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use whinchat_protocol::VoiceMeta;
+
+    fn voice() -> VoiceMeta {
+        VoiceMeta {
+            duration_ms: 2500,
+            waveform: vec![0, 128, 255],
+        }
+    }
+
+    #[test]
+    fn a_recording_goes_out_as_a_voice_message_with_length_and_waveform() {
+        let m: mime::Mime = "audio/ogg".parse().unwrap();
+        let AttachmentInfo::Voice(i) = attachment_info(&m, Some(UInt::from(10u32)), Some(&voice()))
+        else {
+            panic!("not a voice message");
+        };
+        assert_eq!(i.duration, Some(std::time::Duration::from_millis(2500)));
+        assert_eq!(i.size, Some(UInt::from(10u32)));
+        let w = i.waveform.unwrap();
+        assert_eq!(w.len(), 3);
+        assert!(w.iter().all(|v| (0.0..=1.0).contains(v)));
+        assert!((w[1] - 128.0 / 255.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn audio_without_voice_details_stays_a_plain_audio_file() {
+        let m: mime::Mime = "audio/ogg".parse().unwrap();
+        assert!(matches!(
+            attachment_info(&m, None, None),
+            AttachmentInfo::Audio(_)
+        ));
+    }
+
+    #[test]
+    fn voice_details_on_something_else_are_ignored() {
+        let m: mime::Mime = "application/pdf".parse().unwrap();
+        assert!(matches!(
+            attachment_info(&m, None, Some(&voice())),
+            AttachmentInfo::File(_)
+        ));
     }
 }

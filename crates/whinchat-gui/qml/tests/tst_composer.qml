@@ -130,6 +130,31 @@ Item {
             composer.convId = "c2"
             compare(composer.input.text, "")
         }
+        function test_the_quote_bar_is_part_of_the_draft_and_survives_a_switch() {
+            composer.replyInfo = { id: "m1", sender: "Demo Bravo", text: "the first line" }
+            wait(30)
+            composer.convId = "c2"
+            compare(composer.replyInfo, null, "the other conversation has no quote")
+            composer.convId = "c1"
+            verify(composer.replyInfo !== null, "the quote comes back")
+            compare(composer.replyInfo.id, "m1")
+            compare(composer.replyInfo.sender, "Demo Bravo")
+            composer.replyInfo = null
+            wait(30)
+            tryVerify(() => Messaging.draftOf("corp:alpha", "c1") === "")
+        }
+        function test_a_quoted_text_is_marked_line_by_line() {
+            compare(composer.quoted("one\n\ntwo"), "> one\n>\n> two\n")
+            composer.insertQuote("a b")
+            compare(composer.input.text, "> a b\n")
+            composer.insertQuote("more")
+            compare(composer.input.text, "> a b\n> more\n", "a second quote starts on its own line")
+            const huge = "x".repeat(3000)
+            verify(composer.quoted(huge).length < 2100, "a very long text is cut")
+            composer.input.clear()
+            composer.insertQuote("   ")
+            compare(composer.input.text, "", "nothing to quote")
+        }
         function test_a_sent_message_leaves_no_draft() {
             composer.input.text = "going out"
             composer.send()

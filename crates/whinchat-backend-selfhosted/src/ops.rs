@@ -124,11 +124,21 @@ impl Inner {
             }
         }
         let skip = kept.len().saturating_sub(page);
-        Ok(kept
-            .iter()
-            .skip(skip)
-            .map(|m| message_from(m, t, &s.user))
-            .collect())
+        let mut out: Vec<Message> = Vec::new();
+        let mut looked = 0;
+        // The newest polls get their state; older ones show as text.
+        for m in kept.iter().skip(skip).rev() {
+            let mut msg = message_from(m, t, &s.user);
+            if looked < crate::polls::MAX_LOOKUPS
+                && let Some(id) = crate::polls::poll_id_of(m)
+            {
+                looked += 1;
+                msg.poll = self.poll_now(t, id).await.ok();
+            }
+            out.push(msg);
+        }
+        out.reverse();
+        Ok(out)
     }
 
     pub async fn send_message(&self, c: &ConversationId, text: &str) -> Result<()> {
@@ -278,7 +288,15 @@ impl Inner {
         let mut events = Vec::new();
         for m in &all {
             if !m.is_noise() {
-                events.push(Event::Message(message_from(m, t, &s.user)));
+                let mut msg = message_from(m, t, &s.user);
+                if let Some(id) = crate::polls::poll_id_of(m) {
+                    msg.poll = self.poll_now(t, id).await.ok();
+                }
+                events.push(Event::Message(msg));
+                continue;
+            }
+            if let Some(e) = self.poll_event(t, m).await {
+                events.push(e);
                 continue;
             }
             let fresh = if m.system_message.starts_with("reaction") {
@@ -315,7 +333,7 @@ impl Inner {
     }
 
     /// One message as the server holds it now, when it can be had.
-    async fn message_now(&self, t: &str, id: Option<i64>) -> Option<ChatMessage> {
+    pub(crate) async fn message_now(&self, t: &str, id: Option<i64>) -> Option<ChatMessage> {
         let id = id?;
         let r = self
             .send(

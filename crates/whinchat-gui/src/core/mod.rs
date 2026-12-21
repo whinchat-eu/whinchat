@@ -9,12 +9,17 @@ mod ai;
 mod alarm;
 mod applock;
 pub use ai::{AiCommand, AiConfig, AiView, SecretStore};
+mod agefile;
+pub use agefile::{Passphrase, strength as passphrase_strength};
 mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
+mod comfort;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
+pub mod convo;
+pub use convo::{ConvoCommand, ConvoView};
 pub mod crashreport;
 pub mod decode;
 pub mod demo;
@@ -26,6 +31,7 @@ mod hub;
 mod i18n;
 pub mod linkpreview;
 pub mod markdown;
+pub mod media;
 pub mod mention;
 pub mod netconf;
 pub mod notify;
@@ -38,6 +44,7 @@ pub use privlock::{KeyRotator, LockEvent, LockHook, PrivacyCommand, PrivacyView}
 mod privprefs;
 pub mod process;
 pub mod quick;
+mod richsend;
 pub mod rows;
 mod rules;
 mod sched;
@@ -48,6 +55,7 @@ mod settings;
 mod shred;
 #[cfg(target_os = "linux")]
 pub mod sni;
+mod sso;
 mod state;
 pub use state::file_key;
 mod statussync;
@@ -64,6 +72,8 @@ pub mod ui;
 pub mod update;
 pub mod update_parse;
 mod vault;
+pub mod voice;
+mod winprefs;
 mod wipe;
 
 use std::path::PathBuf;
@@ -218,6 +228,19 @@ pub enum Command {
     CancelImport,
     /// Takes the last import back.
     UndoImport,
+    /// Settings export as an encrypted age file (passphrase mode): writes the file at this
+    /// absolute path.
+    ExportSettingsEncrypted {
+        path: String,
+        passphrase: Passphrase,
+    },
+    /// Settings import, step 1b: the passphrase of the encrypted file the preview asked for.
+    ImportPassphrase(Passphrase),
+    /// Switches one section of the preview (`settings`, `areas`, `accounts`) on or off.
+    ImportSection {
+        name: String,
+        on: bool,
+    },
     /// The next sign-in of this backend fills the placeholder (an imported
     /// account) instead of making a new entry.
     SignInAs(String),
@@ -282,9 +305,15 @@ pub enum Command {
     Notify(NotifyCommand),
     /// Message actions, files and drafts, see [`MessageCommand`].
     Message(MessageCommand),
+    /// The image viewer, voice messages, see [`media::MediaCommand`].
+    Media(media::MediaCommand),
     /// Verification of people, the people of a conversation and the key
     /// backup, see [`KeyCommand`].
     Keys(KeyCommand),
+    /// Single sign-on in the browser, see [`SsoCommand`].
+    Sso(SsoCommand),
+    /// Matrix spaces, see [`SpaceCommand`].
+    Spaces(SpaceCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
     /// The contact book, see [`ContactsCommand`].
@@ -308,6 +337,78 @@ pub enum Command {
         account: String,
         conversation: String,
     },
+    /// Recent emoji, mute for a time and mark as unread, see [`ComfortCommand`].
+    Comfort(ComfortCommand),
+    /// Chats in windows of their own, see [`WindowCommand`].
+    Window(WindowCommand),
+    /// The "@ me" list, pinned messages, threads and polls, see [`ConvoCommand`].
+    Convo(ConvoCommand),
+}
+
+/// A user action of the comfort features (see `core::comfort`, `docs/comfort.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComfortCommand {
+    /// Mutes a conversation: `how` is `1h`, `8h`, `1d`, `1w`, `forever` or `off`.
+    Mute {
+        account: String,
+        conversation: String,
+        how: String,
+    },
+    /// Takes every mute of this computer back (and tells the services that were told).
+    ClearMutes,
+    /// Marks a conversation as unread, or as read again.
+    MarkUnread {
+        account: String,
+        conversation: String,
+        unread: bool,
+    },
+    /// An emoji was picked: it goes to the front of the recent ones.
+    EmojiUsed(String),
+}
+
+/// What the `Comfort` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ComfortView {
+    /// The recent emoji, newest first: a JSON array of strings.
+    pub recent_emoji_json: String,
+    /// The mutes of this computer: `[{"key","account","conversation","title","accountName",
+    /// "untilMs" (0: until turned off),"service" (the account's service takes mutes too)}]`.
+    pub mutes_json: String,
+}
+
+/// A user action on the detached chat windows (docs/windows.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowCommand {
+    /// Opens the conversation in a window; one that has a window comes to the front.
+    Open {
+        account: String,
+        conversation: String,
+    },
+    /// The person closed the window (not while the program ends).
+    Close(u32),
+    /// The window became the one worked in (`on`) or lost that.
+    Focus { id: u32, on: bool },
+    /// The window was moved or resized (device independent pixels).
+    Geometry {
+        id: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    },
+    /// The program ends: windows that close from now on stay in the list of what to restore.
+    BeginQuit,
+}
+
+/// What the `Windows` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowsView {
+    /// `{"max","restore","windows":[...],"raise":{"id","n"},"focused"}`, see the contract.
+    pub state_json: String,
+    /// The ids of the windows, as a JSON array; changes only when a window comes or goes.
+    pub ids_json: String,
+    /// The window worked in, 0 for none.
+    pub focused: i32,
 }
 
 /// A user action on the keys of end-to-end encryption: verifying people, the
@@ -335,6 +436,40 @@ pub enum KeyCommand {
         key: Password,
     },
     CloseBackup,
+}
+
+/// A user action on single sign-on in the browser (Matrix).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SsoCommand {
+    /// Asks the server what it offers to sign in with.
+    Discover { backend: String, server: String },
+    /// Signs in through the browser; `provider` `""` lets the server choose.
+    Begin {
+        backend: String,
+        server: String,
+        provider: String,
+    },
+}
+
+/// A user action on spaces. Ids are the ones `spacesJson` hands out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceCommand {
+    /// Filters the conversation list by a space; `space` `""` shows everything.
+    Select {
+        account: String,
+        space: String,
+    },
+    /// Reads the rooms of a space from the server (the list of the ones not joined).
+    LoadRooms {
+        account: String,
+        space: String,
+    },
+    CloseRooms,
+    /// Joins a room (or accepts an invitation) of a space.
+    Join {
+        account: String,
+        room: String,
+    },
 }
 
 /// A user action on messages, files and drafts. Ids are the ones the models hand out.
@@ -889,6 +1024,8 @@ pub struct Snapshot {
     pub sign_in_backend: String,
     /// The input a `step` sign-in asks for: `phone`, `code` or `password`.
     pub sign_in_step: String,
+    /// JSON `{"hint": text, "resendAt": epoch ms or 0}` of the step shown, or `""`.
+    pub sign_in_info: String,
     pub last_added_account: String,
     pub backends_json: String,
     pub current_area: String,
@@ -924,6 +1061,11 @@ pub struct Snapshot {
     /// `{"state", "account", "working", "keyWaiting", "restored", "error"}`: the
     /// key backup of an account (never the recovery key).
     pub key_backup_json: String,
+    /// `{"available", "current", "spaces", "rooms"}`: the Matrix spaces and the rooms of
+    /// one of them the account has not joined, see `docs/gui-contract.md`.
+    pub spaces_json: String,
+    /// `{"state", "server", "providers"}`: what the typed server offers for single sign-on.
+    pub sso_json: String,
     pub check_updates: bool,
     /// The master switch of the plugins.
     pub plugins_enabled: bool,
@@ -944,6 +1086,8 @@ pub struct Snapshot {
     pub font_scale: i32,
     pub compact: bool,
     pub show_abbr: bool,
+    /// The formatting bar of the composer is shown.
+    pub format_bar: bool,
     pub split: bool,
     pub split_ratio: i32,
     pub send_mode: String,

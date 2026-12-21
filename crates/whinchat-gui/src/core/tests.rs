@@ -30,8 +30,12 @@ mod ai;
 mod cache;
 mod calendar;
 mod calendar_edit;
+mod capsrefresh;
+mod comfort;
+mod convo;
 mod focus;
 mod keys;
+mod media;
 mod messaging;
 mod notify;
 mod policy;
@@ -40,12 +44,17 @@ mod process;
 mod quick;
 mod rules;
 mod sched;
+mod searchwho;
+mod settingsage;
 mod settingsio;
+mod spaces;
+mod sso;
 mod stepwise;
 mod sync;
 mod talk;
 mod updates;
 mod ux;
+mod windows;
 
 // ---- helpers ----
 
@@ -881,6 +890,8 @@ struct Fake {
     convs_error: Mutex<Option<ErrorKind>>,
     sign_out_error: Mutex<Option<ErrorKind>>,
     privacy_error: Mutex<Option<ErrorKind>>,
+    /// What `set_muted` fails with instead of success.
+    muted_error: Mutex<Option<ErrorKind>>,
     presence: Mutex<Presence>,
     calls: Mutex<Vec<String>>,
     events_tx: Mutex<Option<mpsc::UnboundedSender<Event>>>,
@@ -898,7 +909,16 @@ struct Fake {
     /// The people `list_members` knows, the key backup state and the key it hands out.
     members: Mutex<Vec<whinchat_protocol::Member>>,
     backup: Mutex<whinchat_protocol::KeyBackupState>,
+    /// What the spaces methods and the sign-in options answer, and the loopback address
+    /// `begin_sso_sign_in` was given.
+    spaces: Mutex<Vec<whinchat_protocol::Space>>,
+    space_rooms: Mutex<Vec<whinchat_protocol::SpaceRoom>>,
+    sso_options: Mutex<whinchat_protocol::SsoOptions>,
+    sso_redirect: Mutex<Option<String>>,
     caps: Mutex<Capabilities>,
+    /// Plays a backend behind IPC: the capabilities it reports until `refresh_capabilities` is
+    /// called (`Capabilities::default()` before the handshake). `None` answers `caps` live.
+    caps_snapshot: Mutex<Option<Capabilities>>,
     /// Security info by conversation (`None` is the connection).
     security: Mutex<HashMap<Option<String>, SecurityInfo>>,
     policy: Mutex<SecurityPolicy>,
@@ -917,8 +937,12 @@ struct Fake {
     chunk_wait: Mutex<Duration>,
     /// The uploads the backend was given: name, size and whether it came inline.
     uploads: Mutex<Vec<(String, u64, bool)>>,
+    /// The voice details of the uploads that carried them (tests/media.rs).
+    voices: Mutex<Vec<(String, whinchat_protocol::VoiceMeta)>>,
     /// The account's calendar (tests/calendar.rs); the capabilities say whether it is offered.
     cal: Arc<super::calendar::fake::Fake>,
+    /// The messages `list_pinned` answers with (tests/convo.rs).
+    pinned: Mutex<Vec<Message>>,
 }
 
 impl Fake {
@@ -952,6 +976,7 @@ impl Fake {
             convs_error: Mutex::new(None),
             sign_out_error: Mutex::new(None),
             privacy_error: Mutex::new(None),
+            muted_error: Mutex::new(None),
             presence: Mutex::new(Presence::Busy),
             calls: Mutex::new(Vec::new()),
             events_tx: Mutex::new(None),
@@ -962,6 +987,7 @@ impl Fake {
                 user_code: Some("ABCD-1234".into()),
                 expires_in_secs: Some(60),
                 needs_response: false,
+                hint: String::new(),
             }),
             begin_error: Mutex::new(None),
             complete_gate: Mutex::new(None),
@@ -971,7 +997,12 @@ impl Fake {
             verification_error: Mutex::new(None),
             members: Mutex::new(Vec::new()),
             backup: Mutex::new(whinchat_protocol::KeyBackupState::Disabled),
+            spaces: Mutex::new(Vec::new()),
+            space_rooms: Mutex::new(Vec::new()),
+            sso_options: Mutex::new(whinchat_protocol::SsoOptions::default()),
+            sso_redirect: Mutex::new(None),
             caps: Mutex::new(all_caps()),
+            caps_snapshot: Mutex::new(None),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
             policy: Mutex::new(SecurityPolicy::default()),
             policies: Mutex::new(Vec::new()),
@@ -983,7 +1014,9 @@ impl Fake {
             files: Mutex::new(HashMap::new()),
             chunk_wait: Mutex::new(Duration::ZERO),
             uploads: Mutex::new(Vec::new()),
+            voices: Mutex::new(Vec::new()),
             cal: Arc::new(super::calendar::fake::Fake::new()),
+            pinned: Mutex::new(Vec::new()),
         })
     }
 
@@ -1050,7 +1083,13 @@ impl Backend for Fake {
         "corp"
     }
     fn capabilities(&self) -> Capabilities {
-        *self.caps.lock().unwrap()
+        (*self.caps_snapshot.lock().unwrap()).unwrap_or_else(|| *self.caps.lock().unwrap())
+    }
+    fn refresh_capabilities(&self) -> BoxFuture<'_, Result<()>> {
+        if let Some(s) = self.caps_snapshot.lock().unwrap().as_mut() {
+            *s = *self.caps.lock().unwrap();
+        }
+        Box::pin(async { Ok(()) })
     }
     fn data_sheet(&self) -> DataSheet {
         sheet()
@@ -1275,6 +1314,66 @@ impl Backend for Fake {
             Ok(self.members.lock().unwrap().clone())
         })
     }
+    fn sso_options(&self) -> BoxFuture<'_, Result<whinchat_protocol::SsoOptions>> {
+        Box::pin(async move {
+            self.log("sso_options");
+            Ok(self.sso_options.lock().unwrap().clone())
+        })
+    }
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        Box::pin(async move {
+            self.log(format!("begin_sso {}", provider.unwrap_or("-")));
+            if let Some(k) = *self.begin_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
+            *self.sso_redirect.lock().unwrap() = Some(redirect.to_string());
+            Ok(SignInPrompt {
+                id: 9,
+                method: SignInMethod::Browser,
+                url: "https://hs.example.invalid/sso".into(),
+                user_code: None,
+                expires_in_secs: None,
+                needs_response: true,
+                hint: String::new(),
+            })
+        })
+    }
+    fn list_spaces<'a>(
+        &'a self,
+        _: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::Space>>> {
+        Box::pin(async move {
+            self.log("list_spaces");
+            Ok(self.spaces.lock().unwrap().clone())
+        })
+    }
+    fn space_hierarchy<'a>(
+        &'a self,
+        _: &'a AccountId,
+        space: &'a ConversationId,
+        _: usize,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::SpaceRoom>>> {
+        Box::pin(async move {
+            self.log(format!("space_hierarchy {space}"));
+            self.verification_result()?;
+            Ok(self.space_rooms.lock().unwrap().clone())
+        })
+    }
+    fn join_space_room<'a>(
+        &'a self,
+        _: &'a AccountId,
+        room: &'a ConversationId,
+        via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("join_space_room {room} {}", via.join(",")));
+            self.verification_result()
+        })
+    }
     fn key_backup_state<'a>(
         &'a self,
         _: &'a AccountId,
@@ -1396,10 +1495,31 @@ impl Backend for Fake {
                 ranges.join(","),
                 m.text
             ));
+            if let Some(doc) = &m.format {
+                self.log(format!("format {conversation} {}", doc.to_source()));
+            }
             match *self.action_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
             }
+        })
+    }
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if let Some(doc) = &edit.format {
+                self.log(format!(
+                    "format {conversation} {message} {}",
+                    doc.to_source()
+                ));
+            }
+            self.edit_message(account, conversation, message, &edit.text, &edit.mentions)
+                .await
         })
     }
     fn edit_message<'a>(
@@ -1445,6 +1565,113 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("react {conversation} {message} {emoji} {action:?}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn pin_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("pin {conversation} {message}"));
+            if let Some(k) = *self.action_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
+            let found = self.history.lock().unwrap()[&conversation.0]
+                .iter()
+                .find(|m| m.id == *message)
+                .cloned();
+            self.pinned.lock().unwrap().extend(found);
+            Ok(())
+        })
+    }
+    fn unpin_message<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("unpin {conversation} {message}"));
+            self.pinned.lock().unwrap().retain(|m| m.id != *message);
+            Ok(())
+        })
+    }
+    fn list_pinned<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move {
+            self.log(format!("pinned {conversation}"));
+            Ok(self.pinned.lock().unwrap().clone())
+        })
+    }
+    fn create_poll<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a whinchat_protocol::NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!(
+                "poll {conversation} {} {} {}",
+                poll.question,
+                poll.options.join("/"),
+                poll.multiple
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn vote_poll<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!(
+                "vote {conversation} {message} {}",
+                options.join(",")
+            ));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn close_poll<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("close {conversation} {message}"));
+            match *self.action_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn send_in_thread<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("thread {conversation} {root} {}", message.text));
             match *self.action_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
@@ -1497,6 +1724,12 @@ impl Backend for Fake {
                 .lock()
                 .unwrap()
                 .push((upload.name.clone(), upload.size, inline));
+            if let Some(v) = &upload.voice {
+                self.voices
+                    .lock()
+                    .unwrap()
+                    .push((upload.mime.clone(), v.clone()));
+            }
             match *self.action_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
@@ -1559,6 +1792,31 @@ impl Backend for Fake {
         Box::pin(async move {
             self.log(format!("mark_read {conversation}"));
             Ok(())
+        })
+    }
+    fn mark_unread<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("mark_unread {conversation} {unread}"));
+            Ok(())
+        })
+    }
+    fn set_muted<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: whinchat_protocol::MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("set_muted {conversation} {mute:?}"));
+            match *self.muted_error.lock().unwrap() {
+                Some(kind) => Err(Error::new(kind, "x")),
+                None => Ok(()),
+            }
         })
     }
     fn presence<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {
@@ -3591,4 +3849,60 @@ async fn a_password_sign_in_needs_a_backend_that_asks_for_one_and_all_three_fiel
     });
     h.until("refused", |s| s.sign_in_state == "failed").await;
     assert!(corp.made().is_empty());
+}
+
+/// The demo run (`--demo`): every account's capabilities reach the view QML reads, so the composer
+/// shows voice messages, polls and the formatting its level has.
+#[tokio::test]
+async fn demo_accounts_publish_their_capabilities_to_the_messaging_view() {
+    use crate::core::demo::DemoFactory;
+    let dir = temp_dir("demo-caps");
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counter = changes.clone();
+    let core = Core::start(
+        &tokio::runtime::Handle::current(),
+        CoreConfig {
+            factories: vec![Arc::new(DemoFactory) as Arc<dyn BackendFactory>],
+            paths: LocalPaths::beside(dir.join("gui.json"), Vec::new()),
+            language_override: Some("en".into()),
+            initial_store: Some(DemoFactory::seed()),
+            ..CoreConfig::default()
+        },
+        Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    let caps = |core: &Core| -> serde_json::Value {
+        serde_json::from_str(&core.messaging_view().caps_json).unwrap()
+    };
+    until_ok("three accounts with capabilities", || {
+        caps(&core).as_object().is_some_and(|o| o.len() == 3)
+    })
+    .await;
+    // Settle: the connect sequence reads the capabilities again.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let caps = caps(&core);
+    let ids: Vec<_> = core
+        .accounts_rows()
+        .into_iter()
+        .map(|r| r.account_id)
+        .collect();
+    let rich = |id: &str| {
+        caps[id]["richText"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|v| **v == true)
+            .count()
+    };
+    for id in &ids {
+        assert_eq!(caps[id]["voiceMessages"], true, "{id}");
+        assert_eq!(caps[id]["polls"], true, "{id}");
+        assert_eq!(caps[id]["attachments"], true, "{id}");
+    }
+    let by_count: Vec<usize> = ids.iter().map(|i| rich(i)).collect();
+    assert!(
+        by_count[0] > by_count[1] && by_count[1] > 0 && by_count[2] == 0,
+        "{by_count:?}"
+    );
 }

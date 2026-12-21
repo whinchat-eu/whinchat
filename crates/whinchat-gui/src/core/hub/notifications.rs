@@ -111,6 +111,11 @@ impl Inner {
 
     /// The time of the notification clock and the offset of the local zone (`hub/quick.rs`
     /// sets reminders by it, so tests that set the clock steer them too).
+    /// What the focus profile that is on holds back; `None` without one.
+    pub(super) fn notify_focus_rules(&self) -> Option<crate::core::focus::Rules> {
+        lock(&self.notify.notifier).focus.clone()
+    }
+
     pub(super) fn notify_clock(&self) -> (i64, i32) {
         (
             self.notify.clock.now_ms(),
@@ -388,6 +393,18 @@ impl Inner {
                 conversation,
             } => {
                 if !account.is_empty() && !conversation.is_empty() {
+                    // A chat in a window of its own comes to the front there, and the main
+                    // window stays as it is.
+                    if self
+                        .read(|s| s.window_id_of(&account, &conversation))
+                        .is_some()
+                    {
+                        self.dispatch(Command::Window(crate::core::WindowCommand::Open {
+                            account,
+                            conversation,
+                        }));
+                        return;
+                    }
                     self.dispatch(Command::Select {
                         account,
                         conversation,

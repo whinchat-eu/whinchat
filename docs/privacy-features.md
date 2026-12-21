@@ -10,7 +10,9 @@ entry "Lock" locks Whinchat at once:
 1. The window is covered by the lock screen. Open dialogs, the conversation in view and the
    chat view are closed. The window title no longer shows the unread number.
 2. The message list, the history of both panes, the search results, the member lists and the
-   link previews are emptied (in the core and in the QML models).
+   link previews are emptied (in the core and in the QML models). The pictures of the viewer
+   and the voice clips are dropped, a sound that plays stops, and a microphone that is open
+   closes with the recording discarded (`docs/media.md`).
 3. The keys are dropped from memory and zeroised: the key of the message cache and the keys of
    the encrypted drafts. The in-memory full-text index is scrubbed (texts overwritten with
    zeros) and replaced by an empty one. Nothing of the cache can be read until unlock.
@@ -127,3 +129,14 @@ something was taken out.
 
 The functions are pure (`core/tracker.rs`), covered by property tests with a generated corpus
 and hostile-input tests, and by the fuzz target `tracker_links`.
+
+## Conversation features
+
+The "@ me" view, pins, threads and polls add no new service and no new connection: they use what
+the backend already talks to, and every backend call is a line of the connection log under the
+feature `messages`. Locally only the "seen" marks of the "@ me" list are written
+(`mentions-seen.json`: account keys, conversation ids and times); the list itself is rebuilt from
+the encrypted message cache, the pins and the thread panel live in memory, and the privacy lock and
+"delete all data" clear them. A poll is as public as the service makes it: Talk polls created here
+are public (the server shows who voted), Telegram polls are anonymous, Matrix polls are open
+(`m.poll.disclosed`) so everyone in the room sees the votes. See `docs/conversations.md`.

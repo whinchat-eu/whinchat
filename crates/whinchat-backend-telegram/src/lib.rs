@@ -58,6 +58,8 @@ mod backend;
 mod core;
 mod decode;
 mod profile;
+mod proxy;
+mod rich;
 mod secret;
 mod td;
 mod tdjson;
@@ -65,10 +67,13 @@ mod tdjson;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod lib_tests;
+#[cfg(test)]
 mod tests;
 
 pub use backend::{CONFIG_FALLBACK_HOSTS, DATA_CENTERS, ID, TelegramBackend, TelegramFactory};
-pub use secret::{ENV_API_HASH, ENV_API_ID};
+pub use proxy::{ProxyPolicy, apply_proxy};
+pub use secret::{ENV_API_HASH, ENV_API_ID, Secret};
 pub use td::{TdClient, TdFactory};
 pub use tdjson::ENV_LIBRARY;
 
@@ -90,6 +95,11 @@ pub mod fuzzing {
         let _ = decode::auth_state(&v["authorization_state"]);
         let _ = decode::connection_state(&v["state"]);
         let _ = decode::td_error(&v);
+        let _ = (
+            decode::poll(&v),
+            decode::poll(&v["poll"]),
+            decode::poll_id(&v),
+        );
         let _ = decode::td_error(&v["error"]);
         for m in [&v, &v["message"], &v["last_message"]] {
             if let Some(msg) = decode::message(m, Some(1), &names) {
@@ -129,6 +139,18 @@ pub mod fuzzing {
         let text = String::from_utf8_lossy(data);
         let _ = decode::clean_phone(&text);
         let _ = decode::clean_code(&text);
+        let hint = decode::clean_hint(&text);
+        assert!(hint.chars().count() <= 128 && !hint.chars().any(char::is_control));
+        // A proxy request is made only for an address TDLib can read unambiguously.
+        let port = u16::try_from(data.len() % 70_000).unwrap_or(0);
+        let policy = crate::ProxyPolicy::Http {
+            host: text.to_string(),
+            port,
+            credentials: Some((text.to_string(), crate::Secret::new(text.to_string()))),
+        };
+        if let Ok(request) = crate::apply_proxy(&policy) {
+            assert!(port != 0 && request["server"].as_str() == Some(&*text));
+        }
         let _ = crate::core::parse_version(&text);
         let n = text.chars().count();
         for i in 0..=n {

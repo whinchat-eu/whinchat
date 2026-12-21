@@ -42,6 +42,7 @@ files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | display; X11 only when there is no Wayland |
 | `--device=dri` | GPU rendering of Qt Quick |
 | `--share=network` | the backends |
+| `--socket=pulseaudio` | sound output of voice messages and the microphone for recording them. The sandbox has no per-use prompt for this socket (PipeWire answers it as well), so the app asks itself: the microphone opens only after a click and the consent text (`docs/media.md`). Not verified in a built Flatpak in this change: the KDE runtime is expected to carry Qt Multimedia; if it does not, the build of the BaseApp needs it. |
 | `--talk-name=org.freedesktop.secrets` | Secret Service (tokens). The crate talks to it directly, so the name is needed. |
 | `--talk-name=org.freedesktop.Notifications` | tested: without it the name is invisible in the sandbox. The app notifies through the portal (`org.freedesktop.portal.Notification`, reachable without any permission) and falls back to this older interface when there is no portal; keep the line for that fallback. |
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon: the app serves a StatusNotifierItem itself and registers it with the watcher by object path, so it needs no bus name of its own (no `--own-name`; verified in a running Flatpak on Plasma/Wayland). Without the watcher name no icon is shown and the window closes normally (no crash). |
@@ -92,6 +93,37 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
   `--nodeps`, no `pacman -U`), lists the package with `tar -tf` and runs `namcap` if it is
   installed. Missing build dependencies make `makepkg` stop; install them yourself.
 - Cargo uses its own `CARGO_HOME` under `$srcdir`; the user's registry stays untouched.
+
+## TDLib for the Telegram backend (not part of any package)
+
+The Telegram backend loads `libtdjson.so` at run time. **The library is never in
+this repository, never in a Whinchat package and never linked at build time**
+(Boost Software License 1.0; the build and the tests need no TDLib). A package
+that wants Telegram to work depends on, or recommends, the distribution's own
+TDLib package (Arch: `tdlib`; elsewhere often `libtdjson` or `tdlib`), version
+1.8.21 or newer. What a packager has to know:
+
+- The backend looks for `libtdjson.so` in `/usr/lib`, `/usr/lib64`,
+  `/usr/lib/x86_64-linux-gnu`, `/usr/lib/aarch64-linux-gnu`, `/usr/local/lib`,
+  `/lib`, `/lib64` (in that order), or at the absolute path in `WHINCHAT_TDJSON`.
+  A package that ships only a versioned file (`libtdjson.so.1.8.x`) needs the
+  unversioned link, or the launcher sets `WHINCHAT_TDJSON`. The dynamic loader's
+  own search path is not used.
+- The file must be owned by root (or by the user), not writable by group or
+  others, and every folder above it (and above the target of a link) must be
+  owned by root or the user and not writable by others (a sticky folder such as
+  `/tmp` is allowed). Distribution packages meet this without any step. The
+  file is opened once, checked on the open descriptor (`fstat`), and then loaded
+  through `/proc/self/fd/<n>`, so the path is not looked up a second time and
+  nothing can be swapped between the check and the load. A library that depends
+  on `$ORIGIN` for its own dependencies would not find them that way; TDLib's
+  `libtdjson.so` does not.
+- Flatpak: the runtime does not carry TDLib, and the host's sandbox reads only
+  `/usr`, `/lib` and `/lib64` (`docs/sandbox.md`), so a library under `/app` could
+  not be opened. The Flatpak of this repository does not offer Telegram: it
+  reports "TDLib could not be loaded".
+- Without the library nothing else is affected: a Telegram account fails with a
+  clear message (`docs/telegram.md`); there is no mock fallback.
 
 ## Verified (second pass)
 

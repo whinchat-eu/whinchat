@@ -74,8 +74,11 @@ are the usual `<name>Changed`.
 | `signInCode` | string | device code to type there (empty for the browser flow) |
 | `signInBackend` | string | backend id of the running sign-in, `""` when idle |
 | `signInStep` | string | while `signInState` is `step`: the input asked for, `phone`, `code` or `password` (a step the interface does not know ends the sign-in with `Unsupported`); `""` otherwise |
+| `signInInfo` | string | while `signInState` is `step`: `{"hint": text, "resendAt": epoch ms}`. `hint` is the hint the account set for its two-step password (plain text, `""` without); `resendAt` is when Telegram allows a new code (the code step; `0`: not offered). It is set when a step is shown and kept when the same step is shown again after a wrong input, so the countdown keeps running; `""` otherwise |
 | `verifyJson` | string | `{"state","account","with","emojis","reason","error"}` of the verification of a device or person, see "Verification of devices and people" |
 | `membersJson` | string | `{"state","account","conversation","members","error"}`: the people of a conversation with the state of their keys, see "People of a conversation" |
+| `spacesJson` | string | `{"available","current","spaces","rooms"}`: the Matrix spaces and the rooms of one not joined, see "Spaces" |
+| `ssoJson` | string | `{"state","server","providers"}`: what the typed homeserver offers for single sign-on, see "Single sign-on" |
 | `keyBackupJson` | string | `{"state","account","working","keyWaiting","restored","error"}` of the key backup of an account (never the key), see "Key backup" |
 | `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
 | `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]},{"id":"telegram","needsServer":false,"needsPassword":false,"stepwise":true,"experimental":true,"kinds":[]}]` backends that can be added (`stepwise` and `experimental` are always present, `true` for Telegram only); `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice; `stepwise` means the account is added with `beginStepwiseSignIn` and `continueSignIn`; `experimental` means the service was not yet tried against the real thing: the account chooser shows the word "Experimental" on its card |
@@ -110,6 +113,7 @@ are the usual `<name>Changed`.
 | `showAbbr` | bool | show the account abbreviation next to its colour dot in the list; `setUi("showAbbr", ...)` |
 | `split` | bool | split view on; shown only when the window is wide enough (`Theme.splitBelow`); `setUi("split", ...)` |
 | `splitRatio` | int | share of the width of pane 0 in percent, 25 to 75 (default 50); `setUi("splitRatio", n)` |
+| `formatBar` | bool | the formatting bar above the composer is shown (default) or hidden; `setUi("formatBar", ...)`; see `docs/formatting.md` |
 | `sendMode` | string | `enter` (Enter sends, Shift+Enter breaks the line; default) or `ctrl-enter` (Ctrl+Enter sends, Enter breaks the line); Ctrl+Enter sends in both; `setUi("sendMode", ...)` |
 | `reducedMotion` | string | `system` (default), `on`, `off`; `setUi("reducedMotion", ...)` |
 | `motionReduced` | bool | animations are off: `reducedMotion` is `on`, or `system` and the desktop asks for it (KDE `AnimationDurationFactor=0`, GTK `gtk-enable-animations=false`, read at start). QML binds `Theme.reducedMotion` to it |
@@ -180,7 +184,8 @@ newest first. Blocked accounts contribute nothing.
 | `preview` | string | |
 | `lastActivityMs` | double | ms since epoch, 0 = unknown |
 | `unread` | int | |
-| `muted` | bool | |
+| `muted` | bool | muted by the service or on this computer (`Comfort`) |
+| `markedUnread` | bool | "Mark as unread": a dot until the conversation is opened (`Comfort`) |
 | `accountColor`, `accountAbbr`, `accountName` | string | colour, abbreviation and label of its account (show the badge only when more than one account exists) |
 | `level` | string | protection level (conversation data when fetched, else account data) |
 | `stale` | bool | the account's background process does not run, so the row may be out of date: it stays in the list, dimmed and with a restart icon |
@@ -202,13 +207,18 @@ rich text, `""` when there is none: show `text`), `plain` (the text without mark
 for screen readers and copying), `edited`, `deleted` (a tombstone the backend kept:
 show "deleted", no actions), `replyJson` (`{"id","sender","preview"}` of the quoted
 message, `""` for none), `reactionsJson` (`[{"emoji","count","mine"}]`),
-`attachmentsJson` (`[{"id","name","size","mime","kind","thumb"}]`: `name` is already
+`attachmentsJson` (`[{"id","name","size","mime","kind","voice","thumb"}]`: `name` is already
 cleaned, `size` is -1 when unknown, `kind` is `image|video|audio|document|other`,
+`voice` says it is a voice message (audio in Ogg, `docs/media.md`) and gets the voice card,
 `thumb` says a preview can be fetched), `mentionsJson` (`[{"label","id"}]`, the
 people of the text as the composer keeps them for an edit), `pgpJson` (`""` for a message
 without an OpenPGP block, else `{"state","hash","outside","signature","key","fingerprint","kind","wrong"}`,
 see `docs/pgp.md`; with the feature on, `text`, `html` and `plain` hold the plaintext of a message
-that was read, and nothing of the armor).
+that was read, and nothing of the armor), `convoJson` (`""` for a plain message, else
+`{"mentionsMe","replies","threadRoot"?,"poll"?}`: `replies` is how many shown messages answer in the
+thread this message roots, `threadRoot` the root of the thread an answer belongs to, `poll` is
+`{"question","multiple","closed","total","options":[{"id","text","votes","mine"}]}`; see
+`docs/conversations.md`).
 
 Older history: the model holds the newest page first (50 messages). While
 `currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
@@ -222,6 +232,12 @@ returned fewer messages than asked for. At most 10 000 messages are held per pan
 
 The same roles as `MessagesModel`, for the conversation of pane 1 (empty without
 a second pane). The conversation's header data is in `App.second`.
+
+### `WindowMessagesModel`
+
+Not a singleton: one instance per chat window (`ChatWindow.qml`), with the same roles as
+`MessagesModel`. `attach(id)` binds it to the window `id` of `Windows`; `idAt(row)` as the other
+models. The conversation's header data is the entry of the window in `Windows.stateJson`.
 
 ### `TrafficModel`
 
@@ -256,7 +272,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 |---|---|
 | `beginPasswordSignIn(backendId, server, user, password)` | adds an account of a backend with `needsPassword` (Matrix). The password goes to the backend once, in this call (`Backend::sign_in_with_password`); the core does not keep it, print it or put it in any property, and the form empties its field at once. A wrong password or server ends in `signInState` `failed` with the error text, like `beginSignIn`; success gives `done` and `lastAddedAccount`. A backend without `needsPassword` fails with `Unsupported` |
 | `beginStepwiseSignIn(backendId)` | adds an account of a backend with `stepwise` (Telegram): `Backend::begin_sign_in`, then `signInState` is `step` and `signInStep` names the first input (`phone`). Failure ends in `failed`: `SignInBlocked` (not set up: no API id and hash, or a step the backend does not offer) shows a text that names `docs/telegram.md`, `Unsupported` (TDLib not found) a text that says so. A backend without `stepwise` fails with `Unsupported` |
-| `continueSignIn(input)` | the input of the current step (`Backend::continue_sign_in`). It travels as a `Password` (prints as nothing), goes to the backend once and is dropped; it is not kept in the state, a property, a log, the traffic log or a file, and the form empties its field at once. The answer is the next `signInStep`, or `done` with `lastAddedAccount`. A wrong input (`InvalidInput`), a flood wait (`RateLimited`) or no network keep the same step with an error text; any other error ends the sign-in in `failed`. An input while another is under way, or without a sign-in, is ignored. `cancelSignIn` ends it at any step |
+| `continueSignIn(input)` | the input of the current step (`Backend::continue_sign_in`); at the `code` step the input `resend` asks for the code again (the form offers that once `signInInfo.resendAt` has passed). It travels as a `Password` (prints as nothing), goes to the backend once and is dropped; it is not kept in the state, a property, a log, the traffic log or a file, and the form empties its field at once. The answer is the next `signInStep`, or `done` with `lastAddedAccount`. A wrong input (`InvalidInput`), a flood wait (`RateLimited`) or no network keep the same step with an error text; any other error ends the sign-in in `failed`. An input while another is under way, or without a sign-in, is ignored. `cancelSignIn` ends it at any step |
 | `startVerification(accountId)`, `startPersonVerification(accountId, personId)`, `acceptVerification(accountId)`, `confirmVerification(accountId, matches)`, `cancelVerification(accountId)`, `closeVerification()` | verification of a device or person, see "Verification of devices and people" |
 | `loadMembers(accountId, convId)`, `closeMembers()` | the people list, see "People of a conversation" |
 | `refreshKeyBackup(accountId)`, `enableKeyBackup(accountId)`, `restoreKeyBackup(accountId, key)`, `closeKeyBackup()`, `takeRecoveryKey(accountId)` | the key backup, see "Key backup" |
@@ -316,8 +332,12 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 |---|---|
 | `setSyncOut(accountId, on)`, `setSyncIn(accountId, on)` | status sync switches of one account (see "Status sync"); saved in the account store |
 | `exportSettings(path)` | writes the settings file at the absolute `path` (private file); `backupJson` becomes `exported` or `failed` |
-| `previewImport(path)` | reads and checks the file, changes nothing; `backupJson` becomes `preview` (with the items) or `failed` |
-| `applyImport()` | applies the previewed file in one step; keeps the previous state for `undoImport`; `backupJson` becomes `applied` or `failed` |
+| `exportSettingsEncrypted(path, passphrase)` | writes the settings as an age file under the passphrase (at least 12 characters; the core checks it again); `backupJson` becomes `exported-encrypted` or `failed` (`weak-passphrase`, `write`) |
+| `passphraseStrength(text) -> int` | 0 (empty), 1 (too short or weak), 2 (good), 3 (strong); only a hint for the dialog, the core decides |
+| `previewImport(path)` | reads and checks the file, changes nothing; `backupJson` becomes `preview` (with the items), `passphrase` (an age file waits for its passphrase) or `failed` |
+| `importPassphrase(passphrase)` | opens the waiting age file; `backupJson` becomes `preview`, or `passphrase` again with `error` `wrong-passphrase`, or `failed` |
+| `setImportSection(name, on)` | switches one part (`settings`, `areas`, `accounts`) of the preview on or off; `backupJson` is a new preview |
+| `applyImport()` | applies the previewed file (the parts that are on) in one step; keeps the previous state for `undoImport`; `backupJson` becomes `applied` or `failed` (`nothing-selected` when every part is off) |
 | `cancelImport()` | drops the preview |
 | `undoImport()` | takes the last import back (once) |
 | `signInAs(accountId)` | the next sign-in of that placeholder's backend (and server) fills the placeholder (label, colour, area, choices) instead of making a new entry; open the add-account view after it |
@@ -379,6 +399,7 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 |---|---|
 | `search(query, filtersJson)` | full-text search over the cache of all accounts; only for 3 or more characters (shorter clears); the answer arrives in `searchJson`; an older answer never replaces a newer one |
 | `clearSearch()` | `searchJson` becomes `""` |
+| `searchWho(query, accountsJson)` | returns the people the search can filter by as JSON text (not a property): `[{"id","name","messages","merged","idents":[{"accountId","person","accountName","accountColor","accountAbbr"}]}]`, at most 30, most messages first. `query` is a part of a name (the writer's or the contact's); `accountsJson` a JSON list of account ids that narrows the list (`[]` or invalid: all). A contact the person joined shows once with all its identities; `"[]"` without a cache |
 | `openMessage(accountId, conversationId, messageId)` | selects the conversation (in the pane you work in) and sets `jumpMessage` to the id; the cached neighbours are merged into the history so that the row exists |
 | `clearJump()` | after QML scrolled to it |
 | `setCacheRetention(accountId, value)` | `off`, `7d`, `30d`, `1y`, `forever`; `off` deletes the cache of the account at once; unknown values are ignored |
@@ -392,7 +413,7 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 |---|---|
 | `init()` | call once from `Main.qml` (`Component.onCompleted`) |
 | `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
-| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
+| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `formatBar` (`true`/`false`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
 | `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
 | `versionText()` | the version and build of the program, as `whinchat --version` prints them (`0.1.0 (1a2b3c4d5e6f)`); Settings > General shows it |
 | `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
@@ -420,8 +441,17 @@ only these parts. Both JSON values are objects, parsed with `Util.parseObject`.
 
 ```json
 {"accounts": ["id"], "area": "area-id", "conversation": {"accountId": "", "convId": ""},
- "sender": "name part", "fromMs": 0, "toMs": 0, "hasAttachment": false}
+ "sender": "name part", "people": [{"accountId": "", "person": ""}],
+ "fromMs": 0, "toMs": 0, "hasAttachment": false, "attachmentKind": "image"}
 ```
+
+`people` (at most 64) names identities as `searchWho` returned them; the result holds the
+messages of any of them, and a list that names nobody the index knows gives no hits.
+`fromMs`/`toMs` are inclusive local times (the date picker sends the first millisecond of
+the first day and the last of the last day); a start after the end gives no hits. A
+time that is not a positive whole number is no limit. `attachmentKind` is `image`, `audio`,
+`video`, `document`, `archive` or `other` (anything else is no limit) and implies
+`hasAttachment`. The core cuts every list and text to a bound (`core/cache/filters.rs`).
 
 `cacheJson`:
 
@@ -495,17 +525,25 @@ there yet becomes a placeholder, signed out and waiting for a sign-in
            {"group": "accounts", "name": "Work", "change": "changed", "from": "", "to": "", "fields": "label,color"}]}
 ```
 
-`state`: `idle`, `exported`, `preview`, `applied`, `undone`, `failed` (then
-`error`: `unreadable`, `too-big`, `not-ours`, `too-new`, `no-backup`, `write`;
-text `settings-io-error-<error>`). `group`: `settings` (`name` is the setting
+`state`: `idle`, `exported`, `exported-encrypted`, `passphrase`, `preview`, `applied`, `undone`,
+`failed` (then `error`: `unreadable`, `too-big`, `not-ours`, `too-new`, `no-backup`, `write`,
+`need-passphrase`, `wrong-passphrase`, `weak-passphrase`, `age-format`, `work-factor`, `corrupt`,
+`resources`, `nothing-selected`; text `settings-io-error-<error>`). Every view carries a `seq`
+that grows, so two equal answers (a second wrong passphrase) still change the property. A
+property change signal fires before the properties computed from it are updated: read `view.state`
+in the handler, not a binding derived from it. `facts` (only with a preview): `encrypted`,
+`fileVersion`, `currentVersion`, `unknown` (entries this version ignores) and `unknownNames`
+(at most 8), `sections` (`[{name, on, changes}]`, `name` as `group` below). `group`: `settings` (`name` is the setting
 in kebab case, text `settings-io-key-<name>`), `areas`, `accounts` (`fields`
 is a comma separated list from `new`, `label`, `abbr`, `color`, `area`,
-`privacy`, `policy`, `sync`; text `settings-io-field-<f>`). `change`: `added`,
+`privacy`, `policy`, `sync`, `loosened`; text `settings-io-field-<f>`; a `settings` item that makes a
+setting less private carries `loosened` too). `change`: `added`,
 `changed`, `removed`. `policyRefused` counts accounts that asked for
 unprotected connections in the file and did not get them. Before an import is
 applied the previous state is written to `settings-backup.json` in the data
 directory (private); it stays until the next import and serves `undoImport`
-once. If it cannot be written, nothing is applied.
+once. If it cannot be written, nothing is applied. Encrypted files, passphrase rules, work-factor
+limits and migration: [backup.md](backup.md).
 
 ## Panic lock and tracker remover (`Privacy` singleton)
 
@@ -677,6 +715,26 @@ or unknown `id` makes a new profile), `deleteProfile(id)`, `setAlarmEnabled(on)`
 
 The tray menu has a "Focus" submenu (the profiles, and "End focus" while one runs) when at least
 one profile exists. Neither `Contacts` nor `Focus` is in the settings export or import.
+
+## Chat windows
+
+Behaviour: `docs/windows.md`. `Windows` (singleton): `stateJson`
+(`{"max": 8, "restore": bool, "windows": [...], "raise": {"id", "n"}, "focused": id}`; an entry of
+`windows` has the fields of `App.second` (`key`, `accountId`, `convId`, `title`, `accountName`,
+`accountColor`, `accountAbbr`, `accountState`, `level`, `capLinkPreviews`, `processState`,
+`processText`, `hasOlder`, `loadingOlder`) plus `id` (positive, never reused during a run) and
+`geometry` (`{x, y, w, h}` or `null`); `raise.n` grows each time a window is asked to come to the
+front), `idsJson` (the ids as a JSON array; it changes only when a window comes or goes), `focused`
+(the window worked in, 0 for none). Invokables: `init()`, `open(accountId, convId)` (opens, or
+raises the window of that chat; refused for an unknown or blocked conversation and past `max`),
+`close(id)` (the person closed it), `setWindowFocus(id, on)` (the window is active and shown; this is
+what marks its chat as read), `setGeometry(id, x, y, w, h)` (device independent pixels, checked and
+saved), `beginQuit()` (windows that close from now on stay in the list of what to restore).
+`App.setUi("restoreWindows", "true"|"false")` is the setting (`Windows.stateJson.restore`). A
+conversation that has a window is not selectable in the panes: `selectConversation` and
+`selectSecond` raise the window instead. The command palette command `window.open` arrives as the
+UI action `window` (open the conversation in focus in a window). Texts: the `window-*`,
+`shortcut-window-*` families of `gui.ftl`.
 
 ## Update check
 
@@ -868,7 +926,7 @@ backend lacks it; none is disabled with an explanation.
 
 | Property | Meaning |
 |---|---|
-| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","verification","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
+| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","voiceMessages","verification","maxAttachmentBytes","reactionSet","threads","pins","polls","richText"}}`; `richText` is `{"bold","italic","underline","strike","code","codeBlock","quote","lists","links","color","headings"}` (bools), what the service shows of formatting; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
 | `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
@@ -887,10 +945,12 @@ backend lacks it; none is disabled with an explanation.
 | `cancelTransfer(id)`, `dismissTransfer(id)` | |
 | `saveDraft(accountId, convId, text, pickedJson, replyTo)`, `draftOf(accountId, convId)`, `textForEdit(...)`, `flushDrafts()` | drafts and the text of an own message to edit (`{"text","picked"}`, `""` when it is not editable) |
 
-**Markdown.** The core reads a small Markdown (bold, italic, strike-through, inline
-code, code blocks, quotes, links, bare addresses) from the text of every message, own
-and foreign, and makes `html` from the node tree: text is always escaped, and only
-`b i s tt pre blockquote br a` exist, `a` with a single `href` that is an
+**Markdown.** The core reads a small Markdown (bold, italic, underline `<u>`, strike-through,
+inline code, code blocks, quotes, lists, headings, palette colours `{color:name}`, links, bare
+addresses; `docs/formatting.md`) from the text of every message, own and foreign, and makes
+`html` from the node tree: text is always escaped, and only
+`b i u s tt pre blockquote br a span` exist (`span` only with a palette colour or a heading
+size), `a` with a single `href` that is an
 `http`/`https` address (no user info, no blanks, no control or direction marks).
 Raw HTML in a message is shown as text. QML shows `html` in a read-only `TextEdit`
 (`RichText`), colours the links with `Util.linkColored` (the item has no link colour)
@@ -898,7 +958,11 @@ and opens a link **only after a confirmation dialog that shows the real address*
 (`onLinkActivated`, or "Open link" in the message menu, which is also the keyboard
 way). `plain` is for `Accessible.name` and "Copy text". Parser limits: 8000
 characters, nesting 6, addresses 2000 characters; fuzz target `markdown_render`.
-The composer sends the Markdown as typed; Ctrl+B, Ctrl+I and Ctrl+E mark the selection.
+The composer reads the Markdown as typed and sends each service what it shows
+(`Messaging.formatPreview(accountId, text)` answers `{"html","plain","lost":[{"kind","count"}],"formatted"}`:
+the message as that service will get it and the kinds it cannot show, which the composer lists in a
+note before sending); Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+E, Ctrl+Shift+X and Ctrl+Shift+C mark the selection,
+and the formatting bar (`FormatBar.qml`) does the same with buttons for the kinds `richText` allows.
 
 **Previews and the decoder.** A picture preview is the only image the program shows
 from an attachment. The core fetches `fetch_thumbnail` (at most 8 MiB, at most three
@@ -944,6 +1008,39 @@ message holds sender, time, plain text, "edited", file names and reactions.
 The mock for QML tests (`tools/qml-preview/eu/whinchat/app/impl/Messaging.qml`) follows
 this section; `capsOverride` changes what an account offers.
 
+## Conversations: "@ me", pins, threads, polls
+
+The singleton `Convo` (`bridge/convo.rs`, `core/hub/convo.rs`) mirrors `Core::convo_view` and sends
+`ConvoCommand`s. Everything is gated by `Messaging.capsJson` (`threads`, `pins`, `polls`; the "@ me"
+list needs none): hide a control the account cannot use, never disable it with an explanation. The
+core checks the capability again for every call. Behaviour and per-backend notes:
+`docs/conversations.md`.
+
+| Property | Meaning |
+|---|---|
+| `revision` | grows whenever something here changed |
+| `mentionsCount` | unseen mentions in conversations that are not muted or held back (the badge of the rail's `@` button) |
+| `mentionsJson` | `[{"accountId","accountName","accountColor","accountAbbr","convId","title","quiet","unseen","latestMs","items":[{"messageId","sender","snippet","sentAtMs","unseen"}]}]`, newest group first, newest item first; `"[]"` while the view is closed |
+| `pinnedJson` | `{"<accountId>\|<convId>": [{"id","sender","preview","sentAtMs"}]}`, oldest pin first, for the conversations shown |
+| `threadJson` | `""` while no thread is open, else `{"accountId","convId","rootId","root"|null,"count","replies":[{"id","sender","text","html","sentAtMs","fromMe","pending","failed","edited","deleted"}]}` |
+
+| Call | Effect |
+|---|---|
+| `mentionsOpen()`, `mentionsClose()` | the "@ me" view is shown or closed (the list is only built while it is open) |
+| `mentionsSeen(accountId, convId)` | marks the mentions of a conversation seen; empty `convId`: of the account; both empty: of all |
+| `pin(accountId, convId, messageId)`, `unpin(...)`, `pinsLoad(accountId, convId)` | pins, unpins, asks for the pins of a conversation again |
+| `threadOpen(accountId, convId, rootId)`, `threadClose()` | the thread panel |
+| `sendInThread(accountId, convId, rootId, text, pickedJson)` | an answer in the thread; a backend without threads gets a quote of the root instead |
+| `pollCreate(accountId, convId, question, optionsJson, multiple)` | `optionsJson` is a JSON array of texts; the core trims and checks them (two to ten different, non-empty); a bad poll sets the error and sends nothing |
+| `pollVote(accountId, convId, messageId, optionsJson)` | `optionsJson` is a JSON array of option ids, the vote as a whole; `[]` withdraws it. The counts change at once |
+| `pollClose(accountId, convId, messageId)` | only for an own, open poll |
+
+QML: `MentionsView.qml` (opened by the rail's `@` button, Ctrl+Shift+M and the palette action
+`mentions.show`), `PinnedBar.qml`, `MessageConvo.qml` (thread chip), `ThreadPanel.qml`, `PollCard.qml`
+(in the bubble) and `PollDialog.qml` (the composer's poll button, `caps.polls`). The mock
+(`tools/qml-preview/eu/whinchat/app/impl/Convo.qml`) records the calls in `calls`; a test fills
+`mentionList`, `pinsMap` and `threadJson`.
+
 ## Quick access
 
 The singleton `Quick` (`bridge/quick.rs`, `core/hub/quick.rs`) mirrors `Core::quick_view` and
@@ -984,6 +1081,22 @@ Commands for the interface arrive as `uiActionJson` with `action` one of `settin
 Texts: the `cmd-*`, `later-*`, `bookmarks-*`, `bookmark-*`, `snippets-*`, `quick-status-*` and
 `quick-error-*` families of `gui.ftl`; a command title `X` has its search words under
 `X-keywords`.
+
+## Comfort (`Comfort` singleton)
+
+The singleton `Comfort` (`bridge/comfort.rs`, `core/hub/comfort.rs`, `docs/comfort.md`) mirrors
+`Core::comfort_view`. `init()` is called once by `Main.qml`.
+
+| Property | Meaning |
+|---|---|
+| `recentEmojiJson` | `["emoji", ...]`, the newest first, at most 24 |
+| `mutesJson` | `[{key, account, conversation, title, accountName, untilMs, service}]`: the mutes on this computer; `untilMs` 0 is "until turned off", `service` is true when the service holds it too |
+
+Invokables: `muteChat(accountId, convId, how)` with `how` one of `1h`, `8h`, `1d`, `1w`,
+`forever`, `off`; `clearMutes()`; `markUnread(accountId, convId, unread)`; `emojiUsed(emoji)`.
+The capabilities JSON of `Messaging.capsJson` has `muteChats` and `markUnread` (what the
+service takes over; the menu says "this computer only" without them). Texts: `conversation-mute*`,
+`conversation-mark-*`, `conversation-local-only*`, `mute-*`, `message-quote*`, `emoji-cat-recent`.
 
 ## External content
 
@@ -1072,10 +1185,53 @@ key)` restores with the recovery key the person typed, `closeKeyBackup()` resets
 The recovery key is never part of `keyBackupJson` or of any log. After `enableKeyBackup` the core
 holds it only until QML calls `takeRecoveryKey(accountId)`, which returns it once (`""` afterwards, or
 when none waits) and forgets it; `keyWaiting` says that one waits. The dialog shows it on screen
-without a copy button, and the dialog cannot be closed by a stray click or Escape while it shows
+with a "Copy the key" button (the key reaches the clipboard only on that click), and the dialog cannot be closed by a stray click or Escape while it shows
 the key. Closing the dialog drops a key nobody took. The typed key travels as a `Password` (prints
 as nothing) and is erased after the call. A second `enableKeyBackup` on an account that has a
 backup is refused by the backend (`Conflict`): it would replace the recovery key.
+
+### Single sign-on
+
+The Matrix form (`SignInPassword.qml`) calls `discoverSso(backendId, server)` when the server
+field is done. `App.ssoJson`:
+
+```json
+{"state": "ready", "server": "matrix.example.org",
+ "providers": [{"id": "oidc-demo", "name": "Demo Login"}]}
+```
+
+`state`: `idle`, `checking`, `ready` (the server offers single sign-on and the backend has
+`sso_sign_in`), `none`, `failed` (the password form stays in both). The form shows the buttons
+only when `state` is `ready` and `server` is the address in the field. A provider-less `ready` is one
+button; with providers there is one per provider. `beginSsoSignIn(backendId, server, provider)`
+(`provider` `""`: the server chooses) starts it: `signInState` becomes `waiting` with `signInUrl` set
+and `signInCode` empty (the page runs in the browser; `SignInView` opens it once by itself and
+`SignInCode` shows it as a link). The core listens on the loopback address; `cancelSignIn()` closes the
+listener. Nothing of the token is in any property.
+
+### Spaces
+
+For backends with `Capabilities::spaces` (Matrix) the sidebar has a space switcher (`SpaceBar.qml`)
+and the dialog `SpaceRoomsDialog.qml`. `App.spacesJson`:
+
+```json
+{"available": true, "current": "matrix:acct-1|!top:example.org",
+ "spaces": [{"key": "matrix:acct-1|!top:example.org", "account": "matrix:acct-1",
+             "accountName": "Demo", "id": "!top:example.org", "name": "Demo Top", "depth": 0,
+             "invited": false, "rooms": 2, "unread": 3, "selected": true}],
+ "rooms": {"state": "ready", "account": "matrix:acct-1", "space": "!top:example.org",
+           "items": [{"id": "!r:example.org", "name": "Demo Room", "topic": null, "space": false,
+                      "members": 4, "suggested": false, "joined": false, "joining": false}],
+           "error": ""}}
+```
+
+`available` is false (and the switcher hidden) when no account with the capability has a space.
+`spaces` is ordered with a space followed by the spaces below it (`depth`). `selectSpace(accountId,
+spaceId)` filters the conversation list to the rooms of the space and of the spaces below it
+(`""`, `""` shows everything; an unknown space or an invitation changes nothing). `rooms.state` is
+`closed`, `loading`, `ready` or `failed`; `loadSpaceRooms(accountId, spaceId)` asks the server (a
+newer ask wins), `closeSpaceRooms()` resets, `joinSpaceRoom(accountId, roomId)` joins a room (or
+accepts an invitation; the room id is the invited space's). `error` is a translated sentence.
 
 ## Blocked connections
 
@@ -1100,13 +1256,46 @@ values of locked settings are what the other properties (`requireQuantumSafe`,
 
 `netJson`: `{"mode": "system"|"direct"|"manual", "url", "user", "noProxy",
 "hasPassword", "ca": [{"fp", "label"}], "error" (a `net-error-*` key or ""),
-"systemProxy" (scheme and host of the environment's proxy, never credentials)}`.
+"systemProxy" (scheme and host of the environment's proxy, never credentials),
+"paths": [{"id": "plugins"|"previews"|"models"|"keys"|"crashreports"|"updates"|"telegram"|"summary", "via":
+"proxy"|"direct"|"refused"|"local"}]}`. `paths` says how each path with its own
+connections is routed now (`refused`: a broken proxy setting, or the policy requires
+a proxy and none applies; `local`: a server on this computer or network, never a
+proxy). Texts: `net-path-<id>`, `net-via-<via>`. Link preview failures have the
+reason `proxy` (`preview-error-proxy`), model downloads `ai-model-error-proxy`. The
+policy page has two more rule ids, `require-proxy` and `deny-hosts`.
 
 `supportJson`: `{"state": ""|"done"|"failed", "name"}` (`name` is the
 file written, without folder).
 
 A command the policy refuses ends in the usual error text (`error-policy-*`
 keys of `core.ftl`).
+
+## Media: viewer, gallery, voice messages (`Media` singleton)
+
+Details and limits: `docs/media.md`. The `Media` singleton owns no message state; the pictures
+and clips come from the core. Texts: `viewer-*`, `gallery-*`, `voice-*` and `record-*` in
+`gui.ftl`; the reasons the core gives (`viewer-error-*`, `voice-error-*`) in `core.ftl`.
+
+| Member | Meaning |
+| --- | --- |
+| `revision` | grows when a picture or clip changed; the last argument of the `...Info` and `...Url` calls, so a binding asks again |
+| `fileKey(accountId, convId, messageId, attachmentId)` | the key of a file for the calls below |
+| `viewImage(accountId, convId, messageId, attachmentId)` | **only on this call**: fetches the picture and has the decoder process make a PNG of it (never decoded in the interface) |
+| `pictureInfo(key, revision)` | `{"state":"none\|loading\|ready\|failed","w","h","reason"}`; `reason` is a translated sentence |
+| `pictureUrl(key, revision)` | a `data:image/png;base64,...` address of a ready picture, else `""` |
+| `filesJson(accountId, convId)` | the files of the loaded history, newest first: `[{"messageId","attachmentId","name","size","mime","kind","voice","thumb","sender","sentAtMs","fromMe"}]` |
+| `loadVoice(accountId, convId, messageId, attachmentId)` | **only on this call**: fetches a voice message and has the decoder process turn it into PCM |
+| `voiceInfo(key, revision)` | `{"state":"none\|loading\|ready\|failed","durationMs","peaks":[0..255 x 64],"reason"}` |
+| `play(key, fromMs)`, `pause()`, `resume()`, `stop()`, `seek(ms)`, `setPlaybackSpeed(v)`, `poll()` | the player; one clip at a time. `poll()` is called about ten times a second while a clip plays or a recording runs |
+| `playingKey`, `playing`, `paused`, `positionMs`, `speed`, `playError` | state of the player; `playError` is a text key (`voice-error-*`) |
+| `canRecord(accountId)`, `maxRecordSeconds()` | recording is offered for the account; the longest recording (300) |
+| `recordStart(accountId)` | opens the microphone: call it only after a click **and** the consent text |
+| `recordSend(accountId, convId)`, `recordCancel()` | closes the microphone and sends (encoded in the decoder process) or drops the recording |
+| `recording`, `recordMs`, `recordLevel`, `recordLimit`, `recordError` | state of the recorder; `recordLevel` is 0 to 1, `recordLimit` is set when the 5 minutes ran out, `recordError` a text key |
+
+The mock in `tools/qml-preview/eu/whinchat/app/impl/Media.qml` has the same members plus
+`advance(ms)` (lets the player and recorder clock run) and `calls`.
 
 ## Texts QML must supply (`locales/{en,de}/gui.ftl`)
 
@@ -1153,7 +1342,7 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 

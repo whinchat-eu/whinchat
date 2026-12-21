@@ -37,6 +37,8 @@ whinchat-plugins = { path = "../whinchat-plugins" }
 # The HTTPS GET behind a plugin's http_get (core/plugins.rs): granted hosts only, addresses checked
 # and pinned, redirects re-checked, limits. Runs in this process, never in the plugin process.
 whinchat-plugin-net = { path = "../whinchat-plugin-net" }
+# The address checks of the update check and the key lookup (core/netconf.rs `guard`).
+url = "2"
 # What the organisation allows and fixes (core/policy.rs and the checks of the hub).
 whinchat-policy = { path = "../whinchat-policy" }
 # Local translation and summary (core/ai.rs, core/hub/ai.rs): the model registry and its
@@ -58,7 +60,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The origin marker of mirrored calendar events (core/calendar): a hash, never the source ids.
 sha2 = "0.11"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 tracing = "0.1"
 base64 = "0.23"
 # The support bundle (core/support.rs): a tar.gz written by hand-made tar headers and flate2.
@@ -72,6 +74,10 @@ keyring-core = "1"
 # The app-lock passphrase (core/applock.rs): PBKDF2-HMAC-SHA-256, already in the tree through
 # the keyring stores; no new crate. Argon2 is not in the tree.
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+# The encrypted settings export (core/agefile.rs): the age v1 passphrase format by hand, from parts
+# that are in the tree already (ChaCha20-Poly1305, SHA-2, PBKDF2 above); scrypt is written in the file.
+hkdf = "0.13"
+hmac = "0.13"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # The credential store per platform, as the backends use it (see their Cargo.toml).

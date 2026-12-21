@@ -63,6 +63,25 @@ pub const PREVIEW_PICTURE_SIDE: u32 = 240;
 /// The attachment bytes the decoder needs: the head of the file is enough to
 /// tell what it is.
 pub const MAX_HEAD_BYTES: usize = 4096;
+/// The largest voice message (Opus in Ogg, encoded) the decoder looks at.
+pub const MAX_VOICE_BYTES: usize = 8 * 1024 * 1024;
+/// The longest voice message in seconds, decoded or recorded.
+pub const MAX_VOICE_SECONDS: u32 = 300;
+/// The sample rate of decoded voice PCM (mono, signed 16 bit, little endian).
+pub const VOICE_RATE: u32 = 24_000;
+/// The sample rate of the PCM [`Request::EncodeVoice`] takes (mono, signed 16 bit, little endian).
+pub const VOICE_RECORD_RATE: u32 = 48_000;
+/// The most bytes of decoded voice PCM an answer carries.
+pub const MAX_VOICE_PCM_BYTES: usize = (MAX_VOICE_SECONDS * VOICE_RATE) as usize * 2;
+/// The most bytes of recorded PCM an encode request carries.
+pub const MAX_RECORD_PCM_BYTES: usize = (MAX_VOICE_SECONDS * VOICE_RECORD_RATE) as usize * 2;
+/// The most Ogg pages, and the most Opus packets, one voice message may have.
+pub const MAX_OGG_PAGES: usize = 200_000;
+pub const MAX_OPUS_PACKETS: usize = 130_000;
+/// The largest Opus packet, and the largest Ogg packet at all, in bytes.
+pub const MAX_OGG_PACKET_BYTES: usize = 65_536;
+/// The number of bars of a waveform, at most.
+pub const WAVEFORM_BARS: usize = 64;
 
 // --- messages -------------------------------------------------------------
 
@@ -94,6 +113,13 @@ pub enum Request {
         image: Vec<u8>,
         base_url: String,
     },
+    /// Voice messages, in the order of the list above (the numbers of the variants are the
+    /// pipe's format, so new ones go last). Decode an Opus-in-Ogg file into mono PCM at
+    /// [`VOICE_RATE`] with the length and waveform. The answer is [`Response::Voice`].
+    DecodeVoice { bytes: Vec<u8> },
+    /// Encode a recording (mono, 48 kHz, signed 16 bit little endian, at most
+    /// [`MAX_VOICE_SECONDS`]) to Opus in Ogg. The answer is [`Response::VoiceEncoded`].
+    EncodeVoice { pcm: Vec<u8> },
 }
 
 /// A request with the id the answer repeats.
@@ -124,6 +150,28 @@ pub struct DecodedImage {
     pub height: u32,
     /// An RGBA PNG without any ancillary data.
     pub png: Vec<u8>,
+}
+
+/// A voice message, decoded.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct DecodedVoice {
+    /// The length of the audio in milliseconds.
+    pub duration_ms: u32,
+    /// Always [`VOICE_RATE`].
+    pub sample_rate: u32,
+    /// Mono, signed 16 bit, little endian.
+    pub pcm: Vec<u8>,
+    /// The loudness of up to [`WAVEFORM_BARS`] equal parts of the clip, 0 ..= 255.
+    pub peaks: Vec<u8>,
+}
+
+/// A recording, encoded.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct EncodedVoice {
+    /// An Ogg file with one Opus stream (`audio/ogg`).
+    pub ogg: Vec<u8>,
+    pub duration_ms: u32,
+    pub peaks: Vec<u8>,
 }
 
 /// What a page says about itself, as plain text.
@@ -195,6 +243,10 @@ pub enum Response {
     Refused(Refusal),
     /// The answer to [`Request::ParsePreview`].
     PreviewParsed(ParsedPreview),
+    /// The answer to [`Request::DecodeVoice`].
+    Voice(DecodedVoice),
+    /// The answer to [`Request::EncodeVoice`].
+    VoiceEncoded(EncodedVoice),
 }
 
 /// An answer with the id of its request.
@@ -534,6 +586,50 @@ impl Decoder {
         }
     }
 
+    /// Decodes a voice message (Opus in Ogg) to mono PCM at [`VOICE_RATE`] with its length and a
+    /// waveform. Nothing longer than [`MAX_VOICE_SECONDS`] is accepted.
+    ///
+    /// # Errors
+    /// [`DecodeError::BadArgument`] for nothing or more than [`MAX_VOICE_BYTES`] bytes before
+    /// anything is sent; otherwise as [`Self::decode_image`].
+    pub async fn decode_voice(&self, bytes: &[u8]) -> CallResult<DecodedVoice> {
+        if bytes.is_empty() || bytes.len() > MAX_VOICE_BYTES {
+            return Err(DecodeError::BadArgument);
+        }
+        match self
+            .call(Request::DecodeVoice {
+                bytes: bytes.to_vec(),
+            })
+            .await?
+        {
+            Response::Voice(v) if voice_is_sane(&v) => Ok(v),
+            other => refusal_or_crash(other),
+        }
+    }
+
+    /// Encodes a recording (mono, [`VOICE_RECORD_RATE`], signed 16 bit little endian) to Opus in
+    /// Ogg.
+    ///
+    /// # Errors
+    /// [`DecodeError::BadArgument`] for less than a tenth of a second or more than
+    /// [`MAX_VOICE_SECONDS`] of audio, before anything is sent; otherwise as
+    /// [`Self::decode_image`].
+    pub async fn encode_voice(&self, pcm: &[u8]) -> CallResult<EncodedVoice> {
+        if !pcm.len().is_multiple_of(2)
+            || pcm.len() < (VOICE_RECORD_RATE as usize / 10) * 2
+            || pcm.len() > MAX_RECORD_PCM_BYTES
+        {
+            return Err(DecodeError::BadArgument);
+        }
+        match self
+            .call(Request::EncodeVoice { pcm: pcm.to_vec() })
+            .await?
+        {
+            Response::VoiceEncoded(v) if encoded_voice_is_sane(&v) => Ok(v),
+            other => refusal_or_crash(other),
+        }
+    }
+
     /// What the running decoder's sandbox enforces, `None` before the first
     /// request.
     pub async fn sandbox_report(&self) -> Option<SandboxReport> {
@@ -687,6 +783,22 @@ fn attachment_is_sane(a: &AttachmentCheck) -> bool {
             .chars()
             .any(|c| c.is_control() || c == '/' || c == '\\')
         && a.sniffed_mime.len() <= 256
+}
+
+fn voice_is_sane(v: &DecodedVoice) -> bool {
+    let samples = v.pcm.len() / 2;
+    v.pcm.len().is_multiple_of(2)
+        && v.pcm.len() <= MAX_VOICE_PCM_BYTES
+        && v.sample_rate == VOICE_RATE
+        && v.peaks.len() <= WAVEFORM_BARS
+        && u64::from(v.duration_ms) == samples as u64 * 1000 / u64::from(VOICE_RATE)
+}
+
+fn encoded_voice_is_sane(v: &EncodedVoice) -> bool {
+    v.ogg.starts_with(b"OggS")
+        && v.ogg.len() <= MAX_VOICE_BYTES
+        && v.peaks.len() <= WAVEFORM_BARS
+        && v.duration_ms <= MAX_VOICE_SECONDS * 1000 + 1000
 }
 
 fn refusal_or_crash<T>(other: Response) -> CallResult<T> {

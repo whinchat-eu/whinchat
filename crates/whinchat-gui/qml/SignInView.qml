@@ -22,7 +22,19 @@ Rectangle {
 
     color: Theme.canvas
 
-    onStepChanged: if (step !== "browser") manualAddress = false
+    // Single sign-on: the page opens in the system browser by itself, once.
+    property bool openOnWait: false
+    onStepChanged: {
+        if (step !== "browser")
+            manualAddress = false
+        if (step === "waiting" && openOnWait && App.signInCode === "") {
+            openOnWait = false
+            if (/^https?:\/\//.test(App.signInUrl))
+                Qt.openUrlExternally(App.signInUrl)
+        }
+        if (step === "idle" || step === "failed")
+            openOnWait = false
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -92,7 +104,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignHCenter
             }
             Txt {
-                text: root.step === "waiting" ? App.tr("sign-in-code-title", App.revision)
+                text: root.step === "waiting" ? App.tr(App.signInCode === "" ? "sign-in-browser-title" : "sign-in-code-title", App.revision)
                     : root.step === "browser" ? App.tr("sign-in-browser-title", App.revision)
                     : root.step === "failed" ? App.tr("sign-in-failed-title", App.revision)
                     : root.step === "step" ? App.tr("sign-in-title", App.revision)
@@ -122,6 +134,11 @@ Rectangle {
                     root.backend = backend
                     App.beginPasswordSignIn(backend, server, user, password)
                 }
+                onSsoPicked: (backend, server, provider) => {
+                    root.backend = backend
+                    root.openOnWait = true
+                    App.beginSsoSignIn(backend, server, provider)
+                }
                 onStepwisePicked: backend => {
                     root.backend = backend
                     App.beginStepwiseSignIn(backend)
@@ -139,6 +156,8 @@ Rectangle {
                 visible: root.step === "step"
                 Layout.fillWidth: true
                 onSubmitted: input => App.continueSignIn(input)
+                // "resend" is not digits, so Telegram's backend never takes it for a code.
+                onResendRequested: App.continueSignIn("resend")
             }
             SignInCode {
                 visible: root.step === "waiting"

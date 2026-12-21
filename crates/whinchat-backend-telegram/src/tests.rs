@@ -15,8 +15,9 @@ use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     AccountId, AttachmentChunk, AttachmentId, AttachmentKind, AttachmentSource, AttachmentUpload,
     Backend, BackendFactory, BoxStream, ConnectionState, ConversationId, ConversationKind,
-    ErrorKind, Event, Mention, MessageId, OutgoingMessage, PrivacySettings, ProtectionLevel,
-    ReactionAction, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, Verification,
+    ErrorKind, Event, Mention, MessageId, MuteSetting, NewPoll, OutgoingMessage, PrivacySettings,
+    ProtectionLevel, ReactionAction, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt,
+    Verification,
 };
 
 use crate::backend::{TelegramBackend, TelegramFactory};
@@ -41,10 +42,10 @@ fn timing() -> Timing {
 }
 
 /// A scratch data folder, removed at the end.
-struct Dir(PathBuf);
+pub(crate) struct Dir(pub(crate) PathBuf);
 
 impl Dir {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
         let p = std::env::temp_dir().join(format!(
             "whinchat-telegram-test-{}-{}",
@@ -92,6 +93,7 @@ impl Rig {
             key_store: store,
             root: Some(self.dir.0.clone()),
             timing: timing(),
+            proxy: None,
         }
     }
 
@@ -544,6 +546,7 @@ async fn replies_and_mentions_are_sent_with_utf16_offsets() {
     let (b, acc) = rig.signed_in().await;
     let conv = ConversationId(CHAT.to_string());
     let msg = OutgoingMessage {
+        format: None,
         text: "😀 hi @Alice".into(),
         reply_to: Some(MessageId(STEP.to_string())),
         mentions: vec![Mention {
@@ -763,6 +766,114 @@ async fn reading_a_chat_is_reported_only_when_allowed() {
         panic!()
     };
     assert_eq!((conversation, count), (conv, 0));
+}
+
+#[tokio::test]
+async fn a_chat_is_marked_unread_and_muted_on_the_service() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let caps = b.capabilities();
+    assert!(caps.mark_unread && caps.mute_chats);
+    let find = |list: Vec<whinchat_protocol::Conversation>| {
+        list.into_iter().find(|c| c.id == conv).unwrap()
+    };
+    // Read chat: marked as unread counts as one, and reading takes the count away again.
+    b.conversations(&acc, 10).await.unwrap();
+    let mut events = b.events(&acc).await.unwrap();
+    b.mark_unread(&acc, &conv, true).await.unwrap();
+    let ask = rig
+        .fake
+        .requests_of("toggleChatIsMarkedAsUnread")
+        .pop()
+        .unwrap();
+    assert_eq!(
+        (
+            ask["chat_id"].as_i64(),
+            ask["is_marked_as_unread"].as_bool()
+        ),
+        (Some(CHAT), Some(true))
+    );
+    let Event::Unread {
+        conversation,
+        count,
+    } = next_content(&mut events).await
+    else {
+        panic!("unread")
+    };
+    assert_eq!((conversation, count >= 1), (conv.clone(), true));
+    assert!(find(b.conversations(&acc, 10).await.unwrap()).unread >= 1);
+    b.mark_unread(&acc, &conv, false).await.unwrap();
+    let Event::Unread { count, .. } = next_content(&mut events).await else {
+        panic!("unread")
+    };
+    assert_eq!(count, find(b.conversations(&acc, 10).await.unwrap()).unread);
+
+    // Muted for a time: seconds, never zero; for good: the largest value; off: zero.
+    let in_an_hour = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+        + 3_600_000;
+    b.set_muted(&acc, &conv, MuteSetting::Until(in_an_hour))
+        .await
+        .unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    let secs = ask["notification_settings"]["mute_for"].as_i64().unwrap();
+    assert!((3_590..=3_600).contains(&secs), "{secs}");
+    assert_eq!(ask["notification_settings"]["use_default_mute_for"], false);
+    assert!(find(b.conversations(&acc, 10).await.unwrap()).muted);
+    b.set_muted(&acc, &conv, MuteSetting::Forever)
+        .await
+        .unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    assert_eq!(
+        ask["notification_settings"]["mute_for"],
+        i64::from(i32::MAX)
+    );
+    // A time in the past is still a mute of one second, not "off".
+    b.set_muted(&acc, &conv, MuteSetting::Until(1))
+        .await
+        .unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    assert_eq!(ask["notification_settings"]["mute_for"], 1);
+    b.set_muted(&acc, &conv, MuteSetting::Off).await.unwrap();
+    let ask = rig
+        .fake
+        .requests_of("setChatNotificationSettings")
+        .pop()
+        .unwrap();
+    assert_eq!(ask["notification_settings"]["mute_for"], 0);
+    assert!(!find(b.conversations(&acc, 10).await.unwrap()).muted);
+    // A chat id that is not one never reaches TDLib.
+    let before = rig.fake.world().requests.len();
+    assert_eq!(
+        kind(b.mark_unread(&acc, &ConversationId("x".into()), true).await),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        kind(
+            b.set_muted(&acc, &ConversationId("x".into()), MuteSetting::Forever)
+                .await
+        ),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(rig.fake.world().requests.len(), before);
 }
 
 // ---- events ----
@@ -1102,6 +1213,7 @@ fn the_factory_lists_and_removes_profiles() {
         key_store: env_rig.1.clone(),
         root: Some(env_rig.0.clone()),
         timing: timing(),
+        proxy: None,
     });
     assert_eq!(factory.id(), "telegram");
     assert_eq!(
@@ -1189,6 +1301,7 @@ const JPEG: &[u8] = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00 synthetic preview";
 
 fn upload(name: &str, source: AttachmentSource, size: u64) -> AttachmentUpload {
     AttachmentUpload {
+        voice: None,
         name: name.into(),
         mime: "application/pdf".into(),
         size,
@@ -1252,7 +1365,7 @@ async fn files_follow_the_privacy_switch() {
         .insert(feature::ATTACHMENTS.into());
     b.set_privacy(&acc, &settings).await.unwrap();
     let caps = b.capabilities();
-    assert!(!caps.attachments && caps.max_attachment_bytes == 0);
+    assert!(!caps.attachments && caps.max_attachment_bytes == 0 && !caps.voice_messages);
     let before = rig.fake.world().requests.len();
     assert_eq!(
         kind(b.send_attachment(&acc, &conv, &up).await),
@@ -1268,6 +1381,50 @@ async fn files_follow_the_privacy_switch() {
         ErrorKind::PermissionDenied
     );
     assert_eq!(rig.fake.world().requests.len(), before);
+}
+
+#[tokio::test]
+async fn a_recording_goes_out_as_a_voice_note_with_length_and_waveform_and_comes_back_as_audio() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    assert!(b.capabilities().voice_messages);
+    let mut events = b.events(&acc).await.unwrap();
+    let ogg = b"OggS-not-really-but-bytes".to_vec();
+    let mut up = upload(
+        "voice-message.ogg",
+        AttachmentSource::Inline(ogg.clone()),
+        ogg.len() as u64,
+    );
+    up.mime = "audio/ogg".into();
+    up.voice = Some(whinchat_protocol::VoiceMeta {
+        duration_ms: 2001,
+        waveform: vec![0, 255, 128],
+    });
+    b.send_attachment(&acc, &conv, &up).await.unwrap();
+    let req = rig.fake.requests_of("sendMessage").pop().unwrap();
+    let c = &req["input_message_content"];
+    assert_eq!(c["@type"], "inputMessageVoiceNote");
+    assert_eq!(c["duration"], 3, "rounded up to whole seconds");
+    assert!(c["waveform"].as_str().is_some_and(|w| !w.is_empty()));
+    assert_eq!(rig.fake.world().uploads[0].1, ogg);
+    assert!(leftovers(&b).is_empty());
+    let Event::Message(m) = next_content(&mut events).await else {
+        panic!("a message")
+    };
+    assert!(m.from_me);
+    assert_eq!(m.attachment_info.len(), 1);
+    let a = &m.attachment_info[0];
+    assert_eq!(a.kind, whinchat_protocol::AttachmentKind::Audio);
+    assert_eq!(a.mime, "audio/ogg");
+    // Without voice details the same file stays a document.
+    let plain = upload("note.pdf", AttachmentSource::Inline(pdf(20)), 20);
+    b.send_attachment(&acc, &conv, &plain).await.unwrap();
+    let req = rig.fake.requests_of("sendMessage").pop().unwrap();
+    assert_eq!(
+        req["input_message_content"]["@type"],
+        "inputMessageDocument"
+    );
 }
 
 #[tokio::test]
@@ -1913,4 +2070,270 @@ fn the_staging_folder_is_the_one_the_front_end_names() {
     for bad in ["", "..", "a/b", "a b"] {
         assert_eq!(TelegramBackend::staging_path(bad), None, "{bad:?}");
     }
+}
+
+// ---- pinned messages ----
+
+#[tokio::test]
+async fn messages_are_pinned_listed_oldest_first_and_unpinned() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    assert!(b.capabilities().pins, "pinning is offered");
+    assert!(
+        b.list_pinned(&acc, &conv).await.unwrap().is_empty(),
+        "nothing is pinned at first"
+    );
+    let first = MessageId(STEP.to_string());
+    let second = MessageId((2 * STEP).to_string());
+    b.pin_message(&acc, &conv, &second).await.unwrap();
+    b.pin_message(&acc, &conv, &first).await.unwrap();
+    let req = rig.fake.requests_of("pinChatMessage").pop().unwrap();
+    assert_eq!(req["chat_id"], CHAT);
+    assert_eq!(req["message_id"], STEP);
+    assert_eq!(req["disable_notification"], true, "nobody is pinged");
+    assert_eq!(req["only_for_self"], false);
+    let pins = b.list_pinned(&acc, &conv).await.unwrap();
+    let ids: Vec<&str> = pins.iter().map(|m| m.id.0.as_str()).collect();
+    assert_eq!(ids, [first.0.as_str(), second.0.as_str()], "oldest first");
+    let asked = rig.fake.requests_of("searchChatMessages").pop().unwrap();
+    assert_eq!(asked["filter"]["@type"], "searchMessagesFilterPinned");
+    assert!(asked["limit"].as_i64().unwrap() <= 50);
+    b.unpin_message(&acc, &conv, &second).await.unwrap();
+    let req = rig.fake.requests_of("unpinChatMessage").pop().unwrap();
+    assert_eq!(req["message_id"], 2 * STEP);
+    let pins = b.list_pinned(&acc, &conv).await.unwrap();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].id, first);
+}
+
+#[tokio::test]
+async fn pinning_checks_its_input_and_shows_what_telegram_refuses() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    for bad in ["", "x", "-3", "0", "1.5"] {
+        let r = b.pin_message(&acc, &conv, &MessageId(bad.into())).await;
+        assert_eq!(kind(r), ErrorKind::InvalidInput, "{bad:?}");
+    }
+    let r = b
+        .pin_message(
+            &acc,
+            &ConversationId("not a chat".into()),
+            &MessageId("1".into()),
+        )
+        .await;
+    assert_eq!(kind(r), ErrorKind::InvalidInput);
+    assert!(rig.fake.requests_of("pinChatMessage").is_empty());
+    // A message that is not there.
+    let r = b
+        .pin_message(&acc, &conv, &MessageId("999999999".into()))
+        .await;
+    assert_eq!(kind(r), ErrorKind::NotFound);
+    // Only an administrator may pin in a group: Telegram's refusal is the error.
+    rig.fake
+        .world()
+        .knobs
+        .fail
+        .insert("pinChatMessage".into(), (400, "CHAT_ADMIN_REQUIRED"));
+    let r = b
+        .pin_message(&acc, &conv, &MessageId(STEP.to_string()))
+        .await;
+    assert_eq!(kind(r), ErrorKind::PermissionDenied);
+    // The list of a chat that does not exist.
+    let r = b.list_pinned(&acc, &ConversationId("99999".into())).await;
+    assert!(r.is_err() || r.unwrap().is_empty());
+}
+
+// ---- polls ----
+
+#[tokio::test]
+async fn a_poll_is_sent_anonymous_and_arrives_as_a_message_with_its_poll() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    assert!(b.capabilities().polls);
+    let conv = ConversationId(CHAT.to_string());
+    let mut events = b.events(&acc).await.unwrap();
+    let poll = NewPoll {
+        question: " Lunch? ".into(),
+        options: vec!["Pizza".into(), " Soup".into()],
+        multiple: true,
+    };
+    b.create_poll(&acc, &conv, &poll).await.unwrap();
+    let req = rig.fake.requests_of("sendMessage").pop().unwrap();
+    let c = &req["input_message_content"];
+    assert_eq!(c["@type"], "inputMessagePoll");
+    assert_eq!(c["question"], "Lunch?");
+    assert_eq!(c["options"], json!(["Pizza", "Soup"]));
+    assert_eq!(c["is_anonymous"], true, "nobody's votes are named");
+    assert_eq!(c["type"]["allow_multiple_answers"], true);
+    // The server's copy comes back as a message with the poll.
+    let list = b.messages(&acc, &conv, 50).await.unwrap();
+    let m = list.last().unwrap();
+    let p = m.poll.as_ref().expect("a poll");
+    assert_eq!((m.text.as_str(), p.question.as_str()), ("Lunch?", "Lunch?"));
+    assert!(p.multiple && !p.closed);
+    let texts: Vec<_> = p
+        .options
+        .iter()
+        .map(|o| (o.id.as_str(), o.text.as_str()))
+        .collect();
+    assert_eq!(texts, [("0", "Pizza"), ("1", "Soup")]);
+    let _ = next_content(&mut events).await;
+}
+
+#[tokio::test]
+async fn votes_go_out_as_positions_and_updates_become_poll_events() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let mut events = b.events(&acc).await.unwrap();
+    let m = rig
+        .fake
+        .incoming_poll(CHAT, "Where?", &["Park", "Pool", "Pier"], false);
+    let id = MessageId(m["id"].to_string());
+    let Event::Message(got) = next_content(&mut events).await else {
+        panic!("message")
+    };
+    assert_eq!(
+        got.poll.as_ref().unwrap().options.len(),
+        3,
+        "the formatted shape is read too"
+    );
+    b.vote_poll(&acc, &conv, &id, &["1".to_string()])
+        .await
+        .unwrap();
+    let req = rig.fake.requests_of("setPollAnswer").pop().unwrap();
+    assert_eq!(
+        (req["chat_id"].as_i64(), req["option_ids"].clone()),
+        (Some(CHAT), json!([1]))
+    );
+    let Event::PollChanged {
+        conversation,
+        message,
+        poll,
+    } = next_content(&mut events).await
+    else {
+        panic!("poll")
+    };
+    assert_eq!((conversation, message), (conv.clone(), id.clone()));
+    let mine: Vec<_> = poll.options.iter().map(|o| (o.votes, o.mine)).collect();
+    assert_eq!(mine, [(0, false), (1, true), (0, false)]);
+    // Withdrawing the vote.
+    b.vote_poll(&acc, &conv, &id, &[]).await.unwrap();
+    assert_eq!(
+        rig.fake.requests_of("setPollAnswer").pop().unwrap()["option_ids"],
+        json!([])
+    );
+    let Event::PollChanged { poll, .. } = next_content(&mut events).await else {
+        panic!("poll")
+    };
+    assert!(poll.options.iter().all(|o| o.votes == 0 && !o.mine));
+    // A poll that is not known (another chat's id) says nothing.
+    rig.fake.push(
+        &json!({"@type": "updatePoll", "poll": {"id": 12345, "question": "x",
+        "options": [{"text": "a"}]}}),
+    );
+    rig.fake.incoming(CHAT, "marker");
+    assert!(matches!(next_content(&mut events).await, Event::Message(m) if m.text == "marker"));
+}
+
+#[tokio::test]
+async fn bad_votes_are_refused_before_telegram_hears_of_them_and_closing_ends_the_poll() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let single =
+        MessageId(rig.fake.incoming_poll(CHAT, "One?", &["a", "b"], false)["id"].to_string());
+    let many =
+        MessageId(rig.fake.incoming_poll(CHAT, "Many?", &["a", "b"], true)["id"].to_string());
+    let v = |xs: &[&str]| xs.iter().map(ToString::to_string).collect::<Vec<_>>();
+    for bad in [v(&["0", "1"]), v(&["2"]), v(&["x"]), v(&["-1"])] {
+        let r = b.vote_poll(&acc, &conv, &single, &bad).await;
+        assert_eq!(kind(r), ErrorKind::InvalidInput, "{bad:?}");
+    }
+    assert!(rig.fake.requests_of("setPollAnswer").is_empty());
+    b.vote_poll(&acc, &conv, &many, &v(&["0", "1", "1"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.fake.requests_of("setPollAnswer")[0]["option_ids"],
+        json!([0, 1])
+    );
+    // Not a poll, not a message.
+    let r = b
+        .vote_poll(&acc, &conv, &MessageId(STEP.to_string()), &v(&["0"]))
+        .await;
+    assert_eq!(kind(r), ErrorKind::NotFound);
+    let r = b
+        .vote_poll(&acc, &conv, &MessageId("0".into()), &v(&["0"]))
+        .await;
+    assert_eq!(kind(r), ErrorKind::InvalidInput);
+    // Closing; closing again is what was asked for, and voting is over.
+    b.close_poll(&acc, &conv, &single).await.unwrap();
+    b.close_poll(&acc, &conv, &single).await.unwrap();
+    assert_eq!(rig.fake.requests_of("stopPoll").len(), 1);
+    let r = b.vote_poll(&acc, &conv, &single, &v(&["0"])).await;
+    assert_eq!(kind(r), ErrorKind::Conflict);
+    // Telegram refuses the poll of somebody else.
+    rig.fake
+        .world()
+        .knobs
+        .fail
+        .insert("stopPoll".into(), (400, "MESSAGE_AUTHOR_REQUIRED"));
+    let r = b.close_poll(&acc, &conv, &many).await;
+    assert!(r.is_err());
+    // An invalid poll never goes out.
+    let bad = NewPoll {
+        question: "q".into(),
+        options: vec!["only".into()],
+        multiple: false,
+    };
+    let before = rig.fake.requests_of("sendMessage").len();
+    assert_eq!(
+        kind(b.create_poll(&acc, &conv, &bad).await),
+        ErrorKind::InvalidInput
+    );
+    assert_eq!(rig.fake.requests_of("sendMessage").len(), before);
+}
+
+// ---- reactions ----
+
+#[tokio::test]
+async fn a_reaction_goes_out_as_an_emoji_type_and_a_bad_one_never_does() {
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    let conv = ConversationId(CHAT.to_string());
+    let target = MessageId(STEP.to_string());
+    b.react(&acc, &conv, &target, "👍", ReactionAction::Add)
+        .await
+        .unwrap();
+    let add = rig.fake.requests_of("addMessageReaction").pop().unwrap();
+    assert_eq!(add["chat_id"], CHAT);
+    assert_eq!(add["message_id"], STEP);
+    assert_eq!(
+        add["reaction_type"],
+        json!({"@type": "reactionTypeEmoji", "emoji": "👍"})
+    );
+    b.react(&acc, &conv, &target, "👍", ReactionAction::Remove)
+        .await
+        .unwrap();
+    assert_eq!(rig.fake.requests_of("removeMessageReaction").len(), 1);
+    for bad in ["", "a\nb", &"x".repeat(40)] {
+        let r = b
+            .react(&acc, &conv, &target, bad, ReactionAction::Add)
+            .await;
+        assert_eq!(kind(r), ErrorKind::InvalidInput, "{bad:?}");
+    }
+    let r = b
+        .react(
+            &acc,
+            &conv,
+            &MessageId("0".into()),
+            "👍",
+            ReactionAction::Add,
+        )
+        .await;
+    assert_eq!(kind(r), ErrorKind::InvalidInput);
+    assert_eq!(rig.fake.requests_of("addMessageReaction").len(), 1);
 }

@@ -16,7 +16,7 @@ use matrix_sdk::{Client, ruma::OwnedUserId};
 use serde_json::Value;
 use tokio::sync::watch;
 use whinchat_protocol::{
-    AccountId, ConnectionState, ConversationId, DataCategory, Event, Presence, Sender,
+    AccountId, ConnectionState, ConversationId, DataCategory, Event, MessageId, Presence, Sender,
 };
 
 use crate::client::{Inner, lock, map_err};
@@ -44,6 +44,15 @@ fn event_of(change: Change) -> Option<Event> {
             conversation,
             message,
             reactions,
+        },
+        Change::Poll {
+            conversation,
+            message,
+            poll,
+        } => Event::PollChanged {
+            conversation,
+            message,
+            poll,
         },
         Change::NeedsTarget(_) => return None,
     })
@@ -100,6 +109,12 @@ impl Inner {
             let conv = ConversationId(room_id.to_string());
             for ev in &update.timeline.events {
                 let Some(v) = json_of(ev) else { continue };
+                if let Some(pinned) = crate::convo::pins_of_event(&v) {
+                    out.push(Event::PinsChanged {
+                        conversation: conv.clone(),
+                        pinned: pinned.into_iter().map(MessageId).collect(),
+                    });
+                }
                 for change in self.apply_event(&room, own, &v).await {
                     if let Change::New(m) = &change
                         && !m.deleted

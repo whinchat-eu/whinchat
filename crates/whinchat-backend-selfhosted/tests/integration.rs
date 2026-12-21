@@ -550,6 +550,7 @@ async fn reply_edit_react_and_delete_round_trip() {
     let first_id = id_of(&a, &me, &g, &first).await;
     let answer = unique("answer");
     let reply = OutgoingMessage {
+        format: None,
         text: answer.clone(),
         reply_to: Some(first_id.clone()),
         mentions: vec![],
@@ -641,6 +642,7 @@ async fn people_are_found_and_mentioned() {
     let text = format!("{} {shown}", unique("hello"));
     let start = text.chars().count() - shown.chars().count();
     let m = OutgoingMessage {
+        format: None,
         text: text.clone(),
         reply_to: None,
         mentions: vec![Mention {
@@ -782,6 +784,7 @@ async fn an_attachment_goes_from_alice_to_bob() {
     let png = tiny_png();
     let name = format!("{}.png", unique("picture"));
     let up = AttachmentUpload {
+        voice: None,
         name: format!("../{name}"),
         mime: "image/png".into(),
         size: png.len() as u64,
@@ -833,6 +836,7 @@ async fn attachment_limits_hold_against_the_real_server() {
     let (a, me) = i.alice();
     let g = room(&a, &me, "Demo Group").await;
     let too_big = AttachmentUpload {
+        voice: None,
         name: "big.bin".into(),
         mime: "application/octet-stream".into(),
         size: whinchat_protocol::MAX_ATTACHMENT_BYTES + 1,
@@ -847,6 +851,7 @@ async fn attachment_limits_hold_against_the_real_server() {
     );
     // Declared and real size must agree.
     let lying = AttachmentUpload {
+        voice: None,
         name: "lie.txt".into(),
         mime: "text/plain".into(),
         size: 100,

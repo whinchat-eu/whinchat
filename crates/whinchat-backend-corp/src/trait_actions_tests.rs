@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
-    AccountId, Backend, ConversationId, ErrorKind, Event, Mention, MessageId, OutgoingMessage,
-    PrivacySettings, ReactionAction,
+    AccountId, Backend, ConversationId, ErrorKind, Event, Mention, MessageId, MuteSetting,
+    OutgoingMessage, PrivacySettings, ReactionAction,
 };
 
 use crate::corp_backend::CorpBackend;
@@ -148,6 +148,7 @@ async fn a_reply_with_a_mention_carries_quote_and_mention() {
     let b = backend();
     let text = "yes, @Ann Demo <i>said</i>";
     let m = OutgoingMessage {
+        format: None,
         text: text.into(),
         reply_to: Some(msg("1700")),
         mentions: vec![mention(5, 9, ANN)],
@@ -193,6 +194,7 @@ async fn a_send_that_cannot_be_right_sends_nothing() {
         }
     };
     let with = |text: &str, mentions: Vec<Mention>| OutgoingMessage {
+        format: None,
         text: text.into(),
         reply_to: None,
         mentions,
@@ -215,6 +217,7 @@ async fn a_send_that_cannot_be_right_sends_nothing() {
         ErrorKind::InvalidInput
     );
     let reply = OutgoingMessage {
+        format: None,
         text: "x".into(),
         reply_to: Some(msg("")),
         mentions: vec![],
@@ -239,6 +242,7 @@ async fn a_reply_to_a_missing_or_deleted_message_is_not_sent() {
     server.json("POST", CONV_URL, 201, json!({}));
     let b = backend();
     let reply = |id: &str| OutgoingMessage {
+        format: None,
         text: "answer".into(),
         reply_to: Some(msg(id)),
         mentions: vec![],
@@ -275,6 +279,7 @@ async fn failures_are_classified_for_every_action() {
     let server = MockServer::start();
     let b = backend();
     let m = OutgoingMessage {
+        format: None,
         text: "hello".into(),
         reply_to: None,
         mentions: vec![mention(0, 2, ANN)],
@@ -547,6 +552,52 @@ async fn a_reaction_is_put_and_deleted_under_its_service_key() {
             .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidInput, "{emoji:?}");
     }
+    assert_eq!(server.requests().len(), before);
+}
+
+#[tokio::test]
+async fn a_chat_is_muted_with_its_alerts_property_and_unread_stays_local() {
+    let server = MockServer::start();
+    server.json("PUT", CONV_URL, 200, json!({}));
+    let b = backend();
+    let c = b.capabilities();
+    assert!(c.mute_chats && !c.mark_unread);
+    // Teams has no time for a mute: a time and for good both set `alerts` to "false".
+    b.set_muted(&me(), &conv(), MuteSetting::Until(9))
+        .await
+        .unwrap();
+    b.set_muted(&me(), &conv(), MuteSetting::Forever)
+        .await
+        .unwrap();
+    b.set_muted(&me(), &conv(), MuteSetting::Off).await.unwrap();
+    let puts: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "PUT")
+        .collect();
+    assert!(
+        puts.iter()
+            .all(|r| r.url.ends_with("/properties?name=alerts"))
+    );
+    let alerts: Vec<_> = puts.iter().map(|r| r.json()["alerts"].clone()).collect();
+    assert_eq!(alerts, [json!("false"), json!("false"), json!("true")]);
+    // No mark as unread on the service, no empty conversation id.
+    assert_eq!(
+        b.mark_unread(&me(), &conv(), true)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    let before = server.requests().len();
+    let none = ConversationId(String::new());
+    assert_eq!(
+        b.set_muted(&me(), &none, MuteSetting::Forever)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
     assert_eq!(server.requests().len(), before);
 }
 
@@ -869,6 +920,61 @@ fn a_pushed_message_carries_its_quote_and_mentions() {
     assert_eq!(m.mentions.len(), 1);
     assert_eq!((m.mentions[0].start, m.mentions[0].len), (3, 3));
     assert_eq!(m.mentions[0].account_or_user_id.0, ANN);
+}
+
+#[test]
+fn a_pushed_message_says_whether_it_mentions_the_account() {
+    let at = |mri: &str, text: &str| {
+        let content = format!(
+            "<p>{text} <span itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">X</span></p>"
+        );
+        let json = push(
+            "NewMessage",
+            "1795000000002",
+            json!({ "content": content, "properties": { "mentions": json!([{"itemid": "0", "mri": mri}]).to_string() } }),
+        );
+        let raw = crate::event_hub::Event {
+            kind: crate::event_hub::EventKind::Chat,
+            json,
+        };
+        match crate::corp_backend::events_from(&raw, Some(&me_mri()), false).as_slice() {
+            [Event::Message(m)] => m.mentions_me,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(at(&me_mri(), "hi"));
+    // The id is compared without regard to case.
+    assert!(at(&me_mri().to_uppercase(), "hi"));
+    assert!(!at(ANN, "hi"));
+    // The text names the account; the mention data does not: no guess.
+    assert!(!at(ANN, "hi @Me Demo"));
+}
+
+#[test]
+fn a_message_without_mention_data_never_mentions_me() {
+    let json = push(
+        "NewMessage",
+        "1795000000003",
+        json!({ "content": "<p>@everyone and @me</p>" }),
+    );
+    let raw = crate::event_hub::Event {
+        kind: crate::event_hub::EventKind::Chat,
+        json,
+    };
+    let got = crate::corp_backend::events_from(&raw, Some(&me_mri()), false);
+    assert!(matches!(got.as_slice(), [Event::Message(m)] if !m.mentions_me));
+    // Without an own id nobody is "me", whatever the data says.
+    let json = push(
+        "NewMessage",
+        "1795000000004",
+        json!({ "content": "<p>hi</p>", "properties": { "mentions": json!([{"itemid": "0", "mri": ""}]).to_string() } }),
+    );
+    let raw = crate::event_hub::Event {
+        kind: crate::event_hub::EventKind::Chat,
+        json,
+    };
+    let got = crate::corp_backend::events_from(&raw, None, false);
+    assert!(matches!(got.as_slice(), [Event::Message(m)] if !m.mentions_me));
 }
 
 #[test]

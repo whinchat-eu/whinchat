@@ -13,6 +13,7 @@ pkgbase = whinchat
 	depends = qt6-base
 	depends = qt6-declarative
 	depends = qt6-svg
+	depends = qt6-multimedia
 	depends = qt6-webengine
 	depends = sqlite
 	depends = dbus

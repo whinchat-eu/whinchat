@@ -9,3 +9,5 @@ Icons in this folder:
 - all other `*.svg`: Phosphor Icons (MIT), see `THIRD-PARTY-LICENSES.md`.
 
 Run `tools/gen-icons.sh` after adding or removing an icon.
+- `play.svg`, `pause.svg`, `stop.svg`, `microphone.svg` and `images.svg` (voice messages, gallery):
+  original Whinchat drawings, single colour (`currentColor`), covered by the licence of this repository.

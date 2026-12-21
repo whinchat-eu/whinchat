@@ -165,21 +165,40 @@ impl ReleaseProvider for Github {
 /// One GET of `url`, never following a redirect, reading at most [`MAX_BODY`].
 /// `https_only` is `false` for the tests' loopback server only.
 async fn fetch(url: String, https_only: bool) -> Result<String, FetchError> {
+    fetch_via(
+        &whinchat_plugin_net::Egress::current(),
+        &whinchat_plugin_net::SystemResolver,
+        &|ip| ip,
+        url,
+        https_only,
+    )
+    .await
+}
+
+/// [`fetch`] under explicit settings (tests).
+async fn fetch_via(
+    egress: &whinchat_plugin_net::Egress,
+    resolver: &dyn whinchat_plugin_net::Resolve,
+    dial: &(dyn Fn(std::net::IpAddr) -> std::net::IpAddr + Sync),
+    url: String,
+    https_only: bool,
+) -> Result<String, FetchError> {
     // reqwest builds its TLS from the process default.
     whinchat_tls::install_default();
-    // (The proxy and the own authorities of the network settings apply to it too.)
-    let client = super::netconf::configure(
-        reqwest::Client::builder()
-            // Read as sent, whichever crate of the build turns reqwest's `gzip` on.
-            .no_gzip()
-            .user_agent(USER_AGENT)
-            .https_only(https_only)
-            .tls_version_min(reqwest::tls::Version::TLS_1_2)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(15)),
-    )
-    .build()
-    .map_err(|_| FetchError::Failed)?;
+    let builder = reqwest::Client::builder()
+        // Read as sent, whichever crate of the build turns reqwest's `gzip` on.
+        .no_gzip()
+        .user_agent(USER_AGENT)
+        .https_only(https_only)
+        .tls_version_min(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15));
+    // The proxy, `require_proxy`, `deny_hosts` and the address checks of the network
+    // settings apply to it like to every other path (`netconf::guard`).
+    let builder = super::netconf::guard(builder, &url, !https_only, egress, resolver, dial)
+        .await
+        .map_err(|_| FetchError::Failed)?;
+    let client = builder.build().map_err(|_| FetchError::Failed)?;
     let mut response = client
         .get(url)
         .header("Accept", "application/vnd.github+json")
@@ -573,6 +592,37 @@ mod tests {
             other_hits.load(AtomicOrdering::SeqCst),
             0,
             "the other host is never asked"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_check_follows_the_proxy_and_the_policy_of_the_network_settings() {
+        use crate::core::netconf::test_net::{FakeResolver, direct, manual, proxy};
+        let r = FakeResolver {
+            known: vec![(API_HOST, "93.184.216.34")],
+            ..FakeResolver::default()
+        };
+        let url = || format!("https://{API_HOST}/repos/o/r/releases");
+        let (purl, seen) = proxy();
+        assert_eq!(
+            fetch_via(&manual(&purl, true), &r, &|ip| ip, url(), true).await,
+            Err(FetchError::Failed)
+        );
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            [format!("CONNECT {API_HOST}:443 HTTP/1.1")]
+        );
+        assert!(r.asked.lock().unwrap().is_empty());
+        // The policy wants a proxy and none applies; the host is denied.
+        for e in [direct(true, &[]), direct(false, &["api.github.com"])] {
+            assert_eq!(
+                fetch_via(&e, &r, &|ip| ip, url(), true).await,
+                Err(FetchError::Failed)
+            );
+        }
+        assert!(
+            r.asked.lock().unwrap().is_empty(),
+            "no lookup, no connection"
         );
     }
 

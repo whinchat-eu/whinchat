@@ -41,6 +41,23 @@ Item {
         }
         function button(text) { return find(o => o instanceof Button && o.text === text) }
 
+        function test_the_mutes_of_this_computer_are_listed_and_can_be_lifted_or_cleared() {
+            Comfort.reset()
+            verify(!findChild(page, "muteList").visible, "nothing muted: nothing shown")
+            Comfort.muteChat("corp:alpha", "c1", "1h")
+            Comfort.muteChat("corp:alpha", "c2", "forever")
+            wait(50)
+            const list = findChild(page, "muteList")
+            verify(list.visible)
+            compare(all(n => n.objectName === "mute-row").length, 2)
+            const name = findChild(page, "mute-lift").Accessible.name
+            verify(name.indexOf("Unmute ") === 0 && name.length > 7, "the button names its conversation: " + name)
+            findChild(page, "mute-lift").clicked()
+            compare(Comfort.mutes.length, 1)
+            findChild(page, "mute-clear").clicked()
+            compare(Comfort.mutes.length, 0)
+            tryVerify(() => !list.visible)
+        }
         function test_the_pause_buttons() {
             compare(Notifications.pausedUntilMs, 0)
             mouseClick(button("For 1 hour"))

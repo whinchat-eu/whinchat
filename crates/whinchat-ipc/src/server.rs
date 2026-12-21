@@ -279,6 +279,9 @@ struct Ctx {
     opts: ServeOptions,
 }
 
+/// What one hierarchy answer holds at most (a frame is 4 MiB).
+const MAX_SPACE_ROOMS: usize = 5_000;
+
 fn lim(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX).min(MAX_LIST_ITEMS)
 }
@@ -400,6 +403,29 @@ impl Ctx {
                     }
                 })
             }
+            Request::SsoOptions => answer(b.sso_options().await, Response::SsoOptions),
+            Request::BeginSsoSignIn { provider, redirect } => answer(
+                b.begin_sso_sign_in(provider.as_deref(), &redirect).await,
+                Response::SignInPrompt,
+            ),
+            Request::ListSpaces { account } => answer(b.list_spaces(&account).await, |mut v| {
+                v.truncate(MAX_LIST_ITEMS);
+                Response::Spaces(v)
+            }),
+            Request::SpaceHierarchy {
+                account,
+                space,
+                limit,
+            } => answer(
+                b.space_hierarchy(&account, &space, lim(limit)).await,
+                |mut v| {
+                    v.truncate(MAX_SPACE_ROOMS);
+                    Response::SpaceRooms(v)
+                },
+            ),
+            Request::JoinSpaceRoom { account, room, via } => {
+                unit(b.join_space_room(&account, &room, &via).await)
+            }
             Request::SignOut { account } => answer(b.sign_out(&account).await, |()| {
                 self.binding.forget(&account);
                 Response::Unit
@@ -499,6 +525,15 @@ impl Ctx {
                 b.edit_message(&account, &conversation, &message, &text, &mentions)
                     .await,
             ),
+            Request::EditMessageWith {
+                account,
+                conversation,
+                message,
+                edit,
+            } => unit(
+                b.edit_message_with(&account, &conversation, &message, &edit)
+                    .await,
+            ),
             Request::DeleteMessage {
                 account,
                 conversation,
@@ -514,6 +549,65 @@ impl Ctx {
                 b.react(&account, &conversation, &message, &emoji, action)
                     .await,
             ),
+            Request::MarkUnread {
+                account,
+                conversation,
+                unread,
+            } => unit(b.mark_unread(&account, &conversation, unread).await),
+            Request::SetMuted {
+                account,
+                conversation,
+                mute,
+            } => unit(b.set_muted(&account, &conversation, mute).await),
+            Request::SendInThread {
+                account,
+                conversation,
+                root,
+                message,
+            } => unit(
+                b.send_in_thread(&account, &conversation, &root, &message)
+                    .await,
+            ),
+            Request::PinMessage {
+                account,
+                conversation,
+                message,
+            } => unit(b.pin_message(&account, &conversation, &message).await),
+            Request::UnpinMessage {
+                account,
+                conversation,
+                message,
+            } => unit(b.unpin_message(&account, &conversation, &message).await),
+            Request::ListPinned {
+                account,
+                conversation,
+                limit,
+            } => {
+                let n = lim(limit);
+                match b.list_pinned(&account, &conversation).await {
+                    Ok(v) => return self.send_list(id, v, n, Data::Messages).await,
+                    Err(e) => Response::Err(e),
+                }
+            }
+            Request::CreatePoll {
+                account,
+                conversation,
+                poll,
+            } => unit(b.create_poll(&account, &conversation, &poll).await),
+            Request::VotePoll {
+                account,
+                conversation,
+                message,
+                options,
+            } => unit(
+                b.vote_poll(&account, &conversation, &message, &options)
+                    .await,
+            ),
+            Request::ClosePoll {
+                account,
+                conversation,
+                message,
+            } => unit(b.close_poll(&account, &conversation, &message).await),
             Request::SearchPeople {
                 account,
                 query,

@@ -13,6 +13,7 @@ ColumnLayout {
     signal picked(string backend, string kind, bool browser, string server)
     signal passwordPicked(string backend, string server, string user, string password)
     signal stepwisePicked(string backend)
+    signal ssoPicked(string backend, string server, string provider)
 
     readonly property var backends: Util.parse(App.backendsJson)
     property string chosen: ""
@@ -176,8 +177,10 @@ ColumnLayout {
     // 2c. the server, user name and password (Matrix)
     SignInPassword {
         visible: root.current !== null && root.current.needsPassword === true
+        backend: root.chosen
         Layout.fillWidth: true
         onSubmitted: (server, user, password) => root.passwordPicked(root.chosen, server, user, password)
+        onSsoPicked: (server, provider) => root.ssoPicked(root.chosen, server, provider)
     }
     // 2b. the server address (Nextcloud Talk)
     ColumnLayout {

@@ -120,6 +120,7 @@ async fn every_trait_method_works_over_the_wire() {
 
     // Optional methods.
     let upload = AttachmentUpload {
+        voice: None,
         name: "f".into(),
         mime: String::new(),
         size: 3,
@@ -145,16 +146,44 @@ async fn every_trait_method_works_over_the_wire() {
         text: "q".into(),
         reply_to: Some(m.clone()),
         mentions: Vec::new(),
+        format: None,
     };
     r.send_message_with(&a, &c, &msg).await.unwrap();
     r.edit_message(&a, &c, &m, "new", &[Mention::default()])
         .await
         .unwrap();
+    // An edit with formatting crosses the wire with its document.
+    let rich = OutgoingMessage {
+        text: "bold".into(),
+        format: Some(whinchat_protocol::richtext::Document::parse(
+            "**bold**",
+            &[],
+            false,
+        )),
+        ..OutgoingMessage::default()
+    };
+    r.edit_message_with(&a, &c, &m, &rich).await.unwrap();
     r.delete_message(&a, &c, &m).await.unwrap();
     r.react(&a, &c, &m, "+1", ReactionAction::Add)
         .await
         .unwrap();
+    r.mark_unread(&a, &c, true).await.unwrap();
+    r.set_muted(&a, &c, MuteSetting::Until(5)).await.unwrap();
     assert_eq!(r.search_people(&a, "de", 10).await.unwrap().len(), 3);
+    r.send_in_thread(&a, &c, &m, &msg).await.unwrap();
+    r.pin_message(&a, &c, &m).await.unwrap();
+    r.unpin_message(&a, &c, &m).await.unwrap();
+    assert_eq!(r.list_pinned(&a, &c).await.unwrap()[0].id.0, "pinned");
+    let poll = NewPoll {
+        question: "lunch".into(),
+        options: vec!["a".into(), "b".into()],
+        multiple: false,
+    };
+    r.create_poll(&a, &c, &poll).await.unwrap();
+    r.vote_poll(&a, &c, &m, &["1".to_string(), "2".to_string()])
+        .await
+        .unwrap();
+    r.close_poll(&a, &c, &m).await.unwrap();
     let signed = r
         .sign_in_with_password(
             "@demo:example.invalid",
@@ -185,6 +214,18 @@ async fn every_trait_method_works_over_the_wire() {
     let key = r.enable_key_backup(&a).await.unwrap();
     assert!(!format!("{key:?}").contains("DEMO"));
     r.restore_key_backup(&a, &key).await.unwrap();
+    assert!(r.sso_options().await.unwrap().sso);
+    let sso = r
+        .begin_sso_sign_in(Some("demo"), "http://127.0.0.1:9/cb")
+        .await
+        .unwrap();
+    assert!(sso.needs_response);
+    let space = r.list_spaces(&a).await.unwrap().remove(0);
+    let rooms = r.space_hierarchy(&a, &space.id, 10).await.unwrap();
+    assert!(!rooms[0].joined);
+    r.join_space_room(&a, &rooms[0].id, &rooms[0].via)
+        .await
+        .unwrap();
     let cals = r.list_calendars(&a).await.unwrap();
     assert!(cals[0].primary);
     let range = TimeRange {
@@ -237,9 +278,19 @@ async fn every_trait_method_works_over_the_wire() {
         "fetch_thumbnail",
         "send_message_with:q",
         "edit_message:new",
+        "edit_message_with:bold:true",
         "delete_message",
         "react:+1:Add",
+        "mark_unread:true",
+        "set_muted:Until(5)",
         "search_people:de",
+        "send_in_thread:m1:q",
+        "pin_message",
+        "unpin_message",
+        "list_pinned",
+        "create_poll:lunch",
+        "vote_poll:1,2",
+        "close_poll",
         "sign_in_with_password:@demo:example.invalid",
         "start_verification:@other:example.invalid",
         "accept_verification:v1",
@@ -250,6 +301,11 @@ async fn every_trait_method_works_over_the_wire() {
         "key_backup_state",
         "enable_key_backup",
         "restore_key_backup",
+        "sso_options",
+        "begin_sso_sign_in:demo",
+        "list_spaces",
+        "space_hierarchy",
+        "join_space_room",
         "list_calendars",
         "list_events",
         "create_event",
@@ -295,6 +351,29 @@ async fn optional_methods_stay_unsupported_through_the_wire() {
     );
     assert_eq!(
         kind(r.key_backup_state(&a).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    for e in [
+        r.pin_message(&a, &c, &m).await.unwrap_err(),
+        r.unpin_message(&a, &c, &m).await.unwrap_err(),
+        r.list_pinned(&a, &c).await.unwrap_err(),
+        r.create_poll(&a, &c, &NewPoll::default())
+            .await
+            .unwrap_err(),
+        r.vote_poll(&a, &c, &m, &[]).await.unwrap_err(),
+        r.close_poll(&a, &c, &m).await.unwrap_err(),
+        r.send_in_thread(&a, &c, &m, &OutgoingMessage::default())
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(kind(e), ErrorKind::Unsupported);
+    }
+    assert_eq!(
+        kind(r.sso_options().await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        kind(r.list_spaces(&a).await.unwrap_err()),
         ErrorKind::Unsupported
     );
     assert_eq!(
@@ -1027,4 +1106,21 @@ async fn a_silent_process_is_declared_dead_after_three_missed_pings() {
         "three intervals of silence first"
     );
     assert_eq!(r.accounts().await.unwrap_err().kind(), ErrorKind::Network);
+}
+
+#[tokio::test]
+async fn capabilities_are_empty_before_the_handshake_and_refresh_waits_for_it() {
+    let (link, streams) = test_link();
+    let r = RemoteBackend::new(opts(), link, None);
+    assert_eq!(r.capabilities(), Capabilities::default());
+    let (a, b) = UnixStream::pair().unwrap();
+    tokio::spawn(serve_with(
+        Arc::new(FakeBackend::default()),
+        b,
+        ServeOptions::default(),
+    ));
+    streams.send(Box::new(a)).unwrap();
+    // The trait method answers once the process has connected.
+    Backend::refresh_capabilities(&r).await.unwrap();
+    assert_eq!(r.capabilities(), FakeBackend::caps());
 }

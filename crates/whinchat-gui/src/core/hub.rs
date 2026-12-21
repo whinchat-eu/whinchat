@@ -21,12 +21,16 @@ use whinchat_protocol::{
 };
 
 mod ai;
+mod backupenc;
 mod calendar;
+mod comfort;
 mod contactbook;
+mod convo;
 mod crashreport;
 mod focusmode;
 mod keys;
 mod linkpreview;
+mod media;
 mod messaging;
 mod net;
 mod notifications;
@@ -36,10 +40,12 @@ mod privlock;
 mod quick;
 mod rules;
 mod sched;
+mod sso;
 mod support;
+mod windows;
 mod wiring;
 
-use super::backup::{self, Backup, Parsed};
+use super::backup::{self, Backup};
 use super::process::{Control, Phase, SandboxStatus};
 use super::rows::{AccountRow, AreaRow, ConvRow, MsgRow, SheetRow, TrafficRow};
 use super::settings::{self, Settings};
@@ -51,13 +57,14 @@ use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{
-    BackendInfo, CalendarView, Command, ContactsView, CoreConfig, FocusView, KeyRotator,
-    LocalPaths, LockHook, NotifyCommand, NotifyView, PrivacyCommand, PrivacyView, QuickView,
-    Snapshot,
+    BackendInfo, CalendarView, ComfortView, Command, ContactsView, CoreConfig, FocusView,
+    KeyRotator, LocalPaths, LockHook, NotifyCommand, NotifyView, PrivacyCommand, PrivacyView,
+    QuickView, Snapshot, WindowsView,
 };
 
 mod cachewire;
 mod rotatewire;
+mod searchwho;
 
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
@@ -156,7 +163,9 @@ struct Inner {
     started: std::time::Instant,
     /// The file the person chose for an import, read and checked, until
     /// applied or cancelled.
-    pending_import: Mutex<Option<(String, Parsed)>>,
+    pending_import: Mutex<Option<backup::Pending>>,
+    /// An encrypted file that waits for its passphrase: the name and the bytes (still sealed).
+    pending_age: Mutex<Option<(String, Vec<u8>)>>,
     /// The state before the last import, for one undo.
     undo: Mutex<Option<Backup>>,
     /// The placeholder the running sign-in fills.
@@ -216,6 +225,10 @@ struct Inner {
     rules: rules::RulesHub,
     /// The local translation and summary (EXPERIMENTAL, off by default).
     ai: ai::AiHub,
+    /// Chats in windows of their own.
+    win: windows::WinHub,
+    /// The "@ me" list, pins, threads and polls.
+    convo: convo::Convo,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -239,6 +252,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     );
     doomed.extend(privlock::priv_file(paths));
     doomed.extend(super::pgp::files_of(&paths.drafts));
+    doomed.extend(super::convo::files_of(&paths.drafts));
     doomed.extend(paths.sched_doomed());
     doomed.extend(paths.ai_state.iter().chain(&paths.ai_models).cloned());
     for dir in &paths.contents {
@@ -427,6 +441,10 @@ impl Inner {
         if let Err(why) = self
             .policy
             .check_account(&backend, meta.server.as_deref(), false)
+            .and_then(|()| {
+                self.policy
+                    .check_transport_proxy(&backend, whinchat_tls::route::TELEGRAM_APPLIES_PROXY)
+            })
         {
             self.update(|s| {
                 if self.epoch() == epoch {
@@ -459,6 +477,8 @@ impl Inner {
         };
         loop {
             if let Some(key) = self.register(&fresh, meta.clone(), true).await {
+                // The account is there now: what the cache holds of it joins the "@ me" list.
+                self.convo_load_cached();
                 self.connect(&key).await;
                 return;
             }
@@ -586,10 +606,11 @@ impl Inner {
             return;
         }
         self.reload_conversations(key).await;
+        self.windows_restore_pending(key);
         if self.read(|s| s.is_blocked(key)) {
             return;
         }
-        self.refresh_caps(key);
+        self.refresh_caps(key).await;
         match instance.events(&account).await {
             Ok(stream) => self.start_events(key, stream),
             Err(e) => self.update(|s| s.account_failed(key, e.kind())),
@@ -612,6 +633,8 @@ impl Inner {
         if let Err(e) = instance.set_privacy(&account, &privacy).await {
             self.update(|s| s.set_error(e.kind()));
         }
+        // Some abilities follow the privacy settings.
+        self.refresh_caps(key).await;
     }
 
     /// Asks the backend what protects the account's connection and the selected
@@ -693,6 +716,7 @@ impl Inner {
         if !progressive || all.is_empty() {
             self.update(|s| s.set_conversations(key, all));
         }
+        self.reload_spaces(key).await;
     }
 
     fn stop_events(&self, key: &str) {
@@ -720,7 +744,8 @@ impl Inner {
         let handle = self.spawn(async move {
             while let Some(event) = stream.next().await {
                 if matches!(event, Event::Connection(ConnectionState::Connected)) {
-                    inner.refresh_caps(&k);
+                    let (caps, key) = (inner.clone(), k.clone());
+                    inner.spawn(async move { caps.refresh_caps(&key).await });
                     // The service shows us as online only once the endpoint is
                     // registered, so read the presence again after
                     // (re)connecting; the protection may have changed too.
@@ -756,6 +781,7 @@ impl Inner {
                     inner.verification_event(&k, info);
                 }
                 inner.cache_event(&k, &event);
+                inner.convo_pins_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
                 if let Event::Unread {
                     conversation,
@@ -795,7 +821,13 @@ impl Inner {
 
     /// Loads the history of a conversation that a pane shows now.
     fn load_history(self: &Arc<Self>, job: SelectJob) {
-        self.notify_read(&job.account_key, &job.conversation.0);
+        // Loading is not reading: a chat in a window that nobody works in (restored at the
+        // start, loaded again after a lock) keeps its mark and its notification until the
+        // window is worked in.
+        if !self.read(|s| s.in_unfocused_window(&job.account_key, &job.conversation)) {
+            self.notify_read(&job.account_key, &job.conversation.0);
+            self.comfort_read(&job.account_key, &job.conversation.0);
+        }
         let inner = self.clone();
         self.spawn(async move {
             let Some(instance) = inner.instance(&job.account_key) else {
@@ -868,6 +900,7 @@ impl Inner {
             return;
         };
         self.notify_read(&job.account_key, &job.conversation.0);
+        self.comfort_read(&job.account_key, &job.conversation.0);
         let inner = self.clone();
         self.spawn(async move {
             if let Some(instance) = inner.instance(&job.account_key) {
@@ -1179,7 +1212,7 @@ impl Inner {
         }
     }
 
-    fn import_plan(&self, parsed: &Parsed) -> backup::Plan {
+    fn import_plan(&self, parsed: &backup::Parsed) -> backup::Plan {
         let settings = lock(&self.saved).clone();
         let store = self.read(State::store_data);
         backup::plan((&settings, &store), parsed, &mut || {
@@ -1215,20 +1248,25 @@ impl Inner {
         self.spawn(async move {
             let name = Self::file_name(&path);
             *lock(&inner.pending_import) = None;
+            *lock(&inner.pending_age) = None;
             let lang = inner.lang_env.clone();
             let read = inner
                 .rt
                 .spawn_blocking(move || {
-                    backup::read_file(std::path::Path::new(&path))
-                        .and_then(|t| backup::parse(&t, lang.as_deref()))
+                    let bytes = backup::read_bytes(std::path::Path::new(&path))?;
+                    if backup::is_encrypted(&bytes) {
+                        return Ok(Err(bytes));
+                    }
+                    backup::parse_bytes(&bytes, None, lang.as_deref()).map(Ok)
                 })
                 .await
                 .unwrap_or(Err(backup::Error::Unreadable));
             match read {
-                Ok(parsed) => {
-                    let plan = inner.import_plan(&parsed);
-                    *lock(&inner.pending_import) = Some((name.clone(), parsed));
-                    inner.backup_view("preview", None, &name, Some(&plan));
+                Ok(Ok((parsed, info))) => inner.show_preview(&name, parsed, info),
+                // An encrypted file: the interface asks for the passphrase.
+                Ok(Err(bytes)) => {
+                    *lock(&inner.pending_age) = Some((name.clone(), bytes));
+                    inner.backup_view("passphrase", None, &name, None);
                 }
                 Err(e) => inner.backup_view("failed", Some(e), &name, None),
             }
@@ -1236,13 +1274,22 @@ impl Inner {
     }
 
     fn apply_import(self: &Arc<Self>) {
-        let Some((name, parsed)) = lock(&self.pending_import).take() else {
+        let Some(pending) = lock(&self.pending_import).take() else {
             return;
         };
+        if !pending.sections.any() {
+            *lock(&self.pending_import) = Some(pending.clone());
+            return self.backup_view(
+                "failed",
+                Some(backup::Error::NothingSelected),
+                &pending.name,
+                None,
+            );
+        }
         let inner = self.clone();
         self.spawn(async move {
             // Worked out again: what the person saw may be a little old.
-            let plan = inner.import_plan(&parsed);
+            let plan = inner.selected_plan(&pending);
             let backup = Backup {
                 settings: lock(&inner.saved).clone(),
                 store: inner.read(State::store_data),
@@ -1251,8 +1298,8 @@ impl Inner {
                 .commit(plan.settings.clone(), plan.store.clone(), Some(backup))
                 .await
             {
-                Ok(()) => inner.backup_view("applied", None, &name, Some(&plan)),
-                Err(e) => inner.backup_view("failed", Some(e), &name, None),
+                Ok(()) => inner.backup_view("applied", None, &pending.name, Some(&plan)),
+                Err(e) => inner.backup_view("failed", Some(e), &pending.name, None),
             }
         });
     }
@@ -1270,6 +1317,8 @@ impl Inner {
             let settings = Settings {
                 alarm: current.alarm.clone(),
                 focus: current.focus.clone(),
+                comfort: current.comfort.clone(),
+                windows: current.windows.clone(),
                 ..backup.settings.clone()
             };
             match inner.commit(settings, target, None).await {
@@ -1286,6 +1335,48 @@ impl Inner {
                 Err(e) => inner.backup_view("failed", Some(e), "", None),
             }
         });
+    }
+
+    /// Writes the settings file and the account store, the store first. When the second write
+    /// fails the first file goes back to what it was. `false`: not written (or wiped meanwhile).
+    async fn write_files(
+        self: &Arc<Self>,
+        settings: &Settings,
+        store: &super::store::StoreData,
+        before: &super::store::StoreData,
+        epoch: u64,
+    ) -> bool {
+        let (inner, settings, store, before) = (
+            self.clone(),
+            settings.clone(),
+            store.clone(),
+            before.clone(),
+        );
+        let done = self
+            .rt
+            .spawn_blocking(move || {
+                let _io = lock(&inner.io);
+                if inner.epoch() != epoch {
+                    return false;
+                }
+                let (spath, tpath) = (inner.paths.settings.clone(), inner.paths.store.clone());
+                if let Some(t) = &tpath
+                    && store.save(t).is_err()
+                {
+                    return false;
+                }
+                if let Some(sp) = &spath
+                    && settings.save(sp).is_err()
+                {
+                    if let Some(t) = &tpath {
+                        let _ = before.save(t);
+                    }
+                    return false;
+                }
+                true
+            })
+            .await;
+        done.unwrap_or(false)
     }
 
     /// Makes `settings` and `store` the state, in one step. With a backup:
@@ -1316,6 +1407,10 @@ impl Inner {
             return Err(backup::Error::Write);
         }
         let before = self.read(State::store_data);
+        // Both files first: when one cannot be written nothing changes, and the way back stays.
+        if !self.write_files(&settings, &store, &before, epoch).await {
+            return Err(backup::Error::Write);
+        }
         let before_quantum = self.read(|s| s.require_quantum_safe);
         // What the organisation fixes stays, whatever the file says.
         let shown = policy::shown(&self.policy, &settings);
@@ -1869,8 +1964,14 @@ impl Inner {
         prompt: SignInPrompt,
         error: Option<ErrorKind>,
     ) {
-        let known =
-            self.update(|s| s.sign_in_step(prompt.user_code.as_deref().unwrap_or(""), error));
+        let known = self.update(|s| {
+            let known = s.sign_in_step(prompt.user_code.as_deref().unwrap_or(""), error);
+            // The same step after a wrong input keeps its countdown.
+            if known && error.is_none() {
+                s.sign_in_step_info(&prompt.hint, prompt.expires_in_secs.unwrap_or(0));
+            }
+            known
+        });
         if known {
             lock(&self.tasks).step = Some((fresh.clone(), prompt));
         } else {
@@ -1993,7 +2094,10 @@ impl Inner {
                     inner.drafts.remove_account(&key);
                     inner.contacts_forget_account(&key);
                     inner.quick_forget_account(&key);
+                    inner.comfort_forget_account(&key);
+                    inner.convo_forget_account(&key);
                     inner.sched_account_gone(&key);
+                    inner.windows_forget_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.calendar_forget(&key);
@@ -2090,6 +2194,9 @@ impl Inner {
                     io.privlock.reset();
                     io.pgp.destroy();
                     io.sched_wipe();
+                    // Before the files go: a write of the seen marks that comes later finds
+                    // nothing of the old ones.
+                    io.convo_wipe();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2106,6 +2213,7 @@ impl Inner {
                     io.ai_wipe();
                     io.reset_link_previews();
                     io.reset_crash_reports();
+                    io.windows_wipe();
                     io.update(|s| {
                         s.reset(&shown);
                         if wiped.is_err() {
@@ -2330,8 +2438,14 @@ impl Inner {
             Command::ApplyImport => self.apply_import(),
             Command::CancelImport => {
                 *lock(&self.pending_import) = None;
+                *lock(&self.pending_age) = None;
                 self.backup_view("idle", None, "", None);
             }
+            Command::ExportSettingsEncrypted { path, passphrase } => {
+                self.export_settings_encrypted(path, passphrase);
+            }
+            Command::ImportPassphrase(passphrase) => self.import_passphrase(passphrase),
+            Command::ImportSection { name, on } => self.set_import_section(&name, on),
             Command::UndoImport => self.undo_import(),
             Command::SignInAs(id) => {
                 let exists = self.read(|s| s.placeholders_json().contains(&format!("\"{id}\"")));
@@ -2353,11 +2467,17 @@ impl Inner {
             Command::RestartProcess(key) => self.restart_process(&key),
             Command::Privacy(c) => self.privacy_command(c),
             Command::Message(c) => self.message_command(c),
+            Command::Media(c) => self.media_command(c),
             Command::Keys(c) => self.keys_command(c),
+            Command::Sso(c) => self.sso_command(c),
+            Command::Spaces(c) => self.spaces_command(c),
             Command::Calendar(c) => self.calendar_command(c),
             Command::Contacts(c) => self.contacts_command(c),
             Command::Focus(c) => self.focus_command(c),
+            Command::Window(c) => self.windows_command(c),
             Command::Quick(c) => self.quick_command(c),
+            Command::Comfort(c) => self.comfort_command(c),
+            Command::Convo(c) => self.convo_command(c),
             Command::Sched(c) => self.sched_command(c),
             Command::Rules(c) => self.rules_command(c),
             Command::Ai(c) => self.ai_command(c),
@@ -2409,6 +2529,7 @@ impl Core {
         let lang_env = std::env::var("LANG").ok();
         let settings_path = config.paths.settings.clone();
         let paths = config.paths;
+        let convo = convo::Convo::new(&paths.drafts);
         let saved = paths.settings.as_deref().map_or_else(
             || Settings::defaults(lang_env.as_deref()),
             |p| Settings::load(p, lang_env.as_deref()),
@@ -2545,6 +2666,7 @@ impl Core {
             sync: Mutex::new(Guard::default()),
             started: std::time::Instant::now(),
             pending_import: Mutex::new(None),
+            pending_age: Mutex::new(None),
             undo: Mutex::new(backup),
             adopt: Mutex::new(None),
             update_provider: config.release_provider,
@@ -2576,6 +2698,11 @@ impl Core {
             sched,
             rules,
             ai: ai::AiHub::new(&ai_paths, config.ai),
+            win: windows::WinHub::new(
+                saved_for_focus.ui.restore_windows,
+                saved_for_focus.windows.open_list(),
+            ),
+            convo,
         });
         let traffic = Arc::downgrade(&inner);
         inner
@@ -2609,6 +2736,7 @@ impl Core {
         });
         inner.backup_view("idle", None, "", None);
         inner.apply_policy_at_start();
+        inner.wire_network_rules();
         inner.net_apply(false);
         inner.sync_plugins_view();
         if let Some(p) = &inner.plugins {
@@ -2621,6 +2749,7 @@ impl Core {
                 }
             }));
         }
+        inner.windows_init();
         inner.wire_link_previews();
         inner.wire_crash_reports();
         inner.wire_features();
@@ -2645,6 +2774,7 @@ impl Core {
         inner.rewrite_traffic();
         Self::prune_periodically(&inner);
         Self::check_updates_periodically(&inner);
+        inner.comfort_apply();
         Self::notify_periodically(&inner);
         inner.flush_drafts_periodically();
         inner.focus_resume();
@@ -2677,6 +2807,7 @@ impl Core {
                 let Some(inner) = weak.upgrade() else { return };
                 inner.notify_tick();
                 inner.quick_tick();
+                inner.comfort_tick();
             }
         });
     }
@@ -2790,6 +2921,11 @@ impl Core {
         self.inner.contacts_view()
     }
 
+    /// The people the search can filter by, as JSON (see `hub/searchwho.rs`).
+    pub fn search_who(&self, query: &str, accounts_json: &str) -> String {
+        self.inner.search_who(query, accounts_json)
+    }
+
     /// The entries that match a search text, as JSON.
     pub fn contacts_find(&self, query: &str) -> String {
         self.inner.contacts_find(query)
@@ -2798,6 +2934,19 @@ impl Core {
     /// The contact of a writer of an account, as JSON; `""` for none.
     pub fn contacts_card(&self, account: &str, name: &str, sender_id: &str) -> String {
         self.inner.contacts_card(account, name, sender_id)
+    }
+
+    /// What the `Windows` singleton shows.
+    pub fn windows_view(&self) -> WindowsView {
+        self.inner.windows_view()
+    }
+
+    /// The rows of the window `id` (also empty while the panic lock is on).
+    pub fn window_message_rows(&self, id: u32) -> Vec<MsgRow> {
+        if self.inner.is_locked() {
+            return Vec::new();
+        }
+        self.inner.read(|s| s.window_message_rows(id))
     }
 
     /// What the `Focus` singleton shows.
@@ -2809,6 +2958,17 @@ impl Core {
     #[cfg(test)]
     pub fn focus_tick(&self) {
         self.inner.focus_tick();
+    }
+
+    /// What the `Convo` singleton shows.
+    pub fn convo_view(&self) -> super::ConvoView {
+        self.inner.convo_view()
+    }
+
+    /// Writes the seen marks of the "@ me" list as they are in memory (tests only).
+    #[cfg(test)]
+    pub fn convo_save_seen(&self) {
+        self.inner.convo.save_seen();
     }
 
     /// What the `Quick` singleton shows.
@@ -2860,6 +3020,17 @@ impl Core {
     #[cfg(test)]
     pub fn quick_tick(&self) {
         self.inner.quick_tick();
+    }
+
+    /// What the `Comfort` singleton shows.
+    pub fn comfort_view(&self) -> ComfortView {
+        self.inner.comfort_view()
+    }
+
+    /// One step of the timer that ends mutes (tests drive it by hand).
+    #[cfg(test)]
+    pub fn comfort_tick(&self) {
+        self.inner.comfort_tick();
     }
 
     /// What the `Notifications` singleton shows.

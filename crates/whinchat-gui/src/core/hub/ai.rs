@@ -321,6 +321,7 @@ fn install_error(e: InstallError) -> &'static str {
         InstallError::Io => "disk",
         InstallError::Fetch(whinchat_ai::FetchError::TooLarge) => "size",
         InstallError::Fetch(whinchat_ai::FetchError::Blocked) => "blocked",
+        InstallError::Fetch(whinchat_ai::FetchError::Proxy) => "proxy",
         InstallError::Fetch(whinchat_ai::FetchError::Status(_)) => "status",
         InstallError::Fetch(whinchat_ai::FetchError::Timeout) => "timeout",
         InstallError::Fetch(_) => "network",

@@ -1,6 +1,7 @@
 module eu.whinchat.app
 singleton App 1.0 impl/App.qml
 singleton Notifications 1.0 impl/Notifications.qml
+singleton Comfort 1.0 impl/Comfort.qml
 singleton Messaging 1.0 impl/Messaging.qml
 singleton Privacy 1.0 impl/Privacy.qml
 singleton Calendar 1.0 impl/Calendar.qml
@@ -10,6 +11,7 @@ singleton LinkPreviews 1.0 impl/LinkPreviews.qml
 singleton Scheduler 1.0 impl/Scheduler.qml
 singleton Rules 1.0 impl/Rules.qml
 singleton Ai 1.0 impl/Ai.qml
+singleton Media 1.0 impl/Media.qml
 singleton AccountsModel 1.0 impl/AccountsModel.qml
 singleton AreasModel 1.0 impl/AreasModel.qml
 singleton ConversationsModel 1.0 impl/ConversationsModel.qml
@@ -22,3 +24,6 @@ singleton Util 1.0 ../../../../../crates/whinchat-gui/qml/Util.qml
 singleton Contacts 1.0 impl/Contacts.qml
 singleton Focus 1.0 impl/Focus.qml
 singleton CrashReports 1.0 impl/CrashReports.qml
+singleton Windows 1.0 impl/Windows.qml
+WindowMessagesModel 1.0 impl/WindowMessagesModel.qml
+singleton Convo 1.0 impl/Convo.qml

@@ -20,7 +20,7 @@ use super::{Inner, LocalPaths, NotifyCommand, lock};
 use crate::core::state::State;
 use crate::core::{
     Command, KeyRotator, LockEvent, LockHook, Password, PrivacyCommand, PrivacyView, Snapshot,
-    applock, privprefs::PrivPrefs, state, tracker,
+    WindowCommand, applock, privprefs::PrivPrefs, state, tracker,
 };
 
 /// `privacy.json` beside the settings file; `None` when the settings are not stored.
@@ -153,6 +153,11 @@ pub(super) fn blank(s: &mut Snapshot) {
     s.second.clear();
     s.jump_message.clear();
     s.members_json.clear();
+    // Names of spaces and rooms, the emoji of a verification, the state of a key backup.
+    s.spaces_json.clear();
+    s.sso_json.clear();
+    s.verify_json.clear();
+    s.key_backup_json.clear();
     s.current_has_older = false;
     s.current_loading_older = false;
 }
@@ -367,6 +372,15 @@ impl Inner {
         if let Some((a, c)) = resume.open.second {
             self.select_second(&a, &c);
         }
+        // The windows stayed, their rows were dropped by the lock.
+        let mut accounts: Vec<&String> = resume.open.windows.iter().map(|(a, _)| a).collect();
+        accounts.sort();
+        accounts.dedup();
+        for a in accounts {
+            for job in self.read(|s| s.win_history_jobs(a)) {
+                self.load_history(job);
+            }
+        }
         self.priv_changed();
     }
 
@@ -486,6 +500,8 @@ impl Inner {
             Command::Notify(NotifyCommand::Open { .. }) => {
                 Some(Command::Notify(NotifyCommand::Show))
             }
+            // A window that loses the focus says so (only that: working in one is not possible).
+            c @ Command::Window(WindowCommand::Focus { on: false, .. }) => Some(c),
             _ => None,
         }
     }

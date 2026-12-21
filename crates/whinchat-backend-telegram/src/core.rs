@@ -19,16 +19,19 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, ConnectionState, Conversation, ConversationId, EndToEndInfo,
-    Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Presence,
+    Error, ErrorKind, Event, Message, MessageId, MuteSetting, OutgoingMessage, Presence,
     PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
     SignInOutcome, SignInPrompt, TransportInfo, Verification, privacy::feature,
 };
 
 use crate::decode::{self, AuthState, kind, num};
+use crate::proxy::{ProxyPolicy, apply_proxy};
 use crate::secret::{CredentialSource, SecretStore};
 use crate::td::{TdClient, TdFactory};
 
 mod attachments;
+mod pins;
+mod polls;
 #[cfg(test)]
 pub use attachments::staging_path;
 
@@ -45,6 +48,13 @@ const MAX_CHATS: usize = 200;
 
 /// The most messages read in one call.
 const MAX_MESSAGES: usize = 200;
+/// TDLib reads a mute of more than 366 days as "for good"; this is the largest value it takes.
+const MUTE_FOREVER_SECS: i64 = i32::MAX as i64;
+
+/// The most pinned messages read for one chat.
+const MAX_PINS: usize = 50;
+/// The polls remembered for `updatePoll`.
+const MAX_POLLS: usize = 1_000;
 
 /// Waiting times; tests shorten them.
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +92,8 @@ pub struct Env {
     /// `<data dir>/whinchat`: the account's database lives below it.
     pub root: Option<PathBuf>,
     pub timing: Timing,
+    /// TDLib's proxy; `None`: leave TDLib's setting alone (see [`crate::proxy`]).
+    pub proxy: Option<ProxyPolicy>,
 }
 
 /// A running TDLib client.
@@ -173,6 +185,15 @@ struct State {
     memory_only: bool,
     /// A start-up failure the sign-in must report.
     failure: Option<Error>,
+    /// The proxy request, until it was sent (holds the proxy's credentials).
+    proxy: Option<Value>,
+    /// The proxy request is not answered yet: no state that asks for the
+    /// person (or says ready) is shown, so nothing is sent before it.
+    proxy_pending: bool,
+    /// The state held back meanwhile.
+    held: Option<AuthState>,
+    /// The chat and message of the polls seen, by TDLib's poll id (bounded).
+    polls: HashMap<i64, (i64, i64)>,
 }
 
 /// One account.
@@ -182,6 +203,8 @@ pub struct Core {
     state: Mutex<State>,
     auth: watch::Sender<AuthState>,
     seq: AtomicU64,
+    /// Numbers the `WaitCode` states: a code sent again looks like the one before.
+    code_serial: AtomicU64,
     /// Serialises starting the client.
     start_gate: tokio::sync::Mutex<()>,
 }
@@ -204,6 +227,7 @@ impl Core {
             state: Mutex::new(State::default()),
             auth: watch::channel(AuthState::Unknown).0,
             seq: AtomicU64::new(1),
+            code_serial: AtomicU64::new(1),
             start_gate: tokio::sync::Mutex::new(()),
         }))
     }
@@ -270,6 +294,8 @@ impl Core {
             return Ok(run);
         }
         let credentials = self.env.credentials.credentials()?;
+        // A proxy setting that does not check out stops everything here.
+        let proxy = self.env.proxy.as_ref().map(apply_proxy).transpose()?;
         let dir = self.db_dir().ok_or_else(|| {
             word(
                 ErrorKind::Unsupported,
@@ -324,6 +350,9 @@ impl Core {
             st.db_key = Some(key);
             st.memory_only = memory_only;
             st.failure = None;
+            st.proxy_pending = proxy.is_some();
+            st.proxy = proxy;
+            st.held = None;
             st.run = Some(run.clone());
         }
         self.auth.send_replace(AuthState::Unknown);
@@ -412,7 +441,19 @@ impl Core {
             .unwrap_or_default()
     }
 
-    fn convert(st: &State, m: &Value) -> Option<Message> {
+    fn convert(st: &mut State, m: &Value) -> Option<Message> {
+        // `updatePoll` names a poll by its own id: remember whose message it is.
+        if let (Some(poll), Some(chat), Some(id)) = (
+            decode::poll_id(&m["content"]),
+            num(&m["chat_id"]),
+            num(&m["id"]),
+        ) {
+            if st.polls.len() >= MAX_POLLS {
+                st.polls.clear();
+            }
+            st.polls.insert(poll, (chat, id));
+        }
+        let st = &*st;
         decode::message(m, st.me.as_ref().map(|m| m.id), &|u, c| {
             Self::name_of(st, u, c)
         })
@@ -426,7 +467,10 @@ impl Core {
         }
         match kind(v) {
             "updateAuthorizationState" => {
-                let state = decode::auth_state(&v["authorization_state"]);
+                let mut state = decode::auth_state(&v["authorization_state"]);
+                if let AuthState::WaitCode { serial, .. } = &mut state {
+                    *serial = self.code_serial.fetch_add(1, Ordering::Relaxed);
+                }
                 match state {
                     AuthState::WaitParameters | AuthState::WaitEncryptionKey => {
                         let core = self.clone();
@@ -444,7 +488,7 @@ impl Core {
                     }
                     _ => {}
                 }
-                self.auth.send_replace(state);
+                self.publish(state);
             }
             "updateConnectionState" => {
                 if let Some(c) = decode::connection_state(&v["state"]) {
@@ -481,6 +525,21 @@ impl Core {
             "updateChatNotificationSettings" => {
                 self.patch_chat(v, "notification_settings", "notification_settings");
             }
+            "updateChatIsMarkedAsUnread" => {
+                let Some(chat) = num(&v["chat_id"]) else {
+                    return;
+                };
+                self.patch_chat(v, "is_marked_as_unread", "is_marked_as_unread");
+                let mut st = self.st();
+                let count = st.chats.get(&chat).map(decode::unread_count);
+                if let Some(count) = count {
+                    let event = Event::Unread {
+                        conversation: ConversationId(chat.to_string()),
+                        count,
+                    };
+                    Self::emit(&mut st, &event);
+                }
+            }
             "updateChatLastMessage" => self.patch_chat(v, "last_message", "last_message"),
             "updateChatReadInbox" => {
                 let (Some(chat), Some(count)) = (num(&v["chat_id"]), num(&v["unread_count"]))
@@ -494,7 +553,10 @@ impl Core {
                 }
                 let event = Event::Unread {
                     conversation: ConversationId(chat.to_string()),
-                    count: u32::try_from(count.max(0)).unwrap_or(u32::MAX),
+                    count: st.chats.get(&chat).map_or_else(
+                        || u32::try_from(count.max(0)).unwrap_or(u32::MAX),
+                        decode::unread_count,
+                    ),
                 };
                 Self::emit(&mut st, &event);
             }
@@ -504,7 +566,7 @@ impl Core {
                     return;
                 }
                 let mut st = self.st();
-                if let Some(m) = Self::convert(&st, &v["message"]) {
+                if let Some(m) = Self::convert(&mut st, &v["message"]) {
                     Self::emit(&mut st, &Event::Message(m));
                 }
             }
@@ -514,7 +576,7 @@ impl Core {
                 };
                 let mut st = self.st();
                 Self::finish_send(&mut st, old, Ok(()));
-                if let Some(m) = Self::convert(&st, &v["message"]) {
+                if let Some(m) = Self::convert(&mut st, &v["message"]) {
                     Self::emit(&mut st, &Event::Message(m));
                 }
             }
@@ -556,6 +618,18 @@ impl Core {
                     Self::emit(&mut st, &event);
                 }
             }
+            "updatePoll" => {
+                let mut st = self.st();
+                let known = num(&v["poll"]["id"]).and_then(|id| st.polls.get(&id).copied());
+                if let (Some((chat, msg)), Some(poll)) = (known, decode::poll(&v["poll"])) {
+                    let event = Event::PollChanged {
+                        conversation: ConversationId(chat.to_string()),
+                        message: MessageId(msg.to_string()),
+                        poll,
+                    };
+                    Self::emit(&mut st, &event);
+                }
+            }
             "updateMessageInteractionInfo" => {
                 let (Some(chat), Some(msg)) = (num(&v["chat_id"]), num(&v["message_id"])) else {
                     return;
@@ -572,6 +646,18 @@ impl Core {
             }
             _ => {}
         }
+    }
+
+    /// Shows an authorization state, unless the proxy is still being set.
+    fn publish(&self, state: AuthState) {
+        if state.is_settled() && state != AuthState::Closed {
+            let mut st = self.st();
+            if st.proxy_pending {
+                st.held = Some(state);
+                return;
+            }
+        }
+        self.auth.send_replace(state);
     }
 
     fn patch_chat(&self, v: &Value, from: &str, to: &str) {
@@ -601,7 +687,7 @@ impl Core {
             return;
         };
         let mut st = self.st();
-        if let Some(mut m) = Self::convert(&st, &m) {
+        if let Some(mut m) = Self::convert(&mut st, &m) {
             m.edited = true;
             Self::emit(&mut st, &Event::MessageEdited(m));
         }
@@ -624,9 +710,41 @@ impl Core {
         if first && let Err(e) = self.check_version(run).await {
             return self.fail(e);
         }
-        if let Err(e) = run.call(&self.seq, request, self.env.timing.request).await {
-            self.fail(e);
+        let sent = run.call(&self.seq, request, self.env.timing.request).await;
+        let sent = match sent {
+            // The proxy goes first of everything, before the person is asked for anything.
+            Ok(_) if first => self.set_proxy(run).await,
+            other => other.map(|_| ()),
+        };
+        if let Err(e) = sent {
+            // TDLib refuses a wrong API id or hash here (and a wrong database key).
+            self.fail(if first && e.kind() == ErrorKind::InvalidInput {
+                word(
+                    ErrorKind::SignInBlocked,
+                    "Telegram refused the API id or the API hash (see docs/telegram.md)",
+                )
+            } else {
+                e
+            });
         }
+    }
+
+    /// Sends the proxy request, if there is one, and lets the held state through.
+    async fn set_proxy(&self, run: &Arc<Run>) -> Result<()> {
+        let request = self.st().proxy.take();
+        if let Some(request) = request {
+            run.call(&self.seq, request, self.env.timing.request)
+                .await?;
+        }
+        let held = {
+            let mut st = self.st();
+            st.proxy_pending = false;
+            st.held.take()
+        };
+        if let Some(state) = held {
+            self.auth.send_replace(state);
+        }
+        Ok(())
     }
 
     async fn check_version(&self, run: &Arc<Run>) -> Result<()> {
@@ -686,23 +804,25 @@ impl Core {
         Ok(state)
     }
 
-    fn prompt(&self, step: &str) -> SignInPrompt {
+    fn prompt(&self, step: &str, wait: u32, hint: &str) -> SignInPrompt {
         SignInPrompt {
             id: self.st().sign_in,
             method: SignInMethod::DeviceCode,
             url: String::new(),
             user_code: Some(step.to_string()),
-            expires_in_secs: None,
+            // The code step: seconds until Telegram sends another code.
+            expires_in_secs: (wait > 0).then_some(u64::from(wait)),
             needs_response: true,
+            hint: hint.to_string(),
         }
     }
 
     /// The prompt for what TDLib waits for.
     fn prompt_for(&self, state: &AuthState) -> Result<SignInPrompt> {
         match state {
-            AuthState::WaitPhone => Ok(self.prompt("phone")),
-            AuthState::WaitCode => Ok(self.prompt("code")),
-            AuthState::WaitPassword => Ok(self.prompt("password")),
+            AuthState::WaitPhone => Ok(self.prompt("phone", 0, "")),
+            AuthState::WaitCode { timeout, .. } => Ok(self.prompt("code", *timeout, "")),
+            AuthState::WaitPassword { hint } => Ok(self.prompt("password", 0, hint)),
             AuthState::Unsupported(why) => Err(word(ErrorKind::SignInBlocked, why)),
             AuthState::Ready => Err(word(ErrorKind::InvalidInput, "Already signed in")),
             _ => Err(word(ErrorKind::Service, "Telegram is not ready to sign in")),
@@ -745,12 +865,16 @@ impl Core {
                         "allow_flash_call": false, "allow_missed_call": false,
                         "is_current_phone_number": false, "allow_sms_retriever_api": false}})
             }
-            (AuthState::WaitCode, "code") => {
+            // Not digits, so never a code: asks Telegram to send the code again.
+            (AuthState::WaitCode { .. }, "code") if input.trim().eq_ignore_ascii_case("resend") => {
+                json!({"@type": "resendAuthenticationCode"})
+            }
+            (AuthState::WaitCode { .. }, "code") => {
                 let code = decode::clean_code(input)
                     .ok_or_else(|| word(ErrorKind::InvalidInput, "The code is digits only"))?;
                 json!({"@type": "checkAuthenticationCode", "code": code})
             }
-            (AuthState::WaitPassword, "password") => {
+            (AuthState::WaitPassword { .. }, "password") => {
                 if input.is_empty() {
                     return Err(word(ErrorKind::InvalidInput, "The password is empty"));
                 }
@@ -825,10 +949,12 @@ impl Core {
         {
             AuthState::Ready => Ok(vec![self.load_me().await?]),
             // The database asks for the phone number: the session is gone.
-            AuthState::WaitPhone | AuthState::WaitCode | AuthState::WaitPassword => Err(word(
-                ErrorKind::SessionExpired,
-                "The Telegram sign-in ended; sign in again",
-            )),
+            AuthState::WaitPhone | AuthState::WaitCode { .. } | AuthState::WaitPassword { .. } => {
+                Err(word(
+                    ErrorKind::SessionExpired,
+                    "The Telegram sign-in ended; sign in again",
+                ))
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -881,6 +1007,15 @@ impl Core {
     ) -> Result<Vec<Conversation>> {
         self.ready(account).await?;
         let limit = limit.clamp(1, MAX_CHATS);
+        // `getChats` lists what TDLib has loaded: ask it to load the first page
+        // (404 says every chat is loaded already).
+        match self
+            .call(json!({"@type": "loadChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
+            .await
+        {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         let list = self
             .call(json!({"@type": "getChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
             .await?;
@@ -932,14 +1067,23 @@ impl Core {
             let Some(oldest) = list.last().and_then(|m| num(&m["id"])) else {
                 break;
             };
-            from = oldest;
-            raw.extend(list.into_iter().take(want));
-            if raw.len() >= limit {
+            // With `offset` 0 TDLib includes `from_message_id` itself: drop what is known.
+            let known = raw.len();
+            raw.extend(
+                list.into_iter()
+                    .filter(|m| from == 0 || num(&m["id"]).is_some_and(|id| id < from))
+                    .take(want),
+            );
+            if raw.len() >= limit || raw.len() == known {
                 break;
             }
+            from = oldest;
         }
-        let st = self.st();
-        let mut out: Vec<Message> = raw.iter().filter_map(|m| Self::convert(&st, m)).collect();
+        let mut st = self.st();
+        let mut out: Vec<Message> = raw
+            .iter()
+            .filter_map(|m| Self::convert(&mut st, m))
+            .collect();
         out.reverse();
         Ok(out)
     }
@@ -963,6 +1107,64 @@ impl Core {
         self.call(
             json!({"@type": "viewMessages", "chat_id": chat, "message_ids": [last],
             "source": {"@type": "messageSourceChatHistory"}, "force_read": true}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Marks the chat as unread, or as read again (`toggleChatIsMarkedAsUnread`): the flag
+    /// every Telegram app shows as a dot. No read receipt.
+    pub async fn mark_unread(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        unread: bool,
+    ) -> Result<()> {
+        self.ready(account).await?;
+        self.call(json!({"@type": "toggleChatIsMarkedAsUnread",
+            "chat_id": chat_id(conversation)?, "is_marked_as_unread": unread}))
+            .await?;
+        Ok(())
+    }
+
+    /// Mutes the chat for a time (`setChatNotificationSettings` with `mute_for` in seconds;
+    /// TDLib takes more than a year as "for good"), or unmutes it. The other notification
+    /// choices of the chat stay as they are.
+    pub async fn set_muted(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        mute: MuteSetting,
+    ) -> Result<()> {
+        self.ready(account).await?;
+        let chat = chat_id(conversation)?;
+        let seconds = match mute {
+            MuteSetting::Off => 0,
+            MuteSetting::Forever => MUTE_FOREVER_SECS,
+            MuteSetting::Until(ms) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                // At least a second, so that a mute that is about to end is still one.
+                i64::try_from(ms.saturating_sub(now) / 1000)
+                    .unwrap_or(MUTE_FOREVER_SECS)
+                    .clamp(1, MUTE_FOREVER_SECS)
+            }
+            _ => return Err(word(ErrorKind::Unsupported, "Unknown mute setting")),
+        };
+        let mut settings = self
+            .st()
+            .chats
+            .get(&chat)
+            .map(|c| c["notification_settings"].clone())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        settings["@type"] = json!("chatNotificationSettings");
+        settings["use_default_mute_for"] = json!(false);
+        settings["mute_for"] = json!(seconds);
+        self.call(
+            json!({"@type": "setChatNotificationSettings", "chat_id": chat,
+            "notification_settings": settings}),
         )
         .await?;
         Ok(())
@@ -1000,10 +1202,17 @@ impl Core {
         Ok(())
     }
 
-    fn content(text: &str, mentions: &[Mention]) -> Result<Value> {
-        Self::check_text(text)?;
-        let formatted = decode::to_formatted(text, mentions)
-            .ok_or_else(|| word(ErrorKind::InvalidInput, "A mention does not fit the text"))?;
+    fn content(msg: &OutgoingMessage) -> Result<Value> {
+        let formatted = decode::to_formatted_message(msg).map_err(|e| match e {
+            crate::rich::Refused::Mention => {
+                word(ErrorKind::InvalidInput, "A mention does not fit the text")
+            }
+            crate::rich::Refused::TooMuchFormatting => word(
+                ErrorKind::InvalidInput,
+                "The message has too much formatting for Telegram",
+            ),
+        })?;
+        Self::check_text(formatted["text"].as_str().unwrap_or_default())?;
         Ok(json!({"@type": "inputMessageText", "text": formatted}))
     }
 
@@ -1015,7 +1224,7 @@ impl Core {
     ) -> Result<()> {
         self.ready(account).await?;
         let chat = chat_id(conversation)?;
-        let content = Self::content(&message.text, &message.mentions)?;
+        let content = Self::content(message)?;
         let mut request = json!({"@type": "sendMessage", "chat_id": chat,
             "input_message_content": content});
         if let Some(reply) = &message.reply_to {
@@ -1073,12 +1282,11 @@ impl Core {
         account: &AccountId,
         conversation: &ConversationId,
         message: &MessageId,
-        text: &str,
-        mentions: &[Mention],
+        edit: &OutgoingMessage,
     ) -> Result<()> {
         self.allow(feature::EDIT)?;
         self.ready(account).await?;
-        let content = Self::content(text, mentions)?;
+        let content = Self::content(edit)?;
         self.call(
             json!({"@type": "editMessageText", "chat_id": chat_id(conversation)?,
             "message_id": message_id(message)?, "input_message_content": content}),

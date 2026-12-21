@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     AccountId, Backend, ConnectionState, ConversationId, ErrorKind, Event, Mention, MessageId,
-    OutgoingMessage, PrivacySettings, ReactionAction, SecurityPolicy,
+    MuteSetting, OutgoingMessage, PrivacySettings, ReactionAction, SecurityPolicy,
 };
 
 use crate::actions::{TalkCaps, parse_caps, valid_user_id, wire_text};
@@ -27,12 +27,13 @@ const LAX: SecurityPolicy = SecurityPolicy {
     allow_unprotected: true,
     require_quantum_safe: false,
 };
-const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
-const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
+pub(crate) const ROOMS: &str = "/ocs/v2.php/apps/spreed/api/v4/room";
+pub(crate) const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
 const REACTION: &str = "/ocs/v2.php/apps/spreed/api/v1/reaction";
-const CAPS: &str = "/ocs/v2.php/cloud/capabilities";
+pub(crate) const CAPS: &str = "/ocs/v2.php/cloud/capabilities";
 const PEOPLE: &str = "/ocs/v2.php/core/autocomplete/get";
-const ALL: [&str; 6] = [
+pub(crate) const ALL: [&str; 7] = [
+    "notification-levels",
     "chat-v2",
     "chat-replies",
     "edit-messages",
@@ -54,7 +55,7 @@ fn fast() -> Timing {
     }
 }
 
-fn signed_in(mock: &Mock) -> (TalkBackend, AccountId) {
+pub(crate) fn signed_in(mock: &Mock) -> (TalkBackend, AccountId) {
     let secrets = Arc::new(MemoryStore::default());
     let stored = Stored {
         server: Server::parse(&mock.url(), LAX)
@@ -90,7 +91,7 @@ fn caps_answer(features: &[&str]) -> Resp {
 }
 
 /// A mock server that offers `features`.
-fn mock_with(features: &[&str]) -> Mock {
+pub(crate) fn mock_with(features: &[&str]) -> Mock {
     let mock = Mock::http();
     mock.on("GET", CAPS, vec![caps_answer(features)]);
     mock
@@ -102,11 +103,11 @@ fn reset(mock: &Mock) {
     mock.on("GET", CAPS, vec![caps_answer(&ALL)]);
 }
 
-fn room() -> ConversationId {
+pub(crate) fn room() -> ConversationId {
     ConversationId("r1".into())
 }
 
-fn msg(id: i64) -> MessageId {
+pub(crate) fn msg(id: i64) -> MessageId {
     MessageId(id.to_string())
 }
 
@@ -248,6 +249,7 @@ async fn an_older_talk_offers_less() {
     let e = b.delete_message(&me, &room(), &msg(5)).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Unsupported);
     let reply = OutgoingMessage {
+        format: None,
         text: "a".into(),
         reply_to: Some(msg(5)),
         mentions: vec![],
@@ -291,6 +293,7 @@ async fn a_reply_with_a_mention_goes_out_as_reply_to_and_a_quoted_id() {
     mock.on("POST", &format!("{CHAT}/r1"), vec![resp(201, "{}")]);
     let (b, me) = signed_in(&mock);
     let m = OutgoingMessage {
+        format: None,
         text: "thanks @Bob Demo!".into(),
         reply_to: Some(msg(20)),
         mentions: vec![mention(7, 9, "bob")],
@@ -321,6 +324,7 @@ async fn a_send_that_cannot_be_right_sends_nothing() {
     mock.on("POST", &format!("{CHAT}/r1"), vec![resp(201, "{}")]);
     let (b, me) = signed_in(&mock);
     let with = |text: &str, reply: Option<MessageId>, mentions: Vec<Mention>| OutgoingMessage {
+        format: None,
         text: text.into(),
         reply_to: reply,
         mentions,
@@ -448,6 +452,7 @@ async fn failures_are_classified_for_every_action() {
                     &me,
                     &room(),
                     &OutgoingMessage {
+                        format: None,
                         text: "x".into(),
                         reply_to: Some(msg(9)),
                         mentions: vec![],
@@ -486,6 +491,89 @@ async fn an_unreachable_server_is_a_network_error() {
     assert!(e.is_retryable());
     let e = b.search_people(&me, "bob", 5).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Network);
+}
+
+// ------------------------------------------------------------- mute
+
+#[tokio::test]
+async fn a_room_is_muted_with_the_notification_level() {
+    let mock = mock_with(&ALL);
+    mock.on("GET", ROOMS, vec![ocs("[]")]);
+    let notify = format!("{ROOMS}/r1/notify");
+    mock.on("POST", &notify, vec![ocs("[]")]);
+    let (b, me) = signed_in(&mock);
+    // Not offered before the server has been asked; nothing is sent for it.
+    assert!(!b.capabilities().mute_chats);
+    b.conversations(&me, 5).await.unwrap();
+    let c = b.capabilities();
+    assert!(c.mute_chats && !c.mark_unread);
+    // Talk has no time: a mute for a time and for good are both "never" (3).
+    b.set_muted(&me, &room(), MuteSetting::Until(9))
+        .await
+        .unwrap();
+    b.set_muted(&me, &room(), MuteSetting::Forever)
+        .await
+        .unwrap();
+    b.set_muted(&me, &room(), MuteSetting::Off).await.unwrap();
+    let levels: Vec<_> = mock
+        .requests_to(&notify)
+        .iter()
+        .map(|r| r.json()["level"].as_i64())
+        .collect();
+    assert_eq!(levels, [Some(3), Some(3), Some(0)]);
+    // No mark as unread on the service.
+    assert_eq!(
+        kind_of(b.mark_unread(&me, &room(), true).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    // A bad token never reaches the server.
+    let before = mock.requests().len();
+    let bad = ConversationId("../x".into());
+    assert!(b.set_muted(&me, &bad, MuteSetting::Forever).await.is_err());
+    assert_eq!(mock.requests().len(), before);
+}
+
+#[tokio::test]
+async fn an_older_talk_without_levels_cannot_mute_and_unmuting_falls_back_to_always() {
+    let mock = mock_with(&["chat-v2"]);
+    mock.on("GET", ROOMS, vec![ocs("[]")]);
+    let (b, me) = signed_in(&mock);
+    b.conversations(&me, 5).await.unwrap();
+    assert!(!b.capabilities().mute_chats);
+    let before = mock.requests().len();
+    assert_eq!(
+        kind_of(
+            b.set_muted(&me, &room(), MuteSetting::Forever)
+                .await
+                .unwrap_err()
+        ),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(mock.requests().len(), before);
+    // A server that refuses the default (0) gets "always" (1).
+    let mock = mock_with(&ALL);
+    let notify = format!("{ROOMS}/r1/notify");
+    mock.on("POST", &notify, vec![resp(400, "{}"), ocs("[]")]);
+    let (b, me) = signed_in(&mock);
+    b.set_muted(&me, &room(), MuteSetting::Off).await.unwrap();
+    let levels: Vec<_> = mock
+        .requests_to(&notify)
+        .iter()
+        .map(|r| r.json()["level"].as_i64())
+        .collect();
+    assert_eq!(levels, [Some(0), Some(1)]);
+    // A refusal is an error, not a success.
+    let mock = mock_with(&ALL);
+    mock.on("POST", &notify, vec![resp(403, "{}")]);
+    let (b, me) = signed_in(&mock);
+    assert_eq!(
+        kind_of(
+            b.set_muted(&me, &room(), MuteSetting::Forever)
+                .await
+                .unwrap_err()
+        ),
+        ErrorKind::PermissionDenied
+    );
 }
 
 // ------------------------------------------------------------- reactions
@@ -739,7 +827,7 @@ fn mention_ranges_count_scalar_values() {
 
 // ------------------------------------------------------------- events
 
-async fn wait_for(
+pub(crate) async fn wait_for(
     s: &mut whinchat_protocol::BoxStream<'static, Event>,
     mut f: impl FnMut(&Event) -> bool,
 ) -> Event {

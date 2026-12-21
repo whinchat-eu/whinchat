@@ -95,6 +95,103 @@ Item {
             tryVerify(() => bubble("edited1") === null)
             verify(called("delete edited1"))
         }
+        function test_up_in_an_empty_composer_edits_the_last_own_message() {
+            const c = view.composerItem
+            c.input.clear()
+            c.focusInput()
+            keyClick(Qt.Key_Up)
+            verify(c.editing)
+            compare(c.editId, "edited1")
+            compare(c.input.text, "This line was changed.")
+            keyClick(Qt.Key_Escape)
+            verify(!c.editing)
+            compare(c.input.text, "", "Escape restores the empty field")
+        }
+        function test_up_in_a_field_with_text_or_a_quote_moves_the_cursor_only() {
+            const c = view.composerItem
+            c.input.text = "line one\nline two"
+            c.focusInput()
+            keyClick(Qt.Key_Up)
+            verify(!c.editing)
+            compare(c.input.text, "line one\nline two")
+            c.input.clear()
+            view.replyTo(bubble("rich1"))
+            keyClick(Qt.Key_Up)
+            verify(!c.editing, "a pending quote counts as content")
+            compare(c.replyInfo.id, "rich1")
+            c.cancelBar()
+        }
+        function test_up_needs_the_edit_capability_and_a_message_young_enough() {
+            const c = view.composerItem
+            c.input.clear()
+            Messaging.capsOverride = ({ "corp:alpha": { edit: false } })
+            wait(50)
+            c.focusInput()
+            keyClick(Qt.Key_Up)
+            verify(!c.editing, "the backend takes no edits")
+            Messaging.capsOverride = ({ "corp:alpha": { edit: true, editWindowMs: 60000 } })
+            wait(50)
+            keyClick(Qt.Key_Up)
+            verify(!c.editing, "the last own message is older than the limit")
+            Messaging.capsOverride = ({ "corp:alpha": { edit: true, editWindowMs: 3 * 3600 * 1000 } })
+            wait(50)
+            keyClick(Qt.Key_Up)
+            verify(c.editing)
+            c.cancelBar()
+        }
+        function test_up_keeps_the_arrow_keys_of_the_mention_list() {
+            const c = view.composerItem
+            c.input.clear()
+            c.focusInput()
+            for (const ch of "Hi @Br") keyClick(ch)
+            tryVerify(() => c.people.length === 2)
+            keyClick(Qt.Key_Down)
+            compare(c.mentionIndex, 1)
+            keyClick(Qt.Key_Up)
+            compare(c.mentionIndex, 0)
+            verify(!c.editing)
+            keyClick(Qt.Key_Escape)
+            c.input.clear()
+        }
+        function test_quote_puts_the_whole_text_or_the_selection_into_the_field_and_keeps_the_answer() {
+            const c = view.composerItem
+            c.input.clear()
+            view.quoteMessage(bubble("rich1"), "")
+            verify(c.input.text.indexOf("> ") === 0, c.input.text)
+            verify(c.input.text.indexOf("Release notes") > 0)
+            compare(c.replyInfo, null, "a quote is not an answer")
+            c.input.clear()
+            view.quoteMessage(bubble("rich1"), "two\nlines")
+            compare(c.input.text, "> two\n> lines\n")
+            c.input.clear()
+            view.quoteMessage(bubble("gone1"), "")
+            compare(c.input.text, "", "a deleted message cannot be quoted")
+        }
+        function test_the_menu_offers_quote_and_the_key_q_quotes() {
+            const b = bubble("rich1")
+            view.openMenu(b, 5, 5)
+            const item = findChild(view, "quoteItem")
+            verify(item && item.visible)
+            item.triggered()
+            verify(view.composerItem.input.text.indexOf("> ") === 0)
+            view.composerItem.input.clear()
+        }
+        function test_q_on_the_message_cursor_quotes_that_message() {
+            const list = view.messageList
+            const c = view.composerItem
+            c.input.clear()
+            list.forceActiveFocus()
+            for (let i = 0; i < list.count && list.cursor < 0; i++)
+                list.moveCursor(-1)
+            let guard = 0
+            while (list.cursorBubble() && list.cursorBubble().msgId !== "rich1" && guard++ < 20)
+                list.moveCursor(-1)
+            compare(list.cursorBubble().msgId, "rich1")
+            keyClick(Qt.Key_Q)
+            verify(c.input.text.indexOf("> ") === 0 && c.input.text.indexOf("Release notes") > 0, c.input.text)
+            compare(c.replyInfo, null)
+            c.input.clear()
+        }
         function test_a_link_asks_before_it_opens() {
             const b = bubble("rich1")
             b.linkRequested("https://example.invalid/notes")

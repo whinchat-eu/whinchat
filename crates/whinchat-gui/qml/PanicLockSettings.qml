@@ -10,6 +10,8 @@ ColumnLayout {
     readonly property var view: Util.parseObject(Privacy.viewJson) || ({})
     readonly property string result: view.passphraseResult || ""
     property bool capturing: false
+    // The combination that was refused last (it belongs to a shortcut of the app).
+    property string refused: ""
 
     spacing: Theme.s3
     function closePopups() {
@@ -70,6 +72,7 @@ ColumnLayout {
             text: root.capturing ? App.tr("dialog-cancel", App.revision) : App.tr("lock-shortcut-change", App.revision)
             onClicked: {
                 root.capturing = !root.capturing
+                root.refused = ""
                 if (root.capturing)
                     capture.forceActiveFocus()
             }
@@ -90,12 +93,25 @@ ColumnLayout {
             const m = event.modifiers
             const s = PanicKeys.sequenceOf(event.key, (m & Qt.ControlModifier) !== 0,
                 (m & Qt.AltModifier) !== 0, (m & Qt.ShiftModifier) !== 0, (m & Qt.MetaModifier) !== 0)
+            if (PanicKeys.isReserved(s)) {
+                root.refused = s
+                return
+            }
             if (s !== "") {
+                root.refused = ""
                 Privacy.setShortcut(s)
                 root.capturing = false
                 change.forceActiveFocus()
             }
         }
+    }
+    Txt {
+        objectName: "shortcutRefused"
+        visible: root.refused !== ""
+        text: App.trArgs("lock-shortcut-reserved", JSON.stringify({ keys: root.refused }), App.revision)
+        color: Theme.danger
+        Layout.fillWidth: true
+        Accessible.role: Accessible.AlertMessage
     }
     Txt {
         text: App.tr("lock-shortcut-hint", App.revision)

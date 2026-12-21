@@ -27,6 +27,7 @@ const SETTING_KEYS: &[&str] = &[
     "fontScale",
     "compact",
     "showAbbr",
+    "formatBar",
     "split",
     "splitRatio",
     "sendMode",

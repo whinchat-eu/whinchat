@@ -274,6 +274,7 @@ impl State {
         self.mx.thumbs.retain(|k, _| !k.starts_with(&prefix));
         self.mx.order.retain(|k| !k.starts_with(&prefix));
         self.mx.thumbs_revision += 1;
+        self.forget_media(Some(account));
     }
 
     /// The panic lock: every preview picture and the people found for a mention are dropped.
@@ -281,6 +282,7 @@ impl State {
         self.mx.thumbs.clear();
         self.mx.order.clear();
         self.mx.thumbs_revision += 1;
+        self.forget_media(None);
         self.people_clear();
     }
 

@@ -13,8 +13,8 @@ use serde_json::Value;
 use whinchat_protocol::content::kind_of;
 use whinchat_protocol::{
     AccountId, Attachment, AttachmentId, ConnectionState, Conversation, ConversationId,
-    ConversationKind, Error, ErrorKind, Mention, Message, MessageId, Presence, Reaction, ReplyRef,
-    Sender, sanitize_filename,
+    ConversationKind, Error, ErrorKind, Mention, Message, MessageId, Poll, PollOption, Presence,
+    Reaction, ReplyRef, Sender, sanitize_filename,
 };
 
 /// The `@type` of an object, `""` when it has none.
@@ -42,8 +42,17 @@ pub enum AuthState {
     /// TDLib before 1.8.6 asks for the database key as a separate step.
     WaitEncryptionKey,
     WaitPhone,
-    WaitCode,
-    WaitPassword,
+    /// `timeout`: seconds until Telegram allows another code (0: unknown).
+    /// `serial` tells two states apart that look alike (a code sent again);
+    /// the engine numbers them, [`auth_state`] leaves it 0.
+    WaitCode {
+        timeout: u32,
+        serial: u64,
+    },
+    /// `hint`: the hint the person set for the password (made safe).
+    WaitPassword {
+        hint: String,
+    },
     /// A step this backend does not offer (an e-mail code, a registration, a
     /// confirmation on another device); the text says which, in English.
     Unsupported(&'static str),
@@ -67,14 +76,41 @@ impl AuthState {
     }
 }
 
+/// The longest wait for a new code that is believed (a day).
+const MAX_CODE_TIMEOUT: u64 = 86_400;
+
+/// The longest flood wait that is believed (30 days).
+const MAX_FLOOD_WAIT: u64 = 86_400 * 30;
+
+/// The longest password hint shown, in characters.
+const MAX_HINT_CHARS: usize = 128;
+
+/// A password hint as plain text: no control or bidirectional characters, cut
+/// short. It is the person's own text; it is shown, never logged.
+pub fn clean_hint(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .take(MAX_HINT_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// The state in an `updateAuthorizationState` (`authorization_state`).
 pub fn auth_state(v: &Value) -> AuthState {
     match kind(v) {
         "authorizationStateWaitTdlibParameters" => AuthState::WaitParameters,
         "authorizationStateWaitEncryptionKey" => AuthState::WaitEncryptionKey,
         "authorizationStateWaitPhoneNumber" => AuthState::WaitPhone,
-        "authorizationStateWaitCode" => AuthState::WaitCode,
-        "authorizationStateWaitPassword" => AuthState::WaitPassword,
+        "authorizationStateWaitCode" => AuthState::WaitCode {
+            timeout: v["code_info"]["timeout"]
+                .as_u64()
+                .map_or(0, |t| u32::try_from(t.min(MAX_CODE_TIMEOUT)).unwrap_or(0)),
+            serial: 0,
+        },
+        "authorizationStateWaitPassword" => AuthState::WaitPassword {
+            hint: clean_hint(v["password_hint"].as_str().unwrap_or("")),
+        },
         "authorizationStateWaitEmailAddress" | "authorizationStateWaitEmailCode" => {
             AuthState::Unsupported(
                 "Telegram asked for an e-mail sign-in step, which is not supported",
@@ -117,20 +153,28 @@ pub fn td_error(v: &Value) -> Error {
         .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
         .collect();
     let tag = if tag.len() >= 3 { tag } else { String::new() };
+    // TDLib words a flood wait three ways: `FLOOD_WAIT_<n>`, the text
+    // `Too Many Requests: retry after <n>` (code 429) and a `retry_after` field.
     let wait = tag
         .strip_prefix("FLOOD_WAIT_")
         .or_else(|| tag.strip_prefix("SLOWMODE_WAIT_"))
-        .and_then(|s| s.parse::<u64>().ok());
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| {
+            raw.split_once("retry after ")
+                .and_then(|(_, n)| n.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        })
+        .or_else(|| v["retry_after"].as_u64())
+        .map(|s| s.min(MAX_FLOOD_WAIT));
     let starts = |p: &[&str]| p.iter().any(|p| tag.starts_with(p));
-    let kind = if wait.is_some() || code == 420 || code == 429 {
+    let kind = if wait.is_some()
+        || code == 420
+        || code == 429
+        || starts(&["PHONE_PASSWORD_FLOOD", "PHONE_NUMBER_FLOOD"])
+    {
         ErrorKind::RateLimited
     } else if starts(&["PHONE_CODE_EXPIRED", "CODE_EXPIRED"]) {
         ErrorKind::SignInExpired
-    } else if starts(&[
-        "PHONE_NUMBER_BANNED",
-        "USER_DEACTIVATED",
-        "PHONE_NUMBER_FLOOD",
-    ]) {
+    } else if starts(&["PHONE_NUMBER_BANNED", "USER_DEACTIVATED"]) {
         ErrorKind::SignInBlocked
     } else if starts(&["PHONE_", "PASSWORD_", "CODE_", "API_ID_", "SMS_"]) {
         ErrorKind::InvalidInput
@@ -217,12 +261,41 @@ pub fn formatted(v: &Value) -> (String, Vec<Mention>) {
             });
         }
     }
+    // With formatting entities the text is shown as source syntax; the mentions are found
+    // again in it.
+    if let Some(entities) = v["entities"].as_array()
+        && let Some(source) = crate::rich::source_of(&text, entities)
+    {
+        let mentions = crate::rich::relocate(&source, &text, &mentions);
+        return (source, mentions);
+    }
     (text, mentions)
 }
 
 /// The `formattedText` that sends `text` with `mentions`; `None` when a
 /// mention does not fit the text or its user id is not a Telegram user id.
+#[cfg(any(test, fuzzing))]
 pub fn to_formatted(text: &str, mentions: &[Mention]) -> Option<Value> {
+    to_formatted_message(&whinchat_protocol::OutgoingMessage {
+        text: text.to_string(),
+        mentions: mentions.to_vec(),
+        ..Default::default()
+    })
+    .ok()
+}
+
+/// As [`to_formatted`], for a message that may carry formatting.
+pub fn to_formatted_message(
+    msg: &whinchat_protocol::OutgoingMessage,
+) -> Result<Value, crate::rich::Refused> {
+    if let Some(doc) = &msg.format {
+        return crate::rich::formatted(doc);
+    }
+    mentions_formatted(msg).ok_or(crate::rich::Refused::Mention)
+}
+
+fn mentions_formatted(msg: &whinchat_protocol::OutgoingMessage) -> Option<Value> {
+    let (text, mentions) = (msg.text.as_str(), msg.mentions.as_slice());
     if mentions.len() > MAX_MENTIONS {
         return None;
     }
@@ -294,15 +367,65 @@ pub fn content(c: &Value) -> (String, Vec<Mention>, Vec<String>) {
         }
         "messageLocation" | "messageVenue" => ("[Location]".into(), Vec::new(), Vec::new()),
         "messageContact" => ("[Contact]".into(), Vec::new(), Vec::new()),
-        "messagePoll" => {
-            let q = c["poll"]["question"]["text"]
-                .as_str()
-                .or_else(|| c["poll"]["question"].as_str())
-                .unwrap_or("");
-            (format!("[Poll] {q}"), Vec::new(), Vec::new())
-        }
+        "messagePoll" => (
+            format!("[Poll] {}", text_of(&c["poll"]["question"])),
+            Vec::new(),
+            Vec::new(),
+        ),
         _ => ("[Unsupported message]".into(), Vec::new(), Vec::new()),
     }
+}
+
+/// A text that is a plain string (TDLib before 1.8.46) or a `formattedText`.
+fn text_of(v: &Value) -> &str {
+    v["text"].as_str().or_else(|| v.as_str()).unwrap_or("")
+}
+
+/// The most options of a poll read from TDLib.
+const MAX_POLL_OPTIONS: usize = 20;
+/// The longest question or option read, in characters.
+const MAX_POLL_TEXT: usize = 1_000;
+
+fn clip(s: &str) -> String {
+    s.chars().take(MAX_POLL_TEXT).collect()
+}
+
+/// A TDLib `poll` object as a [`Poll`]. The options are named by their position (what
+/// `setPollAnswer` takes). `None` for a poll without question or options.
+pub fn poll(p: &Value) -> Option<Poll> {
+    let question = clip(text_of(&p["question"]));
+    let options: Vec<PollOption> = p["options"]
+        .as_array()?
+        .iter()
+        .take(MAX_POLL_OPTIONS)
+        .enumerate()
+        .map(|(i, o)| PollOption {
+            id: i.to_string(),
+            text: clip(text_of(&o["text"])),
+            votes: num(&o["voter_count"])
+                .map_or(0, |n| u32::try_from(n.max(0)).unwrap_or(u32::MAX)),
+            mine: o["is_chosen"].as_bool().unwrap_or(false),
+        })
+        .collect();
+    if question.trim().is_empty() || options.is_empty() {
+        return None;
+    }
+    Some(Poll {
+        question,
+        options,
+        multiple: kind(&p["type"]) == "pollTypeRegular"
+            && p["type"]["allow_multiple_answers"]
+                .as_bool()
+                .unwrap_or(false),
+        closed: p["is_closed"].as_bool().unwrap_or(false),
+    })
+}
+
+/// The id TDLib gives a poll (what `updatePoll` names it by).
+pub fn poll_id(content: &Value) -> Option<i64> {
+    (kind(content) == "messagePoll")
+        .then(|| num(&content["poll"]["id"]))
+        .flatten()
 }
 
 /// The file a message carries, as TDLib describes it: the `file` objects of
@@ -478,6 +601,11 @@ pub fn message(
     let chat = num(&m["chat_id"])?;
     let (user, sender_chat) = sender_ids(&m["sender_id"]);
     let (text, mentions, _) = content(&m["content"]);
+    let poll = (kind(&m["content"]) == "messagePoll")
+        .then(|| poll(&m["content"]["poll"]))
+        .flatten();
+    // A poll shows as its card; the text is the question.
+    let text = poll.as_ref().map_or(text, |p| p.question.clone());
     let attachment_info: Vec<Attachment> = media(&m["content"])
         .map(|f| Attachment {
             id: attachment_id(id),
@@ -506,6 +634,13 @@ pub fn message(
             preview: None,
         })
     };
+    // Telegram's own data: a mention entity naming the signed-in user, or the flag TDLib
+    // sets on a message that mentions the user by `@username`. Never the plain text.
+    let mentions_me = me.is_some_and(|me| {
+        mentions
+            .iter()
+            .any(|x| x.account_or_user_id.0.parse::<i64>().ok() == Some(me))
+    }) || m["contains_unread_mention"].as_bool().unwrap_or(false);
     Some(Message {
         id: MessageId(id.to_string()),
         conversation: ConversationId(chat.to_string()),
@@ -525,6 +660,9 @@ pub fn message(
         deleted: false,
         reply_to: reply,
         mentions,
+        mentions_me,
+        poll,
+        ..Message::default()
     })
 }
 
@@ -558,8 +696,18 @@ pub fn conversation(chat: &Value, me: Option<i64>) -> Option<Conversation> {
             .and_then(|d| d.checked_mul(1000)),
         preview,
         muted: num(&chat["notification_settings"]["mute_for"]).is_some_and(|m| m > 0),
-        unread: u32::try_from(num(&chat["unread_count"]).unwrap_or(0).max(0)).unwrap_or(u32::MAX),
+        unread: unread_count(chat),
     })
+}
+
+/// The unread messages of a chat; a chat the person marked as unread counts at least one.
+pub fn unread_count(chat: &Value) -> u32 {
+    let n = u32::try_from(num(&chat["unread_count"]).unwrap_or(0).max(0)).unwrap_or(u32::MAX);
+    if chat["is_marked_as_unread"].as_bool().unwrap_or(false) {
+        n.max(1)
+    } else {
+        n
+    }
 }
 
 /// A user's display name: first and last name, else the user name.
@@ -709,6 +857,43 @@ mod tests {
                 mine: true
             }]
         );
+    }
+
+    #[test]
+    fn a_mention_of_the_signed_in_user_is_flagged_from_service_data_only() {
+        let with = |entities: Value, flag: Option<bool>, text: &str| {
+            let mut m = json!({
+                "@type": "message", "id": 1, "chat_id": 99, "date": 1_700_000_000,
+                "sender_id": {"@type": "messageSenderUser", "user_id": 7},
+                "content": {"@type": "messageText", "text": {"@type": "formattedText",
+                    "text": text, "entities": entities}}
+            });
+            if let Some(f) = flag {
+                m["contains_unread_mention"] = json!(f);
+            }
+            message(&m, Some(1000), &names).unwrap().mentions_me
+        };
+        let by = |user: i64, len: i64| {
+            json!([{"offset": 3, "length": len, "type":
+                {"@type": "textEntityTypeMentionName", "user_id": user}}])
+        };
+        assert!(with(by(1000, 5), None, "hi @Anna"));
+        assert!(!with(by(2000, 5), None, "hi @Anna"));
+        // TDLib's own flag for a mention by `@username`.
+        assert!(with(json!([]), Some(true), "hi @anna"));
+        assert!(!with(json!([]), Some(false), "hi @anna"));
+        // The text alone is no reason.
+        assert!(!with(json!([]), None, "hi @1000 and Anna"));
+        // Hostile: a user id that is no number, an entity out of range.
+        assert!(!with(
+            json!([{"offset": 99, "length": 5, "type": {"@type": "textEntityTypeMentionName", "user_id": "x"}}]),
+            None,
+            "hi"
+        ));
+        // Without an own id only the flag counts.
+        let m = json!({"id": 1, "chat_id": 9, "content": {"@type": "messageText",
+            "text": {"text": "x", "entities": by(1000, 1)}}});
+        assert!(!message(&m, None, &names).unwrap().mentions_me);
     }
 
     #[test]
@@ -905,11 +1090,86 @@ mod tests {
     }
 
     #[test]
+    fn real_tdlib_wordings_of_flood_waits_and_wrong_inputs() {
+        let wait = |v: Value| td_error(&v);
+        // The text TDLib uses for a flood wait, with and without the field.
+        let e = wait(
+            json!({"@type": "error", "code": 429, "message": "Too Many Requests: retry after 17"}),
+        );
+        assert_eq!(e.kind(), ErrorKind::RateLimited);
+        assert!(e.message().contains("17 seconds"), "{}", e.message());
+        let e = wait(
+            json!({"@type": "error", "code": 429, "message": "Too Many Requests", "retry_after": 9}),
+        );
+        assert!(e.message().contains("9 seconds"));
+        // A huge or hostile value is capped, not trusted.
+        let e = wait(
+            json!({"@type": "error", "code": 429, "message": "retry after 99999999999999999999"}),
+        );
+        assert_eq!(e.kind(), ErrorKind::RateLimited);
+        assert_eq!(
+            wait(json!({"code": 400, "message": "PHONE_CODE_INVALID"})).kind(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            wait(json!({"code": 400, "message": "PASSWORD_HASH_INVALID"})).kind(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            wait(json!({"code": 400, "message": "PHONE_PASSWORD_FLOOD"})).kind(),
+            ErrorKind::RateLimited
+        );
+    }
+
+    #[test]
+    fn code_timeout_and_password_hint_are_read_and_made_safe() {
+        let code = auth_state(&json!({"@type": "authorizationStateWaitCode",
+            "code_info": {"phone_number": "x", "timeout": 60}}));
+        assert_eq!(
+            code,
+            AuthState::WaitCode {
+                timeout: 60,
+                serial: 0
+            }
+        );
+        let huge = auth_state(&json!({"@type": "authorizationStateWaitCode",
+            "code_info": {"timeout": u64::MAX}}));
+        assert_eq!(
+            huge,
+            AuthState::WaitCode {
+                timeout: 86_400,
+                serial: 0
+            }
+        );
+        let hint = auth_state(&json!({"@type": "authorizationStateWaitPassword",
+            "password_hint": format!("pet\u{202e}name\n{}", "x".repeat(500))}));
+        let AuthState::WaitPassword { hint } = hint else {
+            panic!("not a password state");
+        };
+        assert!(
+            hint.starts_with("petnamex") && hint.chars().count() <= 128,
+            "{hint}"
+        );
+        assert_eq!(clean_hint("  \t "), "");
+    }
+
+    #[test]
     fn the_authorization_states_map() {
         let s = |t: &str| auth_state(&json!({"@type": t}));
         assert_eq!(s("authorizationStateWaitPhoneNumber"), AuthState::WaitPhone);
-        assert_eq!(s("authorizationStateWaitCode"), AuthState::WaitCode);
-        assert_eq!(s("authorizationStateWaitPassword"), AuthState::WaitPassword);
+        assert_eq!(
+            s("authorizationStateWaitCode"),
+            AuthState::WaitCode {
+                timeout: 0,
+                serial: 0
+            }
+        );
+        assert_eq!(
+            s("authorizationStateWaitPassword"),
+            AuthState::WaitPassword {
+                hint: String::new()
+            }
+        );
         assert_eq!(s("authorizationStateReady"), AuthState::Ready);
         assert!(matches!(
             s("authorizationStateWaitRegistration"),
@@ -920,6 +1180,92 @@ mod tests {
             AuthState::Unsupported(_)
         ));
         assert_eq!(s("something new"), AuthState::Unknown);
-        assert!(AuthState::WaitCode.is_settled() && !AuthState::WaitParameters.is_settled());
+        assert!(
+            AuthState::WaitCode {
+                timeout: 0,
+                serial: 0
+            }
+            .is_settled()
+                && !AuthState::WaitParameters.is_settled()
+        );
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hostile_polls_are_bounded_or_refused() {
+        let many: Vec<Value> = (0..500)
+            .map(|i| json!({"text": format!("o{i}"), "voter_count": -5, "is_chosen": "yes"}))
+            .collect();
+        let p = poll(&json!({"question": "x".repeat(50_000), "options": many,
+            "type": {"@type": "pollTypeRegular", "allow_multiple_answers": 1}}))
+        .unwrap();
+        assert_eq!(p.options.len(), MAX_POLL_OPTIONS);
+        assert_eq!(p.question.chars().count(), MAX_POLL_TEXT);
+        assert!(p.options.iter().all(|o| o.votes == 0 && !o.mine));
+        assert!(!p.multiple, "only a real boolean counts");
+        let big =
+            poll(&json!({"question": "q", "options": [{"text": "a", "voter_count": u64::MAX}]}));
+        assert_eq!(big.unwrap().options[0].votes, 0);
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({"question": "q"}),
+            json!({"question": "q", "options": []}),
+            json!({"question": "", "options": [{"text": "a"}]}),
+            json!({"question": "q", "options": "abc"}),
+        ] {
+            assert!(poll(&bad).is_none(), "{bad}");
+        }
+        assert_eq!(
+            poll_id(&json!({"@type": "messagePoll", "poll": {"id": "77"}})),
+            Some(77)
+        );
+        assert_eq!(
+            poll_id(&json!({"@type": "messageText", "poll": {"id": 7}})),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reactions_are_read_from_both_shapes_and_odd_entries_are_skipped() {
+        let new = json!({"reactions": {"reactions": [
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "👍"}, "total_count": 3, "is_chosen": true},
+            {"type": {"@type": "reactionTypeCustomEmoji", "custom_emoji_id": "5"}, "total_count": 2},
+            {"type": {"@type": "reactionTypeEmoji"}, "total_count": 1},
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "🎉"}, "total_count": -4},
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "😀"}, "total_count": u64::MAX},
+        ]}});
+        let got: Vec<_> = reactions(&new)
+            .into_iter()
+            .map(|r| (r.emoji, r.count, r.mine))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("👍".to_string(), 3, true),
+                ("😀".to_string(), u32::MAX, false)
+            ]
+        );
+        let old = json!({"reactions": [{"reaction": "❤", "total_count": 1}]});
+        assert_eq!(reactions(&old)[0].emoji, "❤");
+        for odd in [
+            json!(null),
+            json!([]),
+            json!({"reactions": "x"}),
+            json!({"reactions": {"reactions": 5}}),
+        ] {
+            assert!(reactions(&odd).is_empty(), "{odd}");
+        }
     }
 }

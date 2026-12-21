@@ -245,6 +245,48 @@ async fn an_import_without_a_place_for_the_backup_is_refused() {
     assert_eq!(placeholders(&h), serde_json::json!([]));
 }
 
+/// A write that fails (a directory sits where the file should be) is an error, not "applied".
+async fn a_failing_write_is_reported_and_changes_nothing(which: &str) {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start_with(&format!("io-wfail-{which}"), &factory, |c, dir| {
+        std::fs::create_dir_all(dir.join("blocked")).unwrap();
+        if which == "store" {
+            c.paths.store = Some(dir.join("blocked"));
+        } else {
+            c.paths.settings = Some(dir.join("blocked"));
+        }
+    });
+    h.ready(&["p1"]).await;
+    h.send(Command::PreviewImport(file(&h.dir, "in.json", IMPORT)));
+    until_state(&h, "preview").await;
+    h.send(Command::ApplyImport);
+    assert_eq!(until_state(&h, "failed").await["error"], "write");
+    assert_eq!(h.core.snapshot().theme, "system", "nothing was applied");
+    assert_eq!(placeholders(&h), serde_json::json!([]));
+    assert!(
+        h.dir.join("settings-backup.json").exists(),
+        "the way back is kept"
+    );
+    // Whatever store file there is holds no placeholder of the import.
+    let stored = h.dir.join("gui-accounts.json");
+    if which == "settings" && stored.exists() {
+        assert_eq!(
+            read_json(&stored)["accounts"].as_array().map(Vec::len),
+            Some(1)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_store_that_cannot_be_written_fails_the_import() {
+    a_failing_write_is_reported_and_changes_nothing("store").await;
+}
+
+#[tokio::test]
+async fn settings_that_cannot_be_written_fail_the_import_and_the_store_goes_back() {
+    a_failing_write_is_reported_and_changes_nothing("settings").await;
+}
+
 #[tokio::test]
 async fn a_sign_in_fills_the_placeholder_it_was_started_for() {
     let factory = FakeFactory::new(&[]);

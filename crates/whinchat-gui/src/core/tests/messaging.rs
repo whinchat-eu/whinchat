@@ -144,6 +144,77 @@ async fn what_the_backend_cannot_carry_is_left_out_and_the_text_still_goes() {
     .await;
 }
 
+fn rich(bold_only: bool) -> Capabilities {
+    Capabilities {
+        rich_text: if bold_only {
+            whinchat_protocol::RichText {
+                bold: true,
+                ..whinchat_protocol::RichText::default()
+            }
+        } else {
+            whinchat_protocol::RichText::all()
+        },
+        ..caps()
+    }
+}
+
+#[tokio::test]
+async fn a_backend_with_formatting_gets_the_document_and_the_rest_as_text() {
+    let h = start("msg-rich", &factory_with(rich(true)));
+    let f = open(&h).await;
+    h.send(cmd_send("**bold** and ~~gone~~", "", "[]"));
+    until_ok("call", || {
+        f.calls()
+            .iter()
+            .any(|c| c == "send_with c1 reply=- mentions= bold and ~~gone~~")
+    })
+    .await;
+    // The document keeps the formatting the backend shows; the rest is already text in it.
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| c == "format c1 **bold** and \\~\\~gone\\~\\~"),
+        "{:?}",
+        f.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_backend_without_formatting_gets_the_marks_as_plain_text() {
+    let h = start("msg-notrich", &factory_with(caps()));
+    let f = open(&h).await;
+    h.send(cmd_send("**bold** <u>u</u>", "", "[]"));
+    until_ok("call", || {
+        f.calls()
+            .iter()
+            .any(|c| c == "send_with c1 reply=- mentions= **bold** u")
+    })
+    .await;
+    assert!(!f.calls().iter().any(|c| c.starts_with("format ")));
+}
+
+#[tokio::test]
+async fn an_edit_carries_the_formatting_too() {
+    let h = start("msg-rich-edit", &factory_with(rich(false)));
+    let f = open(&h).await;
+    h.send(Command::Message(MessageCommand::Edit {
+        account: ACCT.into(),
+        conversation: "c1".into(),
+        message: "m2".into(),
+        text: "now **bold**".into(),
+        picked_json: "[]".into(),
+    }));
+    until_ok("edit", || {
+        f.calls().iter().any(|c| c == "format c1 m2 now **bold**")
+    })
+    .await;
+    assert!(
+        f.calls()
+            .iter()
+            .any(|c| c.starts_with("edit c1 m2 now bold"))
+    );
+}
+
 #[tokio::test]
 async fn own_messages_can_be_edited_and_deleted_foreign_ones_cannot() {
     let h = start("msg-edit", &factory_with(caps()));
@@ -602,4 +673,60 @@ async fn quotes_in_the_history_become_rows() {
     let a = json(&r.attachments_json);
     assert!(!a[0]["name"].as_str().unwrap().contains('/'));
     assert_eq!(a[1]["thumb"], true);
+}
+
+#[tokio::test]
+async fn a_poll_a_voice_note_and_a_bare_file_are_not_edited() {
+    let factory = factory_with(caps());
+    let setup = factory.setup.lock().unwrap().take().unwrap();
+    *factory.setup.lock().unwrap() = Some(Box::new(move |f: &Fake| {
+        setup(f);
+        let mut list = f.history.lock().unwrap();
+        let c1 = list.get_mut("c1").unwrap();
+        let mut poll = msg("c1", "m5", "", true, 50);
+        poll.poll = Some(whinchat_protocol::Poll {
+            question: "Lunch?".into(),
+            ..Default::default()
+        });
+        let mut voice = msg("c1", "m6", "", true, 60);
+        voice.attachment_info = vec![Attachment {
+            kind: AttachmentKind::Audio,
+            mime: "audio/ogg".into(),
+            ..file("v1", "voice.ogg", 900, false)
+        }];
+        let mut bare = msg("c1", "m7", "", true, 70);
+        bare.attachment_info = vec![file("b1", "report.pdf", 900, false)];
+        c1.extend([poll, voice, bare]);
+    }));
+    let h = start("msg-edit-kinds", &factory);
+    h.ready(&["p1"]).await;
+    let f = h.factory.fake("p1");
+    h.select(ACCT, "c1");
+    until_ok("history", || h.core.message_rows().len() == 6).await;
+    for id in ["m5", "m6", "m7"] {
+        assert_eq!(
+            h.core.text_for_edit(ACCT, "c1", id),
+            "",
+            "{id} has no text to edit"
+        );
+        let convo = json(&row(&h, id).unwrap().convo_json);
+        assert_eq!(convo["editable"], false, "{id}");
+        h.send(Command::Message(MessageCommand::Edit {
+            account: ACCT.into(),
+            conversation: "c1".into(),
+            message: id.into(),
+            text: "x".into(),
+            picked_json: "[]".into(),
+        }));
+    }
+    // A text message of ours still is.
+    assert!(h.core.text_for_edit(ACCT, "c1", "m2").contains("two"));
+    assert_eq!(row(&h, "m2").unwrap().convo_json, "");
+    h.idle().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !f.calls().iter().any(|c| c.starts_with("edit")),
+        "{:?}",
+        f.calls()
+    );
 }

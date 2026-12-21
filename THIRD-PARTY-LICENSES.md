@@ -149,6 +149,9 @@ The encrypted message cache uses these crates, all permissive licences (checked 
 - `getrandom` (MIT OR Apache-2.0): random keys and nonces from the system
 - `pbkdf2` (MIT OR Apache-2.0) with `hmac` (MIT OR Apache-2.0): the salted hash of the optional
   lock passphrase (`docs/privacy-features.md`)
+- `hkdf` (MIT OR Apache-2.0) with `hmac`, `sha2` and `chacha20poly1305` (above): the encrypted
+  settings file, age v1 passphrase mode written in `core/agefile.rs` (`docs/backup.md`); scrypt is
+  written on top of `pbkdf2`, no further package
 - `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
   backends use): the data key is kept in the system keyring
 
@@ -184,6 +187,9 @@ the permissive alternative named here is the one used:
   in the decoder process only
 - `html5ever` (MIT OR Apache-2.0) with `markup5ever` and its helpers: the HTML
   tokenizer for link previews, in the decoder process only
+- `rusty-opus` (BSD-3-Clause): the Opus codec (decoder and encoder) of voice messages, in the
+  decoder process only; a pure Rust implementation of RFC 6716, no dependencies. See
+  `docs/media.md` for why it was chosen and what to know about it.
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
 
 ## Plugin runtime (Rust crates, EXPERIMENTAL feature)

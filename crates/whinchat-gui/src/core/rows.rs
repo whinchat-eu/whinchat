@@ -277,6 +277,8 @@ pub struct ConvRow {
     pub level: String,
     /// What the row shows may be out of date: the account's process does not run.
     pub stale: bool,
+    /// The person marked the conversation as unread: a dot until it is opened.
+    pub marked_unread: bool,
 }
 
 impl Row for ConvRow {
@@ -295,6 +297,7 @@ impl Row for ConvRow {
         "accountName",
         "level",
         "stale",
+        "markedUnread",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -312,6 +315,7 @@ impl Row for ConvRow {
             11 => s(&self.account_name),
             12 => s(&self.level),
             13 => Cell::Bool(self.stale),
+            14 => Cell::Bool(self.marked_unread),
             _ => Cell::Str(String::new()),
         }
     }
@@ -345,6 +349,9 @@ pub struct MsgRow {
     pub mentions_json: String,
     /// `{"state","hash","outside","signature",...}` of an `OpenPGP` message, `""` for none.
     pub pgp_json: String,
+    /// `{"mentionsMe","threadRoot","replies","poll"}` of a message with conversation features,
+    /// `""` for a plain one.
+    pub convo_json: String,
 }
 
 impl Row for MsgRow {
@@ -367,6 +374,7 @@ impl Row for MsgRow {
         "attachmentsJson",
         "mentionsJson",
         "pgpJson",
+        "convoJson",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -388,6 +396,7 @@ impl Row for MsgRow {
             15 => s(&self.attachments_json),
             16 => s(&self.mentions_json),
             17 => s(&self.pgp_json),
+            18 => s(&self.convo_json),
             _ => Cell::Str(String::new()),
         }
     }
@@ -574,12 +583,17 @@ mod tests {
             key: "k".into(),
             unread: 3,
             muted: true,
+            marked_unread: true,
             ..ConvRow::default()
         };
         assert_eq!(ConvRow::ROLES[0], "key");
         assert_eq!(c.cell(0), Cell::Str("k".into()));
         assert_eq!(c.cell(7), Cell::Int(3));
         assert_eq!(c.cell(8), Cell::Bool(true));
+        assert_eq!(
+            (ConvRow::ROLES[14], c.cell(14)),
+            ("markedUnread", Cell::Bool(true))
+        );
         assert_eq!(c.id(), "k");
         assert_eq!(
             TrafficRow {
@@ -591,8 +605,8 @@ mod tests {
         );
         for (roles, cells) in [
             (AccountRow::ROLES.len(), 33),
-            (ConvRow::ROLES.len(), 14),
-            (MsgRow::ROLES.len(), 18),
+            (ConvRow::ROLES.len(), 15),
+            (MsgRow::ROLES.len(), 19),
             (TrafficRow::ROLES.len(), 10),
             (SheetRow::ROLES.len(), 6),
             (AreaRow::ROLES.len(), 4),

@@ -122,6 +122,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "draftOf"]
         fn draft_of(self: &Messaging, account_id: &QString, conv_id: &QString) -> QString;
+        /// `{"html","plain","lost":[{"kind","count"}],"formatted"}`: the text as the backend of
+        /// the account will get it (see `docs/formatting.md`).
+        #[qinvokable]
+        #[cxx_name = "formatPreview"]
+        fn format_preview(self: &Messaging, account_id: &QString, text: &QString) -> QString;
         #[qinvokable]
         #[cxx_name = "textForEdit"]
         fn text_for_edit(
@@ -347,6 +352,12 @@ impl qobject::Messaging {
     pub fn draft_of(&self, account_id: &QString, conv_id: &QString) -> QString {
         super::core().map_or_else(QString::default, |c| {
             q(&c.draft_of(&s(account_id), &s(conv_id)))
+        })
+    }
+
+    pub fn format_preview(&self, account_id: &QString, text: &QString) -> QString {
+        super::core().map_or_else(QString::default, |c| {
+            q(&c.format_preview(&s(account_id), &s(text)))
         })
     }
 

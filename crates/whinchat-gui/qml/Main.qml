@@ -15,7 +15,10 @@ ApplicationWindow {
     readonly property bool splitActive: App.split && width >= Theme.splitBelow && !showSignIn
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
-        || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible
+        || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
+        || spaceRooms.visible || personVerify.visible || members.visible || view0.dialogOpen || view1.dialogOpen
+    readonly property alias pane0: view0
+    readonly property alias spaceRoomsDialog: spaceRooms
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -35,6 +38,7 @@ ApplicationWindow {
         App.init()
         Privacy.init()
         Notifications.init()
+        Comfort.init()
         Calendar.init()
         Contacts.init()
         Focus.init()
@@ -42,21 +46,36 @@ ApplicationWindow {
         Pgp.init()
         LinkPreviews.init()
         CrashReports.init()
+        Media.init()
         CrashReports.setQtVersion(Qt.version)
         Scheduler.init()
         Rules.init()
         Ai.init()
-        Notifications.windowActive(inUse)
+        Windows.init()
+        Messaging.init()
+        Convo.init()
+        Notifications.windowActive(appInUse)
     }
 
     // The window is shown and the person works in it: no notification for what is open.
     readonly property bool inUse: active && visible
-    onInUseChanged: Notifications.windowActive(inUse)
-    // Closing leaves the program in the tray when that is chosen and there is a tray.
+    // Also a chat window of its own counts (docs/windows.md).
+    readonly property bool appInUse: inUse || Windows.focused > 0
+    onAppInUseChanged: Notifications.windowActive(appInUse)
+    // The main window is the one worked in: no chat window is (id 0 says so to the core).
+    onActiveChanged: if (active) Windows.setWindowFocus(0, true)
+    // Closing leaves the program in the tray when that is chosen and there is a tray. Without
+    // it the program ends, also while chat windows of their own are open (they come back at
+    // the next start when that is chosen).
     onClosing: close => {
         if (Notifications.keepInTray) {
             close.accepted = false
+            // A recording does not go on in a window nobody sees.
+            Media.recordCancel()
             win.hide()
+        } else {
+            Windows.beginQuit()
+            Qt.quit()
         }
     }
     // A click on a notification or on the tray icon.
@@ -76,6 +95,7 @@ ApplicationWindow {
             win.showFromTray()
         }
         function onQuitRequestChanged() {
+            Windows.beginQuit()
             Qt.quit()
         }
         // The tray icon went (or the choice was switched off) while the window is hidden in
@@ -111,6 +131,26 @@ ApplicationWindow {
     Binding { target: Theme; property: "themeText"; value: App.themeJson(Theme.themeId) }
     Binding { target: Util; property: "language"; value: App.language || "en" }
 
+    // ---- chats in windows of their own (docs/windows.md) ----
+    function chatWindowAt(i) {
+        return chatWins.instances.objectAt(i)
+    }
+    // A chat opens in a window of its own; one that has a window brings it to the front.
+    function openInWindow(accountId, convId) {
+        if (accountId !== "" && convId !== "")
+            Windows.open(accountId, convId)
+    }
+    // The conversation of the pane the person works in.
+    function detachCurrent() {
+        if (splitActive && App.focusedPane === 1) {
+            const o = Util.parseObject(App.second)
+            if (o)
+                openInWindow(o.accountId, o.convId)
+        } else {
+            openInWindow(App.currentAccountId, App.currentConvId)
+        }
+    }
+
     // Opens the settings on a page ("general", "accounts", "areas", "security", "privacy",
     // "connections"); `accountId` selects an account page or, for privacy, its data sheet.
     function openSettings(page, accountId) {
@@ -136,12 +176,27 @@ ApplicationWindow {
     function openQuickSwitcher(start) {
         switcher.show(start || "")
     }
+    // The file gallery and the picture viewer of the open conversation (`--view gallery|viewer`).
+    function openMediaGallery() {
+        view0.openGallery()
+    }
+    function openMediaViewer() {
+        pictureTimer.start()   // the history of the conversation has to be there first
+    }
+    Timer {
+        id: pictureTimer
+        interval: 700
+        onTriggered: view0.viewPicture("", "")
+    }
     // ---- reply later, bookmarks, snippets (local, see docs/quick-access.md) ----
     function openReplyLater() {
         laterView.open()
     }
     function openBookmarks() {
         bookmarksView.show()
+    }
+    function openMentions() {
+        mentionsView.show()
     }
     function markReplyLater(accountId, convId, messageId, title) {
         laterEditor.startMark(accountId, convId, messageId, title)
@@ -174,11 +229,13 @@ ApplicationWindow {
         case "later": openReplyLater(); break
         case "later-add": markCurrentReplyLater(); break
         case "bookmarks": openBookmarks(); break
+        case "mentions": openMentions(); break
         case "bookmark-add":
             if (App.currentKey !== "")
                 bookmarkMessage(App.currentAccountId, App.currentConvId, "", App.currentTitle, "", "", 0)
             break
         case "snippets": openSnippetPicker(); break
+        case "window": detachCurrent(); break
         case "search": chatOpen = false; sidebar.focusSearch(); break
         case "calendar": openCalendar(); break
         case "people": openQuickSwitcher("@"); break
@@ -212,7 +269,9 @@ ApplicationWindow {
     }
     // A conversation chosen in the list opens in the pane the person works in.
     function openConversation(accountId, convId) {
-        if (splitActive && App.focusedPane === 1) {
+        if (chatWins.windowOf(accountId, convId)) {
+            Windows.open(accountId, convId)
+        } else if (splitActive && App.focusedPane === 1) {
             App.selectSecond(accountId, convId)
         } else {
             App.selectConversation(accountId, convId)
@@ -221,6 +280,11 @@ ApplicationWindow {
     }
     // A search hit: the conversation opens in the first pane, scrolled to the message.
     function openMessage(accountId, convId, messageId) {
+        // shortcut: a chat in a window of its own is brought forward; the jump to the message is not made there
+        if (chatWins.windowOf(accountId, convId)) {
+            Windows.open(accountId, convId)
+            return
+        }
         App.openMessage(accountId, convId, messageId)
         chatOpen = true
     }
@@ -268,13 +332,19 @@ ApplicationWindow {
         laterView.close()
         laterEditor.close()
         bookmarksView.close()
+        mentionsView.close()
         bookmarkEditor.close()
         help.close()
         calendarDialog.close()
         settings.closePopups()
         security.close()
+        spaceRooms.close()
+        members.close()
+        personVerify.close()
         sidebar.closePopups()
         rail.closePopups()
+        view0.closeMedia()
+        view1.closeMedia()
     }
     // The panic lock: every dialog closes, the lock screen covers the window (LockScreen.qml).
     Connections {
@@ -283,6 +353,9 @@ ApplicationWindow {
             if (Privacy.locked) {
                 win.closePopups()
                 win.chatOpen = false
+                // No sound goes on behind the lock screen, and a microphone that is open closes.
+                Media.stop()
+                Media.recordCancel()
             }
         }
     }
@@ -303,7 +376,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: win.narrow && win.chatOpen && !win.showSignIn
+        enabled: win.narrow && win.chatOpen && !win.showSignIn && !win.modalOpen
         onActivated: win.chatOpen = false
     }
     // The shortcuts are fixed; docs/shortcuts.md and the help dialog list them.
@@ -334,6 +407,21 @@ ApplicationWindow {
         }
     }
     Shortcut {
+        sequence: "Ctrl+Shift+N"
+        enabled: !win.showSignIn && !win.modalOpen && (App.currentKey !== "" || (win.splitActive && App.focusedPane === 1))
+        onActivated: win.detachCurrent()
+    }
+    Shortcut {
+        sequences: ["Ctrl+Tab"]
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: chatWins.cycle(1)
+    }
+    Shortcut {
+        sequences: ["Ctrl+Shift+Tab", "Ctrl+Shift+Backtab"]
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: chatWins.cycle(-1)
+    }
+    Shortcut {
         sequence: "Ctrl+Shift+L"
         enabled: !win.showSignIn && !win.modalOpen && App.currentKey !== ""
         onActivated: win.markCurrentReplyLater()
@@ -342,6 +430,11 @@ ApplicationWindow {
         sequence: "Ctrl+Shift+B"
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: win.openBookmarks()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+M"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.openMentions()
     }
     Shortcut {
         sequence: "Ctrl+Shift+K"
@@ -458,6 +551,7 @@ ApplicationWindow {
                     onContactsRequested: win.openContacts()
                     onLaterRequested: win.openReplyLater()
                     onBookmarksRequested: win.openBookmarks()
+                    onMentionsRequested: win.openMentions()
                     onSettingsRequested: win.openSettings("general")
                 }
                 Sidebar {
@@ -468,15 +562,17 @@ ApplicationWindow {
                     Layout.preferredWidth: Theme.sidebarWidth
                     onChosen: (accountId, convId) => win.openConversation(accountId, convId)
                     onSplitRequested: (accountId, convId) => win.openInSplit(accountId, convId)
+                    onWindowRequested: (accountId, convId) => win.openInWindow(accountId, convId)
                     onMessageRequested: (accountId, convId, messageId) => win.openMessage(accountId, convId, messageId)
                     onLaterRequested: (accountId, convId, title) => win.markReplyLater(accountId, convId, "", title)
                     onAccountsRequested: id => win.openSettings("accounts", id)
                     onFocusSettingsRequested: win.openSettings("focus")
                     onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
+                    onSpaceRoomsRequested: (accountId, spaceId, name, invited) => spaceRooms.show(accountId, spaceId, name, invited)
                 }
                 Item {
                     id: panes
-                    visible: !win.narrow || win.chatOpen
+                    visible: (!win.narrow || win.chatOpen) && !(win.narrow && threadPanel.open)
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     property real dragRatio: -1
@@ -493,12 +589,14 @@ ApplicationWindow {
                         height: parent.height
                         width: win.splitActive ? Math.round(panes.width * panes.ratio) - Math.floor(divider.width / 2) : panes.width
                         onBackRequested: win.chatOpen = false
+                        onWindowRequested: (accountId, convId) => win.openInWindow(accountId, convId)
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
                         onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
                         onReplyLaterRequested: (accountId, convId, messageId, title) => win.markReplyLater(accountId, convId, messageId, title)
                         onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => win.bookmarkMessage(accountId, convId, messageId, title, text, sender, sentMs)
                         onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
+                        onThreadRequested: (accountId, convId, rootId) => Convo.threadOpen(accountId, convId, rootId)
                     }
                     // The divider: drag it, or focus it and press Left or Right.
                     Rectangle {
@@ -544,13 +642,22 @@ ApplicationWindow {
                         height: parent.height
                         width: panes.width - x
                         onCloseRequested: win.closeSplit()
+                        onWindowRequested: (accountId, convId) => win.openInWindow(accountId, convId)
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
                         onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
                         onReplyLaterRequested: (accountId, convId, messageId, title) => win.markReplyLater(accountId, convId, messageId, title)
                         onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => win.bookmarkMessage(accountId, convId, messageId, title, text, sender, sentMs)
                         onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
+                        onThreadRequested: (accountId, convId, rootId) => Convo.threadOpen(accountId, convId, rootId)
                     }
+                }
+                ThreadPanel {
+                    id: threadPanel
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: win.narrow ? parent.width : Theme.px(340)
+                    Layout.fillWidth: win.narrow
+                    onCloseRequested: Convo.threadClose()
                 }
             }
         }
@@ -564,6 +671,9 @@ ApplicationWindow {
     }
     SecurityDialog {
         id: security
+    }
+    SpaceRoomsDialog {
+        id: spaceRooms
     }
     MembersDialog {
         id: members
@@ -602,6 +712,10 @@ ApplicationWindow {
         onOpenRequested: (accountId, convId, messageId) => win.openTarget(accountId, convId, messageId)
         onEditRequested: (accountId, convId, messageId, title) => bookmarkEditor.start(accountId, convId, messageId, title, "", "", 0)
     }
+    MentionsView {
+        id: mentionsView
+        onOpenRequested: (accountId, convId, messageId) => win.openTarget(accountId, convId, messageId)
+    }
     BookmarkEditor {
         id: bookmarkEditor
     }
@@ -626,5 +740,17 @@ ApplicationWindow {
     }
     ScreenshotHook {
         window: win
+    }
+    // Last: the screenshot hook takes the first item of the window for the picture.
+    ChatWindows {
+        id: chatWins
+        host: win
+        onMainRequested: win.showFromTray()
+        onContactRequested: (accountId, name) => win.openContact(accountId, name, "")
+        onVerifyRequested: (accountId, personId) => win.openPersonVerification(accountId, personId)
+        onReattachRequested: (accountId, convId) => {
+            win.openConversation(accountId, convId)
+            win.showFromTray()
+        }
     }
 }

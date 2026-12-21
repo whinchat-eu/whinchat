@@ -63,7 +63,8 @@ async fn timed_requests_are_logged_without_their_query() {
         "{text}"
     );
     assert!(text.contains("status=200"), "{text}");
-    assert!(text.contains("new connection (TCP and TLS)"), "{text}");
+    // (Not asserted: the line of the new connection. The pool of the shared client may hand
+    // out a connection that a test running at the same time opened.)
     assert!(
         !text.contains("SECRET") && !text.contains("secret@"),
         "{text}"

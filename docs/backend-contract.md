@@ -71,8 +71,11 @@ Rules that hold for everything below:
 ## Message actions
 
 - `send_message_with(account, conversation, &OutgoingMessage { text, reply_to,
-  mentions })`. A plain message is routed to `send_message` by default. Flags:
-  `replies`, `mentions`.
+  mentions, format })`. A plain message is routed to `send_message` by default. Flags:
+  `replies`, `mentions`. `format` is the formatted text (`richtext::Document`) when the
+  message uses formatting; `text` and `mentions` then already hold the degraded text for
+  the capabilities `rich_text` of the backend, so a backend that ignores `format` sends
+  readable plain text. `edit_message_with` is the same for an edit. Details: `docs/formatting.md`.
 - `edit_message`, `delete_message` (flags `edit_messages`, `delete_messages`),
   `react(.., emoji, ReactionAction::Add | Remove)` (flag `reactions`).
 - `Message` carries `reactions`, `edited`, `deleted`, `reply_to` and
@@ -97,6 +100,7 @@ way in both backends: 401 `SessionExpired`, 403 `PermissionDenied`, 404
 | Reply (`reply_to`) | yes; the quoted message is fetched and sent as a quote | yes (`replyTo`), needs server feature `chat-replies` |
 | Mentions on send | yes; markup `<span itemtype="http://schema.skype.com/Mention" itemscope itemid="N">` plus the `mentions` property, text escaped, at most 100 per message | yes; written as `@"<user id>"`, ids and ranges validated, at most 100 |
 | Mentions on `Message` | yes; read from the span form and from Graph style `<at id="N">` | yes; from `{mention-userN}` placeholders, users and guests (not `@all`/calls) |
+| Formatting | HTML through the same sanitizer as received HTML; everything (`docs/formatting.md`) | Markdown; no underline, colour or headings (a heading is a bold line) |
 | Edit | own, not deleted, not voice messages; a quote stays in place | `PUT`, needs `edit-messages` |
 | Delete | soft delete; own tombstones are not listed, `deleted` arrives with the event | `DELETE` (200 and 202); tombstones are listed with `deleted` set and no text |
 | Reactions | the six standard ones (like, heart, laugh, surprised, sad, angry), other emoji give `InvalidInput` | the server's `supported-reactions` list; adding twice is fine (409 is success) |
@@ -110,6 +114,19 @@ messages, and a reaction event is built from the message as the server holds it
 now (the parent in the system message can lag). The history list is topped up
 with older pages so bookkeeping messages do not shorten it. Both backends
 count mention ranges in Unicode scalar values.
+
+## Mark as unread and mute (`mark_unread`, `mute_chats`)
+
+- `mark_unread(account, conversation, unread)` sets or clears the "marked unread" flag the
+  service keeps for the conversation (Matrix `m.marked_unread`, Telegram
+  `toggleChatIsMarkedAsUnread`). Flag: `mark_unread`. A backend with the flag also counts a
+  marked conversation as at least one unread and reports `Event::Unread` when it changes.
+- `set_muted(account, conversation, MuteSetting)` with `Off`, `Until(ms)` (end time, ms since
+  the epoch) and `Forever`. Flag: `mute_chats`. A service without durations holds `Until`
+  as `Forever`; the caller sends `Off` at the end. `Off` must not undo a mute the person set
+  elsewhere (Matrix removes its rule only when it is a mute).
+- Both default to `ErrorKind::Unsupported`; the flags are false by default. The GUI keeps the
+  mute and the mark locally in any case (`docs/comfort.md`).
 
 ## Calendar (`calendar_read`, `calendar_write`)
 
@@ -178,6 +195,31 @@ Opt-in backup of the encryption keys with a recovery key.
   `RecoveryKey(<redacted>)` and erases its text on drop.
 - `restore_key_backup(account, key)` opens the backup with the key the person
   typed; a wrong key is `PermissionDenied`.
+
+## Single sign-on in the browser (`Capabilities::sso_sign_in`)
+
+For a service that signs in on its own web page and sends the browser back to the program
+(Matrix `m.login.sso`).
+
+- `sso_options()` asks the service what it offers: `SsoOptions { password, sso, providers }`
+  (`IdentityProvider { id, name }`). It needs no sign-in and works on a fresh instance.
+- `begin_sso_sign_in(provider, redirect)` returns a `SignInPrompt` with the page to open
+  (`needs_response` is true). `redirect` is a loopback address of the interface, `http://127.0.0.1:<port>/...`
+  (anything else is `InvalidInput`): the interface listens there because a backend host has no
+  listening socket. `provider` is one of the ids of `sso_options`, or `None`.
+- `complete_sign_in(prompt, Some(address))` takes the address the browser arrived at. The backend
+  checks it against the redirect (same port and path, one `loginToken`) and signs in; a
+  second call with the same prompt is `InvalidInput`. The token is never logged.
+- The defaults answer `Unsupported`.
+
+## Spaces (`Capabilities::spaces`)
+
+- `list_spaces(account)` returns the joined and invited `Space`s (`id`, `name`, `parents`,
+  `children`, `invited`). A space is not in `conversations`.
+- `space_hierarchy(account, space, limit)` returns the `SpaceRoom`s below a space as the server
+  lists them (`kind` `Room` or `Space`, `joined_members`, `joined`, `suggested`, `via`).
+- `join_space_room(account, room, via)` joins a room or space, or accepts an invitation.
+- The defaults answer `Unsupported`; the interface hides the switcher without the capability.
 
 ## Stepwise sign-in (`Capabilities::stepwise_sign_in`)
 

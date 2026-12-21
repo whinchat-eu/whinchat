@@ -99,16 +99,22 @@ fn main() {
         .qt_module("Quick")
         .qt_module("QuickControls2")
         .qt_module("WebEngineQuick")
+        // The voice messages (docs/media.md): the sound output and the microphone.
+        .qt_module("Multimedia")
         .include_dir("cpp")
         .cpp_file("cpp/webview_init.cpp")
+        .cpp_file("cpp/audio_io.cpp")
         .files([
             "src/bridge/ai.rs",
             "src/bridge/app.rs",
             "src/bridge/calendar.rs",
+            "src/bridge/comfort.rs",
             "src/bridge/contacts.rs",
+            "src/bridge/convo.rs",
             "src/bridge/focus.rs",
             "src/bridge/crashreports.rs",
             "src/bridge/linkpreviews.rs",
+            "src/bridge/media.rs",
             "src/bridge/models.rs",
             "src/bridge/messaging.rs",
             "src/bridge/notifications.rs",
@@ -116,6 +122,7 @@ fn main() {
             "src/bridge/privlock.rs",
             "src/bridge/pgp.rs",
             "src/bridge/sched.rs",
+            "src/bridge/windows.rs",
         ])
         .build();
 }

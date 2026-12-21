@@ -50,6 +50,9 @@ impl State {
         if let Some(p) = &self.second {
             out.push((p.sel.key.clone(), hint(&p.messages)));
         }
+        for w in &self.wins.list {
+            out.push((w.pane.sel.key.clone(), hint(&w.pane.messages)));
+        }
         out
     }
 }

@@ -1,7 +1,9 @@
 //! What a backend reports on its own.
 
 use crate::calendar::CalendarId;
-use crate::model::{AccountId, ConversationId, Message, MessageId, Presence, Reaction, Sender};
+use crate::model::{
+    AccountId, ConversationId, Message, MessageId, Poll, Presence, Reaction, Sender,
+};
 use crate::privacy::TrafficRecord;
 use crate::verification::VerificationInfo;
 
@@ -61,4 +63,17 @@ pub enum Event {
     Verification(VerificationInfo),
     /// The backend opened an outgoing connection (for the local log).
     Traffic(TrafficRecord),
+    /// The pinned messages of a conversation changed; `pinned` is the new full list,
+    /// newest pin last (`Capabilities::pins`).
+    PinsChanged {
+        conversation: ConversationId,
+        pinned: Vec<MessageId>,
+    },
+    /// A poll got votes or was closed; `poll` is its new full state
+    /// (`Capabilities::polls`).
+    PollChanged {
+        conversation: ConversationId,
+        message: MessageId,
+        poll: Poll,
+    },
 }
