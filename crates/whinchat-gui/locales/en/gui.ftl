@@ -926,3 +926,207 @@ plugin-test-running = Testing …
 plugin-test-ok = Test passed: { $count } results, first: { $first }
 plugin-test-error = Test failed: { $error }
 feature-plugins = Plugins (experimental)
+
+## Scheduled messages and rules
+sched-send-later = Send later
+sched-title = Send later
+sched-text = Message
+sched-no-text = (no text, only files)
+sched-when = When
+sched-date = Date
+sched-time = Time
+sched-preset-in-30m = In 30 minutes
+sched-preset-in-1h = In 1 hour
+sched-preset-in-3h = In 3 hours
+sched-preset-evening = This evening (18:00)
+sched-preset-tomorrow = Tomorrow morning (08:00)
+sched-preset-monday = Monday morning (08:00)
+sched-will-send = Will be sent: { $when } (your local time)
+sched-time-shifted = This time does not exist on that day (the clocks change). The message goes out at the next valid time.
+sched-time-ambiguous = This time happens twice on that day (the clocks change). The first one is used.
+sched-error-time-date = Enter the date as YYYY-MM-DD, for example 2026-12-24.
+sched-error-time-time = Enter the time as HH:MM, for example 18:30.
+sched-error-time-past = That time has already passed.
+sched-add-file = Add files …
+sched-file-remove = Remove this file
+sched-file-limit = Up to 10 files, each up to { $size }. They are copied into an encrypted store on this computer.
+sched-running-note = Whinchat must be running at that time. If it is not, nothing is sent; you are asked when you open it again.
+sched-note-memory = No key store is available, so this message would be kept in memory only and is lost when you quit. Files cannot be kept.
+sched-note-unreadable = The saved scheduled messages could not be read. New ones replace them.
+sched-note-rolledback = An older copy of the scheduled messages was found and not used. New ones replace it.
+sched-schedule = Schedule
+sched-error-past = That time has already passed.
+sched-error-empty = Write a message or add a file first.
+sched-error-too-long = The message is too long to schedule.
+sched-error-too-many-files = Too many files. A scheduled message takes up to 10.
+sched-error-account = This account is not available right now.
+sched-error-no-attachments = This account cannot take files.
+sched-error-not-file = One of the chosen files cannot be read. Choose regular files.
+sched-error-too-big = A file is larger than this account takes, or larger than 100 MiB.
+sched-error-total = The scheduled files together are too large. Delete some scheduled messages first.
+sched-error-full = There are already 100 scheduled messages. Delete some first.
+sched-error-no-store = Files can only be scheduled when a key store protects them. Nothing was saved.
+sched-error-io = The message could not be saved. Nothing was scheduled.
+sched-list-title = Scheduled messages
+sched-list-empty = No messages are scheduled.
+sched-due = Due: { $when }
+sched-phase-waiting = Scheduled
+sched-phase-due = Due
+sched-phase-sending = Sending
+sched-phase-missed = Time missed
+sched-phase-uncertain = Unclear
+sched-phase-failed = Not sent
+sched-phase-cannot = Cannot be sent
+sched-reason-network = The service could not be reached. It is tried again.
+sched-reason-rate-limited = The service asked to slow down. It is tried again.
+sched-reason-service = The service had a problem. It is tried again.
+sched-reason-sign-in = The account needs to sign in again. It is tried again.
+sched-reason-insecure = The connection is not protected. It is tried again when it is.
+sched-reason-conversation = The conversation does not exist any more.
+sched-reason-account = The account was removed.
+sched-reason-denied = The service does not allow you to write here.
+sched-reason-unsupported = The service does not support this.
+sched-reason-refused = The service refused the message.
+sched-reason-file = A file could not be read from the encrypted store.
+sched-reason-too-big = The files are larger than this account takes now.
+sched-reason-store = The message could not be saved before sending, so it was not sent. It is tried again.
+sched-uncertain-note = Whinchat stopped while this was being sent. It may or may not have arrived. Check the conversation before you send it again: a double message is worse than none.
+sched-files =
+    { $more ->
+        [0] Files ({ $n }): { $names }
+       *[other] Files ({ $n }): { $names } and { $more } more
+    }
+sched-progress = { $done } of { $total } parts were sent already.
+sched-change-time = Change time
+sched-change-text = Edit text
+sched-send-now = Send now
+sched-send-again = Send again
+sched-dont-send = Do not send
+sched-discard = Discard
+sched-delete = Delete
+sched-save = Save
+sched-delete-title = Delete this scheduled message?
+sched-delete-message = The message and its files are removed from this computer. It will not be sent.
+sched-show-list = Show scheduled messages
+sched-settings-count =
+    { $n ->
+        [one] { $n } message is scheduled.
+       *[other] { $n } messages are scheduled.
+    }
+sched-marker =
+    { $n ->
+        [one] One message is scheduled for this conversation (next: { $when }).
+       *[other] { $n } messages are scheduled for this conversation (next: { $when }).
+    }
+sched-missed-title = Messages that were not sent
+sched-missed-intro =
+    { $n ->
+        [one] { $n } scheduled message was due while Whinchat was not running, or its sending is unclear. Nothing is sent unless you choose it.
+       *[other] { $n } scheduled messages were due while Whinchat was not running, or their sending is unclear. Nothing is sent unless you choose it.
+    }
+sched-missed-was = Was being sent at: { $when }
+sched-missed-later-note = "Decide later" leaves everything as it is. You find the messages again under Settings, Rules.
+sched-decide-later = Decide later
+notify-sched-sent-title = Scheduled message sent
+notify-sched-sent-body = Your message to { $title } was sent.
+notify-sched-sent-hidden = Your scheduled message was sent.
+notify-sched-failed-title = Scheduled message not sent
+notify-sched-failed-body = Your message to { $title } could not be sent. Open Whinchat to see why.
+notify-sched-failed-hidden = A scheduled message could not be sent. Open Whinchat to see why.
+notify-sched-missed-title = Scheduled messages need you
+notify-sched-missed-body =
+    { $n ->
+        [one] { $n } scheduled message was not sent. Open Whinchat to decide.
+       *[other] { $n } scheduled messages were not sent. Open Whinchat to decide.
+    }
+settings-page-rules = Rules
+rules-intro = Rules decide what happens with a new message: mute it, sort its conversation lower, move it to an area, or let it through. They run on this computer, in the order of the list, and nothing is sent anywhere.
+rules-none = There are no rules yet.
+rules-add = Add a rule
+rules-edit = Edit
+rules-up = Up
+rules-down = Down
+rules-delete = Delete
+rules-delete-title = Delete this rule?
+rules-delete-message = The rule is removed. What it did to conversations so far stays until you undo it.
+rules-enabled = Rule is on
+rules-unnamed = Rule { $n }
+rules-summary-if = If { $text }
+rules-summary-then = Then { $text }
+rules-and = and
+rules-or = or
+rules-import = Import rules …
+rules-export = Export rules …
+rules-import-ask = Add the rules of this file to yours, or replace yours with them?
+rules-import-add = Add
+rules-import-replace = Replace
+rules-routes =
+    { $n ->
+        [one] A rule changed { $n } conversation (muted, sorted lower or moved to an area).
+       *[other] Rules changed { $n } conversations (muted, sorted lower or moved to an area).
+    }
+rules-routes-clear = Undo what rules did to conversations
+rules-precedence = "Never mute" always wins: a message that matches it is shown even if another rule mutes it, and it also passes a muted conversation. Do not disturb and quiet hours still hold it back. The first rule marked "Stop here" ends the check.
+rules-rejected = The rules file could not be read. It was kept aside as rules.json.rejected, and the list is empty.
+rules-editor-new = New rule
+rules-editor-change = Change rule
+rules-name = Name
+rules-name-hint = Optional, for example "Newsletters"
+rules-if = If
+rules-then = Then
+rules-match-all = All conditions match
+rules-match-any = Any condition matches
+rules-condition-add = Add a condition
+rules-condition-remove = Remove this condition
+rules-field-account = Account
+rules-field-sender = Sender
+rules-field-conversation = Conversation
+rules-field-keyword = Word in the text
+rules-op-is = is
+rules-op-contains = contains
+rules-op-word = is the word
+rules-values = Values
+rules-values-hint-sender = Names or ids, separated by commas
+rules-values-hint-conversation = Names or ids, separated by commas
+rules-values-hint-keyword = Words, separated by commas
+rules-action-mute = Mute the conversation
+rules-action-hint-mute = No notifications and no unread count for it.
+rules-action-bookmark = Bookmark the message
+rules-action-hint-bookmark = Adds it to your bookmarks.
+rules-action-area = Move to an area
+rules-action-hint-area = Shows the conversation under this area, whatever area its account is in.
+rules-action-low-priority = Sort lower
+rules-action-hint-low-priority = The conversation moves to the end of the list.
+rules-action-no-notification = No notification for this message
+rules-action-hint-no-notification = The message still arrives and counts as unread.
+rules-action-never-mute = Never mute (alarm)
+rules-action-hint-never-mute = Shown even in a muted conversation or when another rule mutes it.
+rules-stop = Stop here
+rules-stop-hint = Rules further down are not checked for this message.
+rules-save = Save rule
+rules-test = Test rule
+rules-test-result =
+    { $n ->
+        [one] One of the last { $checked } messages would match.
+       *[other] { $n } of the last { $checked } messages would match.
+    }
+rules-test-error = The rule cannot be tested yet. Check the form.
+rules-form-error-conditions = A rule needs one to five conditions.
+rules-form-error-values = Every condition needs at least one value, at most ten.
+rules-form-error-long = A value is too long (100 characters at most).
+rules-form-error-actions = Choose at least one action (and an area, if you chose to move).
+rules-status-save = Rule saved. { $n } in the list.
+rules-status-delete = Rule deleted. { $n } left.
+rules-status-move = Order changed.
+rules-status-enable = Done.
+rules-status-import = Imported. { $n } rules in the list.
+rules-status-export = Exported { $n } rules.
+rules-status-routes = Conversations are back as they were.
+rules-status-warnings = { $n } entries of the file were ignored.
+rules-error-too-big = The file is too large.
+rules-error-not-rules = That is not a rules file.
+rules-error-too-new = The file is from a newer version of Whinchat.
+rules-error-too-many = At most 100 rules fit.
+rules-error-rule = Rule { $rule } is not valid.
+rules-error-write = The file could not be written.
+rules-error-read = The file could not be read.

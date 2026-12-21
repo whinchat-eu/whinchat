@@ -24,6 +24,9 @@ pub mod options;
 pub mod plugins;
 pub mod process;
 pub mod rows;
+mod rules;
+mod sched;
+mod schedvault;
 pub use themes::builtin as builtin_theme;
 mod settings;
 #[cfg(target_os = "linux")]
@@ -248,6 +251,10 @@ pub enum Command {
     Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
+    /// Scheduled messages, see [`SchedCommand`].
+    Sched(SchedCommand),
+    /// The rules that filter incoming messages, see [`RulesCommand`].
+    Rules(RulesCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -401,6 +408,118 @@ pub enum CalendarCommand {
     CancelEdit,
     /// The person has read the result of the last write.
     DismissEditResult,
+}
+
+/// What the person decides about a message whose time passed (or whose send is uncertain).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissedChoice {
+    /// Send it now.
+    SendNow,
+    /// Send it at this moment instead (milliseconds since the epoch).
+    Reschedule(i64),
+    /// Throw it away.
+    Discard,
+}
+
+/// A user action on scheduled messages (see `core::sched`). Ids are the ones `SchedView` gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchedCommand {
+    /// Keeps a message for later. `files` are paths or `file://` addresses; they are copied
+    /// into the sealed store. `token` comes back in `SchedView::result_json`.
+    Add {
+        token: String,
+        account: String,
+        conversation: String,
+        text: String,
+        picked_json: String,
+        reply_to: String,
+        files: Vec<String>,
+        due_ms: i64,
+    },
+    /// Another time (milliseconds since the epoch).
+    SetTime { id: String, due_ms: i64 },
+    /// Another text (only while nothing of the item went out).
+    SetText { id: String, text: String },
+    /// Send now.
+    SendNow { id: String },
+    /// Delete the item and its files.
+    Cancel { id: String },
+    /// The answer to the question about a missed time or an uncertain send.
+    Resolve { id: String, choice: MissedChoice },
+    /// The interface has read the result of the last `Add`.
+    ClearResult,
+}
+
+/// What the `Scheduler` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SchedView {
+    /// `[{"id","account","accountLabel","accountColor","conversation","title","text","dueMs",
+    /// "createdMs","phase","reason","progress","parts","replyTo","files":[{"name","size"}],
+    /// "editable"}]`; `phase` is `waiting`, `due`, `sending`, `missed`, `uncertain`, `failed`
+    /// or `cannot`.
+    pub items_json: String,
+    /// The items that wait for a decision (`missed`, `uncertain`), same shape.
+    pub missed_json: String,
+    /// `{"<account>|<conversation>": {"count","nextMs"}}`.
+    pub by_conv_json: String,
+    /// `stored`, `memory`, `unreadable` or `rolledback`: how the items are kept.
+    pub status: String,
+    /// `{"token","ok","id"}` or `{"token","ok":false,"error"}` of the last `Add`; `""` for none.
+    pub result_json: String,
+}
+
+/// A user action on the rules (see `core::rules`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RulesCommand {
+    /// Adds a rule or replaces the one with the same `id` (one rule as JSON, see
+    /// `docs/scheduling-rules.md`).
+    Save {
+        rule_json: String,
+    },
+    Delete {
+        id: String,
+    },
+    /// One place up or down.
+    Move {
+        id: String,
+        up: bool,
+    },
+    SetEnabled {
+        id: String,
+        on: bool,
+    },
+    /// Which of the recent messages the rule would catch; the answer is `RulesView::test_json`.
+    Test {
+        rule_json: String,
+    },
+    /// Writes the rules to this file (a path or a `file://` address).
+    Export {
+        path: String,
+    },
+    /// Reads rules from this file; `replace` drops the present ones first.
+    Import {
+        path: String,
+        replace: bool,
+    },
+    /// Forgets what rules did to conversations (area, order, mute).
+    ClearRoutes,
+    /// The interface has read the last answer.
+    ClearStatus,
+}
+
+/// What the `Rules` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RulesView {
+    /// `[{"id","name","enabled","match","conditions":[...],"actions":[...],"stop"}]`.
+    pub rules_json: String,
+    /// `{"op","ok","count","warnings"}` or `{"op","ok":false,"error","rule"}` of the last action.
+    pub status_json: String,
+    /// `{"ok","checked","matches":[{"account","sender","title","text"}]}` or an error.
+    pub test_json: String,
+    /// How many conversations a rule changed.
+    pub route_count: u32,
+    /// The rules file did not read and was moved aside (`rules.json.rejected`).
+    pub rejected: bool,
 }
 
 /// What the `Calendar` singleton shows.
@@ -667,6 +786,32 @@ fn whinchat_dir(xdg: Option<&str>, home: Option<&str>, fallback: &str) -> Option
 }
 
 impl LocalPaths {
+    /// The folder of the scheduled messages (`scheduled.bin` and `scheduled/`), beside the
+    /// drafts; `None` when the drafts are not stored.
+    pub fn sched_dir(&self) -> Option<PathBuf> {
+        self.drafts.as_ref()?.parent().map(PathBuf::from)
+    }
+
+    /// The rules file, beside `gui.json`.
+    pub fn rules_file(&self) -> Option<PathBuf> {
+        Some(self.settings.as_ref()?.parent()?.join("rules.json"))
+    }
+
+    /// What "Delete all local data" removes besides the other files: the scheduled messages
+    /// with their sealed files, the rules and the copy of a rejected rules file.
+    pub fn sched_doomed(&self) -> Vec<PathBuf> {
+        let mut v = Vec::new();
+        if let Some(d) = self.sched_dir() {
+            v.extend([d.join("scheduled.bin"), d.join("scheduled")]);
+        }
+        if let Some(r) = self.rules_file() {
+            let mut aside = r.as_os_str().to_owned();
+            aside.push(".rejected");
+            v.extend([r, PathBuf::from(aside)]);
+        }
+        v
+    }
+
     /// The places of a normal run, from the environment (`var` reads one
     /// variable): `gui.json` and its siblings in the config directory; the
     /// data, cache and state directories of Whinchat are deletable roots too.

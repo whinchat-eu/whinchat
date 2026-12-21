@@ -25,6 +25,7 @@ impl State {
             // A conversation that is not in the list yet is announced by who wrote.
             title: conv.map_or_else(|| sender.clone(), |c| self.display_title(c)),
             sender,
+            sender_id: m.sender.id.as_ref().map_or_default(|i| i.0.clone()),
             text: Msg::from_message(m).text,
             group: conv.is_some_and(|c| {
                 matches!(c.kind, ConversationKind::Group | ConversationKind::Channel)

@@ -26,7 +26,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family keybackup-working- checking enabling restoring
   family security-verification- not-applicable unverified verified unknown
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications security privacy cache plugins backup connections
+  family settings-page- general accounts areas notifications rules security privacy cache plugins backup connections
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
@@ -50,6 +50,20 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family calendar-confirm- create update delete
   family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
+  family sched-preset- in-30m in-1h in-3h evening tomorrow monday
+  family sched-phase- waiting due sending missed uncertain failed cannot
+  family sched-reason- network rate-limited service sign-in insecure conversation account denied unsupported refused file too-big store
+  family sched-error- past empty too-long too-many-files account no-attachments not-file too-big total full no-store io
+  family sched-error-time- date time past
+  family rules-field- account sender conversation keyword
+  family rules-op- is contains word
+  family rules-values-hint- sender conversation keyword
+  family rules-action- mute bookmark area low-priority no-notification never-mute
+  family rules-action-hint- mute bookmark area low-priority no-notification never-mute
+  family rules-form-error- conditions values long actions
+  family rules-status- save delete move enable import export routes warnings
+  family rules-error- too-big not-rules too-new too-many rule write read
+  family notify-sched- sent-title sent-body sent-hidden failed-title failed-body failed-hidden missed-title missed-body
   family plugin-perm- log http-get
   family plugin-grant- log http
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off

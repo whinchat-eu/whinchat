@@ -312,6 +312,8 @@ mod keys;
 mod notices;
 mod offline;
 mod process;
+mod sched;
+pub use sched::Route;
 mod transfers;
 mod verify;
 
@@ -383,6 +385,8 @@ pub struct State {
     procs: Procs,
     /// Files in flight, previews and the people found for a mention.
     mx: Transfers,
+    /// What the rules did to conversations (area, order, mute).
+    routes: sched::Routes,
 }
 
 impl State {
@@ -429,6 +433,7 @@ impl State {
             cache_ui: offline::CacheUi::default(),
             procs: Procs::default(),
             mx: Transfers::default(),
+            routes: sched::Routes::default(),
         }
     }
 
@@ -1420,7 +1425,7 @@ impl State {
     fn account_unread(&self, slot: &Slot) -> u32 {
         slot.conversations
             .iter()
-            .filter(|c| !c.muted)
+            .filter(|c| !c.muted && !self.rule_muted(&conv_key(&slot.meta.id, &c.id.0)))
             .map(|c| {
                 self.unread
                     .get(&conv_key(&slot.meta.id, &c.id.0))
@@ -1504,12 +1509,17 @@ impl State {
         let mut rows: Vec<ConvRow> = self
             .slots
             .iter()
-            .filter(|s| s.state != AccState::Blocked && self.in_current_area(s))
+            .filter(|s| s.state != AccState::Blocked)
             .flat_map(|s| {
-                s.conversations.iter().map(move |c| {
+                s.conversations.iter().filter_map(move |c| {
                     let key = conv_key(&s.meta.id, &c.id.0);
-                    ConvRow {
+                    // A rule may list the conversation under another area.
+                    if !self.conv_in_area(s, &key) {
+                        return None;
+                    }
+                    Some(ConvRow {
                         unread: self.unread.get(&key).copied().unwrap_or(0),
+                        muted: c.muted || self.rule_muted(&key),
                         key,
                         account_id: s.meta.id.clone(),
                         conv_id: c.id.0.clone(),
@@ -1517,18 +1527,18 @@ impl State {
                         kind: conversation_kind_name(c.kind).into(),
                         preview: c.preview.clone().unwrap_or_default(),
                         last_activity_ms: c.last_activity_ms.unwrap_or(0),
-                        muted: c.muted,
                         account_color: s.meta.color.clone(),
                         account_abbr: s.meta.abbr.clone(),
                         account_name: s.meta.label.clone(),
                         level: s.conv_level(&c.id.0).into(),
                         stale: Self::is_stale(s),
-                    }
+                    })
                 })
             })
             .collect();
-        // Stable: equal times keep the account order. Unknown times go last.
-        rows.sort_by_key(|c| std::cmp::Reverse(c.last_activity_ms));
+        // Stable: equal times keep the account order. Unknown times go last, and what a rule
+        // marked as low priority goes after everything else.
+        rows.sort_by_key(|c| (self.rule_low(&c.key), std::cmp::Reverse(c.last_activity_ms)));
         rows
     }
 

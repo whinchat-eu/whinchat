@@ -11,6 +11,7 @@ pub mod calendar;
 pub mod messaging;
 pub mod models;
 pub mod notifications;
+pub mod sched;
 
 use core::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};

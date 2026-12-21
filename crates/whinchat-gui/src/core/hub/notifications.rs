@@ -68,7 +68,9 @@ impl Notify {
 
 impl Inner {
     /// A new message came in: shows a notification when the rules say so.
-    pub(super) fn notify_incoming(&self, incoming: &Incoming) {
+    pub(super) fn notify_incoming(self: &Arc<Self>, incoming: &Incoming) {
+        // The rules of the person decide first what is held back or let through.
+        let incoming = &self.rules_apply(incoming);
         let hide = self.read(|s| s.notification_hide_content);
         let (now, offset) = (
             self.notify.clock.now_ms(),
@@ -80,6 +82,22 @@ impl Inner {
             n.handle(incoming, now, offset)
         };
         self.deliver(outs);
+    }
+
+    /// Whether a notice about a conversation (that is not a message) may be shown now: the
+    /// pause, the quiet hours, the area and the presence decide as for a message. `Some(hidden)`
+    /// says whether the content must stay private; `None` holds the notice back.
+    pub(super) fn notify_allows(&self, incoming: &Incoming) -> Option<bool> {
+        let hide = self.read(|s| s.notification_hide_content);
+        let (now, offset) = (
+            self.notify.clock.now_ms(),
+            self.notify.clock.utc_offset_secs(),
+        );
+        let mut n = lock(&self.notify.notifier);
+        n.hide_content = hide;
+        n.decide(incoming, now, offset).ok()?;
+        let area = incoming.area.as_deref().unwrap_or("");
+        Some(n.hide_content || n.prefs.for_area(area).hide_content)
     }
 
     /// Tells that someone asked to verify keys. It is a security matter, so it

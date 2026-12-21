@@ -33,6 +33,8 @@ mod keys;
 mod messaging;
 mod notify;
 mod process;
+mod rules;
+mod sched;
 mod settingsio;
 mod stepwise;
 mod sync;

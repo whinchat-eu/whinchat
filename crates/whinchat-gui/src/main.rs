@@ -186,6 +186,25 @@ fn local_offset() -> i32 {
     cxx_qt_lib::QDateTime::current_date_time().offset_from_utc()
 }
 
+/// The system clock with the zone rules of Qt: the offset of the local zone at any moment,
+/// so a daylight saving change between now and a scheduled time is accounted for.
+struct ZoneClock(SystemClock);
+
+impl Clock for ZoneClock {
+    fn now_ms(&self) -> i64 {
+        self.0.now_ms()
+    }
+
+    fn utc_offset_secs(&self) -> i32 {
+        self.0.utc_offset_secs()
+    }
+
+    fn utc_offset_at(&self, ms: i64) -> i32 {
+        let zone = cxx_qt_lib::QTimeZone::system_time_zone();
+        cxx_qt_lib::QDateTime::from_msecs_since_epoch(ms, &zone).offset_from_utc()
+    }
+}
+
 /// Where notifications go: the desktop, or in the demo a list that the settings page shows.
 fn notification_sink(demo: bool, rt: &tokio::runtime::Handle) -> Arc<dyn NotificationSink> {
     if demo {
@@ -348,9 +367,9 @@ fn main() {
             app_version: None,
             key_store,
             notify_sink: Some(notification_sink(options.demo, rt.handle())),
-            clock: Some(Arc::new(SystemClock {
+            clock: Some(Arc::new(ZoneClock(SystemClock {
                 offset: local_offset,
-            }) as Arc<dyn Clock>),
+            })) as Arc<dyn Clock>),
             tray: tray_icon(rt.handle()),
             controls,
             demo_process: options.demo.then(|| options.process.clone()).flatten(),

@@ -35,6 +35,11 @@ pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
     /// Seconds the local time is ahead of UTC (negative west of it).
     fn utc_offset_secs(&self) -> i32;
+    /// The same at another moment (daylight saving changes); a clock that knows no zone
+    /// rules says the current offset for every moment.
+    fn utc_offset_at(&self, _ms: i64) -> i32 {
+        self.utc_offset_secs()
+    }
 }
 
 /// The real time; the zone offset comes from `offset` (the interface asks Qt).
@@ -317,6 +322,8 @@ pub struct Incoming {
     /// The name of the conversation (or of the person in a direct chat).
     pub title: String,
     pub sender: String,
+    /// The writer's id in the account; `""` when the service gives none.
+    pub sender_id: String,
     pub text: String,
     /// A group or channel: the body says who wrote.
     pub group: bool,
@@ -373,7 +380,7 @@ pub enum Out {
 }
 
 /// A notification with its final texts, as the sink gets it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Notification {
     pub id: String,
     pub title: String,

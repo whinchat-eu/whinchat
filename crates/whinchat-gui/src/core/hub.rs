@@ -24,6 +24,8 @@ mod calendar;
 mod keys;
 mod messaging;
 mod notifications;
+mod rules;
+mod sched;
 
 use super::backup::{self, Backup, Parsed};
 use super::process::{Control, Phase, SandboxStatus};
@@ -176,6 +178,10 @@ struct Inner {
     drafts: Arc<super::vault::Drafts>,
     /// The calendar view, the mirroring engine and what they show.
     cal: calendar::Cal,
+    /// Scheduled messages: the sealed store and the timer's bookkeeping.
+    sched: sched::Sched,
+    /// The rules that filter incoming messages, and what they did to conversations.
+    rules: rules::RulesHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -189,6 +195,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     doomed.extend(paths.cache_dir.iter().chain(&paths.drafts).cloned());
+    doomed.extend(paths.sched_doomed());
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -1892,6 +1899,7 @@ impl Inner {
                     inner.stop_events(&key);
                     inner.cache_remove_account(&key);
                     inner.drafts.remove_account(&key);
+                    inner.sched_account_gone(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.calendar_forget(&key);
@@ -1982,6 +1990,7 @@ impl Inner {
                         .collect();
                     io.cache_wipe_everything(&known);
                     io.drafts.destroy();
+                    io.sched_wipe();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2219,6 +2228,8 @@ impl Inner {
             Command::Message(c) => self.message_command(c),
             Command::Keys(c) => self.keys_command(c),
             Command::Calendar(c) => self.calendar_command(c),
+            Command::Sched(c) => self.sched_command(c),
+            Command::Rules(c) => self.rules_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2328,6 +2339,7 @@ impl Core {
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
         let keys = config.key_store.clone();
+        let sched_keys = keys.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
@@ -2335,6 +2347,17 @@ impl Core {
             ))),
             _ => None,
         };
+        let sched = sched::Sched::new(
+            Arc::new(super::schedvault::Scheduled::open(
+                paths.sched_dir(),
+                sched_keys,
+            )),
+            config
+                .clock
+                .clone()
+                .unwrap_or_else(|| Arc::new(super::notify::SystemClock { offset: || 0 })),
+        );
+        let rules = rules::RulesHub::load(paths.rules_file());
         let notify =
             notifications::Notify::new(config.notify_sink, config.clock, config.tray, &saved);
         let inner = Arc::new(Inner {
@@ -2372,6 +2395,8 @@ impl Core {
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
+            sched,
+            rules,
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2408,6 +2433,7 @@ impl Core {
             }));
         }
         inner.start_cache();
+        inner.rules_init();
         inner.rotate_if_requested();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {
@@ -2428,6 +2454,7 @@ impl Core {
         Self::check_updates_periodically(&inner);
         Self::notify_periodically(&inner);
         inner.flush_drafts_periodically();
+        Self::sched_periodically(&inner);
         Arc::new(Self { inner })
     }
 
@@ -2452,6 +2479,18 @@ impl Core {
                 tokio::time::sleep(NOTIFY_EVERY).await;
                 let Some(inner) = weak.upgrade() else { return };
                 inner.notify_tick();
+            }
+        });
+    }
+
+    /// Sends what is due and asks about what was missed, once a second.
+    fn sched_periodically(inner: &Arc<Inner>) {
+        let weak: Weak<Inner> = Arc::downgrade(inner);
+        inner.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(sched::SCHED_EVERY).await;
+                let Some(inner) = weak.upgrade() else { return };
+                inner.sched_tick().await;
             }
         });
     }
@@ -2498,6 +2537,7 @@ impl Core {
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
         self.inner.drafts.flush();
+        self.inner.sched.store.flush();
         {
             let _io = lock(&self.inner.io);
             self.inner.write_update_state();
