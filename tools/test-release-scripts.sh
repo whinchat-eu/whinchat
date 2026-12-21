@@ -26,7 +26,7 @@ expect "tarball and sums exist" test -s "$T/out1/whinchat-1.2.3.tar.gz" -a -s "$
 expect "sums verify" bash -c "cd '$T/out1' && sha256sum -c SHA256SUMS"
 expect "top directory is whinchat-<version>" bash -c "tar -tzf '$T/out1/whinchat-1.2.3.tar.gz' | grep -q '^whinchat-1.2.3/src/a.txt$'"
 "$MK" 1.2.3 --out "$T/out1" 2>&1 | grep -q "Not signed" && ok "without a key it only says what to do" || bad "unsigned message"
-expect "no signature file without a key" bash -c "! ls '$T'/out1/*.minisig '$T'/out1/*.asc '$T'/out1/*.sig"
+expect "no signature file without a key" bash -c "! ls '$T'/out1/*.asc"
 # Reproducible: a second build, later, gives the same bytes.
 sleep 1; "$MK" 1.2.3 --out "$T/out2" >/dev/null 2>&1
 expect "second build is byte-identical" cmp "$T/out1/whinchat-1.2.3.tar.gz" "$T/out2/whinchat-1.2.3.tar.gz"
@@ -41,11 +41,11 @@ expect "--ref builds with a warning" "$MK" 9.9.9 --ref main --out "$T/out4"
 # Signing through a command: a fake signer.
 cat > "$T/fakesign" <<'SH'
 #!/bin/sh
-echo "fake signature of $(basename "$1")" > "$1.sig"
+echo "fake signature of $(basename "$1")" > "$1.asc"
 SH
 chmod +x "$T/fakesign"
 WHINCHAT_SIGN_CMD="$T/fakesign" expect "signing command is used" "$MK" 1.2.3 --out "$T/out5"
-expect "both files signed" test -s "$T/out5/whinchat-1.2.3.tar.gz.sig" -a -s "$T/out5/SHA256SUMS.sig"
+expect "both files signed" test -s "$T/out5/whinchat-1.2.3.tar.gz.asc" -a -s "$T/out5/SHA256SUMS.asc"
 WHINCHAT_SIGN_CMD=true refuse "a command that leaves no signature fails" "$MK" 1.2.3 --out "$T/out6"
 # Real gpg with a throwaway key, when gpg exists.
 if command -v gpg >/dev/null; then

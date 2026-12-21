@@ -31,10 +31,9 @@ before `0.1.0`.
   `packaging/flatpak/eu.whinchat.Whinchat.metainfo.xml` with pictures of the released
   build at addresses that exist (the committed ones are drafts). Synthetic demo data only
   (`whinchat --demo`).
-- **Signing key.** Make a key pair on a machine you trust (section 5), keep the secret key
-  off the repository and off CI, and put the **public** key into
-  `packaging/release-signing-key.pub` (the committed file is a comment only). Publish its
-  fingerprint somewhere independent of the repository (the project site, your profile).
+- **Signing key.** Done: the OpenPGP key (Ed25519) is in `packaging/release-signing-key.pub`,
+  its secret part on a hardware token (section 5). Publish the fingerprint somewhere
+  independent of the repository too (the project site carries it on the download page).
 
 ## 2. Prepare the release commit
 
@@ -99,31 +98,30 @@ bytes, in which case compare the `tar` stream with `zcat file | sha256sum`). `ex
 and `export-subst` attributes would change the archive; there are none. Release binaries are
 not part of this (see `docs/packaging.md`: the packages build from the tarball).
 
-## 5. Sign (detached signatures; choose one tool)
+## 5. Sign (detached OpenPGP signatures)
 
-The signature is over the exact bytes of `whinchat-X.tar.gz` and of `SHA256SUMS`. The
-script signs when `WHINCHAT_SIGN_CMD` is set; it runs the command with the file as the last
-argument and requires a `.minisig`, `.asc` or `.sig` file next to it. The key is yours; it
-is never in an environment variable, a file of the repository or CI.
+Releases are signed with the project's OpenPGP key (Ed25519). The public key is
+`packaging/release-signing-key.pub`; its fingerprint is
 
-**minisign** (small, one key file, recommended for a one-person project):
-
-```sh
-minisign -G -p whinchat-release.pub -s ~/keys/whinchat-release.key   # once; passphrase on
-cp whinchat-release.pub packaging/release-signing-key.pub            # once; commit it
-WHINCHAT_SIGN_CMD='minisign -S -s '"$HOME"'/keys/whinchat-release.key -m' \
-    scripts/make-release-artifacts.sh X --out dist                    # writes *.minisig
-minisign -V -p packaging/release-signing-key.pub -m dist/whinchat-X.tar.gz
+```
+CC83 BA26 4999 23C3 DCE9  4C83 FC29 7F71 B3DB AFC6
 ```
 
-**OpenPGP (gpg)**:
+(`CC83BA26499923C3DCE94C83FC297F71B3DBAFC6`; the same line is in `SECURITY.md`, `README.md` and the release notes.) The
+secret key stays on a hardware token and is never in an environment variable, a file of the
+repository or CI.
+
+The signature is over the exact bytes of `whinchat-X.tar.gz` and of `SHA256SUMS`. The script
+signs when `WHINCHAT_SIGN_CMD` is set (it runs the command with the file as the last argument
+and requires `<file>.asc` next to it); without it the script prints the commands:
 
 ```sh
-gpg --quick-generate-key "Whinchat Release <release@your-domain>" ed25519 sign 2y   # once
-gpg --armor --export <KEYID> > packaging/release-signing-key.pub                   # once; commit it
-WHINCHAT_SIGN_CMD='gpg --armor --detach-sign --local-user <KEYID>' \
-    scripts/make-release-artifacts.sh X --out dist                                  # writes *.asc
-gpg --verify dist/whinchat-X.tar.gz.asc dist/whinchat-X.tar.gz
+scripts/make-release-artifacts.sh X --out dist
+gpg --armor --detach-sign --local-user CC83BA26499923C3DCE94C83FC297F71B3DBAFC6 dist/whinchat-X.tar.gz
+gpg --armor --detach-sign --local-user CC83BA26499923C3DCE94C83FC297F71B3DBAFC6 dist/SHA256SUMS
+# or in one go:
+WHINCHAT_SIGN_CMD='gpg --armor --detach-sign --local-user CC83BA26499923C3DCE94C83FC297F71B3DBAFC6' \
+    scripts/make-release-artifacts.sh X --out dist
 ```
 
 Verify with the public key **from the repository's file or an independent copy**, on a
@@ -131,18 +129,21 @@ different machine if you can, before the upload. Users verify like this (put it 
 release notes):
 
 ```sh
-sha256sum -c SHA256SUMS
-minisign -V -p release-signing-key.pub -m whinchat-X.tar.gz      # or: gpg --verify whinchat-X.tar.gz.asc whinchat-X.tar.gz
+gpg --import release-signing-key.pub
+gpg --fingerprint CC83BA26499923C3DCE94C83FC297F71B3DBAFC6      # must show the fingerprint above
+gpg --verify whinchat-X.tar.gz.asc whinchat-X.tar.gz
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
 ```
 
-Key rotation or loss: publish a new public key in a commit signed with the old one when you
+The key expires on 2028-12-19 (signing subkey too); extend or replace it before then. Key
+rotation or loss: publish a new public key in a commit signed with the old one when you
 can, say so in the release notes, and keep the old public key in the history.
 
 ## 6. GitHub release
 
 ```sh
 gh release create vX --prerelease --verify-tag --title "Whinchat X" --notes-file notes.md \
-    dist/whinchat-X.tar.gz dist/SHA256SUMS dist/whinchat-X.tar.gz.minisig dist/SHA256SUMS.minisig
+    dist/whinchat-X.tar.gz dist/SHA256SUMS dist/whinchat-X.tar.gz.asc dist/SHA256SUMS.asc
 ```
 
 - Alpha, beta and release candidates are marked `--prerelease`. The update check of a stable
@@ -180,7 +181,7 @@ gh release create vX --prerelease --verify-tag --title "Whinchat X" --notes-file
 
 ## Checklist (short)
 
-- [ ] public key in `packaging/release-signing-key.pub`, fingerprint published elsewhere
+- [x] public key in `packaging/release-signing-key.pub`; fingerprint also on the project site
 - [ ] repository URL and `UPDATE_REPO` set, screenshots real
 - [ ] workspace version, `Cargo.lock`, `CHANGELOG.md`, metainfo release (date of the day), `PKGBUILD` `_tag` and `.SRCINFO`
 - [ ] gates green, `scripts/check-release-ready.sh --release --version X` clean

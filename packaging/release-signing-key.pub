@@ -1,4 +1,16 @@
-# Placeholder: the public key that verifies the release signatures goes here.
-# The owner replaces this file at the first release (minisign public key, or the
-# armoured OpenPGP public key). Never put a secret key in this repository.
-# See docs/releasing.md.
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEayhZmRYJKwYBBAHaRw8BAQdAiA3wkCZrLL+VQHwOZqQcA1svYYVxTQx/G39F
+ZdFzhtS0LldoaW5jaGF0IFJlbGVhc2UgU2lnbmluZyA8Y29udGFjdEB3aGluY2hh
+dC5ldT6IlgQTFgoAPhYhBMyDuiZJmSPD3OlMg/wpf3Gz26/GBQJrKFmZAhsBBQkD
+wmcABQsJCAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJEPwpf3Gz26/Gl28A/Anh+RNq
+5w6vEL4QHHtkLkY8WBVu+m5WtOHy6Hd4tsVIAQDiwFRaALxWA7MEFt08KWniWUOI
+yYsuWbKTYjDdrCZvBbgzBGsoWbwWCSsGAQQB2kcPAQEHQFuKThmks1RQrCEUlIcw
+tndmje///TDE25mZUVaCe3SkiPUEGBYKACYWIQTMg7omSZkjw9zpTIP8KX9xs9uv
+xgUCayhZvAIbAgUJA8JnAACBCRD8KX9xs9uvxnYgBBkWCgAdFiEESVTWL7Clo4BX
+9stMpJ5TZ8bBYckFAmsoWbwACgkQpJ5TZ8bBYcn4fgEAyw/uFK8A8dZG5eeoixsG
+Dk+24oL1Macv2O6C7wkUYZUA/1QXuK21bAbarhlTYQCDBY3npXCv9EGLZ6wYwOVH
+JuEJPSsA/1CAGu6dy7l1imK7ieRSQ3XkDbMg/VpB7n9yoKVocsLoAP9e8DRr4JcE
+UWKHUOftI/4FqOFzCy2WIl4/WMT6fMwYBA==
+=wk0z
+-----END PGP PUBLIC KEY BLOCK-----

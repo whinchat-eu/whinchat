@@ -39,12 +39,13 @@ what remains is everything that needs the owner: keys, repository, real screensh
 > **Verify your download.**
 >
 > ```sh
-> sha256sum -c SHA256SUMS
-> minisign -V -p release-signing-key.pub -m whinchat-0.1.0-alpha.1.tar.gz
-> # or: gpg --verify whinchat-0.1.0-alpha.1.tar.gz.asc whinchat-0.1.0-alpha.1.tar.gz
+> gpg --import release-signing-key.pub
+> gpg --fingerprint CC83BA26499923C3DCE94C83FC297F71B3DBAFC6      # must show the fingerprint below
+> gpg --verify whinchat-0.1.0-alpha.1.tar.gz.asc whinchat-0.1.0-alpha.1.tar.gz
+> gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
 > ```
 >
-> Key fingerprint: `<FINGERPRINT, published independently of this repository>`
+> Key fingerprint (OpenPGP, Ed25519): `CC83 BA26 4999 23C3 DCE9  4C83 FC29 7F71 B3DB AFC6`
 >
 > **Install.** Build the Flatpak or the Arch package from the tarball (docs/packaging.md),
 > or build from the source (README.md). The app only offers a link when an update exists;
@@ -52,30 +53,43 @@ what remains is everything that needs the owner: keys, repository, real screensh
 
 ## Tag-day checklist (owner)
 
+Done already: repository `whinchat-eu/whinchat` public and set in the packaging files and in
+`UPDATE_REPO`; `main` and `dev` carry the prepared release state; signing key and
+fingerprint (`CC83BA26499923C3DCE94C83FC297F71B3DBAFC6`) in `packaging/release-signing-key.pub`, `SECURITY.md` and `README.md`.
+
 Before the tag:
 
-- [ ] Decide what lands on `main`: merge `feature/p6-hardening` into `dev` (and `dev` into
-      `main`) the way you usually do. Nothing was merged or tagged by the automated run.
-- [ ] Repository public and its URL final: `scripts/set-repository-url.sh https://github.com/<owner>/whinchat`
-      and `UPDATE_REPO` (`owner/name`) in `crates/whinchat-gui/src/core/update.rs`.
-- [ ] Signing key made (releasing.md §5); public part in `packaging/release-signing-key.pub`;
-      fingerprint published on the project site or your profile.
-- [ ] Real screenshots (`whinchat --demo`, synthetic data only) at the addresses the
-      metainfo names; the committed entries are drafts.
+- [ ] Real screenshots (`scripts/refresh-screenshots.sh`, synthetic demo data only) at the
+      addresses the metainfo names.
 - [ ] Date: set the `0.1.0-alpha.1` date in `CHANGELOG.md` and in the metainfo to the day of
       the tag (`date +%F`).
-- [ ] Gates green on the release commit: fmt, clippy, tests, texts, QML, `cargo deny check`,
-      `cargo audit`, `appstreamcli validate --no-net`, `scripts/package-check.sh`.
-- [ ] `scripts/check-release-ready.sh --release --version 0.1.0-alpha.1` clean.
-- [ ] Commit "Release 0.1.0-alpha.1"; CI green on that commit.
+- [ ] Gates green on the release commit; `scripts/check-release-ready.sh --release --version 0.1.0-alpha.1`
+      clean; commit "Release 0.1.0-alpha.1"; CI green on that commit.
 
-Tag and upload:
+Commands for the tag and the signed artifacts (your hardware token asks for a touch for each
+signature; run them from a clean checkout of `main` at the release commit):
 
-- [ ] `git tag -s v0.1.0-alpha.1 -m "Whinchat 0.1.0-alpha.1"`, then `git push origin main v0.1.0-alpha.1`.
-- [ ] `scripts/make-release-artifacts.sh 0.1.0-alpha.1 --out dist` from a clean checkout of the
-      tag; verify the signatures with the public key, if you can on another machine.
-- [ ] `gh release create v0.1.0-alpha.1 --prerelease --verify-tag --title "Whinchat 0.1.0-alpha.1"
-      --notes-file notes.md dist/...` with the notes above (fingerprint filled in).
+```sh
+export KEY=CC83BA26499923C3DCE94C83FC297F71B3DBAFC6
+git tag -s -u $KEY v0.1.0-alpha.1 -m "Whinchat 0.1.0-alpha.1"
+git verify-tag v0.1.0-alpha.1
+git push origin main v0.1.0-alpha.1
+
+scripts/make-release-artifacts.sh 0.1.0-alpha.1 --out dist     # tarball + SHA256SUMS (reproducible)
+gpg --armor --detach-sign --local-user $KEY dist/whinchat-0.1.0-alpha.1.tar.gz   # touch
+gpg --armor --detach-sign --local-user $KEY dist/SHA256SUMS                      # touch
+
+# verify with the key file from the repository, ideally on another machine
+gpg --import packaging/release-signing-key.pub
+gpg --verify dist/whinchat-0.1.0-alpha.1.tar.gz.asc dist/whinchat-0.1.0-alpha.1.tar.gz
+gpg --verify dist/SHA256SUMS.asc dist/SHA256SUMS && (cd dist && sha256sum -c SHA256SUMS)
+
+# notes.md = the draft above with the fingerprint; then:
+gh release create v0.1.0-alpha.1 --prerelease --verify-tag --title "Whinchat 0.1.0-alpha.1" \
+    --notes-file notes.md \
+    dist/whinchat-0.1.0-alpha.1.tar.gz dist/SHA256SUMS \
+    dist/whinchat-0.1.0-alpha.1.tar.gz.asc dist/SHA256SUMS.asc
+```
 
 After the upload:
 
@@ -85,6 +99,5 @@ After the upload:
 - [ ] Website: remove `draft: true` from the news posts when the release exists; the download
       page then names the real files. Deploy yourself.
 
-Do not publish while any of these is open: a placeholder in `PKGBUILD`, metainfo or the
-signing key file; `UPDATE_REPO` pointing at a private slug; a changelog date in the past or
-future of the tag day.
+Do not publish while any of these is open: a placeholder in `PKGBUILD` or metainfo; a changelog
+date in the past or future of the tag day. The signing key expires on 2028-12-19.

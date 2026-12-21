@@ -123,6 +123,22 @@ report for a Matrix account comes from the real connection of the SDK's HTTP
 client (see `docs/tls.md`). The command line client works with one Teams account
 (`--profile` keeps separate sign-ins).
 
+## Verifying a download
+
+Release tarballs and `SHA256SUMS` are signed with an OpenPGP key (Ed25519). Import
+`packaging/release-signing-key.pub`, compare the fingerprint with this one, then verify:
+
+```
+CC83 BA26 4999 23C3 DCE9  4C83 FC29 7F71 B3DB AFC6
+```
+
+```sh
+gpg --import packaging/release-signing-key.pub
+gpg --fingerprint CC83BA26499923C3DCE94C83FC297F71B3DBAFC6
+gpg --verify whinchat-X.tar.gz.asc whinchat-X.tar.gz
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
+```
+
 ## Build and test
 
 Rust (edition 2024), a C++ compiler, Qt 6 with Quick and Quick Controls

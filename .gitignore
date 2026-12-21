@@ -32,3 +32,9 @@ qrc_*.cpp
 # Plugins (EXPERIMENTAL): sample build output
 /plugins/dist
 /plugins/gif-search-mock/target
+
+# Keys and signatures never belong in the repository (the public release key is the one exception)
+*.asc
+*.gpg
+*.age
+!/packaging/release-signing-key.pub
