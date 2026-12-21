@@ -183,7 +183,9 @@ fn a_click_fetches_the_cleaned_address_and_shows_the_result() {
     let (fetch, parser) = (ok_fetch(), Parser::new(text_preview(), 100));
     let (s, _rt, changes) = service(fetch.clone(), parser, None);
     assert!(s.request(LINK));
-    assert_eq!(state(&s, LINK)["state"], "loading");
+    // The fetch runs on another thread and may already be done.
+    let first = state(&s, LINK)["state"].clone();
+    assert!(first == "loading" || first == "done", "{first}");
     let v = settle(&s, LINK);
     assert_eq!(v["state"], "done", "{v}");
     assert_eq!(v["title"], "Title");

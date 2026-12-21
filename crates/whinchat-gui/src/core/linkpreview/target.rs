@@ -2,68 +2,15 @@
 //! taken out, checked by the same rules the fetch applies (`whinchat_plugin_net::open`). The
 //! host this gives is exactly the one that is contacted first, so the label before the click
 //! and the fetch cannot disagree.
-//!
-//! shortcut: the tracking list here is a small local one; the shared tracker remover
-//! (`core::tracker::clean`) replaces `strip_tracking` when both are merged.
 
+use crate::core::tracker::{self, Rules};
 use whinchat_plugin_net::open::check_open_url;
 
-/// Names (exact) and prefixes (`utm_`) of query parameters that only identify the sender's
-/// campaign or the click.
-const EXACT: &[&str] = &[
-    "fbclid",
-    "gclid",
-    "dclid",
-    "gbraid",
-    "wbraid",
-    "msclkid",
-    "yclid",
-    "twclid",
-    "ttclid",
-    "igshid",
-    "mc_eid",
-    "mc_cid",
-    "_hsenc",
-    "_hsmi",
-    "mkt_tok",
-    "ref_src",
-    "ref_url",
-    "s_cid",
-    "oly_enc_id",
-    "vero_id",
-    "__s",
-];
-const PREFIXES: &[&str] = &["utm_", "pk_", "mtm_", "hsa_"];
-
-fn is_tracking(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    EXACT.contains(&n.as_str()) || PREFIXES.iter().any(|p| n.starts_with(p))
-}
-
-/// `url` without tracking parameters. Everything else (the order, the spelling, the fragment)
-/// stays as it was; an address without a query is returned unchanged.
+/// `url` without tracking parameters (and without a redirector wrapper), by the shared rules
+/// of `core::tracker` with its default list.
 pub fn strip_tracking(url: &str) -> String {
-    let (before_fragment, fragment) = match url.split_once('#') {
-        Some((a, f)) => (a, Some(f)),
-        None => (url, None),
-    };
-    let Some((base, query)) = before_fragment.split_once('?') else {
-        return url.to_string();
-    };
-    let kept: Vec<&str> = query
-        .split('&')
-        .filter(|p| !p.is_empty() && !is_tracking(p.split('=').next().unwrap_or("")))
-        .collect();
-    let mut out = base.to_string();
-    if !kept.is_empty() {
-        out.push('?');
-        out.push_str(&kept.join("&"));
-    }
-    if let Some(f) = fragment {
-        out.push('#');
-        out.push_str(f);
-    }
-    out
+    static RULES: std::sync::OnceLock<Rules> = std::sync::OnceLock::new();
+    tracker::clean(url, RULES.get_or_init(Rules::defaults)).url
 }
 
 /// A link that may be previewed.

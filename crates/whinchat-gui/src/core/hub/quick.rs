@@ -20,7 +20,7 @@ use crate::core::quick::registry::{CommandCtx, CommandRegistry, Entry, Outcome};
 use crate::core::quick::snippet::{self, Context};
 use crate::core::quick::{self, Refused, data, when};
 use crate::core::state::{AccountInfo, ConvInfo, State, conv_key};
-use crate::core::{Command, NotifyCommand, QuickCommand, QuickView, store};
+use crate::core::{Command, NotifyCommand, PrivacyCommand, QuickCommand, QuickView, store};
 
 /// How often the store is written (a change waits at most this long).
 const FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
@@ -28,16 +28,26 @@ const FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 const MAX_SINGLE_NOTICES: usize = 3;
 /// The palette lists at most this many commands.
 pub const MAX_LISTED: usize = 12;
-const SETTINGS_PAGES: [&str; 11] = [
+const SETTINGS_PAGES: [&str; 21] = [
     "general",
     "accounts",
     "areas",
     "notifications",
+    "focus",
+    "alarm",
+    "rules",
     "security",
     "privacy",
     "cache",
+    "pgp",
     "plugins",
+    "network",
+    "policy",
+    "support",
     "snippets",
+    "crash",
+    "translation",
+    "summary",
     "backup",
     "connections",
 ];
@@ -521,13 +531,6 @@ impl Inner {
         let ui = |action: &'static str, arg: &'static str| {
             Arc::new(move |_: &CommandCtx| Outcome::ui(action, arg)) as quick::registry::Handler
         };
-        for page in SETTINGS_PAGES {
-            r.register(Entry::new(
-                &format!("settings.{page}"),
-                &format!("cmd-settings-{page}"),
-                ui("settings", page),
-            ));
-        }
         r.register(
             Entry::new("later.show", "cmd-later-show", ui("later", "")).when(|c| c.has_accounts),
         );
@@ -547,6 +550,11 @@ impl Inner {
             Entry::new("snippets.insert", "cmd-snippets-insert", ui("snippets", ""))
                 .when(|c| c.has_conversation),
         );
+        r.register(Entry::new(
+            "privacy.panic-lock",
+            "cmd-panic-lock",
+            Arc::new(|_: &CommandCtx| Outcome::Core(Command::Privacy(PrivacyCommand::PanicLock))),
+        ));
         r.register(
             Entry::new("search.messages", "cmd-search", ui("search", "")).when(|c| c.has_accounts),
         );
@@ -583,6 +591,15 @@ impl Inner {
             .when(|c| c.paused),
         );
         r.register(Entry::new("area.all", "cmd-area-all", ui("area", "")).when(|c| c.has_accounts));
+        // Last: with an empty query the list is cut after a few entries, and the daily
+        // commands come first.
+        for page in SETTINGS_PAGES {
+            r.register(Entry::new(
+                &format!("settings.{page}"),
+                &format!("cmd-settings-{page}"),
+                ui("settings", page),
+            ));
+        }
         r.register_provider(Arc::new(|ctx: &CommandCtx| {
             let mut v = Vec::new();
             for (id, name) in &ctx.areas {

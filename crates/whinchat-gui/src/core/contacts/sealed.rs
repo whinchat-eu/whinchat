@@ -16,6 +16,8 @@ use crate::core::fsutil;
 const MAGIC: &[u8; 8] = b"WCCONTA1";
 const NONCE_BYTES: usize = 24;
 const KEY_NAME: &str = "contacts-v1";
+/// The new key of a key change that did not finish (the next start takes it over).
+const NEXT_KEY_NAME: &str = "contacts-v1-next";
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// How the book is kept, as the interface shows it.
@@ -42,6 +44,8 @@ struct Inner {
     book: Book,
     key: Option<DataKey>,
     status: Status,
+    /// The panic lock is on: nothing is in memory and nothing is written.
+    locked: bool,
 }
 
 pub struct ContactStore {
@@ -79,29 +83,123 @@ impl ContactStore {
             book: Book::default(),
             key: None,
             status: Status::Memory,
+            locked: false,
         };
-        if let (Some(p), Some(keys)) = (&path, &keys)
-            && let Ok(record) = keys.load(KEY_NAME)
-        {
-            let key = record.map(|r| r.key);
-            inner.status = Status::Stored;
-            if let Some(bytes) = fsutil::read_bytes_bounded(p, MAX_FILE_BYTES) {
-                let opened = key
-                    .as_ref()
-                    .and_then(|k| open(k, &bytes))
-                    .and_then(|plain| Book::from_slice(&plain));
-                match opened {
-                    Some(book) => inner.book = book,
-                    None => inner.status = Status::Unreadable,
-                }
-            }
-            inner.key = key;
+        if let (Some(p), Some(keys)) = (&path, &keys) {
+            Self::load(&mut inner, p, keys.as_ref());
         }
         Self {
             path,
             keys,
             inner: Mutex::new(inner),
         }
+    }
+
+    /// Reads the file with the key of the keyring (or the new key of a change that did not
+    /// finish, which then takes the place of the old one).
+    fn load(inner: &mut Inner, path: &std::path::Path, keys: &dyn KeyStore) {
+        let Ok(record) = keys.load(KEY_NAME) else {
+            return;
+        };
+        let mut key = record.as_ref().map(|r| r.key.clone());
+        inner.status = Status::Stored;
+        if let Some(bytes) = fsutil::read_bytes_bounded(path, MAX_FILE_BYTES) {
+            let try_key = |k: &DataKey| open(k, &bytes).and_then(|plain| Book::from_slice(&plain));
+            let mut opened = key.as_ref().and_then(try_key);
+            if opened.is_none()
+                && let Ok(Some(next)) = keys.load(NEXT_KEY_NAME)
+                && let Some(book) = try_key(&next.key)
+            {
+                if keys.store(KEY_NAME, &next).is_ok() {
+                    let _ = keys.delete(NEXT_KEY_NAME);
+                }
+                key = Some(next.key);
+                opened = Some(book);
+            }
+            match opened {
+                Some(book) => inner.book = book,
+                None => inner.status = Status::Unreadable,
+            }
+        }
+        inner.key = key;
+    }
+
+    /// The panic lock: writes what changed, then drops the book and the key from memory. Without
+    /// a file and a keyring the book exists nowhere else and stays.
+    pub fn lock_keys(&self) {
+        if self.path.is_none() || self.keys.is_none() {
+            return;
+        }
+        self.flush();
+        let mut inner = lock(&self.inner);
+        inner.book = Book::default();
+        inner.key = None;
+        inner.locked = true;
+    }
+
+    /// Reads the file again after [`lock_keys`](Self::lock_keys).
+    pub fn unlock(&self) {
+        let (Some(path), Some(keys)) = (&self.path, &self.keys) else {
+            return;
+        };
+        let mut inner = lock(&self.inner);
+        if !inner.locked {
+            return;
+        }
+        let mut fresh = Inner {
+            book: Book::default(),
+            key: None,
+            status: Status::Memory,
+            locked: false,
+        };
+        Self::load(&mut fresh, path, keys.as_ref());
+        *inner = fresh;
+    }
+
+    /// Seals the book under a new key; `true` when the new key is in use (also when there is no
+    /// file yet), `false` when nothing changed.
+    pub fn rotate_key(&self) -> bool {
+        let (Some(path), Some(keys)) = (&self.path, &self.keys) else {
+            return false;
+        };
+        let mut inner = lock(&self.inner);
+        if inner.locked {
+            return false;
+        }
+        let Some(fresh) = DataKey::generate() else {
+            return false;
+        };
+        let record = KeyRecord {
+            key: fresh.clone(),
+            counter: 0,
+        };
+        // 1. The new key is safe in the keyring before anything is sealed with it.
+        if keys.store(NEXT_KEY_NAME, &record).is_err() {
+            return false;
+        }
+        // 2. The file under the new key (nothing to rewrite for an empty book or an unreadable file).
+        if inner.status == Status::Stored && !inner.book.is_empty() {
+            let plain = Zeroizing::new(inner.book.to_vec());
+            let written = seal(&fresh, &plain)
+                .is_some_and(|bytes| fsutil::write_private_atomic(path, &bytes).is_ok());
+            if !written {
+                let _ = keys.delete(NEXT_KEY_NAME);
+                return false;
+            }
+            inner.book.dirty = false;
+        }
+        inner.key = Some(fresh);
+        // 3. The new key takes the place of the old one; if this fails the second entry stays
+        // and the next start finishes the change.
+        if keys.store(KEY_NAME, &record).is_ok() {
+            let _ = keys.delete(NEXT_KEY_NAME);
+        }
+        true
+    }
+
+    /// The book is kept in a file under a key of the keyring (not only in memory).
+    pub fn persistent(&self) -> bool {
+        self.path.is_some() && self.keys.is_some()
     }
 
     pub fn status(&self) -> Status {
@@ -115,7 +213,12 @@ impl ContactStore {
 
     /// Changes the book; the change is written by the next [`flush`](Self::flush).
     pub fn change<R>(&self, f: impl FnOnce(&mut Book) -> R) -> R {
-        f(&mut lock(&self.inner).book)
+        let mut inner = lock(&self.inner);
+        if inner.locked {
+            // Locked: the change is not kept (the interface shows only the lock screen).
+            return f(&mut Book::default());
+        }
+        f(&mut inner.book)
     }
 
     /// Writes the book when it changed. A failure keeps it in memory; nothing readable is ever
@@ -125,7 +228,7 @@ impl ContactStore {
             return;
         };
         let mut inner = lock(&self.inner);
-        if !inner.book.dirty {
+        if inner.locked || !inner.book.dirty {
             return;
         }
         if inner.key.is_none() {

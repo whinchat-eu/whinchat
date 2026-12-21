@@ -44,6 +44,23 @@ impl ContactBook {
         self.store.flush();
     }
 
+    /// The panic lock: the book leaves the memory.
+    pub(super) fn lock_keys(&self) {
+        self.store.lock_keys();
+        self.changed();
+    }
+
+    /// The book is read again after the panic lock.
+    pub(super) fn unlock(&self) {
+        self.store.unlock();
+        self.changed();
+    }
+
+    /// `true` when the book is in memory only or sealed under a new key now.
+    pub(super) fn rotate_key(&self) -> bool {
+        !self.store.persistent() || self.store.rotate_key()
+    }
+
     pub(super) fn destroy(&self) {
         self.store.destroy();
         self.revision.fetch_add(1, Ordering::SeqCst);

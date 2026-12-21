@@ -54,26 +54,10 @@ impl Inner {
         {
             return; // one at a time
         }
-        let (inner, cache, drafts) = (
-            self.clone(),
-            self.cache.as_ref().map(|w| w.cache.clone()),
-            self.drafts.clone(),
-        );
-        let sched = self.sched.store.clone();
+        let inner = self.clone();
         self.refresh_cache_view();
         self.rt.spawn_blocking(move || {
-            let cache_ok = cache.is_none_or(|c| c.rotate_keys().is_ok());
-            // Drafts that are only in memory have no key to rotate: not a failure.
-            let drafts_ok = !matches!(
-                drafts.rotate_key(),
-                Err(crate::core::vault::RotateError::Failed)
-            );
-            // The scheduled messages and their files are re-sealed too.
-            let sched_ok = !matches!(
-                sched.rotate_key(),
-                Err(crate::core::vault::RotateError::Failed)
-            );
-            let ok = cache_ok && drafts_ok && sched_ok;
+            let ok = inner.rotate_all_blocking();
             if ok {
                 if let Some(m) = inner.rotation_marker() {
                     let _ = std::fs::remove_file(m);
@@ -84,6 +68,28 @@ impl Inner {
             LAST.store(if ok { OK } else { FAILED }, Ordering::SeqCst);
             inner.refresh_cache_view();
         });
+    }
+
+    /// Gives every local store a new key; `true` when all of them have it. A store that is only
+    /// in memory has no key to change: not a failure. The `OpenPGP` key list and the settings keep
+    /// the key they have (see `docs/cache.md`).
+    pub(super) fn rotate_all_blocking(&self) -> bool {
+        let cache_ok = self
+            .cache
+            .as_ref()
+            .is_none_or(|w| w.cache.rotate_keys().is_ok());
+        let drafts_ok = !matches!(
+            self.drafts.rotate_key(),
+            Err(crate::core::vault::RotateError::Failed)
+        );
+        // The scheduled messages and their files are re-sealed too.
+        let sched_ok = !matches!(
+            self.sched.store.rotate_key(),
+            Err(crate::core::vault::RotateError::Failed)
+        );
+        let quick_ok = !self.quick.store.persistent() || self.quick.store.rotate_key();
+        let contacts_ok = self.contacts.rotate_key();
+        cache_ok && drafts_ok && sched_ok && quick_ok && contacts_ok
     }
 
     /// At the start: runs a rotation that was asked for (see the module text).

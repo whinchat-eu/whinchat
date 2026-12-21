@@ -8,7 +8,7 @@
 //! to run when the system cannot enforce it.
 
 #[cfg(unix)]
-use whinchat_decoder::{attachment, image_ops, page, png_filter, preview};
+use whinchat_decoder::{attachment, image_ops, page, preview};
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {

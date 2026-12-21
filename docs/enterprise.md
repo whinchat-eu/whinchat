@@ -81,7 +81,7 @@ require_quantum_safe = true
 | `backends.allow` | The backends that may be used. Accounts of other backends cannot be added, and stored ones are not started (they stay in the list, marked as blocked by the policy). |
 | `servers.<backend>` | Host names a server may have. An entry is an exact name or `*.suffix`, which matches subdomains of the suffix but not the suffix itself. A port in the address does not matter. |
 | `retention.max_cache_days` | Longest time the encrypted message cache may keep messages. The choices in the cache settings are limited to what fits; a longer saved choice is shortened. The steps offered are 1 hour, 1 day, 7 days, 30 days, 90 days and one year, so a limit rounds down to a step (a limit of 0 days turns the cache off). |
-| `retention.forced_self_delete_days` | Upper bound for the period of the self-deleting cache (a query for that feature: `forced_self_delete_days()`). |
+| `retention.forced_self_delete_days` | Upper bound for the time messages are kept, like `max_history_days`: the shorter of the two applies, and the person may still choose a shorter time. |
 | `retention.max_history_days` | No cached message is kept longer than this, whatever the person chose. |
 | `locked.<key>` | The value is fixed. The setting is shown disabled with the note "Managed by your organisation". |
 
@@ -197,6 +197,13 @@ An explicit setting overrides the environment. The proxy is used with the
 proxy sees the host name and port and the amount of data, not the content. The
 certificate check, the post-quantum requirement and the transport details work
 as without a proxy.
+
+The proxy and the company certificate authority apply to the connections of the
+account backends and of the update check. The connections of the plugin HTTP
+provider, of link previews and of the download of AI or translation models pin
+their own addresses and certificates and connect directly; they do not use the
+proxy. On a network that blocks direct connections they fail, and they never
+fall back to something less safe. The Telegram backend does not use the proxy.
 
 Rules that keep this safe:
 

@@ -2,6 +2,7 @@
 //! key change, and the settings of the feature.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use std::sync::Arc;
 use whinchat_pgp::Error;
@@ -349,8 +350,16 @@ impl Pgp {
 
     // ---- lookups, only on the person's request ----
 
+    /// The policy hook: `true` refuses every lookup on the network.
+    pub fn set_network_forbidden(&self, forbidden: bool) {
+        self.net_forbidden.store(forbidden, Ordering::Relaxed);
+    }
+
     /// Asks the Web Key Directory of the address' domain for its key.
     pub fn fetch_wkd(self: &Arc<Self>, address: &str) {
+        if self.net_forbidden.load(Ordering::Relaxed) {
+            return self.set_notice(notice("policy", "", 0));
+        }
         let (cfg_ok, busy) = {
             let g = self.lock();
             (
@@ -407,6 +416,9 @@ impl Pgp {
 
     /// Asks the configured key server for a fingerprint or an address.
     pub fn fetch_keyserver(self: &Arc<Self>, query: &str) {
+        if self.net_forbidden.load(Ordering::Relaxed) {
+            return self.set_notice(notice("policy", "", 0));
+        }
         let (url, host, enabled, busy) = {
             let g = self.lock();
             let c = &g.file.config;

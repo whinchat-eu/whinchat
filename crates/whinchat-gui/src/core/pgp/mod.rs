@@ -190,6 +190,8 @@ pub struct Pgp {
     shared: Mutex<Shared>,
     /// The feature is on (mirror of the config, readable without the lock).
     enabled: AtomicBool,
+    /// The organisation forbids key lookups on the network (WKD, key servers).
+    net_forbidden: AtomicBool,
     rt: Handle,
     notify: Arc<dyn Fn() + Send + Sync>,
     wiring: Wiring,
@@ -256,6 +258,7 @@ impl Pgp {
                 locked: false,
             }),
             enabled: AtomicBool::new(enabled),
+            net_forbidden: AtomicBool::new(false),
             rt,
             notify,
             wiring,

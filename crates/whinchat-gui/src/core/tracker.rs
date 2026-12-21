@@ -92,7 +92,6 @@ impl Rules {
         r
     }
 
-    #[cfg(test)]
     pub fn defaults() -> Self {
         Self::new(&default_patterns())
     }

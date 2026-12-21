@@ -97,6 +97,8 @@ struct Inner {
     key: Option<DataKey>,
     status: Status,
     generation: u64,
+    /// The panic lock is on: nothing is in memory and nothing is written.
+    locked: bool,
 }
 
 pub struct QuickStore {
@@ -118,6 +120,7 @@ impl QuickStore {
             key: None,
             status: Status::Memory,
             generation: 0,
+            locked: false,
         };
         if let (Some(p), Some(k)) = (&path, &keys) {
             Self::load(&mut inner, p, k.as_ref());
@@ -178,6 +181,11 @@ impl QuickStore {
         inner.key = record.map(|r| r.key);
     }
 
+    /// The data is kept in a file under a key of the keyring (not only in memory).
+    pub fn persistent(&self) -> bool {
+        self.path.is_some() && self.keys.is_some()
+    }
+
     pub fn status(&self) -> Status {
         lock(&self.inner).status
     }
@@ -190,6 +198,10 @@ impl QuickStore {
     /// Changes the data; `f` says whether it did change anything.
     pub fn edit<R>(&self, f: impl FnOnce(&mut QuickData) -> (R, bool)) -> R {
         let mut inner = lock(&self.inner);
+        if inner.locked {
+            // Locked: the change is not kept (the interface shows only the lock screen).
+            return f(&mut QuickData::default()).0;
+        }
         let (r, changed) = f(&mut inner.data);
         inner.dirty |= changed;
         r
@@ -201,7 +213,7 @@ impl QuickStore {
             return;
         };
         let mut inner = lock(&self.inner);
-        if !inner.dirty {
+        if inner.locked || !inner.dirty {
             return;
         }
         if inner.key.is_none() && !Self::ensure_key(&mut inner, keys.as_ref()) {
@@ -270,6 +282,41 @@ impl QuickStore {
         }
     }
 
+    /// The panic lock: writes what changed, then drops the data and the key from memory.
+    /// Without a file and a keyring the data exists nowhere else and stays.
+    pub fn lock_keys(&self) {
+        if self.path.is_none() || self.keys.is_none() {
+            return;
+        }
+        self.flush();
+        let mut inner = lock(&self.inner);
+        inner.data = QuickData::default();
+        inner.dirty = false;
+        inner.key = None;
+        inner.locked = true;
+    }
+
+    /// Reads the file again after [`lock_keys`](Self::lock_keys).
+    pub fn unlock(&self) {
+        let (Some(path), Some(keys)) = (&self.path, &self.keys) else {
+            return;
+        };
+        let mut inner = lock(&self.inner);
+        if !inner.locked {
+            return;
+        }
+        let mut fresh = Inner {
+            data: QuickData::default(),
+            dirty: false,
+            key: None,
+            status: Status::Memory,
+            generation: 0,
+            locked: false,
+        };
+        Self::load(&mut fresh, path, keys.as_ref());
+        *inner = fresh;
+    }
+
     /// Seals the data under a new key. `true` when the new key is in use (also when there
     /// is no file yet); `false` when nothing changed (no keyring, or a step failed before
     /// the file was rewritten).
@@ -278,6 +325,9 @@ impl QuickStore {
             return false;
         };
         let mut inner = lock(&self.inner);
+        if inner.locked {
+            return false;
+        }
         if inner.key.is_none() && !Self::ensure_key(&mut inner, keys.as_ref()) {
             return false;
         }

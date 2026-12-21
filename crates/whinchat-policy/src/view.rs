@@ -332,6 +332,16 @@ impl PolicyView {
         }
     }
 
+    /// The longest time the cache may keep messages: the smallest of the cache limit, the
+    /// history limit and the forced self-delete period (the person may choose shorter).
+    #[must_use]
+    pub fn retention_cap_days(&self) -> Option<u32> {
+        [self.history_cap_days(), self.0.forced_self_delete_days]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
     /// Refuses adding accounts while a file is broken and `strict_on_error` is set.
     ///
     /// # Errors

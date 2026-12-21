@@ -464,7 +464,7 @@ async fn the_key_rotation_hook_and_the_other_stores_hear_of_lock_and_unlock() {
     r.h.core
         .add_lock_hook(Arc::new(move |e| s.lock().unwrap().push(e)));
     let rotated = Arc::new(AtomicUsize::new(0));
-    // Switched on, but no rotator is registered yet: it says so.
+    // The wiring registers the rotator of the local stores at start.
     cmd(
         &r,
         PrivacyCommand::SetFlag {
@@ -473,13 +473,16 @@ async fn the_key_rotation_hook_and_the_other_stores_hear_of_lock_and_unlock() {
         },
     );
     until_ok("flag", || view(&r)["rotateOnUnlock"] == true).await;
-    assert_eq!(view(&r)["keyRotationAvailable"], false);
+    assert_eq!(view(&r)["keyRotationAvailable"], true);
     r.h.core.panic_lock();
     keys_dropped(&r).await;
     cmd(&r, PrivacyCommand::Unlock(pw("")));
     until_ok("unlocked", || !r.h.core.is_locked()).await;
-    until_ok("no rotator", || view(&r)["rotationResult"] == "unavailable").await;
-    // With one, it runs once per unlock, after the stores were read again.
+    until_ok("rotated by the wiring", || {
+        view(&r)["rotationResult"] == "done"
+    })
+    .await;
+    // A registered rotator runs once per unlock, after the stores were read again.
     let n = rotated.clone();
     r.h.core.set_key_rotator(Arc::new(move || {
         n.fetch_add(1, Ordering::SeqCst);

@@ -37,6 +37,7 @@ mod quick;
 mod rules;
 mod sched;
 mod support;
+mod wiring;
 
 use super::backup::{self, Backup, Parsed};
 use super::process::{Control, Phase, SandboxStatus};
@@ -2483,7 +2484,7 @@ impl Core {
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => {
                 let mut cfg = super::cache::Config::new(dir.clone(), keys);
-                cfg.max_days = config.policy.history_cap_days();
+                cfg.max_days = config.policy.retention_cap_days();
                 Some(cachewire::Wire::start(super::cache::Cache::new(cfg)))
             }
             _ => None,
@@ -2604,6 +2605,7 @@ impl Core {
         }
         inner.wire_link_previews();
         inner.wire_crash_reports();
+        inner.wire_features();
         inner.ai_start();
         inner.start_cache();
         inner.rules_init();

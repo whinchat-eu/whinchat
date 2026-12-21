@@ -315,7 +315,7 @@ impl Inner {
             return;
         };
         let (inner, keys) = (self.clone(), self.read(State::keys));
-        let max_days = self.policy.history_cap_days();
+        let max_days = self.policy.retention_cap_days();
         let ticket = self.privlock.view_ticket();
         self.rt.spawn_blocking(move || {
             let status = w.cache.status(&keys);
