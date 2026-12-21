@@ -42,6 +42,7 @@ ApplicationWindow {
         Pgp.init()
         LinkPreviews.init()
         CrashReports.init()
+        Media.init()
         CrashReports.setQtVersion(Qt.version)
         Scheduler.init()
         Rules.init()
@@ -135,6 +136,18 @@ ApplicationWindow {
     }
     function openQuickSwitcher(start) {
         switcher.show(start || "")
+    }
+    // The file gallery and the picture viewer of the open conversation (`--view gallery|viewer`).
+    function openMediaGallery() {
+        view0.openGallery()
+    }
+    function openMediaViewer() {
+        pictureTimer.start()   // the history of the conversation has to be there first
+    }
+    Timer {
+        id: pictureTimer
+        interval: 700
+        onTriggered: view0.viewPicture("", "")
     }
     // ---- reply later, bookmarks, snippets (local, see docs/quick-access.md) ----
     function openReplyLater() {
@@ -275,6 +288,8 @@ ApplicationWindow {
         security.close()
         sidebar.closePopups()
         rail.closePopups()
+        view0.closeMedia()
+        view1.closeMedia()
     }
     // The panic lock: every dialog closes, the lock screen covers the window (LockScreen.qml).
     Connections {
@@ -283,6 +298,9 @@ ApplicationWindow {
             if (Privacy.locked) {
                 win.closePopups()
                 win.chatOpen = false
+                // No sound goes on behind the lock screen, and a microphone that is open closes.
+                Media.stop()
+                Media.recordCancel()
             }
         }
     }
