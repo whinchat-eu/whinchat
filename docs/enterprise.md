@@ -126,6 +126,17 @@ valid file. While any other file is ignored, adding an account is refused with
 a message pointing to the policy page. Existing accounts are not touched, so a
 typing mistake in one file cannot lock people out of their conversations.
 
+### Edges that stay open
+
+- A `[locked]` entry only takes restrictive values (plugins off, update check off, reports and
+  network features forbidden). A permissive value is ignored with a warning, so a file cannot
+  open what another layer closed.
+- While the policy files cannot be read at all (a damaged folder, a missing permission), the
+  application behaves as without a policy, unless a valid file sets `strict_on_error`.
+- Flatpak: the policy path is trusted when its owner is root or the overflow user (65534).
+- Plugin HTTP clients, link previews and the AI model download use their own connections and do
+  not go through the proxy of the policy page; the Telegram backend ignores it, too.
+
 ### Policy page
 
 Settings has a read-only "Policy" page. It lists the policy files and whether

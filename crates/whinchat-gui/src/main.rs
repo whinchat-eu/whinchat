@@ -445,7 +445,15 @@ fn main() {
     let key_store = (!options.demo && std::env::var_os("WHINCHAT_NO_KEYRING").is_none())
         .then(|| Arc::new(core::cache::SystemKeyStore) as Arc<dyn core::cache::KeyStore>);
     let paths = local_paths(&options, in_process);
+    // The organisation's policy (the demo has none, so screenshots stay the same). Loaded before
+    // the crash recorder starts, so a forbidden report is never written, not even by an early panic.
+    let policy = if options.demo {
+        whinchat_policy::PolicyView::none()
+    } else {
+        whinchat_policy::load_default()
+    };
     let (recorder, crash_service) = crash_reports(options.demo, &paths, rt.handle(), log_ring);
+    recorder.set_policy_locked(!policy.crash_reports_allowed());
     whinchat_crashreport::recorder::install_panic_hook(recorder.clone(), "gui");
     // A marker of the previous run that was not removed means that run ended unclean (only
     // looked at, and only written, while crash reports are on).
@@ -482,12 +490,7 @@ fn main() {
                 Arc::new(whinchat_keyring::DirectStore::new())
                     as Arc<dyn whinchat_protocol::secrets::SecretStore>
             }),
-            // The organisation's policy (the demo has none, so screenshots stay the same).
-            policy: if options.demo {
-                whinchat_policy::PolicyView::none()
-            } else {
-                whinchat_policy::load_default()
-            },
+            policy,
             // Key lookups and the GnuPG agent: only in a real run, and only on the person's request.
             pgp: (!options.demo).then(core::pgp::Wiring::system),
             link_previews: Some(link_previews_config(options.demo, &paths)),

@@ -74,8 +74,10 @@ pub fn check_open_url(raw: &[u8]) -> Option<Url> {
         Some(Host::Domain(d)) => d.strip_suffix('.').unwrap_or(d).to_string(),
         _ => return None,
     };
+    // `name.internal..` loses one dot above; a second one would hide the suffix checks below.
     if !host.contains('.')
         || host.starts_with('.')
+        || host.ends_with('.')
         || host.contains("..")
         || host.ends_with(".local")
         || host.ends_with(".localhost")
@@ -192,6 +194,8 @@ mod tests {
             "https://a.localhost/",
             "https://router.home.arpa/",
             "https://x.internal/",
+            "https://x.internal../",
+            "https://example.com../",
             "https://127.0.0.1/",
             "https://2130706433/",
             "https://0x7f.1/",

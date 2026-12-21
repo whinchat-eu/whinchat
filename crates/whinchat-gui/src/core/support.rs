@@ -114,10 +114,13 @@ impl Facts {
 }
 
 fn clean_line(line: &str, hosts: bool) -> String {
-    let cut: String = line.chars().take(LOG_LINE_BYTES).collect();
-    let out = redact(&cut, Level::Personal);
+    // Redact the whole line (up to a bound that keeps the work small), then cut: a secret is
+    // never cut in the middle and left half visible.
+    let line: String = line.chars().take(LOG_LINE_BYTES * 4).collect();
+    let out = redact(&line, Level::Personal);
     let out = mask_spoken_secrets(&out);
-    if hosts { out } else { mask_hosts(&out) }
+    let out = if hosts { out } else { mask_hosts(&out) };
+    out.chars().take(LOG_LINE_BYTES).collect()
 }
 
 /// Words that name a credential; the word after one (`password hunter2`) is hidden in

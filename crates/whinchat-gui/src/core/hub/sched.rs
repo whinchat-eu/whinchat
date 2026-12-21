@@ -122,7 +122,7 @@ enum RunError {
     Sent(ErrorKind),
     /// The sealed copy of a file does not open, or the staging folder is not there.
     File,
-    /// The conversation is set to OpenPGP and the text could not be encrypted, or the files
+    /// The conversation is set to `OpenPGP` and the text could not be encrypted, or the files
     /// cannot go in it: nothing is sent in the clear.
     Pgp,
     /// The files are too big for the account now.

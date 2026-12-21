@@ -1264,7 +1264,15 @@ impl Inner {
                 return inner.backup_view("failed", Some(backup::Error::NoBackup), "", None);
             };
             let target = backup.undo_from(&inner.read(State::store_data));
-            match inner.commit(backup.settings.clone(), target, None).await {
+            // The alarm and the focus profiles are never part of a backup: undoing keeps what
+            // the person changed since, like the import itself does.
+            let current = lock(&inner.saved).clone();
+            let settings = Settings {
+                alarm: current.alarm.clone(),
+                focus: current.focus.clone(),
+                ..backup.settings.clone()
+            };
+            match inner.commit(settings, target, None).await {
                 Ok(()) => {
                     *lock(&inner.undo) = None;
                     if let Some(path) = inner.paths.backup.clone() {
@@ -2093,6 +2101,7 @@ impl Inner {
                     io.update_dirty.store(false, Ordering::SeqCst);
                     io.notify_reload(&defaults);
                     io.net_forget();
+                    io.ai_wipe();
                     io.reset_link_previews();
                     io.reset_crash_reports();
                     io.update(|s| {

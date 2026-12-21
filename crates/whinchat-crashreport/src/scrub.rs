@@ -198,7 +198,14 @@ fn at_re() -> &'static Regex {
 
 fn quoted_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r#""[^"]{1,2000}"|'[^']{2,2000}'"#)
+    // A double quote that never closes (or is escaped inside) takes the rest of the line with it.
+    re(&R, r#""(?:\\.|[^"\\])*(?:"|$)|'[^']{2,2000}'"#)
+}
+
+/// An absolute path with at least two parts: it names the account of the computer or a file.
+fn path_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    re(&R, r#"(^|[\s(\[=:,])((?:/[^\s/"'<>]+){2,})"#)
 }
 
 fn field_re() -> &'static Regex {
@@ -281,7 +288,8 @@ fn mask_url(url: &str, keep_hosts: bool) -> String {
 /// One log line, cleaned for a report; `None` when nothing is left of it, or when it is not a
 /// warning or an error.
 pub fn log_line(line: &str, keep_hosts: bool) -> Option<String> {
-    let line = short(line, 2000);
+    // Cleaned first and cut only at the end, so a secret is never cut in the middle.
+    let line = short(line, 8000);
     // Only levels WARN and ERROR (the application's writer logs `warn` by default; a developer
     // may have asked for more, and that more stays out of reports).
     let head: String = line.chars().take(48).collect();
@@ -301,6 +309,7 @@ pub fn log_line(line: &str, keep_hosts: bool) -> Option<String> {
     // example one with a non-ASCII domain) goes with its whole word.
     out = at_re().replace_all(&out, "<email>").into_owned();
     out = quoted_re().replace_all(&out, "\"<text>\"").into_owned();
+    out = path_re().replace_all(&out, "${1}<path>").into_owned();
     out = field_re()
         .replace_all(&out, |c: &regex::Captures| {
             let v = &c[2];
@@ -347,6 +356,20 @@ mod tests {
         for max in 0..8 {
             assert!(short("x y z x y z", max).chars().count() <= max);
         }
+    }
+
+    #[test]
+    fn paths_and_unclosed_quotes_do_not_leave_the_machine() {
+        let out = log_line(
+            "WARN a: cannot open /home/alice/.local/share/x/db failed",
+            false,
+        )
+        .unwrap();
+        assert!(!out.contains("alice") && out.contains("<path>"), "{out}");
+        let out = log_line("ERROR a: body was \"secret words and more", false).unwrap();
+        assert!(!out.contains("secret"), "{out}");
+        let out = log_line(r#"ERROR a: body was "he said \"hidden\" then" end"#, false).unwrap();
+        assert!(!out.contains("hidden") && !out.contains("said"), "{out}");
     }
 
     #[test]

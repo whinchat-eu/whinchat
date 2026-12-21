@@ -540,6 +540,24 @@ impl Inner {
         (self.on_change)();
     }
 
+    /// Delete all local data: what `ai_forget` clears, plus the settings (switches, server
+    /// address, the keys of auto-translated conversations), the downloads under way and the
+    /// token in the keyring. The files themselves are removed by the caller.
+    pub(super) fn ai_wipe(self: &Arc<Self>) {
+        for (_, h) in lock(&self.ai.downloads).drain() {
+            h.abort();
+        }
+        {
+            let mut run = lock(&self.ai.run);
+            run.progress.clear();
+            run.model_errors.clear();
+        }
+        *lock(&self.ai.settings) = Settings::default();
+        self.ai.secrets.delete();
+        self.ai_forget();
+        self.ai_sync_sheet();
+    }
+
     pub(super) fn ai_command(self: &Arc<Self>, c: AiCommand) {
         match c {
             AiCommand::Forget => return self.ai_forget(),

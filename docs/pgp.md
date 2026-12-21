@@ -157,6 +157,17 @@ The key server must be `https`; plain `http` is accepted only for a server on th
   that show the history show both armors.
 - **Reactions, quotes** (the quoted preview) and the conversation preview in the list are built by
   the service from what it received, so they show armor or nothing readable.
+- **Who signed.** A valid signature proves that the key signed, and the key is pinned to the
+  address in the list; it is not tied to the sender name the service shows. A service can show
+  another name above a message that was signed by a known key.
+- **No marker per message.** A message that arrives in the clear in an encrypted conversation is
+  shown like the others; only the conversation as a whole shows the lock.
+- **Keys without a keyring.** Without a system keyring the keys cannot be stored; they stay in
+  memory for the session and the panic lock does not remove them, because nothing could bring
+  them back.
+- **Fail closed.** While the keyring or the key list is not readable, a conversation that is set
+  to encrypt (or was seen encrypted) refuses to send, also for scheduled messages and files.
+  Nothing goes out in the clear.
 - **No key generation** in this program and no export. Make and back up keys with GnuPG, Sequoia's
   `sq` or another tool.
 

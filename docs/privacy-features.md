@@ -51,6 +51,15 @@ being sent finishes; its result is not shown.
   last-message previews) stays in the process memory, hidden from the interface, as do the
   account tokens, which the accounts need.
 
+### Limits worth knowing
+
+- The lock is not stored: after a restart the application starts unlocked, as the cache and the
+  stores read their keys again from the system keyring.
+- A keyword alarm ignores the mute of a conversation, and a mute made by a rule is sticky. Both
+  are on purpose, so that a word you asked for is not lost.
+- The pre-migration copies that a layout change leaves are not deleted by the application; remove
+  them by hand when you no longer need them.
+
 ### What it does not protect
 
 - A program that runs as you or as the administrator can read the memory of Whinchat, the

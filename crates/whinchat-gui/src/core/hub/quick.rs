@@ -20,6 +20,9 @@ use crate::core::quick::registry::{CommandCtx, CommandRegistry, Entry, Outcome};
 use crate::core::quick::snippet::{self, Context};
 use crate::core::quick::{self, Refused, data, when};
 use crate::core::state::{AccountInfo, ConvInfo, State, conv_key};
+
+/// How many bookmarks a rule may add by itself.
+const MAX_RULE_BOOKMARKS: usize = 200;
 use crate::core::{Command, NotifyCommand, PrivacyCommand, QuickCommand, QuickView, store};
 
 /// How often the store is written (a change waits at most this long).
@@ -688,6 +691,10 @@ impl Inner {
             )
             .is_some()
             {
+                return ((), false);
+            }
+            // A chatty sender cannot fill the whole list through a rule.
+            if d.bookmarks.iter().filter(|b| b.tag == "rules").count() >= MAX_RULE_BOOKMARKS {
                 return ((), false);
             }
             let r = d.bookmark_add(

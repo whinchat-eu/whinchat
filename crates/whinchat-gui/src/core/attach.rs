@@ -85,6 +85,29 @@ pub fn mime_of(name: &str) -> &'static str {
     }
 }
 
+/// Removes staged copies that a crash left behind (a finished or failed upload removes its own).
+/// Only files older than a day go, so an upload that is still running is never touched.
+fn sweep_stale(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let limit = std::time::Duration::from_hours(24);
+    for e in entries.flatten() {
+        let path = e.path();
+        let stale = path.extension().is_some_and(|x| x == "upload")
+            && e.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > limit)
+            });
+        if stale {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// A copy in the staging folder; removed when dropped.
 #[derive(Debug)]
 pub struct Staged(PathBuf);
@@ -170,6 +193,7 @@ pub fn prepare_upload(
         });
     }
     let dir = staging.ok_or(AttachError::NoStaging)?;
+    sweep_stale(dir);
     let target = dir.join(format!(
         "{}.upload",
         random_name().ok_or(AttachError::Unreadable)?
@@ -240,6 +264,7 @@ pub fn prepare_from(
         });
     }
     let dir = staging.ok_or(AttachError::NoStaging)?;
+    sweep_stale(dir);
     let target = dir.join(format!(
         "{}.upload",
         random_name().ok_or(AttachError::Unreadable)?
@@ -477,6 +502,27 @@ mod tests {
         );
         // Nothing was staged.
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn stale_staged_copies_of_a_crashed_run_are_swept_and_fresh_ones_stay() {
+        let d = dir("sweep");
+        let old = d.join("old.upload");
+        let fresh = d.join("fresh.upload");
+        let other = d.join("keep.txt");
+        for p in [&old, &fresh, &other] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        let two_days = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(two_days)
+            .unwrap();
+        sweep_stale(&d);
+        assert!(!old.exists() && fresh.exists() && other.exists());
         let _ = std::fs::remove_dir_all(d);
     }
 
