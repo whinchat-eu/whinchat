@@ -79,6 +79,24 @@ Item {
             return findAll(b, "pollOption").filter(o => o.visible)
         }
 
+        function test_a_message_that_is_no_text_cannot_be_edited() {
+            caps({ edit: true })
+            const id = "rich1"
+            App.mutateMessages("corp:alpha", "c2", list => {
+                const m = list.find(x => x.id === id)
+                m.fromMe = true
+                m.pending = false
+                m.failed = false
+                return list
+            })
+            tryVerify(() => bubble(id).canEdit === true)
+            App.mutateMessages("corp:alpha", "c2", list => {
+                list.find(m => m.id === id).convoJson = JSON.stringify({ editable: false })
+                return list
+            })
+            tryVerify(() => bubble(id).canEdit === false)
+        }
+
         function test_a_plain_message_has_no_card() {
             verify(bubble("rich1"))
             compare(card("rich1").length, 0)

@@ -177,6 +177,10 @@ Rectangle {
                 continue
             if (m.deleted)
                 continue
+            // A poll, a voice message or a bare attachment has no text to edit.
+            const cv = Util.parseObject(m.convoJson !== undefined ? m.convoJson : "")
+            if (cv && cv.editable === false)
+                continue
             if (m.pending || m.failed)
                 return null
             if (limit > 0 && Date.now() - Number(m.sentAtMs) > limit)

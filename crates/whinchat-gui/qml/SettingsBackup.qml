@@ -36,8 +36,11 @@ SettingsPage {
     }
     // One line of the preview.
     function describe(item) {
-        if (item.group === "settings")
-            return App.tr("settings-io-key-" + item.name, App.revision) + ": " + on(item.from) + " → " + on(item.to)
+        if (item.group === "settings") {
+            const text = App.tr("settings-io-key-" + item.name, App.revision) + ": " + on(item.from) + " → " + on(item.to)
+            return item.fields.split(",").indexOf("loosened") >= 0
+                ? text + " (" + App.tr("settings-io-field-loosened", App.revision) + ")" : text
+        }
         if (item.group === "areas")
             return item.change === "changed" ? item.from + " → " + item.to : item.name
         const fields = item.fields.split(",").filter(f => f !== "")

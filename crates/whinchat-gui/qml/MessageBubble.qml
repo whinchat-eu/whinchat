@@ -66,7 +66,7 @@ Column {
     readonly property var previewLinks: deleted || linkPreviews || !settled ? [] : links.slice(0, 3)
     readonly property bool settled: !pending && !failed && !deleted
     readonly property bool canReply: settled && caps.replies === true
-    readonly property bool canEdit: settled && mine && caps.edit === true
+    readonly property bool canEdit: settled && mine && caps.edit === true && !(convo && convo.editable === false)
     readonly property bool canDelete: settled && mine && caps.delete === true
     readonly property bool canReact: settled && caps.reactions === true
     readonly property bool canDownload: caps.attachments === true
