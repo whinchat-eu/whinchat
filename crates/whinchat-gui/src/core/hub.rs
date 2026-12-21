@@ -1869,8 +1869,14 @@ impl Inner {
         prompt: SignInPrompt,
         error: Option<ErrorKind>,
     ) {
-        let known =
-            self.update(|s| s.sign_in_step(prompt.user_code.as_deref().unwrap_or(""), error));
+        let known = self.update(|s| {
+            let known = s.sign_in_step(prompt.user_code.as_deref().unwrap_or(""), error);
+            // The same step after a wrong input keeps its countdown.
+            if known && error.is_none() {
+                s.sign_in_step_info(&prompt.hint, prompt.expires_in_secs.unwrap_or(0));
+            }
+            known
+        });
         if known {
             lock(&self.tasks).step = Some((fresh.clone(), prompt));
         } else {

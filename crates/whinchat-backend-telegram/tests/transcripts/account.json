@@ -1,0 +1,18 @@
+{
+  "rules": [
+    {"match": {"@type": "setAutoDownloadSettings"}},
+    {"match": {"@type": "getMe"},
+     "reply": [{"@type": "user", "id": 1000, "first_name": "Demo", "last_name": "User",
+                "usernames": null, "$answer": true}]},
+    {"match": {"@type": "logOut"},
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateLoggingOut"}},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateClosing"}},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateClosed"}}
+     ]}
+  ]
+}

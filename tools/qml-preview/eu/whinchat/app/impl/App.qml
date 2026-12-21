@@ -26,6 +26,8 @@ QtObject {
     property string signInBackend: ""
     // The input a "step" sign-in (Telegram) asks for: phone, code or password.
     property string signInStep: ""
+    // JSON {hint, resendAt}: what the step adds (the password's hint, when a code can be asked for again).
+    property string signInInfo: ""
     // The device verification the dialog shows (docs/gui-contract.md).
     property string verifyJson: JSON.stringify({ state: "idle", account: "", with: "", emojis: [], reason: "", error: "" })
     // The people of a conversation and the key backup of an account (docs/gui-contract.md).
@@ -387,15 +389,20 @@ QtObject {
         signInBackend = backendId
         stepInputs = []
         signInStep = "phone"
+        signInInfo = ""
         signInState = "step"
     }
     function continueSignIn(input) {
         stepInputs = stepInputs.concat([input])
-        if (signInStep === "phone")
+        if (signInStep === "phone") {
+            signInInfo = JSON.stringify({ hint: "", resendAt: Date.now() + 60000 })
             signInStep = "code"
-        else if (signInStep === "code")
+        } else if (signInStep === "code" && input === "resend") {
+            signInInfo = JSON.stringify({ hint: "", resendAt: Date.now() + 60000 })
+        } else if (signInStep === "code") {
+            signInInfo = JSON.stringify({ hint: "your first pet", resendAt: 0 })
             signInStep = "password"
-        else
+        } else
             completeSignIn("")
     }
     function completeSignIn(address) {
@@ -410,7 +417,7 @@ QtObject {
         signInState = "idle"
     }
     function pickColor(i) { return ["#3A6593", "#1E7D4F", "#C2570C", "#8A3B9E", "#B3261E"][i % 5] }
-    function cancelSignIn() { signInBackend = ""; signInStep = ""; signInState = "idle" }
+    function cancelSignIn() { signInBackend = ""; signInStep = ""; signInInfo = ""; signInState = "idle" }
 
     // --- device verification: the calls a test can follow, and `verifyEmit` plays the service
     property var verifyCalls: []

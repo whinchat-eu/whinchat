@@ -249,6 +249,10 @@ pub struct SignInPrompt {
     /// The interface has to pass the address the browser ended on to
     /// `complete_sign_in`.
     pub needs_response: bool,
+    /// Text the person's own account set for this step and that helps them
+    /// answer it (Telegram: the hint of the two-step password). Never a
+    /// secret; empty when there is none. Shown as plain text, never logged.
+    pub hint: String,
 }
 
 /// How a step of a sign-in with several inputs ended

@@ -1,0 +1,20 @@
+{
+  "start": [
+    {"@type": "updateAuthorizationState",
+     "authorization_state": {"@type": "authorizationStateWaitTdlibParameters"}}
+  ],
+  "rules": [
+    {"match": {"@type": "setTdlibParameters", "api_id": 4242, "use_test_dc": false,
+               "use_secret_chats": true},
+     "times": 1,
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateWaitPhoneNumber"}}
+     ]},
+    {"match": {"@type": "setTdlibParameters"},
+     "reply": [
+       {"@type": "error", "code": 400, "message": "Valid api_id must be provided", "$answer": true}
+     ]}
+  ]
+}

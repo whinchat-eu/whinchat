@@ -820,6 +820,7 @@ impl Backend for CorpBackend {
                         user_code: Some(p.user_code().to_string()),
                         expires_in_secs: p.expires_in_secs(),
                         needs_response: false,
+                        hint: String::new(),
                     };
                     (prompt, Pending::Device(p))
                 }
@@ -836,6 +837,7 @@ impl Backend for CorpBackend {
                         user_code: None,
                         expires_in_secs: None,
                         needs_response: true,
+                        hint: String::new(),
                     };
                     (prompt, Pending::Browser(b))
                 }

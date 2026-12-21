@@ -139,6 +139,8 @@ Rectangle {
                 visible: root.step === "step"
                 Layout.fillWidth: true
                 onSubmitted: input => App.continueSignIn(input)
+                // "resend" is not digits, so Telegram's backend never takes it for a code.
+                onResendRequested: App.continueSignIn("resend")
             }
             SignInCode {
                 visible: root.step === "waiting"

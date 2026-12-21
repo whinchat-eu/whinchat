@@ -217,6 +217,9 @@ sign-in-step-code-hint = The code Telegram just sent you.
 sign-in-step-password-title = Telegram: your password
 sign-in-step-password-label = Two-step password
 sign-in-step-password-hint = This account has a password for two-step verification. Type it here.
+sign-in-step-password-hint-set = Your hint: { $hint }
+sign-in-step-resend-wait = You can ask Telegram for a new code in { $seconds } s.
+sign-in-step-resend = Send the code again
 
 ## Device verification
 account-verify = Verify device

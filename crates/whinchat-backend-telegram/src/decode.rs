@@ -42,8 +42,17 @@ pub enum AuthState {
     /// TDLib before 1.8.6 asks for the database key as a separate step.
     WaitEncryptionKey,
     WaitPhone,
-    WaitCode,
-    WaitPassword,
+    /// `timeout`: seconds until Telegram allows another code (0: unknown).
+    /// `serial` tells two states apart that look alike (a code sent again);
+    /// the engine numbers them, [`auth_state`] leaves it 0.
+    WaitCode {
+        timeout: u32,
+        serial: u64,
+    },
+    /// `hint`: the hint the person set for the password (made safe).
+    WaitPassword {
+        hint: String,
+    },
     /// A step this backend does not offer (an e-mail code, a registration, a
     /// confirmation on another device); the text says which, in English.
     Unsupported(&'static str),
@@ -67,14 +76,41 @@ impl AuthState {
     }
 }
 
+/// The longest wait for a new code that is believed (a day).
+const MAX_CODE_TIMEOUT: u64 = 86_400;
+
+/// The longest flood wait that is believed (30 days).
+const MAX_FLOOD_WAIT: u64 = 86_400 * 30;
+
+/// The longest password hint shown, in characters.
+const MAX_HINT_CHARS: usize = 128;
+
+/// A password hint as plain text: no control or bidirectional characters, cut
+/// short. It is the person's own text; it is shown, never logged.
+pub fn clean_hint(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .take(MAX_HINT_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// The state in an `updateAuthorizationState` (`authorization_state`).
 pub fn auth_state(v: &Value) -> AuthState {
     match kind(v) {
         "authorizationStateWaitTdlibParameters" => AuthState::WaitParameters,
         "authorizationStateWaitEncryptionKey" => AuthState::WaitEncryptionKey,
         "authorizationStateWaitPhoneNumber" => AuthState::WaitPhone,
-        "authorizationStateWaitCode" => AuthState::WaitCode,
-        "authorizationStateWaitPassword" => AuthState::WaitPassword,
+        "authorizationStateWaitCode" => AuthState::WaitCode {
+            timeout: v["code_info"]["timeout"]
+                .as_u64()
+                .map_or(0, |t| u32::try_from(t.min(MAX_CODE_TIMEOUT)).unwrap_or(0)),
+            serial: 0,
+        },
+        "authorizationStateWaitPassword" => AuthState::WaitPassword {
+            hint: clean_hint(v["password_hint"].as_str().unwrap_or("")),
+        },
         "authorizationStateWaitEmailAddress" | "authorizationStateWaitEmailCode" => {
             AuthState::Unsupported(
                 "Telegram asked for an e-mail sign-in step, which is not supported",
@@ -117,20 +153,28 @@ pub fn td_error(v: &Value) -> Error {
         .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
         .collect();
     let tag = if tag.len() >= 3 { tag } else { String::new() };
+    // TDLib words a flood wait three ways: `FLOOD_WAIT_<n>`, the text
+    // `Too Many Requests: retry after <n>` (code 429) and a `retry_after` field.
     let wait = tag
         .strip_prefix("FLOOD_WAIT_")
         .or_else(|| tag.strip_prefix("SLOWMODE_WAIT_"))
-        .and_then(|s| s.parse::<u64>().ok());
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| {
+            raw.split_once("retry after ")
+                .and_then(|(_, n)| n.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        })
+        .or_else(|| v["retry_after"].as_u64())
+        .map(|s| s.min(MAX_FLOOD_WAIT));
     let starts = |p: &[&str]| p.iter().any(|p| tag.starts_with(p));
-    let kind = if wait.is_some() || code == 420 || code == 429 {
+    let kind = if wait.is_some()
+        || code == 420
+        || code == 429
+        || starts(&["PHONE_PASSWORD_FLOOD", "PHONE_NUMBER_FLOOD"])
+    {
         ErrorKind::RateLimited
     } else if starts(&["PHONE_CODE_EXPIRED", "CODE_EXPIRED"]) {
         ErrorKind::SignInExpired
-    } else if starts(&[
-        "PHONE_NUMBER_BANNED",
-        "USER_DEACTIVATED",
-        "PHONE_NUMBER_FLOOD",
-    ]) {
+    } else if starts(&["PHONE_NUMBER_BANNED", "USER_DEACTIVATED"]) {
         ErrorKind::SignInBlocked
     } else if starts(&["PHONE_", "PASSWORD_", "CODE_", "API_ID_", "SMS_"]) {
         ErrorKind::InvalidInput
@@ -905,11 +949,86 @@ mod tests {
     }
 
     #[test]
+    fn real_tdlib_wordings_of_flood_waits_and_wrong_inputs() {
+        let wait = |v: Value| td_error(&v);
+        // The text TDLib uses for a flood wait, with and without the field.
+        let e = wait(
+            json!({"@type": "error", "code": 429, "message": "Too Many Requests: retry after 17"}),
+        );
+        assert_eq!(e.kind(), ErrorKind::RateLimited);
+        assert!(e.message().contains("17 seconds"), "{}", e.message());
+        let e = wait(
+            json!({"@type": "error", "code": 429, "message": "Too Many Requests", "retry_after": 9}),
+        );
+        assert!(e.message().contains("9 seconds"));
+        // A huge or hostile value is capped, not trusted.
+        let e = wait(
+            json!({"@type": "error", "code": 429, "message": "retry after 99999999999999999999"}),
+        );
+        assert_eq!(e.kind(), ErrorKind::RateLimited);
+        assert_eq!(
+            wait(json!({"code": 400, "message": "PHONE_CODE_INVALID"})).kind(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            wait(json!({"code": 400, "message": "PASSWORD_HASH_INVALID"})).kind(),
+            ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            wait(json!({"code": 400, "message": "PHONE_PASSWORD_FLOOD"})).kind(),
+            ErrorKind::RateLimited
+        );
+    }
+
+    #[test]
+    fn code_timeout_and_password_hint_are_read_and_made_safe() {
+        let code = auth_state(&json!({"@type": "authorizationStateWaitCode",
+            "code_info": {"phone_number": "x", "timeout": 60}}));
+        assert_eq!(
+            code,
+            AuthState::WaitCode {
+                timeout: 60,
+                serial: 0
+            }
+        );
+        let huge = auth_state(&json!({"@type": "authorizationStateWaitCode",
+            "code_info": {"timeout": u64::MAX}}));
+        assert_eq!(
+            huge,
+            AuthState::WaitCode {
+                timeout: 86_400,
+                serial: 0
+            }
+        );
+        let hint = auth_state(&json!({"@type": "authorizationStateWaitPassword",
+            "password_hint": format!("pet\u{202e}name\n{}", "x".repeat(500))}));
+        let AuthState::WaitPassword { hint } = hint else {
+            panic!("not a password state");
+        };
+        assert!(
+            hint.starts_with("petnamex") && hint.chars().count() <= 128,
+            "{hint}"
+        );
+        assert_eq!(clean_hint("  \t "), "");
+    }
+
+    #[test]
     fn the_authorization_states_map() {
         let s = |t: &str| auth_state(&json!({"@type": t}));
         assert_eq!(s("authorizationStateWaitPhoneNumber"), AuthState::WaitPhone);
-        assert_eq!(s("authorizationStateWaitCode"), AuthState::WaitCode);
-        assert_eq!(s("authorizationStateWaitPassword"), AuthState::WaitPassword);
+        assert_eq!(
+            s("authorizationStateWaitCode"),
+            AuthState::WaitCode {
+                timeout: 0,
+                serial: 0
+            }
+        );
+        assert_eq!(
+            s("authorizationStateWaitPassword"),
+            AuthState::WaitPassword {
+                hint: String::new()
+            }
+        );
         assert_eq!(s("authorizationStateReady"), AuthState::Ready);
         assert!(matches!(
             s("authorizationStateWaitRegistration"),
@@ -920,6 +1039,13 @@ mod tests {
             AuthState::Unsupported(_)
         ));
         assert_eq!(s("something new"), AuthState::Unknown);
-        assert!(AuthState::WaitCode.is_settled() && !AuthState::WaitParameters.is_settled());
+        assert!(
+            AuthState::WaitCode {
+                timeout: 0,
+                serial: 0
+            }
+            .is_settled()
+                && !AuthState::WaitParameters.is_settled()
+        );
     }
 }

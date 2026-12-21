@@ -41,10 +41,10 @@ fn timing() -> Timing {
 }
 
 /// A scratch data folder, removed at the end.
-struct Dir(PathBuf);
+pub(crate) struct Dir(pub(crate) PathBuf);
 
 impl Dir {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
         let p = std::env::temp_dir().join(format!(
             "whinchat-telegram-test-{}-{}",
@@ -92,6 +92,7 @@ impl Rig {
             key_store: store,
             root: Some(self.dir.0.clone()),
             timing: timing(),
+            proxy: None,
         }
     }
 
@@ -1102,6 +1103,7 @@ fn the_factory_lists_and_removes_profiles() {
         key_store: env_rig.1.clone(),
         root: Some(env_rig.0.clone()),
         timing: timing(),
+        proxy: None,
     });
     assert_eq!(factory.id(), "telegram");
     assert_eq!(

@@ -889,6 +889,8 @@ pub struct Snapshot {
     pub sign_in_backend: String,
     /// The input a `step` sign-in asks for: `phone`, `code` or `password`.
     pub sign_in_step: String,
+    /// JSON `{"hint": text, "resendAt": epoch ms or 0}` of the step shown, or `""`.
+    pub sign_in_info: String,
     pub last_added_account: String,
     pub backends_json: String,
     pub current_area: String,

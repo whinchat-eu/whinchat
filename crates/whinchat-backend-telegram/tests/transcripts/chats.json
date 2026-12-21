@@ -1,0 +1,58 @@
+{
+  "rules": [
+    {"match": {"@type": "loadChats", "chat_list": {"@type": "chatListMain"}},
+     "times": 1,
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateUser", "user": {"@type": "user", "id": 2000, "first_name": "Alice",
+                                        "last_name": "Example", "usernames": null}},
+       {"@type": "updateNewChat", "chat": {"@type": "chat", "id": 5000, "title": "Alice Example",
+          "type": {"@type": "chatTypePrivate", "user_id": 2000}, "unread_count": 2,
+          "notification_settings": {"mute_for": 0},
+          "last_message": {"@type": "message", "id": 1048576, "chat_id": 5000, "date": 1700000001,
+            "is_outgoing": false,
+            "sender_id": {"@type": "messageSenderUser", "user_id": 2000},
+            "content": {"@type": "messageText", "text": {"@type": "formattedText",
+              "text": "Hello from Alice", "entities": []}}}}}
+     ]},
+    {"match": {"@type": "loadChats"},
+     "reply": [{"@type": "error", "code": 404, "message": "Not Found", "$answer": true}]},
+    {"match": {"@type": "getChats"},
+     "reply": [{"@type": "chats", "total_count": 1, "chat_ids": [5000], "$answer": true}]},
+    {"match": {"@type": "getChatHistory", "chat_id": 5000, "from_message_id": 0},
+     "reply": [{"@type": "messages", "total_count": 2, "$answer": true, "messages": [
+       {"@type": "message", "id": 2097152, "chat_id": 5000, "date": 1700000002,
+        "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": 1000},
+        "content": {"@type": "messageText", "text": {"@type": "formattedText",
+          "text": "Hi Alice", "entities": []}}},
+       {"@type": "message", "id": 1048576, "chat_id": 5000, "date": 1700000001,
+        "is_outgoing": false, "sender_id": {"@type": "messageSenderUser", "user_id": 2000},
+        "content": {"@type": "messageText", "text": {"@type": "formattedText",
+          "text": "Hello from Alice", "entities": []}}}]}]},
+    {"match": {"@type": "getChatHistory", "chat_id": 5000},
+     "reply": [{"@type": "messages", "total_count": 1, "$answer": true, "messages": [
+       {"@type": "message", "id": 1048576, "chat_id": 5000, "date": 1700000001,
+        "is_outgoing": false, "sender_id": {"@type": "messageSenderUser", "user_id": 2000},
+        "content": {"@type": "messageText", "text": {"@type": "formattedText",
+          "text": "Hello from Alice", "entities": []}}}]}]},
+    {"match": {"@type": "sendMessage", "chat_id": 5000,
+               "input_message_content": {"@type": "inputMessageText"}},
+     "reply": [
+       {"@type": "message", "id": 3145728, "chat_id": 5000, "date": 1700000003,
+        "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": 1000},
+        "sending_state": {"@type": "messageSendingStatePending"},
+        "content": {"@type": "messageText", "text": {"@type": "formattedText",
+          "text": "sent", "entities": []}}, "$answer": true},
+       {"@type": "updateMessageSendSucceeded", "old_message_id": 3145728,
+        "message": {"@type": "message", "id": 3145729, "chat_id": 5000, "date": 1700000003,
+          "is_outgoing": true, "sender_id": {"@type": "messageSenderUser", "user_id": 1000},
+          "content": {"@type": "messageText", "text": {"@type": "formattedText",
+            "text": "sent", "entities": []}}}}
+     ]},
+    {"match": {"@type": "editMessageText", "chat_id": 5000, "message_id": 2097152}},
+    {"match": {"@type": "deleteMessages", "chat_id": 5000, "revoke": true}},
+    {"match": {"@type": "addMessageReaction", "chat_id": 5000,
+               "reaction_type": {"@type": "reactionTypeEmoji"}}},
+    {"match": {"@type": "viewMessages", "chat_id": 5000}}
+  ]
+}

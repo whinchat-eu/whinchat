@@ -124,6 +124,7 @@ mod wire_tests {
             user_code: None,
             expires_in_secs: Some(5),
             needs_response: true,
+            hint: String::new(),
         });
         round_trip(&Capabilities::default());
         round_trip(&Capabilities {

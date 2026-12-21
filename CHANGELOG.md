@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Telegram, prepared for the real TDLib (still **only tested against fakes**, never against the
+  real library or a Telegram server): the `libtdjson` file is checked before it is loaded
+  (absolute path, regular file, owned by root or you, not writable by others, in a folder others
+  cannot write to; no search by the dynamic loader); `loadChats` before `getChats`; the history
+  no longer repeats the message a page starts from; flood waits are read from all three
+  wordings TDLib uses (`FLOOD_WAIT_n`, `retry after n`, `retry_after`); a refused API id or hash
+  ends the sign-in as "not set up". The sign-in shows the two-step password's hint, a countdown
+  until a new code can be asked for and a "Send the code again" button
+  (`resendAuthenticationCode`). `apply_proxy` and `TelegramFactory::with_proxy` hand a proxy
+  policy to TDLib before the person is asked for anything (nothing turns it on yet). New fake
+  `libtdjson` (an example crate target) with hand-written JSON transcripts; 20 new tests; the
+  `telegram_updates` fuzz target covers the new shapes. `SignInPrompt` has a new field `hint`
+  (IPC wire version 8). See `docs/telegram.md` ("Needs a human test") and `docs/packaging.md`.
+
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

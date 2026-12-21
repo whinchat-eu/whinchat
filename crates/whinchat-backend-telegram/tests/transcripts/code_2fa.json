@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {"match": {"@type": "checkAuthenticationCode", "code": "12345"},
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateWaitPassword",
+          "password_hint": "your first pet", "has_recovery_email_address": false,
+          "has_passport_data": false}}
+     ]},
+    {"match": {"@type": "checkAuthenticationCode"},
+     "reply": [{"@type": "error", "code": 400, "message": "PHONE_CODE_INVALID", "$answer": true}]}
+  ]
+}

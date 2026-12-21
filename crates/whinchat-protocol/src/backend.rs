@@ -792,6 +792,7 @@ mod tests {
             user_code: None,
             expires_in_secs: None,
             needs_response: true,
+            hint: String::new(),
         };
         assert!(unsupported(
             b.continue_sign_in(&prompt, "x").await.unwrap_err()

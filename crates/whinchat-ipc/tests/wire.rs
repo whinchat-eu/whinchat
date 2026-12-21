@@ -36,6 +36,7 @@ fn prompt() -> SignInPrompt {
         user_code: Some("X".into()),
         expires_in_secs: Some(60),
         needs_response: true,
+        hint: String::new(),
     }
 }
 fn message() -> Message {

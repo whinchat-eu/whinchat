@@ -27,6 +27,7 @@ fn step_prompt(step: &str) -> SignInPrompt {
         user_code: Some(step.into()),
         expires_in_secs: None,
         needs_response: false,
+        hint: String::new(),
     }
 }
 
@@ -159,6 +160,56 @@ async fn a_wrong_input_keeps_the_step_and_says_so_then_the_right_one_goes_on() {
         factory.removed.lock().unwrap().is_empty(),
         "the sign-in lives on"
     );
+}
+
+#[tokio::test]
+async fn the_hint_and_the_resend_countdown_come_with_the_step_and_survive_a_wrong_input() {
+    let factory = telegram();
+    let h = start("stepwise-info-extras", &factory);
+    begin(&h);
+    h.until("phone", |s| s.sign_in_state == "step").await;
+    let f = factory.newest();
+    let with = |step: &str, hint: &str, wait: Option<u64>| {
+        let mut p = step_prompt(step);
+        p.hint = hint.into();
+        p.expires_in_secs = wait;
+        Ok(SignInOutcome::Next(p))
+    };
+    {
+        let mut steps = f.steps.lock().unwrap();
+        steps.push_back(with("code", "", Some(60)));
+        steps.push_back(Err(ErrorKind::InvalidInput));
+        steps.push_back(with("password", "your first pet", None));
+    }
+    let info = |h: &Harness| -> Value {
+        serde_json::from_str(&h.core.snapshot().sign_in_info).unwrap_or(Value::Null)
+    };
+    let now_ms = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+    };
+    let before = now_ms();
+    h.send(input(PHONE));
+    h.until("code", |s| s.sign_in_step == "code").await;
+    let first = info(&h);
+    let at = first["resendAt"].as_i64().unwrap();
+    assert!(at >= before + 60_000 && at <= now_ms() + 60_000, "{first}");
+    assert_eq!(first["hint"], "");
+    // A wrong code: the step and its countdown stay as they were.
+    h.send(input("0"));
+    h.until("refused", |s| !s.error_text.is_empty()).await;
+    assert_eq!(info(&h), first);
+    // The password step has the hint and offers no resend.
+    h.send(input(CODE));
+    h.until("password", |s| s.sign_in_step == "password").await;
+    assert_eq!(
+        info(&h),
+        serde_json::json!({"hint": "your first pet", "resendAt": 0})
+    );
+    h.send(Command::CancelSignIn);
+    let s = h.until("idle", |s| s.sign_in_state == "idle").await;
+    assert_eq!(s.sign_in_info, "");
 }
 
 #[tokio::test]
