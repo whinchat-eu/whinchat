@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
+  moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.
+
 ### Added
 
 - CI on other distributions: `.github/workflows/distros.yml` builds and tests the workspace

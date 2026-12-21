@@ -117,9 +117,13 @@ This is a finding about the product's minimum, not about the job; the README say
   `libqt6svg6`.
 - The QML test modules (`qml6-module-qtqml-workerscript`, `-qtqml-models`, ...) are not
   pulled in when recommended packages are off, which the job does to keep the image small.
-- Two plugin tests skip when `whinchat-plugin-host` or the sample plugin (needs the
-  `wasm32-unknown-unknown` target, `scripts/build-plugins.sh`) was not built; they are shown
-  in the list of skips on every distribution (and in the main `ci.yml`, where nobody sees it).
+- Three tests of the sample plugin skip when it was not built (`scripts/build-plugins.sh`,
+  needs the `wasm32-unknown-unknown` target); they are shown in the list of skips on every
+  distribution (and in the main `ci.yml`, where nobody sees it). A fourth one, the plugin
+  process test of `whinchat-gui`, skipped silently everywhere until it was fixed here: it looked
+  for `whinchat-plugin-host` two folders above the test binary, but newer cargo puts test
+  binaries below `target/debug/build/<package>/<hash>/out/`; it now searches the parent
+  folders.
 
 ### Status
 
@@ -134,8 +138,9 @@ line tables only, a machine that other builds were using at the same time:
 | Debian 13 (Qt 6.8) | ok | 2306 passed, 0 failed, 29 ignored | 306 passed | 9:47 |
 | Fedora 45 (Qt 6.x current) | ok | 2306 passed, 0 failed, 29 ignored (after `IPC_LOCK`; before it the keyring test failed) | 306 passed | 12:00 (first run), 3:00 (warm rerun) |
 
-Each run has four skipped tests: three tests of the sample plugin and one of the plugin host
-(neither was built, see above). The sandbox tests ran and passed in all three containers
+Each of the three runs shows four skipped tests: three tests of the sample plugin (not built)
+and the plugin process test (its search path was wrong, fixed afterwards: on Fedora the test ran
+and passed once the path was fixed). The sandbox tests ran and passed in all three containers
 (rootless podman, kernel Landlock ABI 9 or newer); on a hosted runner (ABI 8, Docker's
 seccomp profile) they may skip, and then the list says so. A GitHub runner needs roughly
 three to five times the wall time of the table (4 cores, no shared cache): the estimates in
