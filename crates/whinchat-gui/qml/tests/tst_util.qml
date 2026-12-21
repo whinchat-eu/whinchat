@@ -14,6 +14,12 @@ TestCase {
         verify(Util.clockTime(Date.now()) !== "")
         verify(Util.shortTime(Date.now() - 30 * 86400000) !== "")
     }
+    function test_date_time_is_not_iso() {
+        compare(Util.dateTime(0), "")
+        const t = Util.dateTime(Date.UTC(2026, 11, 21, 19, 9, 12))
+        verify(t !== "")
+        verify(t.indexOf("T") < 0, "no ISO separator: " + t)
+    }
     DaySeparator { id: sep }
     function test_day() {
         App.load("en")

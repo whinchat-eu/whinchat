@@ -195,6 +195,14 @@ QtObject {
         return new Date(ms).toLocaleTimeString(Qt.locale(language), Locale.ShortFormat)
     }
 
+    // Date and time in the language of the app. Qt.formatDateTime(d, Locale.ShortFormat) would
+    // read the enum as a Qt.DateFormat and give ISO text.
+    function dateTime(ms) {
+        if (!(ms > 0))
+            return ""
+        return new Date(ms).toLocaleString(Qt.locale(language), Locale.ShortFormat)
+    }
+
     function longDate(ms) {
         return new Date(ms).toLocaleDateString(Qt.locale(language), Locale.LongFormat)
     }

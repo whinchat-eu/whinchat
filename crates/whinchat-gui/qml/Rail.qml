@@ -183,7 +183,7 @@ Rectangle {
         IconButton {
             glyph: "bell-slash"
             tip: Notifications.pausedUntilMs > 0
-                ? App.trArgs("notify-paused-until", JSON.stringify({ time: Qt.formatTime(new Date(Notifications.pausedUntilMs), Locale.ShortFormat) }), App.revision)
+                ? App.trArgs("notify-paused-until", JSON.stringify({ time: Util.clockTime(Notifications.pausedUntilMs) }), App.revision)
                 : App.tr("notify-pause", App.revision)
             night: true
             iconColor: Notifications.pausedUntilMs > 0 ? Theme.accent : Theme.sidebarText

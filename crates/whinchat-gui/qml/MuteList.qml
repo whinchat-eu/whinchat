@@ -16,7 +16,7 @@ ColumnLayout {
     function until(m) {
         if (!m.untilMs)
             return App.tr("mute-until-off", App.revision)
-        return App.trArgs("mute-until", JSON.stringify({ time: Qt.formatDateTime(new Date(m.untilMs), Locale.ShortFormat) }), App.revision)
+        return App.trArgs("mute-until", JSON.stringify({ time: Util.dateTime(m.untilMs) }), App.revision)
     }
 
     Txt {

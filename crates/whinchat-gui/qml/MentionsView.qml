@@ -24,7 +24,7 @@ AppDialog {
     onClosed: Convo.mentionsClose()
 
     function timeText(ms) {
-        return ms > 0 ? Qt.formatDateTime(new Date(ms), Locale.ShortFormat) : ""
+        return ms > 0 ? Util.dateTime(ms) : ""
     }
 
     Txt {
