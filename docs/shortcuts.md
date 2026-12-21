@@ -7,6 +7,8 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 |---|---|
 | Ctrl+K | Quick switcher: type a few letters of a conversation, its account or its last message (fuzzy, all accounts). Up and Down choose, Enter opens it in the pane you work in, Esc closes. While it is open it shows the area "All"; closing it without a choice puts your area back |
 | Ctrl+F | Search conversations and saved messages: type three or more characters to search the saved messages of all accounts (Down moves to the results, Enter opens the message); fewer filter the conversation list |
+| Ctrl+Shift+C | Open the contacts of all accounts |
+| Ctrl+Shift+F | End the running focus profile, or open the focus profile menu |
 | Ctrl+, | Open the settings |
 | Ctrl+/ or ? | Show the shortcuts (`?` only when no text field has the focus) |
 | Esc | Close a dialog or the quick switcher; in a narrow window leave the history and go back to the list |

@@ -561,6 +561,41 @@ skipped message does not count toward the limits.
 | `windowActive(on)` | `Main.qml` reports whether the window is shown and active |
 | `openConversation(accountId, convId)`, `showWindow()` | what a click on a notification or the tray does (select, then `showRequest`) |
 
+## Contacts, focus profiles and alarm mode
+
+Behaviour and privacy: `docs/contacts-focus.md`.
+
+`Contacts` (singleton; the list follows the core only while `activate(true)` was called, the
+dialog does that):
+
+- `json`: `{"status": "stored"|"memory"|"unreadable", "dismissed": n, "entries": [...],
+  "suggestions": [{"a": entryId, "b": entryId, "why": "same-name"|"same-detail"|"similar-id"|"similar-name"}]}`.
+  An entry: `{id, name, notes, avatar, saved, merged, idents: [{account, person, name,
+  accountLabel, accountColor, accountAbbr, detail, live, convs: [{id, title}]}]}`. `avatar` is one of
+  `""` (automatic), `blue`, `green`, `orange`, `pink`, `purple`, `teal`, `red`, `gray` (text
+  `contacts-color-<name>`). An entry that is not `saved` is an identity nobody touched; its id
+  changes when it is kept or merged.
+- Invokables: `init()`, `activate(on)`, `merge(a, b)`, `unmerge(id, part)` (index in `idents`),
+  `splitAll(id)`, `keep(id)`, `rename(id, name)`, `setNotes(id, text)`, `setAvatar(id, name)`,
+  `dismiss(a, b)`, `clearDismissed()`, `find(query)` (JSON array of entries) and
+  `card(accountId, name, senderId)` (JSON of the contact of a writer, `""` for none).
+
+`Focus` (singleton): properties `profilesJson` (array of `{id, name, presence, accounts,
+muteAccounts, muteAreas, muteConversations, policy: "all"|"alarm"|"none", autoEndMinutes,
+schedule: [{days, start, end}]}`; `presence` is `""` for "do not change", else one of
+`available busy dnd away brb offline`), `activeJson` (`null`, or `{id, name, presence, policy,
+startedMs, endMs, bySchedule, ending, results: [{account, state}]}` with `state` one of `waiting`,
+`published`, `failed`, `skipped-capability`, `skipped-blocked`, `skipped-privacy`; text
+`focus-result-<state>`), `alarmJson` (`{enabled, sound, contacts: [entryId], senders: [{account,
+person, name}], keywords: [{text, wholeWord}]}`), `activeId`, `activeName`, `endMs`. Invokables:
+`init()`, `start(id, minutes)` (0 = the profile's own end), `end()`, `saveProfile(json)` (an empty
+or unknown `id` makes a new profile), `deleteProfile(id)`, `setAlarmEnabled(on)`,
+`setAlarmSound(on)`, `setAlarmContact(id, on)`, `setAlarmSender(accountId, person, name, on)`,
+`addKeyword(text, wholeWord)`, `removeKeyword(index)`, `testAlarm()`.
+
+The tray menu has a "Focus" submenu (the profiles, and "End focus" while one runs) when at least
+one profile exists. Neither `Contacts` nor `Focus` is in the settings export or import.
+
 ## Update check
 
 Off by default. When the person switches it on (`setCheckUpdates`), the core

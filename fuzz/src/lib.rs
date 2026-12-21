@@ -28,6 +28,15 @@ pub mod state {
 pub mod markdown;
 #[path = "../../crates/whinchat-gui/src/core/mention.rs"]
 pub mod mention;
+#[path = "../../crates/whinchat-gui/src/core/alarm.rs"]
+pub mod alarm;
+#[path = "../../crates/whinchat-gui/src/core/focus.rs"]
+pub mod focus;
+/// The contact book and its suggestions (`core/contacts/{book,suggest}.rs`): pure data.
+#[path = "../../crates/whinchat-gui/src/core/contacts/book.rs"]
+pub mod book;
+#[path = "../../crates/whinchat-gui/src/core/contacts/suggest.rs"]
+pub mod suggest;
 #[path = "../../crates/whinchat-gui/src/core/notify.rs"]
 pub mod notify;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]

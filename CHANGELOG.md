@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Unified contacts across all accounts (`docs/contacts-focus.md`): a local, encrypted contact
+  book (`contacts.bin`, wiped by "Delete all local data", never exported) that joins the identities
+  of one person into a contact with a name, colour and notes. Joining is always manual
+  ("Join with …" or an accepted suggestion); suggestions (same name, same address or number where a
+  backend exposes it, similar names) are only hints, "Not the same person" is remembered, and an
+  unmerge gives every account back as it was. Contacts dialog (rail button, Ctrl+Shift+C), "Show
+  contact" in the message menu, and the unified list feeds the mention completion.
+- Focus profiles: named profiles with a status to show on all or chosen accounts (only where the
+  service has a status and its privacy switch allows it, with the reason shown for every account
+  that is skipped), muted accounts, areas and conversations, a notification policy (all, only
+  alarm, none), an optional end timer and an optional weekly schedule. Quick switch in the sidebar,
+  the tray menu and Ctrl+Shift+F; ending restores the previous status. Settings page "Focus".
+- Alarm mode (off by default): chosen contacts, accounts of a person and plain keywords break
+  through do not disturb, mute, schedules, pause and focus (except the policy "None") with an
+  "Alarm" notification, optional alarm sound and a test button. Settings page "Alarm".
+- Fuzz targets `gui_alarm_focus` and `contact_book`.
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

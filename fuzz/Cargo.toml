@@ -237,3 +237,17 @@ path = "fuzz_targets/telegram_updates.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "gui_alarm_focus"
+path = "fuzz_targets/gui_alarm_focus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "contact_book"
+path = "fuzz_targets/contact_book.rs"
+test = false
+doc = false
+bench = false
