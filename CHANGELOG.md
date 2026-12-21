@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
+  `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
+  the host of every profile could read and write one folder shared by all profiles of its
+  backend (Matrix's encrypted stores, Talk's and Telegram's sign-in files), and the
+  corporate backend's first account also got the folders of the other backends, the
+  interface's own files and the copies of an old layout. Now a compromised host of one
+  account cannot read or write another account's folder of the same or of another
+  backend (`an_account_cannot_reach_the_folders_of_the_others` covers all four
+  backends). The one-shot listing of profiles has no write or file right any more. The
+  sandbox also stops making `profiles/<profile>` for the other backends (which showed up
+  as an empty account of the corporate backend).
+
+### Changed
+
+- On the first start after the update, the files of existing Talk, Matrix and Telegram
+  accounts are moved to the new layout, before any host starts. Before it moves anything it
+  copies the old layout to `<backend>.pre-migration-<n>` next to it (owner-only; kept, the
+  program never deletes it; delete it yourself when everything works; "Delete all local
+  data" removes it), moves by rename with a journal (a crash is resumed), and on any
+  error rolls back and leaves your data untouched. The files of Telegram uploads by path
+  (`staging`) now lie in the profile's own folder, where the host can read them.
+  Going back to an older version needs the copy (`docs/data-layout.md`).
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

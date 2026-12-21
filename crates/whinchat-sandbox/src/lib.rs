@@ -29,7 +29,7 @@ mod report;
 #[cfg(target_os = "linux")]
 pub mod syscalls;
 
-pub use profile::{HostSetup, NetPolicy, Profile, SyscallSet, port_of_url};
+pub use profile::{HostSetup, NetPolicy, PER_PROFILE_BACKENDS, Profile, SyscallSet, port_of_url};
 pub use report::{SandboxReport, SeccompState};
 
 use std::fmt;

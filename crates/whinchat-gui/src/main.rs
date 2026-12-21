@@ -88,7 +88,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
 
 /// Where each backend keeps what is stored for a profile, for
 /// `deleteAllLocalData`: the config folder of a corporate profile, the
-/// profile file of a Talk or Matrix profile. The first account's profile (`""`) is the
+/// folder of a Talk or Matrix profile. The first account's profile (`""`) is the
 /// backend's own config folder: signing out empties it, nothing removes it.
 #[cfg(all(debug_assertions, feature = "in-process"))]
 fn profile_dir() -> core::ProfileDir {
@@ -96,10 +96,35 @@ fn profile_dir() -> core::ProfileDir {
     let matrix = MatrixFactory::new();
     Arc::new(move |backend, profile| match backend {
         "corp" if !profile.is_empty() => whinchat_backend_corp::config::profile_dir(profile).ok(),
-        "talk" => talk.profile_file(profile),
-        "matrix" => matrix.profile_file(profile),
+        "talk" => talk.profile_folder(profile),
+        "matrix" => matrix.profile_folder(profile),
         _ => None,
     })
+}
+
+/// Moves the profile folders of an older version to the layout with one folder
+/// per profile (`whinchat_protocol::layout`). It must be done before a host of
+/// Talk, Matrix or Telegram starts: the supervisor makes every start wait for it
+/// (and tries it itself if this did not), so this runs beside the start of the
+/// window; a backend running in this process (debug builds) needs it done first.
+/// A failure leaves the old data as it was; it is shown like any backend error.
+#[cfg(unix)]
+fn migrate_folder_layout(wait: bool) {
+    // The folders are read here, on the main thread: the other thread must not
+    // read the environment while this one may still change it.
+    let Some(bases) = whinchat_protocol::layout::Bases::from_env() else {
+        return;
+    };
+    let run = move || {
+        for e in whinchat_protocol::layout::ensure_all(&bases) {
+            eprintln!("whinchat: {e}");
+        }
+    };
+    if wait {
+        run();
+    } else {
+        std::thread::spawn(run);
+    }
 }
 
 /// Where a backend reads the files that go out by path, by (backend, profile): the
@@ -273,6 +298,10 @@ fn main() {
     let in_process = cfg!(all(debug_assertions, feature = "in-process"))
         && !options.demo
         && (options.in_process || env("WHINCHAT_IN_PROCESS").is_some_and(|v| v == "1"));
+    #[cfg(unix)]
+    if !options.demo {
+        migrate_folder_layout(in_process);
+    }
     let (factories, controls, initial_store): (Vec<Arc<dyn BackendFactory>>, _, _) = if options.demo
     {
         (
@@ -375,7 +404,7 @@ mod tests {
         assert!(dir("corp", "").is_none());
         assert!(dir("corp", "../x").is_none());
         assert!(dir("corp", "acct-1").is_some_and(|p| p.ends_with("profiles/acct-1")));
-        assert!(dir("talk", "acct-1").is_some_and(|p| p.ends_with("talk/acct-1.json")));
+        assert!(dir("talk", "acct-1").is_some_and(|p| p.ends_with("talk/acct-1")));
         assert!(dir("talk", "../x").is_none() && dir("talk", "").is_none());
         assert!(dir("other", "acct-1").is_none());
     }

@@ -820,10 +820,7 @@ impl Inner {
 
     /// The folder the interface may hand files over in.
     pub fn staging_dir(&self) -> Option<std::path::PathBuf> {
-        self.env
-            .data_dir
-            .as_ref()
-            .map(|d| d.join("staging").join(&self.profile))
+        whinchat_protocol::paths::matrix_staging_in(self.env.data_dir.as_deref()?, &self.profile)
     }
 
     /// Reads a file below the staging folder: the path is resolved first and

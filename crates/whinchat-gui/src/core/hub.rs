@@ -195,6 +195,11 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     if let Some(dir) = &paths.profile_dir {
         doomed.extend(profiles.iter().filter_map(|(b, p)| dir(b, p)));
     }
+    // The copies of an old folder layout that the move to one folder per profile left.
+    #[cfg(unix)]
+    doomed.extend(whinchat_protocol::layout::copies_in(
+        &paths.layout_copies_in,
+    ));
     doomed
 }
 

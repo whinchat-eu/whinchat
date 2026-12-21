@@ -237,9 +237,9 @@ async fn login_flow_signs_in_and_stores_the_password_only_in_the_store() {
 
     // The password is in the store; the profile file holds the address only.
     assert!(secrets.get().unwrap().unwrap().contains(PASSWORD));
-    let file = std::fs::read_to_string(dir.0.join("p1.json")).unwrap();
+    let file = std::fs::read_to_string(dir.0.join("p1").join("profile.json")).unwrap();
     assert_eq!(file, format!(r#"{{"server":"{}"}}"#, mock.url()));
-    for entry in std::fs::read_dir(&dir.0).unwrap() {
+    for entry in std::fs::read_dir(dir.0.join("p1")).unwrap() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
         assert!(!text.contains(PASSWORD) && !text.contains("POLL-TOKEN"));
     }
@@ -280,7 +280,7 @@ async fn login_flow_declined() {
         .unwrap();
     let e = b.complete_sign_in(&p, None).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::SignInDeclined);
-    assert!(secrets.get().unwrap().is_none() && !dir.0.join("p1.json").exists());
+    assert!(secrets.get().unwrap().is_none() && !dir.0.join("p1").join("profile.json").exists());
 }
 
 #[tokio::test]
@@ -345,7 +345,8 @@ async fn sign_out_revokes_and_removes_everything() {
     let dir = TmpDir::new();
     let secrets = Arc::new(MemoryStore::default());
     secrets.set(&stored(&mock.url(), "alice")).unwrap();
-    std::fs::write(dir.0.join("p1.json"), "{}").unwrap();
+    std::fs::create_dir_all(dir.0.join("p1")).unwrap();
+    std::fs::write(dir.0.join("p1").join("profile.json"), "{}").unwrap();
     let b = TalkBackend::build(
         "p1",
         env(&secrets, Some(&dir), vec![]),
@@ -357,7 +358,7 @@ async fn sign_out_revokes_and_removes_everything() {
     b.sign_out(&me).await.unwrap();
     assert_eq!(mock.requests_to("/ocs/v2.php/core/apppassword").len(), 1);
     assert!(secrets.get().unwrap().is_none());
-    assert!(!dir.0.join("p1.json").exists());
+    assert!(!dir.0.join("p1").join("profile.json").exists());
     assert!(b.accounts().await.unwrap().is_empty());
     assert_eq!(
         b.conversations(&me, 5).await.unwrap_err().kind(),
@@ -1126,17 +1127,22 @@ fn the_factory_finds_profiles_again() {
     };
     assert_eq!(BackendFactory::id(&f), "talk");
     assert!(f.profiles().is_empty());
+    for p in ["work", "home"] {
+        std::fs::create_dir_all(dir.0.join(p)).unwrap();
+    }
     std::fs::write(
-        dir.0.join("work.json"),
+        dir.0.join("work/profile.json"),
         r#"{"server":"https://cloud.example.invalid/nc/"}"#,
     )
     .unwrap();
     std::fs::write(
-        dir.0.join("home.json"),
+        dir.0.join("home/profile.json"),
         r#"{"server":"https://home.example.invalid"}"#,
     )
     .unwrap();
-    std::fs::write(dir.0.join("not a profile.json"), "{}").unwrap();
+    // Not profiles: a file of the old layout, a folder without the file, other files.
+    std::fs::write(dir.0.join("old.json"), "{}").unwrap();
+    std::fs::create_dir_all(dir.0.join("no-file")).unwrap();
     std::fs::write(dir.0.join("notes.txt"), "x").unwrap();
     assert_eq!(f.profiles(), ["home", "work"]);
     let b = f.create("work").unwrap();
@@ -1461,7 +1467,7 @@ async fn a_locked_keyring_leaves_the_sign_in_in_memory_and_sign_out_is_all_or_no
     assert!(mock.requests_to("/ocs/v2.php/core/apppassword").is_empty());
     assert!(!b.uses_keyring());
     assert_eq!(b.accounts().await.unwrap()[0].id, a.id);
-    assert!(!dir.0.join("p1.json").exists());
+    assert!(!dir.0.join("p1").join("profile.json").exists());
     assert!(flaky.get().unwrap().is_none());
     // Signing out of a memory-only sign-in works though the keyring stays locked.
     flaky.fail_delete.store(true, Ordering::SeqCst);
@@ -1476,18 +1482,18 @@ async fn a_locked_keyring_leaves_the_sign_in_in_memory_and_sign_out_is_all_or_no
         .await
         .unwrap();
     let a = b.complete_sign_in(&p, None).await.unwrap();
-    assert!(dir.0.join("p1.json").exists() && b.uses_keyring());
+    assert!(dir.0.join("p1").join("profile.json").exists() && b.uses_keyring());
     flaky.fail_delete.store(true, Ordering::SeqCst);
     let e = b.sign_out(&a.id).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Service);
     assert!(
-        dir.0.join("p1.json").exists(),
+        dir.0.join("p1").join("profile.json").exists(),
         "the profile stays while the secret does"
     );
     assert_eq!(b.accounts().await.unwrap().len(), 1);
     flaky.fail_delete.store(false, Ordering::SeqCst);
     b.sign_out(&a.id).await.unwrap();
-    assert!(!dir.0.join("p1.json").exists() && flaky.get().unwrap().is_none());
+    assert!(!dir.0.join("p1").join("profile.json").exists() && flaky.get().unwrap().is_none());
 }
 
 #[tokio::test]
@@ -1577,14 +1583,15 @@ fn the_profile_file_is_private_and_written_whole() {
     .unwrap();
     b.inner.write_profile();
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&nested.join("p1.json")), 0o600);
+    assert_eq!(mode(&nested.join("p1").join("profile.json")), 0o600);
     assert_eq!(mode(&nested), 0o700);
+    assert_eq!(mode(&nested.join("p1")), 0o700);
     // No temporary file is left behind.
-    let names: Vec<_> = std::fs::read_dir(&nested)
+    let names: Vec<_> = std::fs::read_dir(nested.join("p1"))
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
-    assert_eq!(names, ["p1.json"]);
+    assert_eq!(names, ["profile.json"]);
 }
 
 #[tokio::test]
@@ -1611,6 +1618,10 @@ async fn the_factory_takes_server_and_policy_from_the_options_and_removes_a_prof
     assert!(f.create_with("p", &options).is_ok());
     // No server: the profile file decides.
     let file = f.profile_file("p").unwrap();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // A staging folder with a file is part of the profile's folder.
+    std::fs::create_dir_all(f.staging_path("p").unwrap()).unwrap();
+    std::fs::write(f.staging_path("p").unwrap().join("up.bin"), "x").unwrap();
     std::fs::write(&file, r#"{"server":"https://cloud.example.invalid"}"#).unwrap();
     let b = f
         .create_with("p", &std::collections::BTreeMap::new())
@@ -1619,7 +1630,8 @@ async fn the_factory_takes_server_and_policy_from_the_options_and_removes_a_prof
     assert!(f.profile_file("../x").is_none());
 
     SECRETS.get_or_init(Default::default).set("{}").unwrap();
-    std::fs::write(dir.0.join("keep.json"), "{}").unwrap();
+    std::fs::create_dir_all(dir.0.join("keep")).unwrap();
+    std::fs::write(dir.0.join("keep/profile.json"), "{}").unwrap();
     assert_eq!(
         f.remove_profile("../x").unwrap_err().kind(),
         ErrorKind::InvalidInput
@@ -1629,7 +1641,8 @@ async fn the_factory_takes_server_and_policy_from_the_options_and_removes_a_prof
         ErrorKind::InvalidInput
     );
     f.remove_profile("p").unwrap();
-    assert!(!file.exists() && dir.0.join("keep.json").exists());
+    assert!(!file.exists() && dir.0.join("keep/profile.json").exists());
+    assert!(!dir.0.join("p").exists(), "the folder and its staging go");
     assert_eq!(SECRETS.get().unwrap().get().unwrap(), None);
     // Nothing stored is no error.
     f.remove_profile("p").unwrap();

@@ -85,7 +85,7 @@ impl TelegramBackend {
     }
 
     /// The folder `AttachmentSource::Path` must lie in
-    /// (`<data dir>/whinchat/staging/<profile>`, made owner-only): the
+    /// (`<data dir>/whinchat/telegram/<profile>/staging`, made owner-only): the
     /// interface copies a file here first. `Unsupported` without a data folder.
     pub fn staging_dir(&self) -> Result<std::path::PathBuf> {
         self.core.staging_dir()
@@ -452,7 +452,7 @@ impl BackendFactory for TelegramFactory {
         )?))
     }
 
-    /// Deletes the database, the marker and the keyring key of `profile`.
+    /// Deletes the profile's folder (database, marker, staging) and the keyring key of `profile`.
     fn remove_profile(&self, profile: &str) -> Result<()> {
         if !profile::valid_name(profile) {
             return Err(Error::new(ErrorKind::InvalidInput, "Not a profile name"));

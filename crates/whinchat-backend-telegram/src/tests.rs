@@ -244,14 +244,14 @@ async fn the_sign_in_runs_phone_then_code_and_stores_the_session() {
     assert!(key.len() >= 43);
     assert_eq!(rig.keyring.get().unwrap().as_deref(), Some(key));
     let db = PathBuf::from(params["database_directory"].as_str().unwrap());
-    assert!(db.starts_with(&rig.dir.0) && db.ends_with("profiles/acct-1/telegram-db"));
+    assert!(db.starts_with(&rig.dir.0) && db.ends_with("telegram/acct-1/db"));
     use std::os::unix::fs::PermissionsExt as _;
     assert_eq!(
         std::fs::metadata(&db).unwrap().permissions().mode() & 0o777,
         0o700
     );
     assert_eq!(params["use_secret_chats"], true);
-    assert!(rig.dir.0.join("telegram/acct-1.json").is_file());
+    assert!(rig.dir.0.join("telegram/acct-1/profile.json").is_file());
 }
 
 #[tokio::test]
@@ -432,7 +432,7 @@ async fn without_a_keyring_nothing_is_kept() {
     let acc = sign_in(&b).await;
     assert_eq!(b.accounts().await.unwrap().len(), 1);
     assert!(
-        !rig.dir.0.join("telegram/acct-1.json").exists(),
+        !rig.dir.0.join("telegram/acct-1/profile.json").exists(),
         "no marker without a keyring"
     );
     drop(b);
@@ -460,8 +460,8 @@ async fn sign_out_removes_everything_stored() {
     assert_eq!(rig.fake.requests_of("logOut").len(), 1);
     assert!(!rig.fake.world().signed_in);
     assert!(rig.keyring.get().unwrap().is_none());
-    assert!(!rig.dir.0.join("telegram/acct-1.json").exists());
-    assert!(!rig.dir.0.join("profiles/acct-1/telegram-db").exists());
+    assert!(!rig.dir.0.join("telegram/acct-1/profile.json").exists());
+    assert!(!rig.dir.0.join("telegram/acct-1/db").exists());
     assert!(b.accounts().await.unwrap().is_empty());
     assert_eq!(kind(b.sign_out(&acc).await), ErrorKind::NotSignedIn);
 }
@@ -1114,6 +1114,10 @@ fn the_factory_lists_and_removes_profiles() {
     let db = crate::core::profile_data(&rig.dir.0, "acct-9");
     std::fs::create_dir_all(&db).unwrap();
     rig.keyring.set("key").unwrap();
+    // A folder without a marker (the sandbox makes it before a sign-in) is no profile.
+    std::fs::create_dir_all(rig.dir.0.join("telegram/no-marker")).unwrap();
+    std::fs::create_dir_all(rig.dir.0.join("telegram/acct-9/staging")).unwrap();
+    std::fs::write(rig.dir.0.join("telegram/acct-9/staging/up.bin"), "x").unwrap();
     assert_eq!(crate::profile::list(&rig.dir.0), ["acct-9"]);
     assert_eq!(
         factory.remove_profile("../x").unwrap_err().kind(),
@@ -1121,6 +1125,14 @@ fn the_factory_lists_and_removes_profiles() {
     );
     factory.remove_profile("acct-9").unwrap();
     assert!(!db.exists() && crate::profile::list(&rig.dir.0).is_empty());
+    assert!(
+        !rig.dir.0.join("telegram/acct-9").exists(),
+        "database, marker and staging go"
+    );
+    assert!(
+        rig.dir.0.join("telegram/no-marker").exists(),
+        "the others stay"
+    );
     assert!(rig.keyring.get().unwrap().is_none());
     // Nothing stored is not an error.
     factory.remove_profile("acct-9").unwrap();
@@ -1401,7 +1413,7 @@ async fn only_files_inside_the_staging_folder_are_sent() {
     std::fs::write(&outside, b"synthetic secret").unwrap();
     std::os::unix::fs::symlink(&outside, staging.join("link-out.txt")).unwrap();
     std::os::unix::fs::symlink(&rig.dir.0, staging.join("dir-out")).unwrap();
-    let dotdot = format!("{}/../../outside-secret.txt", staging.display());
+    let dotdot = format!("{}/../../../outside-secret.txt", staging.display());
     for p in [
         outside.to_string_lossy().into_owned(),
         dotdot,
@@ -1480,7 +1492,7 @@ async fn a_refused_or_queued_file_is_handled_cleanly() {
     assert_eq!(leftovers(&b).len(), 1);
     // Signing out removes the staging folder with it.
     b.sign_out(&acc).await.unwrap();
-    assert!(!rig.dir.0.join("staging/acct-1").exists());
+    assert!(!rig.dir.0.join("telegram/acct-1/staging").exists());
 }
 
 #[tokio::test]
@@ -1885,8 +1897,15 @@ fn the_staging_folder_is_the_one_the_front_end_names() {
     let root = std::path::Path::new("/x/data/whinchat");
     assert_eq!(
         crate::core::staging_path(root, "home_1"),
-        whinchat_protocol::paths::telegram_staging_in(root, "home_1").unwrap()
+        whinchat_protocol::paths::telegram_staging_in(root, "home_1")
     );
+    assert_eq!(
+        crate::core::staging_path(root, "home_1").unwrap(),
+        root.join("telegram/home_1/staging")
+    );
+    for bad in ["", "..", "a/b"] {
+        assert_eq!(crate::core::staging_path(root, bad), None, "{bad:?}");
+    }
     assert_eq!(
         TelegramBackend::staging_path("home_1"),
         whinchat_protocol::paths::staging_path("telegram", "home_1")

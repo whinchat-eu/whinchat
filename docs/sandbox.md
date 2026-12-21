@@ -77,7 +77,7 @@ first log line is `SandboxReport::summary()`. The interface does not show it yet
 
 | Profile | Files read-write | Files read-only | TCP connect | Calls |
 |---|---|---|---|---|
-| `corp`, `talk`, `telegram` (and `matrix`: they take the common host list; Telegram has its shared folder `telegram`, see below, and has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
+| `corp`, `talk`, `telegram` (and `matrix`: they take the common host list; Telegram has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
 | `decoder` | none | none | none, no bind | 12 |
 
 The ports are ports, not hosts: Landlock cannot filter by host (see the next
@@ -93,23 +93,47 @@ side effect: the folder of a named profile exists as soon as its host has starte
 so a backend that lists profiles by their folders (corp) lists an account that was
 created but never signed in.
 
-- A named profile (`--profile p`) gets `<folder>/profiles/p` in each of them.
-  Talk additionally gets `<folder>/talk`, where all Talk profiles keep their
-  small sign-in file (so one Talk host can read the server and user name of the
-  other Talk accounts; the passwords are in the keyring).
-- The first account (empty profile name) keeps its files in `<folder>` itself,
-  which also holds `profiles/` with every other account. Landlock rules add up
-  and cannot leave a subfolder out, so this host does **not** get `<folder>`:
-  it gets each entry that exists in it at start, except `profiles`, plus the
-  files and folders the supervisor adds with `--allow-rw <path>`
+- A named profile (`--profile p`) gets exactly one folder in each of them, and
+  never the folder that holds the other profiles' folders (a Landlock rule on a
+  folder covers everything below it, and there is no way to leave one subfolder out):
+  - Talk, Matrix and Telegram: `<folder>/<backend>/p` (`<folder>/talk/p`, ...).
+    One host of Talk therefore cannot read the sign-in file, the staging files or
+    the encrypted store of another Talk, Matrix or Telegram profile, also not one of
+    its own backend. Before this change (see `docs/data-layout.md`) the three
+    backends shared one folder per backend, which every profile's host could read
+    and write (Matrix's encrypted stores, Talk's and Telegram's sign-in files).
+  - Corporate: `<folder>/profiles/p`.
+- Only the corporate backend has a first account (empty profile name); its files are
+  in `<folder>` itself, which also holds `profiles/` with every other account and the
+  folders of the other backends. Landlock rules add up and cannot leave a subfolder
+  out, so this host does **not** get `<folder>`: it gets each entry that exists in it
+  at start, except `profiles`, `talk`, `matrix`, `telegram`, the interface's own
+  entries (`cache`, `drafts.bin`, `plugins`, `plugin-state`, `gui.json`,
+  `gui-accounts.json`, `traffic.jsonl`, `settings-backup.json`, `update-state.json`)
+  and the copies of an old layout (`<backend>.pre-migration-<n>`), plus the files and
+  folders the supervisor adds with `--allow-rw <path>`
   (`ProcessBackendFactory::with_allowed_rw`). It cannot read or write
-  `profiles/<other>/` (test `an_account_cannot_reach_the_folders_of_the_others`).
+  `profiles/<other>/` or any folder of another backend (test
+  `an_account_cannot_reach_the_folders_of_the_others`, which also proves that a host
+  of profile A cannot read or write profile B of the same backend, for every backend).
   The price: a new top-level entry cannot be created by that host (it would
   need write rights on `<folder>`). The supervisor must create or list such
   entries first. Give the first account its own `--data-dir` if that is not
   acceptable; whoever wires the interface decides (open point, see the end).
+  The other backends have no first account: an empty profile name gets them nothing.
+- The one-shot listing of profiles (`--list-profiles`) gets no write right and no
+  file right at all, only the right to list the names in the one folder that holds
+  the profiles (`profiles/`, or `<backend>/`). A Landlock rule covers what is below, so
+  it can also list the names of the entries inside a profile's folder, never read them.
 - `--data-dir` moves all of this below one directory for all hosts of a
   factory; it is not a per-account isolation by itself.
+- A host cannot remove its own folder (it has rights inside, not on it). Removing a
+  profile empties the folder; the interface then removes the empty folders
+  (`whinchat_protocol::layout::forget_profile_folders`), so the account really is gone.
+- The sandbox makes the profile's folder in every XDG folder at start, empty if the
+  backend does not use it there (before, `profiles/<p>` was made for every backend
+  and showed up as an account of the corporate backend in its listing; that no longer
+  happens for the other backends).
 
 An upload by path (`AttachmentSource::Path`) must lie inside the account's
 folders (staging below the data folder, as the trait already requires); a file
@@ -387,8 +411,8 @@ Not protected, said plainly:
   thread that forked the host, so the supervisor must start hosts from a thread
   that lives as long as the runtime (it does: an async task on a worker thread;
   not from `spawn_blocking`).
-- The first account without `--allow-rw` cannot create new top-level files in its
-  base folder (above).
+- The corporate backend's first account without `--allow-rw` cannot create new
+  top-level files in its base folder (above).
 
 ## Fuzzing
 
@@ -424,12 +448,12 @@ once the interface starts the host and the decoder.
 - `matrix` runs on the common list: traced with the integration tests against the
   local Synapse (`TRACE_ALL=1 TRACE_BACKEND=matrix syscall-trace <integration test binary>`:
   sign-in, rooms, attachments, encrypted rooms, restart; nothing outside the list but
-  the tracer's own `execve`). Its folders are `<config>/whinchat/matrix` (profile files)
-  and `<data>/whinchat/matrix` (one encrypted SDK store per profile), shared by the
-  profiles of the backend like Talk's; the port of the stored homeserver is allowed.
-- `telegram` reuses the common list too, with the shared folder
-  `<data>/whinchat/telegram` (profile markers) next to the profile's own folder,
-  where TDLib's database lies. The host starts under this profile and `dlopen` of a
+  the tracer's own `execve`). Its folders per profile are `<config>/whinchat/matrix/<p>`
+  (profile file) and `<data>/whinchat/matrix/<p>` (the encrypted SDK store and the
+  staging folder); the port of the stored homeserver is allowed. The trace predates the
+  folder per profile; the system calls did not change.
+- `telegram` reuses the common list too, with the profile's folder
+  `<data>/whinchat/telegram/<p>` (marker, TDLib's database, staging). The host starts under this profile and `dlopen` of a
   system library works under it (both tested, no TDLib needed), but it was **not**
   traced with a real TDLib: see `docs/telegram.md` for what is verified, the trace
   command and what to extend. Landlock cannot restrict TCP to Telegram's

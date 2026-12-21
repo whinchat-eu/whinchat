@@ -643,6 +643,9 @@ pub struct LocalPaths {
     /// `<config>/plugin-state`: the plugin switch and the permission decisions; `delete_all`
     /// removes it.
     pub plugin_state: Option<PathBuf>,
+    /// The app folders (`<config>/whinchat`, `<data>/whinchat`) in which a copy of an old
+    /// folder layout may lie (`talk.pre-migration-1`, ...): `delete_all` removes those too.
+    pub layout_copies_in: Vec<PathBuf>,
 }
 
 /// See [`LocalPaths::profile_dir`].
@@ -697,6 +700,7 @@ impl LocalPaths {
             drafts: None,
             plugin_dir: None,
             plugin_state: Some(dir.join("plugin-state")),
+            layout_copies_in: Vec::new(),
         }
     }
 
@@ -721,6 +725,11 @@ impl LocalPaths {
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
         self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
+        self.layout_copies_in.extend(
+            [dir("XDG_CONFIG_HOME", ".config"), data.clone()]
+                .into_iter()
+                .flatten(),
+        );
         self.contents.extend(cache.clone());
         self.extra
             .extend(state.as_ref().map(|d| d.join("downloads.json")));

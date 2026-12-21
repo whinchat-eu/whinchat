@@ -3,12 +3,16 @@
 
 //! What is stored on disk for a profile.
 //!
-//! * `<data>/whinchat/profiles/<profile>/telegram-db/`: TDLib's database and
-//!   files, encrypted with the key in the keyring. Below the folder that the
-//!   host's sandbox allows for the profile; mode 0700.
-//! * `<data>/whinchat/telegram/<profile>.json`: a marker (no secret, no
-//!   content) that says the profile was signed in. The host lists the profiles
-//!   by these files; a shared folder is the only thing it can list.
+//! A profile has one folder of its own, `<data>/whinchat/telegram/<profile>/`
+//! (mode 0700), which is all the host's sandbox gives it:
+//!
+//! * `db/`: TDLib's database and files, encrypted with the key in the keyring.
+//! * `profile.json`: a marker (no secret, no content) that says the profile was
+//!   signed in. The one-shot listing of profiles finds them by these files.
+//! * `staging/`: where the interface copies a file before it goes out by path.
+//!
+//! Earlier versions kept the marker in a shared folder and the database below
+//! `profiles/<profile>/telegram-db` (see `whinchat_protocol::layout` for the move).
 
 use std::fs;
 use std::io::Write as _;
@@ -31,11 +35,16 @@ pub fn default_root() -> Option<PathBuf> {
 }
 
 fn shared(root: &Path) -> PathBuf {
-    root.join("telegram")
+    whinchat_protocol::paths::telegram_dir_in(root)
+}
+
+/// `<root>/telegram/<profile>`: everything of one profile.
+pub fn folder(root: &Path, profile: &str) -> PathBuf {
+    shared(root).join(profile)
 }
 
 pub fn marker(root: &Path, profile: &str) -> PathBuf {
-    shared(root).join(format!("{profile}.json"))
+    folder(root, profile).join(whinchat_protocol::paths::PROFILE_FILE)
 }
 
 /// Makes `dir` (and its parents) with mode 0700.
@@ -49,7 +58,7 @@ pub fn private_dir(dir: &Path) -> Result<()> {
 }
 
 pub fn write_marker(root: &Path, profile: &str) -> Result<()> {
-    private_dir(&shared(root))?;
+    private_dir(&folder(root, profile))?;
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -59,26 +68,25 @@ pub fn write_marker(root: &Path, profile: &str) -> Result<()> {
         .map_err(|_| Error::new(ErrorKind::Service, "Cannot write the Telegram profile file"))
 }
 
-/// Removes the database and the marker; what is not there is not an error.
+/// Removes the database, the marker and the staging folder; what is not there is not
+/// an error. The folder itself goes when the process may (a sandboxed host has rights
+/// in it, not on it; the interface removes the empty folder).
 pub fn remove_profile(root: &Path, profile: &str) {
-    if !valid_name(profile) {
-        return;
+    if valid_name(profile) {
+        whinchat_protocol::paths::clear_profile_folder(&folder(root, profile));
     }
-    let _ = fs::remove_dir_all(crate::core::profile_data(root, profile));
-    let _ = fs::remove_file(marker(root, profile));
 }
 
-/// The profiles that have a marker, sorted.
+/// The profiles that have a marker, sorted. A folder without the marker is not one
+/// (the sandbox makes it before the profile is signed in); a link is never followed.
 pub fn list(root: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(shared(root))
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            (p.extension()? == "json").then(|| p.file_stem()?.to_str().map(str::to_string))?
-        })
-        .filter(|n| valid_name(n))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| valid_name(n) && marker(root, n).is_file())
         .collect();
     v.sort();
     v

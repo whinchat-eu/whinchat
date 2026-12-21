@@ -45,6 +45,8 @@ struct World {
     profile: String,
     /// The backend whose host profile is applied.
     backend: &'static str,
+    /// The one-shot listing of profiles instead of a serving host.
+    list_profiles: bool,
 }
 
 impl World {
@@ -79,6 +81,25 @@ impl World {
             std::fs::write(base.join("top.txt"), "synthetic first account").unwrap();
             std::fs::create_dir_all(base.join("topdir")).unwrap();
             std::fs::write(base.join("topdir/x.txt"), "synthetic x").unwrap();
+            // The folders of the other backends: each has a profile of the same name
+            // and another one, a file of the old layout next to them.
+            for backend in ["talk", "matrix", "telegram"] {
+                for (p, f, text) in [
+                    ("mine", "own.txt", "synthetic mine"),
+                    ("other", "secret.txt", "synthetic other account"),
+                ] {
+                    std::fs::create_dir_all(base.join(backend).join(p)).unwrap();
+                    std::fs::write(base.join(backend).join(p).join(f), text).unwrap();
+                }
+                std::fs::write(base.join(backend).join("old-style.json"), "{}").unwrap();
+                std::fs::set_permissions(
+                    base.join(backend).join("mine"),
+                    std::fs::Permissions::from_mode(0o700),
+                )
+                .unwrap();
+            }
+            std::fs::create_dir_all(base.join("talk.pre-migration-1/talk")).unwrap();
+            std::fs::write(base.join("talk.pre-migration-1/talk/x.json"), "{}").unwrap();
             for p in [&base, &base.join("profiles/mine")] {
                 std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700)).unwrap();
             }
@@ -87,7 +108,8 @@ impl World {
             root,
             bus: None,
             profile: "mine".into(),
-            backend: "talk",
+            backend: "corp",
+            list_profiles: false,
         }
     }
 
@@ -95,8 +117,12 @@ impl World {
         self.root.join("xdg/data/whinchat")
     }
 
+    /// The folder the host of the profile `mine` is given.
     fn own(&self) -> PathBuf {
-        self.base().join("profiles/mine")
+        match self.backend {
+            "corp" => self.base().join("profiles/mine"),
+            other => self.base().join(other).join("mine"),
+        }
     }
 
     fn path(&self, rel: &str) -> String {
@@ -120,6 +146,7 @@ impl World {
             .env("DBUS_SESSION_BUS_ADDRESS", bus)
             .env("PROBE_PROFILE", &self.profile)
             .env("PROBE_BACKEND", self.backend)
+            .envs(self.list_profiles.then_some(("PROBE_LIST_PROFILES", "1")))
             .env("PROBE_PARENT", std::process::id().to_string())
             .env(
                 "PROBE_PORTS",
@@ -615,54 +642,156 @@ fn name_lookups_work_inside_the_sandbox() {
     let _ = writeln!(sink);
 }
 
+/// The data folders of the XDG bases the host is given, as paths below the world.
+fn data(rel: &str) -> String {
+    format!("xdg/data/whinchat/{rel}")
+}
+
 #[test]
 fn an_account_cannot_reach_the_folders_of_the_others() {
     if !can("an_account_cannot_reach_the_folders_of_the_others", 1) {
         return;
     }
     let mut w = World::new("accounts");
-    let other = w.path("xdg/data/whinchat/profiles/other/secret.txt");
-    let other_dir = w.path("xdg/data/whinchat/profiles/other");
-    let profiles = w.path("xdg/data/whinchat/profiles");
-    let top = w.path("xdg/data/whinchat/top.txt");
+    let root = w.root.clone();
+    let p = move |rel: &str| root.join(data(rel)).to_str().unwrap().to_string();
     // The control: without the sandbox all of it is readable.
-    w.control("read", &other).allowed();
-    for (profile, label) in [("", "first account"), ("mine", "named account")] {
-        w.profile = profile.into();
-        for target in [&other, &top] {
-            if profile.is_empty() && *target == top {
-                continue; // its own file, below
-            }
-            w.host("read", target).denied(libc::EACCES);
+    w.control("read", &p("profiles/other/secret.txt")).allowed();
+    w.control("read", &p("talk/other/secret.txt")).allowed();
+
+    // A host of every backend that has a folder per profile, and the corporate
+    // backend's named account: its own folder, nothing of a sibling profile of the
+    // same backend, nothing of another backend (also under the same profile name).
+    for (backend, own_rel) in [
+        ("corp", "profiles"),
+        ("talk", "talk"),
+        ("matrix", "matrix"),
+        ("telegram", "telegram"),
+    ] {
+        w.backend = backend;
+        w.profile = "mine".into();
+        // Its own.
+        w.host("read", &p(&format!("{own_rel}/mine/own.txt")))
+            .allowed();
+        w.host("write", &p(&format!("{own_rel}/mine/new.txt")))
+            .allowed();
+        w.host("mkdir", &p(&format!("{own_rel}/mine/sub")))
+            .allowed();
+        // A sibling profile of the same backend: read, write, create, list.
+        let sibling = format!("{own_rel}/other");
+        w.host("read", &p(&format!("{sibling}/secret.txt")))
+            .denied(libc::EACCES);
+        w.host("write", &p(&format!("{sibling}/secret.txt")))
+            .denied(libc::EACCES);
+        w.host("write", &p(&format!("{sibling}/new.txt")))
+            .denied(libc::EACCES);
+        w.host("list", &p(&sibling)).denied(libc::EACCES);
+        // The folder that holds the profiles: no listing, no new entry, no old-layout
+        // file (the shared sign-in files of every profile were in it).
+        w.host("list", &p(own_rel)).denied(libc::EACCES);
+        w.host("write", &p(&format!("{own_rel}/new-profile.json")))
+            .denied(libc::EACCES);
+        if backend != "corp" {
+            w.host("read", &p(&format!("{own_rel}/old-style.json")))
+                .denied(libc::EACCES);
         }
-        w.host("write", &other).denied(libc::EACCES);
-        w.host("list", &other_dir).denied(libc::EACCES);
-        w.host("list", &profiles).denied(libc::EACCES);
-        let _ = label;
+        // Every other backend's folders, and the corporate accounts', also those
+        // with the very name this host's profile has.
+        for (other_backend, other_rel) in [
+            ("corp", "profiles"),
+            ("talk", "talk"),
+            ("matrix", "matrix"),
+            ("telegram", "telegram"),
+        ] {
+            if other_backend == backend {
+                continue;
+            }
+            for f in ["mine/own.txt", "other/secret.txt"] {
+                w.host("read", &p(&format!("{other_rel}/{f}")))
+                    .denied(libc::EACCES);
+            }
+            w.host("write", &p(&format!("{other_rel}/mine/new.txt")))
+                .denied(libc::EACCES);
+        }
+        // The first account's top-level files and the copies of an old layout.
+        w.host("read", &p("top.txt")).denied(libc::EACCES);
+        w.host("write", &p("top.txt")).denied(libc::EACCES);
+        w.host("read", &p("talk.pre-migration-1/talk/x.json"))
+            .denied(libc::EACCES);
+        w.host("list", &p("profiles")).denied(libc::EACCES);
     }
-    // The first account: its own existing entries, not the base folder.
+
+    // The first account (corporate backend only): its own existing entries, not the
+    // base folder, and none of the other backends' or accounts' folders.
+    w.backend = "corp";
     w.profile = String::new();
-    w.host("read", &top).allowed();
-    w.host("write", &top).allowed();
-    w.host("read", &w.path("xdg/data/whinchat/topdir/x.txt"))
-        .allowed();
-    w.host("write", &w.path("xdg/data/whinchat/topdir/y.txt"))
-        .allowed();
+    w.host("read", &p("top.txt")).allowed();
+    w.host("write", &p("top.txt")).allowed();
+    w.host("read", &p("topdir/x.txt")).allowed();
+    w.host("write", &p("topdir/y.txt")).allowed();
+    for rel in [
+        "profiles/other/secret.txt",
+        "talk/other/secret.txt",
+        "matrix/other/secret.txt",
+        "telegram/other/secret.txt",
+        "talk/old-style.json",
+        "talk.pre-migration-1/talk/x.json",
+    ] {
+        w.host("read", &p(rel)).denied(libc::EACCES);
+        w.host("write", &p(rel)).denied(libc::EACCES);
+    }
+    for rel in ["profiles/other", "profiles", "talk", "matrix", "telegram"] {
+        w.host("list", &p(rel)).denied(libc::EACCES);
+    }
     // A new top-level entry would need rights on the base folder, which holds
     // the others: refused (the supervisor can list such entries explicitly).
-    w.host("write", &w.path("xdg/data/whinchat/new-top-level.txt"))
+    w.host("write", &p("new-top-level.txt"))
         .denied(libc::EACCES);
-    // The named account: its own folder only.
-    w.profile = "mine".into();
-    w.host("read", &w.path("xdg/data/whinchat/profiles/mine/own.txt"))
-        .allowed();
-    w.host("write", &w.path("xdg/data/whinchat/profiles/mine/new.txt"))
-        .allowed();
-    w.host("read", &w.path("xdg/data/whinchat/topdir/x.txt"))
-        .denied(libc::EACCES);
+
+    // The backends without a first account get nothing for an empty profile name
+    // (this is not a way to ask for the base folder).
+    for backend in ["talk", "matrix", "telegram"] {
+        w.backend = backend;
+        for rel in ["top.txt", "topdir/x.txt", "talk/other/secret.txt"] {
+            w.host("read", &p(rel)).denied(libc::EACCES);
+        }
+    }
+
+    // The one-shot listing of profiles: the names in the folder that holds them,
+    // no content of a profile, no write.
+    w.list_profiles = true;
+    for (backend, own_rel) in [
+        ("corp", "profiles"),
+        ("talk", "talk"),
+        ("matrix", "matrix"),
+        ("telegram", "telegram"),
+    ] {
+        w.backend = backend;
+        w.host("list", &p(own_rel)).allowed();
+        w.host("read", &p(&format!("{own_rel}/other/secret.txt")))
+            .denied(libc::EACCES);
+        if backend != "corp" {
+            w.host("read", &p(&format!("{own_rel}/old-style.json")))
+                .denied(libc::EACCES);
+        }
+        w.host("write", &p(&format!("{own_rel}/new.json")))
+            .denied(libc::EACCES);
+        w.host("write", &p("top.txt")).denied(libc::EACCES);
+        // Names only: a Landlock rule covers what is below the folder, so the names
+        // of the entries inside a profile's folder can be listed, never read.
+        w.host("write", &p(&format!("{own_rel}/other/new.txt")))
+            .denied(libc::EACCES);
+    }
+    // The other folders are listable by no one.
+    w.backend = "talk";
+    w.host("list", &p("matrix")).denied(libc::EACCES);
+    w.host("list", &p("profiles")).denied(libc::EACCES);
     assert_eq!(
-        std::fs::read_to_string(w.root.join("xdg/data/whinchat/profiles/other/secret.txt"))
-            .unwrap(),
+        std::fs::read_to_string(w.root.join(data("profiles/other/secret.txt"))).unwrap(),
+        "synthetic other account"
+    );
+    assert_eq!(
+        std::fs::read_to_string(w.root.join(data("talk/other/secret.txt"))).unwrap(),
         "synthetic other account"
     );
 }
