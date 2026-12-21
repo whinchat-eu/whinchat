@@ -16,6 +16,7 @@ use whinchat_protocol::{
     RecoveryKey, Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt,
     VerificationEmoji, VerificationId, option,
 };
+use whinchat_protocol::{Space, SpaceRoom, SsoOptions};
 
 use crate::client::{Env, Inner, Timing, lock};
 use crate::ops::MAX_ATTACHMENT;
@@ -116,7 +117,7 @@ fn no_browser<T: Send + 'static>() -> BoxFuture<'static, Result<T>> {
     Box::pin(async {
         Err(Error::new(
             ErrorKind::Unsupported,
-            "Matrix signs in with a user name and a password",
+            "Matrix signs in with a user name and a password, or with single sign-on in the browser",
         ))
     })
 }
@@ -144,6 +145,8 @@ impl Backend for MatrixBackend {
             key_backup: true,
             mute_chats: true,
             mark_unread: true,
+            sso_sign_in: true,
+            spaces: true,
             ..Capabilities::default()
         }
     }
@@ -183,6 +186,9 @@ impl Backend for MatrixBackend {
                 flow(feature::READ_RECEIPTS, vec![DataCategory::Presence], true),
                 flow(feature::PRESENCE, vec![DataCategory::Presence], true),
                 flow("people-search", vec![DataCategory::Contacts], true),
+                // Single sign-on: the homeserver only; the identity provider
+                // is reached by the browser, not by this program.
+                flow("sso-sign-in", vec![DataCategory::Account], true),
                 // Only when the person sets up or restores a key backup.
                 flow("key-backup", vec![DataCategory::Account], false),
             ],
@@ -214,10 +220,27 @@ impl Backend for MatrixBackend {
 
     fn complete_sign_in<'a>(
         &'a self,
-        _prompt: &'a SignInPrompt,
-        _response: Option<&'a str>,
+        prompt: &'a SignInPrompt,
+        response: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Account>> {
-        no_browser()
+        Box::pin(async move {
+            let Some(address) = response else {
+                return no_browser().await;
+            };
+            self.inner.complete_sso(prompt, address).await
+        })
+    }
+
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        Box::pin(self.inner.sso_options())
+    }
+
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        Box::pin(async move { self.inner.begin_sso(provider, redirect) })
     }
 
     fn sign_in_with_password<'a>(
@@ -526,6 +549,37 @@ impl Backend for MatrixBackend {
         Box::pin(async move {
             let (c, _) = self.inner.ready_rooms(account).await?;
             self.inner.list_members(&c, conversation).await
+        })
+    }
+
+    fn list_spaces<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.spaces(&c).await
+        })
+    }
+
+    fn space_hierarchy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        space: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.hierarchy(&c, space, limit).await
+        })
+    }
+
+    fn join_space_room<'a>(
+        &'a self,
+        account: &'a AccountId,
+        room: &'a ConversationId,
+        via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.join_room(&c, room, via).await
         })
     }
 

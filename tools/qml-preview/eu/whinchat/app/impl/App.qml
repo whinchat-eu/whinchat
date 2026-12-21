@@ -33,6 +33,9 @@ QtObject {
     // The people of a conversation and the key backup of an account (docs/gui-contract.md).
     property string membersJson: JSON.stringify({ state: "idle", account: "", conversation: "", members: [], error: "" })
     property string keyBackupJson: JSON.stringify({ state: "idle", account: "", working: "", keyWaiting: false, restored: false, error: "" })
+    // Matrix spaces and the single sign-on the typed server offers (docs/gui-contract.md).
+    property string spacesJson: JSON.stringify({ available: false, current: "", spaces: [], rooms: { state: "closed", account: "", space: "", items: [], error: "" } })
+    property string ssoJson: JSON.stringify({ state: "idle", server: "", providers: [] })
     property string lastAddedAccount: ""
     readonly property string backendsJson: JSON.stringify([
         { id: "corp", needsServer: false, needsPassword: false, kinds: ["work", "personal"] },
@@ -442,6 +445,31 @@ QtObject {
     }
     function cancelVerification(accountId) { verifyCalls = verifyCalls.concat(["cancel " + accountId]); verifyEmit("cancelled", { account: accountId, with: verifyWith() }) }
     function closeVerification() { verifyCalls = verifyCalls.concat(["close"]); verifyEmit("idle") }
+
+    // --- spaces and single sign-on: the calls a test can follow; `spacesEmit` / `ssoEmit` play the core
+    property var spaceCalls: []
+    function spacesEmit(props) {
+        spacesJson = JSON.stringify(Object.assign({ available: true, current: "", spaces: [],
+                                                    rooms: { state: "closed", account: "", space: "", items: [], error: "" } }, props || {}))
+    }
+    function ssoEmit(state, server, providers) {
+        ssoJson = JSON.stringify({ state: state, server: server || "", providers: providers || [] })
+    }
+    function discoverSso(backendId, server) {
+        spaceCalls = spaceCalls.concat(["discover " + backendId + " " + server])
+        ssoEmit("checking", server)
+    }
+    function beginSsoSignIn(backendId, server, provider) {
+        spaceCalls = spaceCalls.concat(["sso " + backendId + " " + server + " " + provider])
+        signInBackend = backendId
+        signInUrl = "https://" + server + "/_matrix/client/v3/login/sso/redirect"
+        signInCode = ""
+        signInState = "waiting"
+    }
+    function selectSpace(accountId, spaceId) { spaceCalls = spaceCalls.concat(["select " + accountId + " " + spaceId]) }
+    function loadSpaceRooms(accountId, spaceId) { spaceCalls = spaceCalls.concat(["rooms " + accountId + " " + spaceId]) }
+    function closeSpaceRooms() { spaceCalls = spaceCalls.concat(["rooms-close"]) }
+    function joinSpaceRoom(accountId, roomId) { spaceCalls = spaceCalls.concat(["join " + accountId + " " + roomId]) }
 
     // --- people and key backup: `membersEmit` / `keyBackupEmit` play the service
     property var keyCalls: []

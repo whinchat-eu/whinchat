@@ -122,3 +122,7 @@ pub mod png_filter;
 /// depends on `serde_json` and `getrandom` only.
 #[path = "../../crates/whinchat-gui/src/core/rules.rs"]
 pub mod rules;
+
+/// The judge of the loopback request of a single sign-on (`core/sso/request.rs`): std only.
+#[path = "../../crates/whinchat-gui/src/core/sso/request.rs"]
+pub mod sso_request;

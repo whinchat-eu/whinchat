@@ -22,7 +22,8 @@ use whinchat_protocol::{
     ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event,
     KeyBackupState, Member, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person,
     Presence, PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInOutcome, SignInPrompt, TimeRange, VerificationEmoji, VerificationId,
+    SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceRoom, SsoOptions, TimeRange,
+    VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -1407,6 +1408,68 @@ impl Backend for RemoteBackend {
         Box::pin(self.shared.unary_as(request, |r| match r {
             Response::Members(v) => Some(v),
             _ => None,
+        }))
+    }
+
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        Box::pin(self.shared.unary_as(Request::SsoOptions, |r| match r {
+            Response::SsoOptions(o) => Some(o),
+            _ => None,
+        }))
+    }
+
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        let request = Request::BeginSsoSignIn {
+            provider: provider.map(str::to_string),
+            redirect: redirect.to_string(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::SignInPrompt(p) => Some(p),
+            _ => None,
+        }))
+    }
+
+    fn list_spaces<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        let request = Request::ListSpaces {
+            account: account.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::Spaces(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn space_hierarchy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        space: &'a ConversationId,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        let request = Request::SpaceHierarchy {
+            account: account.clone(),
+            space: space.clone(),
+            limit: limit as u64,
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::SpaceRooms(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn join_space_room<'a>(
+        &'a self,
+        account: &'a AccountId,
+        room: &'a ConversationId,
+        via: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::JoinSpaceRoom {
+            account: account.clone(),
+            room: room.clone(),
+            via: via.to_vec(),
         }))
     }
 

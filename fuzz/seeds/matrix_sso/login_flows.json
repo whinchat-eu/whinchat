@@ -1,0 +1,1 @@
+{"flows":[{"type":"m.login.password"},{"type":"m.login.sso","identity_providers":[{"id":"oidc-demo","name":"Demo Login","brand":"github","icon":"mxc://example.invalid/x"},{"id":"saml","name":"Demo SAML"}]},{"type":"m.login.token"}]}

@@ -39,6 +39,8 @@ pub mod qobject {
         #[qproperty(QString, verify_json, cxx_name = "verifyJson")]
         #[qproperty(QString, members_json, cxx_name = "membersJson")]
         #[qproperty(QString, key_backup_json, cxx_name = "keyBackupJson")]
+        #[qproperty(QString, spaces_json, cxx_name = "spacesJson")]
+        #[qproperty(QString, sso_json, cxx_name = "ssoJson")]
         #[qproperty(QString, last_added_account, cxx_name = "lastAddedAccount")]
         #[qproperty(QString, backends_json, cxx_name = "backendsJson")]
         #[qproperty(QString, current_area, cxx_name = "currentArea")]
@@ -129,6 +131,24 @@ pub mod qobject {
             user: &QString,
             password: &QString,
         );
+        #[qinvokable]
+        #[cxx_name = "discoverSso"]
+        fn discover_sso(self: &App, backend: &QString, server: &QString);
+        #[qinvokable]
+        #[cxx_name = "beginSsoSignIn"]
+        fn begin_sso_sign_in(self: &App, backend: &QString, server: &QString, provider: &QString);
+        #[qinvokable]
+        #[cxx_name = "selectSpace"]
+        fn select_space(self: &App, account_id: &QString, space_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "loadSpaceRooms"]
+        fn load_space_rooms(self: &App, account_id: &QString, space_id: &QString);
+        #[qinvokable]
+        #[cxx_name = "closeSpaceRooms"]
+        fn close_space_rooms(self: &App);
+        #[qinvokable]
+        #[cxx_name = "joinSpaceRoom"]
+        fn join_space_room(self: &App, account_id: &QString, room_id: &QString);
         #[qinvokable]
         #[cxx_name = "beginStepwiseSignIn"]
         fn begin_stepwise_sign_in(self: &App, backend: &QString);
@@ -403,7 +423,7 @@ use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use whinchat_protocol::AccountKind;
 
-use crate::core::{Command, KeyCommand, Snapshot};
+use crate::core::{Command, KeyCommand, Snapshot, SpaceCommand, SsoCommand};
 
 /// JSON of the `--screenshot` test hook (empty in normal runs).
 static SCREENSHOT: OnceLock<String> = OnceLock::new();
@@ -437,6 +457,8 @@ pub struct AppRust {
     verify_json: QString,
     members_json: QString,
     key_backup_json: QString,
+    spaces_json: QString,
+    sso_json: QString,
     last_added_account: QString,
     backends_json: QString,
     current_area: QString,
@@ -540,6 +562,8 @@ impl qobject::App {
         self.as_mut().set_verify_json(q(&s.verify_json));
         self.as_mut().set_members_json(q(&s.members_json));
         self.as_mut().set_key_backup_json(q(&s.key_backup_json));
+        self.as_mut().set_spaces_json(q(&s.spaces_json));
+        self.as_mut().set_sso_json(q(&s.sso_json));
         self.as_mut()
             .set_last_added_account(q(&s.last_added_account));
         self.as_mut().set_backends_json(q(&s.backends_json));
@@ -740,6 +764,46 @@ impl qobject::App {
         send(Command::Keys(KeyCommand::RestoreBackup {
             account: account_id.to_string(),
             key: crate::core::Password(recovery_key.to_string()),
+        }));
+    }
+
+    pub fn discover_sso(&self, backend: &QString, server: &QString) {
+        send(Command::Sso(SsoCommand::Discover {
+            backend: backend.to_string(),
+            server: server.to_string(),
+        }));
+    }
+
+    pub fn begin_sso_sign_in(&self, backend: &QString, server: &QString, provider: &QString) {
+        send(Command::Sso(SsoCommand::Begin {
+            backend: backend.to_string(),
+            server: server.to_string(),
+            provider: provider.to_string(),
+        }));
+    }
+
+    pub fn select_space(&self, account_id: &QString, space_id: &QString) {
+        send(Command::Spaces(SpaceCommand::Select {
+            account: account_id.to_string(),
+            space: space_id.to_string(),
+        }));
+    }
+
+    pub fn load_space_rooms(&self, account_id: &QString, space_id: &QString) {
+        send(Command::Spaces(SpaceCommand::LoadRooms {
+            account: account_id.to_string(),
+            space: space_id.to_string(),
+        }));
+    }
+
+    pub fn close_space_rooms(&self) {
+        send(Command::Spaces(SpaceCommand::CloseRooms));
+    }
+
+    pub fn join_space_room(&self, account_id: &QString, room_id: &QString) {
+        send(Command::Spaces(SpaceCommand::Join {
+            account: account_id.to_string(),
+            room: room_id.to_string(),
         }));
     }
 

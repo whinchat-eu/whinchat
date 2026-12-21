@@ -77,6 +77,8 @@ are the usual `<name>Changed`.
 | `signInInfo` | string | while `signInState` is `step`: `{"hint": text, "resendAt": epoch ms}`. `hint` is the hint the account set for its two-step password (plain text, `""` without); `resendAt` is when Telegram allows a new code (the code step; `0`: not offered). It is set when a step is shown and kept when the same step is shown again after a wrong input, so the countdown keeps running; `""` otherwise |
 | `verifyJson` | string | `{"state","account","with","emojis","reason","error"}` of the verification of a device or person, see "Verification of devices and people" |
 | `membersJson` | string | `{"state","account","conversation","members","error"}`: the people of a conversation with the state of their keys, see "People of a conversation" |
+| `spacesJson` | string | `{"available","current","spaces","rooms"}`: the Matrix spaces and the rooms of one not joined, see "Spaces" |
+| `ssoJson` | string | `{"state","server","providers"}`: what the typed homeserver offers for single sign-on, see "Single sign-on" |
 | `keyBackupJson` | string | `{"state","account","working","keyWaiting","restored","error"}` of the key backup of an account (never the key), see "Key backup" |
 | `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
 | `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]},{"id":"telegram","needsServer":false,"needsPassword":false,"stepwise":true,"experimental":true,"kinds":[]}]` backends that can be added (`stepwise` and `experimental` are always present, `true` for Telegram only); `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice; `stepwise` means the account is added with `beginStepwiseSignIn` and `continueSignIn`; `experimental` means the service was not yet tried against the real thing: the account chooser shows the word "Experimental" on its card |
@@ -1090,10 +1092,53 @@ key)` restores with the recovery key the person typed, `closeKeyBackup()` resets
 The recovery key is never part of `keyBackupJson` or of any log. After `enableKeyBackup` the core
 holds it only until QML calls `takeRecoveryKey(accountId)`, which returns it once (`""` afterwards, or
 when none waits) and forgets it; `keyWaiting` says that one waits. The dialog shows it on screen
-without a copy button, and the dialog cannot be closed by a stray click or Escape while it shows
+with a "Copy the key" button (the key reaches the clipboard only on that click), and the dialog cannot be closed by a stray click or Escape while it shows
 the key. Closing the dialog drops a key nobody took. The typed key travels as a `Password` (prints
 as nothing) and is erased after the call. A second `enableKeyBackup` on an account that has a
 backup is refused by the backend (`Conflict`): it would replace the recovery key.
+
+### Single sign-on
+
+The Matrix form (`SignInPassword.qml`) calls `discoverSso(backendId, server)` when the server
+field is done. `App.ssoJson`:
+
+```json
+{"state": "ready", "server": "matrix.example.org",
+ "providers": [{"id": "oidc-demo", "name": "Demo Login"}]}
+```
+
+`state`: `idle`, `checking`, `ready` (the server offers single sign-on and the backend has
+`sso_sign_in`), `none`, `failed` (the password form stays in both). The form shows the buttons
+only when `state` is `ready` and `server` is the address in the field. A provider-less `ready` is one
+button; with providers there is one per provider. `beginSsoSignIn(backendId, server, provider)`
+(`provider` `""`: the server chooses) starts it: `signInState` becomes `waiting` with `signInUrl` set
+and `signInCode` empty (the page runs in the browser; `SignInView` opens it once by itself and
+`SignInCode` shows it as a link). The core listens on the loopback address; `cancelSignIn()` closes the
+listener. Nothing of the token is in any property.
+
+### Spaces
+
+For backends with `Capabilities::spaces` (Matrix) the sidebar has a space switcher (`SpaceBar.qml`)
+and the dialog `SpaceRoomsDialog.qml`. `App.spacesJson`:
+
+```json
+{"available": true, "current": "matrix:acct-1|!top:example.org",
+ "spaces": [{"key": "matrix:acct-1|!top:example.org", "account": "matrix:acct-1",
+             "accountName": "Demo", "id": "!top:example.org", "name": "Demo Top", "depth": 0,
+             "invited": false, "rooms": 2, "unread": 3, "selected": true}],
+ "rooms": {"state": "ready", "account": "matrix:acct-1", "space": "!top:example.org",
+           "items": [{"id": "!r:example.org", "name": "Demo Room", "topic": null, "space": false,
+                      "members": 4, "suggested": false, "joined": false, "joining": false}],
+           "error": ""}}
+```
+
+`available` is false (and the switcher hidden) when no account with the capability has a space.
+`spaces` is ordered with a space followed by the spaces below it (`depth`). `selectSpace(accountId,
+spaceId)` filters the conversation list to the rooms of the space and of the spaces below it
+(`""`, `""` shows everything; an unknown space or an invitation changes nothing). `rooms.state` is
+`closed`, `loading`, `ready` or `failed`; `loadSpaceRooms(accountId, spaceId)` asks the server (a
+newer ask wins), `closeSpaceRooms()` resets, `joinSpaceRoom(accountId, roomId)` joins a room (or
+accepts an invitation; the room id is the invited space's). `error` is a translated sentence.
 
 ## Blocked connections
 

@@ -16,10 +16,11 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, CHUNK_BYTES, Calendar, CalendarEvent, CalendarEventId,
     CalendarId, Capabilities, ConnectionState, Conversation, ConversationId, ConversationKind,
-    DataSheet, EndToEndInfo, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
-    RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInOutcome,
-    SignInPrompt, TimeRange, TransportInfo, Verification, VerificationEmoji, VerificationId,
+    DataSheet, EndToEndInfo, Error, ErrorKind, Event, IdentityProvider, KeyBackupState, Member,
+    Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings,
+    ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod,
+    SignInOutcome, SignInPrompt, Space, SpaceChildKind, SpaceRoom, SsoOptions, TimeRange,
+    TransportInfo, Verification, VerificationEmoji, VerificationId,
 };
 
 /// The account of [`FakeBackend`].
@@ -650,6 +651,100 @@ impl Backend for FakeBackend {
                     verification: Verification::Unverified,
                 }],
             )
+        })
+    }
+
+    fn sso_options(&self) -> BoxFuture<'_, Result<SsoOptions>> {
+        self.note("sso_options");
+        Box::pin(async move {
+            self.optional(
+                "sso_options",
+                SsoOptions {
+                    password: true,
+                    sso: true,
+                    providers: vec![IdentityProvider {
+                        id: "demo".into(),
+                        name: "Demo".into(),
+                    }],
+                },
+            )
+        })
+    }
+
+    fn begin_sso_sign_in<'a>(
+        &'a self,
+        provider: Option<&'a str>,
+        redirect: &'a str,
+    ) -> BoxFuture<'a, Result<SignInPrompt>> {
+        self.note(format!("begin_sso_sign_in:{}", provider.unwrap_or("")));
+        Box::pin(async move {
+            self.optional(
+                "begin_sso_sign_in",
+                SignInPrompt {
+                    id: 1,
+                    method: SignInMethod::Browser,
+                    url: format!("https://sso.example.invalid/?r={redirect}"),
+                    user_code: None,
+                    expires_in_secs: None,
+                    hint: String::new(),
+                    needs_response: true,
+                },
+            )
+        })
+    }
+
+    fn list_spaces<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<Vec<Space>>> {
+        self.note("list_spaces");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "list_spaces",
+                vec![Space {
+                    id: ConversationId("!space:example.invalid".into()),
+                    name: "Demo Space".into(),
+                    parents: Vec::new(),
+                    children: vec![ConversationId("c0".into())],
+                    invited: false,
+                }],
+            )
+        })
+    }
+
+    fn space_hierarchy<'a>(
+        &'a self,
+        account: &'a AccountId,
+        space: &'a ConversationId,
+        _: usize,
+    ) -> BoxFuture<'a, Result<Vec<SpaceRoom>>> {
+        self.note("space_hierarchy");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional(
+                "space_hierarchy",
+                vec![SpaceRoom {
+                    id: ConversationId(format!("{}-child", space.0)),
+                    name: "Demo Room".into(),
+                    topic: None,
+                    kind: SpaceChildKind::Room,
+                    joined_members: 2,
+                    joined: false,
+                    suggested: false,
+                    via: vec!["example.invalid".into()],
+                }],
+            )
+        })
+    }
+
+    fn join_space_room<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note("join_space_room");
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("join_space_room", ())
         })
     }
 

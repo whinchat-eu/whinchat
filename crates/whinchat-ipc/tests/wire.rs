@@ -313,9 +313,25 @@ fn requests() -> Vec<Request> {
             unread: true,
         },
         Request::SetMuted {
-            account: a,
+            account: a.clone(),
             conversation: c,
             mute: MuteSetting::Until(9),
+        },
+        Request::SsoOptions,
+        Request::BeginSsoSignIn {
+            provider: Some("oidc-demo".into()),
+            redirect: "http://127.0.0.1:1/x".into(),
+        },
+        Request::ListSpaces { account: a.clone() },
+        Request::SpaceHierarchy {
+            account: a.clone(),
+            space: ConversationId("!s:example.invalid".into()),
+            limit: 50,
+        },
+        Request::JoinSpaceRoom {
+            account: a,
+            room: ConversationId("!r:example.invalid".into()),
+            via: vec!["example.invalid".into()],
         },
     ]
 }
@@ -372,6 +388,11 @@ fn request_name(r: &Request) -> &'static str {
         FactoryProfiles => "FactoryProfiles",
         MarkUnread { .. } => "MarkUnread",
         SetMuted { .. } => "SetMuted",
+        SsoOptions => "SsoOptions",
+        BeginSsoSignIn { .. } => "BeginSsoSignIn",
+        ListSpaces { .. } => "ListSpaces",
+        SpaceHierarchy { .. } => "SpaceHierarchy",
+        JoinSpaceRoom { .. } => "JoinSpaceRoom",
     }
 }
 
@@ -411,6 +432,31 @@ fn responses() -> Vec<Response> {
         Response::CalendarEvent(cal_event()),
         Response::Done { total: 12 },
         Response::StreamOpen,
+        Response::SsoOptions(SsoOptions {
+            password: true,
+            sso: true,
+            providers: vec![IdentityProvider {
+                id: "i".into(),
+                name: "n".into(),
+            }],
+        }),
+        Response::Spaces(vec![Space {
+            id: conv(),
+            name: "s".into(),
+            parents: vec![],
+            children: vec![conv()],
+            invited: false,
+        }]),
+        Response::SpaceRooms(vec![SpaceRoom {
+            id: conv(),
+            name: "r".into(),
+            topic: None,
+            kind: SpaceChildKind::Room,
+            joined_members: 1,
+            joined: true,
+            suggested: false,
+            via: vec![],
+        }]),
     ]
 }
 
@@ -436,6 +482,9 @@ fn response_name(r: &Response) -> &'static str {
         CalendarEvent(_) => "CalendarEvent",
         Done { .. } => "Done",
         StreamOpen => "StreamOpen",
+        SsoOptions(_) => "SsoOptions",
+        Spaces(_) => "Spaces",
+        SpaceRooms(_) => "SpaceRooms",
     }
 }
 
@@ -623,10 +672,10 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        47,
+        52,
         "one Request per Backend and BackendFactory method"
     );
-    assert_eq!(distinct(&responses(), response_name), 19);
+    assert_eq!(distinct(&responses(), response_name), 22);
     assert_eq!(distinct(&datas(), data_name), 6);
     assert_eq!(distinct(&frames(), frame_name), 11);
     // Event is `non_exhaustive`: ten variants today (the verification one twice,
@@ -658,6 +707,8 @@ fn requests_name_their_account() {
                 | "CompleteSignIn"
                 | "SignInWithPassword"
                 | "ContinueSignIn"
+                | "SsoOptions"
+                | "BeginSsoSignIn"
                 | "FactoryId"
                 | "FactoryCreate"
                 | "FactoryRemoveProfile"

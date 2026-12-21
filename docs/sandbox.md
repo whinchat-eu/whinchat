@@ -393,7 +393,9 @@ Protected:
 - Processes: no new program (`execve`), no fork, no `ptrace`, no signal to other
   processes, no namespaces, no `io_uring`, `bpf`, mount, module loading; no
   change of the limits; the process dies with its supervisor.
-- Network: TCP only to the listed ports, no listening socket, no raw or packet
+- Network: TCP only to the listed ports, no listening socket (a Matrix single sign-on listens
+  in the interface process, which is not sandboxed: `127.0.0.1` only, one request, see
+  `docs/matrix.md`), no raw or packet
   socket, no unix socket except the local resolver's (ABI 9; the session bus is not
   reachable) and no abstract socket of other processes (ABI 6). The decoder has none of it.
 - Content: the interface sees decoded images only as a PNG that the decoder wrote,

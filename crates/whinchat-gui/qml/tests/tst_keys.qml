@@ -177,8 +177,8 @@ Item {
             compare(backup.shownKey, "EsTc DEMO 0000 1111")
             verify(texts(backup).indexOf("EsTc DEMO 0000 1111") >= 0)
             compare(App.recoveryKeyOnce, "", "the core does not hold it any more")
-            // No way to copy it, and no stray click or Escape closes it.
-            verify(!findIn(backup.contentItem, "Copy") && !findIn(backup.contentItem, "Copy to clipboard"))
+            // Copying is a click of the person; no stray click or Escape closes the dialog.
+            verify(findButton(backup, "Copy the key"))
             compare(backup.closePolicy, Popup.NoAutoClose)
             compare(backup.showClose, false)
             press(findButton(backup, "I have saved the key"))

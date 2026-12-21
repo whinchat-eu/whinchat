@@ -192,6 +192,31 @@ Opt-in backup of the encryption keys with a recovery key.
 - `restore_key_backup(account, key)` opens the backup with the key the person
   typed; a wrong key is `PermissionDenied`.
 
+## Single sign-on in the browser (`Capabilities::sso_sign_in`)
+
+For a service that signs in on its own web page and sends the browser back to the program
+(Matrix `m.login.sso`).
+
+- `sso_options()` asks the service what it offers: `SsoOptions { password, sso, providers }`
+  (`IdentityProvider { id, name }`). It needs no sign-in and works on a fresh instance.
+- `begin_sso_sign_in(provider, redirect)` returns a `SignInPrompt` with the page to open
+  (`needs_response` is true). `redirect` is a loopback address of the interface, `http://127.0.0.1:<port>/...`
+  (anything else is `InvalidInput`): the interface listens there because a backend host has no
+  listening socket. `provider` is one of the ids of `sso_options`, or `None`.
+- `complete_sign_in(prompt, Some(address))` takes the address the browser arrived at. The backend
+  checks it against the redirect (same port and path, one `loginToken`) and signs in; a
+  second call with the same prompt is `InvalidInput`. The token is never logged.
+- The defaults answer `Unsupported`.
+
+## Spaces (`Capabilities::spaces`)
+
+- `list_spaces(account)` returns the joined and invited `Space`s (`id`, `name`, `parents`,
+  `children`, `invited`). A space is not in `conversations`.
+- `space_hierarchy(account, space, limit)` returns the `SpaceRoom`s below a space as the server
+  lists them (`kind` `Room` or `Space`, `joined_members`, `joined`, `suggested`, `via`).
+- `join_space_room(account, room, via)` joins a room or space, or accepts an invitation.
+- The defaults answer `Unsupported`; the interface hides the switcher without the capability.
+
 ## Stepwise sign-in (`Capabilities::stepwise_sign_in`)
 
 For a service that asks for one input after the other (Telegram: phone number,
