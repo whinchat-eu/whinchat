@@ -89,6 +89,14 @@ Synapse the integration tests run against.
   with a "Join" button. Without a space (or on another backend) nothing of it is shown.
 - Not done: space avatars (a picture would need a media request per space).
 
+## Mentions, pinned messages, threads, polls
+
+The "@ me" view reads `m.mentions.user_ids` (nothing is searched in the text); pins are the state
+event `m.room.pinned_events`; a thread is a relation of type `m.thread`; polls are read in the stable
+and the unstable spelling and sent with the unstable one. Details and limits in
+`docs/conversations.md`. Not tested against a real homeserver here (the Synapse test instance of
+`docs/matrix-test-instance.md` is the place for it).
+
 ## Not supported
 
 - **OIDC-native sign-in** (the account-management flow of the newest servers): the sign-in

@@ -20,10 +20,10 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities,
     ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event,
-    KeyBackupState, Member, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person,
-    Presence, PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceRoom, SsoOptions, TimeRange,
-    VerificationEmoji, VerificationId,
+    KeyBackupState, Member, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage,
+    Person, Presence, PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo,
+    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceRoom, SsoOptions,
+    TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -1311,6 +1311,105 @@ impl Backend for RemoteBackend {
             account: account.clone(),
             conversation: conversation.clone(),
             mute,
+        }))
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::SendInThread {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            root: root.clone(),
+            message: message.clone(),
+        }))
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::PinMessage {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+        }))
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::UnpinMessage {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+        }))
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        let limit = 100;
+        let request = Request::ListPinned {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            limit: limit as u64,
+        };
+        Box::pin(self.shared.list(request, limit, |d| match d {
+            Data::Messages(v) => Some(v),
+            _ => None,
+        }))
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::CreatePoll {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            poll: poll.clone(),
+        }))
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::VotePoll {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+            options: options.to_vec(),
+        }))
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::ClosePoll {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
         }))
     }
 

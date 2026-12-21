@@ -92,6 +92,7 @@ impl Inner {
     }
 
     pub(super) fn cache_messages(&self, key: &str, list: &[Message]) {
+        self.convo_note(key, list);
         let Some(w) = &self.cache else { return };
         if !self.read(|s| s.account_usable(key)) {
             return;
@@ -103,6 +104,7 @@ impl Inner {
     }
 
     pub(super) fn cache_event(&self, key: &str, event: &Event) {
+        self.convo_event(key, event);
         let Some(w) = &self.cache else { return };
         if matches!(
             event,
@@ -341,7 +343,11 @@ impl Inner {
             return;
         };
         let inner = self.clone();
-        w.cache.start_loading(move || inner.refresh_cache_view());
+        w.cache.start_loading(move || {
+            inner.refresh_cache_view();
+            // The badge of the "@ me" list counts what the cache already holds.
+            inner.convo_load_cached();
+        });
         self.refresh_cache_view();
         let weak = Arc::downgrade(self);
         self.rt.spawn(async move {

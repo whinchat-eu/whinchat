@@ -9,6 +9,7 @@ and `$XDG_DATA_HOME/whinchat`.
 | Backend | Folder per profile | What is in it |
 |---|---|---|
 | Corporate | `<config>/profiles/<p>` (the first account: `<config>` itself) | configuration, staging, caches of the backend |
+| (all) | `<config>/mentions-seen.json` beside the drafts file | the "@ me" view's seen marks: account keys, conversation ids and times, never a text or a name (`docs/conversations.md`) |
 | Talk | `<config>/talk/<p>` | `profile.json` (server address, no secret), `staging/` |
 | Matrix | `<config>/matrix/<p>` and `<data>/matrix/<p>` | `profile.json` (server address, no secret); the encrypted SDK store, `staging/` |
 | Telegram | `<data>/telegram/<p>` | `profile.json` (marker, no secret), `db/` (TDLib's encrypted database and files), `staging/` |

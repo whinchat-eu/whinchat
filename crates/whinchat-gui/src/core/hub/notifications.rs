@@ -111,6 +111,11 @@ impl Inner {
 
     /// The time of the notification clock and the offset of the local zone (`hub/quick.rs`
     /// sets reminders by it, so tests that set the clock steer them too).
+    /// What the focus profile that is on holds back; `None` without one.
+    pub(super) fn notify_focus_rules(&self) -> Option<crate::core::focus::Rules> {
+        lock(&self.notify.notifier).focus.clone()
+    }
+
     pub(super) fn notify_clock(&self) -> (i64, i32) {
         (
             self.notify.clock.now_ms(),

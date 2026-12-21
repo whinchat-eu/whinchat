@@ -214,10 +214,11 @@ impl State {
         let Some(w) = self.wins.list.iter().find(|w| w.id == id) else {
             return Vec::new();
         };
+        let counts = super::convo::reply_counts(&w.pane.messages);
         w.pane
             .messages
             .iter()
-            .map(|m| self.row_of(&w.pane.sel.key, m))
+            .map(|m| self.row_of(&w.pane.sel.key, m, &counts))
             .collect()
     }
 

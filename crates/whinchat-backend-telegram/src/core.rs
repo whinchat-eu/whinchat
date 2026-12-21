@@ -30,6 +30,8 @@ use crate::secret::{CredentialSource, SecretStore};
 use crate::td::{TdClient, TdFactory};
 
 mod attachments;
+mod pins;
+mod polls;
 #[cfg(test)]
 pub use attachments::staging_path;
 
@@ -48,6 +50,11 @@ const MAX_CHATS: usize = 200;
 const MAX_MESSAGES: usize = 200;
 /// TDLib reads a mute of more than 366 days as "for good"; this is the largest value it takes.
 const MUTE_FOREVER_SECS: i64 = i32::MAX as i64;
+
+/// The most pinned messages read for one chat.
+const MAX_PINS: usize = 50;
+/// The polls remembered for `updatePoll`.
+const MAX_POLLS: usize = 1_000;
 
 /// Waiting times; tests shorten them.
 #[derive(Clone, Copy, Debug)]
@@ -185,6 +192,8 @@ struct State {
     proxy_pending: bool,
     /// The state held back meanwhile.
     held: Option<AuthState>,
+    /// The chat and message of the polls seen, by TDLib's poll id (bounded).
+    polls: HashMap<i64, (i64, i64)>,
 }
 
 /// One account.
@@ -432,7 +441,19 @@ impl Core {
             .unwrap_or_default()
     }
 
-    fn convert(st: &State, m: &Value) -> Option<Message> {
+    fn convert(st: &mut State, m: &Value) -> Option<Message> {
+        // `updatePoll` names a poll by its own id: remember whose message it is.
+        if let (Some(poll), Some(chat), Some(id)) = (
+            decode::poll_id(&m["content"]),
+            num(&m["chat_id"]),
+            num(&m["id"]),
+        ) {
+            if st.polls.len() >= MAX_POLLS {
+                st.polls.clear();
+            }
+            st.polls.insert(poll, (chat, id));
+        }
+        let st = &*st;
         decode::message(m, st.me.as_ref().map(|m| m.id), &|u, c| {
             Self::name_of(st, u, c)
         })
@@ -545,7 +566,7 @@ impl Core {
                     return;
                 }
                 let mut st = self.st();
-                if let Some(m) = Self::convert(&st, &v["message"]) {
+                if let Some(m) = Self::convert(&mut st, &v["message"]) {
                     Self::emit(&mut st, &Event::Message(m));
                 }
             }
@@ -555,7 +576,7 @@ impl Core {
                 };
                 let mut st = self.st();
                 Self::finish_send(&mut st, old, Ok(()));
-                if let Some(m) = Self::convert(&st, &v["message"]) {
+                if let Some(m) = Self::convert(&mut st, &v["message"]) {
                     Self::emit(&mut st, &Event::Message(m));
                 }
             }
@@ -593,6 +614,18 @@ impl Core {
                     let event = Event::MessageDeleted {
                         conversation: ConversationId(chat.to_string()),
                         message: MessageId(id.to_string()),
+                    };
+                    Self::emit(&mut st, &event);
+                }
+            }
+            "updatePoll" => {
+                let mut st = self.st();
+                let known = num(&v["poll"]["id"]).and_then(|id| st.polls.get(&id).copied());
+                if let (Some((chat, msg)), Some(poll)) = (known, decode::poll(&v["poll"])) {
+                    let event = Event::PollChanged {
+                        conversation: ConversationId(chat.to_string()),
+                        message: MessageId(msg.to_string()),
+                        poll,
                     };
                     Self::emit(&mut st, &event);
                 }
@@ -654,7 +687,7 @@ impl Core {
             return;
         };
         let mut st = self.st();
-        if let Some(mut m) = Self::convert(&st, &m) {
+        if let Some(mut m) = Self::convert(&mut st, &m) {
             m.edited = true;
             Self::emit(&mut st, &Event::MessageEdited(m));
         }
@@ -1046,8 +1079,11 @@ impl Core {
             }
             from = oldest;
         }
-        let st = self.st();
-        let mut out: Vec<Message> = raw.iter().filter_map(|m| Self::convert(&st, m)).collect();
+        let mut st = self.st();
+        let mut out: Vec<Message> = raw
+            .iter()
+            .filter_map(|m| Self::convert(&mut st, m))
+            .collect();
         out.reverse();
         Ok(out)
     }

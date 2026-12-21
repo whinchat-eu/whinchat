@@ -2103,3 +2103,53 @@ record-note = Le microphone est activé.
 record-limit = Limite de durée atteinte. Envoie ou annule.
 record-cancel = Annuler
 record-send = Envoyer
+
+# --- Conversations : « @ moi », épingles, fils, sondages (docs/conversations.md) ---
+mentions-title = Mentions de toi
+mentions-hint = Les messages qui te mentionnent, de tous les comptes. Le service dit qui est mentionné ; rien n’est deviné à partir du texte.
+mentions-empty = Personne ne t’a encore mentionné.
+mentions-seen = Marquer comme vu
+mentions-seen-in = Marquer comme vues les mentions dans { $title }
+mentions-seen-all = Tout marquer comme vu
+mentions-quiet = en sourdine
+mentions-rail = Mentions de toi
+mentions-rail-unseen = Mentions de toi ({ $n } non vues)
+cmd-mentions-show = Afficher les messages qui te mentionnent
+cmd-mentions-show-keywords = arobase mention
+shortcut-mentions = Afficher les messages qui te mentionnent
+message-pin = Épingler le message
+message-unpin = Détacher le message
+pins-bar = Messages épinglés
+pins-jump = Message épinglé { $n } sur { $total } de { $sender } : { $preview }. L’afficher.
+pins-list = Tous les messages épinglés
+pins-unpin = Détacher ce message
+thread-reply = Répondre dans le fil
+thread-title = Fil de discussion
+thread-close = Fermer le fil
+thread-root-missing = Le premier message de ce fil n’est pas chargé.
+thread-placeholder = Répondre dans ce fil
+thread-send = Envoyer dans le fil
+thread-in = Dans un fil
+thread-replies =
+    { $n ->
+        [one] { $n } réponse
+       *[other] { $n } réponses
+    }
+poll-create = Créer un sondage
+poll-question = Question
+poll-option-n = Réponse { $n }
+poll-add-option = Ajouter une réponse
+poll-remove-option = Supprimer la réponse { $n }
+poll-multiple = Autoriser plusieurs réponses
+poll-multiple-hint = On peut choisir plusieurs réponses.
+poll-submit = Envoyer le sondage
+poll-duplicates = Deux réponses sont identiques.
+poll-hint-single = Choisis une réponse. Choisis-la encore une fois pour retirer ton vote.
+poll-hint-multiple = Choisis une ou plusieurs réponses. Choisis une réponse encore une fois pour la retirer.
+poll-closed = Le sondage est clos.
+poll-close = Clore le sondage
+poll-votes =
+    { $n ->
+        [one] { $n } vote
+       *[other] { $n } votes
+    }

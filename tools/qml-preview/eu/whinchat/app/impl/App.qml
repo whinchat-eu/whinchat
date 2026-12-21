@@ -349,7 +349,7 @@ QtObject {
     // A row with every role of the model of docs/gui-contract.md.
     function rowOf(m, unlockedNow) {
         const row = Object.assign({ edited: false, deleted: false, replyJson: "", reactionsJson: "[]",
-                                    attachmentsJson: "[]", mentionsJson: "[]" }, m, { externalUnlocked: unlockedNow })
+                                    attachmentsJson: "[]", mentionsJson: "[]", convoJson: "" }, m, { externalUnlocked: unlockedNow })
         // The core marks voice messages (audio in Ogg) for the voice card (docs/media.md).
         row.attachmentsJson = JSON.stringify(JSON.parse(row.attachmentsJson || "[]").map(a => Object.assign({ voice: isVoice(a) }, a)))
         row.html = m.html !== undefined ? m.html : htmlOf(m.text || "")

@@ -17,6 +17,8 @@ Rectangle {
     // The reply-later list and the bookmarks were asked for.
     signal laterRequested
     signal bookmarksRequested
+    // The "@ me" list was asked for.
+    signal mentionsRequested
     signal settingsRequested
     function focusFirst() {
         allItem.forceActiveFocus()
@@ -113,6 +115,41 @@ Rectangle {
                     id: dueText
                     anchors.centerIn: parent
                     text: Quick.dueCount > 9 ? "9+" : String(Quick.dueCount)
+                    color: Theme.accentText
+                    font.bold: true
+                    font.pixelSize: Theme.px(10)
+                    wrapMode: Text.NoWrap
+                }
+            }
+        }
+        // "@ me": the badge counts the unseen mentions in conversations that are not muted.
+        Item {
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: mentionsButton.implicitWidth
+            implicitHeight: mentionsButton.implicitHeight
+            IconButton {
+                id: mentionsButton
+                objectName: "mentionsButton"
+                glyph: "at"
+                tip: Convo.mentionsCount > 0 ? App.trArgs("mentions-rail-unseen", JSON.stringify({ n: Convo.mentionsCount }), App.revision) : App.tr("mentions-rail", App.revision)
+                night: true
+                iconColor: Convo.mentionsCount > 0 ? Theme.accent : Theme.sidebarText
+                onClicked: root.mentionsRequested()
+            }
+            Rectangle {
+                objectName: "mentionsBadge"
+                visible: Convo.mentionsCount > 0
+                x: parent.width - width
+                y: 0
+                height: Theme.px(16)
+                width: Math.max(height, mentionsBadgeText.implicitWidth + Theme.s1)
+                radius: height / 2
+                color: Theme.accent
+                Accessible.ignored: true
+                Txt {
+                    id: mentionsBadgeText
+                    anchors.centerIn: parent
+                    text: Convo.mentionsCount > 9 ? "9+" : String(Convo.mentionsCount)
                     color: Theme.accentText
                     font.bold: true
                     font.pixelSize: Theme.px(10)

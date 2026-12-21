@@ -25,6 +25,8 @@ Rectangle {
     signal laterSnoozeRequested(string accountId, string convId, string title)
     // "Open in new window" of the header (docs/windows.md); the main window opens it.
     signal windowRequested(string accountId, string convId)
+    // "Reply in thread": the window shows the thread panel (docs/conversations.md).
+    signal threadRequested(string accountId, string convId, string rootId)
 
     // A chat window of its own (ChatWindow.qml): its state (an entry of Windows.stateJson) and its rows.
     property var windowInfo: null
@@ -115,6 +117,18 @@ Rectangle {
     }
     onHasOlderChanged: Qt.callLater(requestOlder)
     onLoadingOlderChanged: if (!loadingOlder) Qt.callLater(requestOlder)
+
+    // Pinned messages and threads, where the account offers them (docs/conversations.md).
+    readonly property bool canPin: caps.pins === true
+    onCanPinChanged: loadPins()
+    onConvKeyChanged: loadPins()
+    function loadPins() {
+        if (hasConversation && canPin)
+            Convo.pinsLoad(accountId, convId)
+    }
+    function isPinned(id) {
+        return ((Util.parseObject(Convo.pinnedJson) || {})[accountId + "|" + convId] || []).some(p => p.id === id)
+    }
 
     function focusInput() {
         composer.focusInput()
@@ -280,6 +294,21 @@ Rectangle {
             height: visible ? implicitHeight : 0
             text: App.tr(msgMenu.selected !== "" ? "message-quote-selection" : "message-quote", App.revision)
             onTriggered: root.quoteMessage(msgMenu.b, msgMenu.selected)
+        }
+        MenuItem {
+            objectName: "threadItem"
+            visible: msgMenu.b && msgMenu.b.canThread
+            height: visible ? implicitHeight : 0
+            text: App.tr("thread-reply", App.revision)
+            onTriggered: root.threadRequested(root.accountId, root.convId, msgMenu.b.threadRootId)
+        }
+        MenuItem {
+            objectName: "pinItem"
+            visible: msgMenu.b && msgMenu.b.canPin
+            height: visible ? implicitHeight : 0
+            text: App.tr(root.isPinned(msgMenu.b ? msgMenu.b.msgId : "") ? "message-unpin" : "message-pin", App.revision)
+            onTriggered: root.isPinned(msgMenu.b.msgId) ? Convo.unpin(root.accountId, root.convId, msgMenu.b.msgId)
+                                                        : Convo.pin(root.accountId, root.convId, msgMenu.b.msgId)
         }
         MenuItem {
             visible: msgMenu.b && msgMenu.b.canEdit
@@ -587,6 +616,14 @@ Rectangle {
             title: root.title
             onSnoozeRequested: (account, conv, name) => root.laterSnoozeRequested(account, conv, name)
         }
+        PinnedBar {
+            Layout.fillWidth: true
+            accountId: root.hasConversation ? root.accountId : ""
+            convId: root.convId
+            canPin: root.canPin
+            onJumpRequested: id => App.openMessage(root.accountId, root.convId, id)
+            onUnpinRequested: id => Convo.unpin(root.accountId, root.convId, id)
+        }
         ConnectionBanner {
             Layout.fillWidth: true
         }
@@ -754,6 +791,9 @@ Rectangle {
                     onTranslationSourcePicked: source => Ai.translate(root.accountId, root.convId, msgId, source, false)
                     onTranslationHidden: Ai.clearTranslation(root.aiKey(model.id))
                     onMenuRequested: (b, x, y) => root.openMenu(b, x, y)
+                    onThreadRequested: rootId => root.threadRequested(root.accountId, root.convId, rootId)
+                    onPollVoteRequested: (id, ids) => Convo.pollVote(root.accountId, root.convId, id, JSON.stringify(ids))
+                    onPollCloseRequested: id => Convo.pollClose(root.accountId, root.convId, id)
                     onLinkRequested: url => root.askLink(url)
                     onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)
                     onReactionPickerRequested: (b, item) => root.askReaction(b, item)
@@ -801,12 +841,14 @@ Rectangle {
             visible: root.hasConversation && shown.length > 0
             transfers: root.transfers
         }
+        PollDialog { id: pollDialog }
         Composer {
             id: composer
             Layout.fillWidth: true
             caps: root.caps
             transfers: root.transfers
             onAttachRequested: root.chooseFile()
+            onPollRequested: pollDialog.ask(root.accountId, root.convId)
             onSendLaterRequested: (text, pickedJson, replyId) => sendLater.startFor(root.accountId, root.convId, text, pickedJson, replyId,
                 root.caps.attachments === true && root.caps.maxAttachmentBytes > 0, Number(root.caps.maxAttachmentBytes || 0))
             onScheduledListRequested: plannedList.open()

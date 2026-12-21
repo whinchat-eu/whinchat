@@ -64,6 +64,9 @@ What exists today:
   the picture is decoded in the sandboxed decoder only), a file gallery per conversation, and
   voice messages that play and, with Matrix and Telegram, record (Opus in Ogg; the microphone
   opens only after a click and a consent text). `docs/media.md`.
+- Conversations (`docs/conversations.md`): an "@ me" view of everything that mentions you across
+  all accounts, pinned messages, threads and polls, each shown only where the account's service
+  offers it (Matrix, Talk, Telegram, the demo; Teams has none of them).
 - Unified contacts across all accounts (you join them, Whinchat only suggests), focus profiles
   with a status on all accounts and an alarm mode that lets chosen people and words through
   do not disturb; all local (`docs/contacts-focus.md`).

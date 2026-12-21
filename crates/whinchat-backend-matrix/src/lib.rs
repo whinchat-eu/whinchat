@@ -8,9 +8,11 @@
 
 mod backend;
 mod client;
+mod convo;
 mod decode;
 mod observe;
 mod ops;
+mod poll;
 mod profile;
 mod secret;
 mod server;
@@ -69,6 +71,13 @@ pub mod fuzzing {
         let mut tl = Timeline::new();
         for ev in list {
             let _ = decode(ev, &ctx);
+            // The pins of a room, a thread relation and the poll parts read the same text.
+            let _ = crate::convo::pins_of_event(ev);
+            if let Some(content) = ev.get("content") {
+                let _ = crate::convo::thread_root_of(content);
+                let _ = crate::poll::parse_start(content);
+                let _ = crate::poll::parse_response(content);
+            }
             let _ = tl.apply(ev, &ctx);
             assert!(
                 tl.apply(ev, &ctx).iter().all(|c| matches!(

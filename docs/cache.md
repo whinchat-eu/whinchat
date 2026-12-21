@@ -10,7 +10,9 @@ and no backend, host or third party reads it. It is a front end feature
 
 - Conversations (title, kind, last activity) and messages (id, conversation,
   sender name and id, text, time sent, names of attached files, own message,
-  edited) of each account, as far as the front end has loaded them.
+  edited, and whether the service said the message mentions the account, for the "@ me" view)
+  of each account, as far as the front end has loaded them. Polls and pinned messages are not
+  kept (a cached poll shows as its question).
 - No attachment bytes, no thumbnails, no previews of links, no credentials, no
   tokens. Drafts are not part of the cache; they have their own sealed file (see
   "Drafts" below).

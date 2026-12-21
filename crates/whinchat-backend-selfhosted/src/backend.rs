@@ -12,9 +12,9 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId,
     Capabilities, Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo,
-    Error, ErrorKind, Event, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person,
-    Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
-    SignInPrompt, TimeRange, TransportInfo, Verification, option,
+    Error, ErrorKind, Event, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage,
+    Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy,
+    SignInMethod, SignInPrompt, TimeRange, TransportInfo, Verification, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -136,6 +136,7 @@ impl Backend for TalkBackend {
             replies: offers("chat-replies"),
             mentions: talk.is_some(),
             people_search: talk.is_some(),
+            polls: offers("talk-polls"),
             reactions: offers("reactions") && privacy.feature_enabled(feature::REACTIONS),
             edit_messages: offers("edit-messages") && privacy.feature_enabled(feature::EDIT),
             delete_messages: offers("delete-messages") && privacy.feature_enabled(feature::EDIT),
@@ -322,6 +323,43 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             self.inner.session_for(account).await?;
             self.inner.set_muted(conversation, mute).await
+        })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.create_poll(conversation, poll).await
+        })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.vote_poll(conversation, message, options).await
+        })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.close_poll(conversation, message).await
         })
     }
 

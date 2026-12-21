@@ -550,6 +550,55 @@ impl Ctx {
                 conversation,
                 mute,
             } => unit(b.set_muted(&account, &conversation, mute).await),
+            Request::SendInThread {
+                account,
+                conversation,
+                root,
+                message,
+            } => unit(
+                b.send_in_thread(&account, &conversation, &root, &message)
+                    .await,
+            ),
+            Request::PinMessage {
+                account,
+                conversation,
+                message,
+            } => unit(b.pin_message(&account, &conversation, &message).await),
+            Request::UnpinMessage {
+                account,
+                conversation,
+                message,
+            } => unit(b.unpin_message(&account, &conversation, &message).await),
+            Request::ListPinned {
+                account,
+                conversation,
+                limit,
+            } => {
+                let n = lim(limit);
+                match b.list_pinned(&account, &conversation).await {
+                    Ok(v) => return self.send_list(id, v, n, Data::Messages).await,
+                    Err(e) => Response::Err(e),
+                }
+            }
+            Request::CreatePoll {
+                account,
+                conversation,
+                poll,
+            } => unit(b.create_poll(&account, &conversation, &poll).await),
+            Request::VotePoll {
+                account,
+                conversation,
+                message,
+                options,
+            } => unit(
+                b.vote_poll(&account, &conversation, &message, &options)
+                    .await,
+            ),
+            Request::ClosePoll {
+                account,
+                conversation,
+                message,
+            } => unit(b.close_poll(&account, &conversation, &message).await),
             Request::SearchPeople {
                 account,
                 query,

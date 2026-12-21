@@ -276,6 +276,7 @@ impl State {
                     "reactionSet": reaction_set(&s.meta.backend),
                     "muteChats": c.mute_chats,
                     "markUnread": c.mark_unread,
+                    "threads": c.threads, "pins": c.pins, "polls": c.polls,
                 }),
             );
         }

@@ -59,6 +59,19 @@ fn message() -> Message {
             len: 2,
             account_or_user_id: acc(),
         }],
+        mentions_me: true,
+        thread_root: Some(MessageId("root".into())),
+        poll: Some(Poll {
+            question: "q".into(),
+            options: vec![PollOption {
+                id: "1".into(),
+                text: "a".into(),
+                votes: 1,
+                mine: false,
+            }],
+            multiple: false,
+            closed: false,
+        }),
         attachment_info: vec![Attachment {
             id: att(),
             name: "n".into(),
@@ -255,7 +268,7 @@ fn requests() -> Vec<Request> {
         Request::React {
             account: a.clone(),
             conversation: c.clone(),
-            message: m,
+            message: m.clone(),
             emoji: "+".into(),
             action: ReactionAction::Remove,
         },
@@ -333,7 +346,7 @@ fn requests() -> Vec<Request> {
         },
         Request::SetMuted {
             account: a.clone(),
-            conversation: c,
+            conversation: c.clone(),
             mute: MuteSetting::Until(9),
         },
         Request::SsoOptions,
@@ -348,9 +361,54 @@ fn requests() -> Vec<Request> {
             limit: 50,
         },
         Request::JoinSpaceRoom {
-            account: a,
+            account: a.clone(),
             room: ConversationId("!r:example.invalid".into()),
             via: vec!["example.invalid".into()],
+        },
+        Request::PinMessage {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Request::UnpinMessage {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Request::ListPinned {
+            account: a.clone(),
+            conversation: c.clone(),
+            limit: 50,
+        },
+        Request::CreatePoll {
+            account: a.clone(),
+            conversation: c.clone(),
+            poll: NewPoll {
+                question: "q".into(),
+                options: vec!["a".into(), "b".into()],
+                multiple: true,
+            },
+        },
+        Request::VotePoll {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+            options: vec!["1".into()],
+        },
+        Request::ClosePoll {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+        },
+        Request::SendInThread {
+            account: a,
+            conversation: c,
+            root: m,
+            message: OutgoingMessage {
+                text: "t".into(),
+                reply_to: None,
+                mentions: vec![Mention::default()],
+            },
         },
     ]
 }
@@ -412,6 +470,13 @@ fn request_name(r: &Request) -> &'static str {
         ListSpaces { .. } => "ListSpaces",
         SpaceHierarchy { .. } => "SpaceHierarchy",
         JoinSpaceRoom { .. } => "JoinSpaceRoom",
+        PinMessage { .. } => "PinMessage",
+        UnpinMessage { .. } => "UnpinMessage",
+        ListPinned { .. } => "ListPinned",
+        CreatePoll { .. } => "CreatePoll",
+        VotePoll { .. } => "VotePoll",
+        ClosePoll { .. } => "ClosePoll",
+        SendInThread { .. } => "SendInThread",
     }
 }
 
@@ -564,6 +629,25 @@ fn events() -> Vec<Event> {
             bytes_out: 2,
             bytes_in: 3,
         }),
+        Event::PinsChanged {
+            conversation: conv(),
+            pinned: vec![msg_id()],
+        },
+        Event::PollChanged {
+            conversation: conv(),
+            message: msg_id(),
+            poll: Poll {
+                question: "q".into(),
+                options: vec![PollOption {
+                    id: "1".into(),
+                    text: "a".into(),
+                    votes: 3,
+                    mine: true,
+                }],
+                multiple: false,
+                closed: true,
+            },
+        },
     ]
 }
 
@@ -691,7 +775,7 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        52,
+        59,
         "one Request per Backend and BackendFactory method"
     );
     assert_eq!(distinct(&responses(), response_name), 22);
@@ -699,7 +783,7 @@ fn every_variant_is_in_the_lists() {
     assert_eq!(distinct(&frames(), frame_name), 11);
     // Event is `non_exhaustive`: ten variants today (the verification one twice,
     // with two of its states).
-    assert_eq!(events().len(), 12);
+    assert_eq!(events().len(), 14);
 }
 
 #[test]

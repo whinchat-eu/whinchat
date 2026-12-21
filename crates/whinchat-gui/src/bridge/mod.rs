@@ -11,6 +11,7 @@ pub mod app;
 pub mod calendar;
 pub mod comfort;
 pub mod contacts;
+pub mod convo;
 pub mod crashreports;
 pub mod focus;
 pub mod linkpreviews;

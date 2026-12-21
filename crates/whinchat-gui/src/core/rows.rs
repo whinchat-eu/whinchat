@@ -349,6 +349,9 @@ pub struct MsgRow {
     pub mentions_json: String,
     /// `{"state","hash","outside","signature",...}` of an `OpenPGP` message, `""` for none.
     pub pgp_json: String,
+    /// `{"mentionsMe","threadRoot","replies","poll"}` of a message with conversation features,
+    /// `""` for a plain one.
+    pub convo_json: String,
 }
 
 impl Row for MsgRow {
@@ -371,6 +374,7 @@ impl Row for MsgRow {
         "attachmentsJson",
         "mentionsJson",
         "pgpJson",
+        "convoJson",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -392,6 +396,7 @@ impl Row for MsgRow {
             15 => s(&self.attachments_json),
             16 => s(&self.mentions_json),
             17 => s(&self.pgp_json),
+            18 => s(&self.convo_json),
             _ => Cell::Str(String::new()),
         }
     }
@@ -601,7 +606,7 @@ mod tests {
         for (roles, cells) in [
             (AccountRow::ROLES.len(), 33),
             (ConvRow::ROLES.len(), 15),
-            (MsgRow::ROLES.len(), 18),
+            (MsgRow::ROLES.len(), 19),
             (TrafficRow::ROLES.len(), 10),
             (SheetRow::ROLES.len(), 6),
             (AreaRow::ROLES.len(), 4),

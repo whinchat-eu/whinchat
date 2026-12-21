@@ -465,6 +465,7 @@ mod tests {
                 attachments: vec![],
                 from_me: false,
                 edited: false,
+                mentions_me: false,
             }],
         }
     }

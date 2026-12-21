@@ -5,7 +5,7 @@ import eu.whinchat.app
 import "../"
 
 Item {
-    width: 120; height: 500
+    width: 120; height: 600
     Rail { id: rail; anchors.fill: parent }
 
     TestCase {

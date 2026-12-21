@@ -180,6 +180,56 @@ fn m_mentions_of_the_content_become_mentions() {
 }
 
 #[test]
+fn mentions_me_comes_from_the_mention_ids_only() {
+    ctx!(c);
+    let with = |body: &str, mentions: Value| {
+        json!({"type": "m.room.message", "event_id": "$m", "sender": BOB,
+            "content": {"msgtype": "m.text", "body": body, "m.mentions": mentions}})
+    };
+    assert!(message(decode(&with("hi @alice", json!({"user_ids": [ME]})), &c)).mentions_me);
+    assert!(message(decode(&with("hi", json!({"user_ids": [BOB, ME]})), &c)).mentions_me);
+    // The text names the account, the mention data does not: no guess.
+    assert!(
+        !message(decode(
+            &with("hi @alice Alice Demo", json!({"user_ids": [BOB]})),
+            &c
+        ))
+        .mentions_me
+    );
+    assert!(!message(decode(&with("hi @alice", json!({})), &c)).mentions_me);
+    // Hostile shapes.
+    for bad in [
+        json!(null),
+        json!("x"),
+        json!({"user_ids": "x"}),
+        json!({"user_ids": [1, null]}),
+    ] {
+        assert!(!message(decode(&with("hi", bad), &c)).mentions_me);
+    }
+    // An unknown own id never matches an empty id.
+    let n = names();
+    let anon = Ctx {
+        own: "",
+        room: ROOM,
+        names: &n,
+    };
+    assert!(!message(decode(&with("hi", json!({"user_ids": [""]})), &anon)).mentions_me);
+}
+
+#[test]
+fn an_edit_can_add_or_remove_the_mention_of_me() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hello", 1), &c);
+    let mut ev = edit("$e", BOB, "$1", "hello @alice");
+    ev["content"]["m.new_content"]["m.mentions"] = json!({"user_ids": [ME]});
+    t.apply(&ev, &c);
+    assert!(t.get("$1").unwrap().mentions_me);
+    t.apply(&edit("$e2", BOB, "$1", "never mind"), &c);
+    assert!(!t.get("$1").unwrap().mentions_me);
+}
+
+#[test]
 fn an_edit_is_decoded_with_its_target() {
     ctx!(c);
     match decode(&edit("$e", BOB, "$1", "better"), &c) {
@@ -431,4 +481,220 @@ fn an_event_whose_target_is_unknown_is_asked_for_again_but_changes_no_message() 
         }
     }
     assert_eq!(tl.get("$1").unwrap().text, "one");
+}
+
+#[test]
+fn a_reply_in_a_thread_names_its_root_and_is_no_quote() {
+    ctx!(c);
+    let with = |rel: Value| {
+        json!({"type": "m.room.message", "event_id": "$r", "sender": BOB,
+            "content": {"msgtype": "m.text", "body": "in the thread", "m.relates_to": rel}})
+    };
+    // What this backend sends: the thread, the root as the fallback quote.
+    let m = message(decode(&with(crate::convo::thread_relation("$root")), &c));
+    assert_eq!(m.thread_root, Some(MessageId("$root".into())));
+    assert!(m.reply_to.is_none(), "the fallback is not a quote");
+    // A real quote inside the thread stays a quote.
+    let m = message(decode(
+        &with(json!({"rel_type": "m.thread", "event_id": "$root",
+            "m.in_reply_to": {"event_id": "$other"}})),
+        &c,
+    ));
+    assert_eq!(m.thread_root, Some(MessageId("$root".into())));
+    assert_eq!(m.reply_to.unwrap().id.0, "$other");
+    // A plain reply is no thread.
+    let m = message(decode(
+        &with(json!({"m.in_reply_to": {"event_id": "$q"}})),
+        &c,
+    ));
+    assert!(m.thread_root.is_none());
+    assert_eq!(m.reply_to.unwrap().id.0, "$q");
+    // Hostile shapes: no root, no panic.
+    for bad in [
+        json!(null),
+        json!("x"),
+        json!({"rel_type": "m.thread"}),
+        json!({"rel_type": "m.thread", "event_id": 7}),
+        json!({"rel_type": "m.thread", "event_id": ""}),
+        json!({"rel_type": "m.thread", "event_id": "not an id"}),
+        json!({"rel_type": ["m.thread"], "event_id": "$x"}),
+    ] {
+        assert!(message(decode(&with(bad), &c)).thread_root.is_none());
+    }
+}
+
+// ---- polls ----
+
+fn poll_start(id: &str, sender: &str, ts: i64) -> Value {
+    json!({"type": "org.matrix.msc3381.poll.start", "event_id": id, "sender": sender,
+    "origin_server_ts": ts,
+    "content": crate::poll::start_content(&whinchat_protocol::NewPoll {
+        question: "Lunch?".into(),
+        options: vec!["Soup".into(), "Salad".into()],
+        multiple: false,
+    })})
+}
+
+fn poll_vote(id: &str, sender: &str, target: &str, answers: &[&str], ts: i64) -> Value {
+    json!({"type": "org.matrix.msc3381.poll.response", "event_id": id, "sender": sender,
+        "origin_server_ts": ts,
+        "content": crate::poll::response_content(
+            target, &answers.iter().map(ToString::to_string).collect::<Vec<_>>())})
+}
+
+fn poll_end(id: &str, sender: &str, target: &str, ts: i64) -> Value {
+    json!({"type": "org.matrix.msc3381.poll.end", "event_id": id, "sender": sender,
+        "origin_server_ts": ts, "content": crate::poll::end_content(target, "ended")})
+}
+
+fn poll_of(change: &Change) -> &whinchat_protocol::Poll {
+    match change {
+        Change::Poll { poll, .. } => poll,
+        other => panic!("not a poll change: {other:?}"),
+    }
+}
+
+#[test]
+fn a_poll_is_a_message_and_its_votes_change_its_counts() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    let new = tl.apply(&poll_start("$p", BOB, 10), &c);
+    let Change::New(m) = &new[0] else {
+        panic!("a message")
+    };
+    let poll = m.poll.as_ref().unwrap();
+    assert_eq!(poll.question, "Lunch?");
+    assert_eq!(poll.options.len(), 2);
+    assert!(
+        m.text.contains("Lunch?"),
+        "the fallback text is the message text"
+    );
+    assert!(poll.options.iter().all(|o| o.votes == 0 && !o.mine));
+
+    let ch = tl.apply(&poll_vote("$v1", ME, "$p", &["a1"], 11), &c);
+    let p = poll_of(&ch[0]);
+    assert_eq!((p.options[0].votes, p.options[0].mine), (1, true));
+    let ch = tl.apply(&poll_vote("$v2", BOB, "$p", &["a2"], 12), &c);
+    assert_eq!(poll_of(&ch[0]).options[1].votes, 1);
+    assert_eq!(
+        tl.get("$p").unwrap().poll.as_ref().unwrap().options[0].votes,
+        1
+    );
+    // Twice is the same: no change the second time.
+    assert!(
+        tl.apply(&poll_vote("$v2", BOB, "$p", &["a2"], 12), &c)
+            .is_empty()
+    );
+    // The creator ends it; the counts stay and the poll is closed.
+    let ch = tl.apply(&poll_end("$e", BOB, "$p", 20), &c);
+    assert!(poll_of(&ch[0]).closed);
+    assert!(tl.poll_closed("$p"));
+    assert!(
+        tl.apply(&poll_vote("$v3", ME, "$p", &["a2"], 30), &c)
+            .is_empty()
+    );
+    assert!(tl.apply(&poll_end("$e2", BOB, "$p", 21), &c).is_empty());
+}
+
+#[test]
+fn someone_else_cannot_end_the_poll_and_a_vote_on_a_plain_message_is_nothing() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    tl.apply(&poll_start("$p", BOB, 10), &c);
+    tl.apply(&msg("$m", BOB, "hello", 11), &c);
+    assert!(tl.apply(&poll_end("$e", ME, "$p", 20), &c).is_empty());
+    assert!(!tl.poll_closed("$p"));
+    assert!(
+        tl.apply(&poll_vote("$v", ME, "$m", &["a1"], 21), &c)
+            .is_empty()
+    );
+    assert!(tl.apply(&poll_end("$e", BOB, "$m", 22), &c).is_empty());
+    assert!(tl.poll_is_by("$p", BOB) && !tl.poll_is_by("$p", ME));
+    assert!(tl.poll_spec("$m").is_none());
+}
+
+#[test]
+fn a_vote_for_a_poll_that_is_not_seen_asks_for_it() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    let ch = tl.apply(&poll_vote("$v", ME, "$old", &["a1"], 5), &c);
+    assert_eq!(ch, vec![Change::NeedsTarget("$old".into())]);
+    let ch = tl.apply(&poll_end("$e", BOB, "$old", 6), &c);
+    assert_eq!(ch, vec![Change::NeedsTarget("$old".into())]);
+}
+
+#[test]
+fn a_redacted_vote_is_not_counted_and_a_redacted_poll_is_a_tombstone() {
+    ctx!(c);
+    let mut tl = Timeline::new();
+    tl.apply(&poll_start("$p", BOB, 10), &c);
+    tl.apply(&poll_vote("$v", ME, "$p", &["a1"], 11), &c);
+    let ch = tl.apply(&redact("$r", "$v"), &c);
+    assert_eq!(poll_of(&ch[0]).options[0].votes, 0);
+    let ch = tl.apply(&redact("$r2", "$p"), &c);
+    assert!(matches!(ch[0], Change::Deleted { .. }));
+    assert!(tl.get("$p").unwrap().poll.is_none());
+    assert!(
+        tl.apply(&poll_vote("$v9", ME, "$p", &["a1"], 40), &c)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_poll_that_arrives_redacted_or_broken_is_a_tombstone_or_nothing() {
+    ctx!(c);
+    let mut redacted = poll_start("$p", BOB, 10);
+    redacted["content"] = json!({});
+    redacted["unsigned"] = json!({"redacted_because": {"event_id": "$r"}});
+    assert!(message(decode(&redacted, &c)).deleted);
+    let mut broken = poll_start("$q", BOB, 10);
+    broken["content"] = json!({"org.matrix.msc3381.poll.start": {"question": {}, "answers": 5}});
+    assert!(matches!(decode(&broken, &c), Decoded::Other));
+    // A response without a reference is not a vote.
+    let mut lone = poll_vote("$v", ME, "$p", &["a1"], 11);
+    lone["content"] = json!({"org.matrix.msc3381.poll.response": {"answers": ["a1"]}});
+    assert!(matches!(decode(&lone, &c), Decoded::Other));
+    // The stable names decode as well.
+    let mut stable = poll_start("$s", BOB, 12);
+    stable["type"] = json!("m.poll.start");
+    stable["content"] = json!({"m.poll": {"kind": "m.disclosed", "max_selections": 1,
+        "question": {"m.text": "Stable?"},
+        "answers": [{"m.id": "x", "m.text": "Yes"}, {"m.id": "y", "m.text": "No"}]},
+        "m.text": "Stable?"});
+    let m = message(decode(&stable, &c));
+    assert_eq!(m.poll.unwrap().question, "Stable?");
+}
+
+#[test]
+fn malformed_reactions_change_nothing() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    for content in [
+        json!({}),
+        json!({"m.relates_to": "x"}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$1"}}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$1", "key": ""}}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$1", "key": 5}}),
+        json!({"m.relates_to": {"rel_type": "m.replace", "event_id": "$1", "key": "x"}}),
+        json!({"m.relates_to": {"rel_type": "m.annotation", "key": "x"}}),
+    ] {
+        let ev = json!({"type": "m.reaction", "event_id": "$bad", "sender": BOB,
+            "origin_server_ts": 5, "content": content});
+        assert!(t.apply(&ev, &c).is_empty(), "{content}");
+    }
+}
+
+#[test]
+fn a_long_reaction_key_is_kept_as_it_is_and_never_merges_with_another() {
+    ctx!(c);
+    let mut t = Timeline::new();
+    t.apply(&msg("$1", BOB, "hi", 1), &c);
+    let long = "x".repeat(300);
+    t.apply(&react("$r1", BOB, "$1", &long), &c);
+    let ch = t.apply(&react("$r2", ME, "$1", &format!("{long}y")), &c);
+    let Change::Reactions { reactions, .. } = &ch[0] else {
+        panic!()
+    };
+    assert_eq!(reactions.len(), 2, "two keys are two reactions");
 }

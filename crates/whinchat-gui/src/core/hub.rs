@@ -25,6 +25,7 @@ mod backupenc;
 mod calendar;
 mod comfort;
 mod contactbook;
+mod convo;
 mod crashreport;
 mod focusmode;
 mod keys;
@@ -226,6 +227,8 @@ struct Inner {
     ai: ai::AiHub,
     /// Chats in windows of their own.
     win: windows::WinHub,
+    /// The "@ me" list, pins, threads and polls.
+    convo: convo::Convo,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -249,6 +252,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     );
     doomed.extend(privlock::priv_file(paths));
     doomed.extend(super::pgp::files_of(&paths.drafts));
+    doomed.extend(super::convo::files_of(&paths.drafts));
     doomed.extend(paths.sched_doomed());
     doomed.extend(paths.ai_state.iter().chain(&paths.ai_models).cloned());
     for dir in &paths.contents {
@@ -473,6 +477,8 @@ impl Inner {
         };
         loop {
             if let Some(key) = self.register(&fresh, meta.clone(), true).await {
+                // The account is there now: what the cache holds of it joins the "@ me" list.
+                self.convo_load_cached();
                 self.connect(&key).await;
                 return;
             }
@@ -772,6 +778,7 @@ impl Inner {
                     inner.verification_event(&k, info);
                 }
                 inner.cache_event(&k, &event);
+                inner.convo_pins_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
                 if let Event::Unread {
                     conversation,
@@ -2034,6 +2041,7 @@ impl Inner {
                     inner.contacts_forget_account(&key);
                     inner.quick_forget_account(&key);
                     inner.comfort_forget_account(&key);
+                    inner.convo_forget_account(&key);
                     inner.sched_account_gone(&key);
                     inner.windows_forget_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
@@ -2412,6 +2420,7 @@ impl Inner {
             Command::Window(c) => self.windows_command(c),
             Command::Quick(c) => self.quick_command(c),
             Command::Comfort(c) => self.comfort_command(c),
+            Command::Convo(c) => self.convo_command(c),
             Command::Sched(c) => self.sched_command(c),
             Command::Rules(c) => self.rules_command(c),
             Command::Ai(c) => self.ai_command(c),
@@ -2463,6 +2472,7 @@ impl Core {
         let lang_env = std::env::var("LANG").ok();
         let settings_path = config.paths.settings.clone();
         let paths = config.paths;
+        let convo = convo::Convo::new(&paths.drafts);
         let saved = paths.settings.as_deref().map_or_else(
             || Settings::defaults(lang_env.as_deref()),
             |p| Settings::load(p, lang_env.as_deref()),
@@ -2635,6 +2645,7 @@ impl Core {
                 saved_for_focus.ui.restore_windows,
                 saved_for_focus.windows.open_list(),
             ),
+            convo,
         });
         let traffic = Arc::downgrade(&inner);
         inner
@@ -2889,6 +2900,11 @@ impl Core {
     #[cfg(test)]
     pub fn focus_tick(&self) {
         self.inner.focus_tick();
+    }
+
+    /// What the `Convo` singleton shows.
+    pub fn convo_view(&self) -> super::ConvoView {
+        self.inner.convo_view()
     }
 
     /// What the `Quick` singleton shows.

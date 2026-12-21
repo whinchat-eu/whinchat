@@ -17,7 +17,7 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, CHUNK_BYTES,
     Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
     ConversationId, DataSheet, Error, Event, KeyBackupState, MAX_INLINE_BYTES, Member, Mention,
-    Message, MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings,
+    Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
     ReactionAction, RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, Space,
     SpaceRoom, SsoOptions, TimeRange, VerificationEmoji, VerificationId,
 };
@@ -356,6 +356,45 @@ pub enum Request {
         room: ConversationId,
         via: Vec<String>,
     },
+    // --- Backend, version 8 ---
+    PinMessage {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    UnpinMessage {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    /// Answered with a chunked list of `Data::Messages`.
+    ListPinned {
+        account: AccountId,
+        conversation: ConversationId,
+        limit: u64,
+    },
+    CreatePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        poll: NewPoll,
+    },
+    VotePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+        options: Vec<String>,
+    },
+    ClosePoll {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+    },
+    SendInThread {
+        account: AccountId,
+        conversation: ConversationId,
+        root: MessageId,
+        message: OutgoingMessage,
+    },
 }
 
 impl Request {
@@ -402,7 +441,14 @@ impl Request {
             | SetMuted { account, .. }
             | ListSpaces { account }
             | SpaceHierarchy { account, .. }
-            | JoinSpaceRoom { account, .. } => Some(account),
+            | JoinSpaceRoom { account, .. }
+            | PinMessage { account, .. }
+            | UnpinMessage { account, .. }
+            | ListPinned { account, .. }
+            | CreatePoll { account, .. }
+            | VotePoll { account, .. }
+            | ClosePoll { account, .. }
+            | SendInThread { account, .. } => Some(account),
             Id
             | Capabilities
             | DataSheet
@@ -523,13 +569,19 @@ pub enum Frame {
 
 /// Elements in the lists nested inside a message.
 fn message_nested(m: &Message) -> usize {
-    m.attachments.len() + m.attachment_info.len() + m.reactions.len() + m.mentions.len()
+    m.attachments.len()
+        + m.attachment_info.len()
+        + m.reactions.len()
+        + m.mentions.len()
+        + m.poll.as_ref().map_or(0, |p| p.options.len())
 }
 
 fn event_nested(e: &Event) -> usize {
     match e {
         Event::Message(m) | Event::MessageEdited(m) => message_nested(m),
         Event::ReactionsChanged { reactions, .. } => reactions.len(),
+        Event::PinsChanged { pinned, .. } => pinned.len(),
+        Event::PollChanged { poll, .. } => poll.options.len(),
         Event::Verification(i) => match &i.state {
             whinchat_protocol::VerificationState::EmojisReady(v) => v.len(),
             _ => 0,
@@ -562,8 +614,11 @@ impl Frame {
                 _ => 0,
             },
             Frame::Request { request, .. } => match request {
-                Request::SendMessageWith { message, .. } => message.mentions.len(),
+                Request::SendMessageWith { message, .. }
+                | Request::SendInThread { message, .. } => message.mentions.len(),
                 Request::EditMessage { mentions, .. } => mentions.len(),
+                Request::CreatePoll { poll, .. } => poll.options.len(),
+                Request::VotePoll { options, .. } => options.len(),
                 Request::FactoryCreate { options, .. } => options.len(),
                 _ => 0,
             },

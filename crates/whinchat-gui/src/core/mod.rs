@@ -18,6 +18,8 @@ mod calendar;
 mod comfort;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
+pub mod convo;
+pub use convo::{ConvoCommand, ConvoView};
 pub mod crashreport;
 pub mod decode;
 pub mod demo;
@@ -338,6 +340,8 @@ pub enum Command {
     Comfort(ComfortCommand),
     /// Chats in windows of their own, see [`WindowCommand`].
     Window(WindowCommand),
+    /// The "@ me" list, pinned messages, threads and polls, see [`ConvoCommand`].
+    Convo(ConvoCommand),
 }
 
 /// A user action of the comfort features (see `core::comfort`, `docs/comfort.md`).

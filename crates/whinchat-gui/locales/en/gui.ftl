@@ -2102,3 +2102,53 @@ record-note = The microphone is on.
 record-limit = Time limit reached. Send or cancel.
 record-cancel = Cancel
 record-send = Send
+
+# --- Conversations: "@ me", pins, threads, polls (docs/conversations.md) ---
+mentions-title = Mentions of you
+mentions-hint = Messages that mention you, from all accounts. The service tells who is mentioned; nothing is guessed from the text.
+mentions-empty = Nobody has mentioned you yet.
+mentions-seen = Mark as seen
+mentions-seen-in = Mark the mentions in { $title } as seen
+mentions-seen-all = Mark all as seen
+mentions-quiet = muted
+mentions-rail = Mentions of you
+mentions-rail-unseen = Mentions of you ({ $n } unseen)
+cmd-mentions-show = Show the messages that mention you
+cmd-mentions-show-keywords = at mention tagged
+shortcut-mentions = Show the messages that mention you
+message-pin = Pin message
+message-unpin = Unpin message
+pins-bar = Pinned messages
+pins-jump = Pinned message { $n } of { $total } from { $sender }: { $preview }. Show it.
+pins-list = All pinned messages
+pins-unpin = Unpin this message
+thread-reply = Reply in thread
+thread-title = Thread
+thread-close = Close the thread
+thread-root-missing = The first message of this thread is not loaded.
+thread-placeholder = Reply in this thread
+thread-send = Send to the thread
+thread-in = In a thread
+thread-replies =
+    { $n ->
+        [one] { $n } reply
+       *[other] { $n } replies
+    }
+poll-create = Create a poll
+poll-question = Question
+poll-option-n = Answer { $n }
+poll-add-option = Add an answer
+poll-remove-option = Remove answer { $n }
+poll-multiple = Allow several answers
+poll-multiple-hint = People can pick more than one answer.
+poll-submit = Send poll
+poll-duplicates = Two answers are the same.
+poll-hint-single = Pick one answer. Pick it again to take your vote back.
+poll-hint-multiple = Pick one or more answers. Pick an answer again to take it back.
+poll-closed = The poll is closed.
+poll-close = Close the poll
+poll-votes =
+    { $n ->
+        [one] { $n } vote
+       *[other] { $n } votes
+    }

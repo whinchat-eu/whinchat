@@ -918,6 +918,61 @@ fn a_pushed_message_carries_its_quote_and_mentions() {
 }
 
 #[test]
+fn a_pushed_message_says_whether_it_mentions_the_account() {
+    let at = |mri: &str, text: &str| {
+        let content = format!(
+            "<p>{text} <span itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">X</span></p>"
+        );
+        let json = push(
+            "NewMessage",
+            "1795000000002",
+            json!({ "content": content, "properties": { "mentions": json!([{"itemid": "0", "mri": mri}]).to_string() } }),
+        );
+        let raw = crate::event_hub::Event {
+            kind: crate::event_hub::EventKind::Chat,
+            json,
+        };
+        match crate::corp_backend::events_from(&raw, Some(&me_mri()), false).as_slice() {
+            [Event::Message(m)] => m.mentions_me,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(at(&me_mri(), "hi"));
+    // The id is compared without regard to case.
+    assert!(at(&me_mri().to_uppercase(), "hi"));
+    assert!(!at(ANN, "hi"));
+    // The text names the account; the mention data does not: no guess.
+    assert!(!at(ANN, "hi @Me Demo"));
+}
+
+#[test]
+fn a_message_without_mention_data_never_mentions_me() {
+    let json = push(
+        "NewMessage",
+        "1795000000003",
+        json!({ "content": "<p>@everyone and @me</p>" }),
+    );
+    let raw = crate::event_hub::Event {
+        kind: crate::event_hub::EventKind::Chat,
+        json,
+    };
+    let got = crate::corp_backend::events_from(&raw, Some(&me_mri()), false);
+    assert!(matches!(got.as_slice(), [Event::Message(m)] if !m.mentions_me));
+    // Without an own id nobody is "me", whatever the data says.
+    let json = push(
+        "NewMessage",
+        "1795000000004",
+        json!({ "content": "<p>hi</p>", "properties": { "mentions": json!([{"itemid": "0", "mri": ""}]).to_string() } }),
+    );
+    let raw = crate::event_hub::Event {
+        kind: crate::event_hub::EventKind::Chat,
+        json,
+    };
+    let got = crate::corp_backend::events_from(&raw, None, false);
+    assert!(matches!(got.as_slice(), [Event::Message(m)] if !m.mentions_me));
+}
+
+#[test]
 fn reaction_keys_and_emoji_map_both_ways() {
     use crate::trait_actions::{emoji_of_key, key_of_emoji};
     for (key, emoji) in [

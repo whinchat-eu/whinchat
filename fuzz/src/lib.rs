@@ -129,6 +129,7 @@ pub fn fuzz_search(data: &[u8]) {
                 },
                 from_me: false,
                 edited: false,
+                mentions_me: false,
             },
         );
     }

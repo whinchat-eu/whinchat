@@ -158,6 +158,20 @@ async fn every_trait_method_works_over_the_wire() {
     r.mark_unread(&a, &c, true).await.unwrap();
     r.set_muted(&a, &c, MuteSetting::Until(5)).await.unwrap();
     assert_eq!(r.search_people(&a, "de", 10).await.unwrap().len(), 3);
+    r.send_in_thread(&a, &c, &m, &msg).await.unwrap();
+    r.pin_message(&a, &c, &m).await.unwrap();
+    r.unpin_message(&a, &c, &m).await.unwrap();
+    assert_eq!(r.list_pinned(&a, &c).await.unwrap()[0].id.0, "pinned");
+    let poll = NewPoll {
+        question: "lunch".into(),
+        options: vec!["a".into(), "b".into()],
+        multiple: false,
+    };
+    r.create_poll(&a, &c, &poll).await.unwrap();
+    r.vote_poll(&a, &c, &m, &["1".to_string(), "2".to_string()])
+        .await
+        .unwrap();
+    r.close_poll(&a, &c, &m).await.unwrap();
     let signed = r
         .sign_in_with_password(
             "@demo:example.invalid",
@@ -257,6 +271,13 @@ async fn every_trait_method_works_over_the_wire() {
         "mark_unread:true",
         "set_muted:Until(5)",
         "search_people:de",
+        "send_in_thread:m1:q",
+        "pin_message",
+        "unpin_message",
+        "list_pinned",
+        "create_poll:lunch",
+        "vote_poll:1,2",
+        "close_poll",
         "sign_in_with_password:@demo:example.invalid",
         "start_verification:@other:example.invalid",
         "accept_verification:v1",
@@ -319,6 +340,21 @@ async fn optional_methods_stay_unsupported_through_the_wire() {
         kind(r.key_backup_state(&a).await.unwrap_err()),
         ErrorKind::Unsupported
     );
+    for e in [
+        r.pin_message(&a, &c, &m).await.unwrap_err(),
+        r.unpin_message(&a, &c, &m).await.unwrap_err(),
+        r.list_pinned(&a, &c).await.unwrap_err(),
+        r.create_poll(&a, &c, &NewPoll::default())
+            .await
+            .unwrap_err(),
+        r.vote_poll(&a, &c, &m, &[]).await.unwrap_err(),
+        r.close_poll(&a, &c, &m).await.unwrap_err(),
+        r.send_in_thread(&a, &c, &m, &OutgoingMessage::default())
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(kind(e), ErrorKind::Unsupported);
+    }
     assert_eq!(
         kind(r.sso_options().await.unwrap_err()),
         ErrorKind::Unsupported

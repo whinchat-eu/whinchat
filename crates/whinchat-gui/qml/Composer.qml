@@ -42,6 +42,8 @@ Rectangle {
     signal attachRequested
     // Up in an empty field: the window edits the person's last message of the conversation.
     signal editLastRequested
+    // The poll button was used (`caps.polls`).
+    signal pollRequested
     // "Send later": the text, the picked people and the quoted message go to the dialog.
     signal sendLaterRequested(string text, string pickedJson, string replyId)
     signal scheduledListRequested
@@ -424,6 +426,15 @@ Rectangle {
             glyph: "microphone"
             tip: App.tr("composer-record", App.revision)
             onClicked: recorder.ask()
+        }
+        IconButton {
+            objectName: "pollButton"
+            visible: root.caps.polls === true && !root.editing
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable
+            glyph: "chart-bar-horizontal"
+            tip: App.tr("poll-create", App.revision)
+            onClicked: root.pollRequested()
         }
         PgpComposerButton {
             Layout.alignment: Qt.AlignBottom

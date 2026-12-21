@@ -134,6 +134,10 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
   messages as far as Telegram allows them. These follow the privacy switches
   `edit` and `reactions`; switched off they are hidden and refused before any
   request.
+- Pinned messages (`pinChatMessage`, `unpinChatMessage`, `searchChatMessages` with the pinned
+  filter) and polls (`inputMessagePoll`, `setPollAnswer`, `stopPoll`, `updatePoll`), see
+  `docs/conversations.md`. No threads: a Telegram thread is a forum topic or a channel comment
+  thread, not an answer chain.
 - **Files (EXPERIMENTAL).** Send and receive of files through the attachment
   functions of the backend trait (see "Files" below).
 - Read marks (`mark_read` is `viewMessages`) only while the read receipts

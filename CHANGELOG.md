@@ -118,6 +118,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change. Sound goes through Qt Multimedia: new build dependency `qt6-multimedia` (Flatpak:
   `--socket=pulseaudio`). Wire version 8: `AttachmentUpload` has an optional `voice` field.
 
+- Conversation features (`docs/conversations.md`, wire version 8): an "@ me" view of the
+  messages that mention you, across accounts, with an unseen badge on a rail button, Ctrl+Shift+M
+  and a palette action (the service says who is mentioned, never the text; the encrypted cache
+  keeps the flag, a `mentions-seen.json` beside the drafts holds only ids and times); pinned
+  messages with a bar above the history (Matrix, Telegram, demo); threads with a chip, a side
+  panel and a composer of its own (Matrix, demo; a backend without threads gets a quote of the
+  root); polls with a card in the message, a "Create a poll" dialog, voting and closing (Matrix,
+  Talk with `talk-polls`, Telegram, demo). Every control is gated on the new capabilities `pins`,
+  `threads` and `polls`. Protocol: `Message::mentions_me`, `thread_root` and `poll`, the types
+  `Poll`, `PollOption` and `NewPoll`, the events `PinsChanged` and `PollChanged`, the requests
+  `PinMessage`, `UnpinMessage`, `ListPinned`, `SendInThread`, `CreatePoll`, `VotePoll` and
+  `ClosePoll`. Parsers for the new data have hostile-input tests and fuzz seeds
+  (`matrix_events/polls.json`, `talk_json/poll*.json`, `telegram_updates/poll.json`). More tests for
+  reactions.
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

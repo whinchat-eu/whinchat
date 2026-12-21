@@ -19,6 +19,7 @@ AppDialog {
             { keys: "Ctrl+,", text: App.tr("shortcut-settings", App.revision) },
             { keys: "Ctrl+Shift+L", text: App.tr("shortcut-later", App.revision) },
             { keys: "Ctrl+Shift+B", text: App.tr("shortcut-bookmarks", App.revision) },
+            { keys: "Ctrl+Shift+M", text: App.tr("shortcut-mentions", App.revision) },
             { keys: "Ctrl+/  ?", text: App.tr("shortcut-help", App.revision) },
             { keys: "Esc", text: App.tr("shortcut-escape", App.revision) } ] },
         { head: App.tr("shortcut-group-navigate", App.revision), items: [

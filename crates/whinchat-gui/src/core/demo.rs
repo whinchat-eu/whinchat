@@ -16,8 +16,10 @@ use whinchat_protocol::{
 };
 
 mod calendar;
+mod convo;
 mod files;
 
+use self::convo::{seed_poll, seed_thread, seeded_pins};
 use super::state::now_ms;
 use super::store::{AccountMeta, Area, StoreData};
 
@@ -94,6 +96,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Conv {
     info: Conversation,
     messages: Vec<Message>,
+    /// The pinned messages, oldest pin first (`demo/convo.rs`).
+    pins: Vec<MessageId>,
 }
 
 /// How well a demo account's connection is protected.
@@ -170,6 +174,8 @@ struct Data {
     convs: Vec<Conv>,
     counter: u64,
     policy: SecurityPolicy,
+    /// Events caused by the person's own actions (a poll sent, a vote), told by the stream.
+    outbox: Vec<Event>,
 }
 
 struct Shared {
@@ -228,6 +234,7 @@ impl DemoBackend {
                 convs: make_conversations(spec.name, seed, spec.level),
                 counter: 0,
                 policy: SecurityPolicy::default(),
+                outbox: Vec::new(),
             }),
             calendar: calendar::DemoCalendar::new(spec.kind == AccountKind::Work),
         };
@@ -352,6 +359,11 @@ fn decorate(messages: &mut [Message], index: usize) {
             messages[7].edited = true;
             messages[8].text = String::new();
             messages[8].deleted = true;
+            // Someone names the account: the "@ me" view has something to show.
+            if !messages[9].from_me {
+                messages[9].text = "Could you look at the release notes before noon?".to_string();
+                messages[9].mentions_me = true;
+            }
         }
         4 => {
             messages[3].text = "@Demo Bravo can you take the notes today?".to_string();
@@ -427,6 +439,12 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                 .collect();
             let mut messages = messages;
             decorate(&mut messages, i);
+            if i == 4 {
+                seed_thread(&mut messages);
+            }
+            if i == 2 {
+                seed_poll(&mut messages);
+            }
             let latest = messages.last();
             Conv {
                 info: Conversation {
@@ -438,6 +456,7 @@ fn make_conversations(me: &str, seed: usize, level: DemoLevel) -> Vec<Conv> {
                     muted,
                     unread: [0, 0, 2, 0, 0, 1, 0, 0][i % 8],
                 },
+                pins: seeded_pins(&messages, i),
                 messages,
             }
         })
@@ -481,6 +500,9 @@ impl Shared {
             attachments: true,
             replies: true,
             mentions: true,
+            pins: true,
+            threads: true,
+            polls: true,
             people_search: true,
             // The unprotected demo account cannot change what it sent, so the
             // interface shows how it hides those functions.
@@ -807,9 +829,23 @@ fn event_stream(shared: Arc<Shared>) -> BoxStream<'static, Event> {
                 if let Some(event) = queue.pop_front() {
                     return Some((event, (shared, queue, tick)));
                 }
-                tokio::time::sleep(shared.event_every).await;
-                tick += 1;
-                queue.extend(shared.tick_events(tick));
+                // Own actions are told at once; the rest of the pace is the tick's.
+                let mut waited = Duration::ZERO;
+                let own = loop {
+                    let step = (shared.event_every - waited).min(Duration::from_millis(50));
+                    tokio::time::sleep(step).await;
+                    waited += step;
+                    let own = std::mem::take(&mut lock(&shared.data).outbox);
+                    if !own.is_empty() || waited >= shared.event_every {
+                        break own;
+                    }
+                };
+                if own.is_empty() {
+                    tick += 1;
+                    queue.extend(shared.tick_events(tick));
+                } else {
+                    queue.extend(own);
+                }
             }
         },
     ))
@@ -1150,6 +1186,70 @@ impl Backend for DemoBackend {
             }
             Ok(())
         })
+    }
+
+    fn create_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        poll: &'a whinchat_protocol::NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.create_poll(conversation, poll) })
+    }
+
+    fn vote_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.vote_poll(conversation, message, options) })
+    }
+
+    fn close_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.close_poll(conversation, message) })
+    }
+
+    fn pin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.pin(conversation, message, true) })
+    }
+
+    fn unpin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.pin(conversation, message, false) })
+    }
+
+    fn list_pinned<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        Box::pin(async move { self.shared.pinned(conversation) })
+    }
+
+    fn send_in_thread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        root: &'a MessageId,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.send_in_thread(conversation, root, message) })
     }
 
     fn search_people<'a>(

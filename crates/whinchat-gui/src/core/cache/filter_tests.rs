@@ -20,6 +20,7 @@ fn msg(id: &str, conv: &str, who: (&str, Option<&str>), text: &str, time: i64) -
         attachments: vec![],
         from_me: false,
         edited: false,
+        mentions_me: false,
     }
 }
 

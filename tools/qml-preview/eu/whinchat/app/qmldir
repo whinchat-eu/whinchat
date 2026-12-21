@@ -26,3 +26,4 @@ singleton Focus 1.0 impl/Focus.qml
 singleton CrashReports 1.0 impl/CrashReports.qml
 singleton Windows 1.0 impl/Windows.qml
 WindowMessagesModel 1.0 impl/WindowMessagesModel.qml
+singleton Convo 1.0 impl/Convo.qml

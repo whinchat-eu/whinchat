@@ -595,6 +595,18 @@ impl Index {
             .collect()
     }
 
+    /// The newest `limit` messages of an account that mention it, newest first.
+    pub fn mentions_of(&self, account: &str, limit: usize) -> Vec<CachedMsg> {
+        let mut v: Vec<CachedMsg> = self
+            .all_of(account)
+            .into_iter()
+            .filter(|m| m.mentions_me)
+            .collect();
+        v.sort_by_key(|m| std::cmp::Reverse(m.time()));
+        v.truncate(limit);
+        v
+    }
+
     /// The documents that contain `word` as a whole word or as a prefix: the
     /// sorted numbers, and the part of them that is an exact word.
     fn candidates(&self, word: &str) -> (Cow<'_, [u32]>, &[u32]) {
@@ -807,6 +819,7 @@ mod tests {
             attachments: vec![],
             from_me: false,
             edited: false,
+            mentions_me: false,
         }
     }
 

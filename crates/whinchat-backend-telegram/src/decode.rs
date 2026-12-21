@@ -13,8 +13,8 @@ use serde_json::Value;
 use whinchat_protocol::content::kind_of;
 use whinchat_protocol::{
     AccountId, Attachment, AttachmentId, ConnectionState, Conversation, ConversationId,
-    ConversationKind, Error, ErrorKind, Mention, Message, MessageId, Presence, Reaction, ReplyRef,
-    Sender, sanitize_filename,
+    ConversationKind, Error, ErrorKind, Mention, Message, MessageId, Poll, PollOption, Presence,
+    Reaction, ReplyRef, Sender, sanitize_filename,
 };
 
 /// The `@type` of an object, `""` when it has none.
@@ -338,15 +338,65 @@ pub fn content(c: &Value) -> (String, Vec<Mention>, Vec<String>) {
         }
         "messageLocation" | "messageVenue" => ("[Location]".into(), Vec::new(), Vec::new()),
         "messageContact" => ("[Contact]".into(), Vec::new(), Vec::new()),
-        "messagePoll" => {
-            let q = c["poll"]["question"]["text"]
-                .as_str()
-                .or_else(|| c["poll"]["question"].as_str())
-                .unwrap_or("");
-            (format!("[Poll] {q}"), Vec::new(), Vec::new())
-        }
+        "messagePoll" => (
+            format!("[Poll] {}", text_of(&c["poll"]["question"])),
+            Vec::new(),
+            Vec::new(),
+        ),
         _ => ("[Unsupported message]".into(), Vec::new(), Vec::new()),
     }
+}
+
+/// A text that is a plain string (TDLib before 1.8.46) or a `formattedText`.
+fn text_of(v: &Value) -> &str {
+    v["text"].as_str().or_else(|| v.as_str()).unwrap_or("")
+}
+
+/// The most options of a poll read from TDLib.
+const MAX_POLL_OPTIONS: usize = 20;
+/// The longest question or option read, in characters.
+const MAX_POLL_TEXT: usize = 1_000;
+
+fn clip(s: &str) -> String {
+    s.chars().take(MAX_POLL_TEXT).collect()
+}
+
+/// A TDLib `poll` object as a [`Poll`]. The options are named by their position (what
+/// `setPollAnswer` takes). `None` for a poll without question or options.
+pub fn poll(p: &Value) -> Option<Poll> {
+    let question = clip(text_of(&p["question"]));
+    let options: Vec<PollOption> = p["options"]
+        .as_array()?
+        .iter()
+        .take(MAX_POLL_OPTIONS)
+        .enumerate()
+        .map(|(i, o)| PollOption {
+            id: i.to_string(),
+            text: clip(text_of(&o["text"])),
+            votes: num(&o["voter_count"])
+                .map_or(0, |n| u32::try_from(n.max(0)).unwrap_or(u32::MAX)),
+            mine: o["is_chosen"].as_bool().unwrap_or(false),
+        })
+        .collect();
+    if question.trim().is_empty() || options.is_empty() {
+        return None;
+    }
+    Some(Poll {
+        question,
+        options,
+        multiple: kind(&p["type"]) == "pollTypeRegular"
+            && p["type"]["allow_multiple_answers"]
+                .as_bool()
+                .unwrap_or(false),
+        closed: p["is_closed"].as_bool().unwrap_or(false),
+    })
+}
+
+/// The id TDLib gives a poll (what `updatePoll` names it by).
+pub fn poll_id(content: &Value) -> Option<i64> {
+    (kind(content) == "messagePoll")
+        .then(|| num(&content["poll"]["id"]))
+        .flatten()
 }
 
 /// The file a message carries, as TDLib describes it: the `file` objects of
@@ -522,6 +572,11 @@ pub fn message(
     let chat = num(&m["chat_id"])?;
     let (user, sender_chat) = sender_ids(&m["sender_id"]);
     let (text, mentions, _) = content(&m["content"]);
+    let poll = (kind(&m["content"]) == "messagePoll")
+        .then(|| poll(&m["content"]["poll"]))
+        .flatten();
+    // A poll shows as its card; the text is the question.
+    let text = poll.as_ref().map_or(text, |p| p.question.clone());
     let attachment_info: Vec<Attachment> = media(&m["content"])
         .map(|f| Attachment {
             id: attachment_id(id),
@@ -550,6 +605,13 @@ pub fn message(
             preview: None,
         })
     };
+    // Telegram's own data: a mention entity naming the signed-in user, or the flag TDLib
+    // sets on a message that mentions the user by `@username`. Never the plain text.
+    let mentions_me = me.is_some_and(|me| {
+        mentions
+            .iter()
+            .any(|x| x.account_or_user_id.0.parse::<i64>().ok() == Some(me))
+    }) || m["contains_unread_mention"].as_bool().unwrap_or(false);
     Some(Message {
         id: MessageId(id.to_string()),
         conversation: ConversationId(chat.to_string()),
@@ -569,6 +631,9 @@ pub fn message(
         deleted: false,
         reply_to: reply,
         mentions,
+        mentions_me,
+        poll,
+        ..Message::default()
     })
 }
 
@@ -763,6 +828,43 @@ mod tests {
                 mine: true
             }]
         );
+    }
+
+    #[test]
+    fn a_mention_of_the_signed_in_user_is_flagged_from_service_data_only() {
+        let with = |entities: Value, flag: Option<bool>, text: &str| {
+            let mut m = json!({
+                "@type": "message", "id": 1, "chat_id": 99, "date": 1_700_000_000,
+                "sender_id": {"@type": "messageSenderUser", "user_id": 7},
+                "content": {"@type": "messageText", "text": {"@type": "formattedText",
+                    "text": text, "entities": entities}}
+            });
+            if let Some(f) = flag {
+                m["contains_unread_mention"] = json!(f);
+            }
+            message(&m, Some(1000), &names).unwrap().mentions_me
+        };
+        let by = |user: i64, len: i64| {
+            json!([{"offset": 3, "length": len, "type":
+                {"@type": "textEntityTypeMentionName", "user_id": user}}])
+        };
+        assert!(with(by(1000, 5), None, "hi @Anna"));
+        assert!(!with(by(2000, 5), None, "hi @Anna"));
+        // TDLib's own flag for a mention by `@username`.
+        assert!(with(json!([]), Some(true), "hi @anna"));
+        assert!(!with(json!([]), Some(false), "hi @anna"));
+        // The text alone is no reason.
+        assert!(!with(json!([]), None, "hi @1000 and Anna"));
+        // Hostile: a user id that is no number, an entity out of range.
+        assert!(!with(
+            json!([{"offset": 99, "length": 5, "type": {"@type": "textEntityTypeMentionName", "user_id": "x"}}]),
+            None,
+            "hi"
+        ));
+        // Without an own id only the flag counts.
+        let m = json!({"id": 1, "chat_id": 9, "content": {"@type": "messageText",
+            "text": {"text": "x", "entities": by(1000, 1)}}});
+        assert!(!message(&m, None, &names).unwrap().mentions_me);
     }
 
     #[test]
@@ -1057,5 +1159,84 @@ mod tests {
             .is_settled()
                 && !AuthState::WaitParameters.is_settled()
         );
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hostile_polls_are_bounded_or_refused() {
+        let many: Vec<Value> = (0..500)
+            .map(|i| json!({"text": format!("o{i}"), "voter_count": -5, "is_chosen": "yes"}))
+            .collect();
+        let p = poll(&json!({"question": "x".repeat(50_000), "options": many,
+            "type": {"@type": "pollTypeRegular", "allow_multiple_answers": 1}}))
+        .unwrap();
+        assert_eq!(p.options.len(), MAX_POLL_OPTIONS);
+        assert_eq!(p.question.chars().count(), MAX_POLL_TEXT);
+        assert!(p.options.iter().all(|o| o.votes == 0 && !o.mine));
+        assert!(!p.multiple, "only a real boolean counts");
+        let big =
+            poll(&json!({"question": "q", "options": [{"text": "a", "voter_count": u64::MAX}]}));
+        assert_eq!(big.unwrap().options[0].votes, 0);
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({"question": "q"}),
+            json!({"question": "q", "options": []}),
+            json!({"question": "", "options": [{"text": "a"}]}),
+            json!({"question": "q", "options": "abc"}),
+        ] {
+            assert!(poll(&bad).is_none(), "{bad}");
+        }
+        assert_eq!(
+            poll_id(&json!({"@type": "messagePoll", "poll": {"id": "77"}})),
+            Some(77)
+        );
+        assert_eq!(
+            poll_id(&json!({"@type": "messageText", "poll": {"id": 7}})),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reactions_are_read_from_both_shapes_and_odd_entries_are_skipped() {
+        let new = json!({"reactions": {"reactions": [
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "👍"}, "total_count": 3, "is_chosen": true},
+            {"type": {"@type": "reactionTypeCustomEmoji", "custom_emoji_id": "5"}, "total_count": 2},
+            {"type": {"@type": "reactionTypeEmoji"}, "total_count": 1},
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "🎉"}, "total_count": -4},
+            {"type": {"@type": "reactionTypeEmoji", "emoji": "😀"}, "total_count": u64::MAX},
+        ]}});
+        let got: Vec<_> = reactions(&new)
+            .into_iter()
+            .map(|r| (r.emoji, r.count, r.mine))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("👍".to_string(), 3, true),
+                ("😀".to_string(), u32::MAX, false)
+            ]
+        );
+        let old = json!({"reactions": [{"reaction": "❤", "total_count": 1}]});
+        assert_eq!(reactions(&old)[0].emoji, "❤");
+        for odd in [
+            json!(null),
+            json!([]),
+            json!({"reactions": "x"}),
+            json!({"reactions": {"reactions": 5}}),
+        ] {
+            assert!(reactions(&odd).is_empty(), "{odd}");
+        }
     }
 }

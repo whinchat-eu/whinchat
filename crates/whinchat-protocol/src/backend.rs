@@ -14,7 +14,7 @@ use crate::event::Event;
 use crate::keybackup::{KeyBackupState, RecoveryKey};
 use crate::model::{
     Account, AccountId, AccountKind, AttachmentId, Capabilities, Conversation, ConversationId,
-    Member, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Person, Presence,
+    Member, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence,
     ReactionAction, SignInMethod, SignInOutcome, SignInPrompt,
 };
 use crate::privacy::{DataSheet, PrivacySettings};
@@ -299,6 +299,21 @@ pub trait Backend: Send + Sync {
         }
     }
 
+    /// Sends a message into the thread of `root` (`Capabilities::threads`):
+    /// the message arrives with `Message::thread_root` set to `root`. `message`
+    /// may carry mentions; its `reply_to` is ignored (a thread reply answers
+    /// the thread). A backend without threads fails with `Unsupported`; the
+    /// interface then sends a plain quote reply instead.
+    fn send_in_thread<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _root: &'a MessageId,
+        _message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("send_in_thread")
+    }
+
     /// Replaces the text of an own message (`Capabilities::edit_messages`).
     /// The result arrives as `Event::MessageEdited` as well.
     fn edit_message<'a>(
@@ -366,6 +381,77 @@ pub trait Backend: Send + Sync {
         _limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Person>>> {
         unsupported("search_people")
+    }
+
+    // --- Optional: pinned messages (`Capabilities::pins`) ---
+
+    /// Pins a message of a conversation. The result arrives as
+    /// `Event::PinsChanged` as well.
+    fn pin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("pin_message")
+    }
+
+    /// Takes a pin away again.
+    fn unpin_message<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("unpin_message")
+    }
+
+    /// The pinned messages of a conversation, oldest pin first, as far as the
+    /// backend can load them.
+    fn list_pinned<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Vec<Message>>> {
+        unsupported("list_pinned")
+    }
+
+    // --- Optional: polls (`Capabilities::polls`) ---
+
+    /// Sends a poll into a conversation. An invalid poll (see
+    /// [`NewPoll::is_valid`]) fails with `ErrorKind::InvalidInput`. The poll
+    /// arrives as a message with `Message::poll`.
+    fn create_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _poll: &'a NewPoll,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("create_poll")
+    }
+
+    /// Sets the account's vote on a poll to exactly `options` (ids of
+    /// `PollOption`); an empty list withdraws the vote. More than one option
+    /// for a single-choice poll fails with `ErrorKind::InvalidInput`, a
+    /// closed poll with `ErrorKind::Conflict`.
+    fn vote_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+        _options: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("vote_poll")
+    }
+
+    /// Closes a poll of the account; the votes stay.
+    fn close_poll<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _message: &'a MessageId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("close_poll")
     }
 
     // --- Optional: password sign-in (`Capabilities::password_sign_in`) ---
@@ -840,6 +926,18 @@ mod tests {
         assert!(unsupported(b.mark_unread(&a, &c, true).await.unwrap_err()));
         assert!(unsupported(
             b.set_muted(&a, &c, MuteSetting::Forever).await.unwrap_err()
+        ));
+        assert!(unsupported(b.pin_message(&a, &c, &m).await.unwrap_err()));
+        assert!(unsupported(b.unpin_message(&a, &c, &m).await.unwrap_err()));
+        assert!(unsupported(b.list_pinned(&a, &c).await.unwrap_err()));
+        let poll = NewPoll::default();
+        assert!(unsupported(b.create_poll(&a, &c, &poll).await.unwrap_err()));
+        assert!(unsupported(b.vote_poll(&a, &c, &m, &[]).await.unwrap_err()));
+        assert!(unsupported(b.close_poll(&a, &c, &m).await.unwrap_err()));
+        assert!(unsupported(
+            b.send_in_thread(&a, &c, &m, &OutgoingMessage::default())
+                .await
+                .unwrap_err()
         ));
         assert!(unsupported(b.list_members(&a, &c).await.unwrap_err()));
         assert!(unsupported(b.sso_options().await.unwrap_err()));

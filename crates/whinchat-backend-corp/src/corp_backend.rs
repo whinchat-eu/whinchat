@@ -400,6 +400,7 @@ fn message_from(conversation: &ConversationId, m: MessageInfo, me: Option<&str>)
         edited: m.actions.edited,
         reply_to: m.actions.reply_to,
         mentions: m.actions.mentions,
+        mentions_me: m.actions.mentions_me,
         ..Default::default()
     }
 }
@@ -473,6 +474,7 @@ pub(crate) fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool
                     attachments: Vec::new(),
                     reply_to: p.quote.as_ref().map(crate::trait_actions::reply_of),
                     mentions,
+                    mentions_me: p.mentions.iter().any(|x| is_me(x, me)),
                     ..Default::default()
                 })
             })

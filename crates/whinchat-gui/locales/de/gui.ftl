@@ -2102,3 +2102,53 @@ record-note = Das Mikrofon ist an.
 record-limit = Zeitgrenze erreicht. Senden oder abbrechen.
 record-cancel = Abbrechen
 record-send = Senden
+
+# --- Unterhaltungen: „@ mich“, Anpinnen, Threads, Umfragen (docs/conversations.md) ---
+mentions-title = Erwähnungen von dir
+mentions-hint = Nachrichten, die dich erwähnen, aus allen Konten. Der Dienst sagt, wer erwähnt ist; aus dem Text wird nichts erraten.
+mentions-empty = Dich hat noch niemand erwähnt.
+mentions-seen = Als gesehen markieren
+mentions-seen-in = Erwähnungen in { $title } als gesehen markieren
+mentions-seen-all = Alle als gesehen markieren
+mentions-quiet = stumm
+mentions-rail = Erwähnungen von dir
+mentions-rail-unseen = Erwähnungen von dir ({ $n } ungesehen)
+cmd-mentions-show = Nachrichten zeigen, die dich erwähnen
+cmd-mentions-show-keywords = at erwähnung markiert
+shortcut-mentions = Nachrichten zeigen, die dich erwähnen
+message-pin = Nachricht anheften
+message-unpin = Nachricht lösen
+pins-bar = Angeheftete Nachrichten
+pins-jump = Angeheftete Nachricht { $n } von { $total } von { $sender }: { $preview }. Anzeigen.
+pins-list = Alle angehefteten Nachrichten
+pins-unpin = Diese Nachricht lösen
+thread-reply = Im Thread antworten
+thread-title = Thread
+thread-close = Thread schließen
+thread-root-missing = Die erste Nachricht dieses Threads ist nicht geladen.
+thread-placeholder = In diesem Thread antworten
+thread-send = In den Thread senden
+thread-in = In einem Thread
+thread-replies =
+    { $n ->
+        [one] { $n } Antwort
+       *[other] { $n } Antworten
+    }
+poll-create = Umfrage erstellen
+poll-question = Frage
+poll-option-n = Antwort { $n }
+poll-add-option = Antwort hinzufügen
+poll-remove-option = Antwort { $n } entfernen
+poll-multiple = Mehrere Antworten erlauben
+poll-multiple-hint = Man kann mehr als eine Antwort wählen.
+poll-submit = Umfrage senden
+poll-duplicates = Zwei Antworten sind gleich.
+poll-hint-single = Wähle eine Antwort. Wähle sie noch einmal, um deine Stimme zurückzunehmen.
+poll-hint-multiple = Wähle eine oder mehrere Antworten. Wähle eine Antwort noch einmal, um sie zurückzunehmen.
+poll-closed = Die Umfrage ist beendet.
+poll-close = Umfrage beenden
+poll-votes =
+    { $n ->
+        [one] { $n } Stimme
+       *[other] { $n } Stimmen
+    }

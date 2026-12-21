@@ -46,6 +46,7 @@ impl Inner {
         self.sched.store.forget_memory();
         self.rules_forget_samples();
         self.pgp.lock_keys();
+        self.convo_clear();
         self.ai_command(AiCommand::Forget);
     }
 
@@ -55,5 +56,6 @@ impl Inner {
         self.quick.store.unlock();
         self.sched.store.reload();
         self.pgp.unlock_keys();
+        self.convo_load_cached();
     }
 }
