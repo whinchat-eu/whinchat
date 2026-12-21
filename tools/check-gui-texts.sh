@@ -64,8 +64,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family sched-preset- in-30m in-1h in-3h evening tomorrow monday
   family sched-phase- waiting due sending missed uncertain failed cannot
   family sched-reason- network rate-limited service sign-in insecure conversation account denied unsupported refused pgp file too-big store
-  family sched-error- past empty too-long too-many-files account no-attachments pgp-files not-file too-big total full no-store io
-  family sched-error-time- date time past
+  family sched-error- past far empty too-long too-many-files account no-attachments pgp-files not-file too-big total full no-store io
+  family sched-error-time- date time past far
   family rules-field- account sender conversation keyword
   family rules-op- is contains word
   family rules-values-hint- sender conversation keyword
@@ -89,7 +89,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family contacts-color- auto blue green orange pink purple teal red gray
   family contacts-why- same-name same-detail similar-id similar-name
   family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
-  family focus-policy-hint- all alarm none
+  family focus-policy-hint- all alarm none all-dnd
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
   # The command palette's titles, the reminder texts and the refusals are used by the core.
   family cmd-settings- general accounts areas notifications focus alarm rules security privacy cache pgp plugins network policy support snippets crash translation summary backup connections appearance

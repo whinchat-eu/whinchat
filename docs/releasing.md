@@ -3,7 +3,9 @@
 This is the checklist for the owner. A release is made by hand, from a clean checkout, with
 the owner's own keys. The scripts only prepare and check. The one CI workflow that touches a
 release, `release-artifacts.yml`, builds the tarball and the SBOM and keeps them as a
-workflow artifact; it holds no key, signs nothing and creates no release (`docs/ci.md`).
+workflow artifact; it holds no key, signs nothing and creates no release (`docs/ci.md`). It
+runs on a `v*` tag, by hand, and as a dry run when a push to main, dev or a feature branch
+changes the release scripts.
 
 | Task | Tool |
 | --- | --- |
@@ -154,7 +156,7 @@ scripts/make-sbom.sh X --out dist
 It writes, next to the tarball:
 
 - `dist/sbom/<binary>.cdx.json` for `whinchat`, `whinchat-host`, `whinchat-decoder`,
-  `whinchat-plugin-host` and `whinchat-cli`: CycloneDX 1.5, made from `Cargo.lock` for the
+  `whinchat-plugin-host`, `whinchat-translate` and `whinchat-cli`: CycloneDX 1.5, made from `Cargo.lock` for the
   Linux x86-64 target without dev dependencies, so each document lists exactly the crates
   that binary is built from (the sign-in window and the Qt libraries are system libraries
   and are not crates; they are listed in `THIRD-PARTY-LICENSES.md` and the packages).

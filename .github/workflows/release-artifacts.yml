@@ -8,6 +8,14 @@ name: Release artifacts
 on:
   push:
     tags: ["v*"]
+    # A dry run whenever the release scripts change (this also makes the workflow known to
+    # GitHub before it is on the default branch).
+    branches: [main, dev, "feature/**"]
+    paths:
+      - .github/workflows/release-artifacts.yml
+      - scripts/make-release-artifacts.sh
+      - scripts/make-sbom.sh
+      - tools/test-release-scripts.sh
   workflow_dispatch:
     inputs:
       version:

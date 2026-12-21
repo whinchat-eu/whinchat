@@ -607,6 +607,21 @@ fn names_that_are_no_profile_names_are_never_moved() {
 }
 
 #[test]
+fn an_empty_staging_folder_leaves_no_aside_folder_behind() {
+    let fx = empty();
+    let (c, d) = (&fx.bases.config, &fx.bases.data);
+    put(&c.join("talk/a.json"), "{}", 0o600);
+    fs::create_dir_all(c.join("talk/staging")).unwrap();
+    put(&c.join("matrix/m.json"), "{}", 0o600);
+    fs::create_dir_all(d.join("matrix/staging")).unwrap();
+    ensure_all_ok(&fx);
+    assert!(c.join("talk/a/profile.json").is_file());
+    assert!(!c.join("talk/staging").exists());
+    assert!(!c.join("talk/.staging-old").exists());
+    assert!(!d.join("matrix/.staging-old").exists());
+}
+
+#[test]
 fn a_pipe_in_the_old_layout_is_skipped_by_the_copy_and_does_not_stop_the_move() {
     let fx = old_layout(false);
     let fifo = fx.bases.config.join("talk/pipe");

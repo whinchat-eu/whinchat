@@ -259,7 +259,11 @@ impl Inner {
         let now = self.sched.now();
         let fail = |key: &str| self.sched_say(&a.token, Err(key));
         if !model::due_ok(a.due_ms, now) {
-            return fail("sched-error-past");
+            return fail(if a.due_ms <= now {
+                "sched-error-past"
+            } else {
+                "sched-error-far"
+            });
         }
         if a.text.trim().is_empty() && a.files.is_empty() {
             return fail("sched-error-empty");
@@ -520,16 +524,56 @@ impl Inner {
         if changed {
             (self.on_change)();
         }
-        for i in items.iter().filter(|i| {
-            i.phase == Phase::Waiting && i.due_ms <= now && !i.missed(now) && i.retry_at_ms <= now
-        }) {
-            let Some(busy) = Busy::begin(self, &i.id) else {
-                continue;
+        // One task per conversation, in a fixed order (due time, then when it was written, then
+        // the id): items due together never overtake each other, and a slow conversation only
+        // holds up itself.
+        let mut due: Vec<&Item> = items
+            .iter()
+            .filter(|i| {
+                i.phase == Phase::Waiting
+                    && i.due_ms <= now
+                    && !i.missed(now)
+                    && i.retry_at_ms <= now
+            })
+            .collect();
+        due.sort_by(|a, b| {
+            (&a.account, &a.conversation, a.due_ms, a.created_ms, &a.id).cmp(&(
+                &b.account,
+                &b.conversation,
+                b.due_ms,
+                b.created_ms,
+                &b.id,
+            ))
+        });
+        // shortcut: an item that waits for a retry does not hold back a later one of its
+        // conversation; hold them back too if the order of retried items matters.
+        for group in due.chunk_by(|a, b| a.account == b.account && a.conversation == b.conversation)
+        {
+            // A conversation still sending an earlier item waits for the next look.
+            let sending = {
+                let busy = lock(&self.sched.busy);
+                items.iter().any(|i| {
+                    i.account == group[0].account
+                        && i.conversation == group[0].conversation
+                        && busy.contains(&i.id)
+                })
             };
-            let (inner, id) = (self.clone(), i.id.clone());
+            if sending {
+                continue;
+            }
+            let held: Vec<Busy> = group
+                .iter()
+                .filter_map(|i| Busy::begin(self, &i.id))
+                .collect();
+            let (inner, ids) = (
+                self.clone(),
+                held.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
+            );
             self.spawn(async move {
-                inner.sched_send(&id).await;
-                drop(busy);
+                for id in &ids {
+                    inner.sched_send(id).await;
+                }
+                drop(held);
             });
         }
     }

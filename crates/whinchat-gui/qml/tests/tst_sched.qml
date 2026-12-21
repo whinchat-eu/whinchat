@@ -110,6 +110,12 @@ Item {
             compare(done.length, 1)
             compare(Scheduler.items.length, 1)
         }
+        // A day 30 days ahead (inside the 366 days the store takes), as typed and as a Date.
+        function soon() {
+            const d = new Date(Date.now() + 30 * 86400000)
+            const p = n => String(n).padStart(2, "0")
+            return { text: d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()), y: d.getFullYear(), m: d.getMonth(), d: d.getDate() }
+        }
         function test_a_typed_time_in_the_past_or_with_a_bad_form_cannot_be_scheduled() {
             dlg.startFor("corp:alpha", "c1", "hello", "[]", "", false, 0)
             tryCompare(dlg, "opened", true)
@@ -127,16 +133,23 @@ Item {
             verify(find(dlg.contentItem, "timeError").visible)
             t.text = "18:30"
             t.textEdited()
+            compare(dlg.timePicker.error, "far")
+            compare(find(dlg.contentItem, "timeError").text, App.tr("sched-error-time-far", 0))
+            verify(!dlg.scheduleButton.enabled)
+            const s = soon()
+            d.text = s.text
+            d.textEdited()
             compare(dlg.timePicker.error, "")
-            compare(dlg.timePicker.ms, new Date(2099, 4, 6, 18, 30).getTime())
+            compare(dlg.timePicker.ms, new Date(s.y, s.m, s.d, 18, 30).getTime())
             verify(dlg.scheduleButton.enabled)
         }
         function test_a_time_that_does_not_exist_is_said_to_move() {
             dlg.startFor("corp:alpha", "c1", "hello", "[]", "", false, 0)
             tryCompare(dlg, "opened", true)
-            const at = new Date(2099, 4, 6, 2, 0).getTime()
+            const s = soon()
+            const at = new Date(s.y, s.m, s.d, 2, 0).getTime()
             Scheduler.gapStart = at
-            dlg.timePicker.dateInput.text = "2099-05-06"
+            dlg.timePicker.dateInput.text = s.text
             dlg.timePicker.timeInput.text = "02:30"
             dlg.timePicker.timeInput.textEdited()
             verify(dlg.timePicker.shifted)

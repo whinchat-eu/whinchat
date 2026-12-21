@@ -13,7 +13,7 @@ error-permission-denied = Das darfst du nicht.
 error-invalid-input = Diese Eingabe ist nicht gültig.
 error-unsupported = Das wird nicht unterstützt.
 error-stepwise-blocked = Telegram ist nicht eingerichtet oder kann hier nicht weitermachen. Es braucht deine eigene API-ID und deinen API-Hash von Telegram (siehe docs/telegram.md).
-error-stepwise-unsupported = Die Telegram-Bibliothek (TDLib, libtdjson) wurde auf diesem Rechner nicht gefunden. Installiere sie zuerst (siehe docs/telegram.md).
+error-stepwise-unsupported = Die Telegram-Bibliothek (TDLib, libtdjson) wurde auf diesem Computer nicht gefunden. Installiere sie zuerst (siehe docs/telegram.md).
 error-stepwise-invalid-input = Diese Eingabe wurde nicht angenommen. Prüfe sie und versuche es noch einmal.
 error-insecure-connection = Diese Verbindung ist nicht geschützt und wurde deshalb blockiert. Du kannst sie in den Kontoeinstellungen erlauben.
 error-account-exists = Dieses Konto ist schon hinzugefügt.
@@ -41,26 +41,26 @@ attach-error-refused-up = Der Dienst hat die Datei abgelehnt. Sie ist vielleicht
 attach-error-refused-down = Der Dienst hat die Datei nicht herausgegeben. Sie ist vielleicht zu groß.
 attach-error-off = Dateien sind für dieses Konto abgeschaltet.
 
-error-policy-backend = Ihre Organisation erlaubt diese Art von Konto nicht.
-error-policy-server = Ihre Organisation erlaubt diesen Server nicht.
-error-policy-locked = Diese Einstellung wird von Ihrer Organisation verwaltet.
-error-policy-plugins = Ihre Organisation erlaubt keine Plugins.
-error-policy-strict = In der Richtlinie Ihrer Organisation ist ein Fehler. Konten können erst wieder hinzugefügt werden, wenn er behoben ist.
-error-policy-quantum = Ihre Organisation verlangt quantensichere Verbindungen, und dieser Dienst kann keine herstellen.
+error-policy-backend = Deine Organisation erlaubt diese Art von Konto nicht.
+error-policy-server = Deine Organisation erlaubt diesen Server nicht.
+error-policy-locked = Diese Einstellung wird von deiner Organisation verwaltet.
+error-policy-plugins = Deine Organisation erlaubt keine Plugins.
+error-policy-strict = Die Richtlinie deiner Organisation enthält einen Fehler. Bis er behoben ist, lassen sich keine Konten hinzufügen.
+error-policy-quantum = Deine Organisation verlangt quantensichere Verbindungen, und dieser Dienst kann keine aufbauen.
 
 ## OpenPGP: Gründe, warum eine Nachricht nicht gesendet wurde.
 
 error-pgp-disabled = OpenPGP ist ausgeschaltet, deshalb wurde die Nachricht nicht gesendet.
-error-pgp-no-own-key = Nicht gesendet: Sie haben keinen eigenen OpenPGP-Schlüssel. Importieren Sie einen in den Einstellungen.
-error-pgp-no-recipients = Nicht gesendet: Es wurde niemand gewählt, der die Nachricht lesen kann. Öffnen Sie die OpenPGP-Schaltfläche neben dem Nachrichtenfeld.
-error-pgp-key-change = Nicht gesendet: Für einen Empfänger ist ein anderer Schlüssel aufgetaucht. Entscheiden Sie zuerst in den OpenPGP-Einstellungen darüber.
+error-pgp-no-own-key = Nicht gesendet: Du hast keinen eigenen OpenPGP-Schlüssel. Importiere einen in den Einstellungen.
+error-pgp-no-recipients = Nicht gesendet: Es wurde niemand gewählt, der die Nachricht lesen kann. Öffne die OpenPGP-Schaltfläche neben dem Nachrichtenfeld.
+error-pgp-key-change = Nicht gesendet: Für einen Empfänger ist ein anderer Schlüssel aufgetaucht. Entscheide zuerst in den OpenPGP-Einstellungen darüber.
 error-pgp-expired = Nicht gesendet: Ein Schlüssel ist abgelaufen.
 error-pgp-revoked = Nicht gesendet: Ein Schlüssel wurde widerrufen.
 error-pgp-unknown-recipient = Nicht gesendet: Ein gewählter Schlüssel ist nicht mehr in der Liste.
 error-pgp-no-encryption-key = Nicht gesendet: Ein Schlüssel lässt sich nicht zum Verschlüsseln benutzen.
-error-pgp-locked = Nicht gesendet: Ihr Schlüssel braucht seine Passphrase oder PIN. Geben Sie sie ein und senden Sie erneut.
+error-pgp-locked = Nicht gesendet: Dein Schlüssel braucht seine Passphrase oder PIN. Gib sie ein und sende erneut.
 error-pgp-unavailable = Nicht gesendet: Die OpenPGP-Schlüssel sind gerade nicht verfügbar (gesperrt, oder der Schlüsselbund hat nicht geantwortet). Nichts wird im Klartext gesendet.
 error-pgp-too-large = Nicht gesendet: Die Nachricht ist zu lang zum Verschlüsseln (höchstens 128 KiB).
-error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfen Sie, ob er eingesteckt und entsperrt ist.
+error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfe, ob er eingesteckt und entsperrt ist.
 error-pgp-failed = Nicht gesendet: Die Nachricht ließ sich nicht verschlüsseln.
-error-pgp-files = Dateien werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalten Sie hier OpenPGP aus, um sie zu senden.
+error-pgp-files = Dateien werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalte OpenPGP hier aus, um sie zu senden.

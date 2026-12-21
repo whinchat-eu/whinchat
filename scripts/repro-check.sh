@@ -99,7 +99,7 @@ if [ -n "$first_diff" ]; then
     fa=$WORK/a/target/release/$first_diff fb=$WORK/bbbb/target/release/$first_diff
     echo
     echo "== first differing binary: $first_diff"
-    echo "differing bytes: $(LC_ALL=C cmp -l "$fa" "$fb" 2>/dev/null | wc -l) (first at offset: $(LC_ALL=C cmp "$fa" "$fb" 2>&1 | sed -n 's/.*byte \([0-9]*\).*/\1/p'))"
+    echo "differing bytes: $(LC_ALL=C cmp -l "$fa" "$fb" 2>/dev/null | wc -l) (first at offset: $(LC_ALL=C cmp "$fa" "$fb" 2>&1 | sed -n 's/.*\(byte\|char\) \([0-9]*\).*/\2/p'))"
     if command -v diffoscope >/dev/null; then
         diffoscope --text - --max-report-size 200000 "$fa" "$fb" 2>&1 | head -80 || true
     else
