@@ -378,12 +378,12 @@ pub fn encrypt(
 
 /// Maps a failure while signing back to the secret that was missing.
 fn signing_error(e: &anyhow::Error, fp: &str) -> Error {
-    e.chain()
-        .find_map(|c| c.downcast_ref::<Error>().cloned())
-        .unwrap_or_else(|| {
-            let _ = fp;
-            Error::Failed
-        })
+    match e.chain().find_map(|c| c.downcast_ref::<Error>().cloned()) {
+        // A token does not know the fingerprint of the key it works for.
+        Some(Error::NeedSecret(f, kind)) if f.is_empty() => Error::NeedSecret(fp.into(), kind),
+        Some(e) => e,
+        None => Error::Failed,
+    }
 }
 
 // ---- decrypting and verifying ----

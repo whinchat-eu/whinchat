@@ -5,7 +5,9 @@
 //! after a backend delivered it: the backends carry armored text and never see
 //! plaintext or keys. See `docs/pgp.md`.
 
+pub mod agent;
 pub mod armor;
+pub mod discovery;
 pub mod engine;
 pub mod error;
 pub mod keyring;

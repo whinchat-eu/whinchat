@@ -106,3 +106,11 @@ impl Token for FakeToken {
             .map_err(|_| Error::Token("sign".into()))
     }
 }
+
+/// The encryption subkey of a key, as a public key packet.
+pub fn encryption_key(c: &Cert) -> Key<PublicParts, UnspecifiedRole> {
+    let p = crate::policy::policy();
+    let vc = c.with_policy(&p, now()).expect("valid");
+    let ka = vc.keys().for_transport_encryption().next().expect("subkey");
+    ka.key().parts_as_public().role_as_unspecified().clone()
+}
