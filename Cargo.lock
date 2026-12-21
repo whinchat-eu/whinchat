@@ -6330,6 +6330,7 @@ dependencies = [
  "tokio",
  "whinchat-ipc",
  "whinchat-sandbox",
+ "whinchat-translate",
 ]
 
 [[package]]
