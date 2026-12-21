@@ -107,10 +107,20 @@ pub fn parse_login_flows(body: &[u8]) -> Result<SsoOptions> {
     Ok(out)
 }
 
+/// No whitespace and no control character anywhere. The URL parser silently
+/// drops tabs and line breaks inside a text (WHATWG), so what it accepts would
+/// no longer be the text that was given; such a text is refused before parsing.
+fn plain(text: &str) -> bool {
+    !text.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 /// The loopback address the interface listens on, checked: `http`, the IPv4
 /// loopback address, a port, a path, nothing else (no user info, no
 /// fragment). Anything else could send the token to another place.
 pub fn check_redirect(redirect: &str) -> Result<Url> {
+    if !plain(redirect) {
+        return Err(invalid("The redirect address is not valid"));
+    }
     let url = Url::parse(redirect).map_err(|_| invalid("The redirect address is not valid"))?;
     let ok = url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
@@ -159,7 +169,12 @@ pub fn login_token(address: &str, redirect: &Url) -> Result<Secret> {
             "The sign-in did not return a token",
         )
     };
-    let url = Url::parse(address.trim()).map_err(|_| bad())?;
+    // (A line around the address, as pasted, is dropped; inside it nothing may be.)
+    let address = address.trim();
+    if !plain(address) {
+        return Err(bad());
+    }
+    let url = Url::parse(address).map_err(|_| bad())?;
     if url.scheme() != redirect.scheme()
         || url.host_str() != redirect.host_str()
         || url.port() != redirect.port()

@@ -105,6 +105,15 @@ fn the_redirect_must_be_the_ipv4_loopback_over_http() {
         "http://127.0.0.1:1/x?loginToken=t",
         "javascript:alert(1)",
         "//127.0.0.1:1/x",
+        // The URL parser drops tabs and line breaks inside the text; such an
+        // address is not the one that was checked.
+        "http://127.0.\t0.1:4000/sso/n",
+        "http://127.0.0.1:4000/ss\no/n",
+        "http://127.0.0.1:4000/\rsso/n",
+        "http://127.0.0.1:4000/sso/n ",
+        " http://127.0.0.1:4000/sso/n",
+        "http://127.0.0.1:4000/sso/n\u{7f}",
+        "http://127.0.0.1:4000/sso/n\u{a0}",
     ] {
         assert_eq!(
             check_redirect(bad).unwrap_err().kind(),
@@ -112,6 +121,15 @@ fn the_redirect_must_be_the_ipv4_loopback_over_http() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn the_crash_of_the_fuzz_target_is_rejected() {
+    // Found by the `matrix_sso` target: TABs inside the host.
+    let text = include_str!("../../../../fuzz/seeds/matrix_sso/tabs_inside_host.txt");
+    let redirect = check_redirect("http://127.0.0.1:4000/sso/n").unwrap();
+    assert!(login_token(text, &redirect).is_err());
+    assert!(check_redirect(text).is_err());
 }
 
 #[test]
@@ -145,6 +163,8 @@ fn the_token_is_taken_only_from_the_address_that_was_given() {
     )
     .unwrap();
     assert_eq!(t.expose(), "syt_a+b");
+    // Whitespace around the address (a pasted line) is still dropped.
+    assert!(login_token(" http://127.0.0.1:4000/sso/n0nce?loginToken=t\n", &redirect).is_ok());
     for bad in [
         "http://127.0.0.1:4001/sso/n0nce?loginToken=t",
         "http://127.0.0.1:4000/sso/other?loginToken=t",
@@ -155,6 +175,12 @@ fn the_token_is_taken_only_from_the_address_that_was_given() {
         "http://evil.example.invalid:4000/sso/n0nce?loginToken=t",
         "http://u@127.0.0.1:4000/sso/n0nce?loginToken=t",
         "http://127.0.0.1:4000/sso/n0nce?loginToken=a%00b",
+        // Tabs and line breaks the URL parser would silently remove.
+        "http://127.0.\t0.1:4000/sso/n0nce?loginToken=t",
+        "http://127.0.0.1:4000/sso/n0\nnce?loginToken=t",
+        "http://127.0.0.1:4000/sso/n0nce?login\rToken=t",
+        "http://127.0.0.1:4000/sso/n0nce?loginToken=a\tb",
+        "http://127.0.0.1:4000/sso/n0nce?loginToken=a b",
         "not an address",
         "",
     ] {
