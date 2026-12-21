@@ -46,6 +46,14 @@ fn fresh(f: &Fake) {
             msg("c1", "m2", "two", true, now - 20_000),
         ],
     )]);
+    f.caps.lock().unwrap().spaces = true;
+    *f.spaces.lock().unwrap() = vec![whinchat_protocol::Space {
+        id: ConversationId("!top:x.invalid".into()),
+        name: "Demo Top Space".into(),
+        parents: Vec::new(),
+        children: vec![ConversationId("c1".into())],
+        invited: false,
+    }];
 }
 
 async fn rig(name: &str) -> Rig {
@@ -115,6 +123,31 @@ async fn keys_dropped(r: &Rig) {
 /// Waits for the next change of the view (a command finished).
 async fn next_view(r: &Rig, from: i32) {
     until_ok("view changed", || r.h.core.privacy_view().revision > from).await;
+}
+
+#[tokio::test]
+async fn the_panic_lock_hides_spaces_and_the_account_dialogs() {
+    let r = rig("priv-lock-spaces").await;
+    until_ok("spaces", || {
+        r.h.core.snapshot().spaces_json.contains("Demo Top Space")
+    })
+    .await;
+    assert!(r.h.core.snapshot().sso_json.contains("state"));
+    r.h.core.panic_lock();
+    let s = r.h.core.snapshot();
+    for (name, json) in [
+        ("spaces", &s.spaces_json),
+        ("sso", &s.sso_json),
+        ("verify", &s.verify_json),
+        ("key backup", &s.key_backup_json),
+    ] {
+        assert!(json.is_empty(), "{name} is still shown: {json}");
+    }
+    cmd(&r, PrivacyCommand::Unlock(pw("")));
+    until_ok("spaces are back", || {
+        r.h.core.snapshot().spaces_json.contains("Demo Top Space")
+    })
+    .await;
 }
 
 #[tokio::test]
