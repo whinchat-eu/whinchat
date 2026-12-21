@@ -971,7 +971,32 @@ search-date-month = Last month
 search-date-year = Last year
 search-filter-attachment = With attachment
 search-filter-conversation = This conversation only
-search-filter-sender = Sender
+search-filter-sender = Sender name contains
+search-date-custom = Choose days …
+search-date-from = From (2026-01-31)
+search-date-to = To (2026-01-31)
+search-date-format = Year, month and day, for example 2026-01-31
+search-date-error-invalid = Enter the days as year-month-day, for example 2026-01-31.
+search-date-error-reversed = The start is after the end. The dates are not applied.
+search-date-pick-end = Now pick the last day, or the same day again.
+search-date-prev-month = Previous month
+search-date-next-month = Next month
+search-date-clear = Clear dates
+search-date-grid = Calendar
+search-date-grid-help = Arrow keys move by day and week, Page up and Page down by month, Enter picks a day.
+search-date-selected = Selected
+search-date-in-range = In the range
+search-filter-people = People
+search-filter-person-find = Find a person …
+search-person-merged = { $name } ({ $n } accounts)
+search-person-remove = Press to remove this person from the filters
+search-filter-attachments = Attachments
+search-attach-image = Images
+search-attach-audio = Audio
+search-attach-video = Video
+search-attach-document = Documents
+search-attach-archive = Archives
+search-attach-other = Other files
 
 ## Messages: replies, editing, reactions, files, emoji and drafts
 

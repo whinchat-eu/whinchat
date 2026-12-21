@@ -971,7 +971,32 @@ search-date-month = Letzter Monat
 search-date-year = Letztes Jahr
 search-filter-attachment = Mit Anhang
 search-filter-conversation = Nur diese Unterhaltung
-search-filter-sender = Absender
+search-filter-sender = Absendername enthält
+search-date-custom = Tage wählen …
+search-date-from = Von (2026-01-31)
+search-date-to = Bis (2026-01-31)
+search-date-format = Jahr, Monat und Tag, zum Beispiel 2026-01-31
+search-date-error-invalid = Gib die Tage als Jahr-Monat-Tag an, zum Beispiel 2026-01-31.
+search-date-error-reversed = Der Anfang liegt nach dem Ende. Die Daten werden nicht angewendet.
+search-date-pick-end = Wähle jetzt den letzten Tag, oder noch einmal denselben Tag.
+search-date-prev-month = Voriger Monat
+search-date-next-month = Nächster Monat
+search-date-clear = Daten löschen
+search-date-grid = Kalender
+search-date-grid-help = Pfeiltasten springen um Tage und Wochen, Bild auf und Bild ab um Monate, Eingabe wählt einen Tag.
+search-date-selected = Ausgewählt
+search-date-in-range = Im Zeitraum
+search-filter-people = Personen
+search-filter-person-find = Person suchen …
+search-person-merged = { $name } ({ $n } Konten)
+search-person-remove = Drücken, um diese Person aus den Filtern zu entfernen
+search-filter-attachments = Anhänge
+search-attach-image = Bilder
+search-attach-audio = Audio
+search-attach-video = Video
+search-attach-document = Dokumente
+search-attach-archive = Archive
+search-attach-other = Andere Dateien
 
 ## Nachrichten: Antworten, Bearbeiten, Reaktionen, Dateien, Emoji und Entwürfe
 

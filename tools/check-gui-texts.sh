@@ -41,7 +41,9 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family crash-url-error- long invalid https credentials query host
   family crash-send-error- url body status network
   family cache-state- off no-keyring altered rolled-back
-  family search-date- any day week month year
+  family search-date- any day week month year custom
+  family search-date-error- invalid reversed
+  family search-attach- image audio video document archive other
   family notify- new-message summary title
   family notify-pause- 30m 1h tomorrow off
   family notify-day- 1 2 3 4 5 6 7

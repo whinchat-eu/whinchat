@@ -880,6 +880,20 @@ QtObject {
     function setMessages(rows) {
         Store.data.messages = rows
         Store.publish("messages")
+                if (f.fromMs > 0 && m.sentAtMs < f.fromMs)
+                    continue
+                if (f.toMs > 0 && m.sentAtMs > f.toMs)
+                    continue
+                if (f.fromMs > 0 && f.toMs > 0 && f.fromMs > f.toMs)
+                    continue
+                const files = m.attachments || []
+                if (f.hasAttachment && files.length === 0)
+                    continue
+                if (f.attachmentKind && !files.some(n => attachKindOf(n) === f.attachmentKind))
+                    continue
+                if (f.people && f.people.length > 0
+                        && !f.people.some(p => p.accountId === c.accountId && p.person === (m.senderId || ("name:" + m.sender.toLowerCase()))))
+                    continue
     }
 
     // --- misc
@@ -888,3 +902,33 @@ QtObject {
     function setAccent(color) { accent = color }
     function clearError() { errorText = "" }
 }
+    function attachKindOf(name) {
+        const ext = String(name).split(".").pop().toLowerCase()
+        const kinds = { png: "image", jpg: "image", gif: "image", mp3: "audio", ogg: "audio", mp4: "video",
+                        pdf: "document", txt: "document", zip: "archive" }
+        return kinds[ext] || "other"
+    }
+    // The people of the mock history, for the person filter: [{ id, name, messages, merged, idents }].
+    function searchWho(query, accountsJson) {
+        const q = String(query).trim().toLowerCase()
+        const only = accountsJson ? JSON.parse(accountsJson) : []
+        const seen = {}
+        for (const key in history) {
+            const c = convs.find(x => x.key === key)
+            if (!c || (only.length > 0 && only.indexOf(c.accountId) < 0))
+                continue
+            for (const m of history[key]) {
+                const person = m.senderId || ("name:" + m.sender.toLowerCase())
+                const id = c.accountId + "|" + person
+                if (!seen[id]) {
+                    const a = accountOf(c.accountId) || { label: "", color: "", abbr: "" }
+                    seen[id] = { id: id, name: m.sender, messages: 0, merged: false,
+                                 idents: [{ accountId: c.accountId, person: person, accountName: a.label,
+                                            accountColor: a.color, accountAbbr: a.abbr }] }
+                }
+                seen[id].messages += 1
+            }
+        }
+        return JSON.stringify(Object.values(seen).filter(p => q === "" || p.name.toLowerCase().indexOf(q) >= 0)
+            .sort((a, b) => b.messages - a.messages))
+    }

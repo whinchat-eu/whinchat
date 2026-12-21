@@ -391,6 +391,9 @@ pub mod qobject {
         #[cxx_name = "loadOlder"]
         fn load_older(self: &App, account_id: &QString, conv_id: &QString);
     }
+        #[cxx_name = "searchWho"]
+        fn search_who(self: &App, query: &QString, accounts_json: &QString) -> QString;
+        #[qinvokable]
 
     impl cxx_qt::Threading for App {}
 }
@@ -988,6 +991,14 @@ impl qobject::App {
 
     pub fn create_area(&self, name: &QString) -> QString {
         let id = super::core().map_or_else(String::new, |c| c.create_area(&name.to_string()));
+    /// The people the search can filter by (JSON, see `docs/gui-contract.md`).
+    pub fn search_who(&self, query: &QString, accounts_json: &QString) -> QString {
+        super::core().map_or_else(
+            || q("[]"),
+            |c| q(&c.search_who(&query.to_string(), &accounts_json.to_string())),
+        )
+    }
+
         q(&id)
     }
 

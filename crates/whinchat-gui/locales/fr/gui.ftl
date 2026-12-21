@@ -972,7 +972,32 @@ search-date-month = Dernier mois
 search-date-year = Dernière année
 search-filter-attachment = Avec pièce jointe
 search-filter-conversation = Cette conversation seulement
-search-filter-sender = Expéditeur
+search-filter-sender = Le nom de l'expéditeur contient
+search-date-custom = Choisir des jours …
+search-date-from = Du (2026-01-31)
+search-date-to = Au (2026-01-31)
+search-date-format = Année, mois et jour, par exemple 2026-01-31
+search-date-error-invalid = Saisis les jours sous la forme année-mois-jour, par exemple 2026-01-31.
+search-date-error-reversed = Le début est après la fin. Les dates ne sont pas appliquées.
+search-date-pick-end = Choisis maintenant le dernier jour, ou encore le même jour.
+search-date-prev-month = Mois précédent
+search-date-next-month = Mois suivant
+search-date-clear = Effacer les dates
+search-date-grid = Calendrier
+search-date-grid-help = Les flèches déplacent d'un jour ou d'une semaine, Page précédente et Page suivante d'un mois, Entrée choisit un jour.
+search-date-selected = Sélectionné
+search-date-in-range = Dans la période
+search-filter-people = Personnes
+search-filter-person-find = Chercher une personne …
+search-person-merged = { $name } ({ $n } comptes)
+search-person-remove = Appuie pour retirer cette personne des filtres
+search-filter-attachments = Pièces jointes
+search-attach-image = Images
+search-attach-audio = Audio
+search-attach-video = Vidéo
+search-attach-document = Documents
+search-attach-archive = Archives
+search-attach-other = Autres fichiers
 
 ## Machine translated: Messages : réponses, modification, réactions, fichiers, emoji et brouillons
 

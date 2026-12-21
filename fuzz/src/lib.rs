@@ -83,6 +83,64 @@ pub mod crypto;
 pub mod record;
 #[path = "../../crates/whinchat-gui/src/core/cache/segment.rs"]
 pub mod segment;
+/// The search of the cache: the word index, the filters and the reader of the filters JSON
+/// (`core/cache/{text,filters,index}.rs`), pure data in memory.
+#[path = "../../crates/whinchat-gui/src/core/cache/text.rs"]
+pub mod text;
+#[path = "../../crates/whinchat-gui/src/core/cache/filters.rs"]
+pub mod filters;
+#[path = "../../crates/whinchat-gui/src/core/cache/index.rs"]
+pub mod index;
+
+/// One run of the search fuzz target: the first line of the input is the query, the rest the
+/// filters JSON of the interface. Over a small fixed index nothing may panic, the result stays
+/// within its limit, no filter ever widens the result, and a snippet holds no markup but its
+/// own `<b>` tags.
+pub fn fuzz_search(data: &[u8]) {
+    let Some(input) = text(data) else { return };
+    let (query, json) = split2(input);
+    let mut idx = index::Index::new(100);
+    let who = [
+        ("Ada Lovelace", Some("u-ada")),
+        ("Grace Hopper", Some("u-grace")),
+        ("Linus Idless", None),
+    ];
+    for n in 0..9_i64 {
+        let (name, id) = who[(n % 3) as usize];
+        idx.upsert(
+            if n % 2 == 0 { "a" } else { "b" },
+            &record::CachedMsg {
+                id: format!("m{n}"),
+                conv: format!("c{}", n % 2),
+                sender: name.into(),
+                sender_id: id.map(Into::into),
+                text: format!("budget <b>plan</b> & note {n} \"quoted\" Müller"),
+                sent_ms: 1_000_000 * (n + 1),
+                seen_ms: 1_000_000 * (n + 1),
+                attachments: if n % 3 == 0 {
+                    vec![format!("file{n}.pdf"), "pic.PNG".into()]
+                } else {
+                    vec![]
+                },
+                from_me: false,
+                edited: false,
+            },
+        );
+    }
+    let now = 100_000_000;
+    let all = idx.search(query, &index::Filters::default(), 20, now);
+    let Some(f) = filters::parse_filters(json, &|a| vec![a.to_string(), "a".to_string()]) else {
+        return;
+    };
+    let found = idx.search(query, &f, 20, now);
+    assert!(found.hits.len() <= 20 && found.hits.len() <= found.total);
+    assert!(found.total <= all.total, "a filter widened the result");
+    for h in &found.hits {
+        let plain = h.snippet.replace("<b>", "").replace("</b>", "");
+        assert!(!plain.contains('<') && !plain.contains('>'), "{}", h.snippet);
+    }
+    let _ = idx.people(&f.accounts, query, 10);
+}
 
 use std::path::PathBuf;
 

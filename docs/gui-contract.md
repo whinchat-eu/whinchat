@@ -383,6 +383,7 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 | `clearJump()` | after QML scrolled to it |
 | `setCacheRetention(accountId, value)` | `off`, `7d`, `30d`, `1y`, `forever`; `off` deletes the cache of the account at once; unknown values are ignored |
 | `clearCache(accountId)`, `clearAllCaches()` | delete the cached messages (keys stay); QML confirms "clear all" first |
+| `searchWho(query, accountsJson)` | returns the people the search can filter by as JSON text (not a property): `[{"id","name","messages","merged","idents":[{"accountId","person","accountName","accountColor","accountAbbr"}]}]`, at most 30, most messages first. `query` is a part of a name (the writer's or the contact's); `accountsJson` a JSON list of account ids that narrows the list (`[]` or invalid: all). A contact the person joined shows once with all its identities; `"[]"` without a cache |
 | `refreshCache()` | recomputes `cacheJson` (sizes); call when the settings page opens |
 | `rotateLocalKeys()` | gives the cache and the drafts new encryption keys (re-encrypts them); QML confirms first; the outcome is `cacheJson.rotation` |
 
@@ -420,13 +421,22 @@ only these parts. Both JSON values are objects, parsed with `Util.parseObject`.
 
 ```json
 {"accounts": ["id"], "area": "area-id", "conversation": {"accountId": "", "convId": ""},
- "sender": "name part", "fromMs": 0, "toMs": 0, "hasAttachment": false}
+ "sender": "name part", "people": [{"accountId": "", "person": ""}],
+ "fromMs": 0, "toMs": 0, "hasAttachment": false, "attachmentKind": "image"}
 ```
 
 `cacheJson`:
 
 ```json
 {"available": true, "building": false, "indexed": 0, "retentions": ["off", "7d", "30d", "1y", "forever"],
+`people` (at most 64) names identities as `searchWho` returned them; the result holds the
+messages of any of them, and a list that names nobody the index knows gives no hits.
+`fromMs`/`toMs` are inclusive local times (the date picker sends the first millisecond of
+the first day and the last of the last day); a start after the end gives no hits. A
+time that is not a positive whole number is no limit. `attachmentKind` is `image`, `audio`,
+`video`, `document`, `archive` or `other` (anything else is no limit) and implies
+`hasAttachment`. The core cuts every list and text to a bound (`core/cache/filters.rs`).
+
  "accounts": [{"accountId": "", "retention": "30d", "state": "ok", "bytes": 0, "messages": 0}]}
 ```
 

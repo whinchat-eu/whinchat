@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Global search: filter by person (picked from the people the encrypted index knows, by account and
+  stable id; a person you joined in the contact book counts as one entry over all their accounts),
+  by any two days with a keyboard-accessible calendar picker (the presets stay), and by kind of
+  attachment (image, audio, video, document, archive, other, or any). All filters combine; a
+  reversed date range or an unknown person finds nothing, never everything. Nothing new is written
+  to disk: the index stays in memory, the cache stays sealed. Fuzz target `search_query`.
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
   trailing dot are normalised), name lookup by the application with **every** resolved address

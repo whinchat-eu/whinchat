@@ -118,7 +118,8 @@ What exists today:
   Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so
-  you can read them offline and search all accounts. The cache is local only and never
+  you can read them offline and search all accounts (filters: accounts, area, person, days
+  from a calendar picker or presets, attachment kind, one conversation). The cache is local only and never
   sent anywhere; retention per account, and it is deleted by sign-out and "delete all
   local data". See [docs/cache.md](docs/cache.md).
 - **For organisations.** Policy files in `/etc/whinchat/policy.d` that can only

@@ -59,6 +59,7 @@ use super::{
 mod cachewire;
 mod rotatewire;
 
+mod searchwho;
 /// How many conversations and messages are asked for.
 const LIMIT: usize = 50;
 
@@ -2814,6 +2815,11 @@ impl Core {
     /// What the `Quick` singleton shows.
     pub fn quick_view(&self) -> QuickView {
         self.inner.quick_view()
+    /// The people the search can filter by, as JSON (see `hub/searchwho.rs`).
+    pub fn search_who(&self, query: &str, accounts_json: &str) -> String {
+        self.inner.search_who(query, accounts_json)
+    }
+
     }
 
     /// The bookmarks that match, as JSON, newest first (see `docs/gui-contract.md`).
