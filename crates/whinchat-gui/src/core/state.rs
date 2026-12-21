@@ -311,6 +311,7 @@ pub struct Applied {
 
 mod actions;
 mod ai_view;
+mod comfort;
 mod extras;
 mod keys;
 mod notices;
@@ -399,6 +400,8 @@ pub struct State {
     pgp: Option<std::sync::Arc<super::pgp::Pgp>>,
     /// What the rules did to conversations (area, order, mute).
     routes: sched::Routes,
+    /// Conversations muted or marked as unread on this computer (`core::comfort`).
+    marks: comfort::Marks,
 }
 
 impl State {
@@ -447,6 +450,7 @@ impl State {
             mx: Transfers::default(),
             pgp: None,
             routes: sched::Routes::default(),
+            marks: comfort::Marks::default(),
         }
     }
 
@@ -1438,12 +1442,16 @@ impl State {
     fn account_unread(&self, slot: &Slot) -> u32 {
         slot.conversations
             .iter()
-            .filter(|c| !c.muted && !self.rule_muted(&conv_key(&slot.meta.id, &c.id.0)))
-            .map(|c| {
-                self.unread
-                    .get(&conv_key(&slot.meta.id, &c.id.0))
-                    .copied()
-                    .unwrap_or(0)
+            .map(|c| (c, conv_key(&slot.meta.id, &c.id.0)))
+            .filter(|(c, key)| !c.muted && !self.rule_muted(key) && !self.local_muted(key))
+            .map(|(_, key)| {
+                let n = self.unread.get(&key).copied().unwrap_or(0);
+                // A conversation marked as unread counts as one until it is opened.
+                if n == 0 && self.marked_unread(&key) {
+                    1
+                } else {
+                    n
+                }
             })
             .sum()
     }
@@ -1532,7 +1540,8 @@ impl State {
                     }
                     Some(ConvRow {
                         unread: self.unread.get(&key).copied().unwrap_or(0),
-                        muted: c.muted || self.rule_muted(&key),
+                        muted: c.muted || self.rule_muted(&key) || self.local_muted(&key),
+                        marked_unread: self.marked_unread(&key),
                         key,
                         account_id: s.meta.id.clone(),
                         conv_id: c.id.0.clone(),

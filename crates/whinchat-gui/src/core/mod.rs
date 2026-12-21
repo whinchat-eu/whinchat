@@ -13,6 +13,7 @@ mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
+mod comfort;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
 pub mod crashreport;
@@ -308,6 +309,39 @@ pub enum Command {
         account: String,
         conversation: String,
     },
+    /// Recent emoji, mute for a time and mark as unread, see [`ComfortCommand`].
+    Comfort(ComfortCommand),
+}
+
+/// A user action of the comfort features (see `core::comfort`, `docs/comfort.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComfortCommand {
+    /// Mutes a conversation: `how` is `1h`, `8h`, `1d`, `1w`, `forever` or `off`.
+    Mute {
+        account: String,
+        conversation: String,
+        how: String,
+    },
+    /// Takes every mute of this computer back (and tells the services that were told).
+    ClearMutes,
+    /// Marks a conversation as unread, or as read again.
+    MarkUnread {
+        account: String,
+        conversation: String,
+        unread: bool,
+    },
+    /// An emoji was picked: it goes to the front of the recent ones.
+    EmojiUsed(String),
+}
+
+/// What the `Comfort` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ComfortView {
+    /// The recent emoji, newest first: a JSON array of strings.
+    pub recent_emoji_json: String,
+    /// The mutes of this computer: `[{"key","account","conversation","title","accountName",
+    /// "untilMs" (0: until turned off),"service" (the account's service takes mutes too)}]`.
+    pub mutes_json: String,
 }
 
 /// A user action on the keys of end-to-end encryption: verifying people, the

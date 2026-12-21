@@ -111,6 +111,19 @@ now (the parent in the system message can lag). The history list is topped up
 with older pages so bookkeeping messages do not shorten it. Both backends
 count mention ranges in Unicode scalar values.
 
+## Mark as unread and mute (`mark_unread`, `mute_chats`)
+
+- `mark_unread(account, conversation, unread)` sets or clears the "marked unread" flag the
+  service keeps for the conversation (Matrix `m.marked_unread`, Telegram
+  `toggleChatIsMarkedAsUnread`). Flag: `mark_unread`. A backend with the flag also counts a
+  marked conversation as at least one unread and reports `Event::Unread` when it changes.
+- `set_muted(account, conversation, MuteSetting)` with `Off`, `Until(ms)` (end time, ms since
+  the epoch) and `Forever`. Flag: `mute_chats`. A service without durations holds `Until`
+  as `Forever`; the caller sends `Off` at the end. `Off` must not undo a mute the person set
+  elsewhere (Matrix removes its rule only when it is a mute).
+- Both default to `ErrorKind::Unsupported`; the flags are false by default. The GUI keeps the
+  mute and the mark locally in any case (`docs/comfort.md`).
+
 ## Calendar (`calendar_read`, `calendar_write`)
 
 - `list_calendars`, `list_events(account, TimeRange)` (all calendars of the

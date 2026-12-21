@@ -39,6 +39,8 @@ Rectangle {
     property string stashedText: ""
     property var picked: []
     signal attachRequested
+    // Up in an empty field: the window edits the person's last message of the conversation.
+    signal editLastRequested
     // "Send later": the text, the picked people and the quoted message go to the dialog.
     signal sendLaterRequested(string text, string pickedJson, string replyId)
     signal scheduledListRequested
@@ -130,7 +132,7 @@ Rectangle {
     // The draft of the shown conversation goes to the core, and the one of the new one comes back.
     function swapDraft() {
         if (loadedKey !== "" && !editing)
-            Messaging.saveDraft(loadedAccount, loadedConv, input.text, JSON.stringify(picked), "")
+            Messaging.saveDraft(loadedAccount, loadedConv, input.text, JSON.stringify(picked), replyJson())
         editId = ""
         stashedText = ""
         replyInfo = null
@@ -139,7 +141,14 @@ Rectangle {
         loadedConv = convId
         const d = loadedKey === "" ? null : Util.parseObject(Messaging.draftOf(accountId, convId))
         picked = d && d.picked ? d.picked : []
+        // The quote comes back with its sender and preview (the core keeps them with the draft).
+        const q = d && d.replyTo ? Util.parseObject(d.replyTo) : null
+        replyInfo = q && q.id ? { id: String(q.id), sender: String(q.sender || ""), preview: String(q.preview || "") } : null
         setText(d ? d.text : "")
+    }
+    // The quote as the core keeps it with the draft: `""` for none.
+    function replyJson() {
+        return replyInfo ? JSON.stringify({ id: replyInfo.id, sender: replyInfo.sender, preview: replyInfo.preview }) : ""
     }
     function saveSoon() {
         if (!loading && !editing && loadedKey !== "")
@@ -153,6 +162,29 @@ Rectangle {
     function insertAt(text) {
         input.insert(input.cursorPosition, text)
         focusInput()
+    }
+    // The text as a quoted block: every line starts with "> " (an empty one with ">"), and the
+    // block ends with a line break so that the answer starts on a line of its own. A very long text is cut.
+    function quoted(text) {
+        const chars = Array.from(String(text).replace(/\r\n?/g, "\n").replace(/\n+$/, ""))
+        const body = chars.slice(0, maxQuote).join("") + (chars.length > maxQuote ? "\u2026" : "")
+        return body.split("\n").map(l => l === "" ? ">" : "> " + l).join("\n") + "\n"
+    }
+    readonly property int maxQuote: 2000
+    // Puts a quoted block at the cursor; the quote bar (the answer to a message) is not touched.
+    function insertQuote(text) {
+        if (!usable || editing || String(text).trim() === "")
+            return
+        const at = input.cursorPosition
+        const lead = at > 0 && input.text.charAt(at - 1) !== "\n" ? "\n" : ""
+        input.insert(at, lead + quoted(text))
+        focusInput()
+    }
+    // Up in an empty field starts editing the last own message (only when the field holds nothing:
+    // no text, no picked person, no quote, no edit under way).
+    function emptyForEdit() {
+        return usable && !editing && replyInfo === null && picked.length === 0 && input.length === 0
+            && !input.inputMethodComposing && !mentionOpen
     }
     // Wraps the selection in a Markdown mark, or inserts the pair and puts the cursor between.
     function mark(m) {
@@ -198,6 +230,7 @@ Rectangle {
         mentionQuery = ""
         Messaging.clearPeople()
     }
+    onReplyInfoChanged: saveSoon()
     onDraftKeyChanged: swapDraft()
     Component.onCompleted: swapDraft()
 
@@ -229,7 +262,7 @@ Rectangle {
     Timer {
         id: draftTimer
         interval: 600
-        onTriggered: Messaging.saveDraft(root.loadedAccount, root.loadedConv, input.text, JSON.stringify(root.picked), "")
+        onTriggered: Messaging.saveDraft(root.loadedAccount, root.loadedConv, input.text, JSON.stringify(root.picked), root.replyJson())
     }
     Timer {
         id: mentionTimer
@@ -473,6 +506,11 @@ Rectangle {
                             if (event.key === Qt.Key_Up) { root.mentionIndex = (root.mentionIndex + n - 1) % n; event.accepted = true; return }
                             if ((enter && !ctrl) || event.key === Qt.Key_Tab) { root.pickPerson(root.people[root.mentionIndex]); event.accepted = true; return }
                             if (event.key === Qt.Key_Escape) { root.mentionStart = -1; event.accepted = true; return }
+                        }
+                        if (event.key === Qt.Key_Up && event.modifiers === Qt.NoModifier && root.emptyForEdit()) {
+                            root.editLastRequested()
+                            event.accepted = root.editing
+                            return
                         }
                         if (event.key === Qt.Key_Escape && (root.editing || root.replyInfo !== null)) {
                             root.cancelBar()

@@ -22,6 +22,7 @@ use whinchat_protocol::{
 
 mod ai;
 mod calendar;
+mod comfort;
 mod contactbook;
 mod crashreport;
 mod focusmode;
@@ -51,9 +52,9 @@ use super::ui;
 use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{
-    BackendInfo, CalendarView, Command, ContactsView, CoreConfig, FocusView, KeyRotator,
-    LocalPaths, LockHook, NotifyCommand, NotifyView, PrivacyCommand, PrivacyView, QuickView,
-    Snapshot,
+    BackendInfo, CalendarView, ComfortView, Command, ContactsView, CoreConfig, FocusView,
+    KeyRotator, LocalPaths, LockHook, NotifyCommand, NotifyView, PrivacyCommand, PrivacyView,
+    QuickView, Snapshot,
 };
 
 mod cachewire;
@@ -796,6 +797,7 @@ impl Inner {
     /// Loads the history of a conversation that a pane shows now.
     fn load_history(self: &Arc<Self>, job: SelectJob) {
         self.notify_read(&job.account_key, &job.conversation.0);
+        self.comfort_read(&job.account_key, &job.conversation.0);
         let inner = self.clone();
         self.spawn(async move {
             let Some(instance) = inner.instance(&job.account_key) else {
@@ -868,6 +870,7 @@ impl Inner {
             return;
         };
         self.notify_read(&job.account_key, &job.conversation.0);
+        self.comfort_read(&job.account_key, &job.conversation.0);
         let inner = self.clone();
         self.spawn(async move {
             if let Some(instance) = inner.instance(&job.account_key) {
@@ -1270,6 +1273,7 @@ impl Inner {
             let settings = Settings {
                 alarm: current.alarm.clone(),
                 focus: current.focus.clone(),
+                comfort: current.comfort.clone(),
                 ..backup.settings.clone()
             };
             match inner.commit(settings, target, None).await {
@@ -1993,6 +1997,7 @@ impl Inner {
                     inner.drafts.remove_account(&key);
                     inner.contacts_forget_account(&key);
                     inner.quick_forget_account(&key);
+                    inner.comfort_forget_account(&key);
                     inner.sched_account_gone(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
@@ -2358,6 +2363,7 @@ impl Inner {
             Command::Contacts(c) => self.contacts_command(c),
             Command::Focus(c) => self.focus_command(c),
             Command::Quick(c) => self.quick_command(c),
+            Command::Comfort(c) => self.comfort_command(c),
             Command::Sched(c) => self.sched_command(c),
             Command::Rules(c) => self.rules_command(c),
             Command::Ai(c) => self.ai_command(c),
@@ -2645,6 +2651,7 @@ impl Core {
         inner.rewrite_traffic();
         Self::prune_periodically(&inner);
         Self::check_updates_periodically(&inner);
+        inner.comfort_apply();
         Self::notify_periodically(&inner);
         inner.flush_drafts_periodically();
         inner.focus_resume();
@@ -2677,6 +2684,7 @@ impl Core {
                 let Some(inner) = weak.upgrade() else { return };
                 inner.notify_tick();
                 inner.quick_tick();
+                inner.comfort_tick();
             }
         });
     }
@@ -2860,6 +2868,17 @@ impl Core {
     #[cfg(test)]
     pub fn quick_tick(&self) {
         self.inner.quick_tick();
+    }
+
+    /// What the `Comfort` singleton shows.
+    pub fn comfort_view(&self) -> ComfortView {
+        self.inner.comfort_view()
+    }
+
+    /// One step of the timer that ends mutes (tests drive it by hand).
+    #[cfg(test)]
+    pub fn comfort_tick(&self) {
+        self.inner.comfort_tick();
     }
 
     /// What the `Notifications` singleton shows.

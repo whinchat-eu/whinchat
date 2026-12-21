@@ -105,6 +105,7 @@ fn main() {
             "src/bridge/ai.rs",
             "src/bridge/app.rs",
             "src/bridge/calendar.rs",
+            "src/bridge/comfort.rs",
             "src/bridge/contacts.rs",
             "src/bridge/focus.rs",
             "src/bridge/crashreports.rs",

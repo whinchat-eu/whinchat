@@ -180,7 +180,8 @@ newest first. Blocked accounts contribute nothing.
 | `preview` | string | |
 | `lastActivityMs` | double | ms since epoch, 0 = unknown |
 | `unread` | int | |
-| `muted` | bool | |
+| `muted` | bool | muted by the service or on this computer (`Comfort`) |
+| `markedUnread` | bool | "Mark as unread": a dot until the conversation is opened (`Comfort`) |
 | `accountColor`, `accountAbbr`, `accountName` | string | colour, abbreviation and label of its account (show the badge only when more than one account exists) |
 | `level` | string | protection level (conversation data when fetched, else account data) |
 | `stale` | bool | the account's background process does not run, so the row may be out of date: it stays in the list, dimmed and with a restart icon |
@@ -984,6 +985,22 @@ Commands for the interface arrive as `uiActionJson` with `action` one of `settin
 Texts: the `cmd-*`, `later-*`, `bookmarks-*`, `bookmark-*`, `snippets-*`, `quick-status-*` and
 `quick-error-*` families of `gui.ftl`; a command title `X` has its search words under
 `X-keywords`.
+
+## Comfort (`Comfort` singleton)
+
+The singleton `Comfort` (`bridge/comfort.rs`, `core/hub/comfort.rs`, `docs/comfort.md`) mirrors
+`Core::comfort_view`. `init()` is called once by `Main.qml`.
+
+| Property | Meaning |
+|---|---|
+| `recentEmojiJson` | `["emoji", ...]`, the newest first, at most 24 |
+| `mutesJson` | `[{key, account, conversation, title, accountName, untilMs, service}]`: the mutes on this computer; `untilMs` 0 is "until turned off", `service` is true when the service holds it too |
+
+Invokables: `muteChat(accountId, convId, how)` with `how` one of `1h`, `8h`, `1d`, `1w`,
+`forever`, `off`; `clearMutes()`; `markUnread(accountId, convId, unread)`; `emojiUsed(emoji)`.
+The capabilities JSON of `Messaging.capsJson` has `muteChats` and `markUnread` (what the
+service takes over; the menu says "this computer only" without them). Texts: `conversation-mute*`,
+`conversation-mark-*`, `conversation-local-only*`, `mute-*`, `message-quote*`, `emoji-cat-recent`.
 
 ## External content
 

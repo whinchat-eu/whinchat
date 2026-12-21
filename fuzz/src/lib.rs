@@ -47,6 +47,8 @@ pub mod privprefs;
 pub mod shred;
 #[path = "../../crates/whinchat-gui/src/core/tracker.rs"]
 pub mod tracker;
+#[path = "../../crates/whinchat-gui/src/core/comfort.rs"]
+pub mod comfort;
 #[path = "../../crates/whinchat-gui/src/core/settings.rs"]
 pub mod settings;
 #[path = "../../crates/whinchat-gui/src/core/update_parse.rs"]

@@ -161,7 +161,8 @@ QtObject {
     function dismissTransfer(id) { transfers = transfers.filter(t => t.id !== id) }
     function saveDraft(accountId, convId, text, pickedJson, replyTo) {
         const k = accountId + "|" + convId
-        if (text.trim() === "")
+        // Like the core: a quote alone is a draft too.
+        if (text.trim() === "" && !replyTo && JSON.parse(pickedJson || "[]").length === 0)
             delete drafts[k]
         else
             drafts[k] = { text: text, picked: JSON.parse(pickedJson || "[]"), replyTo: replyTo }

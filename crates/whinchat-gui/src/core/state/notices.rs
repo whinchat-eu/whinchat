@@ -31,7 +31,8 @@ impl State {
                 matches!(c.kind, ConversationKind::Group | ConversationKind::Channel)
             }),
             from_me: m.from_me,
-            muted: conv.is_some_and(|c| c.muted),
+            muted: conv.is_some_and(|c| c.muted)
+                || self.local_muted(&conv_key(key, &m.conversation.0)),
             viewed: self.reading(&conv_key(key, &m.conversation.0)),
             blocked: slot.state == super::AccState::Blocked,
             presence_dnd: slot.presence == Presence::DoNotDisturb,

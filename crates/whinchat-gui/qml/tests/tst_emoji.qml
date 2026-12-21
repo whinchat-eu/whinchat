@@ -15,7 +15,7 @@ Item {
 
     TestCase {
         name: "Emoji"; when: windowShown
-        function init() { App.language = "en"; App.init(); picked.clear(); picker.allowed = []; picker.category = "smileys" }
+        function init() { App.language = "en"; App.init(); Comfort.reset(); picked.clear(); picker.allowed = []; picker.category = "smileys" }
         function cleanup() { picker.close() }
 
         function test_the_list_has_categories_without_double_entries() {
@@ -79,6 +79,62 @@ Item {
             keyClick(Qt.Key_Return)
             compare(picked.signalArguments[0][0], "❤️")
         }
+        function test_a_picked_emoji_is_remembered_newest_first_without_doubles() {
+            picker.pick("\u{1F355}"); picker.pick("☕"); picker.pick("\u{1F355}")
+            compare(JSON.parse(Comfort.recentEmojiJson), ["\u{1F355}", "☕"])
+        }
+        function test_the_recent_tab_is_first_and_opens_with_the_last_emoji_on_top() {
+            picker.open()
+            tryVerify(() => picker.opened)
+            verify(!findChild(picker.contentItem, "tab-recent"), "no tab while nothing was used")
+            picker.close()
+            Comfort.emojiUsed("\u{1F355}"); Comfort.emojiUsed("☕")
+            picker.open()
+            tryVerify(() => picker.opened)
+            compare(picker.category, "recent")
+            compare(picker.tabs[0], "recent")
+            compare(picker.shown[0], "☕")
+            compare(picker.shown[1], "\u{1F355}")
+            verify(findChild(picker.contentItem, "tab-recent"))
+            verify(App.tr("emoji-cat-recent", App.revision) !== "emoji-cat-recent")
+        }
+        function test_at_most_24_are_kept() {
+            const all = Emoji.search("")
+            for (let i = 0; i < 30; i++)
+                Comfort.emojiUsed(all[i])
+            const list = JSON.parse(Comfort.recentEmojiJson)
+            compare(list.length, 24)
+            compare(list[0], all[29])
+        }
+        function test_the_recent_row_works_from_the_keyboard() {
+            Comfort.emojiUsed("\u{1F355}"); Comfort.emojiUsed("☕")
+            picker.open()
+            tryVerify(() => picker.opened)
+            keyClick(Qt.Key_Down)
+            verify(picker.grid.activeFocus)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Return)
+            compare(picked.signalArguments[0][0], "\u{1F355}")
+            compare(JSON.parse(Comfort.recentEmojiJson)[0], "\u{1F355}", "picking again moves it to the front")
+        }
+        function test_a_restricted_picker_puts_the_recent_allowed_ones_first_and_ignores_the_rest() {
+            Comfort.emojiUsed("\u{1F355}"); Comfort.emojiUsed("❤️")
+            picker.allowed = ["\u{1F44D}", "❤️"]
+            picker.open()
+            tryVerify(() => picker.opened)
+            compare(picker.shown.length, 2)
+            compare(picker.shown[0], "❤️")
+            compare(picker.shown[1], "\u{1F44D}")
+            verify(picker.shown.indexOf("\u{1F355}") < 0, "what the backend does not accept is never offered")
+        }
+        function test_a_reaction_pick_is_remembered_too() {
+            picker.allowed = ["\u{1F44D}", "❤️"]
+            picker.open()
+            tryVerify(() => picker.opened)
+            keyClick(Qt.Key_Return)
+            compare(JSON.parse(Comfort.recentEmojiJson)[0], "\u{1F44D}")
+        }
+
         function test_escape_closes_without_picking() {
             picker.open()
             tryVerify(() => picker.opened)

@@ -30,6 +30,7 @@ mod ai;
 mod cache;
 mod calendar;
 mod calendar_edit;
+mod comfort;
 mod focus;
 mod keys;
 mod messaging;
@@ -1558,6 +1559,28 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("mark_read {conversation}"));
+            Ok(())
+        })
+    }
+    fn mark_unread<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("mark_unread {conversation} {unread}"));
+            Ok(())
+        })
+    }
+    fn set_muted<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: whinchat_protocol::MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("set_muted {conversation} {mute:?}"));
             Ok(())
         })
     }

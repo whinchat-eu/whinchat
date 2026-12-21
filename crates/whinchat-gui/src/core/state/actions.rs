@@ -262,6 +262,8 @@ impl State {
                     "verification": c.device_verification,
                     "maxAttachmentBytes": c.max_attachment_bytes,
                     "reactionSet": reaction_set(&s.meta.backend),
+                    "muteChats": c.mute_chats,
+                    "markUnread": c.mark_unread,
                 }),
             );
         }

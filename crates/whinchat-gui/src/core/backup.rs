@@ -82,6 +82,8 @@ pub fn export(settings: &Settings, store: &StoreData) -> String {
     if let Some(o) = gui.as_object_mut() {
         o.remove("alarm");
         o.remove("focus");
+        // The recent emoji, the mutes and the unread marks of this computer stay here.
+        o.remove("comfort");
     }
     let v = json!({
         "format": FORMAT, "version": VERSION,
@@ -343,6 +345,7 @@ pub fn plan(
     let file_settings = Settings {
         alarm: cur_settings.alarm.clone(),
         focus: cur_settings.focus.clone(),
+        comfort: cur_settings.comfort.clone(),
         ..file.settings.clone()
     };
     let (old, new) = (cur_settings.to_value(), file_settings.to_value());
@@ -772,6 +775,19 @@ mod tests {
         let p = plan((&s, &st), &parsed, &mut counter());
         assert!(p.items.is_empty(), "{:?}", p.items);
         assert_eq!(p.store.accounts, st.accounts);
+    }
+
+    #[test]
+    fn the_comfort_lists_stay_on_this_computer_through_export_and_import() {
+        let (mut s, st) = sample();
+        s.comfort.use_emoji("☕");
+        s.comfort.set_marked_unread("corp:acct-1|c1", true);
+        let text = export(&s, &st);
+        assert!(!text.contains("comfort") && !text.contains("☕") && !text.contains("c1"));
+        // An import leaves the lists of this computer alone.
+        let parsed = parse(&text, Some("en")).unwrap();
+        let p = plan((&s, &st), &parsed, &mut counter());
+        assert_eq!(p.settings.comfort, s.comfort);
     }
 
     #[test]
