@@ -1,0 +1,606 @@
+//! Voice and video calls in the core: the state of every call, the checks that come before one
+//! starts, and the log of what happened (`docs/calls-architecture.md`).
+//!
+//! This file is the pure part (no I/O, no Qt): the book of calls with its state machine
+//! (`whinchat_protocol::calls`), the gate that refuses a call when the backend cannot or the
+//! organisation's policy does not allow it, and the in-memory log. The hub's side that talks to
+//! the backend and the media process is `hub/calls.rs`.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use whinchat_media::proto::PathKind;
+use whinchat_policy::PolicyView;
+use whinchat_protocol::{
+    Block, CallDirection, CallId, CallInfo, CallInput, CallKind, CallPeer, CallSecurity, CallState,
+    Capabilities, EndReason, InvalidTransition,
+};
+
+/// How many calls can exist at once (a call that is over leaves the book at once).
+pub const MAX_CALLS: usize = 8;
+/// How many log entries are kept in memory.
+pub const MAX_LOG: usize = 200;
+/// How many signals of a call that is still ringing are held until it is answered.
+pub const MAX_BUFFERED_SIGNALS: usize = 128;
+
+/// Where the media of a call is made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum MediaMode {
+    /// No media process: a call can be rung but never connects (`EndReason::Failed(Media)`).
+    #[default]
+    Off,
+    /// The synthetic engine in this process: no device, no network (`--demo`, tests).
+    Synthetic,
+    /// The sandboxed `whinchat-media` program at this path.
+    Process(PathBuf),
+}
+
+/// The timers of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    /// An incoming call rings this long, then it is missed.
+    pub ring: Duration,
+    /// An outgoing call rings this long, then it ends without an answer.
+    pub calling: Duration,
+    /// A call that was answered has this long to get media.
+    pub connecting: Duration,
+    /// A call that lost its route has this long to get it back.
+    pub reconnecting: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            ring: Duration::from_secs(45),
+            calling: Duration::from_secs(60),
+            connecting: Duration::from_secs(30),
+            reconnecting: Duration::from_secs(30),
+        }
+    }
+}
+
+/// How the core handles calls.
+#[derive(Clone, Debug, Default)]
+pub struct CallsConfig {
+    pub media: MediaMode,
+    pub timeouts: Timeouts,
+}
+
+/// A user action on calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallCommand {
+    /// Rings a conversation (or joins its running call).
+    Start {
+        account: String,
+        conversation: String,
+        kind: CallKind,
+    },
+    /// Answers a ringing call; `kind` is what this side sends.
+    Accept {
+        account: String,
+        call: String,
+        kind: CallKind,
+    },
+    Decline {
+        account: String,
+        call: String,
+    },
+    /// Ends a call, or cancels one that rings out.
+    Hangup {
+        account: String,
+        call: String,
+    },
+    SetMute {
+        account: String,
+        call: String,
+        muted: bool,
+    },
+    SetVideo {
+        account: String,
+        call: String,
+        enabled: bool,
+    },
+}
+
+/// Why a call is refused before it exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The backend does not offer it (`Capabilities`).
+    Unsupported,
+    /// The organisation's policy forbids it.
+    Policy,
+}
+
+impl Refusal {
+    /// What the log says about it.
+    #[must_use]
+    pub fn reason(self) -> Option<EndReason> {
+        match self {
+            Self::Policy => Some(EndReason::PolicyBlocked),
+            Self::Unsupported => None,
+        }
+    }
+}
+
+/// Whether a call of `kind` may start or be answered: the backend's abilities first (a backend
+/// without calls is not a policy matter), then the organisation's policy.
+///
+/// # Errors
+/// [`Refusal`].
+pub fn gate(caps: &Capabilities, policy: &PolicyView, kind: CallKind) -> Result<(), Refusal> {
+    if !caps.call_audio || (kind == CallKind::Video && !caps.call_video) {
+        return Err(Refusal::Unsupported);
+    }
+    if !policy.calls_allowed() || (kind == CallKind::Video && !policy.call_video_allowed()) {
+        return Err(Refusal::Policy);
+    }
+    Ok(())
+}
+
+/// How a call in the log ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogOutcome {
+    /// Nobody answered an incoming call.
+    Missed,
+    Ended(EndReason),
+}
+
+/// One line of the call log. No media, no text of the call: who, when, how it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogEntry {
+    pub account: String,
+    pub call: CallId,
+    pub conversation: String,
+    pub peer: String,
+    pub direction: CallDirection,
+    pub kind: CallKind,
+    pub outcome: LogOutcome,
+    /// When the call began (milliseconds since the Unix epoch).
+    pub started_ms: i64,
+    /// How long it carried media, in milliseconds; 0 for a call that never connected.
+    pub duration_ms: i64,
+}
+
+/// A call that exists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub account: String,
+    pub info: CallInfo,
+    pub state: CallState,
+    pub started_ms: i64,
+    /// When media first flowed.
+    pub active_ms: Option<i64>,
+    /// What the media transport reached (the media process says `TransportOnly` at most).
+    pub transport: CallSecurity,
+    /// What the backend reached or expects (end-to-end only if it says so).
+    pub backend: CallSecurity,
+    pub path: Option<PathKind>,
+    pub muted: bool,
+    pub video_on: bool,
+    pub peers: Vec<CallPeer>,
+}
+
+impl Record {
+    /// The level to show: the strongest that was really negotiated. A backend's expectation at
+    /// the start of the call (`CallInfo::security`) is not a negotiation: until the media
+    /// transport is up, only what the backend reported with `CallEvent::Security` counts, which
+    /// is why the record starts both at `None`.
+    #[must_use]
+    pub fn security(&self) -> CallSecurity {
+        self.transport.max(self.backend)
+    }
+}
+
+/// Why the book refuses to take a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookError {
+    Duplicate,
+    TooMany,
+}
+
+/// The calls that exist and the log of the calls that are over.
+#[derive(Debug, Default)]
+pub struct CallBook {
+    calls: Vec<Record>,
+    log: VecDeque<LogEntry>,
+}
+
+impl CallBook {
+    /// Adds a call in its first state.
+    ///
+    /// # Errors
+    /// [`BookError`].
+    pub fn insert(&mut self, account: &str, info: CallInfo, now_ms: i64) -> Result<(), BookError> {
+        if self.get(account, &info.id).is_some() {
+            return Err(BookError::Duplicate);
+        }
+        if self.calls.len() >= MAX_CALLS {
+            return Err(BookError::TooMany);
+        }
+        let state = CallState::initial(info.direction);
+        self.calls.push(Record {
+            account: account.to_string(),
+            video_on: info.kind == CallKind::Video,
+            state,
+            started_ms: now_ms,
+            active_ms: None,
+            transport: CallSecurity::None,
+            backend: CallSecurity::None,
+            path: None,
+            muted: false,
+            peers: Vec::new(),
+            info,
+        });
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn get(&self, account: &str, call: &CallId) -> Option<&Record> {
+        self.calls
+            .iter()
+            .find(|r| r.account == account && &r.info.id == call)
+    }
+
+    pub fn get_mut(&mut self, account: &str, call: &CallId) -> Option<&mut Record> {
+        self.calls
+            .iter_mut()
+            .find(|r| r.account == account && &r.info.id == call)
+    }
+
+    #[must_use]
+    pub fn calls(&self) -> &[Record] {
+        &self.calls
+    }
+
+    #[must_use]
+    pub fn log(&self) -> &VecDeque<LogEntry> {
+        &self.log
+    }
+
+    /// Moves a call by one input. A call that reaches an end leaves the book and enters the log
+    /// (the entry is returned). `None` when there is no such call or the input does not apply.
+    pub fn apply(
+        &mut self,
+        account: &str,
+        call: &CallId,
+        input: CallInput,
+        now_ms: i64,
+    ) -> Result<Applied, ApplyError> {
+        let pos = self
+            .calls
+            .iter()
+            .position(|r| r.account == account && &r.info.id == call)
+            .ok_or(ApplyError::Unknown)?;
+        let next = self.calls[pos]
+            .state
+            .apply(input)
+            .map_err(ApplyError::Invalid)?;
+        let rec = &mut self.calls[pos];
+        rec.state = next;
+        if next == CallState::Active && rec.active_ms.is_none() {
+            rec.active_ms = Some(now_ms);
+        }
+        if !next.is_terminal() {
+            return Ok(Applied {
+                state: next,
+                logged: None,
+            });
+        }
+        let rec = self.calls.remove(pos);
+        let entry = LogEntry {
+            account: rec.account,
+            call: rec.info.id,
+            conversation: rec.info.conversation.0,
+            peer: rec.info.peer,
+            direction: rec.info.direction,
+            kind: rec.info.kind,
+            outcome: match next {
+                CallState::Ended(r) => LogOutcome::Ended(r),
+                _ => LogOutcome::Missed,
+            },
+            started_ms: rec.started_ms,
+            duration_ms: rec.active_ms.map_or(0, |a| (now_ms - a).max(0)),
+        };
+        self.push_log(entry.clone());
+        Ok(Applied {
+            state: next,
+            logged: Some(entry),
+        })
+    }
+
+    /// Writes a line for a call that never existed (a start the policy refused).
+    pub fn log_refused(&mut self, entry: LogEntry) {
+        self.push_log(entry);
+    }
+
+    fn push_log(&mut self, entry: LogEntry) {
+        self.log.push_front(entry);
+        self.log.truncate(MAX_LOG);
+    }
+
+    /// Forgets the log (the panic lock and sign-out do).
+    pub fn clear_log(&mut self) {
+        self.log.clear();
+    }
+
+    /// The calls of one account (for sign-out and block).
+    #[must_use]
+    pub fn of_account(&self, account: &str) -> Vec<CallId> {
+        self.calls
+            .iter()
+            .filter(|r| r.account == account)
+            .map(|r| r.info.id.clone())
+            .collect()
+    }
+}
+
+/// What [`CallBook::apply`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub state: CallState,
+    /// The log line, when the call ended.
+    pub logged: Option<LogEntry>,
+}
+
+/// Why [`CallBook::apply`] did nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyError {
+    Unknown,
+    Invalid(InvalidTransition),
+}
+
+/// The input a media-process refusal stands for.
+#[must_use]
+pub fn block_of(reason: Block) -> CallInput {
+    CallInput::Blocked(reason)
+}
+
+// ---- what the interface reads ----
+
+/// A call as the interface shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallRow {
+    pub account: String,
+    pub call: String,
+    pub conversation: String,
+    pub peer: String,
+    pub direction: CallDirection,
+    pub kind: CallKind,
+    pub state: CallState,
+    /// The level that was negotiated; the lock of the call shows this and nothing else.
+    pub security: CallSecurity,
+    pub group: bool,
+    /// Whether the media goes straight to the peer (the peer sees this device's address).
+    pub direct_path: bool,
+    pub muted: bool,
+    pub video_on: bool,
+    pub peers: Vec<CallPeer>,
+    pub started_ms: i64,
+}
+
+/// What the interface reads about calls.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CallsView {
+    /// Changes with every change of `calls` and `log`.
+    pub revision: i32,
+    pub calls: Vec<CallRow>,
+    /// Newest first.
+    pub log: Vec<LogEntry>,
+}
+
+impl From<&Record> for CallRow {
+    fn from(r: &Record) -> Self {
+        Self {
+            account: r.account.clone(),
+            call: r.info.id.0.clone(),
+            conversation: r.info.conversation.0.clone(),
+            peer: r.info.peer.clone(),
+            direction: r.info.direction,
+            kind: r.info.kind,
+            state: r.state,
+            security: r.security(),
+            group: r.info.group,
+            direct_path: r.path == Some(PathKind::Direct),
+            muted: r.muted,
+            video_on: r.video_on,
+            peers: r.peers.clone(),
+            started_ms: r.started_ms,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use whinchat_protocol::ConversationId;
+
+    fn info(id: &str, direction: CallDirection, kind: CallKind) -> CallInfo {
+        CallInfo {
+            id: CallId(id.into()),
+            conversation: ConversationId("c1".into()),
+            direction,
+            kind,
+            peer: "Demo Bravo".into(),
+            group: false,
+            // What the backend hopes for is no negotiation.
+            security: CallSecurity::EndToEnd,
+        }
+    }
+
+    fn caps(audio: bool, video: bool) -> Capabilities {
+        Capabilities {
+            call_audio: audio,
+            call_video: video,
+            ..Capabilities::default()
+        }
+    }
+
+    #[test]
+    fn the_gate_asks_the_backend_first_and_then_the_policy() {
+        let open = PolicyView::none();
+        assert_eq!(
+            gate(&caps(false, false), &open, CallKind::Audio),
+            Err(Refusal::Unsupported)
+        );
+        assert_eq!(
+            gate(&caps(true, false), &open, CallKind::Video),
+            Err(Refusal::Unsupported)
+        );
+        assert_eq!(gate(&caps(true, false), &open, CallKind::Audio), Ok(()));
+        assert_eq!(gate(&caps(true, true), &open, CallKind::Video), Ok(()));
+        let policy = |text: &str| {
+            let (l, _) = whinchat_policy::parse(&format!("policy_version = 1\n{text}")).unwrap();
+            PolicyView::from(whinchat_policy::Policy::merge(
+                &[("10-x.toml".into(), l)],
+                Vec::new(),
+                Vec::new(),
+            ))
+        };
+        let no_calls = policy("calls = \"forbidden\"");
+        assert_eq!(
+            gate(&caps(true, true), &no_calls, CallKind::Audio),
+            Err(Refusal::Policy)
+        );
+        let no_video = policy("call_video = \"forbidden\"");
+        assert_eq!(gate(&caps(true, true), &no_video, CallKind::Audio), Ok(()));
+        assert_eq!(
+            gate(&caps(true, true), &no_video, CallKind::Video),
+            Err(Refusal::Policy)
+        );
+        // A policy never makes up for a backend that cannot.
+        assert_eq!(
+            gate(&caps(false, false), &no_calls, CallKind::Audio),
+            Err(Refusal::Unsupported)
+        );
+        assert_eq!(Refusal::Policy.reason(), Some(EndReason::PolicyBlocked));
+        assert_eq!(Refusal::Unsupported.reason(), None);
+    }
+
+    #[test]
+    fn a_call_runs_through_the_book_and_lands_in_the_log() {
+        let mut b = CallBook::default();
+        let id = CallId("k1".into());
+        b.insert(
+            "a",
+            info("k1", CallDirection::Outgoing, CallKind::Audio),
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(b.get("a", &id).unwrap().state, CallState::Calling);
+        // The backend's hope is not what is shown.
+        assert_eq!(b.get("a", &id).unwrap().security(), CallSecurity::None);
+        for (input, at, want) in [
+            (
+                CallInput::Remote(whinchat_protocol::RemoteEvent::Accepted),
+                2_000,
+                CallState::Connecting,
+            ),
+            (CallInput::MediaUp, 3_000, CallState::Active),
+            (CallInput::MediaLost, 5_000, CallState::Reconnecting),
+            (CallInput::MediaUp, 6_000, CallState::Active),
+        ] {
+            assert_eq!(b.apply("a", &id, input, at).unwrap().state, want);
+        }
+        assert!(b.log().is_empty());
+        let done = b.apply("a", &id, CallInput::Hangup, 13_000).unwrap();
+        assert_eq!(done.state, CallState::Ended(EndReason::Hangup));
+        let entry = done.logged.unwrap();
+        assert_eq!(entry.outcome, LogOutcome::Ended(EndReason::Hangup));
+        // Active since 3 s, ended at 13 s.
+        assert_eq!((entry.started_ms, entry.duration_ms), (1_000, 10_000));
+        assert!(b.calls().is_empty());
+        assert_eq!(b.log().len(), 1);
+        // It is gone: another input finds nothing.
+        assert_eq!(
+            b.apply("a", &id, CallInput::Hangup, 14_000),
+            Err(ApplyError::Unknown)
+        );
+    }
+
+    #[test]
+    fn an_unanswered_incoming_call_is_logged_as_missed() {
+        let mut b = CallBook::default();
+        let id = CallId("k2".into());
+        b.insert(
+            "a",
+            info("k2", CallDirection::Incoming, CallKind::Video),
+            10,
+        )
+        .unwrap();
+        assert_eq!(
+            b.apply("a", &id, CallInput::Hangup, 20),
+            Err(ApplyError::Invalid(InvalidTransition {
+                from: CallState::Ringing,
+                input: CallInput::Hangup
+            })),
+            "a ringing call is declined, not hung up"
+        );
+        let done = b.apply("a", &id, CallInput::TimedOut, 45_010).unwrap();
+        assert_eq!(done.state, CallState::Missed);
+        let e = done.logged.unwrap();
+        assert_eq!((e.outcome, e.duration_ms), (LogOutcome::Missed, 0));
+        assert_eq!(
+            (e.direction, e.kind),
+            (CallDirection::Incoming, CallKind::Video)
+        );
+    }
+
+    #[test]
+    fn the_book_is_bounded_and_refuses_a_second_call_with_the_same_id() {
+        let mut b = CallBook::default();
+        b.insert("a", info("k", CallDirection::Outgoing, CallKind::Audio), 0)
+            .unwrap();
+        assert_eq!(
+            b.insert("a", info("k", CallDirection::Outgoing, CallKind::Audio), 0),
+            Err(BookError::Duplicate)
+        );
+        // The same id of another account is another call.
+        b.insert("b", info("k", CallDirection::Outgoing, CallKind::Audio), 0)
+            .unwrap();
+        for i in 0..MAX_CALLS - 2 {
+            b.insert(
+                "a",
+                info(&format!("x{i}"), CallDirection::Incoming, CallKind::Audio),
+                0,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            b.insert(
+                "a",
+                info("over", CallDirection::Incoming, CallKind::Audio),
+                0
+            ),
+            Err(BookError::TooMany)
+        );
+    }
+
+    #[test]
+    fn the_log_keeps_the_newest_and_is_bounded() {
+        let mut b = CallBook::default();
+        for i in 0..MAX_LOG + 20 {
+            let id = format!("k{i}");
+            b.insert("a", info(&id, CallDirection::Incoming, CallKind::Audio), 0)
+                .unwrap();
+            b.apply("a", &CallId(id), CallInput::Decline, 1).unwrap();
+        }
+        assert_eq!(b.log().len(), MAX_LOG);
+        assert_eq!(b.log()[0].call.0, format!("k{}", MAX_LOG + 19));
+        b.clear_log();
+        assert!(b.log().is_empty());
+    }
+
+    #[test]
+    fn what_the_backend_expects_is_not_what_the_call_shows() {
+        let mut b = CallBook::default();
+        let id = CallId("k".into());
+        b.insert("a", info("k", CallDirection::Outgoing, CallKind::Audio), 0)
+            .unwrap();
+        let r = b.get_mut("a", &id).unwrap();
+        r.transport = CallSecurity::TransportOnly;
+        assert_eq!(r.security(), CallSecurity::TransportOnly);
+        r.backend = CallSecurity::EndToEnd;
+        assert_eq!(CallRow::from(&*r).security, CallSecurity::EndToEnd);
+    }
+}

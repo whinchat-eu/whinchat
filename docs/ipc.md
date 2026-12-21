@@ -106,7 +106,7 @@ u32 big-endian length (1 ..= 4 MiB) | postcard-encoded Frame
   (`MAX_FRAME_BYTES`) ends the connection.
 - The codec is `postcard` (MIT or Apache-2.0): compact and deterministic. It is
   not self-describing, so every change of a wire type, including a type of
-  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 8; version 8 added the field `hint` to `SignInPrompt` (Telegram's two-step password hint), the field `format` (`Option<Document>`, the formatted text, see `docs/formatting.md`) to `OutgoingMessage`, the request `EditMessageWith` (an edit that carries an `OutgoingMessage`), the conversation features (`Message` got `mentions_me`, `thread_root` and `poll`; the types `Poll`, `PollOption` and `NewPoll`; the events `PinsChanged` and `PollChanged`; the requests `PinMessage`, `UnpinMessage`, `ListPinned` (answered like `Messages`), `CreatePoll`, `VotePoll`, `ClosePoll` and `SendInThread`), appended the requests `MarkUnread` and `SetMuted` (with the type `MuteSetting`), `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy` and `JoinSpaceRoom` and the responses `SsoOptions`, `Spaces` and `SpaceRooms`, and the optional `voice` field (type `VoiceMeta`: length and waveform) to `AttachmentUpload` (always present in the frame, postcard is not self-describing); version 7 added the new capability fields `rich_text` (type `RichText`), `threads`, `polls`, `pins`, `mute_chats`, `mark_unread`, `voice_messages`, `spaces` and `sso_sign_in`; version 6 added `ListMembers`, `KeyBackupState`, `EnableKeyBackup` and `RestoreKeyBackup` with the responses `Members`, `KeyBackupState` and `RecoveryKey`; version 5 is the secret broker: the host has no session bus and gets a second inherited descriptor, `--secret-fd`, with a protocol of its own, below; the frames themselves are unchanged. Version 4 added the stepwise sign-in `ContinueSignIn`, answered with `SignInPrompt` or `Account`; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
+  `whinchat-protocol`, needs a new `WIRE_VERSION` (currently 8; version 8 added the calls (`Capabilities::call_audio`, `call_video`, `call_screen_share`, `call_group` and `call_security`; the type `CallSecurity` and the call types of `whinchat_protocol::calls`; `Event::Call`; appended the requests `StartCall`, `AcceptCall`, `DeclineCall`, `Hangup`, `SendCallSignal` and `CallIceServers` and the responses `CallInfo` and `IceServers`), the field `hint` to `SignInPrompt` (Telegram's two-step password hint), the field `format` (`Option<Document>`, the formatted text, see `docs/formatting.md`) to `OutgoingMessage`, the request `EditMessageWith` (an edit that carries an `OutgoingMessage`), the conversation features (`Message` got `mentions_me`, `thread_root` and `poll`; the types `Poll`, `PollOption` and `NewPoll`; the events `PinsChanged` and `PollChanged`; the requests `PinMessage`, `UnpinMessage`, `ListPinned` (answered like `Messages`), `CreatePoll`, `VotePoll`, `ClosePoll` and `SendInThread`), appended the requests `MarkUnread` and `SetMuted` (with the type `MuteSetting`), `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy` and `JoinSpaceRoom` and the responses `SsoOptions`, `Spaces` and `SpaceRooms`, and the optional `voice` field (type `VoiceMeta`: length and waveform) to `AttachmentUpload` (always present in the frame, postcard is not self-describing); version 7 added the new capability fields `rich_text` (type `RichText`), `threads`, `polls`, `pins`, `mute_chats`, `mark_unread`, `voice_messages`, `spaces` and `sso_sign_in`; version 6 added `ListMembers`, `KeyBackupState`, `EnableKeyBackup` and `RestoreKeyBackup` with the responses `Members`, `KeyBackupState` and `RecoveryKey`; version 5 is the secret broker: the host has no session bus and gets a second inherited descriptor, `--secret-fd`, with a protocol of its own, below; the frames themselves are unchanged. Version 4 added the stepwise sign-in `ContinueSignIn`, answered with `SignInPrompt` or `Account`; version 3 added password sign-in and the emoji verification: the requests `SignInWithPassword`, `StartVerification`, `AcceptVerification`, `VerificationEmojis`, `ConfirmVerification` and `CancelVerification`, the response `VerificationEmojis` and `Event::Verification`). The handshake
   refuses a peer with another version instead of misreading it.
 - Decoders are total: hostile input gives a `WireError`, never a panic, and
   memory is bounded by the frame limit (a claimed list length is not trusted:
@@ -495,6 +495,27 @@ between runs is as large as the difference: one account has no leak to lose).
 What the leak cost is per instance: creating 3000 instances that each use the
 guard and the unread tracker grew the process by 110 MiB before (about 37 KiB
 for each instance) and by 0.3 MiB after.
+
+## Calls over the wire and the media pipe
+
+Calls add six requests, two responses and one event to the wire (appended at the end of the
+enums, version 8 as above): `StartCall { account, conversation, kind }` is answered with
+`CallInfo`, `AcceptCall`, `DeclineCall`, `Hangup` and `SendCallSignal { account, call, peer,
+signal }` with `Ok` (an empty `peer` is the one other side of a 1:1 call), `CallIceServers` with
+`IceServers`. Everything the other side does arrives as `Event::Call(CallEvent)`. A backend
+that does not offer calls answers `Unsupported`. `Frame::check` bounds the strings of a call
+(identifiers and names 512 bytes, a signal 64 KiB, at most 8 ICE servers with 8 addresses each)
+and counts the lists inside for `MAX_NESTED_ITEMS`; `IceServer`'s `Debug` never prints a credential.
+
+The media process (`whinchat-media`) has a pipe of its own, between the interface and a process
+without files or network. It is not the backend wire: the frame is a `u32` big-endian length
+(1 ..= `MAX_FRAME_BYTES`, the largest 1080p I420 frame plus 64 KiB), then a postcard
+`Command` (to the process) or `Event` (from it); the process says `Ready { protocol, sandbox }`
+first (protocol 1). Every message has a `validate()` that checks shapes and limits, a
+message with trailing bytes is refused, and the SDP and candidate strings of the peer are
+re-parsed and re-written by a validator before an engine sees them. The full list of messages
+and the reasoning are in `docs/calls-architecture.md`; the fuzz targets are `media_ipc` and
+`media_sdp`.
 
 ## Tests
 

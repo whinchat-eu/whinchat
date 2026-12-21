@@ -15,7 +15,9 @@ const S: SessionId = SessionId(1);
 const FP: &str = "a=fingerprint:sha-256 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF";
 
 fn dir(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fuzz/seeds")
+        .join(name)
 }
 
 fn commands() -> Vec<(&'static str, Command)> {
@@ -61,9 +63,7 @@ fn commands() -> Vec<(&'static str, Command)> {
                 frame: MediaFrame {
                     track: Track::Audio,
                     pts_us: 20_000,
-                    data: FrameData::Audio {
-                        pcm: vec![0; 1920],
-                    },
+                    data: FrameData::Audio { pcm: vec![0; 1920] },
                 },
             },
         ),
@@ -76,7 +76,13 @@ fn commands() -> Vec<(&'static str, Command)> {
                 data: vec![0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42],
             },
         ),
-        ("set_mute", Command::SetMute { session: S, muted: true }),
+        (
+            "set_mute",
+            Command::SetMute {
+                session: S,
+                muted: true,
+            },
+        ),
         ("shutdown", Command::Shutdown),
     ]
 }

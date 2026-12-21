@@ -125,7 +125,12 @@ impl Policy {
                 "pgp_network",
                 &mut p.sources,
             );
-            or(l.calls_forbidden, &mut p.calls_forbidden, "calls", &mut p.sources);
+            or(
+                l.calls_forbidden,
+                &mut p.calls_forbidden,
+                "calls",
+                &mut p.sources,
+            );
             or(
                 l.call_video_forbidden,
                 &mut p.call_video_forbidden,

@@ -15,6 +15,10 @@ mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
+#[allow(dead_code, reason = "the call interface builds on this")]
+pub mod calls;
+#[allow(unused_imports, reason = "the call interface builds on this")]
+pub use calls::{CallCommand, CallsView};
 mod comfort;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
@@ -343,6 +347,9 @@ pub enum Command {
     Window(WindowCommand),
     /// The "@ me" list, pinned messages, threads and polls, see [`ConvoCommand`].
     Convo(ConvoCommand),
+    /// Voice and video calls, see [`CallCommand`].
+    #[allow(dead_code, reason = "sent by the call interface")]
+    Call(CallCommand),
 }
 
 /// A user action of the comfort features (see `core::comfort`, `docs/comfort.md`).
@@ -1356,6 +1363,8 @@ pub struct CoreConfig {
     pub crash_reports: Option<Arc<crashreport::CrashService>>,
     /// Plug-in points of the local AI features; `None` is a real run (tests hand in fakes).
     pub ai: Option<AiConfig>,
+    /// Where the media of calls is made (default: nowhere, a call cannot connect) and the timers.
+    pub calls: calls::CallsConfig,
 }
 
 /// See [`CoreConfig::staging`].

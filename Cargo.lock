@@ -7153,6 +7153,7 @@ dependencies = [
  "whinchat-crashreport",
  "whinchat-ipc",
  "whinchat-keyring",
+ "whinchat-media",
  "whinchat-pgp",
  "whinchat-plugin-net",
  "whinchat-plugins",

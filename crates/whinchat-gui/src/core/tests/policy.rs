@@ -9,7 +9,7 @@ use whinchat_policy::{PolicyView, Trust};
 use super::*;
 
 /// The policy of the files `(name, text)`, owned by the running user.
-fn policy_of(dir: &std::path::Path, files: &[(&str, &str)]) -> PolicyView {
+pub(super) fn policy_of(dir: &std::path::Path, files: &[(&str, &str)]) -> PolicyView {
     let d = dir.join("policy.d");
     std::fs::create_dir_all(&d).unwrap();
     std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();

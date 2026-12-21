@@ -287,10 +287,22 @@ impl State {
                     "muteChats": c.mute_chats,
                     "markUnread": c.mark_unread,
                     "threads": c.threads, "pins": c.pins, "polls": c.polls,
+                    "callAudio": c.call_audio, "callVideo": c.call_video,
+                    "callScreenShare": c.call_screen_share, "callGroup": c.call_group,
+                    "callSecurity": call_security_name(c.call_security),
                 }),
             );
         }
         Value::Object(out).to_string()
+    }
+}
+
+/// The protection a backend's calls can reach, for QML.
+fn call_security_name(s: whinchat_protocol::CallSecurity) -> &'static str {
+    match s {
+        whinchat_protocol::CallSecurity::EndToEnd => "end_to_end",
+        whinchat_protocol::CallSecurity::TransportOnly => "transport",
+        _ => "none",
     }
 }
 

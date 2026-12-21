@@ -670,3 +670,19 @@ fn closing_a_session_forgets_it() {
     server.handle(Command::Shutdown, t0);
     assert!(server.is_shutdown());
 }
+
+#[test]
+fn the_sample_sdp_and_candidate_pass_the_validators() {
+    use whinchat_media::proto::SdpKind;
+    use whinchat_media::sdp::{validate_candidate, validate_sdp};
+    use whinchat_media::synthetic::{SAMPLE_CANDIDATE, sample_sdp};
+    for kind in [SdpKind::Offer, SdpKind::Answer] {
+        for video in [false, true] {
+            assert!(
+                validate_sdp(&sample_sdp(kind, video)).is_ok(),
+                "{kind:?} {video}"
+            );
+        }
+    }
+    assert!(validate_candidate(SAMPLE_CANDIDATE).is_ok());
+}

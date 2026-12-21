@@ -121,41 +121,7 @@ impl SyntheticEngine {
     }
 
     fn sdp(s: &Sess, kind: SdpKind) -> String {
-        let setup = if kind == SdpKind::Offer {
-            "actpass"
-        } else {
-            "active"
-        };
-        let mut lines = vec![
-            "v=0".to_string(),
-            "o=- 1 1 IN IP4 192.0.2.1".into(),
-            "s=-".into(),
-            "t=0 0".into(),
-            format!("a=fingerprint:sha-256 {FINGERPRINT}"),
-            format!("a=setup:{setup}"),
-            "a=ice-ufrag:synt".into(),
-            "a=ice-pwd:syntheticsyntheticsynth".into(),
-            "a=group:BUNDLE 0".into(),
-            "m=audio 9 UDP/TLS/RTP/SAVPF 111".into(),
-            "c=IN IP4 0.0.0.0".into(),
-            "a=mid:0".into(),
-            "a=sendrecv".into(),
-            "a=rtcp-mux".into(),
-            "a=rtpmap:111 opus/48000/2".into(),
-        ];
-        if s.wants_video() {
-            lines[8] = "a=group:BUNDLE 0 1".into();
-            lines.extend([
-                "m=video 9 UDP/TLS/RTP/SAVPF 96".to_string(),
-                "c=IN IP4 0.0.0.0".into(),
-                "a=mid:1".into(),
-                "a=sendrecv".into(),
-                "a=rtcp-mux".into(),
-                "a=rtpmap:96 VP8/90000".into(),
-            ]);
-        }
-        lines.push(String::new());
-        lines.join("\r\n")
+        sample_sdp(kind, s.wants_video())
     }
 
     /// The candidates a session gathers, in the order a real agent finds them, within its policy.
@@ -496,6 +462,50 @@ impl MediaEngine for SyntheticEngine {
         self.out.pop_front()
     }
 }
+
+/// An SDP the validator accepts, as the synthetic engine writes it: for the demo backend, which
+/// plays a peer, and for tests. Documentation addresses only.
+#[must_use]
+pub fn sample_sdp(kind: SdpKind, video: bool) -> String {
+    let setup = if kind == SdpKind::Offer {
+        "actpass"
+    } else {
+        "active"
+    };
+    let mut lines = vec![
+        "v=0".to_string(),
+        "o=- 1 1 IN IP4 192.0.2.1".into(),
+        "s=-".into(),
+        "t=0 0".into(),
+        format!("a=fingerprint:sha-256 {FINGERPRINT}"),
+        format!("a=setup:{setup}"),
+        "a=ice-ufrag:synt".into(),
+        "a=ice-pwd:syntheticsyntheticsynth".into(),
+        "a=group:BUNDLE 0".into(),
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111".into(),
+        "c=IN IP4 0.0.0.0".into(),
+        "a=mid:0".into(),
+        "a=sendrecv".into(),
+        "a=rtcp-mux".into(),
+        "a=rtpmap:111 opus/48000/2".into(),
+    ];
+    if video {
+        lines[8] = "a=group:BUNDLE 0 1".into();
+        lines.extend([
+            "m=video 9 UDP/TLS/RTP/SAVPF 96".to_string(),
+            "c=IN IP4 0.0.0.0".into(),
+            "a=mid:1".into(),
+            "a=sendrecv".into(),
+            "a=rtcp-mux".into(),
+            "a=rtpmap:96 VP8/90000".into(),
+        ]);
+    }
+    lines.push(String::new());
+    lines.join("\r\n")
+}
+
+/// A host candidate line the validator accepts (a documentation address).
+pub const SAMPLE_CANDIDATE: &str = "candidate:9 1 udp 2130706431 192.0.2.77 51000 typ host";
 
 /// The type of a candidate line, for tests that check what an engine offered.
 #[must_use]
