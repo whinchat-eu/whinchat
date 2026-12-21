@@ -26,6 +26,11 @@ bundled Mozilla list (`webpki-root-certs`) is in the dependency tree for
 other platforms only and is not compiled on Linux (`deny.toml` has a
 licence exception for it, CDLA-Permissive-2.0).
 
+Roots of an organisation that are not in the system store can be added in
+Settings, Network; they are added to the system's roots and checks stay on.
+A proxy is used with `CONNECT`, so TLS stays end to end. See
+[enterprise.md](enterprise.md).
+
 ## What a connection negotiated
 
 `SecurityInfo` comes from the real connections, not from a probe of its own.

@@ -43,6 +43,20 @@ Item {
             verify(rows(s[1]).indexOf("Method=Unknown") >= 0)
             verify(rows(s[1]).indexOf("Verification of the other side=Not verified") >= 0)
         }
+        function test_network_settings_are_named_only_when_set() {
+            dlg.details = { level: "encrypted", known: true,
+                transport: { secure: true, tlsVersion: "TLS 1.3", keyExchange: "X25519", postQuantum: false, host: "" },
+                e2e: null, policy: {}, network: { ownAuthorities: 0, proxy: "off" } }
+            compare(dlg.sections.length, 1, "nothing set, no block")
+            dlg.details = { level: "encrypted", known: true,
+                transport: { secure: true, tlsVersion: "TLS 1.3", keyExchange: "X25519", postQuantum: false, host: "" },
+                e2e: null, policy: {}, network: { ownAuthorities: 2, proxy: "manual" } }
+            const s = dlg.sections
+            compare(s.length, 2)
+            compare(s[1].title, "Network settings")
+            verify(rows(s[1]).indexOf("Additional certificate authorities=2") >= 0)
+            verify(rows(s[1]).indexOf("Proxy=Set in Whinchat") >= 0)
+        }
         function test_nothing_reported() {
             dlg.details = Util.parseObject(App.securityDetails("talk:delta", ""))
             compare(dlg.level, "unknown")

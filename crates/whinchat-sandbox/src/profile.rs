@@ -418,6 +418,38 @@ mod tests {
         }
     }
 
+    /// A proxy set in Whinchat (not in the environment) reaches the profile through
+    /// `extra_ports`. The ports are plain Landlock net rules (ABI 4 and later), so this
+    /// does not depend on anything newer than the CI kernel has.
+    #[test]
+    fn a_proxy_port_from_the_settings_is_allowed_without_any_environment() {
+        let env = env_of(&[]);
+        let p = Profile::for_host(
+            &HostSetup {
+                backend: "matrix".into(),
+                server: Some("https://matrix.example.invalid".into()),
+                extra_ports: vec![3128],
+                profile: "acc1".into(),
+                ..HostSetup::default()
+            },
+            &env,
+        )
+        .unwrap();
+        assert_eq!(p.net, NetPolicy::ConnectPorts(vec![53, 443, 3128]));
+        // Without the setting the port is not there.
+        let q = Profile::for_host(
+            &HostSetup {
+                backend: "matrix".into(),
+                server: Some("https://matrix.example.invalid".into()),
+                profile: "acc1".into(),
+                ..HostSetup::default()
+            },
+            &env,
+        )
+        .unwrap();
+        assert_eq!(q.net, NetPolicy::ConnectPorts(vec![53, 443]));
+    }
+
     #[test]
     fn host_profile_collects_the_accounts_own_folders_and_ports() {
         let tmp = std::env::temp_dir().join(format!("whinchat-sbx-profile-{}", std::process::id()));

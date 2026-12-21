@@ -25,8 +25,9 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family keybackup-state- idle checking unknown disabled enabled incomplete
   family keybackup-working- checking enabling restoring
   family security-verification- not-applicable unverified verified unknown
+  family security-proxy- environment manual blocked
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications security privacy cache plugins backup connections
+  family settings-page- general accounts areas notifications security privacy cache plugins network policy support backup connections
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
@@ -50,6 +51,10 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family calendar-confirm- create update delete
   family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
+  family policy-setting- require-quantum-safe plugins-enabled check-updates load-external-on-click notification-hide-content
+  family policy-rule- backends servers-talk servers-matrix max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network strict-on-error
+  family net-proxy-mode- system direct manual
+  family net-error- ca-empty ca-too-big ca-too-many ca-private-key ca-invalid proxy-url proxy-extra proxy-https proxy-no-proxy proxy-user proxy-password write no-keyring
   family plugin-perm- log http-get
   family plugin-grant- log http
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off

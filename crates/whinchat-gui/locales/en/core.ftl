@@ -41,3 +41,10 @@ attach-error-save = The file could not be saved. Check the free space and the fo
 attach-error-refused-up = The service refused this file. It may be too big or of a type that is not allowed.
 attach-error-refused-down = The service did not hand out this file. It may be too big.
 attach-error-off = Files are switched off for this account.
+
+error-policy-backend = Your organisation does not allow this kind of account.
+error-policy-server = Your organisation does not allow this server.
+error-policy-locked = This setting is managed by your organisation.
+error-policy-plugins = Your organisation does not allow plugins.
+error-policy-strict = Your organisation's policy has an error. No accounts can be added until it is fixed.
+error-policy-quantum = Your organisation requires quantum-safe connections, and this service cannot make one.

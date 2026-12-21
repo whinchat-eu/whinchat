@@ -248,9 +248,12 @@ pub fn pem_to_der(pem: &[u8]) -> Option<Vec<u8>> {
 /// certificate, no ALPN.
 pub fn client_config(extra_roots: &[Vec<u8>]) -> Result<Arc<ClientConfig>, String> {
     let provider = provider();
+    // (The roots of the own CA setting come with every client, besides the caller's.)
     let roots = extra_roots
         .iter()
-        .map(|d| CertificateDer::from(d.clone()))
+        .cloned()
+        .chain(netconf::extra_roots())
+        .map(CertificateDer::from)
         .collect::<Vec<_>>();
     let verifier: Arc<dyn ServerCertVerifier> = Arc::new(
         Verifier::new_with_extra_roots(roots, Arc::clone(&provider))
@@ -266,8 +269,12 @@ pub fn client_config(extra_roots: &[Vec<u8>]) -> Result<Arc<ClientConfig>, Strin
     Ok(Arc::new(config))
 }
 
+pub mod netconf;
+
 #[cfg(feature = "test-server")]
 pub mod test_server;
 
+#[cfg(test)]
+mod netconf_tests;
 #[cfg(test)]
 mod tests;

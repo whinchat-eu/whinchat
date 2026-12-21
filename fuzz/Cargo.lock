@@ -5210,7 +5210,9 @@ dependencies = [
  "whinchat-plugin-host",
  "whinchat-plugin-net",
  "whinchat-plugins",
+ "whinchat-policy",
  "whinchat-protocol",
+ "whinchat-tls",
  "zeroize",
 ]
 
@@ -5263,6 +5265,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "whinchat-policy"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "libc",
+ "toml",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "whinchat-protocol"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -5297,9 +5309,12 @@ dependencies = [
 name = "whinchat-tls"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "base64 0.23.1",
  "rustls",
  "rustls-platform-verifier",
+ "sha2 0.11.3",
  "tokio",
+ "url",
 ]
 
 [[package]]

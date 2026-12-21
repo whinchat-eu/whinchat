@@ -120,8 +120,16 @@ Item {
                         Layout.fillWidth: true
                         title: App.tr("cache-retention", App.revision)
                         current: card.stats ? card.stats.retention : "30d"
-                        choices: ["off", "7d", "30d", "1y", "forever"].map(v => ({ value: v, label: App.tr("cache-retention-" + v, App.revision) }))
+                        choices: (root.cache.retentions || ["off", "7d", "30d", "1y", "forever"]).map(v => ({ value: v, label: App.tr("cache-retention-" + v, App.revision) }))
                         onPicked: v => App.setCacheRetention(card.model.accountId, v)
+                    }
+                    Txt {
+                        objectName: "retentionLimit"
+                        visible: (root.cache.retentions || []).length > 0 && root.cache.retentions.length < 5
+                        text: App.tr("cache-policy-limit", App.revision)
+                        color: Theme.muted
+                        font.pixelSize: Theme.fontSmall
+                        Layout.fillWidth: true
                     }
                     Txt {
                         text: App.tr("cache-retention-hint", App.revision)

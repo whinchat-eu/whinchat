@@ -23,7 +23,10 @@ use whinchat_protocol::{
 mod calendar;
 mod keys;
 mod messaging;
+mod net;
 mod notifications;
+mod policy;
+mod support;
 
 use super::backup::{self, Backup, Parsed};
 use super::process::{Control, Phase, SandboxStatus};
@@ -176,6 +179,10 @@ struct Inner {
     drafts: Arc<super::vault::Drafts>,
     /// The calendar view, the mirroring engine and what they show.
     cal: calendar::Cal,
+    /// What the organisation allows and fixes.
+    policy: whinchat_policy::PolicyView,
+    /// Own authorities and the proxy.
+    net: net::Net,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -345,10 +352,18 @@ impl Inner {
                 s.notification_hide_content,
             )
         });
+        // A setting the organisation fixes is not written: the file keeps the person's choice.
+        let p = self.policy.clone();
         self.save_settings(|f| {
-            f.require_quantum_safe = q;
-            f.load_external_on_click = e;
-            f.notification_hide_content = n;
+            if p.forced("require_quantum_safe").is_none() {
+                f.require_quantum_safe = q;
+            }
+            if p.forced("load_external_on_click").is_none() {
+                f.load_external_on_click = e;
+            }
+            if p.forced("notification_hide_content").is_none() {
+                f.notification_hide_content = n;
+            }
         });
     }
 
@@ -363,6 +378,18 @@ impl Inner {
         let meta = self
             .update(|s| s.take_stored(&backend, &profile))
             .unwrap_or_else(|| AccountMeta::new(&backend, &profile));
+        // An account the policy does not allow (any more) is kept, but not started.
+        if let Err(why) = self
+            .policy
+            .check_account(&backend, meta.server.as_deref(), false)
+        {
+            self.update(|s| {
+                if self.epoch() == epoch {
+                    s.park_meta(meta);
+                }
+            });
+            return self.policy_denied(&why);
+        }
         // The policy holds from the first request of the instance on.
         let mut options = BTreeMap::new();
         let policy = self.read(|s| s.policy_for(meta.allow_unprotected));
@@ -1220,9 +1247,11 @@ impl Inner {
         }
         let before = self.read(State::store_data);
         let before_quantum = self.read(|s| s.require_quantum_safe);
-        self.update(|s| s.apply_import(&settings, &store));
-        self.notify_reload(&settings);
-        let quantum = settings.require_quantum_safe;
+        // What the organisation fixes stays, whatever the file says.
+        let shown = policy::shown(&self.policy, &settings);
+        self.update(|s| s.apply_import(&shown, &store));
+        self.notify_reload(&shown);
+        let quantum = shown.require_quantum_safe;
         self.save_settings(|f| *f = settings);
         self.persist_store();
         // What the backends hear: a changed policy restarts the account, a
@@ -1992,6 +2021,7 @@ impl Inner {
                     *lock(&io.update_stored) = Stored::default();
                     io.update_dirty.store(false, Ordering::SeqCst);
                     io.notify_reload(&defaults);
+                    io.net_forget();
                     io.update(|s| {
                         s.reset(&defaults);
                         if wiped.is_err() {
@@ -2024,6 +2054,9 @@ impl Inner {
                 inner.persist_store();
             }
         };
+        if let Err(why) = self.policy_gate(&command) {
+            return self.policy_denied(&why);
+        }
         match command {
             Command::BeginSignIn {
                 backend,
@@ -2224,6 +2257,13 @@ impl Inner {
                 conversation,
             } => self.load_older(&account, &conversation),
             Command::SetCheckUpdates(on) => self.set_check_updates(on),
+            c @ (Command::SetProxy { .. } | Command::AddCaFile(_) | Command::RemoveCa(_)) => {
+                self.net_command(c);
+            }
+            Command::WriteSupportBundle {
+                folder,
+                include_hosts,
+            } => self.write_support_bundle(&folder, include_hosts),
             c @ (Command::SetPluginsEnabled(_)
             | Command::SetPluginEnabled { .. }
             | Command::GrantPlugin { .. }
@@ -2258,6 +2298,7 @@ impl Core {
         on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
         let lang_env = std::env::var("LANG").ok();
+        let settings_path = config.paths.settings.clone();
         let paths = config.paths;
         let saved = paths.settings.as_deref().map_or_else(
             || Settings::defaults(lang_env.as_deref()),
@@ -2288,6 +2329,8 @@ impl Core {
             ui,
             ..saved.clone()
         };
+        // What the organisation fixes replaces the saved choice (the file keeps the choice).
+        let shown = policy::shown(&config.policy, &shown);
         let stored = config.initial_store.unwrap_or_else(|| {
             paths
                 .store
@@ -2330,13 +2373,15 @@ impl Core {
         let keys = config.key_store.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
-            (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
-                super::cache::Config::new(dir.clone(), keys),
-            ))),
+            (Some(dir), Some(keys)) => {
+                let mut cfg = super::cache::Config::new(dir.clone(), keys);
+                cfg.max_days = config.policy.history_cap_days();
+                Some(cachewire::Wire::start(super::cache::Cache::new(cfg)))
+            }
             _ => None,
         };
         let notify =
-            notifications::Notify::new(config.notify_sink, config.clock, config.tray, &saved);
+            notifications::Notify::new(config.notify_sink, config.clock, config.tray, &shown);
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -2372,6 +2417,8 @@ impl Core {
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
+            policy: config.policy,
+            net: net::Net::open(settings_path.as_deref(), config.secrets),
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2396,6 +2443,8 @@ impl Core {
             s.set_update_available(stored_update.available.clone(), &stored_update.dismissed);
         });
         inner.backup_view("idle", None, "", None);
+        inner.apply_policy_at_start();
+        inner.net_apply(false);
         inner.sync_plugins_view();
         if let Some(p) = &inner.plugins {
             // Every request a plugin makes is a line of the connection log (host and size only).

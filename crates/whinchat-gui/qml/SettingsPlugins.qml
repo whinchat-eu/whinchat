@@ -93,8 +93,10 @@ Item {
             label: App.tr("plugins-switch", App.revision)
             hint: App.tr("plugins-switch-hint", App.revision)
             value: App.pluginsEnabled
+            enabled: Util.policyLock(App.policyJson, "plugins_enabled") === null
             onToggledTo: on => App.setPluginsEnabled(on)
         }
+        PolicyNote { lockKey: "plugins_enabled" }
         Txt {
             objectName: "unavailable"
             visible: !root.available

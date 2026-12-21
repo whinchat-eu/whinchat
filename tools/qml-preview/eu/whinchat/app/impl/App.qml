@@ -57,6 +57,17 @@ QtObject {
     property string cacheJson: JSON.stringify({ available: true, building: false, indexed: 0, retentions: ["off", "7d", "30d", "1y", "forever"], accounts: [] })
     property string jumpMessage: ""
     property bool checkUpdates: false
+    // Organisation policy, support bundle, network settings (docs/gui-contract.md)
+    property string policyJson: JSON.stringify({ present: false, active: false, files: [], warnings: [], locked: ({}), rules: [] })
+    property string supportJson: ""
+    property string netJson: JSON.stringify({ mode: "system", url: "", user: "", noProxy: "", hasPassword: false, ca: [], error: "", systemProxy: "" })
+    property var proxyCalls: []
+    property var caCalls: []
+    property var supportCalls: []
+    function setProxy(mode, url, user, password, noProxy) { proxyCalls.push([mode, url, user, password, noProxy]) }
+    function addCaFile(path) { caCalls.push(["add", path]) }
+    function removeCa(fp) { caCalls.push(["remove", fp]) }
+    function writeSupportBundle(folder, includeHosts) { supportCalls.push([folder, includeHosts]) }
     // Plugins (EXPERIMENTAL): the mock keeps its own list and mimics the core's rules
     property bool pluginsEnabled: false
     property var pluginList: []

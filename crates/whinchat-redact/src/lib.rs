@@ -320,6 +320,21 @@ fn secret_patterns() -> &'static [(Regex, &'static str)] {
                 format!(r#"(?i)"({KEYS})"(\s*:\s*)String\("(?:[^"\\]|\\.)*"\)"#),
                 "\"$1\"$2String(\"<redacted>\")",
             ),
+            // The user and password of an address (`https://user:pass@host`: a
+            // proxy setting), an environment assignment of a proxy, and a
+            // private key block pasted into a log.
+            (
+                r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]*@".into(),
+                "$1<redacted>@",
+            ),
+            (
+                r"(?i)\b((?:https?|all)_proxy\s*=\s*)\S+".into(),
+                "$1<redacted>",
+            ),
+            (
+                r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s]*(?:-----END [A-Z ]*PRIVATE KEY-----)?".into(),
+                "<private key>",
+            ),
             // The same inside JSON carried as a string (\"key\":\"…\").
             (
                 format!(r#"(?i)\\"({KEYS})\\"(\s*:\s*)\\"(?:[^"\\]|\\[^"])*\\""#),
@@ -455,6 +470,31 @@ pub fn scrub_secrets(text: &str) -> String {
 /// ([`Level::Personal`]).
 pub fn mask_personal(text: &str) -> String {
     redact(text, Level::Personal)
+}
+
+/// `text` with server names and addresses taken out: the host of every
+/// address with a scheme, bare host names with a known top-level shape
+/// (`name.example.com`) and IPv4 addresses. For the support bundle, which
+/// names no server unless the person asks for it.
+pub fn mask_hosts(text: &str) -> String {
+    static RES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    let res = RES.get_or_init(|| {
+        compile(vec![
+            (r"(?i)\b([a-z][a-z0-9+.-]*://)(?:[^/\s@]*@)?(?:\[[0-9a-f:.]+\]|[^/\s:?#]+)".into(), "$1<host>"),
+            (r"\b\d{1,3}(?:\.\d{1,3}){3}\b".into(), "<host>"),
+            // IPv6: bracketed, or written with `::` (a time such as 12:34:56 has none).
+            (r"\[[0-9A-Fa-f:.]{2,}\]".into(), "<host>"),
+            (
+                r"(?i)\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?".into(),
+                "<host>",
+            ),
+            (
+                r"(?i)\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|net|org|eu|de|fr|io|dev|app|info|biz|edu|gov|int|local|lan|internal|corp|home|test|invalid|example|cloud|chat)\b".into(),
+                "<host>",
+            ),
+        ])
+    });
+    apply(res, text.to_string())
 }
 
 /// A log writer factory whose writers take credentials out of each event
@@ -893,3 +933,50 @@ mod tests {
 #[cfg(test)]
 #[path = "redact_json_edges_tests.rs"]
 mod json_edges_tests;
+
+#[cfg(test)]
+mod proxy_and_host_tests {
+    use super::*;
+
+    #[test]
+    fn proxy_credentials_and_private_keys_go_at_the_secrets_level() {
+        let line = "connect via https://alice:hunter2@proxy.example.invalid:8443 now";
+        let out = scrub_secrets(line);
+        assert!(!out.contains("hunter2") && !out.contains("alice"), "{out}");
+        assert!(out.contains("proxy.example.invalid"));
+        let env = scrub_secrets("HTTPS_PROXY=http://u:p@x:1 https_proxy = http://y:2");
+        assert!(!env.contains("u:p") && !env.contains("y:2"), "{env}");
+        // Built in pieces: a test fixture must not look like a leaked key to the scanners.
+        let (begin, end) = (
+            format!("-----BEGIN {} KEY-----", "PRIVATE"),
+            format!("-----END {} KEY-----", "PRIVATE"),
+        );
+        let pem = format!("a {begin}\nAAAA\nBBBB\n{end} b");
+        assert_eq!(scrub_secrets(&pem), "a <private key> b");
+        // Cut short: no end line.
+        assert_eq!(
+            scrub_secrets("-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB"),
+            "<private key>"
+        );
+    }
+
+    #[test]
+    fn hosts_and_addresses_are_masked() {
+        let out = mask_hosts(
+            "GET https://user@chat.example.com:8448/path?x=1 from 192.0.2.7 via [2001:db8::1] and https://[2001:db8::1]:443/ and node.corp.example",
+        );
+        for gone in [
+            "chat.example.com",
+            "192.0.2.7",
+            "node.corp.example",
+            "2001:db8",
+        ] {
+            assert!(!out.contains(gone), "{gone} in {out}");
+        }
+        assert!(out.contains("https://<host>:8448/path"));
+        assert_eq!(
+            mask_hosts("nothing to see, version 1.2.3"),
+            "nothing to see, version 1.2.3"
+        );
+    }
+}

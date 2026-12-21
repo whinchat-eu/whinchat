@@ -40,3 +40,10 @@ attach-error-save = Die Datei konnte nicht gespeichert werden. Prüfe den freien
 attach-error-refused-up = Der Dienst hat die Datei abgelehnt. Sie ist vielleicht zu groß oder von einer nicht erlaubten Art.
 attach-error-refused-down = Der Dienst hat die Datei nicht herausgegeben. Sie ist vielleicht zu groß.
 attach-error-off = Dateien sind für dieses Konto abgeschaltet.
+
+error-policy-backend = Ihre Organisation erlaubt diese Art von Konto nicht.
+error-policy-server = Ihre Organisation erlaubt diesen Server nicht.
+error-policy-locked = Diese Einstellung wird von Ihrer Organisation verwaltet.
+error-policy-plugins = Ihre Organisation erlaubt keine Plugins.
+error-policy-strict = In der Richtlinie Ihrer Organisation ist ein Fehler. Konten können erst wieder hinzugefügt werden, wenn er behoben ist.
+error-policy-quantum = Ihre Organisation verlangt quantensichere Verbindungen, und dieser Dienst kann keine herstellen.

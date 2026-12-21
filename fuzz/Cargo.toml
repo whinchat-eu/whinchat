@@ -32,6 +32,8 @@ whinchat-plugin-net = { path = "../crates/whinchat-plugin-net" }
 wat = "1"
 whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
 whinchat-backend-telegram = { path = "../crates/whinchat-backend-telegram" }
+whinchat-policy = { path = "../crates/whinchat-policy" }
+whinchat-tls = { path = "../crates/whinchat-tls" }
 
 [profile.release]
 debug = 1
@@ -256,6 +258,20 @@ bench = false
 [[bin]]
 name = "layout_journal"
 path = "fuzz_targets/layout_journal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_parse"
+path = "fuzz_targets/policy_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "net_settings"
+path = "fuzz_targets/net_settings.rs"
 test = false
 doc = false
 bench = false

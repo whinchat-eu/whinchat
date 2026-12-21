@@ -7,21 +7,21 @@ use crate::core::update::{FetchError, ReleaseProvider, UPDATE_REPO};
 
 type Answer = std::result::Result<String, FetchError>;
 
-struct Mock {
+pub(super) struct Mock {
     answers: Mutex<Vec<Answer>>,
     calls: AtomicUsize,
     repos: Mutex<Vec<String>>,
 }
 
 impl Mock {
-    fn new(answers: Vec<Answer>) -> Arc<Self> {
+    pub(super) fn new(answers: Vec<Answer>) -> Arc<Self> {
         Arc::new(Self {
             answers: Mutex::new(answers),
             calls: AtomicUsize::new(0),
             repos: Mutex::new(Vec::new()),
         })
     }
-    fn calls(&self) -> usize {
+    pub(super) fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
 }

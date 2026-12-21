@@ -208,6 +208,8 @@ pub struct Plugins {
     rt: tokio::runtime::Handle,
     cfg: PluginsConfig,
     parts: Mutex<Parts>,
+    /// The organisation forbids plugins: nothing starts, whatever the switch says.
+    forbidden: std::sync::atomic::AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -234,11 +236,25 @@ impl Plugins {
                 procs: HashMap::new(),
                 tests: HashMap::new(),
             }),
+            forbidden: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
+    /// Forbids (or allows again) every plugin; a forbidden one ends all processes.
+    pub fn set_forbidden(&self, on: bool) {
+        self.forbidden
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+        if on {
+            self.stop_all(&mut lock(&self.parts));
+        }
+    }
+
+    fn is_forbidden(&self) -> bool {
+        self.forbidden.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn enabled(&self) -> bool {
-        lock(&self.parts).mgr.enabled()
+        !self.is_forbidden() && lock(&self.parts).mgr.enabled()
     }
 
     /// Hands every request a plugin makes to the connection log (once, at start).
@@ -261,6 +277,9 @@ impl Plugins {
 
     /// The master switch. Off ends every plugin process at once.
     pub fn set_enabled(&self, on: bool) -> Result<(), ActionError> {
+        if on && self.is_forbidden() {
+            return Err(ActionError::Refused("forbidden by policy".into()));
+        }
         let mut p = lock(&self.parts);
         p.mgr
             .set_enabled(on)
@@ -369,6 +388,9 @@ impl Plugins {
     /// What a call of an enabled, found plugin: everything a call needs. `None` when the plugin
     /// is not found, not switched on, or the feature is off.
     fn call_parts(&self, name: &str) -> Option<CallParts> {
+        if self.is_forbidden() {
+            return None;
+        }
         let mut p = lock(&self.parts);
         let granted = p.mgr.granted_for_call(name).ok()?;
         let info = p.mgr.plugins().into_iter().find(|i| i.name == name)?;
@@ -818,6 +840,24 @@ mod tests {
         assert_eq!(view(&p)["plugins"], json!([]));
         assert!(!plugins(d.path(), None).enabled());
         assert_eq!(view(&plugins(d.path(), None))["available"], false);
+    }
+
+    #[tokio::test]
+    async fn forbidden_plugins_never_start_whatever_the_switches_say() {
+        let d = tempfile::tempdir().unwrap();
+        install(&d.path().join("plugins"), "mock", MOCK);
+        let p = plugins(d.path(), Some("/bin/true".into()));
+        p.set_enabled(true).unwrap();
+        p.grant("mock", "log", "").unwrap();
+        p.set_plugin_enabled("mock", true).unwrap();
+        assert!(p.enabled());
+        p.set_forbidden(true);
+        assert!(!p.enabled());
+        assert!(matches!(p.set_enabled(true), Err(ActionError::Refused(_))));
+        // No call reaches a process, not even one that is switched on and granted.
+        assert!(p.search_gifs("mock", "cat").await.is_err());
+        p.set_forbidden(false);
+        assert!(p.enabled());
     }
 
     #[tokio::test]

@@ -101,6 +101,9 @@ are the usual `<name>Changed`.
 | `checkUpdates` | bool | opt-in of the update check (default false); change: `setCheckUpdates` |
 | `pluginsEnabled` | bool | master switch of the EXPERIMENTAL plugins (default false); change: `setPluginsEnabled` |
 | `pluginsJson` | string | `{"available", "plugins": [{"name", "version", "description", "declared": [{"id": "log"\|"net.http_get", "granted"}], "hosts", "enabled", "state": "off"\|"idle"\|"running"\|"failed", "reason", "retryIn" (seconds, `null` when given up), "canTest", "test": {"state": ""\|"running"\|"ok"\|"error", "count", "first", "error"}}], "problems": [text]}`; `plugins` is `[]` while the switch is off; `available` is false without the plugin program (demo) |
+| `policyJson` | string | the organisation's policy, see "Policy, network and support bundle" below |
+| `netJson` | string | own certificate authorities and proxy, see below |
+| `supportJson` | string | state of the support bundle, see below |
 | `updateVersion`, `updateUrl` | string | a newer version (`0.2.0`) and its release page on GitHub; both `""` when none, when the check is off or when the notice was dismissed |
 | `fontScale` | int | scale of all text and spacing in percent, 80 to 200 (default 100); `setUi("fontScale", n)`. QML binds `Theme.scale` to `fontScale / 100`; every size derives from it (`Theme.px(n)`) |
 | `compact` | bool | compact view (denser rows and messages, smaller avatars); `setUi("compact", ...)` |
@@ -323,6 +326,9 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `grantPlugin(name, permission, hosts)` | the person agreed after the dialog listed `hosts` (comma separated); refused when the manifest's hosts differ now |
 | `revokePlugin(name, permission)` | takes a permission back; effective at the next call |
 | `testPlugin(name)` | for a plugin whose hosts are all `.invalid` names: a search for "cat" through the plugin process and the broker with a built-in mock provider (no network); the result is `test` in `pluginsJson` |
+| `setProxy(mode, url, user, password, noProxy)` | mode `system`, `direct` or `manual`; the password is kept in the keyring, empty keeps the stored one; a result in `netJson.error` |
+| `addCaFile(path)`, `removeCa(fingerprint)` | adds a PEM file of root certificates (a `file://` URL is accepted) or removes an authority |
+| `writeSupportBundle(folder, includeHosts)` | writes `whinchat-support-<time>.tar.gz` into the folder; state in `supportJson` |
 | `retryPlugin(name)` | forgets the failures of a plugin; `rescanPlugins()` reads the plugin folder again |
 
 ### Message cache and search
@@ -594,9 +600,13 @@ constant (`whinchat-eu/whinchat`, the public repository). Tests use a mock
                 "postQuantum": true, "host": "chat.example.invalid"},
   "e2e": {"enabled": false, "method": null, "postQuantum": false,
           "verification": "notApplicable"},
-  "policy": {"allowUnprotected": false, "requireQuantumSafe": false}
+  "policy": {"allowUnprotected": false, "requireQuantumSafe": false},
+  "network": {"ownAuthorities": 0, "proxy": "off"}
 }
 ```
+
+`network.proxy` is `off`, `environment`, `manual` or `blocked`. QML shows a
+"Network settings" block only when there are own authorities or a proxy.
 
 `known` is false when the backend reported nothing; then `level` is `unknown`
 and `transport`/`e2e` are `null`. `tlsVersion`, `keyExchange`, `method` may be
@@ -853,6 +863,29 @@ An unprotected connection is refused by default. The account gets `state`
 unprotected" behind a warning dialog; on confirm it calls
 `setAllowUnprotected(accountId, true)`. There is no setting for certificate
 checks and none must be added.
+
+## Policy, network and support bundle
+
+`policyJson`: `{"present", "active", "files": [{"name", "description",
+"ignored" (the reason, "" when the file is applied)}], "warnings": [text],
+"locked": {"<setting>": {"value", "source" (file name)}}, "rules": [{"id",
+"value", "source"}]}`. `present` is false when there is no policy file, `active`
+is true when at least one file is applied. A locked setting is shown by the
+setting's own switch, disabled, with `PolicyNote` ("Managed by your
+organisation"); `Util.policyLock(json, key)` returns the entry or `null`. The
+values of locked settings are what the other properties (`requireQuantumSafe`,
+`checkUpdates`, ...) report already; QML does not apply them itself.
+`cache.retentions` lists the retention choices that the policy allows.
+
+`netJson`: `{"mode": "system"|"direct"|"manual", "url", "user", "noProxy",
+"hasPassword", "ca": [{"fp", "label"}], "error" (a `net-error-*` key or ""),
+"systemProxy" (scheme and host of the environment's proxy, never credentials)}`.
+
+`supportJson`: `{"state": ""|"done"|"failed", "name"}` (`name` is the
+file written, without folder).
+
+A command the policy refuses ends in the usual error text (`error-policy-*`
+keys of `core.ftl`).
 
 ## Texts QML must supply (`locales/{en,de}/gui.ftl`)
 

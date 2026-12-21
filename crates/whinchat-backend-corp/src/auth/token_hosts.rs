@@ -301,7 +301,7 @@ pub(crate) fn shared_builder_with(guard: crate::net::GuardLayer) -> reqwest::Cli
     // the handshakes to the guard layer. Without it nothing is seen and a
     // policy that needs the key exchange refuses.)
     whinchat_tls::install_default();
-    reqwest::Client::builder()
+    let mut b = reqwest::Client::builder()
         // No automatic decompression, whichever crate of the build turns reqwest's
         // `gzip` feature on: bodies are read as sent and inflated by `net::read_capped_decoded`
         // within a cap.
@@ -311,7 +311,14 @@ pub(crate) fn shared_builder_with(guard: crate::net::GuardLayer) -> reqwest::Cli
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connector_layer(crate::net::ConnectionLog::of(&guard))
         // (The outermost layer: it decides before anything is connected.)
-        .connector_layer(guard)
+        .connector_layer(guard);
+    // The person's or the organisation's own authorities, besides the system's roots.
+    for der in whinchat_tls::netconf::extra_roots() {
+        if let Ok(cert) = reqwest::Certificate::from_der(&der) {
+            b = b.add_root_certificate(cert);
+        }
+    }
+    b
 }
 
 /// A shared client of an instance that is built again when the guard's rules

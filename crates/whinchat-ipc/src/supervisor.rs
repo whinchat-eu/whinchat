@@ -175,6 +175,12 @@ pub trait ProcessControl {
     /// What the host's sandbox enforces, as the host reported in its last
     /// handshake; `None` when this factory never created the profile.
     fn sandbox_report(&self, profile: &str) -> Option<SandboxReport>;
+    /// Options every later start of every process of this factory gets besides
+    /// its own (the network settings: own CAs, proxy). Replaces the earlier
+    /// ones; a process that runs keeps what it started with until it restarts.
+    fn set_extra_options(&self, options: &std::collections::BTreeMap<String, String>) {
+        let _ = options;
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -415,6 +421,8 @@ struct Spec {
     allow_rw: Vec<PathBuf>,
     /// The keyring the hosts' secret requests are answered from.
     secrets: Option<Arc<dyn SecretStore>>,
+    /// See [`ProcessControl::set_extra_options`].
+    extra_options: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 impl Spec {
@@ -469,6 +477,7 @@ impl ProcessBackendFactory {
                 data_dir: None,
                 allow_rw: Vec::new(),
                 secrets: None,
+                extra_options: Mutex::new(std::collections::BTreeMap::new()),
             }),
             entries: Mutex::new(HashMap::new()),
         }
@@ -743,6 +752,10 @@ impl ProcessControl for ProcessBackendFactory {
         let cell = lock(&self.entry(profile)?.sandbox).clone()?;
         Some(lock(&cell).clone())
     }
+
+    fn set_extra_options(&self, options: &std::collections::BTreeMap<String, String>) {
+        *lock(&self.spec.extra_options) = options.clone();
+    }
 }
 
 // --- the supervisor task --------------------------------------------------
@@ -873,6 +886,9 @@ impl Actor {
         };
         for p in &self.spec.allow_rw {
             cmd.arg("--allow-rw").arg(p);
+        }
+        for (k, v) in lock(&self.spec.extra_options).iter() {
+            cmd.arg("--option").arg(format!("{k}={v}"));
         }
         for (k, v) in &self.options {
             cmd.arg("--option").arg(format!("{k}={v}"));
