@@ -935,7 +935,7 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`; the hook opens it (`--view name`) |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 
