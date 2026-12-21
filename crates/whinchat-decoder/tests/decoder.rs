@@ -455,6 +455,9 @@ async fn decode_throughput() {
 /// `response` (request id 1).
 fn lying(name: &str, response: Response) -> (PathBuf, Decoder) {
     let (dir, d) = fake(name, "");
+    // The answer comes at once, so a long limit costs nothing; the short one of `fake`
+    // turned a slow start under load into `Unavailable` (seen on a busy CI runner).
+    let d = d.with_timeout(Duration::from_secs(20));
     let frame = encode(&ResponseFrame { id: 1, response }, MAX_RESPONSE_BYTES).unwrap();
     std::fs::write(dir.join("reply.bin"), frame).unwrap();
     let script = dir.join("decoder.sh");
