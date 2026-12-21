@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Matrix: `matrix-sdk` and its crypto crates are updated from 0.20.0 to 0.20.1, which fixes five
+  advisories in the verification and cross-signing code (RUSTSEC-2026-0699 to 0703: a
+  homeserver could add keys to an identity, replace a running emoji verification, inject its own
+  master key during QR verification, get a recovery-key entry to verify its identity, or use
+  in-room verification invites to reach encrypted history). `Cargo.lock`, `fuzz/Cargo.lock` and
+  the Flatpak crate list are updated.
 - Rich text, after a review: HTML with a link over many line breaks no longer grows to
   megabytes (the link is written once, link addresses and repeated marks have a budget); a
   backslash before an ordinary character is text again (`\\server\share` goes out as typed);

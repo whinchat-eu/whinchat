@@ -3759,92 +3759,92 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk/matrix-sdk-0.20.0.crate",
-        "sha256": "7c85e754bb692451d5bbd9658d8a1901d3b9095db0cde5093f51873ea2b3a0b9",
-        "dest": "cargo/vendor/matrix-sdk-0.20.0"
+        "url": "https://static.crates.io/crates/matrix-sdk/matrix-sdk-0.20.1.crate",
+        "sha256": "8add8c4b01e59af741ae931d31831f16f1bcadcde120b6b268b06a25de184902",
+        "dest": "cargo/vendor/matrix-sdk-0.20.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"7c85e754bb692451d5bbd9658d8a1901d3b9095db0cde5093f51873ea2b3a0b9\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-0.20.0",
+        "contents": "{\"package\": \"8add8c4b01e59af741ae931d31831f16f1bcadcde120b6b268b06a25de184902\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-0.20.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk-base/matrix-sdk-base-0.20.0.crate",
-        "sha256": "a267449937fe6d4bf51c9d99140d38bd112b0c92436f1d918c67996a5715c69e",
-        "dest": "cargo/vendor/matrix-sdk-base-0.20.0"
+        "url": "https://static.crates.io/crates/matrix-sdk-base/matrix-sdk-base-0.20.1.crate",
+        "sha256": "fa5d62245c268260e959f9d3024e635f084c98955d52273772cf2260be317850",
+        "dest": "cargo/vendor/matrix-sdk-base-0.20.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"a267449937fe6d4bf51c9d99140d38bd112b0c92436f1d918c67996a5715c69e\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-base-0.20.0",
+        "contents": "{\"package\": \"fa5d62245c268260e959f9d3024e635f084c98955d52273772cf2260be317850\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-base-0.20.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk-common/matrix-sdk-common-0.20.0.crate",
-        "sha256": "e63a6bd9d8e582bd0e7e4805de56293e095bde4de832b1252eb93e05ee93eb52",
-        "dest": "cargo/vendor/matrix-sdk-common-0.20.0"
+        "url": "https://static.crates.io/crates/matrix-sdk-common/matrix-sdk-common-0.20.1.crate",
+        "sha256": "d9cd76b65f3ae88de30008fd543a9666624fa360959fba3459539cac8ca140c3",
+        "dest": "cargo/vendor/matrix-sdk-common-0.20.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"e63a6bd9d8e582bd0e7e4805de56293e095bde4de832b1252eb93e05ee93eb52\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-common-0.20.0",
+        "contents": "{\"package\": \"d9cd76b65f3ae88de30008fd543a9666624fa360959fba3459539cac8ca140c3\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-common-0.20.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk-crypto/matrix-sdk-crypto-0.20.0.crate",
-        "sha256": "bd0e813e43b1fae639f7907702a3f65a963e2deac86b31ba56351469af91ba31",
-        "dest": "cargo/vendor/matrix-sdk-crypto-0.20.0"
+        "url": "https://static.crates.io/crates/matrix-sdk-crypto/matrix-sdk-crypto-0.20.1.crate",
+        "sha256": "483296628813b33f61493e73ff80d9b8ea163fc1da04533b66d46664d16ae8de",
+        "dest": "cargo/vendor/matrix-sdk-crypto-0.20.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"bd0e813e43b1fae639f7907702a3f65a963e2deac86b31ba56351469af91ba31\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-crypto-0.20.0",
+        "contents": "{\"package\": \"483296628813b33f61493e73ff80d9b8ea163fc1da04533b66d46664d16ae8de\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-crypto-0.20.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk-indexeddb/matrix-sdk-indexeddb-0.20.0.crate",
-        "sha256": "bbc77a521bc84677bfa8179efb3779581cb4a9cc145f01f21fb327fec334797d",
-        "dest": "cargo/vendor/matrix-sdk-indexeddb-0.20.0"
+        "url": "https://static.crates.io/crates/matrix-sdk-indexeddb/matrix-sdk-indexeddb-0.20.1.crate",
+        "sha256": "5b19df4b0be959d8ff0e53868d0e2c8072a68cb1f49cd34d3f82e0ff85389887",
+        "dest": "cargo/vendor/matrix-sdk-indexeddb-0.20.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"bbc77a521bc84677bfa8179efb3779581cb4a9cc145f01f21fb327fec334797d\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-indexeddb-0.20.0",
+        "contents": "{\"package\": \"5b19df4b0be959d8ff0e53868d0e2c8072a68cb1f49cd34d3f82e0ff85389887\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-indexeddb-0.20.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk-sqlite/matrix-sdk-sqlite-0.20.0.crate",
-        "sha256": "e81a34018055086a255e208ed861d0421ae9136685ecc1912fabcef33caaed4a",
-        "dest": "cargo/vendor/matrix-sdk-sqlite-0.20.0"
+        "url": "https://static.crates.io/crates/matrix-sdk-sqlite/matrix-sdk-sqlite-0.20.1.crate",
+        "sha256": "2e32264bbf75d12a27f0011356c4704ee20d532d49723ccd0ff0d5cb64c667e8",
+        "dest": "cargo/vendor/matrix-sdk-sqlite-0.20.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"e81a34018055086a255e208ed861d0421ae9136685ecc1912fabcef33caaed4a\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-sqlite-0.20.0",
+        "contents": "{\"package\": \"2e32264bbf75d12a27f0011356c4704ee20d532d49723ccd0ff0d5cb64c667e8\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-sqlite-0.20.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk-store-encryption/matrix-sdk-store-encryption-0.20.0.crate",
-        "sha256": "9c6256e813d24ef0dfc9a741972afd813812c57b050046f85134253c81375f53",
-        "dest": "cargo/vendor/matrix-sdk-store-encryption-0.20.0"
+        "url": "https://static.crates.io/crates/matrix-sdk-store-encryption/matrix-sdk-store-encryption-0.20.1.crate",
+        "sha256": "4f231d4128b0a3ff66650851d95d3e40ad59732293c910e31d5f0e7f9d48c003",
+        "dest": "cargo/vendor/matrix-sdk-store-encryption-0.20.1"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"9c6256e813d24ef0dfc9a741972afd813812c57b050046f85134253c81375f53\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-store-encryption-0.20.0",
+        "contents": "{\"package\": \"4f231d4128b0a3ff66650851d95d3e40ad59732293c910e31d5f0e7f9d48c003\", \"files\": {}}",
+        "dest": "cargo/vendor/matrix-sdk-store-encryption-0.20.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {
