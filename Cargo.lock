@@ -6137,6 +6137,7 @@ dependencies = [
  "whinchat-backend-telegram",
  "whinchat-ipc",
  "whinchat-keyring",
+ "whinchat-plugin-net",
  "whinchat-plugins",
  "whinchat-protocol",
  "whinchat-redact",
@@ -6205,6 +6206,17 @@ dependencies = [
  "whinchat-plugins",
  "whinchat-protocol",
  "whinchat-sandbox",
+]
+
+[[package]]
+name = "whinchat-plugin-net"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "reqwest",
+ "tokio",
+ "url",
+ "whinchat-plugins",
+ "whinchat-tls",
 ]
 
 [[package]]

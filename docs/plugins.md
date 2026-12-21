@@ -7,7 +7,8 @@
 > harmless to trust.
 
 The crates are `whinchat-plugins` (manifest, permissions, URL rules, answer checks; no
-WebAssembly engine) and `whinchat-plugin-host` (the engine and the sandboxed process). A plugin is a WebAssembly core module that runs inside
+WebAssembly engine), `whinchat-plugin-host` (the engine and the sandboxed process) and
+`whinchat-plugin-net` (the HTTPS provider behind `http_get`, run by the interface). A plugin is a WebAssembly core module that runs inside
 [wasmtime](https://wasmtime.dev) with **no** file access, **no** network access, no clock
 and no environment. The only things it can do beyond computing are the two functions of the
 host API below, and every one of them is checked against a permission the user granted to
@@ -80,11 +81,14 @@ fail to instantiate:
 | `http_get(url_ptr, url_len, out_ptr, out_cap) -> i32` | `net.http_get` | HTTPS GET through the host's `HttpProvider`. Returns the body length, or a negative code: `-1` denied, `-2` URL not allowed, `-3` call limit, `-4` provider failed, `-5` too large, `-6` bad pointer or length. |
 
 `http_get` allows only: scheme `https`, no user name or password, port 443, a DNS name
-(never an IP literal) that equals one of the manifest's `hosts`, at most 2048 bytes.
-At most 4 calls per run, and a response of at most 128 KiB. In the plugin process the `HttpProvider` is the pipe to the interface (see "The plugin
+(never an IP literal) that equals one of the manifest's `hosts`, at most 2048 bytes. The
+name is compared after the URL parser has lower-cased it, turned IDNA into punycode and
+the one trailing dot ("host.example.") has been dropped; that one spelling is what is
+resolved, requested and checked again at a redirect. No wildcards: neither the manifest nor
+the permission can express one. At most 4 calls per run, and a response of at most 128 KiB.
+In the plugin process the `HttpProvider` is the pipe to the interface (see "The plugin
 process and the broker"); `NoNetwork` and `MockHttp` remain for the in-process tests. The
-interface's fetch must use TLS 1.2 or newer with the system trust store, must **not follow
-redirects**, and carries its own connect and read timeouts.
+real provider is [`whinchat-plugin-net`](#the-http-provider) and lives in the interface.
 
 ## Limits (`Limits`, defaults)
 
@@ -96,7 +100,11 @@ redirects**, and carries its own connect and read timeouts.
 | Functions per module | 10 000 | `Error::Module`, before compiling |
 | Stack | 256 KiB | trap |
 | Request / answer size | 16 KiB / 64 KiB | `InputTooLarge` / `OutputTooLarge` |
-| `http_get` calls / response size | 4 / 128 KiB | `-3` / `-5` |
+| `http_get` calls per run / response size | 4 / 128 KiB | `-3` / `-5` |
+| Requests per plugin | 30 per minute, 2 under way (4 for all plugins) | `-3` |
+| Redirects followed | 3 | `-4` (`-2` when the target breaks the URL rules) |
+| Response headers | 16 KiB, 64 headers | `-4` |
+| Time: connect / name lookup / one request with its redirects | 5 s / 4 s / 10 s | `-4` |
 | Log per call | 4 KiB | cut |
 
 A trap, a Rust panic on the host side of a call and a bad answer come back as an `Error`;
@@ -169,16 +177,71 @@ Broker: permission, hosts, size, HTTPS   http_get import = a request on the pipe
 * **Broker** (`core/plugins.rs`, interface side): for each `HttpGet` it checks, from its
   own record and not from the process, that `net.http_get` is granted, that the URL is
   `https`, port 443, no credentials, a DNS name that is one of the manifest's hosts, at most
-  2048 bytes, and then makes the request: TLS 1.2 or newer, **no redirect is followed** (a
-  redirect is a failure), at most 128 KiB read (an announced length above it is refused
-  before reading), 10 s limit. At most 4 requests per call reach the broker; the process's
-  claim of how much it can take is capped at 128 KiB.
+  2048 bytes, and then hands the request to the provider (next section), which checks all of
+  it again. At most 4 requests per call reach the broker; the process's claim of how much it
+  can take is capped at 128 KiB.
 * **Supervision**: a failed plugin shows `failed` in the settings with the reason; the
   next start waits 2 s, then 4 s, doubling to 60 s; after 5 failures in a row the interface
   stops trying until the user presses "Try again". A plugin that fails by its own rules (a
   trap, out of fuel) is an error of that call, not a failure of the process. A crashing or
   compromised plugin process costs one failed call; the interface does not share an address
   space with it.
+
+## The HTTP provider
+
+`crates/whinchat-plugin-net`, called by the broker, in the interface process (never in the
+sandboxed plugin process). It reuses the application's HTTP stack: reqwest with rustls
+through `whinchat-tls` (TLS 1.2 at least, post-quantum key exchange first, the system trust
+store, no switch that turns the certificate check off). A request passes these steps, in
+this order, and any failure ends it:
+
+1. **URL**: the rules above (`check_url`).
+2. **Rate and concurrency**: 30 requests per minute and 2 under way per plugin, 4 under way
+   for all plugins. A refused request returns `-3` and does not count.
+3. **Name lookup**, done by the application itself (4 s limit). **Every** returned address
+   must be a public one; one blocked address in the answer refuses the whole request, in
+   whatever order the addresses come (a name that is "mostly public" is an attacker's name,
+   and the operating system might pick the other address). Blocked: `0.0.0.0/8`,
+   RFC 1918, CGNAT `100.64.0.0/10`, loopback, link-local (`169.254.0.0/16`, `fe80::/10`),
+   `192.0.0.0/24`, the documentation ranges, `192.88.99.0/24`, benchmarking `198.18.0.0/15`,
+   multicast, reserved and broadcast (`224.0.0.0/3`), and for IPv6 everything outside
+   `2000::/3` (so unique-local `fc00::/7`, multicast, `::/8` with the IPv4-compatible form
+   and loopback), plus `2001::/23` (Teredo, ORCHID, benchmarking, protocol assignments),
+   `2001:db8::/32` and `3fff::/20`. IPv4-mapped (`::ffff:a.b.c.d`), NAT64 (`64:ff9b::/96`)
+   and 6to4 (`2002::/16`) addresses are exactly as public as the IPv4 address inside; the
+   local-use NAT64 prefix is blocked. The IPv6 rule is an allowlist, so a range nobody
+   thought of is refused.
+4. **Pinning**: the connection goes only to the addresses that were checked (the client is
+   told "this name is these addresses", so there is no second lookup that a rebinding
+   server could answer differently). The original name stays the TLS server name and the
+   `Host` header, and the certificate is verified for it. No proxy is used (a proxy would
+   resolve the name itself).
+5. **Redirects** (301, 302, 303, 307, 308; any other 3xx is a failure): the `Location` is
+   read against the requested URL and must pass step 1 again with the same list of hosts
+   (https only, so never a downgrade; a host that is not on the list, an IP literal, a
+   port or credentials are refused). At most 3 redirects. Steps 3 and 4 run again for every
+   hop with a fresh lookup. No cookies are kept, no `Authorization` or other credentials are
+   ever set, and no `Referer` is sent, so there is nothing to forward.
+6. **Answer**: status 200 only; at most 16 KiB and 64 headers; **no compression**: the
+   request says `Accept-Encoding: identity` and an answer with any other `Content-Encoding`
+   is refused (the safer choice: there is no decompression to bomb, and no code path to
+   test); at most 128 KiB of body, and never more than the size the plugin may take
+   (an announced `Content-Length` above it is refused before reading, a body without one is
+   cut when it passes the limit: that is an error, not a short answer); 10 s for the request
+   with all its redirects.
+
+Every request that reaches a server is a line of the connection log: the host that was
+contacted, the feature `plugins:<plugin name>`, the size of the request URL and the bytes
+received; never the URL, its query or any body. The privacy data sheet lists the granted
+hosts of the enabled plugins (feature `plugins`); the provider contacts no others.
+
+The tests use a fake resolver (no real DNS), a local TLS server (127.0.0.1, any free port)
+with its own certificate authority, and two switches that exist **only in test builds**
+(`cfg(test)`): a port other than 443 and a map from the (public) address that was checked to
+the loopback address that is dialled. They do not weaken the checks: the checker sees the
+public address, and a name that resolves to loopback is refused as in production. A doctest
+in `whinchat-plugin-net` compiles the crate the way a release build is compiled and fails
+unless the test constructor is missing (`compile_fail,E0599`).
 
 ## The settings page
 
@@ -210,8 +273,12 @@ What the design stops:
   default is denied, grants are per plugin, per permission, bound to the module hash, and
   cannot exceed the manifest.
 * **A swapped module**: the manifest hash must match the bytes; a new hash drops the grants.
-* **Network abuse**: only HTTPS to the manifest's hosts on port 443, no IP literals, no
-  credentials in the URL, 4 requests of 128 KiB per call. A plugin sees only the request
+* **Network abuse and request forgery**: only HTTPS to the manifest's hosts on port 443, no
+  IP literals, no credentials in the URL, 4 requests of 128 KiB per call, 30 requests a
+  minute per plugin; redirects only to listed hosts; every resolved address public and the
+  connection pinned to it (DNS rebinding, a listed name that points into the user's own
+  network or to a metadata address, IPv6 forms of those); no compression, no cookies, no
+  credentials. A plugin sees only the request
   the host hands it (the search text), so what it can send out is what it was given plus
   what it computes: a granted `net.http_get` lets it send that to the listed hosts, and the
   user must be told so in the permission prompt.
@@ -233,8 +300,18 @@ What it does **not** stop (residual risks, the reason for "experimental"):
   nothing is compiled while the feature is off bound it, but a crafted module can still
   cost seconds of CPU while it is compiled. Call `PluginManager::search_gifs` (the first
   call compiles) from a worker thread, never from the interface thread.
-* A host function is not interrupted: a slow fetch holds the call. The broker's fetch has a
-  10 s limit and the supervisor's call timeout (15 s) ends the process in any case.
+* A host function is not interrupted: a slow fetch holds the call. The provider has a 10 s
+  limit and the supervisor's call timeout (15 s) ends the process in any case.
+* A **listed host is trusted with the request**: the user decided that when granting. If
+  that server (or its certificate authority) is hostile, the plugin can send it what it was
+  handed and read what it answers. The provider stops a listed name from being turned
+  against the user's own network, not a listed server from being the attacker.
+* Response headers are limited after they have been read; the HTTP library's own read
+  buffer (about 400 KB) bounds what is held before that check.
+* The operating system's resolver (and a resolver the user configured) decides what a
+  name means; the answer is checked, not authenticated (no DNSSEC). A resolver that lies
+  with a public address sends the request to a server whose certificate does not fit the
+  name, which fails the handshake.
 * Timing and cache side channels (Spectre class) are as good as wasmtime's defaults.
 * The SHA-256 protects the integrity of the file, not its origin. There is no signature
   and no registry: whoever can write the manifest can write its hash.
@@ -283,11 +360,19 @@ in `THIRD-PARTY-LICENSES.md`).
   restart, a call that times out, give-up and reset). `crates/whinchat-ipc/tests/plugin_hostile.rs`:
   a compromised process (request flood, huge size claims, long URLs, wrong ids, junk).
   `crates/whinchat-sandbox/tests/escape.rs`: the profile. `crates/whinchat-gui/src/core/plugins.rs`:
-  the broker (no grant, wrong host, redirect, oversize, status) against a loopback server, the
-  permission dialog rule and the Test action. `qml/tests/tst_plugins.qml`: the page.
+  the broker's decisions and error codes, the connection-log line, the permission dialog rule
+  and the Test action. `crates/whinchat-plugin-net`: the address classifier (every blocked range,
+  the neighbours that pass, the IPv6 embeddings against random IPv4 addresses), the redirect
+  parser, the limits (sliding window, concurrency) and the whole provider against a local TLS
+  server: the pin and the SNI, a certificate for another name, private/loopback/mixed answers,
+  a name that changes its answer between requests and between hops, redirects (inside, outside,
+  downgrade, IP literal, credentials, port, chain length, loop), size cut-offs by length, close
+  and chunked body, header limits, compression, status codes, a stalling server, rate and
+  concurrency limits. `qml/tests/tst_plugins.qml`: the page.
 * `crates/whinchat-plugin-host/tests/gif_example.rs`: the sample through scan, hash check, grant, revoke, hostile answers.
 * Unit tests in each module (manifest, URL rules, permission store, scan, manager).
-* Fuzz targets `plugin_manifest` and `plugin_host_api` (`docs/fuzzing.md`).
+* Fuzz targets `plugin_manifest`, `plugin_host_api` and `plugin_net` (the URL and host matcher,
+  the redirect `Location` parser and the address classifier; `docs/fuzzing.md`).
 
 Result of the first long run (10 minutes each, seeds in `fuzz/seeds`): `plugin_manifest`
 8.6 million executions and `plugin_host_api` 0.34 million (each one instantiates a module),

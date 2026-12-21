@@ -145,7 +145,7 @@ fn plugins_config(paths: &core::LocalPaths) -> Option<core::plugins::PluginsConf
             plugin_dir,
             state_dir,
             host_exe,
-            fetch: Arc::new(core::plugins::HttpsFetch),
+            fetch: Arc::new(core::plugins::HttpsFetch::new()),
             process: whinchat_ipc::plugin::PluginConfig::default(),
         })
     }

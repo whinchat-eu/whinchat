@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Plugin `http_get` now has a real provider, in the interface process (new crate
+  `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
+  trailing dot are normalised), name lookup by the application with **every** resolved address
+  checked (private, loopback, link-local, unique-local, CGNAT, multicast, reserved,
+  documentation and benchmarking ranges, and IPv4-mapped, 6to4 and NAT64 forms of those; one
+  blocked address in the answer refuses the request) and the connection pinned to the checked
+  addresses, so DNS rebinding cannot redirect it. Redirects are followed (at most 3) only to
+  hosts that are on the list too, over https, and the lookup and checks run again for every
+  hop; no cookies, credentials or referrer. Answers: 200 only, 16 KiB of headers, no
+  compression (refused), 128 KiB of body at most (reading stops at the limit and the call
+  fails), 10 s in all; 30 requests a minute and 2 under way per plugin. Every request is a line
+  of the connection log (host and sizes, feature `plugins:<name>`). The permission dialog says
+  that redirects, addresses inside the user's network and credentials are never involved.
+  Fuzz target `plugin_net`.
+
+### Changed
+
+- The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed
+  host and requests the one normalised spelling.
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated
