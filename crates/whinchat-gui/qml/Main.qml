@@ -15,6 +15,7 @@ ApplicationWindow {
     readonly property bool splitActive: App.split && width >= Theme.splitBelow && !showSignIn
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible
+        || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -34,6 +35,7 @@ ApplicationWindow {
         App.init()
         Notifications.init()
         Calendar.init()
+        Quick.init()
         Notifications.windowActive(inUse)
     }
 
@@ -121,8 +123,67 @@ ApplicationWindow {
     function openPresence() {
         sidebar.openPresence()
     }
-    function openQuickSwitcher() {
-        switcher.show()
+    function openQuickSwitcher(start) {
+        switcher.show(start || "")
+    }
+    // ---- reply later, bookmarks, snippets (local, see docs/quick-access.md) ----
+    function openReplyLater() {
+        laterView.open()
+    }
+    function openBookmarks() {
+        bookmarksView.show()
+    }
+    function markReplyLater(accountId, convId, messageId, title) {
+        laterEditor.startMark(accountId, convId, messageId, title)
+    }
+    function markCurrentReplyLater() {
+        if (App.currentKey !== "")
+            markReplyLater(App.currentAccountId, App.currentConvId, "", App.currentTitle)
+    }
+    function bookmarkMessage(accountId, convId, messageId, title, text, sender, sentMs) {
+        bookmarkEditor.start(accountId, convId, messageId, title, text, sender, sentMs)
+    }
+    // The conversation (or the message of a bookmark or mark) opens in the pane the person works in.
+    function openTarget(accountId, convId, messageId) {
+        if (messageId !== "")
+            openMessage(accountId, convId, messageId)
+        else
+            openConversation(accountId, convId)
+    }
+    function openSnippetPicker() {
+        const v = splitActive && App.focusedPane === 1 ? view1 : view0
+        v.composerItem.openSnippets()
+    }
+    // What the command palette asked the window to do (`Quick.uiActionJson`: {n, action, arg}).
+    property int lastQuickAction: 0
+    function runQuickAction(a) {
+        switch (a.action) {
+        case "settings": openSettings(a.arg); break
+        case "area": App.selectArea(a.arg); break
+        case "account": openSettings("accounts", a.arg); break
+        case "later": openReplyLater(); break
+        case "later-add": markCurrentReplyLater(); break
+        case "bookmarks": openBookmarks(); break
+        case "bookmark-add":
+            if (App.currentKey !== "")
+                bookmarkMessage(App.currentAccountId, App.currentConvId, "", App.currentTitle, "", "", 0)
+            break
+        case "snippets": openSnippetPicker(); break
+        case "search": chatOpen = false; sidebar.focusSearch(); break
+        case "calendar": openCalendar(); break
+        case "people": openQuickSwitcher("@"); break
+        case "shortcuts": openShortcutHelp(); break
+        }
+    }
+    Connections {
+        target: Quick
+        function onUiActionJsonChanged() {
+            const a = Util.parseObject(Quick.uiActionJson)
+            if (a && a.n > win.lastQuickAction) {
+                win.lastQuickAction = a.n
+                Qt.callLater(() => win.runQuickAction(a))
+            }
+        }
     }
     function openShortcutHelp() {
         help.open()
@@ -187,6 +248,10 @@ ApplicationWindow {
     }
     function closePopups() {
         switcher.close()
+        laterView.close()
+        laterEditor.close()
+        bookmarksView.close()
+        bookmarkEditor.close()
         help.close()
         calendarDialog.close()
         settings.closePopups()
@@ -217,6 +282,16 @@ ApplicationWindow {
         sequence: "Ctrl+K"
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: win.openQuickSwitcher()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+L"
+        enabled: !win.showSignIn && !win.modalOpen && App.currentKey !== ""
+        onActivated: win.markCurrentReplyLater()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+B"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.openBookmarks()
     }
     Shortcut {
         sequence: "Ctrl+Shift+K"
@@ -330,6 +405,8 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.narrow ? Theme.railCompactWidth : Theme.railWidth
                     onCalendarRequested: win.openCalendar()
+                    onLaterRequested: win.openReplyLater()
+                    onBookmarksRequested: win.openBookmarks()
                 }
                 Sidebar {
                     id: sidebar
@@ -340,6 +417,7 @@ ApplicationWindow {
                     onChosen: (accountId, convId) => win.openConversation(accountId, convId)
                     onSplitRequested: (accountId, convId) => win.openInSplit(accountId, convId)
                     onMessageRequested: (accountId, convId, messageId) => win.openMessage(accountId, convId, messageId)
+                    onLaterRequested: (accountId, convId, title) => win.markReplyLater(accountId, convId, "", title)
                     onSettingsRequested: win.openSettings("general")
                     onAccountsRequested: id => win.openSettings("accounts", id)
                 }
@@ -364,6 +442,9 @@ ApplicationWindow {
                         onBackRequested: win.chatOpen = false
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
+                        onReplyLaterRequested: (accountId, convId, messageId, title) => win.markReplyLater(accountId, convId, messageId, title)
+                        onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => win.bookmarkMessage(accountId, convId, messageId, title, text, sender, sentMs)
+                        onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
                     }
                     // The divider: drag it, or focus it and press Left or Right.
                     Rectangle {
@@ -411,6 +492,9 @@ ApplicationWindow {
                         onCloseRequested: win.closeSplit()
                         onSecurityRequested: (accountId, convId, subject) => win.openSecurity(accountId, convId, subject)
                         onMembersRequested: (accountId, convId) => win.openMembers(accountId, convId)
+                        onReplyLaterRequested: (accountId, convId, messageId, title) => win.markReplyLater(accountId, convId, messageId, title)
+                        onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => win.bookmarkMessage(accountId, convId, messageId, title, text, sender, sentMs)
+                        onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
                     }
                 }
             }
@@ -446,6 +530,22 @@ ApplicationWindow {
     }
     ShortcutHelp {
         id: help
+    }
+    ReplyLaterView {
+        id: laterView
+        onOpenRequested: (accountId, convId, messageId) => win.openTarget(accountId, convId, messageId)
+        onSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
+    }
+    ReplyLaterEditor {
+        id: laterEditor
+    }
+    BookmarksView {
+        id: bookmarksView
+        onOpenRequested: (accountId, convId, messageId) => win.openTarget(accountId, convId, messageId)
+        onEditRequested: (accountId, convId, messageId, title) => bookmarkEditor.start(accountId, convId, messageId, title, "", "", 0)
+    }
+    BookmarkEditor {
+        id: bookmarkEditor
     }
     CalendarDialog {
         id: calendarDialog

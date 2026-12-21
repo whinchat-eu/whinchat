@@ -15,6 +15,8 @@ AppDialog {
             { keys: "Ctrl+K", text: App.tr("shortcut-switcher", App.revision) },
             { keys: "Ctrl+F", text: App.tr("shortcut-search", App.revision) },
             { keys: "Ctrl+,", text: App.tr("shortcut-settings", App.revision) },
+            { keys: "Ctrl+Shift+L", text: App.tr("shortcut-later", App.revision) },
+            { keys: "Ctrl+Shift+B", text: App.tr("shortcut-bookmarks", App.revision) },
             { keys: "Ctrl+/  ?", text: App.tr("shortcut-help", App.revision) },
             { keys: "Esc", text: App.tr("shortcut-escape", App.revision) } ] },
         { head: App.tr("shortcut-group-navigate", App.revision), items: [
@@ -23,6 +25,7 @@ AppDialog {
             { keys: "Ctrl+1 … Ctrl+9", text: App.tr("shortcut-area", App.revision) },
             { keys: "F6 / Shift+F6", text: App.tr("shortcut-focus-zone", App.revision) } ] },
         { head: App.tr("shortcut-group-write", App.revision), items: [
+            { keys: "/", text: App.tr("shortcut-snippet", App.revision) },
             { keys: "Enter", text: App.tr("shortcut-send", App.revision) },
             { keys: "Shift+Enter", text: App.tr("shortcut-newline", App.revision) },
             { keys: "Ctrl+Enter", text: App.tr("shortcut-send-ctrl", App.revision) } ] },

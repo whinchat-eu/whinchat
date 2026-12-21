@@ -10,6 +10,10 @@ Item {
     property string filter: ""
     signal chosen(string accountId, string convId)
     signal splitRequested(string accountId, string convId)
+    // "Reply later" from the context menu; the window opens the dialog.
+    signal laterRequested(string accountId, string convId, string title)
+    // The conversations marked "reply later": {conversationKey: "set" | "due"}.
+    readonly property var laterMarks: Util.parseObject(Quick.marksJson) || ({})
 
     // The rows that pass the filter, in list order (key, accountId, convId, unread, muted).
     property var shownRows: []
@@ -98,6 +102,7 @@ Item {
             width: ListView.view.width
             stale: model.stale === true
             showAccount: root.multiAccount
+            later: root.laterMarks[key] || ""
             selected: key === App.currentKey || key === root.secondKey
             focused: view.activeFocus && ListView.isCurrentItem
             onActivated: {
@@ -108,6 +113,7 @@ Item {
                 view.currentIndex = index
                 menu.accountId = accountId
                 menu.convId = convId
+                menu.convTitle = title
                 menu.popup()
             }
         }
@@ -139,6 +145,7 @@ Item {
         id: menu
         property string accountId
         property string convId
+        property string convTitle
         background: Rectangle {
             radius: Theme.radiusM
             color: Theme.card
@@ -147,6 +154,10 @@ Item {
         MenuItem {
             text: App.tr("view-split-open", App.revision)
             onTriggered: root.splitRequested(menu.accountId, menu.convId)
+        }
+        MenuItem {
+            text: App.tr("conversation-reply-later", App.revision)
+            onTriggered: root.laterRequested(menu.accountId, menu.convId, menu.convTitle)
         }
     }
     EmptyState {
