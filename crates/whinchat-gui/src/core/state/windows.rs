@@ -61,14 +61,14 @@ impl State {
             .map(|w| w.id)
     }
 
-    /// Opens the conversation in a window of its own. `focus`: the person asked for it just
-    /// now, so the window counts as the one worked in (and its unread messages as read).
+    /// Opens the conversation in a window of its own. It is not the one worked in until the
+    /// window says so (`window_focus`): a window manager may keep it in the background, and
+    /// then nothing there was read.
     pub fn window_open(
         &mut self,
         account: &str,
         conversation: &str,
         geometry: Option<Geometry>,
-        focus: bool,
     ) -> (WinOpen, Option<SelectJob>) {
         let key = conv_key(account, conversation);
         if let Some(id) = self.win_by_key(&key).map(|w| w.id) {
@@ -102,10 +102,6 @@ impl State {
         self.reset_older(&key);
         self.wins.next += 1;
         let wid = self.wins.next;
-        if focus {
-            self.unread.remove(&key);
-            self.wins.focus = Some(wid);
-        }
         self.wins.list.push(Detached {
             id: wid,
             pane: Pane {
@@ -202,6 +198,13 @@ impl State {
     pub fn has_conversation(&self, account: &str, conversation: &str) -> bool {
         self.slot(account)
             .is_some_and(|s| s.conversations.iter().any(|c| c.id.0 == conversation))
+    }
+
+    /// Whether the conversation is shown in a window of its own that is not the one worked in.
+    pub fn in_unfocused_window(&self, account: &str, conversation: &ConversationId) -> bool {
+        let key = conv_key(account, &conversation.0);
+        self.win_by_key(&key)
+            .is_some_and(|w| self.wins.focus != Some(w.id))
     }
 
     /// Whether the person works in this conversation's window.

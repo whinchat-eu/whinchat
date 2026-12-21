@@ -131,6 +131,65 @@ async fn a_mention_in_the_open_conversation_is_seen_at_once() {
 }
 
 #[tokio::test]
+async fn delete_all_local_data_also_forgets_what_was_seen_in_memory() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start_with("convo-wipe", &factory, |c, dir| {
+        c.paths.drafts = Some(dir.join("drafts.bin"));
+    });
+    h.ready(&["p1"]).await;
+    h.select("corp:p1", "c1");
+    h.idle().await;
+    let now = crate::core::state::now_ms();
+    factory
+        .fake("p1")
+        .emit(mention("c1", "w1", "right here", now - 1_000));
+    let file = h.dir.join("mentions-seen.json");
+    until_ok("saved", || {
+        std::fs::read_to_string(&file).is_ok_and(|t| t.contains("corp:p1|c1"))
+    })
+    .await;
+    convo(&h, ConvoCommand::MentionsOpen);
+    h.send(Command::DeleteAllLocalData);
+    until_ok("wiped", || !h.core.snapshot().signed_in && !file.exists()).await;
+    // Whatever writes the marks later (a new account, "all seen") writes nothing of the old ones.
+    h.core.convo_save_seen();
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(!text.contains("corp:p1"), "{text}");
+    assert_eq!(count(&h), 0);
+    assert_eq!(h.core.convo_view().mentions_json, "[]");
+}
+
+#[tokio::test]
+async fn a_mention_dated_far_in_the_future_does_not_hide_the_ones_that_follow() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start_with("convo-future", &factory, |c, dir| {
+        c.paths.drafts = Some(dir.join("drafts.bin"));
+    });
+    h.ready(&["p1"]).await;
+    h.select("corp:p1", "c1");
+    h.idle().await;
+    let now = crate::core::state::now_ms();
+    // A sender (or its server) sets the time; this one lies by a few hundred million years.
+    factory
+        .fake("p1")
+        .emit(mention("c1", "z1", "from the future", i64::MAX / 2));
+    let file = h.dir.join("mentions-seen.json");
+    until_ok("saved", || file.is_file()).await;
+    let marks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let mark = marks["conversations"]["corp:p1|c1"].as_i64().unwrap();
+    assert!(
+        mark <= now + 6 * 60_000,
+        "the mark is at most a few minutes ahead: {mark}"
+    );
+    // The list does not put it first for ever either.
+    convo(&h, ConvoCommand::MentionsOpen);
+    until_ok("listed", || groups(&h).len() == 1).await;
+    let at = groups(&h)[0]["items"][0]["sentAtMs"].as_i64().unwrap();
+    assert!(at <= now + 6 * 60_000, "{at}");
+}
+
+#[tokio::test]
 async fn a_muted_conversation_is_listed_but_does_not_count() {
     let factory = FakeFactory::new(&["p1"]);
     *factory.setup.lock().unwrap() = Some(Box::new(|f: &Fake| {

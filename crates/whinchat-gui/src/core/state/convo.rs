@@ -120,16 +120,15 @@ impl State {
         self.reading(&conv_key(key, conversation))
     }
 
-    /// The shown messages of a conversation (either pane), oldest first.
+    /// The shown messages of a conversation (either pane or a window), oldest first.
     pub fn convo_shown(&self, key: &str, conversation: &str) -> Option<&[Msg]> {
         let ck = conv_key(key, conversation);
         if self.selected.as_ref().is_some_and(|s| s.key == ck) {
             Some(&self.messages)
+        } else if let Some(p) = self.second.as_ref().filter(|p| p.sel.key == ck) {
+            Some(&p.messages)
         } else {
-            self.second
-                .as_ref()
-                .filter(|p| p.sel.key == ck)
-                .map(|p| p.messages.as_slice())
+            self.win_by_key(&ck).map(|w| w.pane.messages.as_slice())
         }
     }
 
@@ -170,9 +169,12 @@ impl State {
         if let Some(p) = self.second.as_mut() {
             mark(&mut p.messages);
         }
+        for w in &mut self.wins.list {
+            mark(&mut w.pane.messages);
+        }
     }
 
-    /// Runs `f` on every shown list of the conversation (both panes may show it).
+    /// Runs `f` on every shown list of the conversation (both panes and a window may show it).
     fn convo_each(&mut self, key: &str, conversation: &str, mut f: impl FnMut(&mut Msg)) {
         let ck = conv_key(key, conversation);
         if self.selected.as_ref().is_some_and(|s| s.key == ck) {
@@ -180,6 +182,9 @@ impl State {
         }
         if let Some(p) = self.second.as_mut().filter(|p| p.sel.key == ck) {
             p.messages.iter_mut().for_each(&mut f);
+        }
+        if let Some(w) = self.win_by_key_mut(&ck) {
+            w.pane.messages.iter_mut().for_each(&mut f);
         }
     }
 

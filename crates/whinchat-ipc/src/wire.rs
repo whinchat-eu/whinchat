@@ -619,6 +619,14 @@ impl Frame {
                 Response::VerificationEmojis(v) => v.len(),
                 Response::Members(v) => v.len(),
                 Response::Calendars(v) => v.len(),
+                Response::Spaces(v) => {
+                    v.len()
+                        + v.iter()
+                            .map(|s| s.parents.len() + s.children.len())
+                            .sum::<usize>()
+                }
+                Response::SpaceRooms(v) => v.len() + v.iter().map(|r| r.via.len()).sum::<usize>(),
+                Response::SsoOptions(o) => o.providers.len(),
                 _ => 0,
             },
             Frame::Request { request, .. } => match request {
@@ -634,6 +642,7 @@ impl Frame {
                 Request::EditMessage { mentions, .. } => mentions.len(),
                 Request::CreatePoll { poll, .. } => poll.options.len(),
                 Request::VotePoll { options, .. } => options.len(),
+                Request::JoinSpaceRoom { via, .. } => via.len(),
                 Request::FactoryCreate { options, .. } => options.len(),
                 _ => 0,
             },

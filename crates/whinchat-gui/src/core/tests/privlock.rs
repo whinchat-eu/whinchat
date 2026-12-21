@@ -164,12 +164,100 @@ async fn the_panic_lock_empties_what_is_shown_stops_the_cache_and_unlocking_brin
         r.h.core.snapshot().current_conv_id == "c1" && r.h.core.message_rows().len() >= 2
     })
     .await;
-    assert!(
-        r.keys.loads() > loads,
-        "the keys come from the keyring again"
-    );
+    // The cache writes after the history is shown: the keys are asked for a moment later.
+    until_ok("the keys come from the keyring again", || {
+        r.keys.loads() > loads
+    })
+    .await;
     until_ok("index back", || cache_numbers(&r)["indexed"] == 2).await;
     assert_eq!(r.h.core.conversation_rows().len(), 2);
+}
+
+#[tokio::test]
+async fn the_views_of_the_new_features_show_nothing_while_locked() {
+    let r = rig("priv-views").await;
+    let now = crate::core::state::now_ms();
+    // A mention in the other chat, a mute and a window of the one that is open.
+    r.fake.emit(Event::Message({
+        let mut m = msg("c2", "x1", "for you", false, now);
+        m.mentions_me = true;
+        m
+    }));
+    until_ok("counted", || r.h.core.convo_view().mentions_count == 1).await;
+    r.h.send(Command::Convo(crate::core::ConvoCommand::MentionsOpen));
+    r.h.send(Command::Comfort(crate::core::ComfortCommand::Mute {
+        account: "corp:p1".into(),
+        conversation: "c1".into(),
+        how: "forever".into(),
+    }));
+    r.h.send(Command::Window(crate::core::WindowCommand::Open {
+        account: "corp:p1".into(),
+        conversation: "c1".into(),
+    }));
+    until_ok("shown", || {
+        r.h.core.comfort_view().mutes_json.contains("Demo Bravo")
+            && r.h.core.windows_view().state_json.contains("Demo Bravo")
+            && r.h.core.convo_view().mentions_json.contains("for you")
+    })
+    .await;
+    r.h.core.panic_lock();
+    // Step one is synchronous: nothing of it is handed to the interface any more.
+    let (convo, comfort, windows) = (
+        r.h.core.convo_view(),
+        r.h.core.comfort_view(),
+        r.h.core.windows_view(),
+    );
+    assert_eq!(convo.mentions_count, 0);
+    for text in [
+        &convo.mentions_json,
+        &comfort.mutes_json,
+        &windows.state_json,
+        &convo.thread_json,
+        &convo.pinned_json,
+    ] {
+        assert!(
+            !text.contains("Demo Bravo") && !text.contains("for you"),
+            "{text}"
+        );
+    }
+    // The windows themselves stay (they are hidden by the lock screen), only without titles.
+    assert_eq!(windows.ids_json, "[1]");
+}
+
+#[tokio::test]
+async fn unlocking_loads_each_window_once_even_when_the_account_has_several() {
+    let r = rig("priv-windows-once").await;
+    let loads = |c: &str| {
+        r.fake
+            .calls()
+            .iter()
+            .filter(|x| **x == format!("messages {c} 50"))
+            .count()
+    };
+    for c in ["c1", "c2"] {
+        r.h.send(Command::Window(crate::core::WindowCommand::Open {
+            account: "corp:p1".into(),
+            conversation: c.into(),
+        }));
+    }
+    until_ok("two windows", || {
+        r.h.core.windows_view().ids_json == "[1,2]"
+    })
+    .await;
+    // The pane loaded c1 once; each window loads its chat.
+    until_ok("loaded", || (loads("c1"), loads("c2")) == (2, 1)).await;
+    r.h.core.panic_lock();
+    keys_dropped(&r).await;
+    cmd(&r, PrivacyCommand::Unlock(pw("")));
+    until_ok("unlocked", || !r.h.core.is_locked()).await;
+    until_ok("reloaded", || (loads("c1"), loads("c2")) >= (3, 2)).await;
+    r.h.idle().await;
+    assert_eq!(
+        (loads("c1"), loads("c2")),
+        (3, 2),
+        "one load per window: {:?}",
+        r.fake.calls()
+    );
 }
 
 #[tokio::test]

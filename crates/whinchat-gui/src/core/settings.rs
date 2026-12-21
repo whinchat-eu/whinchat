@@ -17,8 +17,11 @@ pub const THEMES: &[&str] = &[
     "solarized-light",
     "solarized-dark",
 ];
-/// The settings file is a few lines; a bigger one is not ours.
-const MAX_FILE: u64 = 64 * 1024;
+/// The settings file is a few lines, but the lists in it are bounded and not small: 500 mutes
+/// and 500 marks of Matrix-sized keys come to about 150 KB, and the keys may be 1 KiB each. A
+/// bigger file is not ours. The limit must stay above what `save` can write, or one big list
+/// would cost every other setting at the next start.
+const MAX_FILE: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -351,6 +354,25 @@ mod tests {
         assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
         std::fs::write(&path, r#"{"theme":"neon"}"#).unwrap();
         assert_eq!(Settings::load(&path, None).theme, "system");
+    }
+
+    #[test]
+    fn a_full_list_of_mutes_and_marks_does_not_cost_the_other_settings() {
+        let dir = temp_dir("settings-full");
+        let path = dir.join("gui.json");
+        let mut s = Settings::defaults(None);
+        s.theme = "dark".into();
+        for i in 0..super::super::comfort::MAX_ENTRIES {
+            // Keys of the size a Matrix room has.
+            let key = format!("matrix:profile-{i:04}|!{}:example.invalid", "r".repeat(40));
+            s.comfort
+                .mute(&key, super::super::comfort::MuteFor::Forever, 1);
+            s.comfort.set_marked_unread(&key, true);
+        }
+        s.save(&path).unwrap();
+        let back = Settings::load(&path, None);
+        assert_eq!(back.theme, "dark", "the settings are still read");
+        assert_eq!(back.comfort, s.comfort);
     }
 
     #[test]

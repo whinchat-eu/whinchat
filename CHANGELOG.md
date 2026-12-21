@@ -411,6 +411,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written (nothing is applied, the way back is kept), instead of "applied".
 - The microphone no longer drops the rest of a chunk that ends inside a sample frame.
 
+- Review fixes for the conversation, comfort and window features: "Delete all local data"
+  also forgets the seen marks of the "@ me" list in memory, so they are not written back; polls,
+  threads and pins work in chats in windows of their own; a message dated far in the future no
+  longer sets the seen mark (and the list order) for good (at most 5 minutes ahead of the clock
+  count); the panic lock ends the focus of a window; `Spaces`, `SpaceRooms`, `SsoOptions` and the
+  `via` list of a join count towards the limit of nested list elements of an IPC frame; a
+  deeply nested formatted text (more than 32 levels) is refused when read instead of
+  overflowing the stack of the process; a mute the service holds is kept (and tried again at
+  every tick) until the service has taken it back, also after a restart and after "Clear all";
+  a damaged end time of a mute drops the entry instead of muting for ever; a mute can be lifted
+  for a conversation that is gone; the mute list, the "@ me" list, the pins, the thread panel
+  and the window titles are empty while the panic lock is on; `gui.json` is read up to
+  2 MiB, so a full list of mutes and marks cannot make every other setting fall back to
+  defaults; loading the history of a chat in a window nobody works in no longer clears its
+  "unread" mark or its notification, a new window counts as worked in only when it reports
+  focus, and unlocking loads each window once. `docs/data-layout.md` lists the keys `comfort` and
+  `windows` of `gui.json` and the quote of a draft.
 - The plugin process test of `whinchat-gui` skipped itself with newer cargo (test binaries
   moved below `target/debug/build/`); it now finds `whinchat-plugin-host` and runs.
 

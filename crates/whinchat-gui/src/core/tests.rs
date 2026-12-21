@@ -889,6 +889,8 @@ struct Fake {
     convs_error: Mutex<Option<ErrorKind>>,
     sign_out_error: Mutex<Option<ErrorKind>>,
     privacy_error: Mutex<Option<ErrorKind>>,
+    /// What `set_muted` fails with instead of success.
+    muted_error: Mutex<Option<ErrorKind>>,
     presence: Mutex<Presence>,
     calls: Mutex<Vec<String>>,
     events_tx: Mutex<Option<mpsc::UnboundedSender<Event>>>,
@@ -970,6 +972,7 @@ impl Fake {
             convs_error: Mutex::new(None),
             sign_out_error: Mutex::new(None),
             privacy_error: Mutex::new(None),
+            muted_error: Mutex::new(None),
             presence: Mutex::new(Presence::Busy),
             calls: Mutex::new(Vec::new()),
             events_tx: Mutex::new(None),
@@ -1799,7 +1802,10 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("set_muted {conversation} {mute:?}"));
-            Ok(())
+            match *self.muted_error.lock().unwrap() {
+                Some(kind) => Err(Error::new(kind, "x")),
+                None => Ok(()),
+            }
         })
     }
     fn presence<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<Presence>> {

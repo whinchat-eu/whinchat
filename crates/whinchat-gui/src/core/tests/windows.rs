@@ -6,7 +6,7 @@ use crate::core::winprefs::{Geometry, MAX_WINDOWS};
 use crate::core::{WindowCommand, WindowsView};
 
 fn open(s: &mut State, a: &str, c: &str) -> (WinOpen, Option<crate::core::state::SelectJob>) {
-    s.window_open(a, c, None, true)
+    s.window_open(a, c, None)
 }
 
 fn json(s: &State) -> serde_json::Value {
@@ -68,7 +68,7 @@ fn a_window_takes_the_conversation_out_of_the_panes_and_keeps_its_own_history() 
 fn the_window_header_and_geometry_are_in_the_json() {
     let (mut s, a, _) = two_accounts();
     let g = Geometry::checked(10, 20, 400, 500);
-    let (res, _) = s.window_open(&a, "c1", g, true);
+    let (res, _) = s.window_open(&a, "c1", g);
     assert_eq!(res, WinOpen::Opened(1));
     let j = json(&s);
     let w = &j["windows"][0];
@@ -156,7 +156,7 @@ fn only_the_window_in_focus_counts_as_read() {
     let (mut s, a, b) = two_accounts();
     s.select(&a, "c2").unwrap();
     // Opened without the person asking (the restore): not the one worked in.
-    s.window_open(&a, "c1", None, false);
+    s.window_open(&a, "c1", None);
     s.apply_event(&a, Event::Message(msg("c1", "m1", "unseen", false, 5)));
     assert_eq!(unread(&s, &a, "c1"), 1, "shown in a window nobody works in");
     // Working in the window reads it, and says so to the backend.
@@ -398,4 +398,103 @@ async fn a_notification_for_a_chat_in_a_window_raises_that_window_not_the_main_o
         conversation: "c2".into(),
     }));
     h.until("selected", |s| s.current_conv_id == "c2").await;
+}
+
+#[test]
+fn polls_and_threads_work_in_a_window_too() {
+    let (mut s, a, _) = two_accounts();
+    let (_, job) = open(&mut s, &a, "c1");
+    let job = job.unwrap();
+    let option = |id: &str, votes: u32| whinchat_protocol::PollOption {
+        id: id.into(),
+        text: id.into(),
+        votes,
+        mine: false,
+    };
+    let mut poll_msg = msg("c1", "p1", "Lunch?", false, 10);
+    poll_msg.poll = Some(whinchat_protocol::Poll {
+        question: "Lunch?".into(),
+        options: vec![option("0", 2), option("1", 1)],
+        multiple: false,
+        closed: false,
+    });
+    let mut answer = msg("c1", "r1", "an answer", false, 20);
+    answer.thread_root = Some(MessageId("p1".into()));
+    s.set_history(&a, &job.conversation, &[poll_msg.clone(), answer]);
+    let poll_of = |s: &State| {
+        let rows = s.window_message_rows(1);
+        let row = rows.iter().find(|r| r.id == "p1").unwrap();
+        serde_json::from_str::<serde_json::Value>(&row.convo_json).unwrap()["poll"].clone()
+    };
+    // A vote shows at once and the event of the service replaces it.
+    let before = s.convo_vote_local(&a, "c1", "p1", &["1".to_string()]);
+    assert!(before.is_some(), "the message is found in the window");
+    assert_eq!(poll_of(&s)["options"][1]["mine"], true);
+    let mut closed = before.unwrap();
+    closed.closed = true;
+    s.convo_set_poll(&a, "c1", "p1", &closed);
+    assert_eq!(poll_of(&s)["closed"], true);
+    // The thread panel finds the root and the answers.
+    let t: serde_json::Value = serde_json::from_str(&s.convo_thread_json(&a, "c1", "p1")).unwrap();
+    assert_eq!(t["count"], 1);
+    assert_eq!(t["root"]["id"], "p1");
+    // A message just sent is marked as an answer in the window as well.
+    let mut mine = msg("c1", "local-1", "sent", true, 30);
+    mine.from_me = true;
+    s.apply_event(&a, Event::Message(mine));
+    s.convo_mark_thread("local-1", "p1");
+    let t: serde_json::Value = serde_json::from_str(&s.convo_thread_json(&a, "c1", "p1")).unwrap();
+    assert_eq!(t["count"], 2);
+}
+
+#[test]
+fn the_panic_lock_ends_the_focus_of_a_window() {
+    let (mut s, a, _) = two_accounts();
+    s.select(&a, "c2").unwrap();
+    s.window_open(&a, "c1", None);
+    s.window_focus(1, true);
+    assert_eq!(json(&s)["focused"], 1);
+    s.lock_clear();
+    assert_eq!(
+        json(&s)["focused"],
+        0,
+        "nobody works in a window while locked"
+    );
+    // So the chat of the window is not read behind the lock, and the main pane's is again.
+    s.apply_event(&a, Event::Message(msg("c1", "m1", "unseen", false, 5)));
+    assert_eq!(unread(&s, &a, "c1"), 1);
+}
+
+#[tokio::test]
+async fn a_window_opened_by_the_person_reads_only_when_it_is_worked_in_and_loading_marks_nothing() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("windows-unfocused", &factory);
+    h.ready(&["p1"]).await;
+    let mark = |unread: bool| {
+        h.send(Command::Comfort(crate::core::ComfortCommand::MarkUnread {
+            account: "corp:p1".into(),
+            conversation: "c2".into(),
+            unread,
+        }));
+    };
+    let marked = |h: &Harness| {
+        h.core
+            .conversation_rows()
+            .into_iter()
+            .find(|r| r.conv_id == "c2")
+            .unwrap()
+            .marked_unread
+    };
+    mark(true);
+    until_ok("marked", || marked(&h)).await;
+    h.send(open_cmd("corp:p1", "c2"));
+    until_ok("window", || view(&h).ids_json == "[1]").await;
+    // The window may stay in the background (the window manager decides): not read yet.
+    assert_eq!(view(&h).focused, 0);
+    h.idle().await;
+    assert!(marked(&h), "loading the history marks nothing as read");
+    // Working in it does.
+    h.send(Command::Window(WindowCommand::Focus { id: 1, on: true }));
+    until_ok("read", || !marked(&h)).await;
+    assert_eq!(view(&h).focused, 1);
 }

@@ -54,7 +54,7 @@ impl Convo {
         self.revision.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn save_seen(&self) {
+    pub(in crate::core::hub) fn save_seen(&self) {
         if let Some(p) = &self.seen_path {
             lock(&self.seen).save(p);
         }
@@ -69,8 +69,20 @@ fn entry_of(account: &str, m: &Message) -> Entry {
         id: m.id.0.clone(),
         sender: m.sender.name.clone(),
         snippet: mentions::snippet_of(&m.text),
-        sent_ms: m.sent_at_ms.filter(|t| *t > 0).unwrap_or_else(now_ms),
+        sent_ms: sent_ms_of(m.sent_at_ms),
     }
+}
+
+/// How far ahead of this computer's clock a message may be dated (clocks differ a little).
+const MAX_AHEAD_MS: i64 = 5 * 60_000;
+
+/// The time of a message as the list and the seen marks use it. The sender (or its server) sets
+/// it, so one in the future is cut: it must not be "newer than anything to come" and mark every
+/// later mention of the conversation as seen.
+fn sent_ms_of(sent: Option<i64>) -> i64 {
+    let now = now_ms();
+    sent.filter(|t| *t > 0)
+        .map_or(now, |t| t.min(now.saturating_add(MAX_AHEAD_MS)))
 }
 
 impl Inner {
@@ -140,6 +152,13 @@ impl Inner {
         *lock(&self.convo.thread) = None;
         self.convo.open.store(false, Ordering::SeqCst);
         self.convo.bump();
+    }
+
+    /// "Delete all local data": the file is gone, and so is what the memory knew of it. Without
+    /// this the next write of the marks would bring the old ones back.
+    pub(super) fn convo_wipe(&self) {
+        *lock(&self.convo.seen) = Seen::default();
+        self.convo_clear();
     }
 
     pub(super) fn convo_command(self: &Arc<Self>, c: ConvoCommand) {
@@ -255,6 +274,16 @@ impl Inner {
 
     /// What the `Convo` singleton shows now.
     pub(super) fn convo_view(&self) -> ConvoView {
+        // While the panic lock is on the interface gets no titles, names or texts.
+        if self.is_locked() {
+            return ConvoView {
+                revision: self.convo.revision.load(Ordering::SeqCst),
+                mentions_count: 0,
+                mentions_json: "[]".to_string(),
+                pinned_json: ops::Pins::default().json(),
+                thread_json: String::new(),
+            };
+        }
         let focus = self.notify_focus_rules();
         let line = |s: &State, account: &str, conv: &str| -> Option<ConvLine> {
             let (title, muted, area) = s.convo_line(account, conv)?;
