@@ -195,6 +195,12 @@ QtObject {
         return new Date(ms).toLocaleTimeString(Qt.locale(language), Locale.ShortFormat)
     }
 
+    // Minutes and seconds of a duration, rounded to the second first (59.6 s is 1:00).
+    function mmss(ms) {
+        const s = Math.max(0, Math.round(ms / 1000))
+        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
+    }
+
     // Date and time in the language of the app. Qt.formatDateTime(d, Locale.ShortFormat) would
     // read the enum as a Qt.DateFormat and give ISO text.
     function dateTime(ms) {

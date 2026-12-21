@@ -108,7 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings as an age v1 passphrase file (scrypt 2^18, ChaCha20-Poly1305; `age -d` opens it, and a
   file made by `age -p` opens here); the passphrase needs 12 characters, is asked twice and is
   wiped after use. Import accepts `.json` and `.age`, refuses files over the size limit and work
-  factors above 2^22 before any key work, shows a preview (file version, encrypted or not, unknown
+  factors above 2^20 before any key work, shows a preview (file version, encrypted or not, unknown
   entries ignored), lets you switch the parts Settings, Areas and Accounts on or off, applies
   atomically with a rollback copy and an undo, and migrates older file versions step by step.
   Never in the file: tokens, passwords, keys, messages. age and scrypt are written in

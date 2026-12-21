@@ -80,7 +80,7 @@ AppDialog {
             readonly property string detail: {
                 const parts = []
                 if (isVoice && voice.state === "ready")
-                    parts.push(Math.floor(voice.durationMs / 60000) + ":" + String(Math.round(voice.durationMs / 1000) % 60).padStart(2, "0"))
+                    parts.push(Util.mmss(voice.durationMs))
                 if (modelData.size > 0)
                     parts.push(Util.bytesText(modelData.size))
                 parts.push(modelData.fromMe ? App.tr("message-from-me", App.revision) : String(modelData.sender))
