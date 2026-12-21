@@ -558,8 +558,18 @@ pub fn conversation(chat: &Value, me: Option<i64>) -> Option<Conversation> {
             .and_then(|d| d.checked_mul(1000)),
         preview,
         muted: num(&chat["notification_settings"]["mute_for"]).is_some_and(|m| m > 0),
-        unread: u32::try_from(num(&chat["unread_count"]).unwrap_or(0).max(0)).unwrap_or(u32::MAX),
+        unread: unread_count(chat),
     })
+}
+
+/// The unread messages of a chat; a chat the person marked as unread counts at least one.
+pub fn unread_count(chat: &Value) -> u32 {
+    let n = u32::try_from(num(&chat["unread_count"]).unwrap_or(0).max(0)).unwrap_or(u32::MAX);
+    if chat["is_marked_as_unread"].as_bool().unwrap_or(false) {
+        n.max(1)
+    } else {
+        n
+    }
 }
 
 /// A user's display name: first and last name, else the user name.

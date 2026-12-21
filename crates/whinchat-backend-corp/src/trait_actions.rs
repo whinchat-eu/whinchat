@@ -24,11 +24,12 @@ use serde_json::Value;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     AccountId, BoxFuture, ConversationId, Error, ErrorKind, Event, Mention, Message, MessageId,
-    OutgoingMessage, Person, Reaction, ReactionAction, ReplyRef, Result,
+    MuteSetting, OutgoingMessage, Person, Reaction, ReactionAction, ReplyRef, Result,
 };
 
 use crate::api::client::{HttpError, TeamsClient};
 use crate::api::messages::{self, MessageView, Quote};
+use crate::api::msgactions;
 use crate::api::{contacts, path_segment};
 use crate::corp_backend::{
     CorpBackend, client, is_me, iso_to_ms, map_error, not_signed_in, sender_of,
@@ -554,6 +555,26 @@ impl CorpBackend {
                 key_of_emoji(emoji).ok_or_else(|| invalid("This reaction is not available"))?;
             let client = client().await?;
             messages::set_reaction(&client, &conversation.0, &message.0, key, on)
+                .await
+                .map_err(|e| action_error(&e))
+        })
+    }
+
+    /// `Backend::set_muted`: the conversation property `alerts`. Teams has no time for it:
+    /// `Until` mutes for good and the caller takes the mute back at the time.
+    pub(crate) fn act_set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.scoped(async move {
+            Self::holds(account)?;
+            if conversation.0.is_empty() {
+                return Err(invalid("No conversation to mute"));
+            }
+            let client = client().await?;
+            msgactions::set_chat_muted(&client, &conversation.0, mute != MuteSetting::Off)
                 .await
                 .map_err(|e| action_error(&e))
         })

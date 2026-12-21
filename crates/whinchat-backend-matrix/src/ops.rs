@@ -16,6 +16,7 @@ use matrix_sdk::attachment::{
 };
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+use matrix_sdk::notification_settings::RoomNotificationMode;
 use matrix_sdk::room::{MessagesOptions, Receipts};
 use matrix_sdk::ruma::api::client::presence::get_presence;
 use matrix_sdk::ruma::api::client::uiaa::{
@@ -28,8 +29,8 @@ use serde_json::{Value, json};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentSource, AttachmentUpload,
     CHUNK_BYTES, Conversation, ConversationId, ConversationKind, DataCategory, EndToEndInfo, Error,
-    ErrorKind, KeyBackupState, Member, Message, MessageId, OutgoingMessage, Person, Presence,
-    ReactionAction, RecoveryKey, Result, SecurityInfo, TransportInfo, Verification,
+    ErrorKind, KeyBackupState, Member, Message, MessageId, MuteSetting, OutgoingMessage, Person,
+    Presence, ReactionAction, RecoveryKey, Result, SecurityInfo, TransportInfo, Verification,
 };
 
 use crate::client::{Inner, Session, lock, map_err, map_http};
@@ -76,9 +77,11 @@ pub async fn names_of(room: &Room, sync: bool) -> HashMap<String, String> {
 }
 
 /// The unread count of a room: the larger of the server's and the SDK's.
+/// A room the person marked as unread (`m.marked_unread`) counts as one.
 pub fn unread_of(room: &Room) -> u32 {
     let server = room.unread_notification_counts().notification_count;
-    u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX)
+    let n = u32::try_from(server.max(room.num_unread_messages())).unwrap_or(u32::MAX);
+    if room.is_marked_unread() { n.max(1) } else { n }
 }
 
 /// The newest `n` events of a room, newest first.
@@ -290,7 +293,7 @@ impl Inner {
             kind,
             last_activity_ms: last,
             preview,
-            muted: false,
+            muted: room.notification_mode().await == Some(RoomNotificationMode::Mute),
             unread: unread_of(room),
         }
     }
@@ -540,8 +543,61 @@ impl Inner {
         room.send_multiple_receipts(receipts)
             .await
             .map_err(|e| map_err(&e))?;
+        // Reading it also takes back "marked as unread" (a no-op when it is not set).
+        room.set_unread_flag(false).await.map_err(|e| map_err(&e))?;
         self.record("read-receipts", DataCategory::Presence, 0, 0);
         Ok(())
+    }
+
+    /// Sets or clears the room's `m.marked_unread` account data, which other clients show
+    /// as an unread dot. The same homeserver as for everything else; no read receipt.
+    pub async fn mark_unread(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        unread: bool,
+    ) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        room.set_unread_flag(unread).await.map_err(|e| map_err(&e))
+    }
+
+    /// Mutes the room with a push rule of the account (`Override`, no notify) or removes
+    /// that rule. Matrix has no time for a mute: `Until` mutes for good and the caller
+    /// takes the mute back at the time.
+    pub async fn set_muted(
+        &self,
+        client: &Client,
+        conversation: &ConversationId,
+        mute: MuteSetting,
+    ) -> Result<()> {
+        let room = room_of(client, conversation)?;
+        let settings = client.notification_settings().await;
+        let failed = |_| {
+            Error::new(
+                ErrorKind::Service,
+                "The server refused the notification rule",
+            )
+        };
+        match mute {
+            MuteSetting::Off => {
+                // Only a mute is taken back; other choices of the person stay.
+                if settings
+                    .get_user_defined_room_notification_mode(room.room_id())
+                    .await
+                    == Some(RoomNotificationMode::Mute)
+                {
+                    settings
+                        .delete_user_defined_room_rules(room.room_id())
+                        .await
+                        .map_err(failed)?;
+                }
+                Ok(())
+            }
+            _ => settings
+                .set_room_notification_mode(room.room_id(), RoomNotificationMode::Mute)
+                .await
+                .map_err(failed),
+        }
     }
 
     pub async fn presence(&self, client: &Client, s: &Session) -> Result<Presence> {

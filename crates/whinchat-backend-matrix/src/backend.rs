@@ -12,9 +12,9 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
     DataFlow, DataSheet, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
-    Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, VerificationEmoji,
-    VerificationId, option,
+    MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    RecoveryKey, Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt,
+    VerificationEmoji, VerificationId, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -142,6 +142,8 @@ impl Backend for MatrixBackend {
             password_sign_in: true,
             device_verification: true,
             key_backup: true,
+            mute_chats: true,
+            mark_unread: true,
             ..Capabilities::default()
         }
     }
@@ -480,6 +482,30 @@ impl Backend for MatrixBackend {
         })
     }
 
+    fn mark_unread<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        unread: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.mark_unread(&c, conversation, unread).await
+        })
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready_rooms(account).await?;
+            self.inner.set_muted(&c, conversation, mute).await
+        })
+    }
+
     fn search_people<'a>(
         &'a self,
         account: &'a AccountId,
@@ -756,6 +782,8 @@ mod tests {
         assert!(c.edit_messages && c.delete_messages && c.reactions && c.attachments);
         assert!(c.password_sign_in && c.device_verification && c.mentions && c.replies);
         assert!(!c.calendar && !c.calls);
+        // Marked unread is room account data, a mute is a push rule of the account.
+        assert!(c.mark_unread && c.mute_chats);
         assert_eq!(c.max_attachment_bytes, MAX_ATTACHMENT);
         assert_eq!(b.id(), "matrix");
     }

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, ConnectionState, Conversation, ConversationId, EndToEndInfo,
-    Error, ErrorKind, Event, Mention, Message, MessageId, OutgoingMessage, Presence,
+    Error, ErrorKind, Event, Mention, Message, MessageId, MuteSetting, OutgoingMessage, Presence,
     PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
     SignInOutcome, SignInPrompt, TransportInfo, Verification, privacy::feature,
 };
@@ -45,6 +45,8 @@ const MAX_CHATS: usize = 200;
 
 /// The most messages read in one call.
 const MAX_MESSAGES: usize = 200;
+/// TDLib reads a mute of more than 366 days as "for good"; this is the largest value it takes.
+const MUTE_FOREVER_SECS: i64 = i32::MAX as i64;
 
 /// Waiting times; tests shorten them.
 #[derive(Clone, Copy, Debug)]
@@ -481,6 +483,21 @@ impl Core {
             "updateChatNotificationSettings" => {
                 self.patch_chat(v, "notification_settings", "notification_settings");
             }
+            "updateChatIsMarkedAsUnread" => {
+                let Some(chat) = num(&v["chat_id"]) else {
+                    return;
+                };
+                self.patch_chat(v, "is_marked_as_unread", "is_marked_as_unread");
+                let mut st = self.st();
+                let count = st.chats.get(&chat).map(decode::unread_count);
+                if let Some(count) = count {
+                    let event = Event::Unread {
+                        conversation: ConversationId(chat.to_string()),
+                        count,
+                    };
+                    Self::emit(&mut st, &event);
+                }
+            }
             "updateChatLastMessage" => self.patch_chat(v, "last_message", "last_message"),
             "updateChatReadInbox" => {
                 let (Some(chat), Some(count)) = (num(&v["chat_id"]), num(&v["unread_count"]))
@@ -494,7 +511,10 @@ impl Core {
                 }
                 let event = Event::Unread {
                     conversation: ConversationId(chat.to_string()),
-                    count: u32::try_from(count.max(0)).unwrap_or(u32::MAX),
+                    count: st.chats.get(&chat).map_or_else(
+                        || u32::try_from(count.max(0)).unwrap_or(u32::MAX),
+                        decode::unread_count,
+                    ),
                 };
                 Self::emit(&mut st, &event);
             }
@@ -963,6 +983,64 @@ impl Core {
         self.call(
             json!({"@type": "viewMessages", "chat_id": chat, "message_ids": [last],
             "source": {"@type": "messageSourceChatHistory"}, "force_read": true}),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Marks the chat as unread, or as read again (`toggleChatIsMarkedAsUnread`): the flag
+    /// every Telegram app shows as a dot. No read receipt.
+    pub async fn mark_unread(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        unread: bool,
+    ) -> Result<()> {
+        self.ready(account).await?;
+        self.call(json!({"@type": "toggleChatIsMarkedAsUnread",
+            "chat_id": chat_id(conversation)?, "is_marked_as_unread": unread}))
+            .await?;
+        Ok(())
+    }
+
+    /// Mutes the chat for a time (`setChatNotificationSettings` with `mute_for` in seconds;
+    /// TDLib takes more than a year as "for good"), or unmutes it. The other notification
+    /// choices of the chat stay as they are.
+    pub async fn set_muted(
+        self: &Arc<Self>,
+        account: &AccountId,
+        conversation: &ConversationId,
+        mute: MuteSetting,
+    ) -> Result<()> {
+        self.ready(account).await?;
+        let chat = chat_id(conversation)?;
+        let seconds = match mute {
+            MuteSetting::Off => 0,
+            MuteSetting::Forever => MUTE_FOREVER_SECS,
+            MuteSetting::Until(ms) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                // At least a second, so that a mute that is about to end is still one.
+                i64::try_from(ms.saturating_sub(now) / 1000)
+                    .unwrap_or(MUTE_FOREVER_SECS)
+                    .clamp(1, MUTE_FOREVER_SECS)
+            }
+            _ => return Err(word(ErrorKind::Unsupported, "Unknown mute setting")),
+        };
+        let mut settings = self
+            .st()
+            .chats
+            .get(&chat)
+            .map(|c| c["notification_settings"].clone())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        settings["@type"] = json!("chatNotificationSettings");
+        settings["use_default_mute_for"] = json!(false);
+        settings["mute_for"] = json!(seconds);
+        self.call(
+            json!({"@type": "setChatNotificationSettings", "chat_id": chat,
+            "notification_settings": settings}),
         )
         .await?;
         Ok(())

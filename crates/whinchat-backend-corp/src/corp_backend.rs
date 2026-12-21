@@ -21,8 +21,8 @@ use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Capabilities, ConnectionState, Conversation,
     ConversationId, ConversationKind, DataSheet, Error, ErrorKind, Event, Mention, Message,
-    MessageId, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, Result,
-    SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt, sanitize_filename,
+    MessageId, MuteSetting, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    Result, SecurityInfo, SecurityPolicy, Sender, SignInMethod, SignInPrompt, sanitize_filename,
 };
 use whinchat_protocol::{Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
 
@@ -695,6 +695,9 @@ impl Backend for CorpBackend {
             people_search: true,
             edit_messages: guard.feature_allowed(feature::EDIT),
             delete_messages: guard.feature_allowed(feature::EDIT),
+            // The chat property `alerts`; "marked as unread" stays local (its service form is
+            // a per-message bookmark, not a flag of the chat).
+            mute_chats: true,
             password_sign_in: false,
             device_verification: false,
             key_backup: false,
@@ -1114,6 +1117,15 @@ impl Backend for CorpBackend {
         action: ReactionAction,
     ) -> BoxFuture<'a, Result<()>> {
         self.act_react(account, conversation, message, emoji, action)
+    }
+
+    fn set_muted<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        mute: MuteSetting,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.act_set_muted(account, conversation, mute)
     }
 
     fn search_people<'a>(

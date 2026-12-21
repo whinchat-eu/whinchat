@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     AccountId, Backend, ConnectionState, ConversationId, ErrorKind, Event, Mention, MessageId,
-    OutgoingMessage, PrivacySettings, ReactionAction, SecurityPolicy,
+    MuteSetting, OutgoingMessage, PrivacySettings, ReactionAction, SecurityPolicy,
 };
 
 use crate::actions::{TalkCaps, parse_caps, valid_user_id, wire_text};
@@ -32,7 +32,8 @@ const CHAT: &str = "/ocs/v2.php/apps/spreed/api/v1/chat";
 const REACTION: &str = "/ocs/v2.php/apps/spreed/api/v1/reaction";
 const CAPS: &str = "/ocs/v2.php/cloud/capabilities";
 const PEOPLE: &str = "/ocs/v2.php/core/autocomplete/get";
-const ALL: [&str; 6] = [
+const ALL: [&str; 7] = [
+    "notification-levels",
     "chat-v2",
     "chat-replies",
     "edit-messages",
@@ -486,6 +487,89 @@ async fn an_unreachable_server_is_a_network_error() {
     assert!(e.is_retryable());
     let e = b.search_people(&me, "bob", 5).await.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Network);
+}
+
+// ------------------------------------------------------------- mute
+
+#[tokio::test]
+async fn a_room_is_muted_with_the_notification_level() {
+    let mock = mock_with(&ALL);
+    mock.on("GET", ROOMS, vec![ocs("[]")]);
+    let notify = format!("{ROOMS}/r1/notify");
+    mock.on("POST", &notify, vec![ocs("[]")]);
+    let (b, me) = signed_in(&mock);
+    // Not offered before the server has been asked; nothing is sent for it.
+    assert!(!b.capabilities().mute_chats);
+    b.conversations(&me, 5).await.unwrap();
+    let c = b.capabilities();
+    assert!(c.mute_chats && !c.mark_unread);
+    // Talk has no time: a mute for a time and for good are both "never" (3).
+    b.set_muted(&me, &room(), MuteSetting::Until(9))
+        .await
+        .unwrap();
+    b.set_muted(&me, &room(), MuteSetting::Forever)
+        .await
+        .unwrap();
+    b.set_muted(&me, &room(), MuteSetting::Off).await.unwrap();
+    let levels: Vec<_> = mock
+        .requests_to(&notify)
+        .iter()
+        .map(|r| r.json()["level"].as_i64())
+        .collect();
+    assert_eq!(levels, [Some(3), Some(3), Some(0)]);
+    // No mark as unread on the service.
+    assert_eq!(
+        kind_of(b.mark_unread(&me, &room(), true).await.unwrap_err()),
+        ErrorKind::Unsupported
+    );
+    // A bad token never reaches the server.
+    let before = mock.requests().len();
+    let bad = ConversationId("../x".into());
+    assert!(b.set_muted(&me, &bad, MuteSetting::Forever).await.is_err());
+    assert_eq!(mock.requests().len(), before);
+}
+
+#[tokio::test]
+async fn an_older_talk_without_levels_cannot_mute_and_unmuting_falls_back_to_always() {
+    let mock = mock_with(&["chat-v2"]);
+    mock.on("GET", ROOMS, vec![ocs("[]")]);
+    let (b, me) = signed_in(&mock);
+    b.conversations(&me, 5).await.unwrap();
+    assert!(!b.capabilities().mute_chats);
+    let before = mock.requests().len();
+    assert_eq!(
+        kind_of(
+            b.set_muted(&me, &room(), MuteSetting::Forever)
+                .await
+                .unwrap_err()
+        ),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(mock.requests().len(), before);
+    // A server that refuses the default (0) gets "always" (1).
+    let mock = mock_with(&ALL);
+    let notify = format!("{ROOMS}/r1/notify");
+    mock.on("POST", &notify, vec![resp(400, "{}"), ocs("[]")]);
+    let (b, me) = signed_in(&mock);
+    b.set_muted(&me, &room(), MuteSetting::Off).await.unwrap();
+    let levels: Vec<_> = mock
+        .requests_to(&notify)
+        .iter()
+        .map(|r| r.json()["level"].as_i64())
+        .collect();
+    assert_eq!(levels, [Some(0), Some(1)]);
+    // A refusal is an error, not a success.
+    let mock = mock_with(&ALL);
+    mock.on("POST", &notify, vec![resp(403, "{}")]);
+    let (b, me) = signed_in(&mock);
+    assert_eq!(
+        kind_of(
+            b.set_muted(&me, &room(), MuteSetting::Forever)
+                .await
+                .unwrap_err()
+        ),
+        ErrorKind::PermissionDenied
+    );
 }
 
 // ------------------------------------------------------------- reactions
