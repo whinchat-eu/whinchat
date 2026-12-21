@@ -311,6 +311,7 @@ mod extras;
 mod keys;
 mod notices;
 mod offline;
+mod pgp;
 mod process;
 mod transfers;
 mod verify;
@@ -383,6 +384,8 @@ pub struct State {
     procs: Procs,
     /// Files in flight, previews and the people found for a mention.
     mx: Transfers,
+    /// `OpenPGP` messages: what a row shows of a message with a block.
+    pgp: Option<std::sync::Arc<super::pgp::Pgp>>,
 }
 
 impl State {
@@ -429,6 +432,7 @@ impl State {
             cache_ui: offline::CacheUi::default(),
             procs: Procs::default(),
             mx: Transfers::default(),
+            pgp: None,
         }
     }
 
@@ -1553,7 +1557,10 @@ impl State {
     }
 
     fn row_of(&self, conv_key: &str, m: &Msg) -> MsgRow {
+        let (shown, pgp_json) = self.pgp_shown(m);
+        let m = shown.as_ref().unwrap_or(m);
         let row = MsgRow {
+            pgp_json,
             id: m.id.clone(),
             sender: m.sender.clone(),
             text: m.text.clone(),

@@ -7093,6 +7093,7 @@ dependencies = [
  "whinchat-backend-telegram",
  "whinchat-ipc",
  "whinchat-keyring",
+ "whinchat-pgp",
  "whinchat-plugins",
  "whinchat-protocol",
  "whinchat-redact",

@@ -180,6 +180,12 @@ Column {
                     color: root.fgMuted
                     font.italic: true
                 }
+                PgpBadge {
+                    pgp: root.model && root.model.pgpJson !== undefined && root.model.pgpJson !== "" ? Util.parseObject(root.model.pgpJson) : null
+                    width: Math.min(Theme.px(300), root.maxWidth)
+                    fg: root.fg
+                    fgMuted: root.fgMuted
+                }
                 TextEdit {
                     id: body
                     visible: !root.deleted

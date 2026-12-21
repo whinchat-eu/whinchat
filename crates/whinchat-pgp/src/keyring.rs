@@ -239,6 +239,19 @@ impl Keyring {
         Ok(out)
     }
 
+    /// Imports keys a lookup returned (their secret parts are dropped).
+    pub fn import_certs(
+        &mut self,
+        certs: &[Cert],
+        source: Source,
+        now: SystemTime,
+    ) -> Result<Vec<Imported>, Error> {
+        certs
+            .iter()
+            .map(|c| self.import_one(c.clone(), source, now))
+            .collect()
+    }
+
     fn import_one(
         &mut self,
         cert: Cert,

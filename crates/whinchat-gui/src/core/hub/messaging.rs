@@ -192,10 +192,16 @@ impl Inner {
             let Some(instance) = inner.instance(&job.account_key) else {
                 return;
             };
+            // A conversation with OpenPGP on sends armor, or nothing (see `hub/pgp.rs`).
+            let key = conv_key(&job.account_key, &job.conversation.0);
+            let outgoing = match inner.pgp_outgoing(&key, job.outgoing()).await {
+                Ok(o) => o,
+                Err(reason) => return inner.pgp_send_failed(&job.local_id, reason),
+            };
             // As for a plain message: it waits for a restarting process, never dropped.
             let result = match inner.wait_for_process(&job.account_key).await {
                 Ok(()) => instance
-                    .send_message_with(&job.account, &job.conversation, &job.outgoing())
+                    .send_message_with(&job.account, &job.conversation, &outgoing)
                     .await
                     .map_err(|e| e.kind()),
                 Err(kind) => Err(kind),
@@ -235,9 +241,20 @@ impl Inner {
         );
         self.spawn(async move {
             let _busy = super::Busy::new(&inner);
+            // With OpenPGP on, the service gets armor and the local copy keeps the text.
+            let pgp_key = conv_key(&key, &t.conversation.0);
+            let wire = match inner.pgp_wire_text(&pgp_key, &text).await {
+                Ok(w) => w,
+                Err(reason) => return inner.update(|s| s.set_error_key(reason)),
+            };
+            let on_wire = if wire == text {
+                mentions.clone()
+            } else {
+                Vec::new()
+            };
             match t
                 .instance
-                .edit_message(&t.account, &t.conversation, &id, &text, &mentions)
+                .edit_message(&t.account, &t.conversation, &id, &wire, &on_wire)
                 .await
             {
                 Ok(()) => {
@@ -357,6 +374,11 @@ impl Inner {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         );
+        // Files are not encrypted by this feature: it does not send them in a conversation
+        // that is meant to be encrypted.
+        if self.pgp.encrypts(&conv_key(account, conversation)) {
+            return self.update(|s| s.set_error_key("error-pgp-files"));
+        }
         let id = self.update(|s| s.begin_upload(account, conversation, &name, 0));
         let limit = t.caps.max_attachment_bytes.min(MAX_ATTACHMENT_BYTES);
         if !t.caps.attachments || limit == 0 {

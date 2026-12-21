@@ -67,6 +67,7 @@ fn main() {
             "src/bridge/models.rs",
             "src/bridge/messaging.rs",
             "src/bridge/notifications.rs",
+            "src/bridge/pgp.rs",
         ])
         .build();
 }

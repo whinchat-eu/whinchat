@@ -28,6 +28,9 @@ whinchat-backend-telegram = { path = "../whinchat-backend-telegram", optional = 
 whinchat-ipc = { path = "../whinchat-ipc" }
 # The plugin interface without a WebAssembly engine: manifest, permissions, URL rules. The engine
 # lives in the plugin process (whinchat-plugin-host), never in this program.
+# OpenPGP messages (EXPERIMENTAL, off by default): the interface process does the key handling,
+# never a backend host (core/pgp).
+whinchat-pgp = { path = "../whinchat-pgp" }
 whinchat-plugins = { path = "../whinchat-plugins" }
 # The class of a host's sandbox report (core/process.rs).
 whinchat-sandbox = { path = "../whinchat-sandbox" }
@@ -84,6 +87,8 @@ in-process = [
 # Hostile and sample plugin modules of the plugin tests are written in the text format.
 wat = "1"
 tempfile = "3"
+# Throwaway keys for the OpenPGP tests (core/pgp/tests.rs).
+whinchat-pgp = { path = "../whinchat-pgp", features = ["testing"] }
 # The Talk backend's hooks for the integration test against the local instance.
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", features = ["test-support"] }
 

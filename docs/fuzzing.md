@@ -120,6 +120,10 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `markdown_render` | The Markdown reader of messages (`core/markdown.rs`) and the mention resolver (`core/mention.rs`): any text, with mention ranges that may be wrong, must give rich text with only the allowed tags, only `http(s)` links without user info or blanks, balanced tags, escaped text, and ranges that stay inside the text. |
 | `telegram_updates` | The Telegram decoders: the JSON objects TDLib sends (updates, messages, chats, reactions, errors, authorization states, formatted text with mention ranges, which must stay inside the text) and the cleaners for typed phone numbers and codes, with the UTF-16 offset mapping round trip. |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
+| `pgp_armor` | The detector of OpenPGP messages in chat text (`whinchat_pgp::armor`): the blocks lie inside the text on character boundaries, at most four, and the canonical form of a block reads back as the same single block. |
+| `pgp_message` | Reading an OpenPGP message with a throwaway key list: any bytes inside an armor frame, any text, and a valid message with bytes replaced by the input. Nothing panics and the plaintext stays within its cap. |
+| `pgp_keys` | Keys from outside: key files and pasted text (binary and armored), the answers of Web Key Directory and key server lookups, the stored key list, fingerprints, addresses and server addresses (only https, or http for this computer, no credentials). |
+| `pgp_agent` | What the GnuPG agent sends: Assuan lines (including binary data lines) and canonical S-expressions, which write out and read back the same. |
 
 ### Not yet covered
 

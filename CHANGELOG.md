@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Experimental OpenPGP messages (off by default, `docs/pgp.md`) on top of any account: a
+  conversation can encrypt what you send with the public keys of the people you pick (and your own
+  key, so you can read it later), signed unless you switch that off, and sent as ordinary armor text
+  through the account. Incoming armor is detected (a bounded, fuzzed detector that tolerates quoting,
+  line wrapping and invisible characters), decrypted when a key of yours can read it, and shown with
+  an honest line: signed by a key you verified (the verification shield), signed by an unverified
+  key, not signed, or a bad, expired, revoked, unknown or weak signature. A failed encryption never
+  falls back to plain text. Files are not encrypted and are not sent in an encrypted conversation.
+- New crate `whinchat-pgp` (Sequoia-PGP, pure-Rust crypto back end, no C library). Policy: no MD5,
+  SHA-1, 3DES, CAST5, IDEA, DSA, ElGamal or RSA under 2048 bits; only integrity-protected messages;
+  plaintext capped at 128 KiB; nothing read before its integrity check. Secret keys held by the
+  program must be Curve25519; RSA and NIST-curve keys stay in the GnuPG agent (this also keeps the
+  RSA private-key code of the pure-Rust back end, which has a known advisory, out of use).
+- Keys: public keys from a file, pasted text, the Web Key Directory or a key server (the last two
+  only when you press a button, key server off by default, each with a data sheet row and traffic
+  log entries); own keys from a secret key file (stored sealed, key in the system keyring, a rollback
+  of the file is noticed) or from the GnuPG agent (smartcard, YubiKey): PIN in the agent's dialog or,
+  by choice, in this program, never stored; an incoming message never starts a PIN prompt. A
+  different key for an address you already have is held back with a dialog showing both
+  fingerprints; nothing is encrypted to that address until you decide.
+- Settings page "OpenPGP", a button next to the message field, a line under each message that holds
+  armor, and "Remove keys from memory". English, German and French texts.
+- Fuzz targets `pgp_armor`, `pgp_message`, `pgp_keys`, `pgp_agent`.
+
+### Security
+
+- `deny.toml` ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387` (RustCrypto `rsa` and
+  `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
+  key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
+  licence.
+
 ## [0.1.0-alpha.1] - 2026-12-17
 
 The first public pre-release. Everything marked experimental has only met simulated

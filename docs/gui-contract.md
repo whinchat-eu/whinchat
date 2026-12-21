@@ -202,7 +202,10 @@ message, `""` for none), `reactionsJson` (`[{"emoji","count","mine"}]`),
 `attachmentsJson` (`[{"id","name","size","mime","kind","thumb"}]`: `name` is already
 cleaned, `size` is -1 when unknown, `kind` is `image|video|audio|document|other`,
 `thumb` says a preview can be fetched), `mentionsJson` (`[{"label","id"}]`, the
-people of the text as the composer keeps them for an edit).
+people of the text as the composer keeps them for an edit), `pgpJson` (`""` for a message
+without an OpenPGP block, else `{"state","hash","outside","signature","key","fingerprint","kind","wrong"}`,
+see `docs/pgp.md`; with the feature on, `text`, `html` and `plain` hold the plaintext of a message
+that was read, and nothing of the armor).
 
 Older history: the model holds the newest page first (50 messages). While
 `currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
@@ -601,6 +604,12 @@ and `transport`/`e2e` are `null`. `tlsVersion`, `keyExchange`, `method` may be
 what is in there; never fill gaps.
 
 ## Calendar
+
+The singleton `Pgp` (`bridge/pgp.rs`, beside `App`) mirrors `Core::pgp_view_json` (property
+`viewJson`: `enabled`, `locked`, `status`, `config`, `contacts`, `own`, `pending` key changes,
+`notice`, `prompt`, and `convs`, the settings of the shown conversations) and hands the person's
+actions to `core::pgp::Pgp`. Its data are described in `docs/pgp.md`. The key change dialog and the
+passphrase dialog are in `PgpKeyChangeDialog.qml` and `PgpSecretDialog.qml`; no secret is kept in QML.
 
 The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
 only except for the mirroring switches and the confirmed writing of appointments

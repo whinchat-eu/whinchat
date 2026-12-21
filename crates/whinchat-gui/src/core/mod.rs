@@ -21,6 +21,7 @@ pub mod markdown;
 pub mod mention;
 pub mod notify;
 pub mod options;
+pub mod pgp;
 pub mod plugins;
 pub mod process;
 pub mod rows;
@@ -777,6 +778,9 @@ pub struct CoreConfig {
     pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
     /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
     pub plugins: Option<plugins::PluginsConfig>,
+    /// How `OpenPGP` key lookups are made and where the `GnuPG` agent is; `None` makes no
+    /// lookup and finds no agent (demo, tests).
+    pub pgp: Option<pgp::Wiring>,
 }
 
 /// See [`CoreConfig::staging`].

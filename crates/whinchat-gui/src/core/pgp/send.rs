@@ -1,0 +1,206 @@
+//! Encrypting an outgoing message, before it reaches the backend.
+//!
+//! A message of a conversation that has encryption on is never sent in the clear: when
+//! anything fails here, the send fails and the text stays in the composer. The own key
+//! is added as a recipient, so the person can read the message later, and (unless the
+//! person switched it off) signs it.
+
+use std::sync::Arc;
+
+use whinchat_pgp::Error;
+use whinchat_pgp::engine::{self, Env, Secrets, Signature};
+use whinchat_pgp::keyring::OwnKind;
+use zeroize::Zeroizing;
+
+use super::keys::code;
+use super::{Entry, Pgp, Prompt, Snapshot, hash_of};
+
+/// Why a message was not encrypted. Each has a translated sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendError {
+    /// The feature is off or the conversation does not use it.
+    Disabled,
+    NoOwnKey,
+    NoRecipients,
+    /// A new key for a recipient's address waits for the person's decision.
+    KeyChange,
+    Expired,
+    Revoked,
+    UnknownRecipient,
+    NoEncryptionKey,
+    /// The own key needs a passphrase or PIN first.
+    Locked,
+    TooLarge,
+    Token,
+    Failed,
+}
+
+impl SendError {
+    /// The key of the translated error text (`core.ftl`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Disabled => "error-pgp-disabled",
+            Self::NoOwnKey => "error-pgp-no-own-key",
+            Self::NoRecipients => "error-pgp-no-recipients",
+            Self::KeyChange => "error-pgp-key-change",
+            Self::Expired => "error-pgp-expired",
+            Self::Revoked => "error-pgp-revoked",
+            Self::UnknownRecipient => "error-pgp-unknown-recipient",
+            Self::NoEncryptionKey => "error-pgp-no-encryption-key",
+            Self::Locked => "error-pgp-locked",
+            Self::TooLarge => "error-pgp-too-large",
+            Self::Token => "error-pgp-token",
+            Self::Failed => "error-pgp-failed",
+        }
+    }
+}
+
+fn map(e: &Error) -> SendError {
+    match code(e) {
+        "no-recipients" => SendError::NoRecipients,
+        "key-change" => SendError::KeyChange,
+        "expired" => SendError::Expired,
+        "revoked" => SendError::Revoked,
+        "unknown-recipient" | "unknown-own-key" => SendError::UnknownRecipient,
+        "no-encryption-key" | "unsupported-recipient" | "no-signing-key" => {
+            SendError::NoEncryptionKey
+        }
+        "locked" => SendError::Locked,
+        "too-large" => SendError::TooLarge,
+        "token" => SendError::Token,
+        _ => SendError::Failed,
+    }
+}
+
+impl Pgp {
+    /// Whether messages of this conversation are encrypted.
+    pub fn encrypts(&self, conv: &str) -> bool {
+        self.enabled() && self.lock().file.conv.get(conv).is_some_and(|c| c.enabled)
+    }
+
+    /// The armored message for `text`, for the conversation `conv`.
+    pub async fn encrypt_message(
+        self: &Arc<Self>,
+        conv: &str,
+        text: &str,
+    ) -> Result<String, SendError> {
+        let (me, conv) = (self.clone(), conv.to_string());
+        let text = Zeroizing::new(text.to_string());
+        self.rt
+            .spawn_blocking(move || me.encrypt_blocking(&conv, &text))
+            .await
+            .unwrap_or(Err(SendError::Failed))
+    }
+
+    fn encrypt_blocking(&self, conv: &str, text: &str) -> Result<String, SendError> {
+        let now = self.now();
+        let (mut ring, snapshot, cfg, settings) = {
+            let mut g = self.lock();
+            if g.locked || !self.enabled() {
+                return Err(SendError::Disabled);
+            }
+            let at = std::time::Instant::now();
+            g.secrets
+                .retain(|_, (_, t)| at.duration_since(*t) < super::SECRET_TTL);
+            let snapshot = Snapshot(
+                g.secrets
+                    .iter()
+                    .map(|(k, (s, _))| (k.clone(), s.clone()))
+                    .collect(),
+            );
+            let settings = g.file.conv.get(conv).cloned().unwrap_or_default();
+            (
+                g.file.ring.clone(),
+                snapshot,
+                g.file.config.clone(),
+                settings,
+            )
+        };
+        let result = (|| {
+            if !settings.enabled {
+                return Err(SendError::Disabled);
+            }
+            if cfg.own_key.is_empty() {
+                return Err(SendError::NoOwnKey);
+            }
+            let own = ring.own_public(&cfg.own_key, now).map_err(|e| map(&e))?;
+            let mut recipients = ring
+                .recipients(&settings.recipients, now)
+                .map_err(|e| map(&e))?;
+            recipients.push(own);
+            let sign = settings.sign.unwrap_or(cfg.sign);
+            let kind = ring
+                .own_keys(now)
+                .into_iter()
+                .find(|k| k.key.fingerprint == cfg.own_key)
+                .map(|k| k.kind);
+            let token = (sign && kind == Some(OwnKind::Agent))
+                .then(|| self.wiring.agent.token(cfg.agent_loopback))
+                .flatten();
+            if sign && kind == Some(OwnKind::Agent) && token.is_none() {
+                return Err(SendError::Token);
+            }
+            let env = Env {
+                keyring: &ring,
+                secrets: &snapshot,
+                token: token.as_deref(),
+                now,
+            };
+            engine::encrypt(
+                &env,
+                text,
+                &recipients,
+                sign.then_some(cfg.own_key.as_str()),
+            )
+            .map(|armor| (armor, sign))
+            .map_err(|e| {
+                if let Error::NeedSecret(fp, k) = &e {
+                    let wrong = snapshot.secret(fp).is_some();
+                    let mut g = self.lock();
+                    if wrong {
+                        g.secrets.remove(fp);
+                    }
+                    g.prompt = Some(Prompt {
+                        fingerprint: fp.clone(),
+                        kind: k.name(),
+                        wrong,
+                        purpose: "sign",
+                    });
+                }
+                map(&e)
+            })
+        })();
+        ring.wipe();
+        match result {
+            Ok((armor, signed)) => {
+                // The service echoes the message back as the armor; it is read from here.
+                let signature = if signed {
+                    Signature::Good {
+                        fingerprint: cfg.own_key.clone(),
+                        user_id: None,
+                        verified: true,
+                    }
+                } else {
+                    Signature::None
+                };
+                let mut g = self.lock();
+                Self::put(
+                    &mut g,
+                    &hash_of(&armor),
+                    Entry::Done {
+                        text: Zeroizing::new(text.to_string()),
+                        signature,
+                        key: cfg.own_key,
+                    },
+                );
+                drop(g);
+                self.changed();
+                Ok(armor)
+            }
+            Err(e) => {
+                self.changed();
+                Err(e)
+            }
+        }
+    }
+}

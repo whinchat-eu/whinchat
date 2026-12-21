@@ -24,6 +24,7 @@ mod calendar;
 mod keys;
 mod messaging;
 mod notifications;
+mod pgp;
 
 use super::backup::{self, Backup, Parsed};
 use super::process::{Control, Phase, SandboxStatus};
@@ -175,6 +176,8 @@ struct Inner {
     drafts: Arc<super::vault::Drafts>,
     /// The calendar view, the mirroring engine and what they show.
     cal: calendar::Cal,
+    /// `OpenPGP` messages (EXPERIMENTAL, off by default): keys, reading, encrypting.
+    pgp: Arc<super::pgp::Pgp>,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -188,6 +191,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     doomed.extend(paths.extra.iter().cloned());
     doomed.extend(paths.backup.iter().chain(&paths.update_state).cloned());
     doomed.extend(paths.cache_dir.iter().chain(&paths.drafts).cloned());
+    doomed.extend(super::pgp::files_of(&paths.drafts));
     for dir in &paths.contents {
         let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
         doomed.extend(entries.map(|e| e.path()));
@@ -1976,6 +1980,7 @@ impl Inner {
                         .collect();
                     io.cache_wipe_everything(&known);
                     io.drafts.destroy();
+                    io.pgp.destroy();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2121,6 +2126,8 @@ impl Inner {
                     self.set_check_updates(enabled);
                 } else if feature == super::plugins::FEATURE {
                     self.plugins_command(Command::SetPluginsEnabled(enabled));
+                } else if self.pgp.set_feature(&feature, enabled) {
+                    // The switch is on the data sheet; the key page shows it too.
                 }
             }
             Command::SetFeatureEnabled {
@@ -2296,7 +2303,7 @@ impl Core {
             .iter()
             .map(|f| BackendInfo::of(f.id()))
             .collect();
-        let state = State::new(Init {
+        let mut state = State::new(Init {
             backends,
             store: stored,
             settings: &shown,
@@ -2321,6 +2328,14 @@ impl Core {
             .or_else(|| Version::parse(env!("CARGO_PKG_VERSION")))
             .unwrap_or_else(|| Version::parse("0.0.0").expect("a valid version"));
         let keys = config.key_store.clone();
+        let pgp = super::pgp::Pgp::new(
+            rt.clone(),
+            super::pgp::path_beside(&paths.drafts),
+            keys.clone(),
+            config.pgp.unwrap_or_else(super::pgp::Wiring::none),
+            on_change.clone(),
+        );
+        state.set_pgp(pgp.clone());
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => Some(cachewire::Wire::start(super::cache::Cache::new(
@@ -2365,7 +2380,16 @@ impl Core {
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
+            pgp,
         });
+        let traffic = Arc::downgrade(&inner);
+        inner
+            .pgp
+            .set_traffic_hook(Arc::new(move |host, feature, out, received| {
+                if let Some(inner) = traffic.upgrade() {
+                    inner.pgp_traffic(host, feature, out, received);
+                }
+            }));
         let activate = Arc::downgrade(&inner);
         inner
             .notify

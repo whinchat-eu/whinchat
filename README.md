@@ -100,6 +100,11 @@ What exists today:
 - **Data sheet.** For each account, which feature talks to which hosts, which
   kinds of data it sends, whether a host belongs to a third party and whether
   you can switch the feature off.
+- **OpenPGP messages (experimental, off by default).** Encrypt what you send with the
+  public keys of the people you choose, over any account, and read what they send you; keys from
+  a file, the Web Key Directory or a key server (only when you ask), your own key in a file or on a
+  smartcard or YubiKey through the GnuPG agent. A changed key is never used until you decide.
+  Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so
   you can read them offline and search all accounts. The cache is local only and never

@@ -15,6 +15,8 @@ pub mod keys;
 pub mod policy;
 
 pub use error::{Error, SecretKind};
+/// A public or secret key, for the interface to hand from a lookup to the key list.
+pub use sequoia_openpgp::Cert;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

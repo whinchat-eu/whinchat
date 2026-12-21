@@ -1,0 +1,5 @@
+D abc%0Ade
+OK
+ERR 67109133 No secret key <GPG Agent>
+INQUIRE CIPHERTEXT
+S KEYINFO x

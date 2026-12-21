@@ -328,6 +328,8 @@ fn main() {
             staging: (!options.demo).then(staging_resolver),
             decoder: image_decoder(options.demo),
             plugins: (!options.demo).then(|| plugins_config(&paths)).flatten(),
+            // Key lookups and the GnuPG agent: only in a real run, and only on the person's request.
+            pgp: (!options.demo).then(core::pgp::Wiring::system),
         },
         Arc::new(bridge::notify_change),
     );

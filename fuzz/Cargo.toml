@@ -31,6 +31,9 @@ whinchat-plugin-host = { path = "../crates/whinchat-plugin-host" }
 wat = "1"
 whinchat-backend-matrix = { path = "../crates/whinchat-backend-matrix" }
 whinchat-backend-telegram = { path = "../crates/whinchat-backend-telegram" }
+# OpenPGP: the detector, the key list, the message reader and the agent parsers; the throwaway keys
+# of pgp_message come from its `testing` feature.
+whinchat-pgp = { path = "../crates/whinchat-pgp", features = ["testing"] }
 
 [profile.release]
 debug = 1
@@ -234,6 +237,34 @@ bench = false
 [[bin]]
 name = "telegram_updates"
 path = "fuzz_targets/telegram_updates.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_armor"
+path = "fuzz_targets/pgp_armor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_message"
+path = "fuzz_targets/pgp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_keys"
+path = "fuzz_targets/pgp_keys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pgp_agent"
+path = "fuzz_targets/pgp_agent.rs"
 test = false
 doc = false
 bench = false

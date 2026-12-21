@@ -34,6 +34,7 @@ ApplicationWindow {
         App.init()
         Notifications.init()
         Calendar.init()
+        Pgp.init()
         Notifications.windowActive(inUse)
     }
 
@@ -416,6 +417,7 @@ ApplicationWindow {
             }
         }
     }
+    PgpDialogs {}
     SettingsDialog {
         id: settings
         onAddAccountRequested: win.openAddAccount()
