@@ -171,6 +171,37 @@ impl Document {
         self.flat(true).text
     }
 
+    /// How many blocks and inline nodes the document holds (for limits on the wire).
+    pub fn node_count(&self) -> usize {
+        fn inl(n: &[Inline]) -> usize {
+            n.iter()
+                .map(|i| {
+                    1 + match i {
+                        Inline::Bold(c)
+                        | Inline::Italic(c)
+                        | Inline::Underline(c)
+                        | Inline::Strike(c) => inl(c),
+                        Inline::Link { label, .. } => inl(label),
+                        Inline::Color { inner, .. } => inl(inner),
+                        _ => 0,
+                    }
+                })
+                .sum()
+        }
+        self.blocks
+            .iter()
+            .map(|b| {
+                1 + match b {
+                    Block::Line(i) => inl(i),
+                    Block::Heading { text, .. } => inl(text),
+                    Block::Quote(r) => r.iter().map(|l| 1 + inl(l)).sum(),
+                    Block::Code(_) => 0,
+                    Block::List { items, .. } => items.iter().map(|l| 1 + inl(l)).sum(),
+                }
+            })
+            .sum()
+    }
+
     /// Whether the document has no text at all.
     pub fn is_blank(&self) -> bool {
         self.flat(false).text.trim().is_empty()

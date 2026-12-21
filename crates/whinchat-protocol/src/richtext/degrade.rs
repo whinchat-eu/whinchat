@@ -257,3 +257,75 @@ impl Document {
         self.degrade(&RichText::default()).1
     }
 }
+
+/// Rewrites inline nodes: `f` answers `Some(nodes)` to replace a node (its children are
+/// not visited) and `None` to keep it and look inside.
+fn map_inline(nodes: &[Inline], f: &mut dyn FnMut(&Inline) -> Option<Vec<Inline>>) -> Vec<Inline> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        if let Some(r) = f(n) {
+            append(&mut out, r);
+            continue;
+        }
+        match n {
+            Inline::Link { url, label } => out.push(Inline::Link {
+                url: url.clone(),
+                label: map_inline(label, f),
+            }),
+            Inline::Bold(i) => out.push(Inline::Bold(map_inline(i, f))),
+            Inline::Italic(i) => out.push(Inline::Italic(map_inline(i, f))),
+            Inline::Underline(i) => out.push(Inline::Underline(map_inline(i, f))),
+            Inline::Strike(i) => out.push(Inline::Strike(map_inline(i, f))),
+            Inline::Color { color, inner } => out.push(Inline::Color {
+                color: *color,
+                inner: map_inline(inner, f),
+            }),
+            Inline::Text(t) => push_text(&mut out, t),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+impl Document {
+    /// A copy with every inline node rewritten by `f` (see `map_inline`: `Some(nodes)`
+    /// replaces a node, `None` keeps it).
+    pub fn map_inlines(&self, f: &mut dyn FnMut(&Inline) -> Option<Vec<Inline>>) -> Document {
+        let rows = |r: &[Vec<Inline>], f: &mut dyn FnMut(&Inline) -> Option<Vec<Inline>>| {
+            r.iter().map(|l| map_inline(l, f)).collect()
+        };
+        Document {
+            blocks: self
+                .blocks
+                .iter()
+                .map(|b| match b {
+                    Block::Line(i) => Block::Line(map_inline(i, f)),
+                    Block::Heading { level, text } => Block::Heading {
+                        level: *level,
+                        text: map_inline(text, f),
+                    },
+                    Block::Quote(r) => Block::Quote(rows(r, f)),
+                    Block::List {
+                        ordered,
+                        start,
+                        items,
+                    } => Block::List {
+                        ordered: *ordered,
+                        start: *start,
+                        items: rows(items, f),
+                    },
+                    Block::Code(t) => Block::Code(t.clone()),
+                })
+                .collect(),
+        }
+    }
+
+    /// A copy in which every link whose address `drop` accepts is only its text (a service's
+    /// own links, such as the "pill" of a mention, are not links for the reader).
+    pub fn unlink(&self, drop: &dyn Fn(&str) -> bool) -> Document {
+        self.map_inlines(&mut |n| match n {
+            Inline::Link { url, label } if drop(url) => Some(map_inline(label, &mut |_| None)),
+            _ => None,
+        })
+    }
+}

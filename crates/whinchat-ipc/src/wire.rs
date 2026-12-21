@@ -27,7 +27,7 @@ use whinchat_sandbox::SandboxReport;
 /// handshake. Bump it with every change of a type that crosses the wire
 /// (including the types of `whinchat-protocol`: postcard is not
 /// self-describing, so a new field or variant is a new wire version).
-pub const WIRE_VERSION: u32 = 7;
+pub const WIRE_VERSION: u32 = 8;
 
 /// The largest frame payload, 4 MiB. A bigger length prefix is a protocol
 /// error.
@@ -323,6 +323,14 @@ pub enum Request {
         profile: String,
     },
     FactoryProfiles,
+    // --- appended in wire version 8 ---
+    /// `Backend::edit_message_with`: an edit with formatting.
+    EditMessageWith {
+        account: AccountId,
+        conversation: ConversationId,
+        message: MessageId,
+        edit: OutgoingMessage,
+    },
 }
 
 impl Request {
@@ -348,6 +356,7 @@ impl Request {
             | FetchThumbnail { account, .. }
             | SendMessageWith { account, .. }
             | EditMessage { account, .. }
+            | EditMessageWith { account, .. }
             | DeleteMessage { account, .. }
             | React { account, .. }
             | SearchPeople { account, .. }
@@ -518,7 +527,14 @@ impl Frame {
                 _ => 0,
             },
             Frame::Request { request, .. } => match request {
-                Request::SendMessageWith { message, .. } => message.mentions.len(),
+                Request::SendMessageWith { message, .. }
+                | Request::EditMessageWith { edit: message, .. } => {
+                    message.mentions.len()
+                        + message
+                            .format
+                            .as_ref()
+                            .map_or(0, whinchat_protocol::richtext::Document::node_count)
+                }
                 Request::EditMessage { mentions, .. } => mentions.len(),
                 Request::FactoryCreate { options, .. } => options.len(),
                 _ => 0,

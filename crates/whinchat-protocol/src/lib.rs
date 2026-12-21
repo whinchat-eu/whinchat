@@ -171,6 +171,11 @@ mod wire_tests {
                 len: 2,
                 account_or_user_id: AccountId("a".into()),
             }],
+            format: Some(richtext::Document::parse(
+                "**hi** {color:red}@a{/color}\n- x",
+                &[],
+                false,
+            )),
         });
         round_trip(&Person {
             id: AccountId("a".into()),

@@ -145,11 +145,23 @@ async fn every_trait_method_works_over_the_wire() {
         text: "q".into(),
         reply_to: Some(m.clone()),
         mentions: Vec::new(),
+        format: None,
     };
     r.send_message_with(&a, &c, &msg).await.unwrap();
     r.edit_message(&a, &c, &m, "new", &[Mention::default()])
         .await
         .unwrap();
+    // An edit with formatting crosses the wire with its document.
+    let rich = OutgoingMessage {
+        text: "bold".into(),
+        format: Some(whinchat_protocol::richtext::Document::parse(
+            "**bold**",
+            &[],
+            false,
+        )),
+        ..OutgoingMessage::default()
+    };
+    r.edit_message_with(&a, &c, &m, &rich).await.unwrap();
     r.delete_message(&a, &c, &m).await.unwrap();
     r.react(&a, &c, &m, "+1", ReactionAction::Add)
         .await
@@ -237,6 +249,7 @@ async fn every_trait_method_works_over_the_wire() {
         "fetch_thumbnail",
         "send_message_with:q",
         "edit_message:new",
+        "edit_message_with:bold:true",
         "delete_message",
         "react:+1:Add",
         "search_people:de",

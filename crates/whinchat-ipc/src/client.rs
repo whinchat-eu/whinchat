@@ -1257,6 +1257,21 @@ impl Backend for RemoteBackend {
         }))
     }
 
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        message: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::EditMessageWith {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            message: message.clone(),
+            edit: edit.clone(),
+        }))
+    }
+
     fn delete_message<'a>(
         &'a self,
         account: &'a AccountId,

@@ -6,6 +6,7 @@ use whinchat_ipc::wire::{
     CHUNK_ITEMS, Data, Frame, Hello, MAX_FRAME_BYTES, Redacted, Request, Response, WIRE_VERSION,
     Welcome, WireError, WireEvent, decode_frame, decode_message, encode_frame,
 };
+use whinchat_protocol::richtext::Document;
 use whinchat_protocol::*;
 
 fn acc() -> AccountId {
@@ -218,6 +219,21 @@ fn requests() -> Vec<Request> {
                 text: "t".into(),
                 reply_to: Some(m.clone()),
                 mentions: Vec::new(),
+                format: Some(Document::parse(
+                    "**b** [l](https://example.invalid/)",
+                    &[],
+                    false,
+                )),
+            },
+        },
+        Request::EditMessageWith {
+            account: a.clone(),
+            conversation: c.clone(),
+            message: m.clone(),
+            edit: OutgoingMessage {
+                text: "e".into(),
+                format: Some(Document::parse("# e", &[], false)),
+                ..OutgoingMessage::default()
             },
         },
         Request::EditMessage {
@@ -338,6 +354,7 @@ fn request_name(r: &Request) -> &'static str {
         FetchThumbnail { .. } => "FetchThumbnail",
         SendMessageWith { .. } => "SendMessageWith",
         EditMessage { .. } => "EditMessage",
+        EditMessageWith { .. } => "EditMessageWith",
         DeleteMessage { .. } => "DeleteMessage",
         React { .. } => "React",
         SearchPeople { .. } => "SearchPeople",

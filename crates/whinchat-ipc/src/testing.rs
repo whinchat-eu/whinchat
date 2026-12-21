@@ -487,6 +487,24 @@ impl Backend for FakeBackend {
         })
     }
 
+    fn edit_message_with<'a>(
+        &'a self,
+        account: &'a AccountId,
+        _: &'a ConversationId,
+        _: &'a MessageId,
+        edit: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.note(format!(
+            "edit_message_with:{}:{}",
+            edit.text,
+            edit.format.is_some()
+        ));
+        Box::pin(async move {
+            self.check(account)?;
+            self.optional("edit_message_with", ())
+        })
+    }
+
     fn delete_message<'a>(
         &'a self,
         account: &'a AccountId,

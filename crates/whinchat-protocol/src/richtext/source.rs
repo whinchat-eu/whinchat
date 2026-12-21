@@ -47,9 +47,9 @@ fn code_span(t: &str, out: &mut String) {
 
 /// Writes `inner` between `mark` and `mark`, spaces at its ends moved outside (a mark
 /// that opens before a space is not a mark).
-fn wrapped(mark: &str, close: &str, inner: &[Inline], out: &mut String) {
+fn wrapped(mark: &str, close: &str, inner: &[Inline], out: &mut String, m: &mut Mention) {
     let mut body = String::new();
-    inline(inner, &mut body, true);
+    inline(inner, &mut body, true, m);
     let trimmed = body.trim_matches(' ');
     if trimmed.is_empty() {
         out.push_str(&body);
@@ -64,31 +64,35 @@ fn wrapped(mark: &str, close: &str, inner: &[Inline], out: &mut String) {
     out.push_str(&body[body.len() - tail..]);
 }
 
-fn inline(nodes: &[Inline], out: &mut String, links: bool) {
+/// How a mention is written: its text and id to what goes into the source.
+pub(super) type Mention<'a> = dyn FnMut(&str, &str) -> String + 'a;
+
+fn inline(nodes: &[Inline], out: &mut String, links: bool, m: &mut Mention) {
     for n in nodes {
         match n {
             Inline::Text(t) => escape_text(t, out),
             // A mention is a unit; its marks would not be read as marks, so it stays as shown.
-            Inline::Mention { text, .. } => out.push_str(text),
-            Inline::Bold(i) => wrapped("**", "**", i, out),
-            Inline::Italic(i) => wrapped("*", "*", i, out),
-            Inline::Strike(i) => wrapped("~~", "~~", i, out),
-            Inline::Underline(i) => wrapped("<u>", "</u>", i, out),
+            Inline::Mention { text, id } => out.push_str(&m(text, id)),
+            Inline::Bold(i) => wrapped("**", "**", i, out, m),
+            Inline::Italic(i) => wrapped("*", "*", i, out, m),
+            Inline::Strike(i) => wrapped("~~", "~~", i, out, m),
+            Inline::Underline(i) => wrapped("<u>", "</u>", i, out, m),
             Inline::Color { color, inner } => wrapped(
                 &format!("{{color:{}}}", color.name()),
                 "{/color}",
                 inner,
                 out,
+                m,
             ),
             Inline::Code(t) => code_span(t, out),
             Inline::Link { url, label } if links => {
                 out.push('[');
-                inline(label, out, false);
+                inline(label, out, false, m);
                 out.push_str("](");
                 out.push_str(&url.replace('(', "%28").replace(')', "%29"));
                 out.push(')');
             }
-            Inline::Link { label, .. } => inline(label, out, false),
+            Inline::Link { label, .. } => inline(label, out, false, m),
         }
     }
 }
@@ -114,24 +118,32 @@ impl Document {
     /// The document as source syntax; reading it again gives the same document (up to
     /// the merging of neighbouring text and the trimming `parse` does).
     pub fn to_source(&self) -> String {
+        self.to_source_with(&mut |text, _| text.to_string())
+    }
+
+    /// As [`to_source`](Self::to_source), writing each mention as `mention(text, id)`
+    /// returns it (for services that name people their own way); the result is not
+    /// escaped.
+    pub fn to_source_with(&self, mention: &mut Mention) -> String {
+        let m = mention;
         let mut lines: Vec<String> = Vec::new();
         for block in &self.blocks {
             match block {
                 Block::Line(i) => {
                     let mut l = String::new();
-                    inline(i, &mut l, true);
+                    inline(i, &mut l, true, m);
                     guard_line(&mut l);
                     lines.push(l);
                 }
                 Block::Heading { level, text } => {
                     let mut l = format!("{} ", "#".repeat(usize::from((*level).clamp(1, 3))));
-                    inline(text, &mut l, true);
+                    inline(text, &mut l, true, m);
                     lines.push(l);
                 }
                 Block::Quote(rows) => {
                     for r in rows {
                         let mut l = String::from("> ");
-                        inline(r, &mut l, true);
+                        inline(r, &mut l, true, m);
                         lines.push(l);
                     }
                 }
@@ -160,7 +172,7 @@ impl Document {
                         } else {
                             "- ".to_string()
                         };
-                        inline(it, &mut l, true);
+                        inline(it, &mut l, true, m);
                         lines.push(l);
                     }
                 }
