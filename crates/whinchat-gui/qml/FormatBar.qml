@@ -77,7 +77,7 @@ Rectangle {
                 objectName: "fmt-" + modelData
                 enabled: root.usable
                 label: ({ bold: "B", italic: "I", underline: "U", strike: "S", code: "<>", codeBlock: "{}",
-                          quote: "\u201D", bullets: "\u2022", numbers: "1.", heading: "H", link: "Link", color: "A" })[modelData]
+                          quote: "\u201D", bullets: "\u2022", numbers: "1.", heading: "H", link: App.tr("format-link", App.revision), color: "A" })[modelData]
                 tip: App.tr("format-" + modelData.replace(/([A-Z])/g, "-$1").toLowerCase(), App.revision)
                 markBold: modelData === "bold" || modelData === "heading"
                 markItalic: modelData === "italic"

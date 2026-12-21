@@ -92,6 +92,16 @@ Item {
             compare(lastCall("mentionsSeen").conv, "c1")
             tryVerify(() => !view.visible)
         }
+        function test_a_row_answers_the_press_action_of_a_screen_reader() {
+            Convo.mentionList = [mention("c1", "m1", Date.now() - 1000)]
+            Convo.touch()
+            view.show()
+            tryVerify(() => view.opened)
+            tryVerify(() => { const r = findNamed(view, "mentionRow"); return r && r.width > 100 })
+            findNamed(view, "mentionRow").Accessible.pressAction()
+            compare(opened.count, 1)
+            compare(opened.signalArguments[0][2], "m1")
+        }
         function test_mark_as_seen_clears_the_unseen_count_of_one_conversation() {
             const now = Date.now()
             Convo.mentionList = [mention("c1", "m1", now - 5000), mention("c2", "m2", now - 4000)]

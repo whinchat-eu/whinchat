@@ -67,6 +67,7 @@ ColumnLayout {
                 AppButton {
                     objectName: "mute-lift"
                     text: App.tr("mute-lift", App.revision)
+                    Accessible.name: App.trArgs("mute-lift-named", JSON.stringify({ title: row.modelData.title }), App.revision)
                     onClicked: Comfort.muteChat(row.modelData.account, row.modelData.conversation, "off")
                 }
             }

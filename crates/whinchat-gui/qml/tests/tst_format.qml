@@ -46,6 +46,12 @@ Item {
                 verify(composer.bar.button(k) !== null, k)
             verify(composer.bar.button("bold").visible)
         }
+        function test_the_link_button_is_named_in_the_language_of_the_app() {
+            compare(composer.bar.button("link").label, "Link")
+            App.language = "fr"; App.load("fr")
+            compare(composer.bar.button("link").label, "Lien")
+            App.language = "en"; App.load("en")
+        }
         function test_a_service_with_less_gets_fewer_buttons() {
             only({ bold: true, italic: true, links: true })
             compare(names(), "bold,italic,link")

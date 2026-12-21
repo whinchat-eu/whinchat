@@ -1374,6 +1374,7 @@ mute-until = Bis { $time }
 mute-until-off = Bis du sie wieder einschaltest
 mute-this-computer = nur dieser Computer
 mute-lift = Aufheben
+mute-lift-named = { $title } nicht mehr stummschalten
 mute-clear = Alle aufheben
 later-set-title = Später antworten
 later-snooze-title = Erinnerung verschieben

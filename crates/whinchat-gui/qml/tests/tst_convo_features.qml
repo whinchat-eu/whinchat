@@ -117,6 +117,16 @@ Item {
             view.jumpToPin("not-loaded")
             compare(App.jumpMessage, "not-loaded")
         }
+        function test_the_pin_line_answers_the_press_action_of_a_screen_reader() {
+            caps({ pins: true })
+            pins([{ id: "rich1", sender: "Demo Delta", preview: "Release notes", sentAtMs: 1 }])
+            const line = find(view, "pinLine")
+            tryVerify(() => line.visible)
+            const jumped = []
+            line.parent.parent.jumpRequested.connect(id => jumped.push(id))
+            line.Accessible.pressAction()
+            compare(jumped.join(","), "rich1")
+        }
         function test_a_backend_without_pins_shows_nothing() {
             caps({ pins: false })
             pins([{ id: "rich1", sender: "Demo Delta", preview: "Release notes", sentAtMs: 1 }])
@@ -176,6 +186,7 @@ Item {
             const chip = find(b, "threadChip")
             verify(chip.visible)
             verify(chip.Accessible.name.indexOf("3 replies") >= 0, chip.Accessible.name)
+            compare(chip.focusPolicy, Qt.StrongFocus, "reachable with Tab")
             press(chip)
             compare(asked.count, 1)
             compare(asked.signalArguments[0][2], "rich1")

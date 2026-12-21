@@ -1375,6 +1375,7 @@ mute-until = Jusqu'à { $time }
 mute-until-off = Jusqu'à ce que tu la retires
 mute-this-computer = cet ordinateur uniquement
 mute-lift = Retirer
+mute-lift-named = Réactiver les notifications de { $title }
 mute-clear = Tout retirer
 later-set-title = Répondre plus tard
 later-snooze-title = Reporter le rappel

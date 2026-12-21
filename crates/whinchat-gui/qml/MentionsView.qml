@@ -124,9 +124,12 @@ AppDialog {
                         implicitHeight: line.implicitHeight + 2 * Theme.s2
                         radius: Theme.radiusS
                         color: itemArea.containsMouse || activeFocus ? Theme.hover : "transparent"
+                        border.width: activeFocus ? 2 : 0
+                        border.color: Theme.focus
                         activeFocusOnTab: true
                         Accessible.role: Accessible.Button
                         Accessible.name: modelData.sender + ": " + modelData.snippet
+                        Accessible.onPressAction: itemArea.clicked(null)
                         Keys.onReturnPressed: itemArea.clicked(null)
                         Keys.onEnterPressed: itemArea.clicked(null)
                         Keys.onSpacePressed: itemArea.clicked(null)

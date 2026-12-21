@@ -153,7 +153,6 @@ Rectangle {
                 visible: root.canDownload
                 enabled: !root.busy
                 glyph: "download-simple"
-                focusPolicy: Qt.ClickFocus
                 iconColor: root.fg
                 tip: App.trArgs("attach-download", JSON.stringify({ name: root.attachment.name || "" }), App.revision)
                 onClicked: root.downloadRequested(root.attachment)

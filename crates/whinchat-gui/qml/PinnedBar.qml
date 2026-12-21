@@ -54,6 +54,7 @@ Rectangle {
             Accessible.role: Accessible.Button
             Accessible.name: App.trArgs("pins-jump", JSON.stringify({ n: root.shown + 1, total: root.pins.length,
                 sender: root.current ? root.current.sender : "", preview: root.current ? root.current.preview : "" }), App.revision)
+            Accessible.onPressAction: root.jumpCurrent()
             Keys.onReturnPressed: root.jumpCurrent()
             Keys.onSpacePressed: root.jumpCurrent()
             Txt {

@@ -1374,6 +1374,7 @@ mute-until = Until { $time }
 mute-until-off = Until you turn it on
 mute-this-computer = this computer only
 mute-lift = Unmute
+mute-lift-named = Unmute { $title }
 mute-clear = Unmute all
 later-set-title = Reply later
 later-snooze-title = Snooze the reminder
