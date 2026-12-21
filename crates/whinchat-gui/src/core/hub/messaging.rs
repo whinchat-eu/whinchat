@@ -200,7 +200,12 @@ impl Inner {
                     .map_err(|e| e.kind()),
                 Err(kind) => Err(kind),
             };
+            let sent = result.is_ok();
             inner.update(|s| s.finish_send(&job.local_id, result));
+            // The person answered: the mark "reply later" is done.
+            if sent {
+                inner.quick_replied(&job.account_key, &job.conversation.0);
+            }
         });
     }
 

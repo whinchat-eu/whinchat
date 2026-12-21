@@ -127,6 +127,11 @@ fn scope_default(backend: &str) -> Option<String> {
 }
 
 impl Inner {
+    /// At least one account offers a calendar (for the command palette).
+    pub(super) fn calendar_offered(&self) -> bool {
+        self.calendar_accounts().iter().any(CalAccount::listed)
+    }
+
     fn calendar_accounts(&self) -> Vec<CalAccount> {
         self.read(|s| {
             s.slots

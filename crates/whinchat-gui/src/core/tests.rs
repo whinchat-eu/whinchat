@@ -35,6 +35,7 @@ mod messaging;
 mod notify;
 mod policy;
 mod process;
+mod quick;
 mod settingsio;
 mod stepwise;
 mod sync;

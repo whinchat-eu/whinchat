@@ -33,6 +33,8 @@ pub use crypto::DataKey;
 use index::{Change, Index};
 pub use index::{Filters, Found};
 #[cfg(test)]
+pub use keystore::KeyStoreError;
+#[cfg(test)]
 pub use keystore::MemoryKeyStore;
 pub use keystore::{KeyRecord, KeyStore, SystemKeyStore};
 use record::{CachedMsg, ConvMeta, Rec};

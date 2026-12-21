@@ -22,6 +22,8 @@ Rectangle {
     property bool selected: false
     property bool focused: false
     property bool showAccount: true
+    // "reply later": "" for none, "set" for a mark, "due" when its reminder time has come.
+    property string later: ""
     signal activated
     signal contextRequested
 
@@ -42,6 +44,7 @@ Rectangle {
         + (hasUnread ? ", " + App.trArgs("unread-count", JSON.stringify({ n: unread }), App.revision) : "")
         + (muted ? ", " + App.tr("conversation-muted", App.revision) : "")
         + (stale ? ", " + App.tr("process-conv-stale", App.revision) : "")
+        + (later !== "" ? ", " + App.tr(later === "due" ? "later-marker-due" : "later-marker-set", App.revision) : "")
     Accessible.selected: selected
     Accessible.onPressAction: root.activated()
 
@@ -120,6 +123,14 @@ Rectangle {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Theme.s1
+                    Icon {
+                        visible: root.later !== ""
+                        name: "clock-fill"
+                        size: Theme.px(16)
+                        color: root.later === "due" ? Theme.accent : Theme.sidebarMuted
+                        anchors.verticalCenter: parent.verticalCenter
+                        Accessible.ignored: true
+                    }
                     Icon {
                         visible: root.stale
                         name: "arrow-clockwise"

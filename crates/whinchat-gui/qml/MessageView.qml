@@ -19,6 +19,10 @@ Rectangle {
     signal membersRequested(string accountId, string convId)
     // "Show contact" of a message: the contact card of the sender.
     signal contactRequested(string accountId, string name)
+    // Reply later and bookmarks (local, see docs/quick-access.md); the window opens the dialogs.
+    signal replyLaterRequested(string accountId, string convId, string messageId, string title)
+    signal bookmarkRequested(string accountId, string convId, string messageId, string title, string text, string sender, double sentMs)
+    signal laterSnoozeRequested(string accountId, string convId, string title)
 
     readonly property bool second: pane === 1
     readonly property var info: second ? Util.parseObject(App.second) : null
@@ -117,6 +121,12 @@ Rectangle {
         if (e)
             composer.startEdit(b.msgId, e.text, e.picked || [])
     }
+    function replyLater(b) {
+        replyLaterRequested(accountId, convId, b ? b.msgId : "", title)
+    }
+    function bookmark(b) {
+        bookmarkRequested(accountId, convId, b ? b.msgId : "", title, b ? b.plain : "", b ? (b.mine ? App.tr("message-from-me", App.revision) : b.sender) : "", b ? b.sentAtMs : 0)
+    }
     function askDelete(b) {
         deleteDialog.messageId = b.msgId
         deleteDialog.open()
@@ -193,6 +203,18 @@ Rectangle {
             height: visible ? implicitHeight : 0
             text: App.tr("message-show-contact", App.revision)
             onTriggered: root.contactRequested(root.accountId, msgMenu.b.sender)
+        }
+        MenuItem {
+            visible: msgMenu.b && !msgMenu.b.deleted
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-reply-later", App.revision)
+            onTriggered: root.replyLater(msgMenu.b)
+        }
+        MenuItem {
+            visible: msgMenu.b && !msgMenu.b.deleted
+            height: visible ? implicitHeight : 0
+            text: App.tr("message-bookmark", App.revision)
+            onTriggered: root.bookmark(msgMenu.b)
         }
         Repeater {
             model: msgMenu.b && msgMenu.b.canDownload && !msgMenu.b.deleted ? msgMenu.b.attachments : []
@@ -338,6 +360,19 @@ Rectangle {
                     }
                 }
                 IconButton {
+                    visible: root.hasConversation
+                    glyph: "clock"
+                    tip: App.tr("later-header", App.revision)
+                    iconColor: laterBar.marked ? Theme.accent : Theme.text
+                    onClicked: root.replyLater(null)
+                }
+                IconButton {
+                    visible: root.hasConversation
+                    glyph: "bookmark-simple"
+                    tip: App.tr("bookmark-header", App.revision)
+                    onClicked: root.bookmark(null)
+                }
+                IconButton {
                     // Backends that can verify keys list the people with the state of their keys.
                     visible: root.hasConversation && root.caps.verification === true
                     glyph: "users-three"
@@ -375,6 +410,14 @@ Rectangle {
                 height: 1
                 color: Theme.line
             }
+        }
+        ReplyLaterBar {
+            id: laterBar
+            Layout.fillWidth: true
+            accountId: root.hasConversation ? root.accountId : ""
+            convId: root.convId
+            title: root.title
+            onSnoozeRequested: (account, conv, name) => root.laterSnoozeRequested(account, conv, name)
         }
         ConnectionBanner {
             Layout.fillWidth: true
@@ -462,6 +505,8 @@ Rectangle {
                     else if (b && event.key === Qt.Key_Escape) { cursor = -1; event.accepted = true }
                     else if (b && event.key === Qt.Key_R && b.canReply) { root.replyTo(b); composer.focusInput(); event.accepted = true }
                     else if (b && event.key === Qt.Key_E && b.canEdit) { root.editMessage(b); composer.focusInput(); event.accepted = true }
+                    else if (b && event.key === Qt.Key_L && !b.deleted && !ctrl) { root.replyLater(b); event.accepted = true }
+                    else if (b && event.key === Qt.Key_B && !b.deleted && !ctrl) { root.bookmark(b); event.accepted = true }
                     else if (b && event.key === Qt.Key_Delete && b.canDelete) { root.askDelete(b); event.accepted = true }
                     else if (event.key === Qt.Key_PageUp) { contentY = Math.max(originY - topMargin, contentY - height * 0.9); event.accepted = true }
                     else if (event.key === Qt.Key_PageDown) { contentY = Math.min(originY + contentHeight + bottomMargin - height, contentY + height * 0.9); event.accepted = true }

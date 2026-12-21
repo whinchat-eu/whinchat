@@ -7,7 +7,7 @@ import eu.whinchat.app
 // A list of pages on the left (a row of buttons above on narrow windows).
 Popup {
     id: root
-    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "security", "privacy", "cache", "plugins", "network", "policy", "support", "backup", "connections"]
+    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "security", "privacy", "cache", "plugins", "network", "policy", "support", "snippets", "backup", "connections"]
     property string page: "general"
     readonly property bool compact: width < 640
     signal addAccountRequested
@@ -29,6 +29,7 @@ Popup {
         privacyPage.closePopups()
         cachePage.closePopups()
         pluginsPage.closePopups()
+        snippetsPage.closePopups()
         close()
     }
 
@@ -136,6 +137,9 @@ Popup {
                 SettingsNetwork {}
                 SettingsPolicy {}
                 SettingsSupport {}
+                SnippetsSettings {
+                    id: snippetsPage
+                }
                 SettingsBackup {}
                 TrafficLog {}
             }

@@ -5,7 +5,10 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 
 | Keys | What it does |
 |---|---|
-| Ctrl+K | Quick switcher: type a few letters of a conversation, its account or its last message (fuzzy, all accounts). Up and Down choose, Enter opens it in the pane you work in, Esc closes. While it is open it shows the area "All"; closing it without a choice puts your area back |
+| Ctrl+K | Command palette and quick switcher: type a few letters of a conversation, its account or its last message (fuzzy, all accounts), or of a command (settings pages, pause notifications, reply later, bookmarks, snippets, search, calendar, areas and accounts). `>` first shows commands only, `@` first direct chats only. Up and Down choose, Enter opens or runs, Esc closes. While it is open it shows the area "All"; closing it without a choice puts your area back (`docs/quick-access.md`) |
+| Ctrl+Shift+L | Reply later: mark the open conversation, with an optional reminder |
+| Ctrl+Shift+B | Open the list of bookmarks |
+| / | In an empty composer: a list of your text snippets; Enter inserts one |
 | Ctrl+F | Search conversations and saved messages: type three or more characters to search the saved messages of all accounts (Down moves to the results, Enter opens the message); fewer filter the conversation list |
 | Ctrl+Shift+C | Open the contacts of all accounts |
 | Ctrl+Shift+F | End the running focus profile, or open the focus profile menu |
@@ -20,6 +23,7 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Shift+Enter | New line (default) |
 | Ctrl+Enter | Send the message; always works. With the setting "Ctrl+Enter sends" Enter breaks the line instead |
 | Ctrl+Up, Ctrl+Down | In the message list: choose the previous or next message (the message cursor). Then Enter or the menu key opens its menu (reply, edit, react, copy, save a file, open a link, delete), R replies, E edits your own message, Delete deletes it (after a question), Esc leaves the cursor |
+| L, B | On the message cursor: reply later, bookmark that message |
 | Ctrl+B, Ctrl+I, Ctrl+E | In the composer: bold, italic and code around the selection (or an empty pair to type into) |
 | @ and a name | In the composer: a list of people appears; Up and Down choose, Enter or Tab inserts the name, Esc closes the list |
 | Esc | In the composer while you answer or edit a message: cancel it |

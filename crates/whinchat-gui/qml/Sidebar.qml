@@ -11,6 +11,7 @@ Rectangle {
     signal settingsRequested
     signal accountsRequested(string accountId)
     signal splitRequested(string accountId, string convId)
+    signal laterRequested(string accountId, string convId, string title)
     signal messageRequested(string accountId, string convId, string messageId)
 
     readonly property alias conversationList: list
@@ -108,6 +109,7 @@ Rectangle {
             Layout.fillHeight: true
             onChosen: (accountId, convId) => root.chosen(accountId, convId)
             onSplitRequested: (accountId, convId) => root.splitRequested(accountId, convId)
+            onLaterRequested: (accountId, convId, title) => root.laterRequested(accountId, convId, title)
         }
         Rectangle {
             color: Theme.sidebarLine

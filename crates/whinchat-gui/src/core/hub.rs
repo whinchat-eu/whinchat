@@ -28,6 +28,7 @@ mod messaging;
 mod net;
 mod notifications;
 mod policy;
+mod quick;
 mod support;
 
 use super::backup::{self, Backup, Parsed};
@@ -43,7 +44,7 @@ use super::update::{self, FetchError, ReleaseProvider, Stored, Version};
 use super::wipe;
 use super::{
     BackendInfo, CalendarView, Command, ContactsView, CoreConfig, FocusView, LocalPaths,
-    NotifyCommand, NotifyView, Snapshot,
+    NotifyCommand, NotifyView, QuickView, Snapshot,
 };
 
 mod cachewire;
@@ -190,6 +191,8 @@ struct Inner {
     contacts: contactbook::ContactBook,
     /// Focus profiles and the alarm mode.
     focus: focusmode::FocusMode,
+    /// Reply later, bookmarks, snippets and the command palette (sealed on disk).
+    quick: quick::Quick,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -208,6 +211,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
             .iter()
             .chain(&paths.drafts)
             .chain(&paths.contacts)
+            .chain(&paths.quick)
             .cloned(),
     );
     for dir in &paths.contents {
@@ -1936,6 +1940,7 @@ impl Inner {
                     inner.cache_remove_account(&key);
                     inner.drafts.remove_account(&key);
                     inner.contacts_forget_account(&key);
+                    inner.quick_forget_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
                     inner.stop_watch(&key);
                     inner.calendar_forget(&key);
@@ -2027,6 +2032,7 @@ impl Inner {
                     io.cache_wipe_everything(&known);
                     io.drafts.destroy();
                     io.contacts.destroy();
+                    io.quick.store.destroy();
                     let wiped =
                         wipe::remove_all(&io.paths.roots, &doomed_paths(&io.paths, &profiles));
                     // Still under the lock: no write sees the old state, and
@@ -2273,6 +2279,7 @@ impl Inner {
             Command::Calendar(c) => self.calendar_command(c),
             Command::Contacts(c) => self.contacts_command(c),
             Command::Focus(c) => self.focus_command(c),
+            Command::Quick(c) => self.quick_command(c),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2396,6 +2403,10 @@ impl Core {
             paths.contacts.clone(),
             keys.clone(),
         ));
+        let quick_store = Arc::new(super::quick::QuickStore::open(
+            paths.quick.clone(),
+            keys.clone(),
+        ));
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
             (Some(dir), Some(keys)) => {
@@ -2447,6 +2458,7 @@ impl Core {
             net: net::Net::open(settings_path.as_deref(), config.secrets),
             contacts,
             focus: focusmode::FocusMode::new(&saved_for_focus),
+            quick: quick::Quick::new(quick_store),
         });
         let activate = Arc::downgrade(&inner);
         inner
@@ -2507,6 +2519,8 @@ impl Core {
         inner.flush_drafts_periodically();
         inner.focus_resume();
         Self::focus_periodically(&inner);
+        inner.quick_register_builtin();
+        inner.quick_flush_periodically();
         Arc::new(Self { inner })
     }
 
@@ -2531,6 +2545,7 @@ impl Core {
                 tokio::time::sleep(NOTIFY_EVERY).await;
                 let Some(inner) = weak.upgrade() else { return };
                 inner.notify_tick();
+                inner.quick_tick();
             }
         });
     }
@@ -2590,6 +2605,7 @@ impl Core {
     pub fn shutdown(&self) {
         self.inner.drafts.flush();
         self.inner.contacts.flush();
+        self.inner.quick.store.flush();
         {
             let _io = lock(&self.inner.io);
             self.inner.write_update_state();
@@ -2629,6 +2645,57 @@ impl Core {
     #[cfg(test)]
     pub fn focus_tick(&self) {
         self.inner.focus_tick();
+    }
+
+    /// What the `Quick` singleton shows.
+    pub fn quick_view(&self) -> QuickView {
+        self.inner.quick_view()
+    }
+
+    /// The bookmarks that match, as JSON, newest first (see `docs/gui-contract.md`).
+    pub fn quick_bookmarks(&self, query: &str, tag: &str, account: &str) -> String {
+        self.inner.quick_bookmarks_json(query, tag, account)
+    }
+
+    /// The bookmark of a message (`message` empty: of the conversation); `""` for none.
+    pub fn quick_bookmark_of(&self, account: &str, conversation: &str, message: &str) -> String {
+        self.inner
+            .quick_bookmark_of_json(account, conversation, message)
+    }
+
+    /// The reply-later mark of a conversation as JSON; `""` for none.
+    pub fn quick_later_of(&self, account: &str, conversation: &str) -> String {
+        self.inner.quick_later_of_json(account, conversation)
+    }
+
+    /// The commands of the palette that match `query`, `[{id, title}]`, best first.
+    pub fn quick_commands(&self, query: &str, limit: usize) -> String {
+        self.inner.quick_commands_json(query, limit)
+    }
+
+    /// A snippet with its placeholders filled in for a conversation; `""` for no snippet.
+    pub fn quick_expand(&self, id: &str, account: &str, conversation: &str) -> String {
+        self.inner.quick_expand(id, account, conversation)
+    }
+
+    /// Registers a command for the palette. `false` when the id is empty or taken. Features
+    /// call this after `Core::start`; see `docs/quick-access.md`.
+    #[allow(dead_code)] // the API for features that add commands
+    pub fn register_command(&self, entry: super::quick::Entry) -> bool {
+        self.inner.quick_register(entry)
+    }
+
+    /// Seals the quick-access data under a new key (for the store key rotation); `true`
+    /// when the new key is in use.
+    #[allow(dead_code)] // called by the key rotation
+    pub fn quick_rotate_key(&self) -> bool {
+        self.inner.quick.store.rotate_key()
+    }
+
+    /// One step of the timer that announces reminders (tests drive it by hand).
+    #[cfg(test)]
+    pub fn quick_tick(&self) {
+        self.inner.quick_tick();
     }
 
     /// What the `Notifications` singleton shows.

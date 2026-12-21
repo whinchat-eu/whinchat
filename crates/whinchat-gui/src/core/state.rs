@@ -316,12 +316,14 @@ mod notices;
 mod offline;
 mod people;
 mod process;
+mod quick;
 mod transfers;
 mod verify;
 
 use extras::Extras;
 use keys::{KeyBackupView, MembersView};
 use process::Procs;
+pub use quick::{AccountInfo, ConvInfo};
 use transfers::Transfers;
 pub use transfers::file_key;
 pub use verify::VerifyView;

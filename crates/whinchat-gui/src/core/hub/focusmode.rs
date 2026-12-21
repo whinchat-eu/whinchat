@@ -530,7 +530,7 @@ impl Inner {
         } else {
             self.read(|s| s.tr("notify-alarm-test", None))
         };
-        self.notify_send(Notification {
+        self.notify_send(&Notification {
             id: "alarm-test".into(),
             title: self.alarm_title(&self.read(|s| s.tr("notify-alarm-test-title", None))),
             body,

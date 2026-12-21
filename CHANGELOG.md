@@ -61,7 +61,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scrubbed log tails, but no messages, tokens or keys, and host names only when
   asked. It is never uploaded.
 - Fuzz targets `policy_parse` and `net_settings`.
-
 - Unified contacts across all accounts (`docs/contacts-focus.md`): a local, encrypted contact
   book (`contacts.bin`, wiped by "Delete all local data", never exported) that joins the identities
   of one person into a contact with a name, colour and notes. Joining is always manual
@@ -78,6 +77,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through do not disturb, mute, schedules, pause and focus (except the policy "None") with an
   "Alarm" notification, optional alarm sound and a test button. Settings page "Alarm".
 - Fuzz targets `gui_alarm_focus` and `contact_book`.
+
+- Quick access (`docs/quick-access.md`): "Reply later" marks with a reminder (presets or a
+  time of your own, a list with snooze and done, a notification that follows the pause, quiet
+  hours and hide-content rules, a marker in the conversation list); local bookmarks of messages
+  and conversations with a note and a tag (a reference only unless you keep a copy); text
+  snippets with `{date}`, `{time}`, `{name}` and `{me}` (a `/` trigger in the composer, a
+  picker, JSON import and export); and Ctrl+K as a command palette next to the quick switcher,
+  with a registry in the core that other features add commands to. The lists live in an
+  encrypted local file (`quick.bin`) with rollback protection and a replaceable key, and
+  "Delete all local data" removes it. New fuzz targets: `quick_snippet`, `quick_fuzzy`,
+  `quick_data`.
 
 ### Changed
 

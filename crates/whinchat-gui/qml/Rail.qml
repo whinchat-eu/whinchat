@@ -14,6 +14,9 @@ Rectangle {
     signal calendarRequested
     // The contacts button was used.
     signal contactsRequested
+    // The reply-later list and the bookmarks were asked for.
+    signal laterRequested
+    signal bookmarksRequested
     function focusFirst() {
         allItem.forceActiveFocus()
     }
@@ -82,6 +85,46 @@ Rectangle {
             night: true
             Layout.alignment: Qt.AlignHCenter
             onClicked: dialogs.add()
+        }
+        // Reply later: the badge counts the reminders that are due.
+        Item {
+            Layout.alignment: Qt.AlignHCenter
+            implicitWidth: laterButton.implicitWidth
+            implicitHeight: laterButton.implicitHeight
+            IconButton {
+                id: laterButton
+                glyph: "clock"
+                tip: Quick.dueCount > 0 ? App.trArgs("later-rail-due", JSON.stringify({ n: Quick.dueCount }), App.revision) : App.tr("later-rail", App.revision)
+                night: true
+                iconColor: Quick.dueCount > 0 ? Theme.accent : Theme.sidebarText
+                onClicked: root.laterRequested()
+            }
+            Rectangle {
+                visible: Quick.dueCount > 0
+                x: parent.width - width
+                y: 0
+                height: Theme.px(16)
+                width: Math.max(height, dueText.implicitWidth + Theme.s1)
+                radius: height / 2
+                color: Theme.accent
+                Accessible.ignored: true
+                Txt {
+                    id: dueText
+                    anchors.centerIn: parent
+                    text: Quick.dueCount > 9 ? "9+" : String(Quick.dueCount)
+                    color: Theme.accentText
+                    font.bold: true
+                    font.pixelSize: Theme.px(10)
+                    wrapMode: Text.NoWrap
+                }
+            }
+        }
+        IconButton {
+            glyph: "bookmark-simple"
+            tip: App.tr("bookmarks-rail", App.revision)
+            night: true
+            Layout.alignment: Qt.AlignHCenter
+            onClicked: root.bookmarksRequested()
         }
         IconButton {
             visible: Calendar.available

@@ -94,6 +94,47 @@ impl Inner {
         self.deliver(outs);
     }
 
+    /// The time of the notification clock and the offset of the local zone (`hub/quick.rs`
+    /// sets reminders by it, so tests that set the clock steer them too).
+    pub(super) fn notify_clock(&self) -> (i64, i32) {
+        (
+            self.notify.clock.now_ms(),
+            self.notify.clock.utc_offset_secs(),
+        )
+    }
+
+    /// Whether a notification about this conversation may be shown now by the rules of
+    /// the notifications (pause, quiet hours, area, presence); `Ok(hidden)` says that the
+    /// content must stay private. For notices that are not messages (`hub/quick.rs`).
+    pub(super) fn notify_decide(
+        &self,
+        incoming: &Incoming,
+    ) -> Result<bool, crate::core::notify::Skip> {
+        let hide = self.read(|s| s.notification_hide_content);
+        let (now, offset) = self.notify_clock();
+        let mut n = lock(&self.notify.notifier);
+        n.hide_content = hide;
+        n.decide(incoming, now, offset)?;
+        let area = incoming.area.as_deref().unwrap_or("");
+        Ok(n.hide_content || n.prefs.for_area(area).hide_content)
+    }
+
+    /// Whether the manual pause is on at `now_ms`.
+    pub(super) fn notify_paused(&self, now_ms: i64) -> bool {
+        lock(&self.notify.notifier).paused_until(now_ms).is_some()
+    }
+
+    /// Takes a notice away that is not a message (the sink forgets what it does not know).
+    pub(super) fn notify_withdraw(&self, id: &str) {
+        self.notify.sink.withdraw(id);
+    }
+
+    /// Hands a notice that is not a message to the sink.
+    pub(super) fn notify_send(&self, n: &Notification) {
+        self.notify.sink.send(n);
+        (self.on_change)();
+    }
+
     /// Tells that someone asked to verify keys. It is a security matter, so it
     /// does not wait for the pause or the quiet hours; with hidden content the
     /// text does not name the person.
@@ -233,12 +274,6 @@ impl Inner {
     /// The focus profile that is on holds back what its rules say.
     pub(super) fn notify_set_focus(&self, rules: Option<crate::core::focus::Rules>) {
         lock(&self.notify.notifier).focus = rules;
-    }
-
-    /// Sends a notification that did not go through the rules (the test alarm).
-    pub(super) fn notify_send(&self, n: Notification) {
-        self.notify.sink.send(&n);
-        (self.on_change)();
     }
 
     /// The settings were replaced as a whole (import, undo, wipe).

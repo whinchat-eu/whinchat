@@ -127,6 +127,9 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `net_settings` | The network settings: the certificate loader (`netconf::parse_ca_pem`: private keys, caps, junk between blocks) and the fingerprints, the proxy address and `NO_PROXY` checks, and the options a host is started with (what `to_options` writes must read back to the same roots). |
 | `text_utils` | Log redaction, percent escapes, picture rewriting and time stamp parsing of the corp backend. |
 | `layout_journal` | The journal of the move to one folder per profile (`layout`): text that a damaged or planted file could hold. What parses names only relative paths without `..`, only under the backend's own folders, and writes back to the same journal. |
+| `quick_snippet` | The text snippets of quick access (`core/quick/snippet.rs`): the template as any text with a name, the expander (output within its bound, braces that were not in the template never appear), the checks and the import file as any bytes (what it reads passes the checks) with an export that must read back the same. |
+| `quick_fuzzy` | The fuzzy matcher of the command palette (`core/quick/fuzzy.rs`): any query against any text; it never panics and a text matches itself. |
+| `quick_data` | The quick-access lists (`core/quick/data.rs`) as read from the sealed file: any JSON, cut to its limits (the limits hold, a second cut changes nothing) and used by the list functions. |
 
 ### Not yet covered
 

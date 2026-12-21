@@ -27,7 +27,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family security-verification- not-applicable unverified verified unknown
   family security-proxy- environment manual blocked
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications focus alarm security privacy cache plugins network policy support backup connections
+  family settings-page- general accounts areas notifications focus alarm security privacy cache plugins network policy support snippets backup connections
   family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion
   family settings-io-field- new label abbr color area privacy policy sync
   family settings-io-error- unreadable too-big not-ours too-new no-backup write
@@ -62,6 +62,12 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
   family focus-policy-hint- all alarm none
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
+  # The command palette's titles, the reminder texts and the refusals are used by the core.
+  family cmd-settings- general accounts areas notifications security privacy cache plugins snippets backup connections
+  family cmd- later-show later-add bookmarks-show bookmarks-add snippets-insert search calendar person shortcuts pause resume area-all area account later-show-keywords bookmarks-show-keywords snippets-insert-keywords person-keywords pause-keywords resume-keywords
+  family later-notify- title body summary
+  family quick-status- memory unreadable rolled-back
+  family quick-error- invalid full duplicate time snippet-name snippet-name-bad snippet-empty snippet-long file not-snippets
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do

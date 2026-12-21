@@ -124,6 +124,11 @@ Rectangle {
         if (!loading && !editing && loadedKey !== "")
             draftTimer.restart()
     }
+    // The snippet picker: "/" in an empty field, the button, or the command palette.
+    function openSnippets() {
+        if (usable && !editing)
+            snippetPicker.show(accountId, convId)
+    }
     function insertAt(text) {
         input.insert(input.cursorPosition, text)
         focusInput()
@@ -307,6 +312,14 @@ Rectangle {
             onClicked: root.attachRequested()
         }
         IconButton {
+            id: snippetButton
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable && !root.editing
+            glyph: "file-text"
+            tip: App.tr("composer-snippets", App.revision)
+            onClicked: root.openSnippets()
+        }
+        IconButton {
             id: emojiButton
             Layout.alignment: Qt.AlignBottom
             enabled: root.usable
@@ -391,6 +404,12 @@ Rectangle {
                             event.accepted = true
                             return
                         }
+                        // "/" as the first character opens the snippet picker (the "/" is not typed).
+                        if (event.text === "/" && !ctrl && input.text.trim() === "" && !root.editing && !input.inputMethodComposing) {
+                            root.openSnippets()
+                            event.accepted = true
+                            return
+                        }
                         if (ctrl && !shift && event.key === Qt.Key_B) { root.mark("**"); event.accepted = true; return }
                         if (ctrl && !shift && event.key === Qt.Key_I) { root.mark("*"); event.accepted = true; return }
                         if (ctrl && !shift && event.key === Qt.Key_E) { root.mark("`"); event.accepted = true; return }
@@ -425,6 +444,11 @@ Rectangle {
         }
     }
 
+    SnippetPicker {
+        id: snippetPicker
+        onChosen: text => root.insertAt(text)
+        onClosed: root.focusInput()
+    }
     EmojiPicker {
         id: emojiPicker
         onPicked: emoji => root.insertAt(emoji)

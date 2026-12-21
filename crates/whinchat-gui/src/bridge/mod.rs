@@ -13,6 +13,7 @@ pub mod focus;
 pub mod messaging;
 pub mod models;
 pub mod notifications;
+pub mod quick;
 
 use core::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
