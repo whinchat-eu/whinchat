@@ -127,3 +127,14 @@ something was taken out.
 
 The functions are pure (`core/tracker.rs`), covered by property tests with a generated corpus
 and hostile-input tests, and by the fuzz target `tracker_links`.
+
+## Conversation features
+
+The "@ me" view, pins, threads and polls add no new service and no new connection: they use what
+the backend already talks to, and every backend call is a line of the connection log under the
+feature `messages`. Locally only the "seen" marks of the "@ me" list are written
+(`mentions-seen.json`: account keys, conversation ids and times); the list itself is rebuilt from
+the encrypted message cache, the pins and the thread panel live in memory, and the privacy lock and
+"delete all data" clear them. A poll is as public as the service makes it: Talk polls created here
+are public (the server shows who voted), Telegram polls are anonymous, Matrix polls are open
+(`m.poll.disclosed`) so everyone in the room sees the votes. See `docs/conversations.md`.

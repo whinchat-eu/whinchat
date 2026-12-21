@@ -208,7 +208,11 @@ cleaned, `size` is -1 when unknown, `kind` is `image|video|audio|document|other`
 people of the text as the composer keeps them for an edit), `pgpJson` (`""` for a message
 without an OpenPGP block, else `{"state","hash","outside","signature","key","fingerprint","kind","wrong"}`,
 see `docs/pgp.md`; with the feature on, `text`, `html` and `plain` hold the plaintext of a message
-that was read, and nothing of the armor).
+that was read, and nothing of the armor), `convoJson` (`""` for a plain message, else
+`{"mentionsMe","replies","threadRoot"?,"poll"?}`: `replies` is how many shown messages answer in the
+thread this message roots, `threadRoot` the root of the thread an answer belongs to, `poll` is
+`{"question","multiple","closed","total","options":[{"id","text","votes","mine"}]}`; see
+`docs/conversations.md`).
 
 Older history: the model holds the newest page first (50 messages). While
 `currentHasOlder` (or `second.hasOlder` for pane 1) is true and the list reaches its
@@ -868,7 +872,7 @@ backend lacks it; none is disabled with an explanation.
 
 | Property | Meaning |
 |---|---|
-| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","verification","maxAttachmentBytes","reactionSet"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
+| `capsJson` | `{accountId: {"replies","mentions","peopleSearch","edit","delete","reactions","attachments","verification","maxAttachmentBytes","reactionSet","threads","pins","polls"}}`; `reactionSet` is the fixed list of reactions (Teams: six) or `null` (any emoji; a service that refuses one gives `error-reaction-rejected`). Read again when the account connects, because Talk learns its capabilities from the server |
 | `transfersJson` | `[{"id","direction":"up\|down","accountId","convId","messageId","attachmentId","name","total","done","state":"running\|done\|failed\|cancelled","error","path"}]`; `error` is a translated sentence, `path` where a download was saved; the newest 40 finished ones stay until dismissed |
 | `thumbsRevision` | grows whenever a preview arrived |
 | `peopleJson`, `peopleQuery` | `[{"id","name","detail"}]` for the query it answers (a slower, older answer never replaces a newer one); show the list only while `peopleQuery` equals the word typed |
@@ -943,6 +947,39 @@ message holds sender, time, plain text, "edited", file names and reactions.
 
 The mock for QML tests (`tools/qml-preview/eu/whinchat/app/impl/Messaging.qml`) follows
 this section; `capsOverride` changes what an account offers.
+
+## Conversations: "@ me", pins, threads, polls
+
+The singleton `Convo` (`bridge/convo.rs`, `core/hub/convo.rs`) mirrors `Core::convo_view` and sends
+`ConvoCommand`s. Everything is gated by `Messaging.capsJson` (`threads`, `pins`, `polls`; the "@ me"
+list needs none): hide a control the account cannot use, never disable it with an explanation. The
+core checks the capability again for every call. Behaviour and per-backend notes:
+`docs/conversations.md`.
+
+| Property | Meaning |
+|---|---|
+| `revision` | grows whenever something here changed |
+| `mentionsCount` | unseen mentions in conversations that are not muted or held back (the badge of the rail's `@` button) |
+| `mentionsJson` | `[{"accountId","accountName","accountColor","accountAbbr","convId","title","quiet","unseen","latestMs","items":[{"messageId","sender","snippet","sentAtMs","unseen"}]}]`, newest group first, newest item first; `"[]"` while the view is closed |
+| `pinnedJson` | `{"<accountId>\|<convId>": [{"id","sender","preview","sentAtMs"}]}`, oldest pin first, for the conversations shown |
+| `threadJson` | `""` while no thread is open, else `{"accountId","convId","rootId","root"|null,"count","replies":[{"id","sender","text","html","sentAtMs","fromMe","pending","failed","edited","deleted"}]}` |
+
+| Call | Effect |
+|---|---|
+| `mentionsOpen()`, `mentionsClose()` | the "@ me" view is shown or closed (the list is only built while it is open) |
+| `mentionsSeen(accountId, convId)` | marks the mentions of a conversation seen; empty `convId`: of the account; both empty: of all |
+| `pin(accountId, convId, messageId)`, `unpin(...)`, `pinsLoad(accountId, convId)` | pins, unpins, asks for the pins of a conversation again |
+| `threadOpen(accountId, convId, rootId)`, `threadClose()` | the thread panel |
+| `sendInThread(accountId, convId, rootId, text, pickedJson)` | an answer in the thread; a backend without threads gets a quote of the root instead |
+| `pollCreate(accountId, convId, question, optionsJson, multiple)` | `optionsJson` is a JSON array of texts; the core trims and checks them (two to ten different, non-empty); a bad poll sets the error and sends nothing |
+| `pollVote(accountId, convId, messageId, optionsJson)` | `optionsJson` is a JSON array of option ids, the vote as a whole; `[]` withdraws it. The counts change at once |
+| `pollClose(accountId, convId, messageId)` | only for an own, open poll |
+
+QML: `MentionsView.qml` (opened by the rail's `@` button, Ctrl+Shift+M and the palette action
+`mentions.show`), `PinnedBar.qml`, `MessageConvo.qml` (thread chip), `ThreadPanel.qml`, `PollCard.qml`
+(in the bubble) and `PollDialog.qml` (the composer's poll button, `caps.polls`). The mock
+(`tools/qml-preview/eu/whinchat/app/impl/Convo.qml`) records the calls in `calls`; a test fills
+`mentionList`, `pinsMap` and `threadJson`.
 
 ## Quick access
 

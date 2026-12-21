@@ -33,6 +33,14 @@ Synapse the integration tests run against.
 - The only host involved is the homeserver. The data sheet lists the flow
   `key-backup`.
 
+## Mentions, pinned messages, threads, polls
+
+The "@ me" view reads `m.mentions.user_ids` (nothing is searched in the text); pins are the state
+event `m.room.pinned_events`; a thread is a relation of type `m.thread`; polls are read in the stable
+and the unstable spelling and sent with the unstable one. Details and limits in
+`docs/conversations.md`. Not tested against a real homeserver here (the Synapse test instance of
+`docs/matrix-test-instance.md` is the place for it).
+
 ## Not supported
 
 - **Single sign-on (SSO/OIDC).** Out of scope: it needs a real identity

@@ -76,3 +76,56 @@ the answers shown so far and has a composer of its own (text only). The message 
 in thread". Thread answers are also shown in the main history, so no message is hidden. The
 panel is built from the messages that are loaded; older answers appear when older history is
 loaded.
+
+## Polls
+
+Capability `polls`. Backend methods `create_poll`, `vote_poll` and `close_poll`; `Message::poll`
+holds the poll of a message (`question`, `options` with `id`, `text`, `votes` and `mine`,
+`multiple`, `closed`). `NewPoll::is_valid` is the one rule for what may be created: a question,
+two to ten different answers, none empty or longer than 300 characters. The option ids belong to
+the backend (Matrix: the answer ids of the poll event, Talk and Telegram: the position). The
+voter's own vote is always set as a whole (`vote_poll` takes the full list of chosen ids; an empty
+list withdraws it). A closed poll takes no vote (`Conflict`), several ids for a single-choice
+poll are `InvalidInput`.
+
+- **Matrix.** Poll start events are read in both the stable (`m.poll.start`) and the unstable
+  spelling (`org.matrix.msc3381.poll.start`); a poll is sent with the unstable names, because
+  that is what rooms of the current versions accept. Votes (`...response`) and the end event
+  (`...end`) are counted per voter, the last vote of a voter wins, and only the creator can end a
+  poll (the sender of the end event is checked). A poll with hidden results (`undisclosed`) shows
+  no counts until it has ended. Bounds: 20 answers, 10 000 voters per poll. Only the answers
+  that exist count; a vote for an unknown answer is dropped. Not tested against a real server.
+- **Talk (Nextcloud).** Needs the server feature `talk-polls`. A poll is the chat message with
+  the parameter `object` of the type `talk-poll`; the counts come from `GET .../poll/{token}/{id}`
+  (the newest 20 polls of a list or batch are looked up, older ones show as plain text). Voting
+  posts `optionIds`, closing is the server's `DELETE`. Other people's votes arrive through the
+  `poll_voted` and `poll_closed` system messages (the first only for public polls); a poll that is
+  created here is public (`resultMode` 0).
+- **Telegram.** `sendMessage` with `inputMessagePoll`, `setPollAnswer` and `stopPoll`; the
+  counts come as `updatePoll`, mapped to its message through the poll id. Polls are sent
+  anonymous (nobody sees who voted for what, and a channel needs it). Questions and answers go
+  out as plain strings, the form of TDLib 1.8.21 up to the one before 1.8.46; both shapes are
+  read. EXPERIMENTAL like the rest of this backend.
+- **Demo.** In memory, with one seeded poll; an own poll or vote comes back through the event
+  stream like a service's.
+- **Teams:** not offered.
+
+The window: a poll shows as a card in its message (`PollCard.qml`): one button per answer with a
+bar for its share and the count, a check on the own choice, the number of votes, and for the
+author "Close the poll". A click on an answer votes (a second click takes the vote back; with
+several answers a click adds or removes that one), Tab and Return work too. The "Create a poll"
+button in the composer opens `PollDialog.qml`. Both are only usable when the account has the
+capability (a poll that arrives without it shows its result and nothing else). The vote shows at
+once and is replaced by the service's state (`Event::PollChanged`); a refusal puts the old counts
+back and shows the error.
+
+What the core does not do: a poll is not kept in the message cache (a cached message shows as its
+question), and there are no polls in the "@ me" list or notifications.
+
+## Reactions
+
+Capability `reactions`, `Backend::react`, the `reactionsJson` role and `ReactionBar.qml` are older
+than this document and unchanged. They are covered per backend (Talk and Teams with the mock
+servers, Matrix by the timeline decoder, Telegram by the scripted TDLib), by the hub tests and by
+`tst_messages.qml`; malformed reaction events (no key, no target, a wrong relation, absurd counts)
+are tested to change nothing.
