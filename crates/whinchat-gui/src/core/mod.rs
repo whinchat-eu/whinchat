@@ -23,6 +23,7 @@ pub mod notify;
 pub mod options;
 pub mod plugins;
 pub mod process;
+pub mod quick;
 pub mod rows;
 pub use themes::builtin as builtin_theme;
 mod settings;
@@ -243,6 +244,8 @@ pub enum Command {
     Keys(KeyCommand),
     /// The calendar view and the mirroring settings, see [`CalendarCommand`].
     Calendar(CalendarCommand),
+    /// Reply later, bookmarks, text snippets and the command palette, see [`QuickCommand`].
+    Quick(QuickCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
@@ -347,6 +350,94 @@ pub enum MessageCommand {
     },
     /// Writes the drafts now (the program ends).
     FlushDrafts,
+}
+
+/// A user action of the quick-access features (see `core::quick`, `docs/quick-access.md`).
+/// An empty `message` means the conversation itself. Everything stays on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuickCommand {
+    /// Marks a conversation "reply later". `when` is `10m`, `1h`, `3h`, `evening`, `tomorrow`,
+    /// `custom` (then `at_ms`) or `none` (a mark without a reminder).
+    LaterSet {
+        account: String,
+        conversation: String,
+        message: String,
+        when: String,
+        at_ms: i64,
+    },
+    /// Moves the reminder of a mark (`when` as above, not `none`).
+    LaterSnooze {
+        account: String,
+        conversation: String,
+        when: String,
+        at_ms: i64,
+    },
+    /// The mark goes: done.
+    LaterDone {
+        account: String,
+        conversation: String,
+    },
+    /// Bookmarks a message (or the conversation). The text and the sender are kept only
+    /// with `keep_copy`.
+    BookmarkSave {
+        account: String,
+        conversation: String,
+        message: String,
+        note: String,
+        tag: String,
+        keep_copy: bool,
+        text: String,
+        sender: String,
+        sent_ms: i64,
+    },
+    BookmarkUpdate {
+        id: String,
+        note: String,
+        tag: String,
+    },
+    /// Drops the kept copy of a bookmark, the reference stays.
+    BookmarkDropCopy(String),
+    BookmarkRemove(String),
+    /// Saves a snippet; an empty `id` adds one.
+    SnippetSave {
+        id: String,
+        name: String,
+        text: String,
+    },
+    SnippetRemove(String),
+    /// Reads snippets from the file the person chose (a path or a `file://` address).
+    SnippetImport(String),
+    /// Writes all snippets to the file the person chose.
+    SnippetExport(String),
+    /// Runs a command of the palette by its id.
+    RunCommand(String),
+    /// The person has read the last result.
+    DismissResult,
+}
+
+/// What the `Quick` singleton shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuickView {
+    /// `stored`, `memory`, `unreadable` or `rolled-back`: how the lists are kept.
+    pub status: String,
+    /// Grows whenever a list changed (bindings that call the lookup functions use it).
+    pub revision: i32,
+    /// `[{key, accountId, convId, message, title, accountName, accountColor, accountAbbr,
+    /// dueMs, due, createdMs, gone}]`, in the order of the view.
+    pub later_json: String,
+    /// `{conversationKey: "due" | "set"}` for the markers in the conversation list.
+    pub marks_json: String,
+    /// How many marks are due.
+    pub due_count: i32,
+    /// `[{id, name, text}]`, by name.
+    pub snippets_json: String,
+    /// The tags of the bookmarks.
+    pub tags_json: String,
+    pub bookmark_count: i32,
+    /// `{n, action, arg}`: the last command that is for the interface; `n` grows.
+    pub ui_action_json: String,
+    /// `{n, kind, ...}`: the result of the last import or export, or a refusal; `""` for none.
+    pub result_json: String,
 }
 
 /// A user action of the calendar (see `core::calendar`). Accounts are the ids of
@@ -638,6 +729,9 @@ pub struct LocalPaths {
     pub cache_dir: Option<PathBuf>,
     /// `<data>/whinchat/drafts.bin`: the encrypted drafts; `delete_all` removes it.
     pub drafts: Option<PathBuf>,
+    /// `<data>/whinchat/quick.bin`: the encrypted reply-later list, bookmarks and snippets;
+    /// `delete_all` removes it.
+    pub quick: Option<PathBuf>,
     /// `<data>/whinchat/plugins`: where the person puts plugins (never deleted by the program).
     pub plugin_dir: Option<PathBuf>,
     /// `<config>/plugin-state`: the plugin switch and the permission decisions; `delete_all`
@@ -695,6 +789,7 @@ impl LocalPaths {
             update_state: Some(dir.join("update-state.json")),
             cache_dir: None,
             drafts: None,
+            quick: None,
             plugin_dir: None,
             plugin_state: Some(dir.join("plugin-state")),
         }
@@ -720,6 +815,7 @@ impl LocalPaths {
         }
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
+        self.quick = data.as_ref().map(|d| d.join("quick.bin"));
         self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
         self.contents.extend(cache.clone());
         self.extra
