@@ -2205,7 +2205,7 @@ async fn privacy_settings_are_pushed_per_account_and_saved() {
     let rows = h.core.sheet_rows();
     assert_eq!(
         rows.iter().map(|r| r.enabled).collect::<Vec<_>>(),
-        [true, false, false, true, true]
+        [true, false, false, true, true, true]
     );
     until_ok("store", || {
         let a = &read_json(&h.dir.join("gui-accounts.json"))["accounts"][0];
