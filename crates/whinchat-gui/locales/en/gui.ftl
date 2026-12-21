@@ -1951,3 +1951,21 @@ thread-replies =
         [one] { $n } reply
        *[other] { $n } replies
     }
+poll-create = Create a poll
+poll-question = Question
+poll-option-n = Answer { $n }
+poll-add-option = Add an answer
+poll-remove-option = Remove answer { $n }
+poll-multiple = Allow several answers
+poll-multiple-hint = People can pick more than one answer.
+poll-submit = Send poll
+poll-duplicates = Two answers are the same.
+poll-hint-single = Pick one answer. Pick it again to take your vote back.
+poll-hint-multiple = Pick one or more answers. Pick an answer again to take it back.
+poll-closed = The poll is closed.
+poll-close = Close the poll
+poll-votes =
+    { $n ->
+        [one] { $n } vote
+       *[other] { $n } votes
+    }

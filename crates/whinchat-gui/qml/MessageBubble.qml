@@ -25,6 +25,9 @@ Column {
     signal downloadRequested(var bubble, var attachment)
     // The thread chip of the message was used.
     signal threadRequested(string rootId)
+    // The person voted on the poll of the message (the ids of the chosen options) or closed it.
+    signal pollVoteRequested(string messageId, var ids)
+    signal pollCloseRequested(string messageId)
     // The local translation of this message (an object of `Ai.translationsJson`), or null.
     property var translation: null
     signal translationSourcePicked(string source)
@@ -112,7 +115,7 @@ Column {
             width: Math.max(body.width, deletedText.visible ? deletedText.width : 0, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
                              root.externals.length > 0 ? root.extWidth : 0, root.cardWidth, root.reactionsWidth,
                              quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0,
-                             convoCard.visible ? convoCard.implicitWidth : 0) + 2 * Theme.s3
+                             convoCard.visible ? convoCard.implicitWidth : 0, pollCard.visible ? pollCard.wanted : 0) + 2 * Theme.s3
             height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
@@ -298,6 +301,19 @@ Column {
                     fg: root.fg
                     panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
                     onThreadRequested: root.threadRequested(root.threadRootId)
+                }
+                PollCard {
+                    id: pollCard
+                    visible: !root.deleted && poll !== null
+                    poll: root.convo !== null && root.convo.poll !== undefined ? root.convo.poll : null
+                    canVote: root.settled && root.caps.polls === true
+                    canClose: root.settled && root.mine && root.caps.polls === true
+                    wanted: Math.min(Theme.px(300), root.maxWidth)
+                    fg: root.fg
+                    fgMuted: root.fgMuted
+                    panelColor: root.mine ? Qt.rgba(1, 1, 1, 0.14) : Theme.hover
+                    onVoted: ids => root.pollVoteRequested(root.msgId, ids)
+                    onCloseRequested: root.pollCloseRequested(root.msgId)
                 }
                 Row {
                     id: meta

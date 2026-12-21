@@ -39,6 +39,8 @@ Rectangle {
     property string stashedText: ""
     property var picked: []
     signal attachRequested
+    // The poll button was used (`caps.polls`).
+    signal pollRequested
     // "Send later": the text, the picked people and the quoted message go to the dialog.
     signal sendLaterRequested(string text, string pickedJson, string replyId)
     signal scheduledListRequested
@@ -371,6 +373,15 @@ Rectangle {
             glyph: "paperclip"
             tip: App.tr("composer-attach", App.revision)
             onClicked: root.attachRequested()
+        }
+        IconButton {
+            objectName: "pollButton"
+            visible: root.caps.polls === true && !root.editing
+            Layout.alignment: Qt.AlignBottom
+            enabled: root.usable
+            glyph: "chart-bar-horizontal"
+            tip: App.tr("poll-create", App.revision)
+            onClicked: root.pollRequested()
         }
         PgpComposerButton {
             Layout.alignment: Qt.AlignBottom

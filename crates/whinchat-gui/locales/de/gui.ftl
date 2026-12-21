@@ -1951,3 +1951,21 @@ thread-replies =
         [one] { $n } Antwort
        *[other] { $n } Antworten
     }
+poll-create = Umfrage erstellen
+poll-question = Frage
+poll-option-n = Antwort { $n }
+poll-add-option = Antwort hinzufügen
+poll-remove-option = Antwort { $n } entfernen
+poll-multiple = Mehrere Antworten erlauben
+poll-multiple-hint = Man kann mehr als eine Antwort wählen.
+poll-submit = Umfrage senden
+poll-duplicates = Zwei Antworten sind gleich.
+poll-hint-single = Wähle eine Antwort. Wähle sie noch einmal, um deine Stimme zurückzunehmen.
+poll-hint-multiple = Wähle eine oder mehrere Antworten. Wähle eine Antwort noch einmal, um sie zurückzunehmen.
+poll-closed = Die Umfrage ist beendet.
+poll-close = Umfrage beenden
+poll-votes =
+    { $n ->
+        [one] { $n } Stimme
+       *[other] { $n } Stimmen
+    }

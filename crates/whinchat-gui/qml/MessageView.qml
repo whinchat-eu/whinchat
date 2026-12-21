@@ -670,6 +670,8 @@ Rectangle {
                     onTranslationHidden: Ai.clearTranslation(root.aiKey(model.id))
                     onMenuRequested: (b, x, y) => root.openMenu(b, x, y)
                     onThreadRequested: rootId => root.threadRequested(root.accountId, root.convId, rootId)
+                    onPollVoteRequested: (id, ids) => Convo.pollVote(root.accountId, root.convId, id, JSON.stringify(ids))
+                    onPollCloseRequested: id => Convo.pollClose(root.accountId, root.convId, id)
                     onLinkRequested: url => root.askLink(url)
                     onReactionToggled: (id, emoji, add) => Messaging.react(root.accountId, root.convId, id, emoji, add)
                     onReactionPickerRequested: (b, item) => root.askReaction(b, item)
@@ -716,12 +718,14 @@ Rectangle {
             visible: root.hasConversation && shown.length > 0
             transfers: root.transfers
         }
+        PollDialog { id: pollDialog }
         Composer {
             id: composer
             Layout.fillWidth: true
             caps: root.caps
             transfers: root.transfers
             onAttachRequested: root.chooseFile()
+            onPollRequested: pollDialog.ask(root.accountId, root.convId)
             onSendLaterRequested: (text, pickedJson, replyId) => sendLater.startFor(root.accountId, root.convId, text, pickedJson, replyId,
                 root.caps.attachments === true && root.caps.maxAttachmentBytes > 0, Number(root.caps.maxAttachmentBytes || 0))
             onScheduledListRequested: plannedList.open()

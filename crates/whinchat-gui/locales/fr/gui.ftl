@@ -1952,3 +1952,21 @@ thread-replies =
         [one] { $n } réponse
        *[other] { $n } réponses
     }
+poll-create = Créer un sondage
+poll-question = Question
+poll-option-n = Réponse { $n }
+poll-add-option = Ajouter une réponse
+poll-remove-option = Supprimer la réponse { $n }
+poll-multiple = Autoriser plusieurs réponses
+poll-multiple-hint = On peut choisir plusieurs réponses.
+poll-submit = Envoyer le sondage
+poll-duplicates = Deux réponses sont identiques.
+poll-hint-single = Choisis une réponse. Choisis-la encore une fois pour retirer ton vote.
+poll-hint-multiple = Choisis une ou plusieurs réponses. Choisis une réponse encore une fois pour la retirer.
+poll-closed = Le sondage est clos.
+poll-close = Clore le sondage
+poll-votes =
+    { $n ->
+        [one] { $n } vote
+       *[other] { $n } votes
+    }
