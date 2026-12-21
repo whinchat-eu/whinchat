@@ -19,7 +19,7 @@ Item {
             App.language = "en"
             App.init()
             App.cacheJson = JSON.stringify({ available: true, building: false, indexed: 12,
-                retentions: ["off", "7d", "30d", "1y", "forever"],
+                retentions: ["off", "1h", "1d", "7d", "30d", "90d", "1y", "forever"],
                 accounts: [{ accountId: "corp:alpha", retention: "30d", state: "ok", bytes: 2048, messages: 12 },
                            { accountId: "corp:beta", retention: "off", state: "no-keyring", bytes: 0, messages: 0 }] })
         }

@@ -24,7 +24,7 @@ ApplicationWindow {
     height: 680
     minimumWidth: 360
     minimumHeight: 480
-    title: Notifications.unread > 0
+    title: Privacy.locked ? App.tr("app-name", App.revision) : Notifications.unread > 0
         ? App.trArgs("window-title-unread", JSON.stringify({ n: Notifications.unread }), App.revision)
         : App.tr("app-name", App.revision)
     color: Theme.canvas
@@ -32,6 +32,7 @@ ApplicationWindow {
     font.pixelSize: Theme.fontBody
     Component.onCompleted: {
         App.init()
+        Privacy.init()
         Notifications.init()
         Calendar.init()
         Notifications.windowActive(inUse)
@@ -193,6 +194,23 @@ ApplicationWindow {
         security.close()
         sidebar.closePopups()
         rail.closePopups()
+    }
+    // The panic lock: every dialog closes, the lock screen covers the window (LockScreen.qml).
+    Connections {
+        target: Privacy
+        function onLockedChanged() {
+            if (Privacy.locked) {
+                win.closePopups()
+                win.chatOpen = false
+            }
+        }
+    }
+    // The key combination is the person's choice (settings, Security); the tray menu has the same.
+    Shortcut {
+        sequence: Privacy.panicShortcut
+        context: Qt.ApplicationShortcut
+        enabled: Privacy.panicShortcut !== "" && !Privacy.locked
+        onActivated: Privacy.panicLock()
     }
 
     onSignInStateChanged: if (signInState === "done") {
@@ -449,6 +467,9 @@ ApplicationWindow {
     }
     CalendarDialog {
         id: calendarDialog
+    }
+    LockScreen {
+        id: lockScreen
     }
     ScreenshotHook {
         window: win

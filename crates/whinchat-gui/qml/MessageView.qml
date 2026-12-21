@@ -202,6 +202,14 @@ Rectangle {
                 onTriggered: root.askLink(modelData)
             }
         }
+        Repeater {
+            model: msgMenu.b ? msgMenu.b.links : []
+            delegate: MenuItem {
+                required property string modelData
+                text: App.trArgs("message-copy-link", JSON.stringify({ host: Util.hostOf(modelData) }), App.revision)
+                onTriggered: root.copyLink(modelData)
+            }
+        }
         MenuItem {
             visible: msgMenu.b && msgMenu.b.canDelete
             height: visible ? implicitHeight : 0
@@ -213,9 +221,20 @@ Rectangle {
         picker.bubble = b
         picker.openFor(anchorItem)
     }
+    // The address a link really goes to: without the tracking parameters when that is chosen.
+    function cleaned(url) {
+        return Util.parseObject(Privacy.cleanLink(url)) || { url: url, changed: false }
+    }
     function askLink(url) {
-        linkDialog.url = url
+        const c = cleaned(url)
+        linkDialog.url = c.url
+        linkDialog.trackingRemoved = c.changed === true
         linkDialog.open()
+    }
+    function copyLink(url) {
+        clip.text = cleaned(url).url
+        clip.selectAll()
+        clip.copy()
     }
     EmojiPicker {
         id: picker
@@ -238,8 +257,10 @@ Rectangle {
     ConfirmDialog {
         id: linkDialog
         property string url
+        property bool trackingRemoved: false
         title: App.tr("link-open-title", App.revision)
         message: App.tr("link-open-body", App.revision) + "\n\n" + url
+            + (trackingRemoved ? "\n\n" + App.tr("link-tracking-removed", App.revision) : "")
         confirmText: App.tr("link-open-confirm", App.revision)
         onConfirmed: Qt.openUrlExternally(url)
     }

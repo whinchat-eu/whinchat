@@ -2,6 +2,7 @@ module eu.whinchat.app
 singleton App 1.0 impl/App.qml
 singleton Notifications 1.0 impl/Notifications.qml
 singleton Messaging 1.0 impl/Messaging.qml
+singleton Privacy 1.0 impl/Privacy.qml
 singleton Calendar 1.0 impl/Calendar.qml
 singleton AccountsModel 1.0 impl/AccountsModel.qml
 singleton AreasModel 1.0 impl/AreasModel.qml

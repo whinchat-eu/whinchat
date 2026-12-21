@@ -150,6 +150,9 @@ Item {
                 }
             }
         }
+        TrackerSettings {
+            Layout.fillWidth: true
+        }
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
         Txt {
             text: App.tr("privacy-delete-intro", App.revision)
