@@ -46,7 +46,10 @@ fuzz_target!(|data: &[u8]| {
         0 => {
             // A page, and a base address taken from the input when it has a `\0`.
             let (html, base) = match rest.iter().position(|b| *b == 0) {
-                Some(i) => (&rest[..i], std::str::from_utf8(&rest[i + 1..]).unwrap_or(BASE)),
+                Some(i) => (
+                    &rest[..i],
+                    std::str::from_utf8(&rest[i + 1..]).unwrap_or(BASE),
+                ),
                 None => (rest, BASE),
             };
             if let Ok(p) = parse(html, b"", base) {

@@ -1,0 +1,3 @@
+WARN a: one
+ERROR b: two
+INFO c: three
