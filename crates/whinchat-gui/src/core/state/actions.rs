@@ -232,10 +232,8 @@ impl State {
             &self.messages
         } else if let Some(p) = self.second.as_ref().filter(|p| p.sel.key == ck) {
             &p.messages
-        } else if let Some(w) = self.win_by_key(&ck) {
-            &w.pane.messages
         } else {
-            return None;
+            &self.win_by_key(&ck)?.pane.messages
         };
         list.iter()
             .find(|m| m.id == id && m.from_me && !m.is_local() && !m.deleted)

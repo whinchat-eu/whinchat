@@ -498,7 +498,7 @@ mod tests {
         // An IPv6 address goes to the library without its brackets.
         match telegram_proxy(&opts(&[("proxy", "http://[::1]:3128")])) {
             ProxyPolicy::Http { host, port, .. } => {
-                assert_eq!((host.as_str(), port), ("::1", 3128))
+                assert_eq!((host.as_str(), port), ("::1", 3128));
             }
             other => panic!("expected an HTTP proxy, got {other:?}"),
         }
