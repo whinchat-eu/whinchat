@@ -314,7 +314,7 @@ impl Reading {
 }
 
 impl Core {
-    /// `<root>/staging/<profile>`, made owner-only. `Unsupported` without a
+    /// `<root>/telegram/<profile>/staging`, made owner-only. `Unsupported` without a
     /// data folder.
     pub fn staging_dir(&self) -> Result<PathBuf> {
         let root =
