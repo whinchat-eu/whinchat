@@ -345,18 +345,15 @@ the application cannot see them. What exists:
   addresses, not names); **No proxy**: direct; a broken setting, an `https://`
   proxy (the library cannot speak TLS to its proxy) or `require_proxy` without a
   proxy: an error, the account must not connect.
-- **The wiring is not part of this change.** The Telegram backend was changed in
-  parallel and its branch is merged separately. The backend has to call
-  `transport_proxy` before it starts the library and translate the answer into
-  TDLib's `addProxy` (type `proxyTypeHttp`, `CONNECT`) or `disableProxy`, and
-  to stop on an error. The backend runs in a host process, where the settings come
-  from the options: `NetConf::from_options(&options).transport_proxy(credentials, &env)`
-  (`Egress::current()` reads the interface process's settings and is not the one to
-  use there). Then `whinchat_tls::route::TELEGRAM_APPLIES_PROXY` is set
-  to `true`. Until then, **Telegram connects directly**, Settings, Network says
-  "direct" for it, and the policy `require_proxy` keeps Telegram accounts from
-  being added or started (the message says that the service cannot be given a
-  proxy). This is the fail-closed choice: a policy that demands a proxy is not
-  silently ignored.
+- **The wiring** is in `whinchat-host`: for a Telegram account it builds the proxy
+  from the host's options (`NetConf::from_options(&options).transport_proxy(credentials, &env)`),
+  turns it into a `ProxyPolicy` and hands it to `TelegramFactory::with_proxy`. The
+  backend then sends TDLib's `addProxy` (type `proxyTypeHttp`, `CONNECT`) or
+  `disableProxy` right after `setTdlibParameters`, before any sign-in prompt. An error
+  (broken setting, `https` proxy, `require_proxy` without a proxy) becomes
+  `ProxyPolicy::Blocked`: no client is started and nothing falls back to a direct
+  connection. `whinchat_tls::route::TELEGRAM_APPLIES_PROXY` is `true`. Only tested
+  against the fake `libtdjson`, never with a real proxy and a real TDLib (see
+  [telegram.md](telegram.md), "Needs a human test").
 - A proxy carries only the library's own encrypted transport; the hosts are the
   same as without a proxy.

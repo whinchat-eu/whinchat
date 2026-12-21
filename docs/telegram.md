@@ -155,7 +155,7 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
 | Starting a secret chat | Not offered. Existing secret chats are shown and sent to like others; TDLib handles their keys. |
 | E-mail code, registration, QR confirmation at sign-in | End the sign-in with a clear error. |
 | Test data centers | Never used (`use_test_dc` is false). |
-| Proxy | TDLib ignores the environment's proxy variables. The hook for a policy proxy exists (`apply_proxy`, "Proxy" below) but nothing turns it on yet. |
+| Proxy | TDLib ignores the environment's proxy variables. The proxy of the network settings is handed to TDLib by `whinchat-host` (`apply_proxy`, "Proxy" below). |
 | Typing indicator | The backend trait has no call to send one, so the capability stays off. |
 | Window of history | At most 200 messages and 200 chats per call. |
 

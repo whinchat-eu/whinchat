@@ -283,11 +283,10 @@ impl NetConf {
     }
 }
 
-/// Whether the Telegram backend hands [`NetConf::transport_proxy`] to its library. It does
-/// not on the branch that introduced the routing (the Telegram work was parallel): the merge
-/// that adds the call sets this to `true`. While it is `false` a policy `require_proxy`
-/// keeps Telegram accounts from connecting, and Settings shows Telegram as "direct".
-pub const TELEGRAM_APPLIES_PROXY: bool = false;
+/// Whether the Telegram backend hands [`NetConf::transport_proxy`] to its library (the host
+/// does, see `whinchat-host`). If it were `false`, a policy `require_proxy` would keep
+/// Telegram accounts from connecting, and Settings would show Telegram as "direct".
+pub const TELEGRAM_APPLIES_PROXY: bool = true;
 
 static PROCESS: RwLock<Option<(NetConf, Option<String>)>> = RwLock::new(None);
 

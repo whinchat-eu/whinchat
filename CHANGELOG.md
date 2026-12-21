@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ends the sign-in as "not set up". The sign-in shows the two-step password's hint, a countdown
   until a new code can be asked for and a "Send the code again" button
   (`resendAuthenticationCode`). `apply_proxy` and `TelegramFactory::with_proxy` hand a proxy
-  policy to TDLib before the person is asked for anything (nothing turns it on yet). New fake
+  policy to TDLib before the person is asked for anything (the host turns it on from the network settings). New fake
   `libtdjson` (an example crate target) with hand-written JSON transcripts; 20 new tests; the
   `telegram_updates` fuzz target covers the new shapes. `SignInPrompt` has a new field `hint`
   (IPC wire version 8). See `docs/telegram.md` ("Needs a human test") and `docs/packaging.md`.
@@ -37,9 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[network] deny_hosts` (restrictions only). Settings, Network shows for each path whether
   it goes through the proxy, direct, is refused or is a local server. The residual risk
   (the proxy resolves names) is described in `docs/enterprise.md`, "Proxy and SSRF".
-  Telegram: the decision (`NetConf::transport_proxy`) exists; the backend wiring is
-  separate, and until it is merged `require_proxy` keeps Telegram accounts from
-  connecting. Fuzz target `proxy_route`.
+  Telegram: `whinchat-host` hands the proxy decision (`NetConf::transport_proxy`) to TDLib; a
+  policy `require_proxy` without a proxy keeps Telegram accounts from connecting. Fuzz target `proxy_route`.
 
 - Plugin `http_get` now has a real provider, in the interface process (new crate
   `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
