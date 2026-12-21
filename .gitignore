@@ -41,3 +41,4 @@ qrc_*.cpp
 
 # Release artifacts (scripts/make-release-artifacts.sh, scripts/make-sbom.sh write here by default)
 /dist/
+/repro-work/

@@ -31,9 +31,10 @@ deb_packages="ca-certificates curl git build-essential pkg-config libdbus-1-dev 
   qt6-webengine-dev qt6-webengine-dev-tools libgl1-mesa-dev libvulkan-dev
   dbus dbus-x11 gnome-keyring xz-utils"
 # QML modules for the unit tests (qmltestrunner needs the runtime modules).
-deb_gui_test_packages="qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-controls
+deb_gui_test_packages="qml6-module-qttest qml6-module-qtqml qml6-module-qtqml-models
+  qml6-module-qtqml-workerscript qml6-module-qtquick qml6-module-qtquick-controls
   qml6-module-qtquick-dialogs qml6-module-qtquick-layouts qml6-module-qtquick-templates
-  qml6-module-qtquick-window"
+  qml6-module-qtquick-window qml6-module-qtwebengine"
 rpm_packages="ca-certificates curl git gcc gcc-c++ make pkgconf-pkg-config dbus-devel sqlite-devel
   qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qttools-devel
   qt6-qtwebengine-devel mesa-libGL-devel vulkan-headers dbus-daemon dbus-x11 gnome-keyring xz"
