@@ -37,7 +37,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-io-group- settings areas accounts
   family cache-retention- off 1h 1d 7d 30d 90d 1y forever
   family lock-pass-result- set removed wrong short wait
-  family net-path- plugins previews models telegram summary
+  family net-path- plugins previews models keys crashreports updates telegram summary
   family net-via- proxy direct refused local
   family preview-error- fetch blocked address limit proxy parser empty
   family crash-field- component kind time-utc version build-id build-profile os kernel arch qt-version sandbox panic-location signal exit-code stack log-tail states hosts

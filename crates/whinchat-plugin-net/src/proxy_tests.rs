@@ -460,9 +460,16 @@ fn the_status_of_each_path_follows_the_setting() {
         ..NetConf::default()
     };
     let of = |net: NetConf| Egress::new(net, None, Vec::new()).statuses();
-    let key = |s: [(&str, PathStatus); 5], id: &str| s.iter().find(|(i, _)| *i == id).unwrap().1;
+    let key = |s: [(&str, PathStatus); 8], id: &str| s.iter().find(|(i, _)| *i == id).unwrap().1;
     let s = of(proxy);
-    for id in ["plugins", "previews", "models"] {
+    for id in [
+        "plugins",
+        "previews",
+        "models",
+        "keys",
+        "crashreports",
+        "updates",
+    ] {
         assert_eq!(key(s, id), PathStatus::Proxy, "{id}");
     }
     // Telegram's library gets the proxy only once the backend applies it.
@@ -480,7 +487,9 @@ fn the_status_of_each_path_follows_the_setting() {
         ..NetConf::default()
     });
     assert_eq!(key(demanded, "telegram"), PathStatus::Refused);
-    assert_eq!(key(demanded, "plugins"), PathStatus::Refused);
+    for id in ["plugins", "keys", "crashreports", "updates"] {
+        assert_eq!(key(demanded, id), PathStatus::Refused, "{id}");
+    }
     // The summary goes to a server on this machine or the local network, never to a proxy.
     assert_eq!(key(s, "summary"), PathStatus::Local);
     let s = of(NetConf {
@@ -601,4 +610,46 @@ fn what_passes_the_host_check_is_a_plain_name_whatever_the_input() {
         }
     }
     assert!(passed > 100, "the generator never made a name: {passed}");
+}
+
+#[tokio::test]
+async fn a_direct_connection_checks_scheme_port_and_login_too() {
+    // The callers check their URLs, but the one function every path goes through must not
+    // depend on it: the same shape rules as through a proxy.
+    let fake = Fake::new(&[(A, &[&[PUB]])]);
+    for s in [
+        "http://a.example.invalid/",
+        "https://a.example.invalid:8443/",
+        "https://user@a.example.invalid/",
+        "ftp://a.example.invalid/",
+    ] {
+        let url = Url::parse(s).unwrap();
+        let got = direct()
+            .connect(reqwest::Client::builder(), &url, &*fake, &|ip| ip)
+            .await
+            .map(|(_, via)| via);
+        assert_eq!(got, Err(Refusal::Name), "{s}");
+    }
+    assert_eq!(fake.lookups(A), 0, "refused before any lookup");
+    let url = Url::parse("https://a.example.invalid:443/x").unwrap();
+    assert!(
+        direct()
+            .connect(reqwest::Client::builder(), &url, &*fake, &|ip| ip)
+            .await
+            .is_ok()
+    );
+}
+
+#[test]
+fn names_that_only_exist_inside_a_network_are_refused_for_a_proxy() {
+    for host in [
+        "db.default.svc",
+        "kube.cluster.local",
+        "box.test",
+        "x.intra",
+        "dc.domain",
+        "nas.localnet",
+    ] {
+        assert_eq!(check_host(host), Err(HostError::Local), "{host}");
+    }
 }

@@ -366,6 +366,22 @@ are not offered by TDLib. The request holds the proxy's credentials in memory
 until it is sent; `ProxyPolicy`'s `Debug` prints nothing of them. Tested against
 the fake library only.
 
+### Residual risk: the first moments of a start
+
+The proxy request is sent after TDLib has answered `setTdlibParameters` (it is only taken after
+that, and nothing in this repository documents what TDLib does with a request that is sent before
+the answer). TDLib starts to connect to its data centres once it has its parameters, so for the
+moment between the answer and the processing of `addProxy` / `disableProxy` it may connect
+without the proxy of the network settings, or through a proxy it stored in its own database from
+an earlier run. This matters for a stored account (the session is there, TDLib connects at once)
+and for an organisation that wants no direct connection to Telegram at all: `require_proxy` keeps
+an account from starting without a proxy, but cannot close that gap. The sign-in prompts and the
+ready state are held back until the proxy request is answered, so the person never sees an
+account that is "connected" without it; the sockets are not under our control. Sending the
+proxy request without waiting for the answer, or `setNetworkType(networkTypeNone)` first,
+are the ideas to try, but they depend on how the real TDLib orders such requests and were not
+verified. The checklist below gets a step for it.
+
 ## The fake libtdjson
 
 `crates/whinchat-backend-telegram/examples/fake_tdjson.rs` is a `cdylib` that
@@ -396,7 +412,11 @@ never a daily account):
   `sendMessage` with `reply_to`, `editMessageText`, `deleteMessages`,
   `addMessageReaction` (`reactionTypeEmoji`), `viewMessages` (`source`);
 - files: `downloadFile`, `local.path`, the thumbnail formats;
-- `addProxy`/`disableProxy` against a real HTTP proxy that takes `CONNECT`;
+- `addProxy`/`disableProxy` against a real HTTP proxy that takes `CONNECT`; and the start of a
+  stored account with a packet capture on the interface: does TDLib connect to a data centre
+  before the proxy request is processed (see "Residual risk: the first moments of a start")?
+- the load of the library through its descriptor (`/proc/self/fd/<n>`, see `docs/packaging.md`)
+  under the sandbox of the host, with a real `libtdjson`;
 - the sandbox trace (checklist step 6), the ports and the system calls.
 
 ## Tests

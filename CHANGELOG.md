@@ -341,6 +341,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **PGP key lookup, crash report upload and update check now follow the network settings
+  and the policy.** The key lookup and the crash report upload used their own HTTP clients and
+  ignored a manual proxy, a broken proxy setting, `require_proxy` and `deny_hosts` (with "No
+  proxy" the proxy of the environment still applied); the update check ignored `require_proxy`
+  and `deny_hosts`. All three now call the one function that plugin HTTP, link
+  previews and model downloads use (`Egress::connect`): the proxy of the settings, a refusal
+  when the setting is broken or a proxy is required and none applies, `deny_hosts`, and a
+  direct connection only to public addresses (resolved and pinned). The mail domain of a key
+  lookup comes from the other side of a conversation: `bob@127.0.0.1`, `bob@2130706433` and
+  a mail domain that is an internal name (`wiki.corp`) no longer reach anything. Consequences: these paths need `https` on port
+  443 (a key server or crash collector on another port, or on an address of your own
+  network, is refused); a key server on this computer (`http://localhost`) is unchanged.
+  Settings > Network lists the three paths. `Egress::connect` now checks scheme, port and
+  login also for a direct connection, and the local-name list has `.svc`, `.test`, `.intra`,
+  `.domain` and `.localnet`.
+- Telegram: `libtdjson` is opened once and checked on the open descriptor (owner, mode),
+  every folder above it and above the target of a link is checked, and the loader gets
+  `/proc/self/fd/<n>`: no second path lookup between check and load. The start of a stored
+  account may still connect before TDLib has the proxy; documented as a residual risk and
+  a step of the human test (`docs/telegram.md`).
+- Matrix single sign-on: the listener serves each connection on its own task with its own
+  time limit and no longer ends the sign-in after 32 stray requests (a probe from a local
+  program or a web page could cancel the sign-in or hold up the browser's return); only the
+  five minutes end the wait. The nonce in the address that the system opener gets is a
+  residual risk on shared computers (`docs/enterprise.md`, "Matrix single sign-on").
+- Matrix single sign-on: a redirect address or a returned address with a blank, tab, line
+  break or other control character is refused before it is parsed (the URL parser silently
+  drops tabs and line breaks, so the checked address was not the given text; found by the
+  `matrix_sso` fuzz target, kept as a seed).
+- Matrix spaces: the servers to join a room through come from the space that lists the room
+  and that the space asked for reaches, nearest first, not from whichever space of the page
+  comes first. Names and topics lose bidirectional marks and zero-width characters (as the
+  names of sign-in providers do now).
+- The sign-in page link only opens `http`, `https` and `mailto` addresses. The policy's
+  `deny_hosts` and `require_proxy` are set before the link previews and plugins can connect.
+
 - Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
   `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
   the host of every profile could read and write one folder shared by all profiles of its

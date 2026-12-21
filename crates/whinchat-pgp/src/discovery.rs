@@ -39,6 +39,12 @@ fn split_address(addr: &str) -> Result<(&str, String), Error> {
     let domain = domain.to_ascii_lowercase();
     let domain_ok = domain.len() <= 253
         && domain.contains('.')
+        // An address in any spelling (`127.0.0.1`, `2130706433`, `0x7f.1`) is not a mail
+        // domain: no top-level domain is a number or starts with `0x`.
+        && !domain
+            .rsplit('.')
+            .next()
+            .is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()) || l.starts_with("0x"))
         && !domain.starts_with(['.', '-'])
         && !domain.ends_with(['.', '-'])
         && !domain.contains("..")
@@ -364,6 +370,29 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert!(accept_keyserver(&data, &Query::Fingerprint(fp), now()).is_err());
         assert_eq!(accept_keyserver(&data, &qa, now()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_mail_domain_that_is_an_address_is_not_looked_up() {
+        // The lookup address comes from the other side of a chat; it must not aim the
+        // request at an address of this machine or network.
+        for bad in [
+            "bob@127.0.0.1",
+            "bob@10.0.0.5",
+            "bob@2130706433",
+            "bob@0x7f.1",
+            "bob@127.1",
+            "bob@example.123",
+            "bob@[::1]",
+            "bob@::1",
+        ] {
+            assert!(wkd_urls(bad).is_err(), "{bad:?}");
+            assert!(accept_wkd(b"", bad, now()).is_err(), "{bad:?}");
+        }
+        // Names go on to the egress check of the interface (private addresses, proxy rules).
+        for domain in ["wiki.corp", "mail.example.co.uk"] {
+            assert!(wkd_urls(&format!("bob@{domain}")).is_ok(), "{domain}");
+        }
     }
 
     #[test]

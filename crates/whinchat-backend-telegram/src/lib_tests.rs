@@ -706,3 +706,27 @@ async fn direct_turns_a_stored_proxy_off() {
     assert_eq!(p.user_code.as_deref(), Some("phone"));
     assert_eq!(of_type("disableProxy").len(), 1);
 }
+
+/// The library that was checked is the library that is loaded: the loader is given the
+/// descriptor of the checked file, so a path that is pointed elsewhere after the check
+/// changes nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_loader_gets_the_checked_file_not_the_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new();
+    let me = unsafe { libc::geteuid() };
+    let path = dir.0.join("libtdjson.so");
+    std::fs::copy(build_example(), &path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = tdjson::check_library(&path, me).expect("a clean copy passes");
+    // After the check, the path is replaced by something that is no library.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"not a library").unwrap();
+    assert!(
+        Lib::open_named(path.to_str().unwrap()).is_err(),
+        "the path now names a file that is not a library"
+    );
+    Lib::open_named(tdjson::proc_name(&file).to_str().unwrap())
+        .expect("the descriptor still names the checked library");
+}

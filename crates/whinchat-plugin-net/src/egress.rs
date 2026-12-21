@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The one way these crates open a connection to a URL under the network policy: plugin HTTP,
-//! link previews and model downloads call [`Egress::connect`]; Telegram asks
+//! link previews, model downloads, the PGP key lookup, the crash report upload and the update
+//! check call [`Egress::connect`]; Telegram asks
 //! [`Egress::telegram`] (its library connects itself).
 //!
 //! * **Direct** (no proxy applies): the name is resolved here, **every** address must be
@@ -109,6 +110,14 @@ const LOCAL_TLDS: &[&str] = &[
     "private",
     "localdomain",
     "arpa",
+    // Kubernetes services, the reserved test name, and the usual names of a home or office
+    // network. (`example` and `invalid` are reserved too, but the tests of this workspace
+    // use them for names that stand for public hosts.)
+    "svc",
+    "test",
+    "intra",
+    "domain",
+    "localnet",
 ];
 
 /// Checks the host of a connection that a proxy will resolve. The host is the `host_str` of a
@@ -171,12 +180,9 @@ pub fn check_host(host: &str) -> Result<String, HostError> {
     Ok(name)
 }
 
-/// The checks of a URL that goes through a proxy: `https`, the default port, no login, and a
-/// host that passes [`check_host`] (an address literal never does). Returns the host.
-///
-/// # Errors
-/// [`Refusal::Name`].
-pub fn check_target(url: &Url) -> Result<String, Refusal> {
+/// The shape of every URL a connection is made for, with or without a proxy: `https`, the
+/// default port, no login.
+fn check_shape(url: &Url) -> Result<(), Refusal> {
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
@@ -184,6 +190,16 @@ pub fn check_target(url: &Url) -> Result<String, Refusal> {
     {
         return Err(Refusal::Name);
     }
+    Ok(())
+}
+
+/// The checks of a URL that goes through a proxy: `https`, the default port, no login, and a
+/// host that passes [`check_host`] (an address literal never does). Returns the host.
+///
+/// # Errors
+/// [`Refusal::Name`].
+pub fn check_target(url: &Url) -> Result<String, Refusal> {
+    check_shape(url)?;
     match url.host() {
         Some(Host::Domain(d)) => check_host(d).map_err(|_| Refusal::Name),
         _ => Err(Refusal::Name),
@@ -290,6 +306,8 @@ impl Egress {
         dial: &(dyn Fn(IpAddr) -> IpAddr + Sync),
     ) -> Result<(reqwest::ClientBuilder, Via), Refusal> {
         let host = url.host_str().ok_or(Refusal::Name)?;
+        // (Also without a proxy: the callers check their URLs, this does not rely on it.)
+        check_shape(url)?;
         if denied(&self.deny_hosts, host) {
             return Err(Refusal::Denied);
         }
@@ -343,10 +361,11 @@ impl Egress {
             })
     }
 
-    /// What each path of the Settings page does with the current settings. `models` and
-    /// `previews` and `plugins` are asked about a typical public name.
+    /// What each path of the Settings page does with the current settings. The paths that
+    /// call [`connect`](Self::connect) (`plugins`, `previews`, `models`, `keys`,
+    /// `crashreports`, `updates`) are asked about a typical public name.
     #[must_use]
-    pub fn statuses(&self) -> [(&'static str, PathStatus); 5] {
+    pub fn statuses(&self) -> [(&'static str, PathStatus); 8] {
         let of = |r: Result<Route, Refusal>| match r {
             Ok(Route::Proxy(_)) => PathStatus::Proxy,
             Ok(Route::Direct) => PathStatus::Direct,
@@ -371,6 +390,9 @@ impl Egress {
             ("plugins", public),
             ("previews", public),
             ("models", public),
+            ("keys", public),
+            ("crashreports", public),
+            ("updates", public),
             ("telegram", telegram),
             ("summary", PathStatus::Local),
         ]

@@ -14,7 +14,8 @@ const FLOWS: &str = r#"{"flows":[
     {"id":"bad id with blanks","name":"Bad"},
     {"id":"oidc-demo","name":"Duplicate"},
     {"name":"No id"},
-    {"id":"ctl","name":"A\u0007B\nC"}
+    {"id":"ctl","name":"A\u0007B\nC"},
+    {"id":"bidi","name":"Ok\u202eevil\u2066x\u200fy\u200bz"}
   ]},
   {"type":"m.login.token"},
   {"type":"m.login.application_service"}
@@ -34,7 +35,8 @@ fn the_flows_name_password_sso_and_providers() {
         [
             ("oidc-demo", "Demo Login"),
             ("saml", "saml"),
-            ("ctl", "ABC")
+            ("ctl", "ABC"),
+            ("bidi", "Okevilxyz")
         ]
     );
 }

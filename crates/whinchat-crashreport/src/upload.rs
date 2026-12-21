@@ -1,6 +1,12 @@
 //! The one upload: a single `POST` of the bytes the review showed, to the address the person
 //! configured, after a click on "Send". Never in the background.
 //!
+//! The connection is made under the network settings and the policy like plugin HTTP and link
+//! previews (`whinchat_plugin_net::Egress::connect`): the proxy of the settings when one applies,
+//! `require_proxy` and `deny_hosts` honoured, a direct connection only to public addresses, and
+//! only `https` on port 443. A target that fails these rules is [`UploadError::Network`] and
+//! nothing is sent.
+//!
 //! Through the application's TLS stack (`whinchat-tls`: TLS 1.2 or newer, certificate check, no
 //! switch that turns it off). No cookies, no redirects (a redirect would send the report on to a
 //! server the person did not name), no credentials, a short time limit. The answer's body is not
@@ -66,16 +72,39 @@ pub struct HttpsUploader {
     pub(crate) test: Option<TestKnobs>,
 }
 
-/// Test builds only: the test authority as a trusted root and a fixed address for the name.
+/// Test builds only: the settings and the resolver the connection is made under, the test
+/// authority as a trusted root and a fixed address for the name.
 #[cfg(test)]
 pub(crate) struct TestKnobs {
     pub ca_der: Vec<u8>,
     pub addr: std::net::SocketAddr,
+    pub egress: whinchat_plugin_net::Egress,
+    pub resolver: std::sync::Arc<dyn whinchat_plugin_net::Resolve>,
 }
 
 impl HttpsUploader {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `builder` prepared for `url` under the network settings of the process.
+    async fn egress(
+        &self,
+        builder: reqwest::ClientBuilder,
+        url: &Url,
+    ) -> Result<(reqwest::ClientBuilder, whinchat_plugin_net::Via), UploadError> {
+        #[cfg(test)]
+        if let Some(k) = &self.test {
+            return k
+                .egress
+                .connect(builder, url, &*k.resolver, &|ip| ip)
+                .await
+                .map_err(|_| UploadError::Network);
+        }
+        whinchat_plugin_net::Egress::current()
+            .connect(builder, url, &whinchat_plugin_net::SystemResolver, &|ip| ip)
+            .await
+            .map_err(|_| UploadError::Network)
     }
 }
 
@@ -100,6 +129,8 @@ impl Uploader for HttpsUploader {
                 .connect_timeout(CONNECT_TIMEOUT)
                 .timeout(TOTAL_TIMEOUT)
                 .pool_max_idle_per_host(0);
+            // Proxy, policy and address checks (nothing is connected when they refuse).
+            let (builder, _via) = self.egress(builder, &url).await?;
             #[cfg(test)]
             let builder = match &self.test {
                 Some(k) => builder
@@ -230,10 +261,153 @@ mod tests {
         (addr, ca.ca_der(), seen)
     }
 
-    fn uploader(addr: std::net::SocketAddr, ca_der: Vec<u8>) -> HttpsUploader {
-        HttpsUploader {
-            test: Some(TestKnobs { ca_der, addr }),
+    use whinchat_plugin_net::{Egress, Resolve};
+    use whinchat_tls::netconf::{NetConf, ProxyMode};
+
+    /// Knows a few names; a lookup of any other is an error. Counts the lookups.
+    #[derive(Default)]
+    struct Names {
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Resolve for Names {
+        fn resolve<'a>(
+            &'a self,
+            host: &'a str,
+        ) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<std::net::IpAddr>>> + Send + 'a>>
+        {
+            self.asked.lock().unwrap().push(host.to_string());
+            let found = match host {
+                "crash.example.invalid" => Some("93.184.216.34"),
+                "intranet.example.invalid" => Some("10.1.2.3"),
+                _ => None,
+            };
+            Box::pin(async move {
+                found
+                    .map(|a| vec![a.parse().unwrap()])
+                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+            })
         }
+    }
+
+    fn conf(proxy: ProxyMode, require_proxy: bool, deny: &[&str]) -> Egress {
+        Egress::new(
+            NetConf {
+                proxy,
+                require_proxy,
+                ..NetConf::default()
+            },
+            None,
+            deny.iter().map(|d| (*d).to_string()).collect(),
+        )
+    }
+
+    fn uploader_under(
+        addr: std::net::SocketAddr,
+        ca_der: Vec<u8>,
+        egress: Egress,
+        names: Arc<Names>,
+    ) -> HttpsUploader {
+        HttpsUploader {
+            test: Some(TestKnobs {
+                ca_der,
+                addr,
+                egress,
+                resolver: names,
+            }),
+        }
+    }
+
+    fn uploader(addr: std::net::SocketAddr, ca_der: Vec<u8>) -> HttpsUploader {
+        uploader_under(
+            addr,
+            ca_der,
+            conf(ProxyMode::Direct, false, &[]),
+            Arc::default(),
+        )
+    }
+
+    /// A proxy on loopback that records the first line of a request and hangs up.
+    fn proxy() -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            while let Ok((mut s, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).is_ok_and(|n| n == 1) {
+                    head.push(b[0]);
+                }
+                let text = String::from_utf8_lossy(&head).into_owned();
+                log.lock()
+                    .unwrap()
+                    .push(text.lines().next().unwrap_or("").to_string());
+            }
+        });
+        (url, seen)
+    }
+
+    #[tokio::test]
+    async fn the_upload_follows_the_proxy_and_the_policy_of_the_network_settings() {
+        let (addr, ca, seen) = serve("200 OK", "");
+        let names = Arc::new(Names::default());
+        let post = |egress: Egress| {
+            let up = uploader_under(addr, ca.clone(), egress, names.clone());
+            async move { up.post("https://crash.example.invalid/in", b"{}").await }
+        };
+        // A proxy in force: the report goes to the proxy (as `CONNECT name:443`), never direct,
+        // and the name is not resolved here.
+        let (url, proxied) = proxy();
+        let manual = ProxyMode::Manual {
+            url,
+            no_proxy: String::new(),
+            auth: false,
+        };
+        // (A dead proxy: the upload fails; the point is where it went.)
+        assert!(post(conf(manual.clone(), true, &[])).await.is_err());
+        assert_eq!(
+            proxied.lock().unwrap().clone(),
+            ["CONNECT crash.example.invalid:443 HTTP/1.1"]
+        );
+        // The policy wants a proxy and none applies; the host is denied; the setting is broken.
+        for egress in [
+            conf(ProxyMode::Direct, true, &[]),
+            conf(ProxyMode::Direct, false, &["*.example.invalid"]),
+            conf(ProxyMode::Blocked, false, &[]),
+        ] {
+            assert_eq!(post(egress).await.unwrap_err(), UploadError::Network);
+        }
+        assert!(names.asked.lock().unwrap().is_empty(), "no lookup");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "nothing reached the server"
+        );
+        // Nothing in the way: it arrives.
+        post(conf(ProxyMode::Direct, false, &[])).await.unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_upload_address_on_this_machine_or_network_is_refused() {
+        let (addr, ca, seen) = serve("200 OK", "");
+        let names = Arc::new(Names::default());
+        let up = uploader_under(addr, ca, conf(ProxyMode::Direct, false, &[]), names.clone());
+        for url in [
+            "https://127.0.0.1/in",
+            "https://[::1]/in",
+            "https://intranet.example.invalid/in",
+            "https://crash.example.invalid:8443/in",
+            "https://localhost/in",
+        ] {
+            assert_eq!(
+                up.post(url, b"{}").await.unwrap_err(),
+                UploadError::Network,
+                "{url}"
+            );
+        }
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

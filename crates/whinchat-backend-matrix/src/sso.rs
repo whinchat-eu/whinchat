@@ -55,10 +55,25 @@ fn good_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._:~-".contains(&b))
 }
 
-/// A display name the interface can show: no control characters, trimmed and
-/// shortened.
+/// A character that changes how text is laid out or hides itself: control characters, the
+/// bidirectional marks and overrides (a name could be shown reversed or look like another),
+/// zero-width characters and the byte order mark.
+pub(crate) fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
+/// A display name the interface can show: no control or bidirectional characters, trimmed
+/// and shortened.
 fn clean_name(name: &str) -> String {
-    let flat: String = name.chars().filter(|c| !c.is_control()).collect();
+    let flat: String = name.chars().filter(|c| !hidden(*c)).collect();
     flat.trim().chars().take(MAX_NAME_CHARS).collect()
 }
 

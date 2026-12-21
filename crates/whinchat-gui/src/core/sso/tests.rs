@@ -87,27 +87,61 @@ async fn a_callback_without_a_token_ends_the_wait_as_denied() {
 }
 
 #[tokio::test]
-async fn a_silent_connection_does_not_block_the_listener_for_good() {
+async fn a_silent_connection_does_not_hold_up_the_callback() {
     let l = Loopback::bind().await.unwrap();
     let (port, path) = (port_of(&l), path_of(&l));
     let wait = tokio::spawn(l.wait(LONG));
-    // A connection that sends nothing holds the listener for the read
-    // timeout only.
-    let _idle = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let ok = talk(port, &get(&format!("{path}?loginToken=t"), port)).await;
+    // Connections that send nothing are read with their own time limit, side by side: the
+    // callback of the browser does not wait for them.
+    let mut idle = Vec::new();
+    for _ in 0..50 {
+        idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    }
+    let ok = tokio::time::timeout(
+        READ_TIMEOUT / 2,
+        talk(port, &get(&format!("{path}?loginToken=t"), port)),
+    )
+    .await
+    .expect("answered while the others are still silent");
     assert!(ok.starts_with("HTTP/1.1 200"));
     assert!(wait.await.unwrap().is_ok());
 }
 
 #[tokio::test]
-async fn too_many_strays_end_the_wait() {
+async fn probes_do_not_end_the_sign_in() {
+    // A page in the browser or a local program can knock on the port as often as it likes
+    // (any number of requests that are not the callback): the wait goes on until its time is out.
+    let l = Loopback::bind().await.unwrap();
+    let (port, path) = (port_of(&l), path_of(&l));
+    let wait = tokio::spawn(l.wait(LONG));
+    for i in 0..200 {
+        let raw = match i % 4 {
+            0 => get("/x", port),
+            1 => get(&format!("/sso/{i}?loginToken=evil"), port),
+            // A connection that is closed without a word.
+            2 => {
+                drop(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+                continue;
+            }
+            _ => "GARBAGE\r\n\r\n".to_string(),
+        };
+        let _ = talk(port, &raw).await;
+    }
+    let ok = talk(port, &get(&format!("{path}?loginToken=good"), port)).await;
+    assert!(ok.starts_with("HTTP/1.1 200"));
+    let address = wait.await.unwrap().unwrap();
+    assert!(address.ends_with("loginToken=good"));
+}
+
+#[tokio::test]
+async fn only_the_time_ends_a_wait_that_is_only_probed() {
     let l = Loopback::bind().await.unwrap();
     let port = port_of(&l);
-    let wait = tokio::spawn(l.wait(LONG));
-    for _ in 0..MAX_STRAYS {
+    let wait = tokio::spawn(l.wait(Duration::from_millis(600)));
+    for _ in 0..40 {
         let _ = talk(port, &get("/x", port)).await;
     }
-    assert_eq!(wait.await.unwrap(), Err(Failure::Broken));
+    assert_eq!(wait.await.unwrap(), Err(Failure::Timeout));
 }
 
 #[tokio::test]

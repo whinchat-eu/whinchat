@@ -141,8 +141,12 @@ traffic log and has a row in the data sheet of the application:
 | `pgp-wkd` | `openpgpkey.<domain>`, then `<domain>` | The hash of the local part of the address you asked for, your IP address. |
 | `pgp-keyserver` | The server you configured (off by default; `https://keys.openpgp.org` is suggested) | The address or fingerprint you asked for, your IP address. |
 
-The key server must be `https`; plain `http` is accepted only for a server on this computer
-(`localhost`, `127.0.0.1`, `::1`). The program never fetches a key because a message names one.
+The key server must be `https` on port 443; plain `http` is accepted only for a server on this computer
+(`localhost`, `127.0.0.1`, `::1`). Both requests are made under the network settings and the policy like
+plugin HTTP and link previews (`Egress::connect`, see `docs/enterprise.md`, "Proxy and SSRF"): the proxy
+of Settings > Network, `require_proxy` and `deny_hosts` apply, a direct connection only goes to public
+addresses, and the mail domain of an address (it comes from the other side of a conversation) is never an
+address or an internal name: `bob@127.0.0.1` and a mail domain such as `wiki.corp` reach nothing. The program never fetches a key because a message names one.
 
 ## Limits and honest gaps
 

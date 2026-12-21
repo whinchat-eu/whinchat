@@ -1256,7 +1256,7 @@ values of locked settings are what the other properties (`requireQuantumSafe`,
 `netJson`: `{"mode": "system"|"direct"|"manual", "url", "user", "noProxy",
 "hasPassword", "ca": [{"fp", "label"}], "error" (a `net-error-*` key or ""),
 "systemProxy" (scheme and host of the environment's proxy, never credentials),
-"paths": [{"id": "plugins"|"previews"|"models"|"telegram"|"summary", "via":
+"paths": [{"id": "plugins"|"previews"|"models"|"keys"|"crashreports"|"updates"|"telegram"|"summary", "via":
 "proxy"|"direct"|"refused"|"local"}]}`. `paths` says how each path with its own
 connections is routed now (`refused`: a broken proxy setting, or the policy requires
 a proxy and none applies; `local`: a server on this computer or network, never a

@@ -37,6 +37,8 @@ whinchat-plugins = { path = "../whinchat-plugins" }
 # The HTTPS GET behind a plugin's http_get (core/plugins.rs): granted hosts only, addresses checked
 # and pinned, redirects re-checked, limits. Runs in this process, never in the plugin process.
 whinchat-plugin-net = { path = "../whinchat-plugin-net" }
+# The address checks of the update check and the key lookup (core/netconf.rs `guard`).
+url = "2"
 # What the organisation allows and fixes (core/policy.rs and the checks of the hub).
 whinchat-policy = { path = "../whinchat-policy" }
 # Local translation and summary (core/ai.rs, core/hub/ai.rs): the model registry and its
