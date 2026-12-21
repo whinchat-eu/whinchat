@@ -64,7 +64,7 @@ Rectangle {
             rowSpacing: Theme.s1
             Layout.fillWidth: true
             Txt { text: App.tr("sheet-hosts", App.revision); color: Theme.muted; Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop }
-            Txt { text: root.hosts; Layout.fillWidth: true }
+            Txt { text: root.hosts === "*" ? App.tr("sheet-hosts-any", App.revision) : root.hosts; Layout.fillWidth: true }
             Txt { text: App.tr("sheet-categories", App.revision); color: Theme.muted; Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop }
             CategoryList { id: cats; categories: root.categories; Layout.fillWidth: true }
         }

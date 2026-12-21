@@ -34,6 +34,9 @@ ApplicationWindow {
         App.init()
         Notifications.init()
         Calendar.init()
+        LinkPreviews.init()
+        CrashReports.init()
+        CrashReports.setQtVersion(Qt.version)
         Notifications.windowActive(inUse)
     }
 

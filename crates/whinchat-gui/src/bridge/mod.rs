@@ -8,6 +8,8 @@
 )]
 pub mod app;
 pub mod calendar;
+pub mod crashreports;
+pub mod linkpreviews;
 pub mod messaging;
 pub mod models;
 pub mod notifications;

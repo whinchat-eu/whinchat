@@ -215,8 +215,15 @@ let decoder = Decoder::new(Decoder::default_exe().unwrap());
 let image = decoder.decode_image(&bytes, 256).await?;     // DecodedImage: a PNG of at most 256 x 256
 let page = decoder.link_preview(&html).await?;              // title, description, site name, picture address
 let file = decoder.check_attachment(name, mime, &head, size).await?;
+let shown = decoder.parse_preview(&html, &image, "https://example.com/page").await?; // ParsedPreview, see below
 ```
 
+- `parse_preview(html, image, base_url)` is the call of the click-only link previews
+  (`docs/link-previews.md`): the interface fetches the page (and the picture) and hands over
+  only bytes. At most 1 MiB of page, 2 MiB of picture and a 2048-byte `https` base address; the
+  answer is the cleaned `LinkPreview`, the picture as a PNG of at most 240 pixels, or a typed
+  `Refusal` for the picture. Requests are appended to the protocol (no variant changes its
+  index); `bad address` is a refusal of its own.
 - The process has no network, no file and cannot start anything (profile above).
   It reads framed requests on stdin and answers on stdout (`u32` big-endian
   length, `postcard` value; requests up to 32 MiB plus 64 KiB, answers up to

@@ -21,7 +21,9 @@ use whinchat_protocol::{
 };
 
 mod calendar;
+mod crashreport;
 mod keys;
+mod linkpreview;
 mod messaging;
 mod notifications;
 
@@ -169,6 +171,10 @@ struct Inner {
     decoder: Option<Arc<dyn super::decode::ImageDecoder>>,
     /// The EXPERIMENTAL plugins; `None` has none.
     plugins: Option<super::plugins::Plugins>,
+    /// Link previews on click (decoder-parsed); `None` has none (tests).
+    link_previews: Option<Arc<super::linkpreview::LinkPreviews>>,
+    /// Crash reports (opt-in); `None` has none (tests).
+    crash_reports: Option<Arc<super::crashreport::CrashService>>,
     /// At most this many previews are fetched at a time.
     previews: tokio::sync::Semaphore,
     /// What the person typed and did not send, sealed on disk.
@@ -855,11 +861,21 @@ impl Inner {
             return;
         };
         let (inner, k, profile) = (self.clone(), key.to_string(), profile.to_string());
+        let backend = backend.to_string();
         let handle = self.spawn(async move {
             loop {
                 let phase = Phase::of(&rx.borrow_and_update());
                 let running = matches!(phase, Phase::Running);
-                inner.update(|s| s.set_process(&k, Some(phase)));
+                inner.update(|s| s.set_process(&k, Some(phase.clone())));
+                if inner.crash_reports.is_some() {
+                    let ended = matches!(phase, Phase::Restarting { .. } | Phase::Failed { .. });
+                    let log = if ended {
+                        control.recent_log(&profile)
+                    } else {
+                        Vec::new()
+                    };
+                    inner.note_process_phase(&k, &backend, phase.name(), &log);
+                }
                 // The host reports its sandbox in the handshake, so a running
                 // process has one to show.
                 if running && let Some(report) = control.sandbox_report(&profile) {
@@ -1986,6 +2002,8 @@ impl Inner {
                     *lock(&io.update_stored) = Stored::default();
                     io.update_dirty.store(false, Ordering::SeqCst);
                     io.notify_reload(&defaults);
+                    io.reset_link_previews();
+                    io.reset_crash_reports();
                     io.update(|s| {
                         s.reset(&defaults);
                         if wiped.is_err() {
@@ -2121,6 +2139,10 @@ impl Inner {
                     self.set_check_updates(enabled);
                 } else if feature == super::plugins::FEATURE {
                     self.plugins_command(Command::SetPluginsEnabled(enabled));
+                } else if feature == super::linkpreview::FEATURE {
+                    self.set_link_previews(enabled);
+                } else if feature == super::crashreport::FEATURE {
+                    self.set_crash_reports(enabled);
                 }
             }
             Command::SetFeatureEnabled {
@@ -2330,6 +2352,13 @@ impl Core {
         };
         let notify =
             notifications::Notify::new(config.notify_sink, config.clock, config.tray, &saved);
+        let link_previews = config.link_previews.map(|c| {
+            Arc::new(super::linkpreview::LinkPreviews::start(
+                rt,
+                c,
+                on_change.clone(),
+            ))
+        });
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -2362,6 +2391,8 @@ impl Core {
             plugins: config
                 .plugins
                 .map(|c| super::plugins::Plugins::open(rt.clone(), c)),
+            link_previews,
+            crash_reports: config.crash_reports,
             previews: tokio::sync::Semaphore::new(3),
             drafts,
             cal: calendar::Cal::new(),
@@ -2400,6 +2431,8 @@ impl Core {
                 }
             }));
         }
+        inner.wire_link_previews();
+        inner.wire_crash_reports();
         inner.start_cache();
         // Instances of every stored profile and of those the factories list.
         for factory in inner.factories.clone() {

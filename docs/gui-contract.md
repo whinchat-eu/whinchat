@@ -325,7 +325,46 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `testPlugin(name)` | for a plugin whose hosts are all `.invalid` names: a search for "cat" through the plugin process and the broker with a built-in mock provider (no network); the result is `test` in `pluginsJson` |
 | `retryPlugin(name)` | forgets the failures of a plugin; `rescanPlugins()` reads the plugin folder again |
 
-### Message cache and search
+### Link previews
+
+`LinkPreviews` is a QML singleton beside `App` (`bridge/linkpreviews.rs`, mock in
+`tools/qml-preview`). Call `init()` once from `Main.qml`. Details: `docs/link-previews.md`.
+
+| Member | Meaning |
+|---|---|
+| `enabled` (bool) | the master switch (Settings > Privacy); default on, which only offers the button |
+| `revision` (int) | grows when a preview or the switch changed; pass it as the second argument of `stateJson` so that bindings refresh |
+| `hostOf(url)` | the host a click contacts first, `""` when the link cannot be previewed (not https, an IP address, ...) |
+| `stateJson(url, revision)` | `{"state","host",...}`; `state` is `off` (switch off), `none` (no preview possible), `idle` (not asked), `loading`, `done` or `failed`. `failed` has `error` (`fetch`, `blocked`, `address`, `limit`, `parser`, `empty`; the text is `preview-error-<error>`); `done` has `title`, `description`, `site`, `pageHost`, `imageHost` and `image` (a `data:image/png` URL, or absent) |
+| `request(url)` | the click on "Preview": **the only call that fetches** |
+| `dismiss(url)` | closes the result of a link |
+| `setEnabled(on)` | the switch; the data sheet row `link-previews` toggles the same |
+
+A card is shown for the first 3 links of a message that has no preview of its own (a backend
+with `capLinkPreviews` keeps its server-side previews and gets no card). The data sheet of the
+program (`app`) lists `link-previews` with the hosts `*` ("the server of a link you clicked").
+
+## Crash reports
+
+`CrashReports` is a QML singleton (`bridge/crashreports.rs`, page `SettingsCrashReports.qml`).
+Call `init()` and `setQtVersion(Qt.version)` once from `Main.qml`. Details: `docs/crash-reports.md`.
+
+| Member | Meaning |
+|---|---|
+| `settingsJson` | `{"allowed","keepLocal","includeHosts","uploadUrl","uploadHost","retentionDays","count"}`; `allowed` is false under a policy |
+| `reportsJson` | `[{"id","timeMs","component","size"}]`, newest first |
+| `reviewJson` | `{"open":false}` or `{"open":true,"id","fields":[{"key","value","optional","included"}],"text","phase","error","uploadHost","canSend"}`; `phase` is `idle`, `sending`, `sent` or `failed` (then `error` is `url`, `body`, `status` or `network`); `text` is exactly what *Send* posts |
+| `setKeepLocal(on)`, `setIncludeHosts(on)`, `setRetentionDays(n)` | the settings (`crash-reports.json`) |
+| `setUploadUrl(text)` | returns `""` when taken (empty clears it) or the key of the reason (`long`, `invalid`, `https`, `credentials`, `query`, `host`; text `crash-url-error-<key>`) |
+| `openReview(id)`, `closeReview()` | the review dialog's state; `openReview` is false for an unknown id or under a policy |
+| `setField(key, on)` | ticks an optional field (`stack`, `log_tail`, `states`, `hosts`); the text is made again |
+| `reviewText()`, `saveReview(path)` | for *Copy* and *Save as file* (an absolute path the person chose) |
+| `send()` | the click on *Send*: one request with the bytes of the review; does nothing without an https address |
+| `deleteReport(id)`, `deleteAll()` | delete (QML confirms "all" first) |
+
+Field labels are `crash-field-<key>` with `_` written as `-`.
+
+## Message cache and search
 
 | Call | Effect |
 |---|---|
@@ -866,7 +905,7 @@ must add:
 - `account-state-<connecting|connected|reconnecting|offline|blocked>`.
 - `feature-<key>` for every data-sheet feature. Keys known now:
   `messages`, `contacts`, `presence`, `files`, `calendar`, `account`,
-  `link-previews`, `gifs`, `external-images`, `read-receipts`, `typing`, `updates` (the application's own data sheet).
+  `link-previews`, `crash-reports`, `gifs`, `external-images`, `read-receipts`, `typing`, `updates` (the application's own data sheet).
   A backend may add its own; when `tr` returns the key itself, show the raw
   feature key.
 - `category-<account|messages|contacts|presence|files|calendar|metadata>`.

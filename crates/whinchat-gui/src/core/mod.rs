@@ -10,6 +10,7 @@ mod backup;
 pub mod cache;
 mod calendar;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
+pub mod crashreport;
 pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
@@ -17,6 +18,7 @@ pub mod desktop;
 mod fsutil;
 mod hub;
 mod i18n;
+pub mod linkpreview;
 pub mod markdown;
 pub mod mention;
 pub mod notify;
@@ -686,7 +688,12 @@ impl LocalPaths {
             // Not `accounts.json`: the corporate backend keeps its own list there.
             store: Some(dir.join("gui-accounts.json")),
             traffic: Some(dir.join("traffic.jsonl")),
-            extra: vec![dir.join("chat-names.json"), dir.join("plugin-state")],
+            extra: vec![
+                dir.join("chat-names.json"),
+                dir.join("plugin-state"),
+                dir.join(linkpreview::SETTINGS_FILE),
+                dir.join(whinchat_crashreport::config::FILE),
+            ],
             contents: Vec::new(),
             settings: Some(settings),
             roots,
@@ -720,6 +727,8 @@ impl LocalPaths {
         }
         self.cache_dir = data.as_ref().map(|d| d.join("cache"));
         self.drafts = data.as_ref().map(|d| d.join("drafts.bin"));
+        self.extra
+            .extend(data.as_ref().map(|d| d.join(crashreport::REPORTS_DIR)));
         self.plugin_dir = data.as_ref().map(|d| d.join("plugins"));
         self.contents.extend(cache.clone());
         self.extra
@@ -777,6 +786,10 @@ pub struct CoreConfig {
     pub decoder: Option<Arc<dyn decode::ImageDecoder>>,
     /// The EXPERIMENTAL plugins; `None` has none (demo, tests).
     pub plugins: Option<plugins::PluginsConfig>,
+    /// Link previews on click; `None` has none (tests).
+    pub link_previews: Option<linkpreview::LinkPreviewsConfig>,
+    /// Crash reports (opt-in); `None` has none (demo, tests).
+    pub crash_reports: Option<Arc<crashreport::CrashService>>,
 }
 
 /// See [`CoreConfig::staging`].

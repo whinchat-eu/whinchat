@@ -76,6 +76,13 @@ Item {
         }
         SwitchRow {
             Layout.fillWidth: true
+            label: App.tr("privacy-link-previews", App.revision)
+            hint: App.tr("privacy-link-previews-hint", App.revision)
+            value: LinkPreviews.enabled
+            onToggledTo: on => LinkPreviews.setEnabled(on)
+        }
+        SwitchRow {
+            Layout.fillWidth: true
             label: App.tr("privacy-hide-notification-text", App.revision)
             hint: App.tr("privacy-hide-notification-text-hint", App.revision)
             value: App.notificationHideContent
