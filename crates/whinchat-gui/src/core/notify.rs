@@ -95,7 +95,7 @@ pub struct Rule {
 fn parse_time(text: &str) -> Option<u16> {
     let (h, m) = text.trim().split_once(':')?;
     let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
-    (h < 24 && m < 60).then_some(h * 60 + m)
+    (h < 24 && m < 60).then(|| h * 60 + m)
 }
 
 fn time_text(minute: u16) -> String {
@@ -1275,5 +1275,13 @@ mod tests {
             offset: 3600,
         };
         assert_eq!(local_parts(c.now_ms(), c.utc_offset_secs()), (2, 10 * 60));
+    }
+
+    #[test]
+    fn a_time_far_out_of_range_is_refused_without_overflowing() {
+        for bad in ["65535:0", "24:00", "0:60", "1:65535", "-1:00", "x:y", "12"] {
+            assert_eq!(parse_time(bad), None, "{bad}");
+        }
+        assert_eq!(parse_time(" 22:30 "), Some(22 * 60 + 30));
     }
 }

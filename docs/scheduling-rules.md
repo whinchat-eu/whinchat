@@ -99,6 +99,10 @@ you can reorder, switch off, edit, delete, test, export and import them.
 | conversation | id or title: equal, or contains |
 | keyword | the text of the message: the whole word, or contains (case-insensitive) |
 
+A sender or conversation **name** is the name that the other side chose; someone else can use
+the same name. A rule that must not be fooled uses the id.
+A rule made by name can be matched by a look-alike.
+
 Each condition holds up to 10 values, any of which may match. There are no regular
 expressions; a pattern cannot be written, so a rule cannot be made to run for long.
 

@@ -174,12 +174,13 @@ struct RawFile {
     size: u64,
 }
 
-/// A plain name: letters, digits, `-`, `_`, `.`; not empty, not starting with a dot, at most
+/// A plain name: letters, digits, `-`, `_`, `.`; not empty, not starting with a dot, no `..`, at most
 /// `max` bytes. It becomes a folder or file name, so nothing else passes.
 pub fn plain_name(s: &str, max: usize) -> bool {
     !s.is_empty()
         && s.len() <= max
         && !s.starts_with('.')
+        && !s.contains("..")
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
@@ -390,6 +391,14 @@ mod tests {
         let cfg = engine_config(m);
         assert!(cfg.contains("  - model.bin\n") && cfg.contains("relative-paths: true"));
         assert_eq!(cfg.matches("vocab.spm").count(), 2);
+    }
+
+    #[test]
+    fn a_name_with_two_dots_is_not_plain() {
+        assert!(plain_name("en-de-1.0", 64) && plain_name("model.bin", 64));
+        for bad in ["a..b", "..", ".x", "a/b", "", "a b"] {
+            assert!(!plain_name(bad, 64), "{bad}");
+        }
     }
 
     #[test]

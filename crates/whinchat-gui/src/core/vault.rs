@@ -188,6 +188,9 @@ struct Inner {
     counter: u64,
     /// The panic lock is on (`lock.rs`): the key is not asked for again.
     locked: bool,
+    /// A file is there that was not read because the keyring did not answer: nothing is written
+    /// over it; the next save reads it first.
+    blocked: bool,
 }
 
 /// The drafts of all conversations, by conversation key.
@@ -222,39 +225,41 @@ impl Drafts {
             status: Status::Memory,
             counter: 0,
             locked: false,
+            blocked: false,
         };
         if let (Some(p), Some(keys)) = (path, keys) {
             recover_rotation(p, keys);
-            match keys.load(KEY_NAME) {
-                Ok(record) => {
-                    let floor = record.as_ref().map_or(0, |r| r.counter);
-                    let key = record.map(|r| r.key);
-                    inner.status = Status::Stored;
-                    inner.counter = floor;
-                    if let Some(bytes) = fsutil::read_bytes_bounded(p, MAX_FILE_BYTES) {
-                        let opened = key.as_ref().and_then(|k| open(k, &bytes)).and_then(
-                            |(counter, plain)| {
+            if let Ok(record) = keys.load(KEY_NAME) {
+                let floor = record.as_ref().map_or(0, |r| r.counter);
+                let key = record.map(|r| r.key);
+                inner.status = Status::Stored;
+                inner.counter = floor;
+                if let Some(bytes) = fsutil::read_bytes_bounded(p, MAX_FILE_BYTES) {
+                    let opened =
+                        key.as_ref()
+                            .and_then(|k| open(k, &bytes))
+                            .and_then(|(counter, plain)| {
                                 serde_json::from_slice::<File>(&plain)
                                     .ok()
                                     .filter(|f| f.v == 1)
                                     .map(|f| (counter, f))
-                            },
-                        );
-                        match opened {
-                            // An older copy of the file: not applied, not trusted.
-                            Some((counter, _)) if counter < floor => {
-                                inner.status = Status::RolledBack;
-                            }
-                            Some((counter, f)) => {
-                                inner.counter = counter;
-                                inner.drafts = f.drafts.into_iter().take(MAX_DRAFTS).collect();
-                            }
-                            None => inner.status = Status::Unreadable,
+                            });
+                    match opened {
+                        // An older copy of the file: not applied, not trusted.
+                        Some((counter, _)) if counter < floor => {
+                            inner.status = Status::RolledBack;
                         }
+                        Some((counter, f)) => {
+                            inner.counter = counter;
+                            inner.drafts = f.drafts.into_iter().take(MAX_DRAFTS).collect();
+                        }
+                        None => inner.status = Status::Unreadable,
                     }
-                    inner.key = key;
                 }
-                Err(_) => inner.status = Status::Memory,
+                inner.key = key;
+            } else {
+                inner.status = Status::Memory;
+                inner.blocked = p.exists();
             }
         }
         inner
@@ -382,6 +387,19 @@ impl Drafts {
         let mut inner = lock(&self.inner);
         if !inner.dirty || inner.locked {
             return;
+        }
+        if inner.blocked {
+            // The keyring did not answer at the start: read the file now, and what was typed
+            // since goes on top of it. Still no answer: write nothing.
+            let mut fresh = Self::read_state(Some(path), Some(keys.as_ref()));
+            if fresh.blocked {
+                return;
+            }
+            for (k, d) in std::mem::take(&mut inner.drafts) {
+                fresh.drafts.insert(k, d);
+            }
+            fresh.dirty = true;
+            *inner = fresh;
         }
         if inner.key.is_none() {
             match keys.load(KEY_NAME) {
@@ -529,6 +547,34 @@ mod tests {
         let b = Drafts::open(Some(path), Some(keys));
         assert_eq!(b.get("acct|c1").unwrap().text, "secret plan about the demo");
         assert_eq!(b.status(), Status::Stored);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn drafts_not_read_because_the_keyring_was_down_are_never_written_over() {
+        let d = dir("blocked");
+        let path = d.join("drafts.bin");
+        let keys = Arc::new(MemoryKeyStore::default());
+        let a = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert!(a.set("acct|c1", draft("old words")));
+        a.flush();
+        let stored = std::fs::read(&path).unwrap();
+        drop(a);
+        keys.down.store(true, Ordering::SeqCst);
+        let b = Drafts::open(Some(path.clone()), Some(keys.clone()));
+        assert_eq!(b.len(), 0);
+        assert!(b.set("acct|c2", draft("new words")));
+        b.flush();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            stored,
+            "nothing written while down"
+        );
+        keys.down.store(false, Ordering::SeqCst);
+        b.flush();
+        let c = Drafts::open(Some(path), Some(keys));
+        assert_eq!(c.get("acct|c1").unwrap().text, "old words");
+        assert_eq!(c.get("acct|c2").unwrap().text, "new words");
         let _ = std::fs::remove_dir_all(d);
     }
 
