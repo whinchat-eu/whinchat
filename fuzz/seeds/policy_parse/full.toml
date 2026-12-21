@@ -1,0 +1,21 @@
+policy_version = 1
+description = "Managed by IT"
+require_quantum_safe = true
+plugins = "forbidden"
+crash_reports = "forbidden"
+ai = "forbidden"
+pgp_network = "forbidden"
+[backends]
+allow = ["talk", "matrix"]
+[servers]
+talk = ["chat.example.com", "*.corp.example"]
+matrix = ["m.example.com"]
+[retention]
+max_cache_days = 30
+forced_self_delete_days = 7
+max_history_days = 90
+[locked]
+check_updates = false
+load_external_on_click = true
+
+https://chat.example.com:8443/path
