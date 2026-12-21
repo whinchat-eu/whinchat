@@ -5,20 +5,33 @@
 says what you need, what works, what does not, and what has not been tested
 against the real thing yet.
 
-**Status.** Everything is tested against a scripted fake of TDLib
-(`crates/whinchat-backend-telegram/src/fake.rs`). Nothing in the repository has
-ever talked to a Telegram server, and the `dlopen` layer has not been run
-against a real `libtdjson`. The first real sign-in is a manual test: see
-"First real test" below.
+**Status.** Everything is tested against two fakes of TDLib: a scripted
+in-process one (`crates/whinchat-backend-telegram/src/fake.rs`, a small world)
+and a **fake `libtdjson`**, a real shared library with TDLib's C functions that
+replays hand-written JSON transcripts (`examples/fake_tdjson.rs`,
+`tests/transcripts/`; see "The fake libtdjson" below). Nothing in the repository
+has ever talked to a Telegram server or run against the real TDLib: not even
+Telegram's test servers are used, because they are a real service too. The
+first real sign-in is a manual test with a test account: see "Needs a human
+test" and "First real test" below.
 
 ## What you need
 
 1. **TDLib 1.8.21 or newer** as a shared library, `libtdjson.so`. On Arch Linux
-   the package is `tdlib`. Whinchat does not link against it: it opens the
-   library when a Telegram account is used (`dlopen`, looked up by the dynamic
-   loader as `libtdjson.so`, or at the absolute path in `WHINCHAT_TDJSON`). A
-   machine without it builds, tests and runs everything else; a Telegram
-   account then fails with "TDLib (libtdjson) could not be loaded". Older
+   the package is `tdlib`. Whinchat does not link against it and never ships
+   it: it opens the library when a Telegram account is used (`dlopen`), at the
+   absolute path in `WHINCHAT_TDJSON`, or else the first `libtdjson.so` in
+   `/usr/lib`, `/usr/lib64`, `/usr/lib/x86_64-linux-gnu`,
+   `/usr/lib/aarch64-linux-gnu`, `/usr/local/lib`, `/lib`, `/lib64`. The
+   dynamic loader's own search (`LD_LIBRARY_PATH`, the current directory) is
+   never used. Before it is loaded the file is checked: an absolute path, a
+   regular file (a link is followed), owned by root or by you, writable by
+   nobody else, in a folder nobody else can add files to (a sticky folder such
+   as `/tmp` counts as safe for the folder, not for the file). A file that fails
+   is refused with a text that names the rule, not the path. A machine without
+   the library builds, tests and runs everything else; a Telegram account then
+   fails with "TDLib (libtdjson) could not be loaded", a clear message, and
+   there is no fallback to a mock. Packagers: `docs/packaging.md`. Older
    versions are refused (`getOption version` is checked before anything is
    sent). TDLib is licensed under the Boost Software License 1.0 (see
    `THIRD-PARTY-LICENSES.md`); it is not part of this repository or of the
@@ -62,11 +75,19 @@ that this backend added to the trait (`Capabilities::stepwise_sign_in`,
 |---|---|---|---|
 | 1 | `phone` | the phone number with country code (spaces, dashes and brackets are dropped) | `setAuthenticationPhoneNumber` |
 | 2 | `code` | the code Telegram sent to your other Telegram app (or SMS) | `checkAuthenticationCode` |
-| 3, if the account has one | `password` | the two-step password (the hint is not shown) | `checkAuthenticationPassword` |
+| 3, if the account has one | `password` | the two-step password (`SignInPrompt::hint` is the hint the account set, shown as plain text) | `checkAuthenticationPassword` |
+
+The code step carries `expires_in_secs`: the seconds until Telegram allows
+another code (`code_info.timeout`). The input `resend` at the code step (not
+digits, so never a code) sends `resendAuthenticationCode`; the answer is the
+code step again with the new timeout. The hint and the timeout are text and a
+number from the person's own account; neither is a secret, neither is logged.
 
 A wrong input fails with `InvalidInput` and the same prompt stays valid; a
-flood wait is `RateLimited` (the text gives the seconds); an expired code is
-`SignInExpired`. Steps this backend does not offer end the sign-in with
+flood wait is `RateLimited` (the text gives the seconds, read from
+`FLOOD_WAIT_<n>`, from `Too Many Requests: retry after <n>` or from a
+`retry_after` field, whichever TDLib used); a refused API id or hash is
+`SignInBlocked`; an expired code is `SignInExpired`. Steps this backend does not offer end the sign-in with
 `SignInBlocked` and a text: the e-mail code step, the registration of a new
 account (create the account in the official app first) and the confirmation
 on another device (QR). The `begin_sign_in` and `complete_sign_in` calls of the
@@ -80,7 +101,9 @@ and the profile file.
 **Interface.** The Qt front end offers Telegram in the account chooser, marked "Experimental" (en,
 de, fr; fr is machine translated). Choosing it starts `begin_sign_in`; the sign-in page then asks for
 one input after the other, with a label that follows `SignInPrompt::user_code` (`phone`, `code`,
-`password`): the phone number and the code are shown while typed, the two-step password is masked.
+`password`): the phone number and the code are shown while typed, the two-step password is masked,
+its hint is shown under the field, and the code step shows a countdown until "Send the code again"
+is offered. "Cancel" is on every step and removes the half-made profile.
 Each input goes to the backend once (`continue_sign_in`, wire request `ContinueSignIn`) and is dropped
 at once; the front end keeps it in no property, log, traffic log or file. A wrong input or a flood
 wait keeps the same step with a message. A backend that is "not configured" (no API id or hash) or
@@ -131,7 +154,9 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
 | People search, typing indicator, own presence, link previews, calendar, calls | `Unsupported`, flags off. |
 | Starting a secret chat | Not offered. Existing secret chats are shown and sent to like others; TDLib handles their keys. |
 | E-mail code, registration, QR confirmation at sign-in | End the sign-in with a clear error. |
-| Proxies, test data centers | Not configured (the environment's proxy variables are not used by TDLib). |
+| Test data centers | Never used (`use_test_dc` is false). |
+| Proxy | TDLib ignores the environment's proxy variables. The hook for a policy proxy exists (`apply_proxy`, "Proxy" below) but nothing turns it on yet. |
+| Typing indicator | The backend trait has no call to send one, so the capability stays off. |
 | Window of history | At most 200 messages and 200 chats per call. |
 
 ## Files
@@ -248,17 +273,30 @@ The host of the `telegram` backend runs under the common profile of
 `whinchat-sandbox` (Landlock and seccomp, see `docs/sandbox.md`) with its
 profile folder and the shared `telegram` folder as the only writable places.
 
+- **What TDLib needs, and no more.** Read of the library and of the system
+  folders the common profile already lists (CA store, `/etc/resolv.conf`, ...);
+  write only to the profile folder (`<data>/whinchat/telegram/<profile>`: its
+  database, its files, the staging folder); TCP to Telegram's data centers; no
+  other folder, no other profile, no D-Bus (the database key comes over the
+  host's secret channel, `docs/sandbox.md`). Nothing was added to the Landlock
+  rules or the system call list for the fake-library work, and nothing is
+  added "just in case": a call that a real TDLib needs and the list lacks must
+  come with a trace (see below).
 - **Network.** Landlock filters TCP by port, not by host. TDLib connects to
   Telegram's data centers on port 443 as far as known (other ports are not
   expected; the trace in the checklist shows it), so the profile's port 443
   is what matters; **nothing
-  restricts the hosts**. A compromised host process could connect to any
+  restricts the hosts**. With a policy proxy set (`apply_proxy`) TDLib talks
+  to the proxy only, and the proxy's port is the one that matters (the host's
+  profile already allows the port of the configured proxy). A compromised host process could connect to any
   address on port 443. The data sheet and this page are the documentation, not
   a guard; the connection guard that the HTTP backends have does not apply,
   because TDLib opens its own sockets.
 - **Library.** `dlopen` happens after the sandbox is applied: the library must
   lie below `/usr`, `/lib` or `/lib64` (the read-only places), or at such a path
-  in `WHINCHAT_TDJSON`. A library elsewhere is not readable.
+  in `WHINCHAT_TDJSON`. A library elsewhere is not readable. The file checks
+  (owner, mode, folder) run before the `dlopen`; they need only `stat`, which
+  the read-only places allow.
 - **System calls.** The common host list is used, unchanged: nothing was
   added for Telegram and the profile was not widened. A call that TDLib needs
   and the list lacks ends the host, which the supervisor shows as a failed
@@ -303,10 +341,67 @@ missing, add them to `host_extras("telegram")` in
 reason, and record the trace here. The common list and the other backends stay as
 they are.
 
+## Proxy
+
+TDLib opens its own sockets and ignores `HTTPS_PROXY` and friends, so a proxy
+policy has to be handed to it. `apply_proxy(&ProxyPolicy) -> Result<Value>`
+makes the request, and the engine sends it right after `setTdlibParameters` (the
+only point where TDLib takes it) and holds back every sign-in prompt and the
+ready state until TDLib answered, so nothing is sent before it:
+
+| Policy | Request |
+|---|---|
+| `Direct` | `{"@type":"disableProxy"}` (also turns off a proxy TDLib stored in its database) |
+| `Http { host, port, credentials }` | `{"@type":"addProxy","server":host,"port":port,"enable":true,"type":{"@type":"proxyTypeHttp","username":..,"password":..,"http_only":false}}` |
+| `Blocked`, or a host/port/credentials that cannot be right | an error (`InsecureConnection`); no client is started and nothing falls back to a direct connection |
+
+`TelegramFactory::with_proxy(policy)` gives every account of the factory the
+policy; without it TDLib's own setting is left alone. `http_only` is false
+because Telegram's protocol needs `CONNECT`. HTTPS proxies (TLS to the proxy)
+are not offered by TDLib. The request holds the proxy's credentials in memory
+until it is sent; `ProxyPolicy`'s `Debug` prints nothing of them. Tested against
+the fake library only.
+
+## The fake libtdjson
+
+`crates/whinchat-backend-telegram/examples/fake_tdjson.rs` is a `cdylib` that
+exports `td_create_client_id`, `td_send`, `td_receive` and `td_execute` like
+TDLib's `td_json_client.h` and answers from a script. The tests build it (a
+nested `cargo build --example fake_tdjson`) and load it with `dlopen` through
+the same code as the real library. The scripts are in
+`tests/transcripts/*.json` (format at the top of the example; synthetic data).
+It proves: the `dlopen` layer, routing by `@client_id`, answers matched by
+`@extra`, the order and shape of the requests this crate sends, and that the
+shapes TDLib is documented to send are read (and hostile ones survived). It does
+**not** prove that a real TDLib sends those shapes or accepts those requests:
+the transcripts are written from `td_api.tl` and the documentation, not
+recorded from a live session, because no real service may be contacted.
+
+## Needs a human test
+
+Verified only against the fakes. Before a release somebody has to run the
+checklist below once with the real TDLib and a **test account** (a spare number,
+never a daily account):
+
+- the whole sign-in: phone number, code, resend, wrong code, two-step password
+  and its hint, flood wait (the text TDLib really uses), logout, restart with the
+  stored database (the encryption key as base64 in `setTdlibParameters` and
+  `checkDatabaseEncryptionKey`);
+- `loadChats` + `getChats` (that the first page is complete), `getChatHistory`
+  with `offset` 0 (that `from_message_id` is repeated, as the code assumes),
+  `sendMessage` with `reply_to`, `editMessageText`, `deleteMessages`,
+  `addMessageReaction` (`reactionTypeEmoji`), `viewMessages` (`source`);
+- files: `downloadFile`, `local.path`, the thumbnail formats;
+- `addProxy`/`disableProxy` against a real HTTP proxy that takes `CONNECT`;
+- the sandbox trace (checklist step 6), the ports and the system calls.
+
 ## Tests
 
-`cargo test -p whinchat-backend-telegram` (about 65 tests, no network, no
-library): the sign-in state machine with wrong and right inputs, the errors of
+`cargo test -p whinchat-backend-telegram` (about 90 tests, no network, no real
+library): 15 of them run through the fake `libtdjson` (the sign-in with 2FA, wrong
+code and password, flood wait, resend, a refused API key, hostile updates, restart with a
+stored session, logout, chats and writing, the proxy) and `tdjson` checks which
+library files are safe to load. The rest: the sign-in state machine with wrong and right inputs, the errors of
 TDLib classified, keys and secrets (never in an error or a `Debug` output),
 restart with the same key, no keyring, a lost session, sign-out cleaning up,
 conversations, history with a short first answer, sending with quotes and

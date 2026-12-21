@@ -1,0 +1,1 @@
+{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitCode","code_info":{"@type":"authenticationCodeInfo","phone_number":"4915550000001","type":{"@type":"authenticationCodeTypeSms","length":5},"next_type":null,"timeout":60}}}

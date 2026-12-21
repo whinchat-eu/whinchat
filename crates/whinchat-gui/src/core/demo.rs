@@ -933,6 +933,7 @@ impl Backend for DemoBackend {
                 user_code: (!browser).then(|| "DEMO-4F7K".to_string()),
                 expires_in_secs: Some(900),
                 needs_response: browser,
+                hint: String::new(),
             })
         })
     }

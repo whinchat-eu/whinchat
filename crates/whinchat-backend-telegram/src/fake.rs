@@ -377,10 +377,13 @@ impl World {
                 Some(ok)
             }
             "getMe" => Some(user(ME, "Demo User")),
-            "getChats" => {
+            "loadChats" => {
                 for c in &self.chats {
                     self.push(&json!({"@type": "updateNewChat", "chat": c}));
                 }
+                Some(ok)
+            }
+            "getChats" => {
                 let limit = usize::try_from(req["limit"].as_i64().unwrap_or(0)).unwrap_or(0);
                 let ids: Vec<i64> = self
                     .chats

@@ -962,6 +962,7 @@ impl Fake {
                 user_code: Some("ABCD-1234".into()),
                 expires_in_secs: Some(60),
                 needs_response: false,
+                hint: String::new(),
             }),
             begin_error: Mutex::new(None),
             complete_gate: Mutex::new(None),

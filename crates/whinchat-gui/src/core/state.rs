@@ -376,6 +376,8 @@ pub struct State {
     sign_in_backend: String,
     /// The input a `step` sign-in asks for (`phone`, `code`, `password`).
     sign_in_step: &'static str,
+    /// JSON of the current step's extras (`hint`, `resendAt`), `""` without.
+    sign_in_info: String,
     /// The device verification the dialog shows.
     verify: VerifyView,
     /// The people of the conversation the dialog shows.
@@ -431,6 +433,7 @@ impl State {
             sign_in_code: String::new(),
             sign_in_backend: String::new(),
             sign_in_step: "",
+            sign_in_info: String::new(),
             verify: VerifyView::default(),
             members: MembersView::default(),
             kb: KeyBackupView::default(),
@@ -1362,6 +1365,7 @@ impl State {
         self.sign_in_code.clear();
         self.sign_in_backend.clear();
         self.sign_in_step = "";
+        self.sign_in_info.clear();
     }
 
     pub fn sign_in_started(&mut self, backend: &str) {
@@ -1391,6 +1395,19 @@ impl State {
         true
     }
 
+    /// What the step that was just shown adds: the hint the account set for
+    /// its password (plain text) and when a code can be asked for again
+    /// (`wait_secs` from now; 0: not at all). Not called again when the same
+    /// step is shown after a wrong input, so the countdown keeps running.
+    pub fn sign_in_step_info(&mut self, hint: &str, wait_secs: u64) {
+        let resend_at = if wait_secs == 0 {
+            0
+        } else {
+            now_ms().saturating_add(i64::try_from(wait_secs.min(86_400)).unwrap_or(0) * 1000)
+        };
+        self.sign_in_info = json!({"hint": hint, "resendAt": resend_at}).to_string();
+    }
+
     /// A stepwise sign-in that ended: Telegram's own words for what the
     /// person can do about it.
     pub fn sign_in_failed_stepwise(&mut self, kind: ErrorKind) {
@@ -1401,6 +1418,7 @@ impl State {
     pub fn sign_in_done(&mut self, added: &str) {
         let backend = std::mem::take(&mut self.sign_in_backend);
         self.sign_in_step = "";
+        self.sign_in_info.clear();
         self.sign_in_state = "done";
         self.sign_in_url.clear();
         self.sign_in_code.clear();
@@ -1783,6 +1801,7 @@ impl State {
             sign_in_code: self.sign_in_code.clone(),
             sign_in_backend: self.sign_in_backend.clone(),
             sign_in_step: self.sign_in_step.into(),
+            sign_in_info: self.sign_in_info.clone(),
             verify_json: self.verify_json(),
             members_json: self.members_json(),
             key_backup_json: self.kb_json(),

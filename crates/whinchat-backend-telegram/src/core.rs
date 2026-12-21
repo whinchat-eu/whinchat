@@ -25,6 +25,7 @@ use whinchat_protocol::{
 };
 
 use crate::decode::{self, AuthState, kind, num};
+use crate::proxy::{ProxyPolicy, apply_proxy};
 use crate::secret::{CredentialSource, SecretStore};
 use crate::td::{TdClient, TdFactory};
 
@@ -82,6 +83,8 @@ pub struct Env {
     /// `<data dir>/whinchat`: the account's database lives below it.
     pub root: Option<PathBuf>,
     pub timing: Timing,
+    /// TDLib's proxy; `None`: leave TDLib's setting alone (see [`crate::proxy`]).
+    pub proxy: Option<ProxyPolicy>,
 }
 
 /// A running TDLib client.
@@ -173,6 +176,13 @@ struct State {
     memory_only: bool,
     /// A start-up failure the sign-in must report.
     failure: Option<Error>,
+    /// The proxy request, until it was sent (holds the proxy's credentials).
+    proxy: Option<Value>,
+    /// The proxy request is not answered yet: no state that asks for the
+    /// person (or says ready) is shown, so nothing is sent before it.
+    proxy_pending: bool,
+    /// The state held back meanwhile.
+    held: Option<AuthState>,
 }
 
 /// One account.
@@ -182,6 +192,8 @@ pub struct Core {
     state: Mutex<State>,
     auth: watch::Sender<AuthState>,
     seq: AtomicU64,
+    /// Numbers the `WaitCode` states: a code sent again looks like the one before.
+    code_serial: AtomicU64,
     /// Serialises starting the client.
     start_gate: tokio::sync::Mutex<()>,
 }
@@ -204,6 +216,7 @@ impl Core {
             state: Mutex::new(State::default()),
             auth: watch::channel(AuthState::Unknown).0,
             seq: AtomicU64::new(1),
+            code_serial: AtomicU64::new(1),
             start_gate: tokio::sync::Mutex::new(()),
         }))
     }
@@ -270,6 +283,8 @@ impl Core {
             return Ok(run);
         }
         let credentials = self.env.credentials.credentials()?;
+        // A proxy setting that does not check out stops everything here.
+        let proxy = self.env.proxy.as_ref().map(apply_proxy).transpose()?;
         let dir = self.db_dir().ok_or_else(|| {
             word(
                 ErrorKind::Unsupported,
@@ -324,6 +339,9 @@ impl Core {
             st.db_key = Some(key);
             st.memory_only = memory_only;
             st.failure = None;
+            st.proxy_pending = proxy.is_some();
+            st.proxy = proxy;
+            st.held = None;
             st.run = Some(run.clone());
         }
         self.auth.send_replace(AuthState::Unknown);
@@ -426,7 +444,10 @@ impl Core {
         }
         match kind(v) {
             "updateAuthorizationState" => {
-                let state = decode::auth_state(&v["authorization_state"]);
+                let mut state = decode::auth_state(&v["authorization_state"]);
+                if let AuthState::WaitCode { serial, .. } = &mut state {
+                    *serial = self.code_serial.fetch_add(1, Ordering::Relaxed);
+                }
                 match state {
                     AuthState::WaitParameters | AuthState::WaitEncryptionKey => {
                         let core = self.clone();
@@ -444,7 +465,7 @@ impl Core {
                     }
                     _ => {}
                 }
-                self.auth.send_replace(state);
+                self.publish(state);
             }
             "updateConnectionState" => {
                 if let Some(c) = decode::connection_state(&v["state"]) {
@@ -574,6 +595,18 @@ impl Core {
         }
     }
 
+    /// Shows an authorization state, unless the proxy is still being set.
+    fn publish(&self, state: AuthState) {
+        if state.is_settled() && state != AuthState::Closed {
+            let mut st = self.st();
+            if st.proxy_pending {
+                st.held = Some(state);
+                return;
+            }
+        }
+        self.auth.send_replace(state);
+    }
+
     fn patch_chat(&self, v: &Value, from: &str, to: &str) {
         if let Some(chat) = num(&v["chat_id"])
             && let Some(c) = self.st().chats.get_mut(&chat)
@@ -624,9 +657,41 @@ impl Core {
         if first && let Err(e) = self.check_version(run).await {
             return self.fail(e);
         }
-        if let Err(e) = run.call(&self.seq, request, self.env.timing.request).await {
-            self.fail(e);
+        let sent = run.call(&self.seq, request, self.env.timing.request).await;
+        let sent = match sent {
+            // The proxy goes first of everything, before the person is asked for anything.
+            Ok(_) if first => self.set_proxy(run).await,
+            other => other.map(|_| ()),
+        };
+        if let Err(e) = sent {
+            // TDLib refuses a wrong API id or hash here (and a wrong database key).
+            self.fail(if first && e.kind() == ErrorKind::InvalidInput {
+                word(
+                    ErrorKind::SignInBlocked,
+                    "Telegram refused the API id or the API hash (see docs/telegram.md)",
+                )
+            } else {
+                e
+            });
         }
+    }
+
+    /// Sends the proxy request, if there is one, and lets the held state through.
+    async fn set_proxy(&self, run: &Arc<Run>) -> Result<()> {
+        let request = self.st().proxy.take();
+        if let Some(request) = request {
+            run.call(&self.seq, request, self.env.timing.request)
+                .await?;
+        }
+        let held = {
+            let mut st = self.st();
+            st.proxy_pending = false;
+            st.held.take()
+        };
+        if let Some(state) = held {
+            self.auth.send_replace(state);
+        }
+        Ok(())
     }
 
     async fn check_version(&self, run: &Arc<Run>) -> Result<()> {
@@ -686,23 +751,25 @@ impl Core {
         Ok(state)
     }
 
-    fn prompt(&self, step: &str) -> SignInPrompt {
+    fn prompt(&self, step: &str, wait: u32, hint: &str) -> SignInPrompt {
         SignInPrompt {
             id: self.st().sign_in,
             method: SignInMethod::DeviceCode,
             url: String::new(),
             user_code: Some(step.to_string()),
-            expires_in_secs: None,
+            // The code step: seconds until Telegram sends another code.
+            expires_in_secs: (wait > 0).then_some(u64::from(wait)),
             needs_response: true,
+            hint: hint.to_string(),
         }
     }
 
     /// The prompt for what TDLib waits for.
     fn prompt_for(&self, state: &AuthState) -> Result<SignInPrompt> {
         match state {
-            AuthState::WaitPhone => Ok(self.prompt("phone")),
-            AuthState::WaitCode => Ok(self.prompt("code")),
-            AuthState::WaitPassword => Ok(self.prompt("password")),
+            AuthState::WaitPhone => Ok(self.prompt("phone", 0, "")),
+            AuthState::WaitCode { timeout, .. } => Ok(self.prompt("code", *timeout, "")),
+            AuthState::WaitPassword { hint } => Ok(self.prompt("password", 0, hint)),
             AuthState::Unsupported(why) => Err(word(ErrorKind::SignInBlocked, why)),
             AuthState::Ready => Err(word(ErrorKind::InvalidInput, "Already signed in")),
             _ => Err(word(ErrorKind::Service, "Telegram is not ready to sign in")),
@@ -745,12 +812,16 @@ impl Core {
                         "allow_flash_call": false, "allow_missed_call": false,
                         "is_current_phone_number": false, "allow_sms_retriever_api": false}})
             }
-            (AuthState::WaitCode, "code") => {
+            // Not digits, so never a code: asks Telegram to send the code again.
+            (AuthState::WaitCode { .. }, "code") if input.trim().eq_ignore_ascii_case("resend") => {
+                json!({"@type": "resendAuthenticationCode"})
+            }
+            (AuthState::WaitCode { .. }, "code") => {
                 let code = decode::clean_code(input)
                     .ok_or_else(|| word(ErrorKind::InvalidInput, "The code is digits only"))?;
                 json!({"@type": "checkAuthenticationCode", "code": code})
             }
-            (AuthState::WaitPassword, "password") => {
+            (AuthState::WaitPassword { .. }, "password") => {
                 if input.is_empty() {
                     return Err(word(ErrorKind::InvalidInput, "The password is empty"));
                 }
@@ -825,10 +896,12 @@ impl Core {
         {
             AuthState::Ready => Ok(vec![self.load_me().await?]),
             // The database asks for the phone number: the session is gone.
-            AuthState::WaitPhone | AuthState::WaitCode | AuthState::WaitPassword => Err(word(
-                ErrorKind::SessionExpired,
-                "The Telegram sign-in ended; sign in again",
-            )),
+            AuthState::WaitPhone | AuthState::WaitCode { .. } | AuthState::WaitPassword { .. } => {
+                Err(word(
+                    ErrorKind::SessionExpired,
+                    "The Telegram sign-in ended; sign in again",
+                ))
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -881,6 +954,15 @@ impl Core {
     ) -> Result<Vec<Conversation>> {
         self.ready(account).await?;
         let limit = limit.clamp(1, MAX_CHATS);
+        // `getChats` lists what TDLib has loaded: ask it to load the first page
+        // (404 says every chat is loaded already).
+        match self
+            .call(json!({"@type": "loadChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
+            .await
+        {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         let list = self
             .call(json!({"@type": "getChats", "chat_list": {"@type": "chatListMain"}, "limit": limit}))
             .await?;
@@ -932,11 +1014,17 @@ impl Core {
             let Some(oldest) = list.last().and_then(|m| num(&m["id"])) else {
                 break;
             };
-            from = oldest;
-            raw.extend(list.into_iter().take(want));
-            if raw.len() >= limit {
+            // With `offset` 0 TDLib includes `from_message_id` itself: drop what is known.
+            let known = raw.len();
+            raw.extend(
+                list.into_iter()
+                    .filter(|m| from == 0 || num(&m["id"]).is_some_and(|id| id < from))
+                    .take(want),
+            );
+            if raw.len() >= limit || raw.len() == known {
                 break;
             }
+            from = oldest;
         }
         let st = self.st();
         let mut out: Vec<Message> = raw.iter().filter_map(|m| Self::convert(&st, m)).collect();

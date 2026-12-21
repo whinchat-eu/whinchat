@@ -5,16 +5,25 @@
 //!
 //! Nothing links against TDLib: the workspace builds and tests without it, and
 //! a machine without `libtdjson` only fails when a Telegram account is used
-//! (`ErrorKind::Unsupported`). The library is looked up as `libtdjson.so` by
-//! the dynamic loader (its search path, never the current directory), or at
-//! the absolute path in `WHINCHAT_TDJSON`.
+//! (`ErrorKind::Unsupported`). The library is the file at the absolute path in
+//! `WHINCHAT_TDJSON`, or the first `libtdjson.so` in the system library folders
+//! ([`SYSTEM_DIRS`]). Either way the file must pass [`check_library`] before it
+//! is loaded: a regular file, owned by root or by the user, writable by nobody
+//! else, in a folder nobody else can swap files in. The dynamic loader's own
+//! search (`LD_LIBRARY_PATH`, the current directory) is never used.
+//!
+//! The library is never part of this repository or of Whinchat's packages: a
+//! packager or the user supplies it (`docs/packaging.md`, `docs/telegram.md`).
 //!
 //! This is the multi-client interface of TDLib 1.7 and later:
 //! `td_create_client_id`, `td_send`, `td_receive` (one global receiver, so one
 //! thread routes each object to its client by `@client_id`) and `td_execute`.
 //!
-//! **Not tested against a real library**: the tests of this crate use a fake
-//! client. The functions below follow `td/telegram/td_json_client.h`.
+//! **Not tested against a real TDLib**: the tests load a fake `libtdjson` that
+//! implements the same C functions and replays scripted JSON transcripts
+//! (`examples/fake_tdjson.rs`), so the `dlopen`, the routing by `@client_id`
+//! and the JSON flow run for real, but nothing here ever met the real library.
+//! The functions below follow `td/telegram/td_json_client.h`.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -28,11 +37,84 @@ use crate::td::{TdClient, TdFactory};
 /// The environment variable that names the library by absolute path.
 pub const ENV_LIBRARY: &str = "WHINCHAT_TDJSON";
 
+/// The folders searched for `libtdjson.so` when `WHINCHAT_TDJSON` is not set
+/// (all of them below the places the sandbox of the host can read).
+pub const SYSTEM_DIRS: &[&str] = &[
+    "/usr/lib",
+    "/usr/lib64",
+    "/usr/lib/x86_64-linux-gnu",
+    "/usr/lib/aarch64-linux-gnu",
+    "/usr/local/lib",
+    "/lib",
+    "/lib64",
+];
+
+#[cfg(unix)]
+fn unavailable(why: &str) -> Error {
+    Error::new(
+        ErrorKind::Unsupported,
+        format!("TDLib (libtdjson) could not be loaded: {why}. See docs/telegram.md"),
+    )
+}
+
+/// Whether `path` may be loaded: an absolute path to a regular file (a link
+/// is followed) owned by root or by `user`, that no other user can write to,
+/// in a folder that no other user can add files to (unless it is sticky).
+///
+/// # Errors
+/// `ErrorKind::Unsupported`, with a text that names the rule, never a path.
+#[cfg(unix)]
+pub fn check_library(path: &std::path::Path, user: u32) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(unavailable("WHINCHAT_TDJSON must be an absolute path"));
+    }
+    let file = std::fs::metadata(path).map_err(|_| unavailable("the library file is not there"))?;
+    if !file.is_file() {
+        return Err(unavailable("the library path is not a regular file"));
+    }
+    let trusted = |uid: u32| uid == 0 || uid == user;
+    if !trusted(file.uid()) {
+        return Err(unavailable(
+            "the library file belongs to neither root nor you",
+        ));
+    }
+    if file.mode() & 0o022 != 0 {
+        return Err(unavailable("the library file can be changed by others"));
+    }
+    // The folder decides who can swap the file for another.
+    let dir = path
+        .parent()
+        .and_then(|d| std::fs::metadata(d).ok())
+        .ok_or_else(|| unavailable("the library's folder cannot be read"))?;
+    if !trusted(dir.uid()) || (dir.mode() & 0o022 != 0 && dir.mode() & 0o1000 == 0) {
+        return Err(unavailable("the library's folder can be changed by others"));
+    }
+    Ok(())
+}
+
+/// The library to load: `WHINCHAT_TDJSON`, or the first of [`SYSTEM_DIRS`].
+#[cfg(unix)]
+fn library_path() -> Result<std::path::PathBuf> {
+    // SAFETY: `geteuid` has no arguments and cannot fail.
+    let user = unsafe { libc::geteuid() };
+    let path = match std::env::var_os(ENV_LIBRARY) {
+        Some(p) => std::path::PathBuf::from(p),
+        None => SYSTEM_DIRS
+            .iter()
+            .map(|d| std::path::Path::new(d).join("libtdjson.so"))
+            .find(|p| p.exists())
+            .ok_or_else(|| unavailable("not found in the system library folders"))?,
+    };
+    check_library(&path, user)?;
+    Ok(path)
+}
+
 #[cfg(unix)]
 mod imp {
     use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
 
-    use super::{Error, ErrorKind, HashMap, Mutex, Result, Sender};
+    use super::{HashMap, Mutex, Result, Sender};
 
     type CreateClientId = unsafe extern "C" fn() -> c_int;
     type SendFn = unsafe extern "C" fn(c_int, *const c_char);
@@ -55,21 +137,12 @@ mod imp {
     unsafe impl Send for Lib {}
     unsafe impl Sync for Lib {}
 
-    fn unavailable(why: &str) -> Error {
-        Error::new(
-            ErrorKind::Unsupported,
-            format!("TDLib (libtdjson) could not be loaded: {why}. See docs/telegram.md"),
-        )
-    }
+    use super::unavailable;
 
     impl Lib {
         pub fn open() -> Result<Self> {
-            let name = match std::env::var(super::ENV_LIBRARY) {
-                Ok(p) if p.starts_with('/') => p,
-                Ok(_) => return Err(unavailable("WHINCHAT_TDJSON must be an absolute path")),
-                Err(_) => "libtdjson.so".to_string(),
-            };
-            Self::open_named(&name)
+            let path = super::library_path()?;
+            Self::open_named(&path.to_string_lossy())
         }
 
         pub fn open_named(name: &str) -> Result<Self> {
@@ -170,25 +243,28 @@ mod imp {
     }
 }
 
-use imp::Lib;
+pub(crate) use imp::Lib;
 
 /// The process's one library, loaded at the first use.
 fn library() -> Result<&'static Arc<Lib>> {
     static LIB: OnceLock<std::result::Result<Arc<Lib>, Error>> = OnceLock::new();
-    LIB.get_or_init(|| {
-        let lib = Arc::new(Lib::open()?);
-        // No log lines from TDLib: they can hold names and numbers.
-        lib.execute(r#"{"@type":"setLogVerbosityLevel","new_verbosity_level":0}"#);
-        lib.execute(r#"{"@type":"setLogStream","log_stream":{"@type":"logStreamEmpty"}}"#);
-        let thread_lib = lib.clone();
-        std::thread::Builder::new()
-            .name("tdjson-receive".into())
-            .spawn(move || route_forever(&thread_lib))
-            .map_err(|_| Error::new(ErrorKind::Service, "cannot start the TDLib thread"))?;
-        Ok(lib)
-    })
-    .as_ref()
-    .map_err(Clone::clone)
+    LIB.get_or_init(|| start(Lib::open()?))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// Silences TDLib's log and starts the one thread that receives for all clients.
+fn start(lib: Lib) -> Result<Arc<Lib>> {
+    let lib = Arc::new(lib);
+    // No log lines from TDLib: they can hold names and numbers.
+    lib.execute(r#"{"@type":"setLogVerbosityLevel","new_verbosity_level":0}"#);
+    lib.execute(r#"{"@type":"setLogStream","log_stream":{"@type":"logStreamEmpty"}}"#);
+    let thread_lib = lib.clone();
+    std::thread::Builder::new()
+        .name("tdjson-receive".into())
+        .spawn(move || route_forever(&thread_lib))
+        .map_err(|_| Error::new(ErrorKind::Service, "cannot start the TDLib thread"))?;
+    Ok(lib)
 }
 
 /// Hands each object to the client it belongs to (`@client_id`).
@@ -249,22 +325,30 @@ impl Drop for Real {
 
 /// The factory of real clients: each call opens a new TDLib client.
 pub fn factory() -> TdFactory {
-    Arc::new(|| {
-        let lib = library()?.clone();
-        let (tx, rx) = channel();
-        let id = lib.create_client_id();
-        lib.routes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id, tx);
-        // TDLib starts the client with its first request.
-        lib.send(id, r#"{"@type":"getOption","name":"version"}"#);
-        Ok(Arc::new(Real {
-            lib,
-            id,
-            rx: Mutex::new(rx),
-        }) as Arc<dyn TdClient>)
-    })
+    Arc::new(|| client_of(library()?.clone()))
+}
+
+/// A factory for a library that was opened by hand (the tests' fake).
+#[cfg(test)]
+pub fn factory_for(lib: Lib) -> Result<TdFactory> {
+    let lib = start(lib)?;
+    Ok(Arc::new(move || client_of(lib.clone())))
+}
+
+fn client_of(lib: Arc<Lib>) -> Result<Arc<dyn TdClient>> {
+    let (tx, rx) = channel();
+    let id = lib.create_client_id();
+    lib.routes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, tx);
+    // TDLib starts the client with its first request.
+    lib.send(id, r#"{"@type":"getOption","name":"version"}"#);
+    Ok(Arc::new(Real {
+        lib,
+        id,
+        rx: Mutex::new(rx),
+    }))
 }
 
 #[cfg(test)]
@@ -277,5 +361,58 @@ mod tests {
         let e = Lib::open_named("/nonexistent/libtdjson.so").err().unwrap();
         assert_eq!(e.kind(), ErrorKind::Unsupported);
         assert!(e.message().contains("docs/telegram.md"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_safe_library_file_is_loaded() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::tests::Dir::new();
+        let me = unsafe { libc::geteuid() };
+        let sub = dir.0.join("lib");
+        std::fs::create_dir(&sub).unwrap();
+        let mode = |p: &std::path::Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        mode(&sub, 0o755);
+        let file = sub.join("libtdjson.so");
+        std::fs::write(&file, b"not a library").unwrap();
+        let refused = |p: &std::path::Path, user: u32| {
+            let e = check_library(p, user).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::Unsupported);
+            assert!(e.message().contains("docs/telegram.md"));
+            // A refusal names the rule, not the path.
+            assert!(p.as_os_str().is_empty() || !e.message().contains(p.to_str().unwrap()));
+        };
+
+        mode(&file, 0o644);
+        check_library(&file, me).unwrap();
+        // A link to a good file is as good as the file.
+        let link = sub.join("link.so");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        check_library(&link, me).unwrap();
+
+        // Writable by others: refused, also for the group.
+        mode(&file, 0o666);
+        refused(&file, me);
+        mode(&file, 0o664);
+        refused(&file, me);
+        mode(&file, 0o644);
+        // A folder where others can swap the file.
+        mode(&sub, 0o777);
+        refused(&file, me);
+        mode(&sub, 0o1777);
+        check_library(&file, me).unwrap();
+        mode(&sub, 0o755);
+        // Owned by somebody else than root and the user.
+        if me != 0 {
+            refused(&file, me + 1);
+        }
+        // Not absolute, not there, not a file.
+        refused(std::path::Path::new("libtdjson.so"), me);
+        refused(std::path::Path::new("./lib/libtdjson.so"), me);
+        refused(&sub.join("missing.so"), me);
+        refused(&sub, me);
+        refused(std::path::Path::new(""), me);
     }
 }

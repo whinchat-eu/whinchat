@@ -1,0 +1,23 @@
+{
+  "rules": [
+    {"match": {"@type": "checkAuthenticationCode", "code": "12345"},
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateUser", "user": {"@type": "user", "id": 1000, "first_name": "Demo",
+                                        "last_name": "User", "usernames": null}},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateReady"}}
+     ]},
+    {"match": {"@type": "checkAuthenticationCode"},
+     "reply": [{"@type": "error", "code": 400, "message": "PHONE_CODE_INVALID", "$answer": true}]},
+    {"match": {"@type": "resendAuthenticationCode"},
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateWaitCode",
+          "code_info": {"@type": "authenticationCodeInfo", "phone_number": "4915550000001",
+            "type": {"@type": "authenticationCodeTypeSms", "length": 5},
+            "timeout": 120}}}
+     ]}
+  ]
+}

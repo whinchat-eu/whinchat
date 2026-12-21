@@ -35,6 +35,7 @@ pub mod qobject {
         #[qproperty(QString, sign_in_code, cxx_name = "signInCode")]
         #[qproperty(QString, sign_in_backend, cxx_name = "signInBackend")]
         #[qproperty(QString, sign_in_step, cxx_name = "signInStep")]
+        #[qproperty(QString, sign_in_info, cxx_name = "signInInfo")]
         #[qproperty(QString, verify_json, cxx_name = "verifyJson")]
         #[qproperty(QString, members_json, cxx_name = "membersJson")]
         #[qproperty(QString, key_backup_json, cxx_name = "keyBackupJson")]
@@ -432,6 +433,7 @@ pub struct AppRust {
     sign_in_code: QString,
     sign_in_backend: QString,
     sign_in_step: QString,
+    sign_in_info: QString,
     verify_json: QString,
     members_json: QString,
     key_backup_json: QString,
@@ -534,6 +536,7 @@ impl qobject::App {
         self.as_mut().set_sign_in_code(q(&s.sign_in_code));
         self.as_mut().set_sign_in_backend(q(&s.sign_in_backend));
         self.as_mut().set_sign_in_step(q(&s.sign_in_step));
+        self.as_mut().set_sign_in_info(q(&s.sign_in_info));
         self.as_mut().set_verify_json(q(&s.verify_json));
         self.as_mut().set_members_json(q(&s.members_json));
         self.as_mut().set_key_backup_json(q(&s.key_backup_json));

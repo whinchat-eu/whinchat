@@ -45,8 +45,10 @@ What exists today:
   other people has no entry point yet.
 - `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
   TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
-  library; sign-in is stepwise (phone number, code, password). Tested against a
-  fake client only so far: `docs/telegram.md`.
+  library (never bundled; the file is checked before it is loaded); sign-in is stepwise
+  (phone number, code with resend, two-step password with its hint). Tested only against
+  fakes of TDLib, including a fake `libtdjson` that replays JSON transcripts, never
+  against the real library or a Telegram server: `docs/telegram.md`.
 - `whinchat-cli`: a small command-line client on top of the trait.
 - Each account runs in its own backend process (`whinchat-host`) under Landlock and
   seccomp; images are decoded by `whinchat-decoder` with no network and no files

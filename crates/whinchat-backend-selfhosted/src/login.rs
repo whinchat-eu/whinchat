@@ -163,6 +163,7 @@ impl Inner {
             user_code: None,
             expires_in_secs: Some(self.env.timing.login_ttl.as_secs()),
             needs_response: false,
+            hint: String::new(),
         })
     }
 

@@ -13,6 +13,21 @@ ColumnLayout {
     property string step: App.signInStep
     readonly property bool secret: step === "password"
     signal submitted(string input)
+    // The person asks for the code again (only offered once Telegram allows it).
+    signal resendRequested
+
+    // What the step adds (App.signInInfo): the password's hint and when a code can be asked for
+    // again (epoch ms, 0: not offered). The hint is the person's own text, shown as plain text.
+    readonly property var info: Util.parseObject(App.signInInfo) || { hint: "", resendAt: 0 }
+    property double now: Date.now()
+    readonly property int waitSeconds: Math.max(0, Math.ceil((info.resendAt - now) / 1000))
+    readonly property bool canResend: step === "code" && info.resendAt > 0 && waitSeconds === 0
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.visible && root.step === "code" && root.info.resendAt > root.now
+        onTriggered: root.now = Date.now()
+    }
 
     readonly property bool ready: secret ? field.text !== "" : field.text.trim() !== ""
 
@@ -73,6 +88,28 @@ ColumnLayout {
         color: Theme.muted
         font.pixelSize: Theme.fontSmall
         Layout.fillWidth: true
+    }
+    Txt {
+        visible: root.step === "password" && root.info.hint !== ""
+        text: App.trArgs("sign-in-step-password-hint-set", JSON.stringify({ hint: root.info.hint }), App.revision)
+        textFormat: Text.PlainText
+        font.pixelSize: Theme.fontSmall
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+    }
+    Txt {
+        visible: root.step === "code" && root.info.resendAt > 0 && root.waitSeconds > 0
+        text: App.trArgs("sign-in-step-resend-wait", JSON.stringify({ seconds: root.waitSeconds }), App.revision)
+        color: Theme.muted
+        font.pixelSize: Theme.fontSmall
+        Layout.fillWidth: true
+    }
+    AppButton {
+        visible: root.canResend
+        kind: "ghost"
+        text: App.tr("sign-in-step-resend", App.revision)
+        enabled: !App.busy
+        onClicked: root.resendRequested()
     }
     Txt {
         text: App.tr("sign-in-step-note", App.revision)

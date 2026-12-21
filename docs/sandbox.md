@@ -475,7 +475,10 @@ once the interface starts the host and the decoder.
   system library works under it (both tested, no TDLib needed), but it was **not**
   traced with a real TDLib: see `docs/telegram.md` for what is verified, the trace
   command and what to extend. Landlock cannot restrict TCP to Telegram's
-  addresses, only to ports.
+  addresses, only to ports; with a policy proxy handed to TDLib (`apply_proxy`) the
+  only peer is the proxy. TDLib needs: read of the library (checked for owner and
+  mode before `dlopen`, never bundled), write only to the profile's folder, TCP on
+  port 443; no rule or system call was added for it.
 - Hardening ideas that were left out: a separate user id for hosts, cgroup limits
   for memory and tasks (they need the service manager), a per-account Secret Service
   collection (needs the keyring side).

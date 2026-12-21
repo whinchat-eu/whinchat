@@ -218,6 +218,9 @@ sign-in-step-code-hint = Le code que Telegram vient de t'envoyer.
 sign-in-step-password-title = Telegram : ton mot de passe
 sign-in-step-password-label = Mot de passe de la validation en deux étapes
 sign-in-step-password-hint = Ce compte a un mot de passe pour la validation en deux étapes. Saisis-le ici.
+sign-in-step-password-hint-set = Ton indice : { $hint }
+sign-in-step-resend-wait = Dans { $seconds } s, tu pourras demander un nouveau code à Telegram.
+sign-in-step-resend = Renvoyer le code
 
 ## Machine translated: Vérification de l'appareil
 account-verify = Vérifier l'appareil

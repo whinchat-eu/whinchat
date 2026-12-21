@@ -75,6 +75,7 @@ fn system_env(profile: &str) -> Env {
         key_store: secret::database_key_store(profile),
         root: profile::default_root(),
         timing: Timing::default(),
+        proxy: None,
     }
 }
 
@@ -410,6 +411,7 @@ impl Backend for TelegramBackend {
 /// Creates [`TelegramBackend`]s.
 pub struct TelegramFactory {
     env: Box<dyn Fn(&str) -> Env + Send + Sync>,
+    proxy: Option<crate::proxy::ProxyPolicy>,
 }
 
 impl Default for TelegramFactory {
@@ -422,12 +424,24 @@ impl TelegramFactory {
     pub fn new() -> Self {
         Self {
             env: Box::new(system_env),
+            proxy: None,
         }
+    }
+
+    /// Routes every account of this factory through TDLib's own proxy setting
+    /// (`apply_proxy`); without it TDLib's setting is left as it is.
+    #[must_use]
+    pub fn with_proxy(mut self, proxy: crate::proxy::ProxyPolicy) -> Self {
+        self.proxy = Some(proxy);
+        self
     }
 
     #[cfg(test)]
     pub(crate) fn with_env(env: impl Fn(&str) -> Env + Send + Sync + 'static) -> Self {
-        Self { env: Box::new(env) }
+        Self {
+            env: Box::new(env),
+            proxy: None,
+        }
     }
 }
 
@@ -445,9 +459,13 @@ impl BackendFactory for TelegramFactory {
         profile: &str,
         options: &BTreeMap<String, String>,
     ) -> Result<Arc<dyn Backend>> {
+        let mut env = (self.env)(profile);
+        if self.proxy.is_some() {
+            env.proxy.clone_from(&self.proxy);
+        }
         Ok(Arc::new(TelegramBackend::with_env(
             profile,
-            (self.env)(profile),
+            env,
             option::policy(options),
         )?))
     }

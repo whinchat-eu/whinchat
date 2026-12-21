@@ -194,6 +194,7 @@ impl Backend for FakeBackend {
                 user_code: Some("ABCD-1234".into()),
                 expires_in_secs: Some(900),
                 needs_response: method == SignInMethod::Browser,
+                hint: String::new(),
             })
         })
     }

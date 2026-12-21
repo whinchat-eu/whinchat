@@ -93,6 +93,31 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
   installed. Missing build dependencies make `makepkg` stop; install them yourself.
 - Cargo uses its own `CARGO_HOME` under `$srcdir`; the user's registry stays untouched.
 
+## TDLib for the Telegram backend (not part of any package)
+
+The Telegram backend loads `libtdjson.so` at run time. **The library is never in
+this repository, never in a Whinchat package and never linked at build time**
+(Boost Software License 1.0; the build and the tests need no TDLib). A package
+that wants Telegram to work depends on, or recommends, the distribution's own
+TDLib package (Arch: `tdlib`; elsewhere often `libtdjson` or `tdlib`), version
+1.8.21 or newer. What a packager has to know:
+
+- The backend looks for `libtdjson.so` in `/usr/lib`, `/usr/lib64`,
+  `/usr/lib/x86_64-linux-gnu`, `/usr/lib/aarch64-linux-gnu`, `/usr/local/lib`,
+  `/lib`, `/lib64` (in that order), or at the absolute path in `WHINCHAT_TDJSON`.
+  A package that ships only a versioned file (`libtdjson.so.1.8.x`) needs the
+  unversioned link, or the launcher sets `WHINCHAT_TDJSON`. The dynamic loader's
+  own search path is not used.
+- The file must be owned by root (or by the user), not writable by group or
+  others, in a folder others cannot write to. Distribution packages meet this
+  without any step.
+- Flatpak: the runtime does not carry TDLib, and the host's sandbox reads only
+  `/usr`, `/lib` and `/lib64` (`docs/sandbox.md`), so a library under `/app` could
+  not be opened. The Flatpak of this repository does not offer Telegram: it
+  reports "TDLib could not be loaded".
+- Without the library nothing else is affected: a Telegram account fails with a
+  clear message (`docs/telegram.md`); there is no mock fallback.
+
 ## Verified (second pass)
 
 All checks run by `scripts/package-check.sh`, on a CachyOS machine with Plasma, kernel 7.x

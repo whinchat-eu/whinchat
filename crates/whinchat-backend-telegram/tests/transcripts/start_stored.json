@@ -1,0 +1,17 @@
+{
+  "start": [
+    {"@type": "updateAuthorizationState",
+     "authorization_state": {"@type": "authorizationStateWaitTdlibParameters"}}
+  ],
+  "rules": [
+    {"match": {"@type": "setTdlibParameters", "api_id": 4242},
+     "times": 1,
+     "reply": [
+       {"@type": "ok", "$answer": true},
+       {"@type": "updateUser", "user": {"@type": "user", "id": 1000, "first_name": "Demo",
+                                        "last_name": "User", "usernames": null}},
+       {"@type": "updateAuthorizationState",
+        "authorization_state": {"@type": "authorizationStateReady"}}
+     ]}
+  ]
+}
