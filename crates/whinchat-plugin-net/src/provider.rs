@@ -81,7 +81,7 @@ pub struct Request<'a> {
 
 pub struct PluginHttp {
     resolver: Arc<dyn Resolve>,
-    gate: Arc<Gate>,
+    pub(crate) gate: Arc<Gate>,
     log: OnceLock<LogFn>,
     /// The limit for one request with its redirects (shorter in tests).
     pub(crate) total: Duration,
@@ -96,6 +96,39 @@ pub(crate) struct Knobs {
     pub port: u16,
     pub ca_der: Vec<u8>,
     pub dial: std::collections::HashMap<IpAddr, IpAddr>,
+}
+
+/// Which URLs a request may visit: exactly the granted hosts (plugins), or any public
+/// `https` host (link previews, see `open.rs`).
+#[derive(Clone, Copy)]
+pub(crate) enum Scope<'a> {
+    Hosts(&'a [String]),
+    Open,
+}
+
+/// What a request expects of its answer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Expect {
+    Any,
+    Html,
+    Image,
+}
+
+/// How one request is made and read.
+#[derive(Clone, Copy)]
+pub(crate) struct Spec {
+    pub max: usize,
+    /// Read at most `max` bytes and stop (a page head) instead of refusing a longer answer.
+    pub truncate: bool,
+    pub expect: Expect,
+    pub user_agent: &'static str,
+    pub accept: Option<&'static str>,
+}
+
+pub(crate) struct Answer {
+    pub body: Vec<u8>,
+    /// The URL of the last hop.
+    pub url: Url,
 }
 
 enum Hop {
@@ -132,20 +165,39 @@ impl PluginHttp {
             .gate
             .enter(req.plugin, Instant::now())
             .map_err(|_| Fail::Limit)?;
-        let run = self.follow(&req, first);
+        let spec = Spec {
+            max: req.max_bytes.min(MAX_BODY),
+            truncate: false,
+            expect: Expect::Any,
+            user_agent: USER_AGENT,
+            accept: None,
+        };
+        let run = self.follow(req.plugin, Scope::Hosts(req.hosts), spec, first);
         tokio::time::timeout(self.total, run)
             .await
             .unwrap_or(Err(Fail::Failed))
+            .map(|a| a.body)
     }
 
-    async fn follow(&self, req: &Request<'_>, first: Url) -> Result<Vec<u8>, Fail> {
-        let max = req.max_bytes.min(MAX_BODY);
+    /// All hops of one request: the URL and every redirect pass the rules of `scope`, and
+    /// every hop is resolved, checked and pinned on its own.
+    pub(crate) async fn follow(
+        &self,
+        client: &str,
+        scope: Scope<'_>,
+        spec: Spec,
+        first: Url,
+    ) -> Result<Answer, Fail> {
         let mut url = first;
         for _ in 0..=MAX_REDIRECTS {
-            match self.hop(req, &url, max).await? {
-                Hop::Body(b) => return Ok(b),
+            match self.hop(client, &url, spec).await? {
+                Hop::Body(body) => return Ok(Answer { body, url }),
                 Hop::Redirect(location) => {
-                    url = next_hop(&url, &location, req.hosts).ok_or(Fail::Url)?;
+                    url = match scope {
+                        Scope::Hosts(hosts) => next_hop(&url, &location, hosts),
+                        Scope::Open => crate::open::next_hop_open(&url, &location),
+                    }
+                    .ok_or(Fail::Url)?;
                 }
             }
         }
@@ -154,7 +206,7 @@ impl PluginHttp {
     }
 
     /// One request to one host: resolve, check, pin, connect, read.
-    async fn hop(&self, req: &Request<'_>, url: &Url, max: usize) -> Result<Hop, Fail> {
+    async fn hop(&self, client: &str, url: &Url, spec: Spec) -> Result<Hop, Fail> {
         let host = url.host_str().ok_or(Fail::Url)?;
         let found = self
             .resolver
@@ -175,10 +227,10 @@ impl PluginHttp {
             .map(|ip| SocketAddr::new(self.dial(*ip), 443))
             .collect();
         let mut bytes_in = 0u64;
-        let result = self.request(url, host, &pinned, max, &mut bytes_in).await;
+        let result = self.request(url, host, &pinned, spec, &mut bytes_in).await;
         if let Some(log) = self.log.get() {
             log(Contact {
-                plugin: req.plugin.to_string(),
+                plugin: client.to_string(),
                 host: host.to_string(),
                 bytes_out: url.as_str().len() as u64,
                 bytes_in,
@@ -192,7 +244,7 @@ impl PluginHttp {
         url: &Url,
         host: &str,
         pinned: &[SocketAddr],
-        max: usize,
+        spec: Spec,
         bytes_in: &mut u64,
     ) -> Result<Hop, Fail> {
         whinchat_tls::install_default();
@@ -204,7 +256,7 @@ impl PluginHttp {
             .http1_only()
             .http1_max_headers(MAX_HEADER_COUNT)
             .no_gzip()
-            .user_agent(USER_AGENT)
+            .user_agent(spec.user_agent)
             .https_only(true)
             .tls_version_min(reqwest::tls::Version::TLS_1_2)
             .redirect(reqwest::redirect::Policy::none())
@@ -213,12 +265,11 @@ impl PluginHttp {
             .pool_max_idle_per_host(0);
         let (builder, target) = self.test_hooks(builder, url);
         let client = builder.build().map_err(|_| Fail::Failed)?;
-        let mut response = client
-            .get(target)
-            .header("Accept-Encoding", "identity")
-            .send()
-            .await
-            .map_err(|_| Fail::Failed)?;
+        let mut get = client.get(target).header("Accept-Encoding", "identity");
+        if let Some(accept) = spec.accept {
+            get = get.header("Accept", accept);
+        }
+        let mut response = get.send().await.map_err(|_| Fail::Failed)?;
         let headers = response.headers();
         let header_bytes: usize = headers
             .iter()
@@ -245,13 +296,27 @@ impl PluginHttp {
             }
             _ => return Err(Fail::Failed),
         }
-        if response.content_length().is_some_and(|n| n > max as u64) {
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        if !crate::open::type_matches(spec.expect, content_type.as_deref()) {
+            return Err(Fail::Failed);
+        }
+        let max = spec.max;
+        if !spec.truncate && response.content_length().is_some_and(|n| n > max as u64) {
             return Err(Fail::TooLarge);
         }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| Fail::Failed)? {
             *bytes_in += chunk.len() as u64;
             if body.len() + chunk.len() > max {
+                if spec.truncate {
+                    // The rest of the page is not read; the connection ends with the client.
+                    body.extend_from_slice(&chunk[..max - body.len()]);
+                    break;
+                }
                 return Err(Fail::TooLarge);
             }
             body.extend_from_slice(&chunk);

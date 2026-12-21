@@ -6101,6 +6101,7 @@ dependencies = [
  "image",
  "libc",
  "tokio",
+ "url",
  "whinchat-ipc",
  "whinchat-protocol",
  "whinchat-sandbox",
