@@ -77,7 +77,7 @@ if cargo cyclonedx --version 2>/dev/null | grep -q ' 0\.5\.10$' && cargo metadat
         sleep 1
         (cd "$T/clone-$n" && "$T/clone-$n/scripts/make-sbom.sh" 0.0.0-test --out "$T/sbom-$n" >"$T/out" 2>&1) || { bad "sbom: run in clone $n"; sed 's/^/     /' "$T/out"; }
     done
-    expect "sbom: five documents" test "$(ls "$T/sbom-a/sbom" 2>/dev/null | wc -l)" = 5
+    expect "sbom: six documents" test "$(ls "$T/sbom-a/sbom" 2>/dev/null | wc -l)" = 6
     expect "sbom: identical in two folders and at two times" cmp "$T/sbom-a/whinchat-0.0.0-test-sbom.tar.gz" "$T/sbom-b/whinchat-0.0.0-test-sbom.tar.gz"
     expect "sbom: no checkout path left" bash -c "! grep -rl '$T' '$T/sbom-a/sbom'"
 else

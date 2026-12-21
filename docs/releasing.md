@@ -11,7 +11,7 @@ changes the release scripts.
 | --- | --- |
 | What still stands between this state and a release | `scripts/check-release-ready.sh [--version X] [--release]` |
 | Source tarball, `SHA256SUMS`, optional signatures | `scripts/make-release-artifacts.sh X` |
-| CycloneDX SBOM of the five binaries (deterministic) | `scripts/make-sbom.sh X` |
+| CycloneDX SBOM of the six binaries (deterministic) | `scripts/make-sbom.sh X` |
 | Tarball and SBOM as a workflow artifact (nothing signed or published) | `.github/workflows/release-artifacts.yml` |
 | Do two release builds give the same binaries? | `scripts/repro-check.sh` |
 | Tests of the release scripts (throwaway repository, no network) | `tools/test-release-scripts.sh` |
