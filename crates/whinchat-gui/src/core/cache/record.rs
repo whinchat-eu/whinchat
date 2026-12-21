@@ -33,6 +33,9 @@ pub struct CachedMsg {
     pub from_me: bool,
     #[serde(default)]
     pub edited: bool,
+    /// The service said the message mentions the account (the "@ me" view reads this).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions_me: bool,
 }
 
 impl CachedMsg {
@@ -48,6 +51,7 @@ impl CachedMsg {
             attachments: m.attachments.clone(),
             from_me: m.from_me,
             edited: m.edited,
+            mentions_me: m.mentions_me && !m.from_me,
         }
     }
 
@@ -64,6 +68,7 @@ impl CachedMsg {
             attachments: self.attachments.clone(),
             from_me: self.from_me,
             edited: self.edited,
+            mentions_me: self.mentions_me,
             ..Message::default()
         }
     }
@@ -88,6 +93,7 @@ impl CachedMsg {
             && self.attachments == o.attachments
             && self.from_me == o.from_me
             && self.edited == o.edited
+            && self.mentions_me == o.mentions_me
     }
 }
 
@@ -207,6 +213,7 @@ mod tests {
             attachments: vec![],
             from_me: false,
             edited: false,
+            mentions_me: false,
         }
     }
 

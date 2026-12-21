@@ -15,7 +15,7 @@ ApplicationWindow {
     readonly property bool splitActive: App.split && width >= Theme.splitBelow && !showSignIn
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
-        || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible
+        || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
         || signInState === "waiting" || signInState === "browser" || signInState === "failed"
@@ -143,6 +143,9 @@ ApplicationWindow {
     function openBookmarks() {
         bookmarksView.show()
     }
+    function openMentions() {
+        mentionsView.show()
+    }
     function markReplyLater(accountId, convId, messageId, title) {
         laterEditor.startMark(accountId, convId, messageId, title)
     }
@@ -174,6 +177,7 @@ ApplicationWindow {
         case "later": openReplyLater(); break
         case "later-add": markCurrentReplyLater(); break
         case "bookmarks": openBookmarks(); break
+        case "mentions": openMentions(); break
         case "bookmark-add":
             if (App.currentKey !== "")
                 bookmarkMessage(App.currentAccountId, App.currentConvId, "", App.currentTitle, "", "", 0)
@@ -268,6 +272,7 @@ ApplicationWindow {
         laterView.close()
         laterEditor.close()
         bookmarksView.close()
+        mentionsView.close()
         bookmarkEditor.close()
         help.close()
         calendarDialog.close()
@@ -342,6 +347,11 @@ ApplicationWindow {
         sequence: "Ctrl+Shift+B"
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: win.openBookmarks()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+M"
+        enabled: !win.showSignIn && !win.modalOpen
+        onActivated: win.openMentions()
     }
     Shortcut {
         sequence: "Ctrl+Shift+K"
@@ -458,6 +468,7 @@ ApplicationWindow {
                     onContactsRequested: win.openContacts()
                     onLaterRequested: win.openReplyLater()
                     onBookmarksRequested: win.openBookmarks()
+                    onMentionsRequested: win.openMentions()
                     onSettingsRequested: win.openSettings("general")
                 }
                 Sidebar {
@@ -601,6 +612,10 @@ ApplicationWindow {
         id: bookmarksView
         onOpenRequested: (accountId, convId, messageId) => win.openTarget(accountId, convId, messageId)
         onEditRequested: (accountId, convId, messageId, title) => bookmarkEditor.start(accountId, convId, messageId, title, "", "", 0)
+    }
+    MentionsView {
+        id: mentionsView
+        onOpenRequested: (accountId, convId, messageId) => win.openTarget(accountId, convId, messageId)
     }
     BookmarkEditor {
         id: bookmarkEditor

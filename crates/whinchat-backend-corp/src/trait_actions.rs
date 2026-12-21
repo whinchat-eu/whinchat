@@ -99,6 +99,10 @@ pub struct ActionState {
     pub edited: bool,
     pub reply_to: Option<ReplyRef>,
     pub mentions: Vec<Mention>,
+    /// The service marks the message as mentioning the account (its mention
+    /// data names the own id or a tag the account is in), never a guess from
+    /// the text.
+    pub mentions_me: bool,
 }
 
 /// Whether a property says "yes, this happened": there, not null, not
@@ -162,6 +166,7 @@ pub(crate) fn state_of(raw: &Value, view: &MessageView) -> ActionState {
         edited: view.edited,
         reply_to: view.quote.as_ref().map(reply_of),
         mentions: mentions::locate(&view.text, &found),
+        mentions_me: view.mentions_me && !view.deleted,
     }
 }
 
@@ -186,6 +191,7 @@ fn message_of(
         deleted: view.deleted,
         reply_to: state.reply_to,
         mentions: state.mentions,
+        mentions_me: state.mentions_me,
         ..Message::default()
     }
 }

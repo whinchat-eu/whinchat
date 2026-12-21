@@ -1919,3 +1919,17 @@ ai-summary-error-not-open = The conversation is not open any more.
 ai-summary-error-failed = The summary failed.
 feature-translation-models-download = Translation models (download only when you click)
 feature-summary-local-server = Summary by a model server on this computer or your own network
+
+# --- Conversations: "@ me", pins, threads, polls (docs/conversations.md) ---
+mentions-title = Mentions of you
+mentions-hint = Messages that mention you, from all accounts. The service tells who is mentioned; nothing is guessed from the text.
+mentions-empty = Nobody has mentioned you yet.
+mentions-seen = Mark as seen
+mentions-seen-in = Mark the mentions in { $title } as seen
+mentions-seen-all = Mark all as seen
+mentions-quiet = muted
+mentions-rail = Mentions of you
+mentions-rail-unseen = Mentions of you ({ $n } unseen)
+cmd-mentions-show = Show the messages that mention you
+cmd-mentions-show-keywords = at mention tagged
+shortcut-mentions = Show the messages that mention you

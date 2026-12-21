@@ -741,6 +741,18 @@ impl Cache {
             .collect()
     }
 
+    /// The newest `limit` messages of an account that mention it, newest first (the "@ me" view).
+    pub fn mentions(&self, account: &str, limit: usize) -> Vec<Message> {
+        if self.with_acct(account, false, |_, _| ()).is_none() {
+            return Vec::new();
+        }
+        self.index_read()
+            .mentions_of(account, limit)
+            .iter()
+            .map(CachedMsg::to_message)
+            .collect()
+    }
+
     /// Searches all accounts (or those of the filter). `building` tells that the
     /// index is still being filled.
     pub fn search(&self, query: &str, filters: &Filters, limit: usize) -> (Found, bool) {

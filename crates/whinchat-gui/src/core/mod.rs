@@ -15,6 +15,8 @@ pub mod cache;
 mod calendar;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
+pub mod convo;
+pub use convo::{ConvoCommand, ConvoView};
 pub mod crashreport;
 pub mod decode;
 pub mod demo;
@@ -293,6 +295,8 @@ pub enum Command {
     Focus(FocusCommand),
     /// Reply later, bookmarks, text snippets and the command palette, see [`QuickCommand`].
     Quick(QuickCommand),
+    /// The "@ me" list, pinned messages, threads and polls, see [`ConvoCommand`].
+    Convo(ConvoCommand),
     /// The panic lock, its passphrase and the tracker remover, see [`PrivacyCommand`].
     Privacy(PrivacyCommand),
     /// Scheduled messages, see [`SchedCommand`].

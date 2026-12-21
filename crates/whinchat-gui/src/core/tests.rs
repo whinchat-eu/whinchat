@@ -30,6 +30,7 @@ mod ai;
 mod cache;
 mod calendar;
 mod calendar_edit;
+mod convo;
 mod focus;
 mod keys;
 mod messaging;

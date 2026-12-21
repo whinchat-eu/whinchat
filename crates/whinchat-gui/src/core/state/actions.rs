@@ -262,6 +262,7 @@ impl State {
                     "verification": c.device_verification,
                     "maxAttachmentBytes": c.max_attachment_bytes,
                     "reactionSet": reaction_set(&s.meta.backend),
+                    "threads": c.threads, "pins": c.pins, "polls": c.polls,
                 }),
             );
         }

@@ -1919,3 +1919,17 @@ ai-summary-error-not-open = Die Unterhaltung ist nicht mehr geöffnet.
 ai-summary-error-failed = Die Zusammenfassung ist fehlgeschlagen.
 feature-translation-models-download = Übersetzungsmodelle (Download nur, wenn du klickst)
 feature-summary-local-server = Zusammenfassung durch einen Modellserver auf diesem Computer oder in deinem eigenen Netzwerk
+
+# --- Unterhaltungen: „@ mich“, Anpinnen, Threads, Umfragen (docs/conversations.md) ---
+mentions-title = Erwähnungen von dir
+mentions-hint = Nachrichten, die dich erwähnen, aus allen Konten. Der Dienst sagt, wer erwähnt ist; aus dem Text wird nichts erraten.
+mentions-empty = Dich hat noch niemand erwähnt.
+mentions-seen = Als gesehen markieren
+mentions-seen-in = Erwähnungen in { $title } als gesehen markieren
+mentions-seen-all = Alle als gesehen markieren
+mentions-quiet = stumm
+mentions-rail = Erwähnungen von dir
+mentions-rail-unseen = Erwähnungen von dir ({ $n } ungesehen)
+cmd-mentions-show = Nachrichten zeigen, die dich erwähnen
+cmd-mentions-show-keywords = at erwähnung markiert
+shortcut-mentions = Nachrichten zeigen, die dich erwähnen

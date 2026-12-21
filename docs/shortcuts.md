@@ -6,6 +6,7 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Keys | What it does |
 |---|---|
 | Ctrl+K | Command palette and quick switcher: type a few letters of a conversation, its account or its last message (fuzzy, all accounts), or of a command (settings pages, pause notifications, reply later, bookmarks, snippets, search, calendar, areas and accounts). `>` first shows commands only, `@` first direct chats only. Up and Down choose, Enter opens or runs, Esc closes. While it is open it shows the area "All"; closing it without a choice puts your area back (`docs/quick-access.md`) |
+| Ctrl+Shift+M | Open the list of messages that mention you ("@ me") |
 | Ctrl+Shift+L | Reply later: mark the open conversation, with an optional reminder |
 | Ctrl+Shift+B | Open the list of bookmarks |
 | / | In an empty composer: a list of your text snippets; Enter inserts one |

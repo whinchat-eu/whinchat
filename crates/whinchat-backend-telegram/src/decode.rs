@@ -506,6 +506,13 @@ pub fn message(
             preview: None,
         })
     };
+    // Telegram's own data: a mention entity naming the signed-in user, or the flag TDLib
+    // sets on a message that mentions the user by `@username`. Never the plain text.
+    let mentions_me = me.is_some_and(|me| {
+        mentions
+            .iter()
+            .any(|x| x.account_or_user_id.0.parse::<i64>().ok() == Some(me))
+    }) || m["contains_unread_mention"].as_bool().unwrap_or(false);
     Some(Message {
         id: MessageId(id.to_string()),
         conversation: ConversationId(chat.to_string()),
@@ -525,6 +532,8 @@ pub fn message(
         deleted: false,
         reply_to: reply,
         mentions,
+        mentions_me,
+        ..Message::default()
     })
 }
 
@@ -709,6 +718,43 @@ mod tests {
                 mine: true
             }]
         );
+    }
+
+    #[test]
+    fn a_mention_of_the_signed_in_user_is_flagged_from_service_data_only() {
+        let with = |entities: Value, flag: Option<bool>, text: &str| {
+            let mut m = json!({
+                "@type": "message", "id": 1, "chat_id": 99, "date": 1_700_000_000,
+                "sender_id": {"@type": "messageSenderUser", "user_id": 7},
+                "content": {"@type": "messageText", "text": {"@type": "formattedText",
+                    "text": text, "entities": entities}}
+            });
+            if let Some(f) = flag {
+                m["contains_unread_mention"] = json!(f);
+            }
+            message(&m, Some(1000), &names).unwrap().mentions_me
+        };
+        let by = |user: i64, len: i64| {
+            json!([{"offset": 3, "length": len, "type":
+                {"@type": "textEntityTypeMentionName", "user_id": user}}])
+        };
+        assert!(with(by(1000, 5), None, "hi @Anna"));
+        assert!(!with(by(2000, 5), None, "hi @Anna"));
+        // TDLib's own flag for a mention by `@username`.
+        assert!(with(json!([]), Some(true), "hi @anna"));
+        assert!(!with(json!([]), Some(false), "hi @anna"));
+        // The text alone is no reason.
+        assert!(!with(json!([]), None, "hi @1000 and Anna"));
+        // Hostile: a user id that is no number, an entity out of range.
+        assert!(!with(
+            json!([{"offset": 99, "length": 5, "type": {"@type": "textEntityTypeMentionName", "user_id": "x"}}]),
+            None,
+            "hi"
+        ));
+        // Without an own id only the flag counts.
+        let m = json!({"id": 1, "chat_id": 9, "content": {"@type": "messageText",
+            "text": {"text": "x", "entities": by(1000, 1)}}});
+        assert!(!message(&m, None, &names).unwrap().mentions_me);
     }
 
     #[test]

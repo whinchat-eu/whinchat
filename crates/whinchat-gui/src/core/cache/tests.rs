@@ -237,6 +237,42 @@ fn edits_and_deletes_are_mirrored_and_stay_so_after_a_restart() {
 }
 
 #[test]
+fn mentions_of_the_account_are_kept_and_listed_newest_first() {
+    let rig = Rig::new("cache-mentions");
+    let c = rig.open();
+    let mut a = msg("1", "c1", "hi @me", T0);
+    a.mentions_me = true;
+    let mut b = msg("2", "c2", "again @me", T0 + 5);
+    b.mentions_me = true;
+    let mut own = msg("3", "c1", "my own @me", T0 + 7);
+    own.mentions_me = true;
+    own.from_me = true;
+    c.store_messages("a:1", &[a, msg("4", "c1", "no mention", T0 + 6), b, own]);
+    c.store_messages("b:2", &[msg("5", "c1", "other account", T0)]);
+    let ids = |c: &Cache, acct: &str| -> Vec<String> {
+        c.mentions(acct, 10).into_iter().map(|m| m.id.0).collect()
+    };
+    assert_eq!(
+        ids(&c, "a:1"),
+        ["2", "1"],
+        "newest first, own messages never"
+    );
+    assert!(ids(&c, "b:2").is_empty());
+    assert_eq!(c.mentions("a:1", 1).len(), 1);
+    // The flag survives a restart and an edit that drops it.
+    drop(c);
+    let c = rig.open();
+    assert_eq!(ids(&c, "a:1"), ["2", "1"]);
+    let mut edited = msg("1", "c1", "hi", T0);
+    edited.edited = true;
+    c.apply_event("a:1", &Event::MessageEdited(edited));
+    assert_eq!(ids(&c, "a:1"), ["2"]);
+    // A deleted message leaves the list.
+    c.delete_message("a:1", "c2", "2");
+    assert!(ids(&c, "a:1").is_empty());
+}
+
+#[test]
 fn a_flipped_byte_is_reported_and_the_rest_stays_readable() {
     let rig = Rig::new("cache-tamper");
     let c = rig.open();
@@ -834,6 +870,7 @@ fn a_large_corpus_builds_and_answers_fast_enough() {
                 attachments: vec![],
                 from_me: false,
                 edited: false,
+                mentions_me: false,
             },
         );
     }

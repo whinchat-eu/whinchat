@@ -349,6 +349,11 @@ fn decorate(messages: &mut [Message], index: usize) {
             messages[7].edited = true;
             messages[8].text = String::new();
             messages[8].deleted = true;
+            // Someone names the account: the "@ me" view has something to show.
+            if !messages[9].from_me {
+                messages[9].text = "Could you look at the release notes before noon?".to_string();
+                messages[9].mentions_me = true;
+            }
         }
         4 => {
             messages[3].text = "@Demo Bravo can you take the notes today?".to_string();

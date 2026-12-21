@@ -160,6 +160,8 @@ pub struct Msg {
     pub reactions: Vec<Reaction>,
     pub attachments: Vec<Attachment>,
     pub mentions: Vec<Mention>,
+    /// The conversation features of the message (`state/convo.rs`).
+    pub convo: ConvoBits,
 }
 
 impl Msg {
@@ -186,6 +188,7 @@ impl Msg {
             reactions: m.reactions.clone(),
             attachments: m.attachment_info.clone(),
             mentions: m.mentions.clone(),
+            convo: ConvoBits::of(m),
             ..Self::default()
         }
     }
@@ -311,6 +314,8 @@ pub struct Applied {
 
 mod actions;
 mod ai_view;
+mod convo;
+pub use convo::ConvoBits;
 mod extras;
 mod keys;
 mod notices;
@@ -1559,9 +1564,10 @@ impl State {
         let Some(sel) = &self.selected else {
             return Vec::new();
         };
+        let counts = convo::reply_counts(&self.messages);
         self.messages
             .iter()
-            .map(|m| self.row_of(&sel.key, m))
+            .map(|m| self.row_of(&sel.key, m, &counts))
             .collect()
     }
 
@@ -1569,13 +1575,14 @@ impl State {
         let Some(p) = &self.second else {
             return Vec::new();
         };
+        let counts = convo::reply_counts(&p.messages);
         p.messages
             .iter()
-            .map(|m| self.row_of(&p.sel.key, m))
+            .map(|m| self.row_of(&p.sel.key, m, &counts))
             .collect()
     }
 
-    fn row_of(&self, conv_key: &str, m: &Msg) -> MsgRow {
+    fn row_of(&self, conv_key: &str, m: &Msg, counts: &HashMap<String, usize>) -> MsgRow {
         let (shown, pgp_json) = self.pgp_shown(m);
         let m = shown.as_ref().unwrap_or(m);
         let row = MsgRow {
@@ -1591,6 +1598,7 @@ impl State {
                 .unlocked
                 .contains(&(conv_key.to_string(), m.id.clone())),
             cached: m.cached,
+            convo_json: m.convo.json(counts.get(&m.id).copied().unwrap_or(0)),
             ..MsgRow::default()
         };
         actions::fill_row(row, m)

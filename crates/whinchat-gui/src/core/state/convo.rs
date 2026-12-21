@@ -1,0 +1,199 @@
+//! What the state knows of the conversation features: the "@ me" flag, the thread a message
+//! belongs to and polls, as they ride on the shown messages, and the lookups the hub needs
+//! for the thread panel, the pins and the "@ me" list.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+use whinchat_protocol::{Message, Poll};
+
+use super::{Msg, State, conv_key};
+
+/// The conversation features of one shown message.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConvoBits {
+    /// The service says the message mentions the account.
+    pub mentions_me: bool,
+    /// The root of the thread the message answers in (`None` for the root itself).
+    pub thread_root: Option<String>,
+    pub poll: Option<Poll>,
+}
+
+pub fn poll_json(p: &Poll) -> Value {
+    let total: u32 = p.options.iter().map(|o| o.votes).sum();
+    json!({
+        "question": p.question,
+        "multiple": p.multiple,
+        "closed": p.closed,
+        "total": total,
+        "options": p.options.iter().map(|o| json!({
+            "id": o.id, "text": o.text, "votes": o.votes, "mine": o.mine,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+impl ConvoBits {
+    pub fn of(m: &Message) -> Self {
+        Self {
+            mentions_me: m.mentions_me && !m.from_me && !m.deleted,
+            thread_root: m
+                .thread_root
+                .as_ref()
+                .map(|r| r.0.clone())
+                .filter(|r| !r.is_empty()),
+            poll: m.poll.clone().filter(|_| !m.deleted),
+        }
+    }
+
+    /// The JSON role of the row; `""` for a plain message. `replies` is how many shown
+    /// messages answer in the thread this message roots.
+    pub fn json(&self, replies: usize) -> String {
+        if !self.mentions_me && self.thread_root.is_none() && self.poll.is_none() && replies == 0 {
+            return String::new();
+        }
+        let mut v = json!({"mentionsMe": self.mentions_me, "replies": replies});
+        if let Some(r) = &self.thread_root {
+            v["threadRoot"] = json!(r);
+        }
+        if let Some(p) = &self.poll {
+            v["poll"] = poll_json(p);
+        }
+        v.to_string()
+    }
+}
+
+/// How many messages of `list` answer in the thread of each root.
+pub fn reply_counts(list: &[Msg]) -> HashMap<String, usize> {
+    let mut out: HashMap<String, usize> = HashMap::new();
+    for m in list {
+        if let Some(r) = &m.convo.thread_root {
+            *out.entry(r.clone()).or_insert(0) += 1;
+        }
+    }
+    out
+}
+
+impl State {
+    /// What the "@ me" list needs of a conversation: its title, whether it is muted, and the
+    /// area of its account. `None` when the account is gone or blocked.
+    pub fn convo_line(&self, key: &str, conversation: &str) -> Option<(String, bool, String)> {
+        let slot = self
+            .slot(key)
+            .filter(|s| s.state != super::AccState::Blocked)?;
+        let area = slot.meta.area.clone().unwrap_or_default();
+        Some(
+            slot.conversations
+                .iter()
+                .find(|c| c.id.0 == conversation)
+                .map_or((String::new(), false, area.clone()), |c| {
+                    (self.display_title(c), c.muted, area)
+                }),
+        )
+    }
+
+    /// Whether the person works in this conversation now (it is open in the focused pane).
+    pub fn convo_reading(&self, key: &str, conversation: &str) -> bool {
+        self.reading(&conv_key(key, conversation))
+    }
+
+    /// The shown messages of a conversation (either pane), oldest first.
+    pub fn convo_shown(&self, key: &str, conversation: &str) -> Option<&[Msg]> {
+        let ck = conv_key(key, conversation);
+        if self.selected.as_ref().is_some_and(|s| s.key == ck) {
+            Some(&self.messages)
+        } else {
+            self.second
+                .as_ref()
+                .filter(|p| p.sel.key == ck)
+                .map(|p| p.messages.as_slice())
+        }
+    }
+
+    /// A shown message of a conversation.
+    pub fn convo_message(&self, key: &str, conversation: &str, id: &str) -> Option<&Msg> {
+        self.convo_shown(key, conversation)?
+            .iter()
+            .find(|m| m.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use whinchat_protocol::{MessageId, PollOption};
+
+    fn poll() -> Poll {
+        Poll {
+            question: "Lunch?".into(),
+            options: vec![
+                PollOption {
+                    id: "1".into(),
+                    text: "Soup".into(),
+                    votes: 2,
+                    mine: true,
+                },
+                PollOption {
+                    id: "2".into(),
+                    text: "Salad".into(),
+                    votes: 1,
+                    mine: false,
+                },
+            ],
+            multiple: false,
+            closed: false,
+        }
+    }
+
+    #[test]
+    fn a_plain_message_has_no_json_and_the_features_show() {
+        let plain = Msg::from_message(&Message::default());
+        assert_eq!(plain.convo.json(0), "");
+        let m = Message {
+            mentions_me: true,
+            thread_root: Some(MessageId("r".into())),
+            poll: Some(poll()),
+            ..Message::default()
+        };
+        let v: Value = serde_json::from_str(&Msg::from_message(&m).convo.json(0)).unwrap();
+        assert_eq!(v["mentionsMe"], true);
+        assert_eq!(v["threadRoot"], "r");
+        assert_eq!(v["poll"]["total"], 3);
+        assert_eq!(v["poll"]["options"][0]["mine"], true);
+        // A root shows how many answers it has.
+        let v: Value = serde_json::from_str(&plain.convo.json(3)).unwrap();
+        assert_eq!(v["replies"], 3);
+    }
+
+    #[test]
+    fn own_and_deleted_messages_never_mention_me_and_an_empty_root_is_none() {
+        let own = Message {
+            mentions_me: true,
+            from_me: true,
+            ..Message::default()
+        };
+        assert!(!Msg::from_message(&own).convo.mentions_me);
+        let gone = Message {
+            mentions_me: true,
+            deleted: true,
+            poll: Some(poll()),
+            thread_root: Some(MessageId(String::new())),
+            ..Message::default()
+        };
+        let b = Msg::from_message(&gone).convo;
+        assert!(!b.mentions_me && b.poll.is_none() && b.thread_root.is_none());
+    }
+
+    #[test]
+    fn replies_are_counted_per_root() {
+        let reply = |root: &str| Msg {
+            convo: ConvoBits {
+                thread_root: Some(root.into()),
+                ..ConvoBits::default()
+            },
+            ..Msg::default()
+        };
+        let list = [reply("a"), reply("a"), reply("b"), Msg::default()];
+        let c = reply_counts(&list);
+        assert_eq!((c["a"], c["b"], c.len()), (2, 1, 2));
+    }
+}

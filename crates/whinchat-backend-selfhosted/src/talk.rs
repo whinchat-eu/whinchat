@@ -285,6 +285,9 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
     } = render_full(m);
     let deleted = m.is_deleted();
     let is_user = m.actor_type == "users";
+    // Talk names the mentioned user in the message parameters: only an id there counts.
+    let mentions_me =
+        !deleted && !me.is_empty() && mentions.iter().any(|x| x.account_or_user_id.0 == me);
     Message {
         id: MessageId(m.id.to_string()),
         conversation: ConversationId(if m.token.is_empty() { token } else { &m.token }.to_string()),
@@ -303,6 +306,8 @@ pub fn message_from(m: &ChatMessage, token: &str, me: &str) -> Message {
         deleted,
         reply_to: reply_of(m),
         mentions: if deleted { Vec::new() } else { mentions },
+        mentions_me,
+        ..Message::default()
     }
 }
 
@@ -429,6 +434,33 @@ mod tests {
             }
         }));
         assert_eq!(render(&m).0, "Hi @Demo Bob, see @Demo Room!");
+    }
+
+    #[test]
+    fn a_mention_of_the_own_user_is_flagged_and_nothing_else() {
+        let body = |me_id: &str, text: &str| {
+            msg(json!({
+                "id": 7, "message": text, "actorType": "users", "actorId": "bob",
+                "messageParameters": {
+                    "mention-user1": {"type": "user", "id": me_id, "name": "Demo Alice"},
+                    "mention-call1": {"type": "call", "id": "alice", "name": "Demo Room"}
+                }
+            }))
+        };
+        let hit = message_from(&body("alice", "Hi {mention-user1}"), "t", "alice");
+        assert!(hit.mentions_me);
+        // Somebody else is mentioned.
+        assert!(!message_from(&body("carol", "Hi {mention-user1}"), "t", "alice").mentions_me);
+        // The plain text names the account, the parameters do not: no guess.
+        assert!(!message_from(&body("carol", "Hi @alice"), "t", "alice").mentions_me);
+        // A room mention with the own id is no mention of the person.
+        assert!(!message_from(&body("carol", "Hi {mention-call1}"), "t", "alice").mentions_me);
+        // Unknown own id.
+        assert!(!message_from(&body("alice", "Hi {mention-user1}"), "t", "").mentions_me);
+        // A deleted message has no mentions.
+        let mut gone = body("alice", "Hi {mention-user1}");
+        gone.message_type = "comment_deleted".into();
+        assert!(!message_from(&gone, "t", "alice").mentions_me);
     }
 
     #[test]

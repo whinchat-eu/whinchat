@@ -1920,3 +1920,17 @@ ai-summary-error-not-open = La conversation n'est plus ouverte.
 ai-summary-error-failed = Le résumé a échoué.
 feature-translation-models-download = Modèles de traduction (téléchargement uniquement quand tu cliques)
 feature-summary-local-server = Résumé par un serveur de modèle sur cet ordinateur ou ton réseau
+
+# --- Conversations : « @ moi », épingles, fils, sondages (docs/conversations.md) ---
+mentions-title = Mentions de toi
+mentions-hint = Les messages qui te mentionnent, de tous les comptes. Le service dit qui est mentionné ; rien n’est deviné à partir du texte.
+mentions-empty = Personne ne t’a encore mentionné.
+mentions-seen = Marquer comme vu
+mentions-seen-in = Marquer comme vues les mentions dans { $title }
+mentions-seen-all = Tout marquer comme vu
+mentions-quiet = en sourdine
+mentions-rail = Mentions de toi
+mentions-rail-unseen = Mentions de toi ({ $n } non vues)
+cmd-mentions-show = Afficher les messages qui te mentionnent
+cmd-mentions-show-keywords = arobase mention
+shortcut-mentions = Afficher les messages qui te mentionnent
