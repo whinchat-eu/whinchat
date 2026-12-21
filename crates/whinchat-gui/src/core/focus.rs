@@ -423,7 +423,7 @@ impl FocusPrefs {
         })
     }
 
-    fn covers(profile: &Profile, now_ms: i64, offset_secs: i32) -> bool {
+    pub(crate) fn covers(profile: &Profile, now_ms: i64, offset_secs: i32) -> bool {
         let (day, minute) = local_parts(now_ms, offset_secs);
         profile.schedule.iter().any(|r| r.covers(day, minute))
     }

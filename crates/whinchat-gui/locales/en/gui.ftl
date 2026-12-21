@@ -1599,6 +1599,7 @@ sched-error-too-long = The message is too long to schedule.
 sched-error-too-many-files = Too many files. A scheduled message takes up to 10.
 sched-error-account = This account is not available right now.
 sched-error-no-attachments = This account cannot take files.
+sched-error-pgp-files = This conversation is set to OpenPGP. Files cannot be sent in it, so nothing was scheduled.
 sched-error-not-file = One of the chosen files cannot be read. Choose regular files.
 sched-error-too-big = A file is larger than this account takes, or larger than 100 MiB.
 sched-error-total = The scheduled files together are too large. Delete some scheduled messages first.

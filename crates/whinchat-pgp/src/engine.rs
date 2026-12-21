@@ -679,6 +679,11 @@ pub fn decrypt(env: &Env, armored: &str) -> Outcome {
         return Outcome::Invalid;
     }
     let helper = d.into_helper();
+    // A message that was only signed (or plain) is read by the same decryptor; it is not an
+    // encrypted message, and it must not be shown as one.
+    if helper.used.is_none() {
+        return Outcome::Invalid;
+    }
     let Ok(text) = String::from_utf8(std::mem::take(&mut *buf)) else {
         return Outcome::NotText;
     };

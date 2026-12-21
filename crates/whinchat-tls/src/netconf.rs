@@ -269,7 +269,11 @@ impl NetConf {
             options.insert(OPT_EXTRA_CA.into(), list.join(","));
         }
         match &self.proxy {
-            ProxyMode::System | ProxyMode::Blocked => {}
+            ProxyMode::System => {}
+            // A value that no proxy check accepts: `from_options` reads it back as blocked.
+            ProxyMode::Blocked => {
+                options.insert(OPT_PROXY.into(), "blocked".into());
+            }
             ProxyMode::Direct => {
                 options.insert(OPT_PROXY.into(), "direct".into());
             }

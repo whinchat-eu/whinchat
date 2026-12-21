@@ -2099,13 +2099,15 @@ impl Inner {
                     // The check is off again; nothing may write its state back.
                     *lock(&io.update_stored) = Stored::default();
                     io.update_dirty.store(false, Ordering::SeqCst);
-                    io.notify_reload(&defaults);
+                    // What the organisation fixes stays fixed after a wipe, too.
+                    let shown = policy::shown(&io.policy, &defaults);
+                    io.notify_reload(&shown);
                     io.net_forget();
                     io.ai_wipe();
                     io.reset_link_previews();
                     io.reset_crash_reports();
                     io.update(|s| {
-                        s.reset(&defaults);
+                        s.reset(&shown);
                         if wiped.is_err() {
                             s.set_error(ErrorKind::Service);
                         }

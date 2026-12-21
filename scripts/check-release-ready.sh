@@ -117,7 +117,7 @@ if [ -f packaging/release-signing-key.pub ] && ! grep -qvE '^[[:space:]]*(#|$)' 
     [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"
 elif [ -f packaging/release-signing-key.pub ] && command -v gpg >/dev/null; then
     fpr=$(gpg --batch --show-keys --with-colons packaging/release-signing-key.pub 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
-    if [ -n "$fpr" ] && grep -q "$fpr" SECURITY.md README.md docs/releasing.md; then
+    if [ -n "$fpr" ] && grep -q "$fpr" SECURITY.md && grep -q "$fpr" README.md && grep -q "$fpr" docs/releasing.md; then
         ok "the fingerprint of the signing key ($fpr) is in SECURITY.md, README.md and docs/releasing.md"
     else
         err "the fingerprint of packaging/release-signing-key.pub (${fpr:-unreadable}) is not in SECURITY.md, README.md and docs/releasing.md"

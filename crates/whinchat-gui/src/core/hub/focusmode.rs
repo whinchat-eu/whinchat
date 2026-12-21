@@ -173,7 +173,10 @@ impl Inner {
                 previous,
                 ending: false,
             });
-            prefs.suppressed.clear();
+            // Only starting the suppressed profile itself lifts the suppression.
+            if prefs.suppressed == id {
+                prefs.suppressed.clear();
+            }
             let mut results = lock(&self.focus.results);
             results.clear();
             for key in &go {
@@ -201,17 +204,22 @@ impl Inner {
         self.focus_work();
     }
 
-    fn focus_end(self: &Arc<Self>, by_hand: bool) {
+    fn focus_end(self: &Arc<Self>) {
+        let (now, offset) = self.now_and_offset();
         {
             let mut prefs = lock(&self.focus.prefs);
             let Some(a) = prefs.active.as_mut() else {
                 return;
             };
             let id = a.profile.clone();
-            let by_schedule = a.by_schedule;
             a.ending = true;
             a.pending.clear();
-            if by_hand && by_schedule {
+            // A profile whose plan still covers now is not started again by the timer, however it
+            // ended (by hand, by its own end time, or by a plan that was edited).
+            if prefs
+                .profile(&id)
+                .is_some_and(|p| FocusPrefs::covers(p, now, offset))
+            {
                 prefs.suppressed = id;
             }
             lock(&self.focus.results).clear();
@@ -226,7 +234,7 @@ impl Inner {
         let due = lock(&self.focus.prefs).due(now, offset);
         match due {
             Due::Start(id) => self.focus_start(&id, 0, true),
-            Due::End => self.focus_end(false),
+            Due::End => self.focus_end(),
             Due::ClearSuppressed => {
                 lock(&self.focus.prefs).suppressed.clear();
                 self.focus_save();
@@ -401,7 +409,7 @@ impl Inner {
                     self.focus_start(&id, minutes, false);
                 }
             }
-            FocusCommand::End => self.focus_end(true),
+            FocusCommand::End => self.focus_end(),
             FocusCommand::Save(json) => self.focus_save_profile(&json),
             FocusCommand::Delete(id) => {
                 let was_on = lock(&self.focus.prefs)
@@ -409,7 +417,7 @@ impl Inner {
                     .as_ref()
                     .is_some_and(|a| a.profile == id && !a.ending);
                 if was_on {
-                    self.focus_end(true);
+                    self.focus_end();
                 }
                 lock(&self.focus.prefs).remove(&id);
                 self.focus_save();

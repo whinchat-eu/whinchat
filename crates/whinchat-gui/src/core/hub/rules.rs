@@ -88,12 +88,21 @@ impl RulesHub {
         if let Some(p) = path.as_deref()
             && p.exists()
         {
-            let text = fsutil::read_bounded(p, MAX_JSON_BYTES as u64 + 1024);
-            if let Some((Ok(parsed), t)) = text.as_deref().map(|t| (parse(t), t)) {
-                data.rules = parsed.rules;
-                if let Ok(v) = serde_json::from_str::<Value>(t) {
-                    data.routes = routes_from_value(&v);
+            // The file holds the rules and the routes; only the rules count against their limit.
+            let text = fsutil::read_bounded(p, 4 * MAX_JSON_BYTES as u64);
+            let value = text
+                .as_deref()
+                .and_then(|t| serde_json::from_str::<Value>(t).ok());
+            let rules_only = value.as_ref().map(|v| {
+                let mut v = v.clone();
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("routes");
                 }
+                v.to_string()
+            });
+            if let Some((Ok(parsed), Some(v))) = rules_only.as_deref().map(|t| (parse(t), &value)) {
+                data.rules = parsed.rules;
+                data.routes = routes_from_value(v);
             } else {
                 // Moved aside, not deleted: the person's rules are not ours to destroy.
                 let mut aside = p.as_os_str().to_owned();
@@ -232,7 +241,7 @@ impl Inner {
     }
 
     /// The action `bookmark`: the quick-access bookmarks take a reference to the message.
-    fn rules_bookmark(&self, incoming: &Incoming) {
+    fn rules_bookmark(self: &Arc<Self>, incoming: &Incoming) {
         self.quick_bookmark_by_rule(incoming);
     }
 
@@ -318,7 +327,7 @@ impl Inner {
             let r = match d.rules.list.iter().position(|x| x.id == rule.id) {
                 Some(at) => {
                     d.rules.list[at] = rule;
-                    Ok(at + 1)
+                    Ok(d.rules.list.len())
                 }
                 None if d.rules.list.len() >= rules::MAX_RULES => Err(ParseError::TooMany),
                 None => {
@@ -328,6 +337,7 @@ impl Inner {
             };
             if r.is_ok() {
                 self.rules.save(&d);
+                d.rejected = false;
             }
             d.status_json = status("save", r, &[]);
         }

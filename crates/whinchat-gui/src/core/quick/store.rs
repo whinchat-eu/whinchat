@@ -253,6 +253,15 @@ impl QuickStore {
         let Some(key) = inner.key.clone() else { return };
         if inner.data.is_empty() {
             let _ = std::fs::remove_file(path);
+            // The removal counts as a write: a copy of the last file must not come back as "newer".
+            inner.generation += 1;
+            let _ = keys.store(
+                KEY_NAME,
+                &KeyRecord {
+                    key,
+                    counter: inner.generation,
+                },
+            );
             inner.dirty = false;
             inner.status = Status::Stored;
             return;

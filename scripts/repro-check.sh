@@ -70,8 +70,9 @@ build() { # name dir
     )
 }
 start=$SECONDS
-build a "$WORK/a"
-build b "$WORK/bbbb"
+# A build that does not run is "could not run" (2), not "not reproducible".
+build a "$WORK/a" || { echo "the first build failed" >&2; exit 2; }
+build b "$WORK/bbbb" || { echo "the second build failed" >&2; exit 2; }
 echo "both builds took $((SECONDS - start)) s"
 
 status=0

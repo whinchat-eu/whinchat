@@ -180,13 +180,34 @@ impl Cache {
             return self.abort_prepare(&accounts, RotateError::Failed);
         }
         // 3. commit
-        for ((name, i), (key, seq)) in ready.iter().zip(fresh) {
-            budget.step()?;
-            if !self.commit_account(name, &key, seq, budget)? {
-                // Cannot happen after a verified prepare; the journal stays and the next
-                // start finishes or reports. The cache stays closed until then.
-                self.0.rotation_pending.store(true, Ordering::SeqCst);
-                return Err(RotateError::Failed);
+        for (k, ((name, i), (key, seq))) in ready.iter().zip(fresh).enumerate() {
+            // An account whose commit did not finish (or did not start) must not go on with its
+            // old key and store: its directory may already hold the new log. The accounts from
+            // here on are closed; the next start finishes the journal.
+            macro_rules! close_rest {
+                () => {
+                    for (_, j) in &ready[k..] {
+                        guards[*j].slot = Slot::Idle;
+                    }
+                };
+            }
+            if let Err(e) = budget.step() {
+                close_rest!();
+                return Err(e);
+            }
+            match self.commit_account(name, &key, seq, budget) {
+                Ok(true) => {}
+                Ok(false) => {
+                    // Cannot happen after a verified prepare; the journal stays and the next
+                    // start finishes or reports. The cache stays closed until then.
+                    close_rest!();
+                    self.0.rotation_pending.store(true, Ordering::SeqCst);
+                    return Err(RotateError::Failed);
+                }
+                Err(e) => {
+                    close_rest!();
+                    return Err(e);
+                }
             }
             let dir = self.dir_of(name).ok_or(RotateError::Failed)?;
             let reopened = AccountStore::open(&dir, name, key.clone(), &mut |_| {});

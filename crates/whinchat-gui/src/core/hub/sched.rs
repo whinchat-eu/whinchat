@@ -277,6 +277,12 @@ impl Inner {
         if !a.files.is_empty() && (!t.caps.attachments || limit == 0) {
             return fail("sched-error-no-attachments");
         }
+        // Files are not encrypted by OpenPGP, so a conversation that is meant to be does not take
+        // them: the text would go out and the files could not follow.
+        let conv = crate::core::state::conv_key(&a.account, &a.conversation);
+        if !a.files.is_empty() && self.pgp.plan(&conv) != crate::core::pgp::Plan::Plain {
+            return fail("sched-error-pgp-files");
+        }
         let Some(paths) = a
             .files
             .iter()
@@ -539,8 +545,10 @@ impl Inner {
         }
         let t = match self.sched_target(&item.account, &item.conversation) {
             Found::Ok(t) => t,
-            Found::Gone => return self.sched_stop(id, Phase::Cannot, "account", &item).await,
-            Found::NotYet => return,
+            // A removed account marked its items already (`sched_account_gone`). Unknown here
+            // means the account is still being brought up after the start: the item stays due
+            // and goes out when the account is there, or becomes "missed" after the grace time.
+            Found::Gone | Found::NotYet => return,
         };
         // Wait for the connection (within the grace window the item stays due).
         if !self.read(|s| s.is_connected(&item.account)) {
@@ -620,6 +628,13 @@ impl Inner {
         let has_text = !item.text.trim().is_empty();
         let mut part = item.progress;
         let parts = item.parts();
+        // Nothing goes out when the files could not follow the text.
+        if !item.files.is_empty() && item.progress == 0 {
+            let key = crate::core::state::conv_key(&item.account, &item.conversation);
+            if self.pgp.plan(&key) != crate::core::pgp::Plan::Plain {
+                return Err(RunError::Pgp);
+            }
+        }
         if parts > item.progress && has_text && item.progress == 0 {
             self.wait_for_process(&item.account)
                 .await
@@ -807,7 +822,8 @@ impl Inner {
             if i.needs_decision(now) && i.progress < i.parts() {
                 missed.push(v.clone());
             }
-            if !matches!(i.phase, Phase::Cannot) {
+            // The composer mark counts what is still to go out, not what failed or was missed.
+            if i.phase == Phase::Waiting && !i.missed(now) {
                 let e = by_conv
                     .entry(key)
                     .or_insert_with(|| json!({"count": 0, "nextMs": i.due_ms}));

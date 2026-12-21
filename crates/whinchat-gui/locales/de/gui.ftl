@@ -1599,6 +1599,7 @@ sched-error-too-long = Die Nachricht ist zum Planen zu lang.
 sched-error-too-many-files = Zu viele Dateien. Eine geplante Nachricht nimmt bis zu 10 auf.
 sched-error-account = Dieses Konto ist gerade nicht verfügbar.
 sched-error-no-attachments = Dieses Konto kann keine Dateien aufnehmen.
+sched-error-pgp-files = Diese Unterhaltung ist auf OpenPGP gestellt. Dateien lassen sich darin nicht senden, deshalb wurde nichts eingeplant.
 sched-error-not-file = Eine der gewählten Dateien lässt sich nicht lesen. Wähle normale Dateien.
 sched-error-too-big = Eine Datei ist größer, als dieses Konto annimmt, oder größer als 100 MiB.
 sched-error-total = Die geplanten Dateien sind zusammen zu groß. Lösche zuerst einige geplante Nachrichten.

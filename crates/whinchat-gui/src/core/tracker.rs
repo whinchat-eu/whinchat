@@ -229,10 +229,11 @@ fn unwrap_target(p: &Parts<'_>) -> Option<String> {
     if names.is_empty() {
         return None;
     }
-    // The first parameter of a known name decides; a second one is never tried.
+    // The first parameter of a known name that has a value decides (Google sends an empty `q=`
+    // before the `url=`); a second one with a value is never tried.
     let value = p.query?.split('&').find_map(|piece| {
         let (k, v) = piece.split_once('=')?;
-        names.contains(&name_of(k).as_str()).then_some(v)
+        (!v.is_empty() && names.contains(&name_of(k).as_str())).then_some(v)
     })?;
     let target = decode_strict(value)?;
     // Not the wrapper again as a way to grow, and nothing the interface would not link.
@@ -445,6 +446,8 @@ mod tests {
             ),
             format!("https://l.facebook.com/l.php?u={enc}&h=AT0abc"),
             format!("https://www.google.com/url?sa=t&q={enc}&usg=abc"),
+            // Google's own links carry an empty `q=` before the `url=`.
+            format!("https://www.google.com/url?sa=t&rct=j&q=&esrc=s&url={enc}&usg=abc"),
             format!("https://l.instagram.com/?u={enc}&e=abc"),
             format!("https://www.youtube.com/redirect?event=video&q={enc}&redir_token=abc"),
         ] {

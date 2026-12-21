@@ -125,7 +125,7 @@ Item {
                     }
                     Txt {
                         objectName: "retentionLimit"
-                        visible: (root.cache.retentions || []).length > 0 && root.cache.retentions.length < 5
+                        visible: (root.cache.retentions || []).length > 0 && root.cache.retentions.length < 8
                         text: App.tr("cache-policy-limit", App.revision)
                         color: Theme.muted
                         font.pixelSize: Theme.fontSmall

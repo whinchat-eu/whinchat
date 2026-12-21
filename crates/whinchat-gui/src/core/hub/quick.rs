@@ -678,12 +678,15 @@ impl Inner {
 
     /// The rule action `bookmark`: a reference to the message (no copy of its text), tagged
     /// `rules`. A bookmark the person made of the same message stays as it is.
-    pub(super) fn quick_bookmark_by_rule(&self, incoming: &crate::core::notify::Incoming) {
+    pub(super) fn quick_bookmark_by_rule(
+        self: &Arc<Self>,
+        incoming: &crate::core::notify::Incoming,
+    ) {
         if incoming.id.is_empty() {
             return;
         }
         let (now, _) = self.notify_clock();
-        self.quick.store.edit(|d| {
+        let added = self.quick.store.edit(|d| {
             if d.bookmark_of(
                 &incoming.account,
                 &incoming.conversation,
@@ -691,11 +694,11 @@ impl Inner {
             )
             .is_some()
             {
-                return ((), false);
+                return (false, false);
             }
             // A chatty sender cannot fill the whole list through a rule.
             if d.bookmarks.iter().filter(|b| b.tag == "rules").count() >= MAX_RULE_BOOKMARKS {
-                return ((), false);
+                return (false, false);
             }
             let r = d.bookmark_add(
                 &new_id(),
@@ -709,8 +712,11 @@ impl Inner {
                 0,
                 now,
             );
-            ((), r.is_ok())
+            (r.is_ok(), r.is_ok())
         });
+        if added {
+            self.quick_changed();
+        }
     }
 
     /// The bookmarks that match, as JSON (newest first).

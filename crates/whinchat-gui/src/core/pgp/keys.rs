@@ -256,7 +256,10 @@ impl Pgp {
                     }
                 }
                 if changed {
-                    c.recipients.dedup();
+                    {
+                        let mut seen = std::collections::HashSet::new();
+                        c.recipients.retain(|r| seen.insert(r.clone()));
+                    }
                 }
             }
             Self::persist(&mut g);

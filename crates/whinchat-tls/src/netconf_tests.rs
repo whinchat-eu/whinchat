@@ -144,6 +144,14 @@ fn options_round_trip_and_never_carry_credentials() {
     }
     .to_options(&mut opts);
     assert_eq!(NetConf::from_options(&opts).proxy, ProxyMode::Direct);
+    // A blocked setting stays blocked in the host, it does not turn into the system proxy.
+    let mut opts = BTreeMap::new();
+    NetConf {
+        extra_roots: vec![],
+        proxy: ProxyMode::Blocked,
+    }
+    .to_options(&mut opts);
+    assert_eq!(NetConf::from_options(&opts).proxy, ProxyMode::Blocked);
     assert_eq!(NetConf::from_options(&BTreeMap::new()), NetConf::default());
 }
 

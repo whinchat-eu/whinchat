@@ -1600,6 +1600,7 @@ sched-error-too-long = Le message est trop long pour être planifié.
 sched-error-too-many-files = Trop de fichiers. Un message planifié en accepte 10 au plus.
 sched-error-account = Ce compte n'est pas disponible pour le moment.
 sched-error-no-attachments = Ce compte ne peut pas recevoir de fichiers.
+sched-error-pgp-files = Cette conversation est réglée sur OpenPGP. Les fichiers ne peuvent pas y être envoyés, rien n’a donc été planifié.
 sched-error-not-file = Un des fichiers choisis est illisible. Choisissez des fichiers ordinaires.
 sched-error-too-big = Un fichier dépasse ce que ce compte accepte, ou 100 Mio.
 sched-error-total = Les fichiers planifiés sont trop volumineux ensemble. Supprimez d'abord quelques messages planifiés.

@@ -213,7 +213,8 @@ impl ContactStore {
             return false;
         }
         // 2. The file under the new key (nothing to rewrite for an empty book or an unreadable file).
-        if inner.status == Status::Stored && !inner.book.is_empty() {
+        // (After a write that failed the old file is still under the old key: it is rewritten.)
+        if matches!(inner.status, Status::Stored | Status::Memory) && !inner.book.is_empty() {
             let plain = Zeroizing::new(inner.book.to_vec());
             let written = seal(&fresh, &plain)
                 .is_some_and(|bytes| fsutil::write_private_atomic(path, &bytes).is_ok());
@@ -222,6 +223,7 @@ impl ContactStore {
                 return false;
             }
             inner.book.dirty = false;
+            inner.status = Status::Stored;
         }
         inner.key = Some(fresh);
         // 3. The new key takes the place of the old one; if this fails the second entry stays

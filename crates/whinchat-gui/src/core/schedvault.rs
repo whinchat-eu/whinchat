@@ -567,8 +567,10 @@ impl Scheduled {
             return true;
         }
         let Some(key) = self.key_of(&mut inner) else {
+            // No key store: the texts stay in memory (as without a place to store); only an
+            // item with files needs the disk, and that one cannot be kept.
             inner.status = Status::Memory;
-            return false;
+            return inner.items.iter().all(|i| i.files.is_empty());
         };
         if inner.items.is_empty() {
             let _ = std::fs::remove_file(path);
@@ -598,9 +600,8 @@ impl Scheduled {
             // File first, then the counter: a crash in between leaves the file ahead of the
             // keyring, which is fine; the other order would discard a good file.
             let _ = keys.store(KEY_NAME, &KeyRecord { key, counter });
-            if inner.status != Status::RolledBack {
-                inner.status = Status::Stored;
-            }
+            // A newer file is on disk now; the rollback (an older copy) is over.
+            inner.status = Status::Stored;
             true
         } else {
             inner.status = Status::Memory;

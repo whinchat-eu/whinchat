@@ -111,7 +111,8 @@ fn proxy_for(host: &str) -> Result<Option<url::Url>> {
             .or_else(|| std::env::var(b).ok())
             .filter(|v| !v.is_empty())
     };
-    let Some(text) = var("HTTPS_PROXY", "https_proxy") else {
+    let Some(text) = var("HTTPS_PROXY", "https_proxy").or_else(|| var("ALL_PROXY", "all_proxy"))
+    else {
         return Ok(None);
     };
     let no_proxy = var("NO_PROXY", "no_proxy").unwrap_or_default();
@@ -155,7 +156,17 @@ fn percent_decode(s: &str) -> String {
 async fn connect_via(proxy: &url::Url, host: &str, port: u16) -> Result<tokio::net::TcpStream> {
     use base64::Engine as _;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let ph = proxy.host_str().context("the proxy setting has no host")?;
+    // The request below goes in the clear (with the credentials, if any): a proxy that wants
+    // TLS for itself is refused rather than sent a password it could not read.
+    if proxy.scheme() != "http" {
+        anyhow::bail!("this channel supports only an http:// proxy");
+    }
+    let ph = match proxy.host().context("the proxy setting has no host")? {
+        url::Host::Domain(d) => d.to_string(),
+        url::Host::Ipv4(a) => a.to_string(),
+        url::Host::Ipv6(a) => a.to_string(),
+    };
+    let ph = ph.as_str();
     let pp = proxy.port_or_known_default().unwrap_or(80);
     let mut tcp = tokio::net::TcpStream::connect((ph, pp))
         .await

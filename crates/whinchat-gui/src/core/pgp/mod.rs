@@ -186,6 +186,9 @@ pub(crate) struct Shared {
     known: HashSet<String>,
     /// The lock took the key list out of memory (it is on disk); otherwise it was kept.
     wiped: bool,
+    /// The lock came while it was not known which conversations are meant to be encrypted (the
+    /// list was not readable): nothing is sent in the clear until it is lifted.
+    refuse_all: bool,
 }
 
 /// A host that was contacted, for the traffic log: `(host, feature, bytes out, bytes in)`.
@@ -263,6 +266,7 @@ impl Pgp {
                 locked: false,
                 known: HashSet::new(),
                 wiped: false,
+                refuse_all: false,
             }),
             enabled: AtomicBool::new(enabled),
             net_forbidden: AtomicBool::new(false),
@@ -348,6 +352,11 @@ impl Pgp {
             let mut g = self.lock();
             Self::forget(&mut g);
             if !g.locked {
+                g.refuse_all = g.store.is_blocked()
+                    || matches!(
+                        g.status,
+                        store::Status::Unreadable | store::Status::RolledBack
+                    );
                 g.known = g
                     .file
                     .conv
@@ -358,7 +367,10 @@ impl Pgp {
             }
             // Without a stored file (no keyring) the keys exist nowhere else: wiping them would
             // lose them for good, so they stay in memory behind the lock screen.
-            g.wiped = g.store.persistent();
+            // A list may leave the memory when the file holds it (or the file was never read, so
+            // memory holds nothing of it); one that could not be written exists nowhere else.
+            g.wiped =
+                g.store.persistent() && (g.store.is_blocked() || g.status == store::Status::Stored);
             if g.wiped {
                 g.file.ring.wipe();
                 g.file = File::new();
@@ -384,6 +396,7 @@ impl Pgp {
                 g.status = status;
             }
             g.wiped = false;
+            g.refuse_all = false;
             g.locked = false;
         }
         self.changed();

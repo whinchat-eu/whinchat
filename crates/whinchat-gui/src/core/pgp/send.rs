@@ -12,6 +12,8 @@ use whinchat_pgp::engine::{self, Env, Secrets, Signature};
 use whinchat_pgp::keyring::OwnKind;
 use zeroize::Zeroizing;
 
+use std::sync::atomic::Ordering;
+
 use super::keys::code;
 use super::{Entry, Pgp, Prompt, Snapshot, hash_of};
 
@@ -95,13 +97,22 @@ impl Pgp {
     /// conversation is meant to be encrypted (the panic lock took the key list, the keyring did
     /// not answer, the file did not open), the text is never sent in the clear.
     pub fn plan(&self, conv: &str) -> Plan {
-        let g = self.lock();
+        let mut g = self.lock();
         if g.locked {
-            return if g.known.contains(conv) {
+            return if g.refuse_all || g.known.contains(conv) {
                 Plan::Refuse
             } else {
                 Plan::Plain
             };
+        }
+        // A keyring that did not answer at the start may answer now.
+        if g.store.is_blocked() {
+            let (file, status) = g.store.reload();
+            if !g.store.is_blocked() {
+                self.enabled.store(file.config.enabled, Ordering::Relaxed);
+                g.file = file;
+                g.status = status;
+            }
         }
         if g.store.is_blocked()
             || matches!(

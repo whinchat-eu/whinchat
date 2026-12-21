@@ -283,6 +283,10 @@ impl Drafts {
             return Err(RotateError::NotStored);
         };
         let mut inner = lock(&self.inner);
+        // A file that was not read (or a lock) must not be sealed over with what is in memory.
+        if inner.locked || inner.blocked {
+            return Err(RotateError::Failed);
+        }
         let fresh = DataKey::generate().ok_or(RotateError::Failed)?;
         let counter = inner.counter.saturating_add(1);
         let record = KeyRecord {

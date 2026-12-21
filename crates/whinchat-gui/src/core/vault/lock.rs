@@ -11,6 +11,11 @@ impl Drafts {
     pub fn lock_keys(&self) {
         self.flush();
         let mut inner = lock(&self.inner);
+        // Drafts that could not be written (no keyring, a full disk, an unread file) stay in
+        // memory: wiping them would lose what the person typed.
+        if inner.dirty {
+            return;
+        }
         inner.locked = true;
         for d in inner.drafts.values_mut() {
             d.text.zeroize();

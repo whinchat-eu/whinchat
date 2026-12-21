@@ -571,9 +571,7 @@ impl Inner {
             }
             AiCommand::CancelDownload(id) => return self.ai_cancel_download(&id),
             AiCommand::CancelSummary | AiCommand::CloseSummary => {
-                if let Some(t) = lock(&self.ai.summary_task).take() {
-                    t.abort();
-                }
+                self.ai_abort_summary();
                 lock(&self.ai.run).summary = Sum::default();
                 return (self.on_change)();
             }
@@ -598,7 +596,9 @@ impl Inner {
             AiCommand::SetTarget(t) => {
                 if t.is_empty() || registry::language_code(&t) {
                     lock(&self.ai.settings).target = t;
-                    // The shown translations are into the old language.
+                    // The shown translations are into the old language, and the ones that are
+                    // still running would arrive in it.
+                    self.ai.generation.fetch_add(1, Ordering::SeqCst);
                     let mut run = lock(&self.ai.run);
                     run.translations.clear();
                     run.order.clear();
@@ -644,6 +644,7 @@ impl Inner {
             AiCommand::SetSummaryEnabled(on) => {
                 lock(&self.ai.settings).summary_enabled = on;
                 if !on {
+                    self.ai_abort_summary();
                     lock(&self.ai.run).summary = Sum::default();
                 }
                 self.ai_changed();
@@ -665,6 +666,7 @@ impl Inner {
                         .collect();
                 }
                 // A prepared summary was for the old address.
+                self.ai_abort_summary();
                 lock(&self.ai.run).summary = Sum::default();
                 self.ai_changed();
             }
@@ -717,6 +719,13 @@ impl Inner {
     }
 
     // ---- translation ----
+
+    /// Stops a summary that is running (its answer would overwrite the state that came after).
+    fn ai_abort_summary(&self) {
+        if let Some(t) = lock(&self.ai.summary_task).take() {
+            t.abort();
+        }
+    }
 
     fn ai_set_tr(&self, key: &str, t: Tr, generation: u64) {
         if self.ai.generation.load(Ordering::SeqCst) != generation {
@@ -786,7 +795,24 @@ impl Inner {
         let inner = self.clone();
         self.spawn(async move {
             let t = inner.ai_do_translate(&text, &source, &target).await;
-            inner.ai_set_tr(&key, t, generation);
+            // An automatic translation says nothing when there is nothing to show: a message in
+            // the target language, one too short to tell, or no model yet.
+            let quiet = auto
+                && matches!(
+                    t,
+                    Tr::NeedsSource(_) | Tr::Error("same-language" | "no-model" | "not-installed")
+                );
+            if quiet {
+                if inner.ai.generation.load(Ordering::SeqCst) == generation {
+                    let mut run = lock(&inner.ai.run);
+                    run.translations.remove(&key);
+                    run.order.retain(|k| *k != key);
+                    drop(run);
+                    (inner.on_change)();
+                }
+            } else {
+                inner.ai_set_tr(&key, t, generation);
+            }
         });
     }
 
@@ -816,10 +842,23 @@ impl Inner {
         if from == target {
             return Tr::Error("same-language");
         }
-        let Some(model) = self.ai.registry.for_pair(&from, target).cloned() else {
+        let Some(store) = &self.ai.store else {
             return Tr::Error("no-model");
         };
-        let Some(store) = &self.ai.store else {
+        // The newest entry of the pair that is installed (a newer one in the registry must not
+        // hide the model that is on disk); else the newest, to say "not installed".
+        let Some(model) = self
+            .ai
+            .registry
+            .models
+            .iter()
+            .rev()
+            .find(|m| {
+                m.from == from && m.to == target && store.dir_of(&m.id).is_some_and(|d| d.is_dir())
+            })
+            .or_else(|| self.ai.registry.for_pair(&from, target))
+            .cloned()
+        else {
             return Tr::Error("no-model");
         };
         if !store.dir_of(&model.id).is_some_and(|d| d.is_dir()) {
@@ -933,6 +972,8 @@ impl Inner {
         if !st.summary_enabled {
             return;
         }
+        // A summary that is still running belongs to the old plan.
+        self.ai_abort_summary();
         let set = |sum: Sum| {
             lock(&self.ai.run).summary = sum;
             (self.on_change)();
@@ -959,7 +1000,8 @@ impl Inner {
             let skip = messages.len().saturating_sub(n);
             messages.into_iter().skip(skip).collect()
         };
-        let me = self.read(State::ai_language);
+        // The label the model sees for the person's own messages (not a language code).
+        let me = "Me".to_string();
         let items: Vec<Item> = chosen
             .into_iter()
             .map(|m| Item {
