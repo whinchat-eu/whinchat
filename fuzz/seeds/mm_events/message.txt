@@ -1,0 +1,1 @@
+hello @bob and @carol.smith, mail me@example.invalid :+1: :tada: **bold** `code`

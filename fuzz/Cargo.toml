@@ -31,6 +31,7 @@ whinchat-protocol = { path = "../crates/whinchat-protocol" }
 whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+whinchat-backend-teamserver = { path = "../crates/whinchat-backend-teamserver" }
 whinchat-plugins = { path = "../crates/whinchat-plugins" }
 whinchat-plugin-host = { path = "../crates/whinchat-plugin-host" }
 whinchat-plugin-net = { path = "../crates/whinchat-plugin-net" }
@@ -301,6 +302,13 @@ bench = false
 [[bin]]
 name = "matrix_events"
 path = "fuzz_targets/matrix_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mm_events"
+path = "fuzz_targets/mm_events.rs"
 test = false
 doc = false
 bench = false

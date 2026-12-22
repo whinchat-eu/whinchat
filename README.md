@@ -10,8 +10,8 @@
 A multi-protocol desktop messenger for Linux, written in Rust.
 
 Whinchat brings conversations from several services together in one
-place. Microsoft Teams, Nextcloud Talk (on a server you run yourself) and Matrix (on
-any homeserver) are supported. The protocol layer is kept separate from the interface so that
+place. Microsoft Teams, Nextcloud Talk (on a server you run yourself), Matrix (on
+any homeserver) and Mattermost (on a server you run yourself) are supported. The protocol layer is kept separate from the interface so that
 further services can be added without touching the UI.
 
 Whinchat is an independent project. It is not affiliated with,
@@ -44,6 +44,14 @@ What exists today:
   sign-in is kept in the system keyring and the SDK's encrypted store. Limits: verifying
   a person needs an existing direct chat; after a single sign-on this device is not
   verified until another device of the account verifies it.
+- `whinchat-backend-teamserver`: the Mattermost backend (backend id `teamserver`) on the
+  official REST API v4 and its WebSocket only: sign-in with a password (and a code for
+  two-step verification) or a personal access token, teams (as spaces), public and private
+  channels, direct and group messages, threads, reactions, pins, edit and delete, files,
+  mentions, Markdown, unread counts and "mark read", mute, presence and typing. A lost
+  connection comes back with a resync (no post lost or shown twice), a rate limit (HTTP
+  429) is waited out, a message is never sent twice. Single sign-on is not offered. See
+  `docs/mattermost.md`.
 - `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
   TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
   library (never bundled; the file is checked before it is loaded); sign-in is stepwise
@@ -256,6 +264,13 @@ against it are in `docs/talk-test-instance.md`.
 `127.0.0.1` with synthetic users and its own certificate;
 `scripts/matrix-integration.sh` runs the ignored integration tests against it
 and removes it again. See `docs/matrix-test-instance.md`.
+
+## Test instance for Mattermost
+
+`scripts/teamserver-instance.sh up` starts a throw-away Mattermost with PostgreSQL in two
+containers on `127.0.0.1` with synthetic users and its own certificate;
+`scripts/teamserver-integration.sh` runs the ignored integration tests against it and removes it
+again (it says SKIPPED without podman). See `docs/mattermost.md`.
 
 ## Command line
 

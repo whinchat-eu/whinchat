@@ -63,8 +63,16 @@ mod ws;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+/// The decoders of the server's answers, for the fuzzers in `fuzz/` (`cfg(fuzzing)`, set by
+/// cargo-fuzz) and this crate's own hostile-input test; never in a normal build.
+#[cfg(any(fuzzing, test))]
+#[doc(hidden)]
+pub mod fuzzing;
+
 #[cfg(test)]
 mod events_tests;
+#[cfg(test)]
+mod fuzz_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
