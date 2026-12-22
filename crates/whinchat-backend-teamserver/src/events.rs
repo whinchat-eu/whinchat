@@ -488,7 +488,7 @@ impl Pump {
             .map(|(_, (id, _))| (*id).clone())
             .collect();
         for channel in wanted {
-            let list: PostList = self
+            let list: PostList = match self
                 .inner
                 .fetch(
                     Req::get(
@@ -498,7 +498,15 @@ impl Pump {
                     )
                     .query("since", (since - 1).max(0)),
                 )
-                .await?;
+                .await
+            {
+                Ok(list) => list,
+                // A channel that is gone or closed to the account must not stop the others.
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             for post in list.oldest_first().into_iter().cloned() {
                 let kind = if self.emitted.contains_key(&post.id) || post.create_at <= since {
                     Kind::Edited

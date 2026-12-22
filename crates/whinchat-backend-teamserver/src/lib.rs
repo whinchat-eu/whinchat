@@ -63,6 +63,13 @@ mod ws;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+#[cfg(test)]
+mod events_tests;
+#[cfg(test)]
+mod mock;
+#[cfg(test)]
+mod tests;
+
 pub use backend::{ID, TeamserverBackend, TeamserverFactory};
 
 /// The port of the server that `profile` was signed in on, read from its profile file. The

@@ -39,6 +39,8 @@ pub struct Timing {
     /// First and largest wait after a failed connection of the event stream.
     pub backoff_min: Duration,
     pub backoff_max: Duration,
+    /// One second of the server's rate-limit answers (`Retry-After: 2` is two of these).
+    pub rate_unit: Duration,
     /// The longest a request waits for the server's rate limit; a longer wait fails the
     /// request with `RateLimited` at once.
     pub rate_wait_max: Duration,
@@ -55,6 +57,7 @@ impl Default for Timing {
         Self {
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
+            rate_unit: Duration::from_secs(1),
             rate_wait_max: Duration::from_secs(60),
             rate_retries: 3,
             ws_idle: Duration::from_secs(100),
@@ -78,7 +81,7 @@ pub struct Env {
 }
 
 /// The signed-in account of this instance.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Session {
     pub user_id: String,
     pub display_name: String,
@@ -608,7 +611,8 @@ impl Inner {
                 return Ok(resp);
             }
             tries += 1;
-            let wait = Duration::from_secs(resp.wait_secs.unwrap_or(1).max(1));
+            let wait = self.env.timing.rate_unit
+                * u32::try_from(resp.wait_secs.unwrap_or(1).clamp(1, 3600)).unwrap_or(1);
             if tries > self.env.timing.rate_retries || wait > self.env.timing.rate_wait_max {
                 return Err(Error::new(
                     ErrorKind::RateLimited,
@@ -625,7 +629,8 @@ impl Inner {
     }
 
     fn pause_for(&self, secs: u64) {
-        let until = Instant::now() + Duration::from_secs(secs.min(3600));
+        let until =
+            Instant::now() + self.env.timing.rate_unit * u32::try_from(secs.min(3600)).unwrap_or(1);
         let mut st = lock(&self.state);
         if st.pause_until.is_none_or(|p| p < until) {
             st.pause_until = Some(until);

@@ -230,7 +230,10 @@ async fn tls(
     stream: Box<dyn Io>,
     host: &str,
 ) -> Result<(Box<dyn Io>, Option<whinchat_tls::Handshake>)> {
-    let config = whinchat_tls::client_config(&inner.env.extra_roots)
+    // The roots of the test and those of the person's own CA setting (set by the host).
+    let mut roots = inner.env.extra_roots.clone();
+    roots.extend(whinchat_tls::netconf::extra_roots());
+    let config = whinchat_tls::client_config(&roots)
         .map_err(|_| Error::new(ErrorKind::Service, "The TLS setup failed"))?;
     let name = tokio_rustls::rustls::pki_types::ServerName::try_from(
         host.trim_matches(['[', ']']).to_string(),
