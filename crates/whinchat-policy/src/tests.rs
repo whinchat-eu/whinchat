@@ -592,3 +592,28 @@ fn the_fuzz_seeds_read_as_intended() {
     assert!(parse(&seed("future.toml")).is_err());
     assert!(parse(&seed("wrong_types.toml")).is_err());
 }
+
+#[test]
+fn mls_can_be_forbidden_or_required_and_forbidden_wins() {
+    let d = folder();
+    assert!(view(d.path()).mls_allowed() && !view(d.path()).mls_required());
+    put(
+        d.path(),
+        "10.toml",
+        "policy_version = 1\nmls = \"required\"\n",
+    );
+    let v = view(d.path());
+    assert!(v.mls_allowed() && v.mls_required());
+    put(
+        d.path(),
+        "20.toml",
+        "policy_version = 1\nmls = \"forbidden\"\n",
+    );
+    let v = view(d.path());
+    assert!(!v.mls_allowed() && !v.mls_required());
+    // A wrong value makes the file invalid as a whole.
+    let e = folder();
+    put(e.path(), "10.toml", "policy_version = 1\nmls = \"on\"\n");
+    assert!(view(e.path()).mls_allowed() && !view(e.path()).mls_required());
+    assert!(crate::parse::parse("policy_version = 1\nmls = true\n").is_err());
+}

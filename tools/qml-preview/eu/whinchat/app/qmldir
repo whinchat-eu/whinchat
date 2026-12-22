@@ -7,6 +7,7 @@ singleton Privacy 1.0 impl/Privacy.qml
 singleton Calendar 1.0 impl/Calendar.qml
 singleton Quick 1.0 impl/Quick.qml
 singleton Pgp 1.0 impl/Pgp.qml
+singleton Mls 1.0 impl/Mls.qml
 singleton LinkPreviews 1.0 impl/LinkPreviews.qml
 singleton Scheduler 1.0 impl/Scheduler.qml
 singleton Rules 1.0 impl/Rules.qml

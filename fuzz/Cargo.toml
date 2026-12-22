@@ -52,6 +52,8 @@ whinchat-tls = { path = "../crates/whinchat-tls" }
 # OpenPGP: the detector, the key list, the message reader and the agent parsers; the throwaway keys
 # of pgp_message come from its `testing` feature.
 whinchat-pgp = { path = "../crates/whinchat-pgp", features = ["testing"] }
+# The wire format and the session state machine of the MLS encryption.
+whinchat-mls = { path = "../crates/whinchat-mls" }
 
 [profile.release]
 debug = 1
@@ -535,6 +537,13 @@ bench = false
 [[bin]]
 name = "key_import"
 path = "fuzz_targets/key_import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mls_wire"
+path = "fuzz_targets/mls_wire.rs"
 test = false
 doc = false
 bench = false

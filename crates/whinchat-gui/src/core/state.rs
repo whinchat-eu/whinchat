@@ -350,6 +350,7 @@ mod offline;
 mod people;
 mod privlock;
 pub use privlock::Open;
+mod mls;
 mod pgp;
 mod process;
 mod quick;
@@ -448,6 +449,7 @@ pub struct State {
     media: media::MediaState,
     /// `OpenPGP` messages: what a row shows of a message with a block.
     pgp: Option<std::sync::Arc<super::pgp::Pgp>>,
+    mls: Option<std::sync::Arc<super::mls::Mls>>,
     /// What the rules did to conversations (area, order, mute).
     routes: sched::Routes,
     /// Conversations muted or marked as unread on this computer (`core::comfort`).
@@ -506,6 +508,7 @@ impl State {
             mx: Transfers::default(),
             media: media::MediaState::default(),
             pgp: None,
+            mls: None,
             routes: sched::Routes::default(),
             marks: comfort::Marks::default(),
         }
@@ -1706,7 +1709,7 @@ impl State {
                         account_color: s.meta.color.clone(),
                         account_abbr: s.meta.abbr.clone(),
                         account_name: s.meta.label.clone(),
-                        level: s.conv_level(&c.id.0).into(),
+                        level: self.level_of(s, &c.id.0).into(),
                         stale: Self::is_stale(s),
                     })
                 })
@@ -1741,7 +1744,9 @@ impl State {
     }
 
     fn row_of(&self, conv_key: &str, m: &Msg, counts: &HashMap<String, usize>) -> MsgRow {
-        let (shown, pgp_json) = self.pgp_shown(m);
+        let (shown, pgp_json) = self
+            .mls_shown(conv_key, m)
+            .unwrap_or_else(|| self.pgp_shown(m));
         let m = shown.as_ref().unwrap_or(m);
         let row = MsgRow {
             pgp_json,
@@ -1783,7 +1788,7 @@ impl State {
             "accountColor": text(|s| s.meta.color.clone()),
             "accountAbbr": text(|s| s.meta.abbr.clone()),
             "accountState": slot.map_or("", |s| s.state.name()),
-            "level": slot.map_or("unknown", |s| s.conv_level(&p.sel.id.0)),
+            "level": slot.map_or("unknown", |s| self.level_of(s, &p.sel.id.0)),
             "capLinkPreviews": slot.is_some_and(|s| s.caps.link_previews),
             "processState": process.0, "processText": process.1,
             "hasOlder": older.0, "loadingOlder": older.1,
@@ -1866,7 +1871,7 @@ impl State {
         let level = if conversation.is_empty() {
             slot.level()
         } else {
-            slot.conv_level(conversation)
+            self.level_of(slot, conversation)
         };
         let mut v = json!({
             "accountId": account,
@@ -1903,6 +1908,20 @@ impl State {
                 },
             });
         }
+        // An active MLS session: end-to-end, whatever the service offers.
+        if let Some(verified) = self
+            .mls
+            .as_ref()
+            .and_then(|m| m.active(&conv_key(account, conversation)))
+            .filter(|_| !conversation.is_empty() && slot.state != AccState::Blocked)
+        {
+            v["e2e"] = json!({
+                "enabled": true,
+                "method": "MLS (RFC 9420), experimental, not externally audited",
+                "postQuantum": false,
+                "verification": if verified { "verified" } else { "unverified" },
+            });
+        }
         v.to_string()
     }
 
@@ -1934,7 +1953,7 @@ impl State {
             .selected
             .as_ref()
             .zip(selected)
-            .map_or("unknown", |(sel, s)| s.conv_level(&sel.id.0));
+            .map_or("unknown", |(sel, s)| self.level_of(s, &sel.id.0));
         Snapshot {
             signed_in: self.signed_in(),
             connection: connection.into(),

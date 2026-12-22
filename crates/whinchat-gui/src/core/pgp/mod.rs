@@ -42,6 +42,11 @@ pub use send::{Plan, SendError};
 pub use store::{Config, Status, path_beside};
 pub use view::RowView;
 
+/// The rows of a QR code for `text` (drawing only; see `qr.rs`).
+pub fn qr_rows(text: &str) -> Option<Vec<String>> {
+    qr::rows(text)
+}
+
 use self::store::{File, Store};
 use crate::core::cache::KeyStore;
 

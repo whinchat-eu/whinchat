@@ -1651,3 +1651,67 @@ async fn the_factory_takes_server_and_policy_from_the_options_and_removes_a_prof
     // Nothing stored is no error.
     f.remove_profile("p").unwrap();
 }
+
+/// An MLS session of the interface (docs/mls.md) between this account and another Whinchat user:
+/// its wire messages go to Talk and come back unchanged, and the other side reads them.
+#[tokio::test]
+async fn mls_wire_messages_travel_unchanged_and_decrypt() {
+    use whinchat_mls::{Event, Identity, MAX_PLAINTEXT, Session};
+    let (a_id, b_id) = (Identity::generate().unwrap(), Identity::generate().unwrap());
+    let (mut a, mut b) = (Session::new(), Session::new());
+    let invite = a.invite(&a_id).unwrap();
+    b.receive(&invite, false);
+    let accept = b.accept(&b_id).unwrap();
+    a.receive(&accept, false);
+    let hello = a.encrypt(&a_id, "hello over Talk").unwrap();
+    let reply = b.encrypt(&b_id, "reply over Talk").unwrap();
+
+    let mock = Mock::http();
+    mock.on(
+        "POST",
+        &format!("{CHAT}/r1"),
+        vec![resp(201, "{}"), resp(201, "{}"), resp(201, "{}")],
+    );
+    let row = |id: u32, actor: &str, text: &str| {
+        serde_json::json!({"id": id, "actorType": "users", "actorId": actor, "actorDisplayName": actor,
+            "timestamp": id, "message": text, "messageType": "comment", "messageParameters": []})
+    };
+    let history = serde_json::Value::Array(vec![
+        row(1, "alice", &invite),
+        row(2, "bob", &accept),
+        row(3, "alice", &hello),
+        row(4, "bob", &reply),
+    ]);
+    mock.on(
+        "GET",
+        &format!("{CHAT}/r1"),
+        vec![ocs(&history.to_string())],
+    );
+    let (backend, me, _) = signed_in(&mock);
+    let c = ConversationId("r1".into());
+    for text in [&invite, &hello] {
+        backend.send_message(&me, &c, text).await.unwrap();
+    }
+    let sent = mock.requests_to(&format!("{CHAT}/r1"));
+    assert_eq!(sent[0].json()["message"], invite.as_str());
+    assert_eq!(sent[1].json()["message"], hello.as_str());
+    let got = backend.messages(&me, &c, 10).await.unwrap();
+    let texts: Vec<&str> = got.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, [&invite, &accept, &hello, &reply]);
+    // A person without Whinchat reads the hint line first.
+    assert!(got[2].text.starts_with("[Whinchat: encrypted message."));
+    // The other side reads what came back from the service.
+    let mut b2 = Session::load(&b.save()).unwrap();
+    assert_eq!(
+        b2.receive(&got[2].text, false)[0].1,
+        Event::Text("hello over Talk".into())
+    );
+    assert_eq!(
+        a.receive(&got[3].text, false)[0].1,
+        Event::Text("reply over Talk".into())
+    );
+    // The longest text fits Talk's limit.
+    let big = a.encrypt(&a_id, &"x".repeat(MAX_PLAINTEXT)).unwrap();
+    assert!(big.chars().count() <= 32_000);
+    backend.send_message(&me, &c, &big).await.unwrap();
+}

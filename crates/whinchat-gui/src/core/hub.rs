@@ -34,6 +34,7 @@ mod keys;
 mod linkpreview;
 mod media;
 mod messaging;
+mod mls;
 mod net;
 mod notifications;
 mod pgp;
@@ -221,6 +222,8 @@ struct Inner {
     privlock: privlock::PrivLock,
     /// `OpenPGP` messages (EXPERIMENTAL, off by default): keys, reading, encrypting.
     pgp: Arc<super::pgp::Pgp>,
+    /// Whinchat-to-Whinchat encryption with MLS (EXPERIMENTAL, off by default).
+    mls: Arc<super::mls::Mls>,
     /// Scheduled messages: the sealed store and the timer's bookkeeping.
     sched: sched::Sched,
     /// The rules that filter incoming messages, and what they did to conversations.
@@ -256,6 +259,7 @@ fn doomed_paths(paths: &LocalPaths, profiles: &[(String, String)]) -> Vec<PathBu
     );
     doomed.extend(privlock::priv_file(paths));
     doomed.extend(super::pgp::files_of(&paths.drafts));
+    doomed.extend(super::mls::files_of(&paths.drafts));
     doomed.extend(super::convo::files_of(&paths.drafts));
     doomed.extend(paths.sched_doomed());
     doomed.extend(paths.ai_state.iter().chain(&paths.ai_models).cloned());
@@ -2224,6 +2228,7 @@ impl Inner {
                     io.quick.store.destroy();
                     io.privlock.reset();
                     io.pgp.destroy();
+                    io.mls.destroy();
                     io.sched_wipe();
                     // Before the files go: a write of the seen marks that comes later finds
                     // nothing of the old ones.
@@ -2667,6 +2672,12 @@ impl Core {
             pgp.allow_demo();
         }
         state.set_pgp(pgp.clone());
+        let mls = super::mls::Mls::new(
+            super::mls::path_beside(&paths.drafts),
+            keys.clone(),
+            on_change.clone(),
+        );
+        state.set_mls(mls.clone());
         let sched_keys = keys.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
         let cache = match (&paths.cache_dir, config.key_store) {
@@ -2757,6 +2768,7 @@ impl Core {
             quick: quick::Quick::new(quick_store),
             privlock,
             pgp,
+            mls,
             sched,
             rules,
             ai: ai::AiHub::new(&ai_paths, config.ai),

@@ -63,6 +63,11 @@ pub fn view_json(view: &PolicyView) -> String {
     if !p.deny_hosts.is_empty() {
         rule("deny-hosts", p.deny_hosts.join(", "));
     }
+    if p.mls_forbidden {
+        rule("mls-forbidden", "forbidden".into());
+    } else if p.mls_required {
+        rule("mls-required", "required".into());
+    }
     for (id, on) in [
         ("crash-reports", p.crash_reports_forbidden),
         ("ai", p.ai_forbidden),
@@ -135,6 +140,8 @@ pub fn summary_text(view: &PolicyView, include_hosts: bool) -> String {
         ("crash reports forbidden", p.crash_reports_forbidden),
         ("ai forbidden", p.ai_forbidden),
         ("pgp network forbidden", p.pgp_network_forbidden),
+        ("mls forbidden", p.mls_forbidden),
+        ("mls required", p.mls_required),
         ("proxy required", p.require_proxy),
         ("strict on error", p.strict_on_error),
     ] {

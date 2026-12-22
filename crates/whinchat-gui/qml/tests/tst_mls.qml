@@ -1,0 +1,110 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtTest
+import eu.whinchat.app
+import "../"
+
+Item {
+    width: 700; height: 900
+    MlsBar { id: bar; accountId: "talk:a1"; convId: "c1"; width: 660 }
+    PgpBadge { id: badge; width: 300; y: 400 }
+    MlsSettings { id: settings; width: 660; y: 500 }
+
+    function conv(phase, extra) {
+        const c = Object.assign({ key: "talk:a1|c1", eligible: true, on: true, phase: phase, verified: false,
+            keyChanged: false, hasOffer: false, required: false }, extra || {})
+        Mls.view = { enabled: true, rule: "free", status: "stored", convs: { "talk:a1|c1": c } }
+    }
+    function find(name) {
+        return findChild(bar, name)
+    }
+
+    TestCase {
+        name: "Mls"; when: windowShown
+        function init() {
+            App.language = "en"
+            App.init()
+            Mls.calls = []
+            Mls.view = { enabled: false, rule: "free", status: "stored", convs: {} }
+        }
+
+        function test_hidden_when_off_or_not_eligible() {
+            compare(bar.visible, false)
+            conv("idle", { eligible: false })
+            compare(bar.visible, false)
+            conv("idle")
+            compare(bar.visible, true)
+            Mls.view = Object.assign({}, Mls.view, { enabled: false })
+            compare(bar.visible, false)
+        }
+
+        function test_start_needs_the_confirmation() {
+            conv("idle")
+            verify(find("mlsStart").visible)
+            find("mlsStart").clicked()
+            // Nothing is sent before the dialog is confirmed.
+            compare(Mls.calls.length, 0)
+            const dlg = find("mlsStartDialog")
+            tryVerify(() => dlg.visible)
+            findChild(dlg, "mlsStartConfirm").clicked()
+            compare(Mls.calls[0].name, "act")
+            compare(Mls.calls[0].args, ["talk:a1", "c1", "start"])
+        }
+
+        function test_invitation_offers_accept_and_decline() {
+            conv("invited")
+            verify(find("mlsAccept").visible && find("mlsDecline").visible)
+            verify(!find("mlsStart").visible && !find("mlsEnd").visible)
+            compare(find("mlsLine").text, App.tr("mls-bar-invited", 0))
+            find("mlsAccept").clicked()
+            compare(Mls.calls[0].args[2], "accept")
+            find("mlsDecline").clicked()
+            compare(Mls.calls[1].args[2], "decline")
+        }
+
+        function test_active_and_verification() {
+            conv("active", { safetyNumber: "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890",
+                             codeText: "whinchat-mls:1?sn=" + "1234567890".repeat(6) })
+            compare(find("mlsLine").text, App.tr("mls-bar-active-unverified", 0))
+            verify(find("mlsVerify").visible && find("mlsEnd").visible)
+            find("mlsVerify").clicked()
+            const dlg = find("mlsVerifyDialog")
+            tryVerify(() => dlg.visible)
+            verify(findChild(dlg, "mlsSafetyNumber").text.indexOf("12345 67890") === 0)
+            findChild(dlg, "mlsMarkVerified").clicked()
+            compare(Mls.calls[Mls.calls.length - 1].name, "setVerified")
+            compare(Mls.calls[Mls.calls.length - 1].args, ["talk:a1|c1", true])
+            dlg.close()
+            conv("active", { verified: true })
+            compare(find("mlsLine").text, App.tr("mls-bar-active-verified", 0))
+        }
+
+        function test_broken_offers_rebuild_and_required_hides_end() {
+            conv("out-of-step")
+            verify(bar.warn)
+            verify(find("mlsRebuild").visible)
+            find("mlsRebuild").clicked()
+            compare(Mls.calls[0].args[2], "rebuild")
+            conv("peer-restarted", { hasOffer: true })
+            verify(find("mlsAccept").visible && !find("mlsRebuild").visible)
+            conv("active", { required: true })
+            verify(!find("mlsEnd").visible)
+        }
+
+        function test_badge_labels() {
+            badge.pgp = { mls: "text" }
+            compare(badge.label, App.tr("mls-badge-text", 0))
+            verify(!badge.warn)
+            badge.pgp = { mls: "warn" }
+            verify(badge.warn)
+            badge.pgp = null
+        }
+
+        function test_settings_switch_and_policy() {
+            const sw = findChild(settings, "mlsSwitch")
+            verify(sw.enabled)
+            Mls.view = { enabled: false, rule: "forbidden", status: "stored", convs: {} }
+            verify(!sw.enabled)
+        }
+    }
+}

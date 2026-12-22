@@ -38,6 +38,8 @@ required-features = ["test-support"]
 # Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
 whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 whinchat-tls = { path = "../whinchat-tls", features = ["test-server"] }
+# The MLS wire messages of the interface travel through this backend unchanged (docs/mls.md).
+whinchat-mls = { path = "../whinchat-mls" }
 
 [lints]
 workspace = true

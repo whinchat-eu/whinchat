@@ -244,12 +244,10 @@ impl Inner {
             return self.update(|s| s.set_error_key("voice-error-off"));
         }
         // Files are not encrypted by OpenPGP here: not sent in a conversation that is meant to be.
-        if self
-            .pgp
-            .plan(&crate::core::state::conv_key(account, conversation))
-            != crate::core::pgp::Plan::Plain
-        {
-            return self.update(|s| s.set_error_key("error-pgp-files"));
+        let key = crate::core::state::conv_key(account, conversation);
+        if !self.sends_plain(&key) {
+            let reason = self.refusal(&key, "error-pgp-files");
+            return self.update(|s| s.set_error_key(reason));
         }
         let Some(decoder) = self.decoder.clone() else {
             return self.update(|s| s.set_error_key("voice-error-unavailable"));

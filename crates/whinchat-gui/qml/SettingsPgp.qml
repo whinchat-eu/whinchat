@@ -110,6 +110,9 @@ SettingsPage {
         Layout.fillWidth: true
         Accessible.role: Accessible.AlertMessage
     }
+    MlsSettings {
+        Layout.fillWidth: true
+    }
     Txt {
         text: App.tr("pgp-intro", App.revision)
         color: Theme.muted

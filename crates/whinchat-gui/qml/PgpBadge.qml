@@ -11,12 +11,16 @@ Column {
     property var pgp: null
     property color fg: Theme.text
     property color fgMuted: Theme.muted
-    readonly property string state: pgp ? pgp.state : ""
+    // A message of a Whinchat-to-Whinchat (MLS) session: `{mls: text|note|warn|hint}`.
+    readonly property string mls: pgp && pgp.mls ? pgp.mls : ""
+    readonly property string state: mls !== "" ? "mls" : (pgp ? pgp.state : "")
     readonly property var sig: pgp && pgp.signature ? pgp.signature : ({ state: "none" })
     readonly property bool verified: state === "done" && sig.state === "good" && sig.verified === true
-    readonly property bool warn: state === "invalid" || state === "no-key" || state === "too-large"
+    readonly property bool warn: mls === "warn" || state === "invalid" || state === "no-key" || state === "too-large"
         || state === "not-text" || state === "multiple" || (state === "done" && ["bad", "weak", "expired", "revoked"].indexOf(sig.state) >= 0)
     readonly property string label: {
+        if (mls !== "")
+            return App.tr("mls-badge-" + mls, App.revision)
         if (state === "done") {
             if (sig.state === "good")
                 return App.tr(verified ? "pgp-badge-signed-verified" : "pgp-badge-signed", App.revision)

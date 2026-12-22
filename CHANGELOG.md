@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Whinchat-to-Whinchat encryption with MLS (RFC 9420, OpenMLS with its pure-Rust provider),
+  EXPERIMENTAL, off by default, not externally audited: one-to-one chats of Nextcloud Talk and
+  Mattermost between two Whinchat users, carried as normal messages with a neutral hint line for
+  people without Whinchat. Invitation and acceptance with consent on both sides, a safety number with a
+  QR code, the key pinned per conversation; key renewal in turns; lost, duplicated, reordered, edited
+  and deleted messages handled, an out-of-step session is shown and rebuilt; never a fallback to plain
+  text. State sealed like the drafts; a restored older copy never reuses old keys. Lock level
+  "end-to-end" only while a session is active. Policy `mls = "forbidden" | "required"`. Fuzz target
+  `mls_wire`. `docs/mls.md`.
 - Calls: an audible ring tone for incoming calls and a ringback for outgoing ones, made by the program itself while it plays (no sound file), on the chosen speaker through the device layer of calls. Do not disturb, a pause, quiet hours, focus profiles and muted conversations keep it quiet, as they hold back the ring; it stops at once on accept, decline, Esc in the ring window, the caller giving up, the lock and the panic lock, and plays once however many calls, accounts and windows ring. Settings > Calls has a switch and a volume slider. `docs/calls.md`, "The ring tone".
 - Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
 

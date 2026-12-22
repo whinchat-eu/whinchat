@@ -943,6 +943,11 @@ Rectangle {
             transfers: root.transfers
         }
         PollDialog { id: pollDialog }
+        MlsBar {
+            Layout.fillWidth: true
+            accountId: root.accountId
+            convId: root.convId
+        }
         Composer {
             id: composer
             Layout.fillWidth: true

@@ -30,12 +30,10 @@ impl Inner {
         }
         // The question and the answers would go out in the clear: a conversation that is meant
         // to be encrypted (or whose state is not known) gets no poll.
-        if self
-            .pgp
-            .plan(&crate::core::state::conv_key(account, conversation))
-            != crate::core::pgp::Plan::Plain
-        {
-            return self.update(|s| s.set_error_key("error-pgp-poll"));
+        let key = crate::core::state::conv_key(account, conversation);
+        if !self.sends_plain(&key) {
+            let reason = self.refusal(&key, "error-pgp-poll");
+            return self.update(|s| s.set_error_key(reason));
         }
         let (inner, conv) = (self.clone(), ConversationId(conversation.to_string()));
         self.spawn(async move {

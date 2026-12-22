@@ -19,6 +19,7 @@ pub mod focus;
 pub mod linkpreviews;
 pub mod media;
 pub mod messaging;
+pub mod mls;
 pub mod models;
 pub mod notifications;
 pub mod pgp;

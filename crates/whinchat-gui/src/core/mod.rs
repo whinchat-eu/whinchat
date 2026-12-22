@@ -42,6 +42,7 @@ pub mod linkpreview;
 pub mod markdown;
 pub mod media;
 pub mod mention;
+pub mod mls;
 pub mod netconf;
 pub mod notify;
 pub mod options;

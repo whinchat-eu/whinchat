@@ -49,6 +49,7 @@ ApplicationWindow {
         Focus.init()
         Quick.init()
         Pgp.init()
+        Mls.init()
         LinkPreviews.init()
         CrashReports.init()
         Media.init()

@@ -122,7 +122,8 @@ encryption, so a message fits the limits of Talk (32 000 characters) and Matterm
   invitation as a banner in the conversation and presses **Accept** (or **Decline**). An
   invitation never starts a session by itself, and an acceptance is only taken for an invitation
   this installation sent and still waits for.
-- **Identity and trust.** Each account has one MLS identity key (Ed25519) made on this computer.
+- **Identity and trust.** This installation has one MLS identity key (Ed25519), made on this
+  computer when the first session starts.
   The **safety number** of a session is SHA-256 over both identity keys, sorted, shown as 12
   groups of 5 digits, and a QR code of the text `whinchat-mls:1?sn=<60 digits>`. Both sides see the
   same number. The trust levels are those of [keys-and-trust.md](keys-and-trust.md): *unknown*

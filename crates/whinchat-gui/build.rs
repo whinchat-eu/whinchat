@@ -124,6 +124,7 @@ fn main() {
             "src/bridge/notifications.rs",
             "src/bridge/quick.rs",
             "src/bridge/privlock.rs",
+            "src/bridge/mls.rs",
             "src/bridge/pgp.rs",
             "src/bridge/sched.rs",
             "src/bridge/windows.rs",
