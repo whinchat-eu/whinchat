@@ -135,6 +135,9 @@ fi
 
 if [ -n "${CALL_INTEROP:-}" ]; then
   . "$SCRIPT_DIR/interop/setup.sh"
+else
+  # The interop tests need the browser and Element Web.
+  set -- --skip e2e_calls::interop "$@"
 fi
 
 cd "$REPO_DIR"
