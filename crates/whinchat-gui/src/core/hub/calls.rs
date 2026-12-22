@@ -517,8 +517,7 @@ impl Actor {
                 // Participants announced before the call had media get their session now.
                 let known: Vec<String> = lock(&inner.calls.book)
                     .get(key, &call)
-                    .map(|r| r.peers.iter().map(|p| p.id.clone()).collect())
-                    .unwrap_or_default();
+                    .map_or_else(Vec::new, |r| r.peers.iter().map(|p| p.id.clone()).collect());
                 if state_of(inner, key, &call).is_some_and(CallState::has_media) {
                     for id in known {
                         self.open_peer(inner, key, &call, &id).await;
