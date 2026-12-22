@@ -76,6 +76,7 @@ async fn up(
                 egress: Some(e),
                 ..NetSetup::default()
             },
+            ..CallsConfig::default()
         };
         if let Some(p) = pol {
             c.policy = p;

@@ -2228,3 +2228,8 @@ call-net-proxy-no-udp = The call was blocked: a proxy cannot carry the direct co
 call-net-address = The call was blocked: the address it needs is not allowed by the network rules.
 call-net-no-relay = The call was not started: "Hide my IP address" is on, but the server offers no relay for calls.
 call-net-direct-forbidden = The call was blocked: "Hide my IP address" is on, so a direct connection is not allowed.
+
+## Devices of calls (docs/device-privacy.md)
+calldev-error-none = No microphone, speaker or camera was found. Plug one in or choose another device in the settings.
+calldev-error-failed = The device did not start or stopped. Another program may be using it.
+calldev-error-locked = The program is locked. No microphone or camera is opened while it is locked.

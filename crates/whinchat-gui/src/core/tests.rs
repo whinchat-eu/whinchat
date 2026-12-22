@@ -35,6 +35,7 @@ mod callsnet;
 mod capsrefresh;
 mod comfort;
 mod convo;
+mod devices;
 mod focus;
 mod keys;
 mod media;

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (devices of calls)
+
+- Devices of calls (`docs/device-privacy.md`): microphone, speaker, camera and screen behind
+  traits with synthetic implementations for tests and `--demo`; a device host that opens a device
+  only for an answered call (or the explicit test of the settings page) and closes it at hang-up,
+  lock, panic, on any error and, for the camera, while the window is hidden if chosen. The
+  privacy rule is tested at the level of the hub. Qt Multimedia implementations (device by id,
+  hot-plug, camera to I420), a `CallDevices` bridge object, choices in `devices.json`, noise
+  suppression (RNNoise via `nnnoiseless`), an echo canceller (adaptive filter, measured on a
+  synthetic echo), automatic gain, a level meter and a camera preview for the settings page, and
+  push-to-talk that works only while a call window has the keyboard.
+
 ### Fixed
 
 - The pin bar of a conversation loaded no pins: the account and the conversation id arrive one after the other, and the request went out with an empty id. Also the "@ me" badge and the demo had no state to show.

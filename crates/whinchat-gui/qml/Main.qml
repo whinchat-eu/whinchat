@@ -49,6 +49,7 @@ ApplicationWindow {
         LinkPreviews.init()
         CrashReports.init()
         Media.init()
+        CallDevices.init()
         CrashReports.setQtVersion(Qt.version)
         Scheduler.init()
         Rules.init()
@@ -80,6 +81,10 @@ ApplicationWindow {
             Qt.quit()
         }
     }
+    // Hidden to the tray or minimised: the camera of a call stops if the person chose that, and a
+    // held push-to-talk key is let go (docs/device-privacy.md).
+    onVisibilityChanged: CallDevices.setWindowHidden(visibility === Window.Hidden
+        || visibility === Window.Minimized)
     // A click on a notification or on the tray icon.
     function showFromTray() {
         if (visibility === Window.Minimized)

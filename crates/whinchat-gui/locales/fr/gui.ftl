@@ -2229,3 +2229,8 @@ call-net-proxy-no-udp = L’appel a été bloqué : un proxy ne peut pas transpo
 call-net-address = L’appel a été bloqué : l’adresse dont il a besoin n’est pas autorisée par les règles du réseau.
 call-net-no-relay = L’appel n’a pas été lancé : « Masquer mon adresse IP » est activé, mais le serveur n’offre aucun relais pour les appels.
 call-net-direct-forbidden = L’appel a été bloqué : « Masquer mon adresse IP » est activé, une connexion directe n’est donc pas autorisée.
+
+## Machine translated: Appareils des appels (docs/device-privacy.md)
+calldev-error-none = Aucun micro, haut-parleur ou caméra n’a été trouvé. Branche-en un ou choisis un autre appareil dans les réglages.
+calldev-error-failed = L’appareil ne démarre pas ou s’est arrêté. Un autre programme l’utilise peut-être.
+calldev-error-locked = Le programme est verrouillé. Aucun micro ni aucune caméra ne s’ouvre tant qu’il est verrouillé.

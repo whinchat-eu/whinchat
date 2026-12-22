@@ -2228,3 +2228,8 @@ call-net-proxy-no-udp = Der Anruf wurde blockiert: Ein Proxy kann die direkte Ve
 call-net-address = Der Anruf wurde blockiert: Die Adresse, die er braucht, ist nach den Netzwerkregeln nicht erlaubt.
 call-net-no-relay = Der Anruf wurde nicht gestartet: „Meine IP-Adresse verbergen“ ist an, aber der Server bietet kein Relay für Anrufe an.
 call-net-direct-forbidden = Der Anruf wurde blockiert: „Meine IP-Adresse verbergen“ ist an, deshalb ist keine direkte Verbindung erlaubt.
+
+## Geräte für Anrufe (docs/device-privacy.md)
+calldev-error-none = Es wurde kein Mikrofon, Lautsprecher oder keine Kamera gefunden. Schließe eines an oder wähle in den Einstellungen ein anderes Gerät.
+calldev-error-failed = Das Gerät startet nicht oder wurde angehalten. Vielleicht benutzt ein anderes Programm es gerade.
+calldev-error-locked = Das Programm ist gesperrt. Solange es gesperrt ist, wird kein Mikrofon und keine Kamera geöffnet.

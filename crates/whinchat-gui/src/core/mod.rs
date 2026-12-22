@@ -20,6 +20,7 @@ pub mod calls;
 #[allow(unused_imports, reason = "the call interface builds on this")]
 pub use calls::{CallCommand, CallsView};
 mod comfort;
+pub mod devices;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
 pub mod convo;

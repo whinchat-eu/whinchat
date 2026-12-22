@@ -13,6 +13,7 @@ pub mod comfort;
 pub mod contacts;
 pub mod convo;
 pub mod crashreports;
+pub mod devices;
 pub mod focus;
 pub mod linkpreviews;
 pub mod media;

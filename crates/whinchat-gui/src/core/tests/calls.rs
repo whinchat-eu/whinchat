@@ -33,6 +33,7 @@ fn cfg(media: MediaMode, timeouts: Timeouts) -> CallsConfig {
             )),
             ..crate::core::hub::calls_net::NetSetup::default()
         },
+        ..CallsConfig::default()
     }
 }
 

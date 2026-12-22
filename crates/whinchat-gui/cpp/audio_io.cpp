@@ -2,6 +2,7 @@
 
 #include <QtCore/QBuffer>
 #include <QtCore/QByteArray>
+#include <QtCore/QString>
 #include <QtMultimedia/QAudioDevice>
 #include <QtMultimedia/QAudioFormat>
 #include <QtMultimedia/QAudioSink>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <string>
 
 namespace {
 constexpr int kRate = 48000;
@@ -102,8 +104,28 @@ AudioIn::~AudioIn()
 
 int AudioIn::begin()
 {
+    return begin_device(rust::Str());
+}
+
+bool AudioIn::failed() const
+{
+    return source_ && source_->error() != QAudio::NoError;
+}
+
+int AudioIn::begin_device(rust::Str id)
+{
     end();
-    const QAudioDevice device = QMediaDevices::defaultAudioInput();
+    QAudioDevice device = QMediaDevices::defaultAudioInput();
+    if (id.size() != 0) {
+        device = QAudioDevice();
+        const std::string wanted(id.data(), id.size());
+        for (const QAudioDevice& d : QMediaDevices::audioInputs()) {
+            if (QString::fromLatin1(d.id().toPercentEncoding()).toStdString() == wanted) {
+                device = d;
+                break;
+            }
+        }
+    }
     if (device.isNull()) {
         return 1;
     }

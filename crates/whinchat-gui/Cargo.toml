@@ -54,6 +54,10 @@ whinchat-media = { path = "../whinchat-media", default-features = false, feature
 # same TLS stack and trust as every other connection of the program).
 whinchat-stun = { path = "../whinchat-stun" }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+# Calls (core/devices): noise suppression (RNNoise, ported to Rust, BSD-3-Clause) and the FFT of
+# the echo canceller (the same realfft/rustfft that the first one needs). Pure Rust, no C build.
+nnnoiseless = { version = "0.5", default-features = false }
+realfft = "3"
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }

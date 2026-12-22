@@ -67,6 +67,9 @@ pub struct CallsConfig {
     pub timeouts: Timeouts,
     /// The network pump (the defaults are the real sockets and the process's network settings).
     pub net: super::hub::calls_net::NetSetup,
+    /// Which microphones, speakers, cameras and screens calls use (synthetic unless the program's
+    /// `main` says otherwise).
+    pub devices: super::devices::DevicesConfig,
 }
 
 impl Default for CallsConfig {
@@ -79,6 +82,7 @@ impl Default for CallsConfig {
                 gather: true,
                 ..Default::default()
             },
+            devices: super::devices::DevicesConfig::default(),
         }
     }
 }
