@@ -338,17 +338,21 @@ fn perf_cache_load() {
             n
         })
     };
+    // Two seconds of searches next to the writer.
     let mut times = Vec::new();
-    for q in qs.iter().take(100) {
-        let t = Instant::now();
-        let _ = cache.search(q, &filters, 50);
-        times.push(t.elapsed());
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        for q in qs.iter().take(20) {
+            let t = Instant::now();
+            let _ = cache.search(q, &filters, 50);
+            times.push(t.elapsed());
+        }
     }
     stop.store(true, Ordering::SeqCst);
     let written = writer.join().unwrap_or(0);
     emit(
         "search_while_writing",
-        &format!("{} live_msgs_written={written}", spread(times)),
+        &format!("{} live_msgs_written_in_2s={written}", spread(times)),
     );
     emit("end", &format!("rss_kb={} peak_kb={}", rss_kb(), peak_kb()));
 

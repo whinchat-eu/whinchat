@@ -101,7 +101,7 @@ fn perf_state_load() {
     emit("plan_unchanged", &spread(timed(30, |_| seen.plan(&rows))));
 
     // A message arrives in a quiet conversation: it moves to the top of the list.
-    let now = crate::core::state::now_ms();
+    let now = world.spec.newest_ms + 60_000;
     let mut rng = Rng::new(3);
     let mut plan_times = Vec::new();
     let mut apply_times = Vec::new();
@@ -195,6 +195,7 @@ fn perf_state_load() {
             let (mut s, keys, _) = big_state(2, 5);
             let job = s.select(&keys[0], &conv_id).expect("selected");
             s.set_history(&keys[0], &job.conversation, &held);
+            s.older_loaded(&keys[0], &job.conversation, 50, 50);
             let t = Instant::now();
             let older = s.begin_older(&keys[0], &conv_id);
             let begin = t.elapsed();
@@ -322,17 +323,17 @@ async fn perf_core_scaled_demo() {
         let mut steps = Vec::new();
         let mut ui = Vec::new();
         let mut held = core.message_rows().len();
-        for _ in 0..40 {
+        for _ in 0..80 {
             let t = Instant::now();
             core.dispatch(Command::LoadOlder {
                 account: long_account.clone(),
                 conversation: long_conv.clone(),
             });
-            let end = Instant::now() + Duration::from_secs(60);
+            let end = Instant::now() + Duration::from_secs(3);
             while core.message_rows().len() <= held && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(1));
             }
-            steps.push(t.elapsed());
+            let took = t.elapsed();
             // What the model refresh does with it.
             let t = Instant::now();
             let new = core.message_rows();
@@ -340,10 +341,13 @@ async fn perf_core_scaled_demo() {
             for op in &ops {
                 store.apply(op, &new);
             }
-            ui.push(t.elapsed());
+            let refresh = t.elapsed();
             if new.len() <= held {
+                // The end of the history: the last step brought nothing, it is not a timing.
                 break;
             }
+            steps.push(took);
+            ui.push(refresh);
             held = new.len();
         }
         emit(
