@@ -462,11 +462,9 @@ impl VerificationHelper for Helper<'_> {
                             state = worse(state, Signature::Revoked { fingerprint: fp });
                         } else if good.is_none() {
                             let user_id = cert.userids().next().map(|u| {
-                                String::from_utf8_lossy(u.userid().value())
-                                    .chars()
-                                    .filter(|c| !c.is_control())
-                                    .take(256)
-                                    .collect()
+                                crate::keys::shown_text(&String::from_utf8_lossy(
+                                    u.userid().value(),
+                                ))
                             });
                             let verified = self.env.keyring.trust_of(&fp) == Some(Trust::Verified);
                             good = Some(Signature::Good {
