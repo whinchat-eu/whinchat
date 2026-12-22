@@ -62,7 +62,7 @@ starting one in a group room is refused with `Unsupported`.
   the host is recorded in the data sheet before the first byte is sent.
 * The signaling server must be on the same host as the Nextcloud server, or on another host
   name. A loopback, unspecified, multicast or link-local IP address is refused for a different
-  host. Under the host sandbox only the Nextcloud server's port is reachable; a signaling server
+  host, also written as an IPv4-mapped address, and also when a name resolves to one. Under the host sandbox only the Nextcloud server's port is reachable; a signaling server
   on another port needs that port allowed.
 * Flow: `hello` (v2 token, or v1 user id and ticket), `room`, then the call is joined through
   the REST API. The backend sends `CallEvent::MediaServer`; the interface then publishes its
