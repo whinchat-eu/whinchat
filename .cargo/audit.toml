@@ -1,5 +1,6 @@
-# Advisories that were looked at and accepted. `deny.toml` carries the same list for cargo-deny;
-# keep both in step. The reasons are written there.
+# Advisories that were looked at and accepted. `deny.toml` carries the same list for cargo-deny
+# (except libcrux-kem, which only this lock-file check sees); keep both in step. The reasons are
+# written there.
 [advisories]
 ignore = [
     # chrono: unmaintained, no vulnerability; comes through oauth2 in matrix-sdk.
@@ -11,7 +12,9 @@ ignore = [
     "RUSTSEC-2023-0071",
     "RUSTSEC-2026-0387",
     # OpenMLS: curve25519-dalek 4 AVX-512 back end (nightly builds only), proc-macro-error2
-    # unmaintained (build-time macro), libcrux-kem (lock file only, not compiled). See deny.toml.
+    # unmaintained (build-time macro), libcrux-kem 0.0.9 (lock file only, never compiled; the
+    # panics are in hybrid post-quantum key decoding, which OpenMLS suite 1 never uses). See
+    # deny.toml.
     "RUSTSEC-2026-0620",
     "RUSTSEC-2026-0173",
     "RUSTSEC-2026-0330",

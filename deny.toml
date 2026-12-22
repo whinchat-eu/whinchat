@@ -28,11 +28,13 @@ yanked = "deny"
 #   back end only when built with a nightly compiler (`cfg(nightly)` in its build script);
 #   releases are built with stable Rust. Fuzz builds use nightly but are not shipped.
 # - RUSTSEC-2026-0173 (proc-macro-error2 unmaintained): a build-time macro crate of hax-lib.
-# - RUSTSEC-2026-0330, RUSTSEC-2026-0331 (libcrux-kem 0.0.9 panics on short hybrid keys): an
-#   optional dependency of hpke-rs (feature `libcrux`) that is not enabled; it is in Cargo.lock
-#   only. cargo-audit reads the lock file and lists it; it is never compiled.
-# Drop them when openmls_rust_crypto moves to curve25519-dalek 5 and newer hpke-rs.
-ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2023-0071", "RUSTSEC-2026-0387", "RUSTSEC-2026-0620", "RUSTSEC-2026-0173", "RUSTSEC-2026-0330", "RUSTSEC-2026-0331"]
+# Drop them when openmls_rust_crypto moves to curve25519-dalek 5.
+# RUSTSEC-2026-0330 and RUSTSEC-2026-0331 (libcrux-kem 0.0.9) are deliberately NOT listed here:
+# libcrux-kem is an optional dependency of hpke-rs (feature `libcrux`, not enabled) that sits in
+# Cargo.lock only. cargo-deny checks the compiled graph, where it does not appear, so without an
+# entry it fails the day the crate gets compiled. cargo-audit reads the lock file and needs the
+# entries (.cargo/audit.toml).
+ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2023-0071", "RUSTSEC-2026-0387", "RUSTSEC-2026-0620", "RUSTSEC-2026-0173"]
 
 [licenses]
 version = 2
