@@ -11,7 +11,7 @@ use crate::core::netwatch::{Change, Fake as FakeWatch};
 
 const SETTLE: Duration = Duration::from_millis(150);
 
-async fn up_watched(
+pub(super) async fn up_watched(
     name: &str,
     caps: Capabilities,
     t: Timeouts,
@@ -31,7 +31,10 @@ async fn up_watched(
     (h, f, watch)
 }
 
-async fn active_watched(name: &str, t: Timeouts) -> (Harness, Arc<Fake>, Arc<FakeWatch>) {
+pub(super) async fn active_watched(
+    name: &str,
+    t: Timeouts,
+) -> (Harness, Arc<Fake>, Arc<FakeWatch>) {
     let (h, f, w) = up_watched(name, all_caps(), t).await;
     start_call(&h, CallKind::Audio);
     connect_outgoing(&h, &f, "out-1").await;

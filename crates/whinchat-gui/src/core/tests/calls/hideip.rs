@@ -45,3 +45,32 @@ async fn switched_on_during_a_call_no_new_address_of_this_device_is_sent() {
         candidates_out(&f)
     );
 }
+
+#[tokio::test]
+async fn switched_on_during_a_call_holds_for_the_restart_after_a_network_change() {
+    // The restart after a change of the network gathers the addresses of the new network: the
+    // engine reports them through the same path, so they stay hidden as well.
+    let (h, f, w) = super::netchange::active_watched("hide-netchange", slow()).await;
+    h.send(Command::SetCallsHideIp(true));
+    until_ok("the setting", || h.core.snapshot().calls_hide_ip).await;
+    assert!(w.fire(crate::core::netwatch::Change::Network));
+    until_ok("the offer of the restart", || {
+        super::restart::offers(&f) == 2
+    })
+    .await;
+    h.core.calls_inject_media(MediaEvent::LocalCandidate {
+        session: SessionId(1),
+        candidate: NEW_HOST.into(),
+    });
+    until_ok("ended for privacy", || {
+        log_outcomes(&h) == [LogOutcome::Ended(EndReason::PrivacyBlocked)]
+    })
+    .await;
+    assert!(
+        !candidates_out(&f)
+            .iter()
+            .any(|c| c.contains("198.51.100.40")),
+        "{:?}",
+        candidates_out(&f)
+    );
+}
