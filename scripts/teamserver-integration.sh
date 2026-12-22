@@ -50,3 +50,6 @@ cd "$REPO_DIR"
 # One test at a time: they share the team, the channel and the users.
 cargo test -p whinchat-backend-teamserver --features test-support --test integration \
   -- --ignored --test-threads=1 "$@"
+# The host process in its real sandbox against the same instance.
+cargo test -p whinchat-host --test host --locked \
+  -- --ignored --test-threads=1 the_mattermost_host_works_in_its_sandbox
