@@ -402,20 +402,32 @@ pub fn parse_pull(body: &[u8]) -> Result<Vec<Pulled>> {
 
 // ---------------------------------------------------------------- what is sent
 
-/// The `data` of a signaling message that carries `signal` from this session to `to`.
+/// The `a=mid` value of the first media section of an SDP, `"0"` when it has none. Our
+/// candidates name it: the media engine names its sections at random, and a browser refuses a
+/// candidate for a section the session does not have.
 #[must_use]
-pub fn message_data(to: &str, sid: &str, signal: &CallSignal) -> Option<Value> {
+pub fn mid_of(sdp: &str) -> String {
+    sdp.lines()
+        .find_map(|l| l.trim_end().strip_prefix("a=mid:"))
+        .filter(|m| !m.is_empty() && m.len() <= 64 && !m.chars().any(char::is_control))
+        .map_or_else(|| "0".to_string(), str::to_string)
+}
+
+/// The `data` of a signaling message that carries `signal` from this session to `to`; `mid` is
+/// the first media section of our SDP on this connection ([`mid_of`]).
+#[must_use]
+pub fn message_data(to: &str, sid: &str, signal: &CallSignal, mid: &str) -> Option<Value> {
     let mut data = json!({ "to": to, "sid": sid, "roomType": "video" });
     let (kind, payload) = match signal {
         CallSignal::Offer(sdp) => ("offer", json!({ "type": "offer", "sdp": sdp })),
         CallSignal::Answer(sdp) => ("answer", json!({ "type": "answer", "sdp": sdp })),
         CallSignal::Candidate(c) => (
             "candidate",
-            json!({ "candidate": { "candidate": c, "sdpMLineIndex": 0, "sdpMid": "0" } }),
+            json!({ "candidate": { "candidate": c, "sdpMLineIndex": 0, "sdpMid": mid } }),
         ),
         CallSignal::EndOfCandidates => (
             "candidate",
-            json!({ "candidate": { "candidate": "", "sdpMLineIndex": 0, "sdpMid": "0" } }),
+            json!({ "candidate": { "candidate": "", "sdpMLineIndex": 0, "sdpMid": mid } }),
         ),
         _ => return None,
     };
@@ -639,7 +651,7 @@ mod tests {
             CallSignal::Candidate("candidate:1 1 UDP 1 192.0.2.1 9 typ host".into()),
             CallSignal::EndOfCandidates,
         ] {
-            let mut data = message_data("peer", "sid1", &signal).unwrap();
+            let mut data = message_data("peer", "sid1", &signal, "0").unwrap();
             data["from"] = json!("me");
             let back = parse_message(&data, None).unwrap();
             assert_eq!((back.to.as_str(), back.sid.as_str()), ("peer", "sid1"));

@@ -359,7 +359,9 @@ async fn an_outgoing_call_runs_from_the_join_to_the_hangup() {
     assert!(!info.group && info.security == CallSecurity::TransportOnly);
     assert!(info.is_sane());
     // The offer travels with the invitation: it is made before the other side joined.
-    fx.b.send_call_signal(&fx.me, &call(), "", &CallSignal::Offer("v=0 mine".into()))
+    // The media engine names its media sections at random (str0m), not "0".
+    let mine = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:k7Q\r\n";
+    fx.b.send_call_signal(&fx.me, &call(), "", &CallSignal::Offer(mine.into()))
         .await
         .unwrap();
     fx.b.send_call_signal(&fx.me, &call(), "", &CallSignal::Candidate(CAND.into()))
@@ -408,9 +410,12 @@ async fn an_outgoing_call_runs_from_the_join_to_the_hangup() {
     assert_eq!(sent[0]["type"], "offer");
     assert_eq!(sent[0]["to"], BOB);
     assert_eq!(sent[0]["roomType"], "video");
-    assert_eq!(sent[0]["payload"]["sdp"], "v=0 mine");
+    assert_eq!(sent[0]["payload"]["sdp"], mine);
     assert_eq!(sent[1]["type"], "candidate");
     assert_eq!(sent[1]["payload"]["candidate"]["candidate"], CAND);
+    // The candidate names the media section of our offer: a browser refuses one whose `sdpMid`
+    // is not in the session ("Error processing ICE candidate").
+    assert_eq!(sent[1]["payload"]["candidate"]["sdpMid"], "k7Q");
     // One connection: the same sid for everything, which the other side's messages carried too.
     assert_eq!(sent[0]["sid"], sent[1]["sid"]);
 
