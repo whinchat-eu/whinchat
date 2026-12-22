@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -74,6 +74,9 @@ pub(super) struct CallsHub {
     media: Mutex<Option<Arc<MediaClient>>>,
     /// Hang-ups and refusals on their way to a backend (the actor does not wait for them).
     telling: Arc<AtomicUsize>,
+    /// Grows with every end of all calls (lock, panic lock), at once and from any thread: no call
+    /// gets a device until the actor ended them (also after an unlock that came first).
+    ended: AtomicU64,
     tx: mpsc::UnboundedSender<Work>,
     rx: Mutex<Option<mpsc::UnboundedReceiver<Work>>>,
 }
@@ -94,6 +97,7 @@ impl CallsHub {
             frames: Mutex::new(HashMap::new()),
             media: Mutex::new(None),
             telling: Arc::new(AtomicUsize::new(0)),
+            ended: AtomicU64::new(0),
             tx,
             rx: Mutex::new(Some(rx)),
         }
@@ -202,6 +206,8 @@ struct Actor {
     net_burst: Option<(u64, std::time::Instant)>,
     /// The voices of each call, mixed for the one speaker.
     mixers: HashMap<CallKey, mix::Mixer>,
+    /// [`CallsHub::ended`] when the actor last ended all calls.
+    ended_seen: u64,
 }
 
 impl Inner {
@@ -234,6 +240,7 @@ impl Inner {
             net_live: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             net_burst: None,
             mixers: HashMap::new(),
+            ended_seen: 0,
         };
         if let Some(watch) = &self.calls.cfg.net_watch {
             let tx = self.calls.tx.clone();
@@ -299,6 +306,8 @@ impl Inner {
     /// stops here, without waiting for the actor (which may wait for a slow backend); the calls
     /// end and the backends are told through the actor, and it does not wait for their answers.
     pub(super) fn calls_end_all(&self, why: Block) {
+        // No device for these calls again, although the actor may be busy for a while.
+        self.calls.ended.fetch_add(1, Ordering::SeqCst);
         // First in the queue: the end of the stopped process must not end the calls as failed.
         self.calls.send(Work::EndAll(why));
         // (The handle stays: the actor's next start replaces it.)
@@ -482,6 +491,7 @@ impl Actor {
                 }
             }
             Work::EndAll(why) => {
+                self.ended_seen = inner.calls.ended.load(Ordering::SeqCst);
                 let all: Vec<(String, CallId)> = lock(&inner.calls.book)
                     .calls()
                     .iter()
@@ -566,14 +576,18 @@ impl Actor {
             tracing::info!(target: "whinchat::calls", "the ring has no speaker: {:?}", f.error);
         }
         for _ in 0..3 {
+            // A lock whose end of the calls is still in the queue (the person may have unlocked
+            // meanwhile): no call gets a device back, not even one answered after the lock.
+            let lock_pending = inner.calls.ended.load(Ordering::SeqCst) != self.ended_seen;
             let active: Vec<ActiveCall> = lock(&inner.calls.book)
                 .calls()
                 .iter()
                 .filter(|r| {
-                    matches!(
-                        r.state,
-                        CallState::Connecting | CallState::Active | CallState::Reconnecting
-                    )
+                    !lock_pending
+                        && matches!(
+                            r.state,
+                            CallState::Connecting | CallState::Active | CallState::Reconnecting
+                        )
                 })
                 .map(|r| ActiveCall {
                     id: device_id(&r.account, &r.info.id),
