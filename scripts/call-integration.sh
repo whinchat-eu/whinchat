@@ -194,7 +194,15 @@ summary() {
     -v t="$TURN_TLS_PORT" -v lo="$RELAY_BASE" -v hi="$((RELAY_BASE + 200))" '
     function port(a) { sub(/:$/, "", a); n = split(a, p, "."); return p[n] + 0 }
     {
-      if ($2 != "IP" && $2 != "IP6") { c["other (not TCP/UDP: " $2 ")"]++; next }
+      if ($2 != "IP" && $2 != "IP6") { c["other (not IP: " $2 ")"]++; next }
+      if ($6 == "ICMP" || $6 == "ICMP6,") {
+        # An error the kernel sends back for a packet counted here, often a datagram that arrived
+        # after its socket closed; it is no packet of its own. By the port it is about.
+        q = -1; for (j = 7; j < NF; j++) if ($j == "port") { q = $(j + 1) + 0; break }
+        w = (q == u || q == t) ? "a TURN port" : (q >= lo && q <= hi) ? "a relay port" \
+          : (q < 0) ? "no port" : "a client port"
+        c["ICMP error about " w " (a reply)"]++; next
+      }
       proto = ($6 == "tcp") ? "tcp" : ($6 ~ /^UDP/ ? "udp" : $6)
       s = port($3); d = port($5)
       if (s == m || d == m) k = "signalling, Synapse port (tcp)"

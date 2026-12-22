@@ -411,7 +411,9 @@ impl Dialer for BadDialer {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             w.tcp_to_turn.fetch_add(1, Ordering::Relaxed);
-            SystemDialer.tcp(SocketAddr::new(REAL_IP, named.port())).await
+            SystemDialer
+                .tcp(SocketAddr::new(REAL_IP, named.port()))
+                .await
         })
     }
 

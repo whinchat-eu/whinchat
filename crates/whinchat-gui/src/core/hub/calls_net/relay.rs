@@ -84,7 +84,11 @@ impl Link {
     async fn write(&mut self, packet: &[u8]) -> std::io::Result<()> {
         match self {
             Self::Udp { sock, server } => sock.send_to(packet, *server).await.map(|_| ()),
-            Self::Stream { io, .. } => io.write_all(packet).await,
+            // (TLS keeps records in its own buffer until flushed.)
+            Self::Stream { io, .. } => {
+                io.write_all(packet).await?;
+                io.flush().await
+            }
         }
     }
 
