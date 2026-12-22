@@ -262,6 +262,8 @@ async fn the_abilities_follow_the_servers_talk_and_the_build() {
     b.conversations(&me, 5).await.unwrap();
     let c = b.capabilities();
     assert!(c.call_audio && !c.call_group && !c.call_screen_share);
+    // One-to-one calls on Talk's own signaling can carry a second offer.
+    assert!(c.call_reoffer);
     // No real engine yet: video is not offered, whatever the server can.
     assert_eq!(c.call_video, crate::calls::ENGINE_VIDEO);
     // Never end to end: the server's media relay sees the media.
@@ -275,7 +277,7 @@ async fn the_abilities_follow_the_servers_talk_and_the_build() {
         let (b, me) = signed_in(&mock);
         b.conversations(&me, 5).await.unwrap();
         let c = b.capabilities();
-        assert!(!c.call_audio && !c.call_video && !c.call_group);
+        assert!(!c.call_audio && !c.call_video && !c.call_group && !c.call_reoffer);
         assert_eq!(c.call_security, CallSecurity::None);
         let e = b
             .start_call(&me, &conv(), CallKind::Audio)
@@ -410,6 +412,21 @@ async fn an_outgoing_call_runs_from_the_join_to_the_hangup() {
     assert_eq!(sent[1]["payload"]["candidate"]["candidate"], CAND);
     // One connection: the same sid for everything, which the other side's messages carried too.
     assert_eq!(sent[0]["sid"], sent[1]["sid"]);
+
+    // A second offer on the running call (an ICE restart) goes to the same peer with the same
+    // connection id: the other side takes it as a renegotiation.
+    fx.b.send_call_signal(&fx.me, &call(), "", &CallSignal::Offer("v=0 again".into()))
+        .await
+        .unwrap();
+    until("the second offer went out", || {
+        fx.posts_to_signaling().len() == 3
+    })
+    .await;
+    let again = &fx.posts_to_signaling()[2];
+    assert_eq!(again["type"], "offer");
+    assert_eq!(again["to"], BOB);
+    assert_eq!(again["payload"]["sdp"], "v=0 again");
+    assert_eq!(again["sid"], sent[0]["sid"]);
 
     fx.b.hangup(&fx.me, &call()).await.unwrap();
     assert_eq!(fx.count("DELETE", &format!("{CALL}/{T}")), 1);

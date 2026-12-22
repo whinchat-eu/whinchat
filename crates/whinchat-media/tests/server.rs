@@ -784,3 +784,36 @@ fn restarting_ice_makes_a_new_offer_and_needs_a_negotiated_session() {
         }
     )));
 }
+
+#[test]
+fn an_answered_session_takes_a_new_offer_and_answers_again() {
+    let t0 = Instant::now();
+    let mut server = MediaServer::new(SyntheticEngine::new());
+    open(
+        &mut server,
+        S,
+        config(CallKind::Audio, MediaPolicy::default()),
+        t0,
+    );
+    let offer = connect_offer_text();
+    for round in 0..2 {
+        let ev = server.handle(
+            Command::SetRemote {
+                session: S,
+                kind: SdpKind::Offer,
+                sdp: offer.clone(),
+            },
+            t0,
+        );
+        assert!(errors(&ev).is_empty(), "round {round}: {ev:?}");
+        let ev = server.handle(Command::CreateAnswer { session: S }, t0);
+        assert!(errors(&ev).is_empty(), "round {round}: {ev:?}");
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            Event::Sdp {
+                kind: SdpKind::Answer,
+                ..
+            }
+        )));
+    }
+}

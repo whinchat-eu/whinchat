@@ -297,6 +297,14 @@ impl MediaEngine for SyntheticEngine {
                 match (kind, s.local, s.remote) {
                     (SdpKind::Offer, None, None)
                     | (SdpKind::Answer, Some(SdpKind::Offer), None) => {}
+                    // A new offer on an answered session (the other side restarts ICE): the
+                    // session is negotiated again and answers anew.
+                    (SdpKind::Offer, Some(SdpKind::Answer), Some(SdpKind::Offer)) => {
+                        s.local = None;
+                        s.remote_candidates = 0;
+                        s.remote_done = false;
+                        s.state = MediaState::Checking;
+                    }
                     _ => return Err(MediaError::BadState),
                 }
                 s.remote = Some(kind);

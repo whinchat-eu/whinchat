@@ -598,6 +598,30 @@ fn events_of_another_version_or_with_odd_fields_do_nothing() {
 }
 
 #[test]
+fn a_second_offer_on_a_running_call_is_refused_and_negotiate_is_ignored() {
+    // `m.call.negotiate` is not built: an ICE restart cannot travel (`call_reoffer` is off).
+    let mut c = Calls::default();
+    let (id, _) = invited(&mut c);
+    let e = c
+        .local_signal(&id, &CallSignal::Offer(OFFER.into()), NOW)
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::InvalidInput);
+    let a = c.on_event(
+        &event(
+            "negotiate",
+            PEER,
+            with(
+                base(&id, "p"),
+                json!({"lifetime": 10000, "description": {"type": "offer", "sdp": OFFER}}),
+            ),
+            10,
+        ),
+        &facts(NOW),
+    );
+    assert!(emits(&a).is_empty());
+}
+
+#[test]
 fn glare_the_smaller_user_id_keeps_its_call() {
     // We (alice) are smaller than bob: our call stays, his invitation is ignored.
     let mut c = Calls::default();

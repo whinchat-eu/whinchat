@@ -136,6 +136,10 @@ impl Backend for TalkBackend {
             call_video: calls.video,
             call_screen_share: calls.screen_share,
             call_group: calls.group,
+            // Talk's own signaling keeps the connection id of a call, so a second offer on it is
+            // a renegotiation the other side answers. Through a signaling server (the group
+            // path) nothing was tried: not offered.
+            call_reoffer: calls.audio && !calls.group,
             // Talk's calls are DTLS-SRTP to the other side or to the server's media relay;
             // the server sees (or can see) the media. Never end to end.
             call_security: if calls.audio {

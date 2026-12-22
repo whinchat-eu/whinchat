@@ -447,7 +447,8 @@ mod wire_tests {
                 || c.call_audio
                 || c.call_video
                 || c.call_screen_share
-                || c.call_group)
+                || c.call_group
+                || c.call_reoffer)
                 && c.max_attachment_bytes == 0
                 && c.call_security == CallSecurity::None
         );

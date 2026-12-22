@@ -156,7 +156,8 @@ impl Backend for MatrixBackend {
             // One-to-one calls (`m.call.*`, VoIP version 1). The media is DTLS-SRTP between
             // the two programs: not end-to-end, even in an encrypted room (that protects only
             // the signalling). No group calls (MatrixRTC needs a LiveKit client), no screen
-            // sharing.
+            // sharing. No `call_reoffer`: `m.call.negotiate` is not built, a second offer on a
+            // running call is refused (`call::Calls::local_signal`).
             call_audio: true,
             call_video: crate::call::VIDEO,
             call_security: CallSecurity::TransportOnly,
@@ -1041,6 +1042,7 @@ mod tests {
         assert!(!c.calendar && !c.calls);
         // One-to-one calls with audio, transport protection only; nothing else.
         assert!(c.call_audio && !c.call_video && !c.call_screen_share && !c.call_group);
+        assert!(!c.call_reoffer, "m.call.negotiate is not built");
         assert_eq!(c.call_security, CallSecurity::TransportOnly);
         // Marked unread is room account data, a mute is a push rule of the account.
         assert!(c.mark_unread && c.mute_chats);
