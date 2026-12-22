@@ -609,11 +609,10 @@ pub fn plan(
 
     // GUI settings: the file's, key by key.
     // What a file never carries (alarm, focus) stays as it is here.
+    let mut file_ui = file.settings.ui.clone();
+    file_ui.first_start_done = cur_settings.ui.first_start_done;
     let file_settings = Settings {
-        ui: super::ui::Ui {
-            first_start_done: cur_settings.ui.first_start_done,
-            ..file.settings.ui.clone()
-        },
+        ui: file_ui,
         alarm: cur_settings.alarm.clone(),
         focus: cur_settings.focus.clone(),
         comfort: cur_settings.comfort.clone(),
