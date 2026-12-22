@@ -817,7 +817,8 @@ safetyNumber, codeText}`, `own` (this installation's key fingerprint or null) an
 manager; `level` is `unknown|seen|verified|blocked`; `phase` is `idle|inviting|invited|active|out-of-step|restored|peer-restarted|ended-by-peer`)
 and has `switchOn(on)`, `act(account, conversation, action)` (`start`, `rebuild`, `accept`, `decline`,
 `end`), `setLevel(key, level)` (blocking ends the session and sends the end), `checkCode(key, text)` (`match|mismatch|invalid`), `qrJson(key)` and
-`forgetUnreadable()`. A message row of a session carries `pgpJson` `{mls: text|note|warn|hint}`;
+`forgetUnreadable()`. A message row of a session carries `pgpJson` `{mls: text|note|warn|hint}`, and a plain
+text that came while the session was active or broken `{mls: plain}` ("not end-to-end encrypted");
 `PgpBadge.qml` shows it. The bar is `MlsBar.qml` above the composer; `MlsIdentities.qml` is the MLS section of
 `KeysView.qml`. See `docs/mls.md`.
 

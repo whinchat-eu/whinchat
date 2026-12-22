@@ -2621,6 +2621,7 @@ mls-badge-text = Ende-zu-Ende-verschlüsselt (MLS)
 mls-badge-note = Verschlüsselter Chat (MLS)
 mls-badge-warn = Verschlüsselter Chat (MLS): nicht lesbar
 mls-badge-hint = Whinchat-Verschlüsselung ist aus
+mls-badge-plain = Nicht Ende-zu-Ende-verschlüsselt
 mls-bar-idle = Ihr nutzt beide Whinchat? Dieser Chat lässt sich Ende-zu-Ende verschlüsseln (MLS).
 mls-bar-inviting = Warte, bis die andere Seite den verschlüsselten Chat annimmt. Bis dahin wird nichts unverschlüsselt gesendet.
 mls-bar-invited = Die andere Seite lädt dich zu einem Ende-zu-Ende-verschlüsselten Chat ein (MLS). Der Dienst sieht weiterhin, wer wem wann schreibt.

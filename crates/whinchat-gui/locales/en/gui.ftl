@@ -2621,6 +2621,7 @@ mls-badge-text = End-to-end encrypted (MLS)
 mls-badge-note = Encrypted chat (MLS)
 mls-badge-warn = Encrypted chat (MLS): not readable
 mls-badge-hint = Whinchat encryption is off
+mls-badge-plain = Not end-to-end encrypted
 mls-bar-idle = Both of you use Whinchat? This chat can be encrypted end to end (MLS).
 mls-bar-inviting = Waiting for the other side to accept the encrypted chat. Nothing is sent in plain text meanwhile.
 mls-bar-invited = The other side invites you to an end-to-end encrypted chat (MLS). The service still sees who writes to whom and when.

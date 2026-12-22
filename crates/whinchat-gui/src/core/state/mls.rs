@@ -47,6 +47,33 @@ impl State {
         Some((Some(shown), json!({"mls": badge}).to_string()))
     }
 
+    /// Marks the rows of plain-text messages that came while the conversation's session was
+    /// active or broken ("not end-to-end encrypted", `Mls::unprotected`): the service can put
+    /// any text into the conversation, and only the wire messages are protected.
+    pub(super) fn mls_mark_plain(
+        &self,
+        conv: &str,
+        messages: &[Msg],
+        mut rows: Vec<super::MsgRow>,
+    ) -> Vec<super::MsgRow> {
+        let (Some(mls), Some((account, id))) = (&self.mls, conv.split_once('|')) else {
+            return rows;
+        };
+        if !self.mls_eligible(account, id) {
+            return rows;
+        }
+        let list: Vec<(&str, &str)> = messages
+            .iter()
+            .filter(|m| !m.is_local() && !m.deleted)
+            .map(|m| (m.id.as_str(), m.text.as_str()))
+            .collect();
+        let marked = mls.unprotected(conv, &list);
+        for r in rows.iter_mut().filter(|r| marked.contains(r.id.as_str())) {
+            r.pgp_json = json!({"mls": "plain"}).to_string();
+        }
+        rows
+    }
+
     /// The lock level of a conversation: end-to-end while its MLS session is active.
     pub(super) fn level_of(&self, slot: &Slot, raw: &str) -> &'static str {
         let active = self

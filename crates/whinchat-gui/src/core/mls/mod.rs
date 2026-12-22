@@ -13,7 +13,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -88,6 +88,12 @@ struct Conv {
     /// service. The same ciphertext elsewhere is a replay or a reflection, not a new message.
     origin: HashMap<String, String>,
     order: VecDeque<String>,
+    /// Plain-text messages (service ids) this installation has seen, and whether each came while
+    /// the session was active or broken: those show "not end-to-end encrypted".
+    local: HashMap<String, bool>,
+    local_order: VecDeque<String>,
+    /// The wire text (its `msg_id`) that made the current session active.
+    start: Option<String>,
 }
 
 impl Conv {
@@ -101,6 +107,20 @@ impl Conv {
             shown: HashMap::new(),
             origin: HashMap::new(),
             order: VecDeque::new(),
+            local: HashMap::new(),
+            local_order: VecDeque::new(),
+            start: None,
+        }
+    }
+
+    fn see(&mut self, id: &str, marked: bool) {
+        if self.local.insert(id.to_string(), marked).is_none() {
+            self.local_order.push_back(id.to_string());
+            while self.local_order.len() > MAX_SHOWN {
+                if let Some(old) = self.local_order.pop_front() {
+                    self.local.remove(&old);
+                }
+            }
         }
     }
 
@@ -234,6 +254,10 @@ struct ConvFile {
     shown: Vec<(String, String)>,
     #[serde(default)]
     origin: Vec<(String, String)>,
+    #[serde(default)]
+    local: Vec<(String, bool)>,
+    #[serde(default)]
+    start: Option<String>,
 }
 
 struct Inner {
@@ -287,6 +311,12 @@ impl Inner {
                         .iter()
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect(),
+                    local: c
+                        .local_order
+                        .iter()
+                        .filter_map(|id| c.local.get(id).map(|m| (id.clone(), *m)))
+                        .collect(),
+                    start: c.start.clone(),
                 },
             );
         }
@@ -395,6 +425,10 @@ impl Mls {
                 .into_iter()
                 .filter(|(id, _)| c.shown.contains_key(id))
                 .collect();
+            for (id, marked) in f.local {
+                c.see(&id, marked);
+            }
+            c.start = f.start;
             if status == Status::RolledBack {
                 // An older copy: no secret of it is ever used again.
                 c.s.mark_restored();
@@ -553,6 +587,9 @@ impl Mls {
                 c.s.keep_closed();
             }
             let tid = msg_id(&tw);
+            if e == Event::Started && c.s.phase() == Phase::Active {
+                c.start = Some(tid.clone());
+            }
             if tid == id {
                 shown = Some(body_of(&value));
             }
@@ -563,6 +600,70 @@ impl Mls {
         drop(g);
         self.changed();
         shown
+    }
+
+    /// The plain-text messages of `conv` that came while its session was active or broken, of
+    /// `msgs` (service ids and texts, oldest first, without own unsent ones). "Came" is the order
+    /// this installation saw them in, not the service's time: a message is new when it was not
+    /// seen before and shows behind one that was (and behind the session's start). What shows in
+    /// front of everything seen is older history and is never marked (`docs/mls.md`).
+    pub fn unprotected<'a>(&self, conv: &str, msgs: &[(&'a str, &'a str)]) -> HashSet<&'a str> {
+        let mut out = HashSet::new();
+        let mut g = self.lock();
+        let on = g.on();
+        let Some(c) = g.convs.get_mut(conv) else {
+            return out;
+        };
+        let watch = on && matches!(c.s.phase(), Phase::Active | Phase::Broken(_));
+        // Each wire text is parsed once: its `msg_id`, `None` for a plain text.
+        let list: Vec<(&'a str, Option<String>)> = msgs
+            .iter()
+            .map(|&(id, t)| {
+                let w = wire::looks_like(t).then(|| wire::parse(t)).flatten();
+                (id, w.map(|w| msg_id(&w)))
+            })
+            .collect();
+        let any = list.iter().any(|(id, w)| match w {
+            Some(w) => c.shown.contains_key(w),
+            None => c.local.contains_key(*id),
+        });
+        // Nothing of the list was seen before: all of it is newer than what was (a conversation
+        // seen for the first time has nothing to compare with, and only takes note).
+        let fresh = c.local.is_empty();
+        let mut behind = !any && !fresh;
+        let mut started = c
+            .start
+            .as_ref()
+            .is_none_or(|s| !list.iter().any(|(_, w)| w.as_ref() == Some(s)));
+        let mut changed = false;
+        for (id, w) in list {
+            if let Some(w) = w {
+                started |= c.start.as_ref() == Some(&w);
+                behind |= c.shown.contains_key(&w);
+                continue;
+            }
+            match c.local.get(id) {
+                Some(marked) => {
+                    if *marked {
+                        out.insert(id);
+                    }
+                    behind = true;
+                }
+                None if behind || (fresh && !any) => {
+                    let marked = watch && behind && started;
+                    c.see(id, marked);
+                    changed = true;
+                    if marked {
+                        out.insert(id);
+                    }
+                }
+                None => {}
+            }
+        }
+        if changed {
+            g.save();
+        }
+        out
     }
 
     fn act(
@@ -596,6 +697,9 @@ impl Mls {
                 return Err("error-mls-blocked");
             }
             if let Some(w) = wire::parse(&out) {
+                if value == "s:own-accept" {
+                    c.start = Some(msg_id(&w));
+                }
                 c.remember(msg_id(&w), value);
                 c.same_origin(&msg_id(&w), None, true);
             }
