@@ -1276,7 +1276,9 @@ keys of `core.ftl`).
 
 User level: `docs/calls.md`; the engine and trust model: `docs/calls-architecture.md`. `Main.qml`
 calls `Calls.init()` and `CallDevices.init()` once (a test enforces it). The call buttons and the
-call list are shown only where `Messaging.capsJson[account]` has the capability: `callAudio`,
+call list are shown only where `Messaging.capsJson[account]` has the capability (the core reports every
+`call*` flag as `false` while the program has no media engine, `MediaMode::Off`, so a backend that
+offers calls gets no button without one): `callAudio`,
 `callVideo`, `callScreenShare`, `callGroup` (bools) and `callSecurity` (`"none"`, `"transport"`,
 `"e2e"`, the best the backend can negotiate; the window shows what *was* negotiated, not this).
 
@@ -1287,6 +1289,7 @@ call list are shown only where `Messaging.capsJson[account]` has the capability:
 | `revision` | Counts every change; pass it to the functions below to make bindings update |
 | `callsJson` | `[{account, call, conversation, peer, direction ("incoming"/"outgoing"), kind ("audio"/"video"), state ("ringing"/"calling"/"connecting"/"active"/"reconnecting"/"ended"), security ("none"/"transport"/"e2e"), group, connection ("direct"/"relayed"/"unknown", from `CallRow.route`), hideIp ("Hide my IP address" is in force for this call), muted, videoOn, sharing, silent, quality ("unknown"/"good"/"fair"/"poor"), rttMs (number or null), startedMs, activeMs, peers [{id, name}]}]`; `silent` is a ring the rules held back |
 | `logJson` | `[{account, call, conversation, peer, direction, kind, outcome ("ended"/"missed"), reason, netBlock, startedMs, durationMs, seen}]`, newest first, at most 200; `reason` is one of `hangup declined busy timeout policy privacy network failed-signaling failed-media failed-ice failed-dtls failed-device failed`; `netBlock` is the text key (`call-net-*`) of the network rule that stopped the call, `""` for none, and it is the more exact reason |
+| `noticesJson` | `[{account, conversation, kind ("audio"/"video"), peer, what ("ringing"/"in-progress"/"ended"/"missed"), atMs}]`: hints about calls on services where this program cannot take part (`CallEvent::Notice`), newest first, at most 20, one per conversation; information only, nothing to accept or decline; no name or conversation while locked |
 | `rulesJson` | `{locked, callsAllowed, videoAllowed, screenShareAllowed, prefs: {ringSound, ringVolume, notify}}` (policy and the person's choices; the devices, the processing and push to talk are `CallDevices`, "Hide my IP address" is `App.callsHideIp`). `ringSound` and `ringVolume` are stored but nothing plays a ring yet |
 | `accountsJson` | `{accountId: {name, color, abbr}}` for the ring and the list |
 | `ringing`, `heldBack`, `missedUnseen` | Counts for the rail badge: calls that ring loud, calls the rules held back, missed calls not seen |

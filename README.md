@@ -91,19 +91,18 @@ What exists today:
   engine in a sandboxed helper; models only downloaded on a click, after seeing host, size and
   checksum) and local summaries (a model server on your own machine or network; nothing goes to
   a cloud service), see `docs/ai.md`.
-- Calls: the foundation (call states, a sandboxed media process with a synthetic engine, policy
-  keys) is in place, and the Nextcloud Talk backend offers voice calls (one-to-one through
-  the internal signaling, groups through a signaling server with a media server) with the lock
-  level "transport only". Only tested against mocks and fakes; no real WebRTC engine is built in,
-  so a real run cannot yet place a call. See `docs/calls-architecture.md` and `docs/talk.md`.
+- Calls: voice calls through Nextcloud Talk (one-to-one through the internal signaling, groups
+  through a signaling server with a media server) and Matrix (one-to-one, VoIP version 1), with
+  the lock level "transport only"; Teams, Telegram and Matrix room calls show a hint only. The
+  interface has a ring window, a call window with tiles, an honest lock and a direct or relayed
+  notice, a call list with missed calls, a settings page for devices and "Hide my IP address", and
+  ring rules that follow your notification rules. A call button appears only where the account can
+  call and the media program is there; an incoming call has no ring sound yet. Everything is only
+  tested against mocks and fakes (the demo runs calls through a synthetic engine); no video yet.
+  See `docs/calls.md`, `docs/calls-architecture.md`, `docs/talk.md` and `docs/matrix.md`.
 - **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
   it (or while you run a test on the settings page), and closes at hang-up, lock and panic. No
   recording, no global key for push-to-talk. See [docs/device-privacy.md](docs/device-privacy.md).
-- Calls (interface): a ring window, a call window with tiles, an honest lock and a direct or
-  relayed notice, a call list with missed calls, a settings page for devices and "Hide my IP
-  address", and ring rules that follow your notification rules. A button appears only where the
-  account can call; no backend offers calls yet, the demo runs them through a synthetic engine.
-  See `docs/calls.md` and `docs/calls-architecture.md`.
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,

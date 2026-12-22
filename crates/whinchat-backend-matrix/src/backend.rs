@@ -10,11 +10,12 @@ use std::sync::Arc;
 use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
-    BackendFactory, BoxFuture, BoxStream, Capabilities, Conversation, ConversationId, DataCategory,
-    DataFlow, DataSheet, Error, ErrorKind, Event, KeyBackupState, Member, Mention, Message,
-    MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
-    ReactionAction, RecoveryKey, Result, RichText, SecurityInfo, SecurityPolicy, SignInMethod,
-    SignInPrompt, VerificationEmoji, VerificationId, option,
+    BackendFactory, BoxFuture, BoxStream, CallId, CallInfo, CallKind, CallSecurity, CallSignal,
+    Capabilities, Conversation, ConversationId, DataCategory, DataFlow, DataSheet, Error,
+    ErrorKind, Event, IceServer, KeyBackupState, Member, Mention, Message, MessageId, MuteSetting,
+    NewPoll, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction, RecoveryKey,
+    Result, RichText, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, VerificationEmoji,
+    VerificationId, option,
 };
 use whinchat_protocol::{Space, SpaceRoom, SsoOptions};
 
@@ -152,6 +153,13 @@ impl Backend for MatrixBackend {
             sso_sign_in: true,
             spaces: true,
             rich_text: RichText::all(),
+            // One-to-one calls (`m.call.*`, VoIP version 1). The media is DTLS-SRTP between
+            // the two programs: not end-to-end, even in an encrypted room (that protects only
+            // the signalling). No group calls (MatrixRTC needs a LiveKit client), no screen
+            // sharing.
+            call_audio: true,
+            call_video: crate::call::VIDEO,
+            call_security: CallSecurity::TransportOnly,
             ..Capabilities::default()
         }
     }
@@ -196,6 +204,13 @@ impl Backend for MatrixBackend {
                 flow("sso-sign-in", vec![DataCategory::Account], true),
                 // Only when the person sets up or restores a key backup.
                 flow("key-backup", vec![DataCategory::Account], false),
+                // Call signalling goes through the homeserver; the media goes straight to the
+                // other person or through the TURN servers the homeserver hands out.
+                flow(
+                    "calls",
+                    vec![DataCategory::Metadata, DataCategory::Contacts],
+                    true,
+                ),
             ],
         }
     }
@@ -787,6 +802,70 @@ impl Backend for MatrixBackend {
             self.inner.cancel_verification(verification).await
         })
     }
+
+    fn start_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        kind: CallKind,
+    ) -> BoxFuture<'a, Result<CallInfo>> {
+        Box::pin(async move {
+            let (c, session) = self.inner.ready_rooms(account).await?;
+            self.inner
+                .start_call(&c, &session.user, conversation, kind)
+                .await
+        })
+    }
+
+    fn accept_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+        _kind: CallKind,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.ready(account).await?;
+            self.inner.accept_call(call)
+        })
+    }
+
+    fn decline_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.hangup(account, call)
+    }
+
+    fn hangup<'a>(&'a self, account: &'a AccountId, call: &'a CallId) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.end_call(&c, call).await
+        })
+    }
+
+    fn send_call_signal<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+        _peer: &'a str,
+        signal: &'a CallSignal,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.call_signal(&c, call, signal).await
+        })
+    }
+
+    fn call_ice_servers<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<IceServer>>> {
+        Box::pin(async move {
+            let (c, _) = self.inner.ready(account).await?;
+            self.inner.call_ice_servers(&c).await
+        })
+    }
 }
 
 /// Creates [`MatrixBackend`] instances.
@@ -960,6 +1039,9 @@ mod tests {
         );
         assert!(c.polls, "MSC3381 polls are supported");
         assert!(!c.calendar && !c.calls);
+        // One-to-one calls with audio, transport protection only; nothing else.
+        assert!(c.call_audio && !c.call_video && !c.call_screen_share && !c.call_group);
+        assert_eq!(c.call_security, CallSecurity::TransportOnly);
         // Marked unread is room account data, a mute is a push rule of the account.
         assert!(c.mark_unread && c.mute_chats);
         assert_eq!(c.max_attachment_bytes, MAX_ATTACHMENT);

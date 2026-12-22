@@ -595,7 +595,8 @@ impl Inner {
 
     pub(super) fn messaging_view(&self) -> MessagingView {
         self.read(|s| MessagingView {
-            caps_json: s.caps_json(),
+            // No call buttons where no call could be carried (no media engine).
+            caps_json: s.caps_json(self.calls.has_engine()),
             transfers_json: s.transfers_json(),
             thumbs_revision: i32::try_from(s.thumbs_revision()).unwrap_or(i32::MAX),
             people_json: s.people_json(),

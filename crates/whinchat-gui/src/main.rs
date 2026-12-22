@@ -536,13 +536,10 @@ fn main() {
             calls: core::calls::CallsConfig {
                 // The demo connects calls through the synthetic engine (no device, no network);
                 // a real run uses the sandboxed program next to this one, if it is there.
-                media: if options.demo {
-                    core::calls::MediaMode::Synthetic
-                } else {
-                    whinchat_media::client::default_exe()
-                        .filter(|p| p.is_file())
-                        .map_or(core::calls::MediaMode::Off, core::calls::MediaMode::Process)
-                },
+                media: core::calls::MediaMode::for_run(
+                    options.demo,
+                    whinchat_media::client::default_exe(),
+                ),
                 // Real microphones, speakers and cameras only in a real run; the demo and the
                 // fake-audio switch use the synthetic ones (a tone, a test pattern).
                 devices: if options.demo || std::env::var_os("WHINCHAT_FAKE_AUDIO").is_some() {

@@ -71,6 +71,11 @@ pub(super) struct CallsHub {
 }
 
 impl CallsHub {
+    /// Whether a call can be carried at all (see `MediaMode::has_engine`).
+    pub(super) fn has_engine(&self) -> bool {
+        self.cfg.media.has_engine()
+    }
+
     pub fn new(cfg: CallsConfig, devices: Arc<DeviceHost>) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         Self {
@@ -241,8 +246,10 @@ impl Inner {
         let book = lock(&self.calls.book);
         let mut calls: Vec<calls::CallRow> = book.calls().iter().map(Into::into).collect();
         let mut log: Vec<LogEntry> = book.log().iter().cloned().collect();
+        let mut notices: Vec<calls::NoticeRow> = book.notices().iter().cloned().collect();
         let mut keys: Vec<&str> = calls.iter().map(|c| c.account.as_str()).collect();
         keys.extend(log.iter().map(|e| e.account.as_str()));
+        keys.extend(notices.iter().map(|n| n.account.as_str()));
         keys.sort_unstable();
         keys.dedup();
         let accounts: Vec<(String, (String, String, String))> = keys
@@ -260,6 +267,10 @@ impl Inner {
                 e.peer.clear();
                 e.conversation.clear();
             }
+            for n in &mut notices {
+                n.peer.clear();
+                n.conversation.clear();
+            }
         }
         CallsView {
             revision: self.calls.revision.load(Ordering::SeqCst),
@@ -273,6 +284,7 @@ impl Inner {
             },
             locked,
             accounts: accounts.into_iter().collect(),
+            notices,
         }
     }
 
@@ -365,6 +377,7 @@ impl Actor {
                 }
             }
             Work::ForgetAccount(key) => {
+                lock(&inner.calls.book).drop_notices(&key);
                 let all = lock(&inner.calls.book).of_account(&key);
                 for call in all {
                     self.step(inner, &key, &call, CallInput::Hangup, false)
@@ -665,7 +678,7 @@ impl Actor {
         ) else {
             return;
         };
-        if let Err(refusal) = calls::gate(&caps, &inner.policy, kind) {
+        if let Err(refusal) = calls::gate(&caps, &inner.policy, &inner.calls.cfg.media, kind) {
             tracing::info!(target: "whinchat::calls", "a call was refused: {refusal:?}");
             if let Some(reason) = refusal.reason() {
                 Self::log_refused(inner, key, conversation, kind, reason);
@@ -725,7 +738,7 @@ impl Actor {
         ) else {
             return;
         };
-        match calls::gate(&caps, &inner.policy, kind) {
+        match calls::gate(&caps, &inner.policy, &inner.calls.cfg.media, kind) {
             Ok(()) => {}
             Err(Refusal::Policy) if !inner.policy.calls_allowed() => {
                 // Calls are forbidden as a whole (the policy changed while it rang).
@@ -851,6 +864,11 @@ impl Actor {
                     inner.calls_changed();
                 }
             }
+            // A hint only: no call, no media, nothing to answer.
+            CallEvent::Notice(notice) => {
+                lock(&inner.calls.book).add_notice(key, &notice, now_ms());
+                inner.calls_changed();
+            }
             _ => {}
         }
     }
@@ -867,7 +885,7 @@ impl Actor {
             return;
         };
         // The audio gate: a video call may still be answered with audio when video is refused.
-        if let Err(refusal) = calls::gate(&caps, &inner.policy, CallKind::Audio) {
+        if let Err(refusal) = calls::gate(&caps, &inner.policy, &inner.calls.cfg.media, CallKind::Audio) {
             let _ = wait(instance.decline_call(&account, &info.id)).await;
             if let Some(reason) = refusal.reason() {
                 Self::log_refused(inner, key, &info.conversation.0, info.kind, reason);

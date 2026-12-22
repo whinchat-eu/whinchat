@@ -102,6 +102,7 @@ impl Inner {
         let mut out = Vec::new();
         let mut room_events: Vec<Value> = Vec::new();
         let privacy = self.privacy();
+        out.extend(self.calls_tick(client));
         for (room_id, update) in &resp.rooms.joined {
             let Some(room) = client.get_room(room_id) else {
                 continue;
@@ -109,6 +110,21 @@ impl Inner {
             let conv = ConversationId(room_id.to_string());
             for ev in &update.timeline.events {
                 let Some(v) = json_of(ev) else { continue };
+                if v.get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::call::is_call_type)
+                {
+                    out.extend(
+                        self.absorb_call_event(
+                            client,
+                            &room,
+                            own,
+                            &v,
+                            ev.encryption_info().is_some(),
+                        )
+                        .await,
+                    );
+                }
                 if let Some(pinned) = crate::convo::pins_of_event(&v) {
                     out.push(Event::PinsChanged {
                         conversation: conv.clone(),
@@ -208,7 +224,9 @@ impl Inner {
             }
         }
         if silent {
-            out.retain(|e| matches!(e, Event::Unread { .. }));
+            // (A call that rings right now is news even on the first sync; the age of an
+            // invitation is checked against its lifetime.)
+            out.retain(|e| matches!(e, Event::Unread { .. } | Event::Call(_)));
         }
         out
     }

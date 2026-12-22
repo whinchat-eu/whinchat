@@ -490,6 +490,12 @@ pub(crate) fn events_from(e: &event_hub::Event, me: Option<&str>, personal: bool
             )
             // Edits, deletions and reactions (`crate::trait_actions`).
             .chain(crate::trait_actions::change_events(&e.json, me))
+            // Calls in the chat (a hint only: this program takes no part in Teams calls).
+            .chain(
+                crate::call_hint::notices(&e.json, me)
+                    .into_iter()
+                    .map(|n| Event::Call(whinchat_protocol::CallEvent::Notice(n))),
+            )
             .collect(),
         EventKind::Presence => presence::parse_push(&e.json, personal)
             .into_iter()
@@ -1418,6 +1424,26 @@ mod tests {
         assert!(!b.push_loop_running());
         // The next listener gets a channel that isn't stopped.
         assert!(!*b.stop_sender().subscribe().borrow());
+    }
+
+    #[test]
+    fn a_call_message_of_the_chat_becomes_a_hint_and_never_a_call() {
+        let started = event_hub::Event {
+            kind: EventKind::Chat,
+            json: r#"{"resourceType":"NewMessage","resource":{"id":"1","messagetype":"Event/Call","content":"<partlist type=\"started\" alt=\"\"></partlist><callEventType>callStarted</callEventType><callId>c1</callId>","from":"https://x/v1/users/ME/contacts/8:orgid:ann","imdisplayname":"Ann","conversationLink":"https://x/v1/users/ME/conversations/19:a@thread.v2"}}"#.into(),
+        };
+        let [Event::Call(whinchat_protocol::CallEvent::Notice(n))] =
+            &events_from(&started, Some("8:orgid:me"), false)[..]
+        else {
+            panic!("one hint expected");
+        };
+        assert_eq!(n.what, whinchat_protocol::NoticeKind::InProgress);
+        assert_eq!(n.peer, "Ann");
+        // The same message from the account itself says nothing.
+        assert!(events_from(&started, Some("8:orgid:ann"), false).is_empty());
+        // The capabilities stay off: there is no call to place or answer.
+        let c = backend().capabilities();
+        assert!(!c.call_audio && !c.call_video && !c.call_group);
     }
 
     #[test]

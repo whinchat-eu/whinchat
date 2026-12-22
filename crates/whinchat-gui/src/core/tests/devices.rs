@@ -324,11 +324,10 @@ async fn a_camera_that_fails_only_costs_the_picture() {
 }
 
 #[tokio::test]
-async fn a_call_without_a_media_process_opens_no_device() {
+async fn a_call_without_a_media_engine_opens_no_device() {
     let (h, f, d) = up("dev-nomedia", MediaMode::Off).await;
     let p = d.probe();
-    ring(&h, &f, "in-1", CallKind::Audio).await;
-    accept(&h, "in-1", CallKind::Audio);
+    call_event(&f, CallEvent::Incoming(incoming("in-1", CallKind::Audio)));
     until_ok("failed", || {
         outcomes(&h) == vec![LogOutcome::Ended(EndReason::Failed(CallError::Media))]
     })

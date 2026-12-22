@@ -18,6 +18,9 @@ pub mod qobject {
         #[qproperty(i32, revision)]
         #[qproperty(QString, calls_json, cxx_name = "callsJson")]
         #[qproperty(QString, log_json, cxx_name = "logJson")]
+        /// `[{account, conversation, kind, peer, what, atMs}]`: hints about calls on services where
+        /// this program cannot take part (newest first). Nothing to accept or decline.
+        #[qproperty(QString, notices_json, cxx_name = "noticesJson")]
         #[qproperty(QString, rules_json, cxx_name = "rulesJson")]
         /// `{accountId: {name, color, abbr}}` for the accounts of the calls and the log.
         #[qproperty(QString, accounts_json, cxx_name = "accountsJson")]
@@ -85,6 +88,7 @@ pub struct CallsRust {
     revision: i32,
     calls_json: QString,
     log_json: QString,
+    notices_json: QString,
     rules_json: QString,
     accounts_json: QString,
     ringing: i32,
@@ -120,6 +124,8 @@ impl qobject::Calls {
             .set_calls_json(QString::from(v.calls_json().as_str()));
         self.as_mut()
             .set_log_json(QString::from(v.log_json().as_str()));
+        self.as_mut()
+            .set_notices_json(QString::from(v.notices_json().as_str()));
         self.as_mut()
             .set_rules_json(QString::from(v.rules_json().as_str()));
         self.as_mut()

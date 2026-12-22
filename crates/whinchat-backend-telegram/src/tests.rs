@@ -2337,3 +2337,92 @@ async fn a_reaction_goes_out_as_an_emoji_type_and_a_bad_one_never_does() {
     assert_eq!(kind(r), ErrorKind::InvalidInput);
     assert_eq!(rig.fake.requests_of("addMessageReaction").len(), 1);
 }
+
+// ---- calls (a hint only) ----
+
+#[tokio::test]
+async fn a_call_that_rings_is_a_hint_and_the_call_api_is_never_used() {
+    use whinchat_protocol::{CallEvent, CallKind, NoticeKind};
+    let rig = Rig::new();
+    let (b, acc) = rig.signed_in().await;
+    // No calls are offered: the interface shows no button and no answer.
+    let c = b.capabilities();
+    assert!(!c.call_audio && !c.call_video && !c.call_screen_share && !c.call_group);
+    let mut events = b.events(&acc).await.unwrap();
+    let call = |update: &str, outgoing: bool, state: serde_json::Value| {
+        json!({"@type": update, "call": {"@type": "call", "id": 77, "user_id": ALICE,
+            "is_outgoing": outgoing, "is_video": true, "state": state}})
+    };
+    // Somebody else's call that this account placed elsewhere says nothing.
+    rig.fake.push(&call(
+        "updateNewCall",
+        true,
+        json!({"@type": "callStatePending", "is_created": true, "is_received": true}),
+    ));
+    rig.fake.push(&call(
+        "updateNewCall",
+        false,
+        json!({"@type": "callStatePending", "is_created": true, "is_received": false}),
+    ));
+    let Event::Call(CallEvent::Notice(n)) = next_content(&mut events).await else {
+        panic!("a hint was expected first");
+    };
+    assert_eq!(n.what, NoticeKind::Ringing);
+    assert_eq!(n.kind, CallKind::Video);
+    assert_eq!(n.conversation.0, ALICE.to_string());
+    assert_eq!(n.peer, "Alice Example");
+    rig.fake.push(&call(
+        "updateCall",
+        false,
+        json!({"@type": "callStateDiscarded", "reason": {"@type": "callDiscardReasonMissed"},
+            "need_rating": false, "need_debug_information": false, "need_log": false}),
+    ));
+    let Event::Call(CallEvent::Notice(n)) = next_content(&mut events).await else {
+        panic!("the end was expected");
+    };
+    assert_eq!(n.what, NoticeKind::Missed);
+    // The call's service message in the chat is a hint of its end, too (and a message).
+    rig.fake
+        .push(&json!({"@type": "updateNewMessage", "message": {
+        "@type": "message", "id": 1 << 21, "chat_id": ALICE, "date": 1_700_000_100,
+        "is_outgoing": false,
+        "sender_id": {"@type": "messageSenderUser", "user_id": ALICE},
+        "content": {"@type": "messageCall", "is_video": false,
+            "discard_reason": {"@type": "callDiscardReasonHungUp"}, "duration": 12}}}));
+    let mut got_hint = false;
+    for _ in 0..2 {
+        match next_content(&mut events).await {
+            Event::Call(CallEvent::Notice(n)) => {
+                assert_eq!(n.what, NoticeKind::Ended);
+                got_hint = true;
+            }
+            Event::Message(_) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(got_hint);
+    // Nothing of TDLib's call API was ever sent.
+    for call_request in [
+        "acceptCall",
+        "discardCall",
+        "createCall",
+        "sendCallSignalingData",
+        "sendCallRating",
+        "sendCallDebugInformation",
+        "sendCallLog",
+    ] {
+        assert!(
+            rig.fake.requests_of(call_request).is_empty(),
+            "{call_request}"
+        );
+    }
+    assert!(
+        b.accept_call(
+            &acc,
+            &whinchat_protocol::CallId("77".into()),
+            CallKind::Audio
+        )
+        .await
+        .is_err()
+    );
+}

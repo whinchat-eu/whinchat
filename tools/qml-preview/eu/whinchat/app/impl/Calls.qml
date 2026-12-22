@@ -10,6 +10,7 @@ QtObject {
     property int revision: 1
     property var calls: []
     property var log: []
+    property var notices: []
     // What the policy allows and the person chose (core/callsjson.rs `rules_json`).
     property var rules: ({
         locked: false, callsAllowed: true, videoAllowed: true, screenShareAllowed: true,
@@ -21,6 +22,7 @@ QtObject {
 
     readonly property string callsJson: JSON.stringify(calls)
     readonly property string logJson: JSON.stringify(log)
+    readonly property string noticesJson: JSON.stringify(notices)
     readonly property string rulesJson: JSON.stringify(rules)
     readonly property int ringing: calls.filter(c => c.state === "ringing" && !c.silent).length
     readonly property int heldBack: calls.filter(c => c.state === "ringing" && c.silent).length

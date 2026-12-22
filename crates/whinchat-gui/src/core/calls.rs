@@ -13,14 +13,16 @@ use std::time::Duration;
 use whinchat_media::proto::{MediaStats, PathKind};
 use whinchat_policy::PolicyView;
 use whinchat_protocol::{
-    Block, CallDirection, CallId, CallInfo, CallInput, CallKind, CallPeer, CallSecurity, CallState,
-    Capabilities, EndReason, InvalidTransition,
+    Block, CallDirection, CallId, CallInfo, CallInput, CallKind, CallNotice, CallPeer,
+    CallSecurity, CallState, Capabilities, EndReason, InvalidTransition, NoticeKind,
 };
 
 /// How many calls can exist at once (a call that is over leaves the book at once).
 pub const MAX_CALLS: usize = 8;
 /// How many log entries are kept in memory.
 pub const MAX_LOG: usize = 200;
+/// The most call hints (`CallEvent::Notice`) kept: one per conversation, the newest ones.
+pub const MAX_NOTICES: usize = 20;
 /// How many signals of a call that is still ringing are held until it is answered.
 pub const MAX_BUFFERED_SIGNALS: usize = 128;
 
@@ -34,6 +36,27 @@ pub enum MediaMode {
     Synthetic,
     /// The sandboxed `whinchat-media` program at this path.
     Process(PathBuf),
+}
+
+impl MediaMode {
+    /// Whether there is an engine that can carry a call (`Off` has none).
+    #[must_use]
+    pub fn has_engine(&self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// The mode of a run: the synthetic engine only in the demo, else the sandboxed program if it
+    /// is there, else none. A real backend is never connected to the synthetic engine.
+    #[must_use]
+    pub fn for_run(demo: bool, program: Option<PathBuf>) -> Self {
+        if demo {
+            Self::Synthetic
+        } else {
+            program
+                .filter(|p| p.is_file())
+                .map_or(Self::Off, Self::Process)
+        }
+    }
 }
 
 /// The timers of a call.
@@ -146,6 +169,10 @@ pub enum Refusal {
     Unsupported,
     /// The organisation's policy forbids it.
     Policy,
+    /// This program has no real media engine (the media program was not found): a call could be
+    /// signalled but never carry sound, and the synthetic engine must never talk to a real
+    /// backend. Nothing is sent to the backend.
+    NoEngine,
 }
 
 impl Refusal {
@@ -154,6 +181,7 @@ impl Refusal {
     pub fn reason(self) -> Option<EndReason> {
         match self {
             Self::Policy => Some(EndReason::PolicyBlocked),
+            Self::NoEngine => Some(EndReason::Failed(whinchat_protocol::CallError::Media)),
             Self::Unsupported => None,
         }
     }
@@ -164,9 +192,17 @@ impl Refusal {
 ///
 /// # Errors
 /// [`Refusal`].
-pub fn gate(caps: &Capabilities, policy: &PolicyView, kind: CallKind) -> Result<(), Refusal> {
+pub fn gate(
+    caps: &Capabilities,
+    policy: &PolicyView,
+    media: &MediaMode,
+    kind: CallKind,
+) -> Result<(), Refusal> {
     if !caps.call_audio || (kind == CallKind::Video && !caps.call_video) {
         return Err(Refusal::Unsupported);
+    }
+    if !media.has_engine() {
+        return Err(Refusal::NoEngine);
     }
     if !policy.calls_allowed() || (kind == CallKind::Video && !policy.call_video_allowed()) {
         return Err(Refusal::Policy);
@@ -300,6 +336,18 @@ pub fn quality_of(stats: &MediaStats) -> CallQuality {
     }
 }
 
+/// A hint about a call on a service where this program cannot take part (the person answers in
+/// the service's own program). Information only: no call, no media, no accept or decline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeRow {
+    pub account: String,
+    pub conversation: String,
+    pub kind: CallKind,
+    pub peer: String,
+    pub what: NoticeKind,
+    pub at_ms: i64,
+}
+
 /// A call that exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -373,6 +421,7 @@ pub enum BookError {
 pub struct CallBook {
     calls: Vec<Record>,
     log: VecDeque<LogEntry>,
+    notices: VecDeque<NoticeRow>,
 }
 
 impl CallBook {
@@ -506,9 +555,37 @@ impl CallBook {
         }
     }
 
-    /// Forgets the log (the panic lock and sign-out do).
+
+    /// Remembers a hint. A newer hint of the same conversation replaces the older one.
+    pub fn add_notice(&mut self, account: &str, notice: &CallNotice, now_ms: i64) {
+        self.notices
+            .retain(|n| !(n.account == account && n.conversation == notice.conversation.0));
+        self.notices.push_front(NoticeRow {
+            account: account.to_string(),
+            conversation: notice.conversation.0.clone(),
+            kind: notice.kind,
+            peer: notice.peer.clone(),
+            what: notice.what,
+            at_ms: now_ms,
+        });
+        self.notices.truncate(MAX_NOTICES);
+    }
+
+    /// Forgets the hints of one account (it was removed).
+    pub fn drop_notices(&mut self, account: &str) {
+        self.notices.retain(|n| n.account != account);
+    }
+
+    /// The hints, newest first.
+    #[must_use]
+    pub fn notices(&self) -> &VecDeque<NoticeRow> {
+        &self.notices
+    }
+
+    /// Forgets the log and the hints (the panic lock and sign-out do).
     pub fn clear_log(&mut self) {
         self.log.clear();
+        self.notices.clear();
     }
 
     /// The calls of one account (for sign-out and block).
@@ -611,6 +688,8 @@ pub struct CallsView {
     pub locked: bool,
     /// The label, colour and abbreviation of each account that has a call or a log line.
     pub accounts: std::collections::BTreeMap<String, (String, String, String)>,
+    /// Hints about calls on services where this program cannot take part, newest first.
+    pub notices: Vec<NoticeRow>,
 }
 
 impl From<&Record> for CallRow {
@@ -671,15 +750,15 @@ mod tests {
     fn the_gate_asks_the_backend_first_and_then_the_policy() {
         let open = PolicyView::none();
         assert_eq!(
-            gate(&caps(false, false), &open, CallKind::Audio),
+            gate(&caps(false, false), &open, &MediaMode::Synthetic, CallKind::Audio),
             Err(Refusal::Unsupported)
         );
         assert_eq!(
-            gate(&caps(true, false), &open, CallKind::Video),
+            gate(&caps(true, false), &open, &MediaMode::Synthetic, CallKind::Video),
             Err(Refusal::Unsupported)
         );
-        assert_eq!(gate(&caps(true, false), &open, CallKind::Audio), Ok(()));
-        assert_eq!(gate(&caps(true, true), &open, CallKind::Video), Ok(()));
+        assert_eq!(gate(&caps(true, false), &open, &MediaMode::Synthetic, CallKind::Audio), Ok(()));
+        assert_eq!(gate(&caps(true, true), &open, &MediaMode::Synthetic, CallKind::Video), Ok(()));
         let policy = |text: &str| {
             let (l, _) = whinchat_policy::parse(&format!("policy_version = 1\n{text}")).unwrap();
             PolicyView::from(whinchat_policy::Policy::merge(
@@ -690,22 +769,54 @@ mod tests {
         };
         let no_calls = policy("calls = \"forbidden\"");
         assert_eq!(
-            gate(&caps(true, true), &no_calls, CallKind::Audio),
+            gate(&caps(true, true), &no_calls, &MediaMode::Synthetic, CallKind::Audio),
             Err(Refusal::Policy)
         );
         let no_video = policy("call_video = \"forbidden\"");
-        assert_eq!(gate(&caps(true, true), &no_video, CallKind::Audio), Ok(()));
+        assert_eq!(gate(&caps(true, true), &no_video, &MediaMode::Synthetic, CallKind::Audio), Ok(()));
         assert_eq!(
-            gate(&caps(true, true), &no_video, CallKind::Video),
+            gate(&caps(true, true), &no_video, &MediaMode::Synthetic, CallKind::Video),
             Err(Refusal::Policy)
         );
         // A policy never makes up for a backend that cannot.
         assert_eq!(
-            gate(&caps(false, false), &no_calls, CallKind::Audio),
+            gate(&caps(false, false), &no_calls, &MediaMode::Synthetic, CallKind::Audio),
             Err(Refusal::Unsupported)
         );
         assert_eq!(Refusal::Policy.reason(), Some(EndReason::PolicyBlocked));
         assert_eq!(Refusal::Unsupported.reason(), None);
+    }
+
+    #[test]
+    fn without_an_engine_no_call_may_start_or_be_answered() {
+        let open = PolicyView::none();
+        assert_eq!(
+            gate(&caps(true, true), &open, &MediaMode::Off, CallKind::Audio),
+            Err(Refusal::NoEngine)
+        );
+        assert_eq!(
+            gate(&caps(true, true), &open, &MediaMode::Synthetic, CallKind::Audio),
+            Ok(())
+        );
+        // A backend without calls stays "unsupported", whatever the engine.
+        assert_eq!(
+            gate(&caps(false, false), &open, &MediaMode::Off, CallKind::Audio),
+            Err(Refusal::Unsupported)
+        );
+    }
+
+    #[test]
+    fn the_synthetic_engine_is_only_for_the_demo() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(MediaMode::for_run(true, None), MediaMode::Synthetic);
+        assert_eq!(MediaMode::for_run(true, Some(exe.clone())), MediaMode::Synthetic);
+        assert_eq!(MediaMode::for_run(false, None), MediaMode::Off);
+        assert_eq!(
+            MediaMode::for_run(false, Some("/nonexistent/whinchat-media".into())),
+            MediaMode::Off
+        );
+        assert_eq!(MediaMode::for_run(false, Some(exe.clone())), MediaMode::Process(exe));
+        assert!(!MediaMode::Off.has_engine());
     }
 
     #[test]

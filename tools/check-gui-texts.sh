@@ -98,6 +98,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
   family focus-policy-hint- all alarm none all-dnd
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
+  family call-notice- ringing in-progress ended missed
   family call-state- ringing calling connecting active reconnecting ended missed
   family call-end- missed hangup declined busy timeout policy privacy network failed failed-signaling failed-media failed-ice failed-dtls failed-device
   family call-quality- unknown good fair poor

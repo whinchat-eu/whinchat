@@ -13,6 +13,9 @@ AppDialog {
     id: root
     readonly property var calls: Util.parse(Calls.callsJson)
     readonly property var log: Util.parse(Calls.logJson)
+    // Calls of services this program cannot take part in: information only.
+    readonly property var allNotices: Util.parse(Calls.noticesJson)
+    readonly property var notices: allNotices.filter(n => filter === "" || n.account === filter)
     readonly property var accounts: Util.parseObject(Calls.accountsJson) || ({})
     readonly property var capsAll: Util.parseObject(Messaging.capsJson) || ({})
     readonly property var rules: Util.parseObject(Calls.rulesJson) || ({})
@@ -25,7 +28,7 @@ AppDialog {
     readonly property var entries: log.filter(e => filter === "" || e.account === filter)
     readonly property var accountIds: {
         const ids = []
-        for (const e of log.concat(calls))
+        for (const e of log.concat(calls, allNotices))
             if (ids.indexOf(e.account) < 0)
                 ids.push(e.account)
         return ids
@@ -55,6 +58,9 @@ AppDialog {
         return kind === "video" ? caps.callVideo === true && rules.videoAllowed !== false : caps.callAudio === true
     }
     function reasonText(e) {
+        // The network rule that stopped the call is the more exact reason.
+        if (e.netBlock)
+            return App.tr(e.netBlock, App.revision)
         return e.outcome === "missed" ? App.tr("call-end-missed", App.revision)
             : e.reason !== "hangup" && e.reason !== "declined" ? App.tr("call-end-" + e.reason, App.revision) : ""
     }
@@ -179,8 +185,58 @@ AppDialog {
         }
     }
 
+    // Calls that this program cannot take: a hint, no button to accept or decline.
     Txt {
-        visible: root.entries.length === 0 && root.calls.length === 0
+        objectName: "noticeTitle"
+        visible: root.notices.length > 0
+        text: App.tr("call-notice-title", App.revision)
+        font.bold: true
+        Layout.fillWidth: true
+        Accessible.role: Accessible.Heading
+    }
+    Repeater {
+        model: root.notices
+        delegate: Rectangle {
+            id: hint
+            required property var modelData
+            objectName: "callNotice"
+            Layout.fillWidth: true
+            implicitHeight: hintRow.implicitHeight + 2 * Theme.s3
+            radius: Theme.radiusM
+            color: Theme.card
+            border.width: 1
+            border.color: Theme.line
+            readonly property string who: modelData.peer !== "" ? modelData.peer : App.tr("call-ring-neutral", App.revision)
+            readonly property string message: App.trArgs("call-notice-" + modelData.what, JSON.stringify({ who: who }), App.revision)
+            Accessible.role: Accessible.StaticText
+            Accessible.name: message
+            RowLayout {
+                id: hintRow
+                anchors.fill: parent
+                anchors.margins: Theme.s3
+                spacing: Theme.s3
+                Icon {
+                    name: hint.modelData.kind === "video" ? "video-camera" : "phone-call"
+                    color: Theme.muted
+                }
+                Txt {
+                    text: hint.message
+                    Layout.fillWidth: true
+                }
+                AccountDot {
+                    readonly property var info: root.accounts[hint.modelData.account]
+                    visible: info !== undefined && root.accountIds.length > 1
+                    accountColor: info ? info.color : Theme.muted
+                    abbr: info ? info.abbr : ""
+                    label: info ? info.name : ""
+                    size: Theme.px(12)
+                }
+            }
+        }
+    }
+
+    Txt {
+        visible: root.entries.length === 0 && root.calls.length === 0 && root.notices.length === 0
         objectName: "callListEmpty"
         text: App.tr("call-list-empty", App.revision)
         color: Theme.muted
@@ -254,7 +310,7 @@ AppDialog {
                     Txt {
                         visible: text !== ""
                         text: root.reasonText(item.modelData)
-                        color: item.missed || item.modelData.reason.indexOf("failed") === 0 || item.modelData.reason === "network"
+                        color: item.missed || item.modelData.reason.indexOf("failed") === 0 || item.modelData.reason === "network" || (item.modelData.netBlock || "") !== ""
                             || item.modelData.reason === "privacy" || item.modelData.reason === "policy" ? Theme.danger : Theme.muted
                         font.pixelSize: Theme.fontSmall
                         Layout.fillWidth: true

@@ -7,8 +7,8 @@ use std::time::Duration;
 use whinchat_media::proto::SdpKind;
 use whinchat_media::synthetic::{SAMPLE_CANDIDATE, sample_sdp};
 use whinchat_protocol::{
-    Block, CallDirection, CallError, CallEvent, CallId, CallInfo, CallKind, CallSecurity,
-    CallSignal, CallState, EndReason, RemoteEvent,
+    Block, CallDirection, CallError, CallEvent, CallId, CallInfo, CallKind, CallNotice,
+    CallSecurity, CallSignal, CallState, EndReason, NoticeKind, RemoteEvent,
 };
 
 use super::*;
@@ -297,17 +297,32 @@ async fn a_remote_hangup_while_it_rings_is_a_missed_call() {
 }
 
 #[tokio::test]
-async fn without_a_media_process_a_call_cannot_connect_and_says_so() {
+async fn without_a_media_engine_no_call_is_started_or_rung_and_no_button_is_offered() {
     let (h, f) = up("calls-nomedia", MediaMode::Off, slow()).await;
+    // The backend offers calls (the fake does), the program cannot carry one: the interface is
+    // told that nothing can be called, so no button shows.
+    until_ok("caps known", || {
+        let v: serde_json::Value =
+            serde_json::from_str(&h.core.messaging_view().caps_json).unwrap();
+        v[KEY]["replies"] == true
+    })
+    .await;
+    let v: serde_json::Value = serde_json::from_str(&h.core.messaging_view().caps_json).unwrap();
+    for k in ["callAudio", "callVideo", "callScreenShare", "callGroup"] {
+        assert_eq!(v[KEY][k], false, "{k}");
+    }
+    // A command that comes anyway is refused before the backend hears of it, and says so.
     start_call(&h, CallKind::Audio);
     until_ok("failed", || {
         log_outcomes(&h) == vec![LogOutcome::Ended(EndReason::Failed(CallError::Media))]
     })
     .await;
-    assert!(
-        noted(&f, "hangup out-1"),
-        "the other side is not left ringing"
-    );
+    assert!(!noted(&f, "start_call"), "nothing is sent to the backend");
+    assert!(h.core.calls_view().calls.is_empty());
+    // An incoming call is declined at once instead of ringing for a call that cannot be answered.
+    call_event(&f, CallEvent::Incoming(incoming("in-1", CallKind::Audio)));
+    until_ok("declined", || noted(&f, "decline_call")).await;
+    assert!(h.core.calls_view().calls.is_empty());
 }
 
 #[tokio::test]
@@ -849,4 +864,55 @@ async fn participants_beyond_the_session_limit_are_not_received() {
     // (The call's own session and 24 of the others; the rest stay in the list without media.)
     assert!((1..=25).contains(&answered), "{answered}");
     assert_eq!(state_of(&h), Some(CallState::Connecting));
+}
+
+#[tokio::test]
+async fn a_notice_is_a_hint_and_never_a_call() {
+    let (h, f) = up("calls-notice", MediaMode::Synthetic, slow()).await;
+    let notice = |what| {
+        CallEvent::Notice(CallNotice {
+            conversation: ConversationId("c1".into()),
+            kind: CallKind::Audio,
+            peer: "Peer".into(),
+            what,
+        })
+    };
+    call_event(&f, notice(NoticeKind::Ringing));
+    until_ok("hint", || h.core.calls_view().notices.len() == 1).await;
+    let view = h.core.calls_view();
+    assert!(view.calls.is_empty() && view.log.is_empty());
+    assert_eq!(view.notices[0].what, NoticeKind::Ringing);
+    // The newer hint of the conversation replaces the older one.
+    call_event(&f, notice(NoticeKind::Missed));
+    until_ok("replaced", || {
+        h.core
+            .calls_view()
+            .notices
+            .first()
+            .is_some_and(|n| n.what == NoticeKind::Missed)
+    })
+    .await;
+    assert_eq!(h.core.calls_view().notices.len(), 1);
+    // Nothing was sent to the backend and no device or session was opened.
+    assert!(!noted(&f, "accept_call") && !noted(&f, "decline_call") && !noted(&f, "start_call"));
+    // Out of bounds: dropped.
+    call_event(
+        &f,
+        CallEvent::Notice(CallNotice {
+            conversation: ConversationId("c".repeat(600)),
+            kind: CallKind::Audio,
+            peer: String::new(),
+            what: NoticeKind::Ringing,
+        }),
+    );
+    call_event(&f, notice(NoticeKind::Ended));
+    until_ok("ended", || {
+        h.core
+            .calls_view()
+            .notices
+            .first()
+            .is_some_and(|n| n.what == NoticeKind::Ended)
+    })
+    .await;
+    assert_eq!(h.core.calls_view().notices.len(), 1);
 }

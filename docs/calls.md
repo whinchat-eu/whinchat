@@ -49,6 +49,21 @@ and the settings page says "set by your organisation".
   rail button shows how many missed calls are not seen. The log lives **in memory only** (at most
   200 entries): it is gone when the program ends, and it is not part of a settings export.
 
+## Calls this program cannot take
+
+Teams, Telegram and Matrix room calls (MatrixRTC) are not carried by this program. When one rings
+or ends, the call list shows a hint ("Demo Bravo is calling. This program cannot take this call:
+answer it in the service's own app") with no button to accept or decline, one line per
+conversation (the newest). Hints are kept in memory, are blanked under the lock screen and are gone
+when the program ends.
+
+## No engine, no call
+
+A call needs the sandboxed media program next to the interface. When it is not found, the program
+reports no call ability for any account (no call button), declines an incoming call at once and
+logs it as failed; nothing is sent to the backend for it. The synthetic engine that the demo uses
+is never connected to a real backend.
+
 ## Settings: Calls
 
 | Setting | Meaning |

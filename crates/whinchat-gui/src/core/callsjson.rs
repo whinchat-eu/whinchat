@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use whinchat_protocol::{CallDirection, CallKind, CallSecurity, CallState, EndReason};
 
-use super::calls::{CallRoute, CallRow, CallsView, LogEntry, LogOutcome};
+use super::calls::{CallRoute, CallRow, CallsView, LogEntry, LogOutcome, NoticeRow};
 
 #[must_use]
 pub fn kind_name(k: CallKind) -> &'static str {
@@ -115,6 +115,23 @@ fn entry(e: &LogEntry) -> Value {
     })
 }
 
+fn notice(n: &NoticeRow) -> Value {
+    use whinchat_protocol::NoticeKind;
+    json!({
+        "account": n.account,
+        "conversation": n.conversation,
+        "kind": kind_name(n.kind),
+        "peer": n.peer,
+        "what": match n.what {
+            NoticeKind::Ringing => "ringing",
+            NoticeKind::InProgress => "in-progress",
+            NoticeKind::Ended => "ended",
+            _ => "missed",
+        },
+        "atMs": n.at_ms,
+    })
+}
+
 impl CallsView {
     /// The calls that exist, as a JSON array.
     #[must_use]
@@ -126,6 +143,12 @@ impl CallsView {
     #[must_use]
     pub fn log_json(&self) -> String {
         Value::Array(self.log.iter().map(entry).collect()).to_string()
+    }
+
+    /// The hints about calls this program cannot join, newest first, as a JSON array.
+    #[must_use]
+    pub fn notices_json(&self) -> String {
+        Value::Array(self.notices.iter().map(notice).collect()).to_string()
     }
 
     /// The accounts the calls and the log refer to: `{id: {name, color, abbr}}`.

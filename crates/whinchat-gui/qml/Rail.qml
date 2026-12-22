@@ -171,7 +171,7 @@ Rectangle {
         Item {
             id: callsItem
             objectName: "callsItem"
-            visible: Calls.callsJson !== "[]" || Calls.logJson !== "[]" || root.canCall
+            visible: Calls.callsJson !== "[]" || Calls.logJson !== "[]" || Calls.noticesJson !== "[]" || root.canCall
             Layout.alignment: Qt.AlignHCenter
             implicitWidth: callsButton.implicitWidth
             implicitHeight: callsButton.implicitHeight

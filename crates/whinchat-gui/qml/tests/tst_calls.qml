@@ -53,6 +53,7 @@ Item {
             Calls.actions = []
             Calls.calls = []
             Calls.log = []
+            Calls.notices = []
             Calls.rules = ({ locked: false, callsAllowed: true, videoAllowed: true, screenShareAllowed: true,
                 prefs: { ringSound: true, ringVolume: 70, notify: true } })
             Calls.kinds = ({ "corp:alpha|c1": "direct", "corp:alpha|c2": "group" })
@@ -417,6 +418,28 @@ Item {
             list.show()
             tryVerify(() => list.opened)
             verify(find(list, "callListEmpty").visible)
+        }
+
+        function test_a_hint_about_a_call_this_program_cannot_join_has_no_buttons() {
+            Calls.notices = [{ account: "corp:alpha", conversation: "c1", kind: "audio", peer: "Demo Bravo", what: "ringing", atMs: Date.now() }]
+            Calls.touch()
+            list.show()
+            tryVerify(() => list.opened)
+            const hint = find(list, "callNotice")
+            verify(hint && hint.visible)
+            verify(hint.message.indexOf("Demo Bravo is calling") >= 0)
+            verify(hint.message.indexOf("service's own app") >= 0)
+            verify(!find(list, "callListEmpty").visible)
+            verify(find(list, "liveAccept") === null && find(list, "liveDecline") === null, "nothing to answer")
+            verify(find(list, "callBack") === null || !find(list, "callBack").visible)
+            Calls.notices = []
+        }
+        function test_the_network_rule_that_stopped_a_call_is_the_reason_shown() {
+            Calls.setLog([entry({ outcome: "ended", reason: "privacy", netBlock: "call-net-no-relay" })])
+            list.show()
+            tryVerify(() => list.opened)
+            tryVerify(() => list.log.length === 1)
+            verify(list.reasonText(list.log[0]).indexOf("offers no relay") >= 0, list.reasonText(list.log[0]))
         }
 
         // ---- the header ----

@@ -32,8 +32,9 @@ pub use attachment::{
 pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream, option};
 pub use calendar::{BusyStatus, Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
 pub use calls::{
-    Block, CallDirection, CallError, CallEvent, CallId, CallInfo, CallInput, CallKind, CallPeer,
-    CallSecurity, CallSignal, CallState, EndReason, IceServer, InvalidTransition, RemoteEvent,
+    Block, CallDirection, CallError, CallEvent, CallId, CallInfo, CallInput, CallKind, CallNotice,
+    CallPeer, CallSecurity, CallSignal, CallState, EndReason, IceServer, InvalidTransition,
+    NoticeKind, RemoteEvent,
 };
 pub use error::{Error, ErrorKind, Result};
 pub use event::{ConnectionState, Event};
@@ -187,6 +188,12 @@ mod wire_tests {
                     name: "n".into(),
                 },
             },
+            CallEvent::Notice(CallNotice {
+                conversation: ConversationId("c".into()),
+                kind: CallKind::Video,
+                peer: "n".into(),
+                what: NoticeKind::Missed,
+            }),
         ] {
             round_trip(&Event::Call(event));
         }

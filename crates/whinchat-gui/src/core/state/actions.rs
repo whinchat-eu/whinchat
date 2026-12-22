@@ -263,7 +263,10 @@ impl State {
     }
 
     /// What every account's backend offers, as JSON for QML: `{accountId: {...}}`.
-    pub fn caps_json(&self) -> String {
+    ///
+    /// `calls` is whether this program can carry a call at all; without an engine every call
+    /// capability is reported as off, so no call button appears for a backend that offers calls.
+    pub fn caps_json(&self, calls: bool) -> String {
         let mut out = serde_json::Map::new();
         for s in &self.slots {
             let c = s.caps;
@@ -287,8 +290,8 @@ impl State {
                     "muteChats": c.mute_chats,
                     "markUnread": c.mark_unread,
                     "threads": c.threads, "pins": c.pins, "polls": c.polls,
-                    "callAudio": c.call_audio, "callVideo": c.call_video,
-                    "callScreenShare": c.call_screen_share, "callGroup": c.call_group,
+                    "callAudio": calls && c.call_audio, "callVideo": calls && c.call_video,
+                    "callScreenShare": calls && c.call_screen_share, "callGroup": calls && c.call_group,
                     "callSecurity": call_security_name(c.call_security),
                 }),
             );
