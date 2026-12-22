@@ -216,16 +216,33 @@ fn the_backup_is_an_encrypted_file_and_never_holds_the_key_in_the_clear() {
         .generate_key("Demo Person <demo@example.invalid>", PASS, 365);
     let fp = fingerprint_of(&r, "own");
     // A short backup passphrase and a missing path write nothing.
-    r.pgp.backup_key(&fp, file.to_str().unwrap(), "short");
+    r.pgp.backup_key(&fp, file.to_str().unwrap(), "short", PASS);
     r.wait(|| r.notice_kind() == "weak-passphrase");
     assert!(!file.exists());
-    r.pgp.backup_key(&fp, "", "a long enough passphrase");
+    r.pgp.backup_key(&fp, "", "a long enough passphrase", PASS);
     assert_eq!(r.notice_kind(), "write-failed");
-    r.pgp
-        .backup_key("0000", file.to_str().unwrap(), "a long enough passphrase");
+    r.pgp.backup_key(
+        "0000",
+        file.to_str().unwrap(),
+        "a long enough passphrase",
+        PASS,
+    );
     assert_eq!(r.notice_kind(), "unknown-own-key");
-    r.pgp
-        .backup_key(&fp, file.to_str().unwrap(), "a long enough passphrase");
+    // The key's own passphrase is needed to lock the copy for other programs.
+    r.pgp.backup_key(
+        &fp,
+        file.to_str().unwrap(),
+        "a long enough passphrase",
+        "not the key passphrase",
+    );
+    r.wait(|| r.notice_kind() == "wrong-passphrase");
+    assert!(!file.exists());
+    r.pgp.backup_key(
+        &fp,
+        file.to_str().unwrap(),
+        "a long enough passphrase",
+        PASS,
+    );
     r.wait(|| r.notice_kind() == "backup-written");
     let bytes = std::fs::read(&file).unwrap();
     assert!(bytes.starts_with(b"age-encryption.org/v1"));
@@ -244,22 +261,53 @@ fn the_backup_is_an_encrypted_file_and_never_holds_the_key_in_the_clear() {
     other.pgp.set_enabled(true);
     other
         .pgp
-        .restore_key(file.to_str().unwrap(), "a wrong passphrase!!");
+        .restore_key(file.to_str().unwrap(), "a wrong passphrase!!", false);
     other.wait(|| other.notice_kind() == "wrong-passphrase");
     assert!(other.view("")["own"].as_array().unwrap().is_empty());
     other
         .pgp
-        .restore_key(file.to_str().unwrap(), "a long enough passphrase");
+        .restore_key(file.to_str().unwrap(), "a long enough passphrase", false);
     other.wait(|| other.notice_kind() == "restored");
     assert_eq!(fingerprint_of(&other, "own"), fp);
     // It is still locked by its own passphrase after the restore.
     assert_eq!(other.view("")["own"][0]["locked"], true);
+    // A normal backup asks nothing about memory; one that asks for more than 256 MiB is
+    // opened only once that was allowed, more than 1 GiB never (all refused before the work).
+    assert_eq!(Pgp::backup_cost(file.to_str().unwrap()), 0);
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let factor = text
+        .lines()
+        .nth(1)
+        .unwrap()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_string();
+    for (n, cost) in [(19, 512), (21, -1)] {
+        let patched = dir.path().join(format!("heavy-{n}.age"));
+        let mut b = bytes.clone();
+        let at = text.find(&format!(" {factor}\n")).unwrap();
+        b.splice(at + 1..at + 1 + factor.len(), n.to_string().bytes());
+        std::fs::write(&patched, &b).unwrap();
+        assert_eq!(Pgp::backup_cost(patched.to_str().unwrap()), cost);
+        other
+            .pgp
+            .set_notice(super::super::keys::notice("none", "", 0));
+        let started = std::time::Instant::now();
+        other.pgp.restore_key(
+            patched.to_str().unwrap(),
+            "a long enough passphrase",
+            n > 20,
+        );
+        other.wait(|| other.notice_kind() == "work-factor");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
     // Not a backup: refused.
     let plain = dir.path().join("plain.txt");
     std::fs::write(&plain, b"hello").unwrap();
     other
         .pgp
-        .restore_key(plain.to_str().unwrap(), "a long enough passphrase");
+        .restore_key(plain.to_str().unwrap(), "a long enough passphrase", false);
     assert_eq!(other.notice_kind(), "malformed");
 }
 
@@ -276,6 +324,7 @@ fn a_key_in_the_agent_is_not_backed_up() {
         &fp,
         dir.path().join("b.age").to_str().unwrap(),
         "a long enough passphrase",
+        PASS,
     );
     assert_eq!(r.notice_kind(), "no-secret");
     assert!(!dir.path().join("b.age").exists());

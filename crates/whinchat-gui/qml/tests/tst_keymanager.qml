@@ -149,15 +149,40 @@ Item {
             named(form, "keyPassphraseAgain").text = "a long enough passphrase"
             verify(!form.confirmButton.enabled, "no file chosen")
             form.filePath = "/tmp/key.age"
+            verify(!form.confirmButton.enabled, "no passphrase of the key")
+            verify(form.keyPassField.visible)
+            form.keyPassField.text = "correct horse battery"
             verify(form.confirmButton.enabled)
             press(form.confirmButton)
-            compare(last("backupKey"), [fpOwn, "/tmp/key.age", 24])
+            compare(last("backupKey"), [fpOwn, "/tmp/key.age", 24, 21])
+            compare(form.keyPassField.text, "", "cleared on close")
             form.ask("restore", "")
+            verify(!form.keyPassField.visible, "only a backup asks for the key's passphrase")
             form.passField.text = "a long enough passphrase"
             form.filePath = "/tmp/key.age"
             verify(form.confirmButton.enabled)
             press(form.confirmButton)
-            compare(last("restoreKey"), ["/tmp/key.age", 24])
+            compare(last("restoreKey"), ["/tmp/key.age", 24, false])
+            verify(!named(form, "costText").visible, "a normal backup asks nothing about memory")
+        }
+        function test_a_backup_that_needs_much_memory_is_restored_only_when_allowed() {
+            form.ask("restore", "")
+            form.passField.text = "a long enough passphrase"
+            form.filePath = "/tmp/heavy.age"
+            tryVerify(() => named(form, "costText").visible)
+            compare(named(form, "costText").text, "Opening this file needs about 512 MiB of memory for a moment, more than files made by Whinchat. Only allow it if you trust where the file comes from.")
+            verify(!form.confirmButton.enabled, "not before the memory is allowed")
+            press(named(form, "costAllow"))
+            tryVerify(() => form.confirmButton.enabled)
+            press(form.confirmButton)
+            compare(last("restoreKey"), ["/tmp/heavy.age", 24, true])
+            form.ask("restore", "")
+            form.passField.text = "a long enough passphrase"
+            form.filePath = "/tmp/huge.age"
+            tryVerify(() => named(form, "costText").visible)
+            compare(named(form, "costText").text, "The file asks for more than 1 GiB of memory to open. It cannot be opened.")
+            verify(!named(form, "costAllow").visible)
+            verify(!form.confirmButton.enabled)
         }
         function test_revoke_is_marked_dangerous_and_needs_the_passphrase() {
             form.ask("revoke", fpOwn)

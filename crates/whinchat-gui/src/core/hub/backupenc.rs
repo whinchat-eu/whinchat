@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{Inner, State, backup, lock};
-use crate::core::agefile::Passphrase;
+use crate::core::agefile::{self, Passphrase};
 
 impl Inner {
     /// What importing `pending` changes with the sections that are on.
@@ -93,9 +93,21 @@ impl Inner {
         });
     }
 
+    /// Asks for the passphrase of the encrypted file `bytes`. `costMib` in the view is the
+    /// memory its key needs when that is more than 256 MiB (the dialog asks to allow it), else 0.
+    pub(super) fn passphrase_view(&self, name: &str, bytes: &[u8], error: Option<backup::Error>) {
+        let cost = agefile::parse_header(bytes).map_or(0, |h| agefile::import_cost(h.log_n));
+        let can_undo = lock(&self.undo).is_some();
+        let json = backup::view_json("passphrase", error, name, None, can_undo);
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+        v["costMib"] = cost.max(0).into();
+        self.update(|s| s.set_backup_json(v.to_string()));
+    }
+
     /// The passphrase for the encrypted file that waits: opens it and shows the preview. A wrong
-    /// passphrase asks again (the file stays); any other failure drops the file.
-    pub(super) fn import_passphrase(self: &Arc<Self>, passphrase: Passphrase) {
+    /// passphrase asks again (the file stays); any other failure drops the file. `cost_agreed`:
+    /// the person allowed the memory the file asks for (only needed above 256 MiB).
+    pub(super) fn import_passphrase(self: &Arc<Self>, passphrase: Passphrase, cost_agreed: bool) {
         let Some((name, bytes)) = lock(&self.pending_age).clone() else {
             return;
         };
@@ -104,24 +116,25 @@ impl Inner {
             let opened = inner
                 .rt
                 .spawn_blocking(move || {
-                    backup::parse_bytes(&bytes, Some(&passphrase), lang.as_deref())
+                    let r = backup::parse_bytes_with(
+                        &bytes,
+                        Some(&passphrase),
+                        cost_agreed,
+                        lang.as_deref(),
+                    );
+                    (r, bytes)
                 })
                 .await
-                .unwrap_or(Err(backup::Error::Resources));
+                .unwrap_or((Err(backup::Error::Resources), Vec::new()));
             match opened {
-                Ok((parsed, info)) => {
+                (Ok((parsed, info)), _) => {
                     *lock(&inner.pending_age) = None;
                     inner.show_preview(&name, parsed, info);
                 }
-                Err(backup::Error::WrongPassphrase) => {
-                    inner.backup_view(
-                        "passphrase",
-                        Some(backup::Error::WrongPassphrase),
-                        &name,
-                        None,
-                    );
+                (Err(backup::Error::WrongPassphrase), bytes) => {
+                    inner.passphrase_view(&name, &bytes, Some(backup::Error::WrongPassphrase));
                 }
-                Err(e) => {
+                (Err(e), _) => {
                     *lock(&inner.pending_age) = None;
                     inner.backup_view("failed", Some(e), &name, None);
                 }

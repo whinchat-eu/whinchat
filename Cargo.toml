@@ -50,3 +50,10 @@ unchecked_time_subtraction = "allow" # test-only Instant arithmetic on short spa
 trivially_copy_pass_by_ref = "allow" # signatures kept as they are
 enum_glob_use = "allow" # local use Enum::* in one match-heavy function
 maybe_infinite_iter = "allow" # false positive on a bounded iterator
+
+# The Argon2 of the OpenPGP secret keys is slow without optimisation (seconds per unlock in the
+# tests); only these two crates are optimised in debug builds.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

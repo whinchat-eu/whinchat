@@ -105,6 +105,50 @@ async fn an_encrypted_export_is_an_age_file_with_the_settings_and_no_secret() {
     );
 }
 
+/// `sealed` with the work factor in the header changed to `n` (the MAC no longer fits, but no
+/// import gets that far: the factor is checked first).
+fn sealed_asking(h: &Harness, name: &str, n: u8) -> String {
+    let bytes = agefile::encrypt(PLAIN.as_bytes(), PASS).unwrap();
+    let hd = agefile::parse_header(&bytes).unwrap();
+    let head = String::from_utf8_lossy(&bytes[..hd.body]).replacen(
+        &format!(" {}\n", hd.log_n),
+        &format!(" {n}\n"),
+        1,
+    );
+    let mut out = head.into_bytes();
+    out.extend_from_slice(&bytes[hd.body..]);
+    let p = h.dir.join(name);
+    std::fs::write(&p, out).unwrap();
+    p.to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn a_file_that_asks_for_much_memory_is_asked_about_or_refused_before_the_work() {
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start("age-cost", &factory);
+    h.ready(&["p1"]).await;
+    // 2^19: 512 MiB, the dialog asks; without the agreement the core refuses it unopened.
+    h.send(Command::PreviewImport(sealed_asking(&h, "heavy.age", 19)));
+    let v = until_state(&h, "passphrase").await;
+    assert_eq!(v["costMib"], 512);
+    let started = std::time::Instant::now();
+    h.send(Command::ImportPassphrase(pass(PASS), false));
+    assert_eq!(until_state(&h, "failed").await["error"], "work-factor");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    // 2^21: 2 GiB, refused at once: no passphrase is asked.
+    h.send(Command::PreviewImport(sealed_asking(&h, "huge.age", 21)));
+    until_ok("refused", || view(&h)["file"] == "huge.age").await;
+    let v = view(&h);
+    assert_eq!(
+        (v["state"].as_str(), v["error"].as_str()),
+        (Some("failed"), Some("work-factor"))
+    );
+    // Not even with the agreement (a passphrase now finds no waiting file).
+    h.send(Command::ImportPassphrase(pass(PASS), true));
+    h.idle().await;
+    assert_eq!(view(&h)["state"], "failed");
+}
+
 #[tokio::test]
 async fn an_encrypted_import_asks_for_the_passphrase_then_previews_and_applies_by_section() {
     let factory = FakeFactory::new(&["p1"]);
@@ -118,15 +162,19 @@ async fn an_encrypted_import_asks_for_the_passphrase_then_previews_and_applies_b
     let v = until_state(&h, "passphrase").await;
     assert_eq!(v["file"], "in.age");
     assert_eq!(
+        v["costMib"], 0,
+        "an ordinary file asks nothing about memory"
+    );
+    assert_eq!(
         v["items"],
         serde_json::json!([]),
         "nothing is shown before it is opened"
     );
     // A passphrase before there is a file does nothing; a wrong one asks again.
-    h.send(Command::ImportPassphrase(pass("not the passphrase")));
+    h.send(Command::ImportPassphrase(pass("not the passphrase"), false));
     until_ok("wrong", || view(&h)["error"] == "wrong-passphrase").await;
     assert_eq!(view(&h)["state"], "passphrase");
-    h.send(Command::ImportPassphrase(pass(PASS)));
+    h.send(Command::ImportPassphrase(pass(PASS), false));
     let v = until_state(&h, "preview").await;
     assert_eq!(v["facts"]["encrypted"], true);
     assert_eq!(
@@ -210,7 +258,7 @@ async fn with_every_section_off_nothing_is_applied() {
     h.ready(&["p1"]).await;
     h.send(Command::PreviewImport(sealed(&h, "in.age", PLAIN)));
     until_state(&h, "passphrase").await;
-    h.send(Command::ImportPassphrase(pass(PASS)));
+    h.send(Command::ImportPassphrase(pass(PASS), false));
     until_state(&h, "preview").await;
     for name in ["settings", "areas", "accounts"] {
         h.send(Command::ImportSection {
@@ -292,7 +340,7 @@ async fn damaged_hostile_and_foreign_encrypted_files_change_nothing() {
         })
         .await;
         if view(&h)["state"] == "passphrase" {
-            h.send(Command::ImportPassphrase(pass(PASS)));
+            h.send(Command::ImportPassphrase(pass(PASS), false));
             until_ok(name, || {
                 view(&h)["state"] == "failed" || view(&h)["error"] == "wrong-passphrase"
             })
@@ -341,7 +389,7 @@ async fn an_encrypted_import_without_a_place_for_the_backup_is_refused() {
     h.ready(&["p1"]).await;
     h.send(Command::PreviewImport(sealed(&h, "in.age", PLAIN)));
     until_state(&h, "passphrase").await;
-    h.send(Command::ImportPassphrase(pass(PASS)));
+    h.send(Command::ImportPassphrase(pass(PASS), false));
     until_state(&h, "preview").await;
     h.send(Command::ApplyImport);
     assert_eq!(until_state(&h, "failed").await["error"], "write");
@@ -369,7 +417,7 @@ async fn a_plain_file_still_imports_and_cancel_forgets_a_file_that_waits() {
     until_state(&h, "passphrase").await;
     h.send(Command::CancelImport);
     until_state(&h, "idle").await;
-    h.send(Command::ImportPassphrase(pass(PASS)));
+    h.send(Command::ImportPassphrase(pass(PASS), false));
     h.idle().await;
     assert_eq!(view(&h)["state"], "idle");
     assert_eq!(h.core.snapshot().theme, "system");

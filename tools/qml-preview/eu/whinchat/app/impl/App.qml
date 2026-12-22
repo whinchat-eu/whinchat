@@ -581,6 +581,7 @@ QtObject {
     // ending in ".age" is an encrypted file whose passphrase is "correct horse battery staple")
     property var pending: null
     property string pendingAge: ""
+    property int pendingCost: 0
     property var importSections: ({ settings: true, areas: true, accounts: true })
     readonly property string demoPassphrase: "correct horse battery staple"
     function backupView(state, error, file, plan, encrypted) {
@@ -589,7 +590,7 @@ QtObject {
         const n = c => items.filter(i => i.change === c).length
         const sections = ["settings", "areas", "accounts"].map(g => ({ name: g, on: importSections[g] !== false,
                                                                       changes: all.filter(i => i.group === g).length }))
-        backupJson = JSON.stringify({ seq: ++backupSeq, state: state, error: error, file: file,
+        backupJson = JSON.stringify({ seq: ++backupSeq, state: state, error: error, file: file, costMib: pendingCost,
             counts: { added: n("added"), changed: n("changed"), removed: n("removed") },
             policyRefused: plan ? plan.policyRefused : 0, items: items, canUndo: canUndo,
             facts: plan ? { encrypted: encrypted === true, fileVersion: 1, currentVersion: 1,
@@ -618,11 +619,16 @@ QtObject {
     function previewImport(path) {
         pending = null
         pendingAge = ""
+        pendingCost = 0
         importSections = { settings: true, areas: true, accounts: true }
         if (/bad\.json$/.test(path))
             return backupView("failed", "not-ours", fileName(path), null)
+        // "heavy.age" needs 512 MiB for its key (the dialog asks), "huge.age" more than 1 GiB.
+        if (/huge\.age$/.test(path))
+            return backupView("failed", "work-factor", fileName(path), null)
         if (/\.age$/.test(path)) {
             pendingAge = path
+            pendingCost = /heavy\.age$/.test(path) ? 512 : 0
             return backupView("passphrase", "", fileName(path), null)
         }
         openPreview(path, false)
@@ -639,13 +645,20 @@ QtObject {
         backupView("preview", "", fileName(path), pending, encrypted)
     }
     property bool pendingEncrypted: false
-    function importPassphrase(passphrase) {
+    property bool lastCostAgreed: false
+    function importPassphrase(passphrase, costAgreed) {
+        lastCostAgreed = costAgreed === true
         if (pendingAge === "")
             return
+        if (pendingCost > 0 && !lastCostAgreed) {
+            pendingAge = ""
+            return backupView("failed", "work-factor", "", null)
+        }
         if (passphrase !== demoPassphrase)
             return backupView("passphrase", "wrong-passphrase", fileName(pendingAge), null)
         const path = pendingAge
         pendingAge = ""
+        pendingCost = 0
         openPreview(path, true)
     }
     function setImportSection(name, on) {
@@ -671,7 +684,7 @@ QtObject {
                                                   server: "cloud.example.invalid", area: "" }])
         backupView("applied", "", backupJson ? JSON.parse(backupJson).file : "", plan)
     }
-    function cancelImport() { pending = null; pendingAge = ""; backupView("idle", "", "", null) }
+    function cancelImport() { pending = null; pendingAge = ""; pendingCost = 0; backupView("idle", "", "", null) }
     function undoImport() {
         theme = "system"
         placeholdersJson = "[]"

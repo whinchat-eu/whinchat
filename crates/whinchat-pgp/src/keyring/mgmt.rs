@@ -2,16 +2,19 @@
 //! A child of `keyring` so it can reach the private records; no files, no clock.
 //!
 //! Secret key material never leaves as plain text from here except through
-//! [`Keyring::export_secret`], which returns it as it is stored (still protected
-//! by the key's own passphrase when it has one) in a buffer that is wiped on drop;
-//! the caller puts it into an encrypted container before it touches a disk.
+//! [`Keyring::export_secret`], which returns it still protected by the key's own
+//! passphrase (when it has one) in a buffer that is wiped on drop; the caller puts it
+//! into an encrypted container before it touches a disk.
 
 use std::time::{Duration, SystemTime};
 
 use sequoia_openpgp::cert::prelude::*;
-use sequoia_openpgp::crypto::Password;
+use sequoia_openpgp::crypto::{Password, S2K};
+use sequoia_openpgp::packet::Key;
+use sequoia_openpgp::packet::key::{KeyRole, SecretParts};
 use sequoia_openpgp::packet::{Packet, Signature};
 use sequoia_openpgp::parse::Parse;
+use sequoia_openpgp::types::{AEADAlgorithm, SymmetricAlgorithm};
 use sequoia_openpgp::types::{ReasonForRevocation, SignatureType};
 use sequoia_openpgp::{Cert, PacketPile};
 use zeroize::Zeroizing;
@@ -56,7 +59,7 @@ fn primary_signer(
         .parts_into_secret()
         .map_err(|_| Error::NoSecret)?;
     let key = if key.secret().is_encrypted() {
-        key.decrypt_secret(&Password::from(passphrase))
+        crate::policy::decrypt_secret(key, passphrase)
             .map_err(|_| Error::NeedSecret(fp.into(), SecretKind::Passphrase))?
     } else {
         key
@@ -78,14 +81,33 @@ impl Keyring {
         armor_public(&cert).map(|z| z.to_string())
     }
 
-    /// The secret key of a software key as stored (armored; still protected by
-    /// its own passphrase when it has one). For the backup container only.
-    pub fn export_secret(&self, fp: &str) -> Result<Zeroizing<String>, Error> {
+    /// The secret key of a software key, armored, for the backup container (which is meant
+    /// to be read by other programs too). A part stored with Argon2/OCB is unlocked with
+    /// `passphrase` and locked again, with the same passphrase, the way GnuPG 2.4 reads it
+    /// ([`for_export`]); the stored key does not change. A part in another protection (or
+    /// none) is exported as it is, so `passphrase` is only needed for the first kind.
+    pub fn export_secret(&self, fp: &str, passphrase: &str) -> Result<Zeroizing<String>, Error> {
+        Self::for_export(&self.stored_secret(fp)?, fp, passphrase)
+    }
+
+    /// The secret key of a software key as stored (armored, still locked); fast, no key work.
+    /// Give it to [`Keyring::for_export`] (slow: it unlocks and locks again) off the lock.
+    pub fn stored_secret(&self, fp: &str) -> Result<Zeroizing<String>, Error> {
         match self.own_cert(fp) {
             Some((OwnKind::Software, cert)) if cert.is_tsk() => armor_secret(&cert),
             Some(_) => Err(Error::NoSecret),
             None => Err(Error::UnknownOwnKey(fp.into())),
         }
+    }
+
+    /// The export form of a [`Keyring::stored_secret`] text (see [`Keyring::export_secret`]).
+    pub fn for_export(
+        stored: &str,
+        fp: &str,
+        passphrase: &str,
+    ) -> Result<Zeroizing<String>, Error> {
+        let cert = read_cert(stored).ok_or(Error::Malformed)?;
+        armor_secret(&for_export(cert, fp, passphrase)?)
     }
 
     /// Makes a new Curve25519 key for `user_id` (`Name <address>`), protected by
@@ -110,11 +132,13 @@ impl Keyring {
             return Err(Error::TooMany);
         }
         // No validity on the builder (its default is three years, also on the subkeys); the
-        // expiry is set on the primary key below, where renewing sets it too.
+        // expiry is set on the primary key below, where renewing sets it too. No password on
+        // the builder either (it would use the iterated S2K): `protect` locks the keys after.
+        // The key is dated a second back, so the expiry signature below (dated `now`) is strictly
+        // newer than the builder's: with equal times the one that wins is a matter of chance.
         let (cert, _) = CertBuilder::general_purpose([user_id])
-            .set_creation_time(now)
+            .set_creation_time(now.checked_sub(Duration::from_secs(1)).unwrap_or(now))
             .set_validity_period(None)
-            .set_password(Some(Password::from(passphrase)))
             .generate()
             .map_err(|_| Error::Failed)?;
         let fp = fp_hex(&cert.fingerprint());
@@ -123,6 +147,7 @@ impl Keyring {
             Some(t) => set_expiry(cert, &fp, passphrase, Some(t), now)?,
             None => cert,
         };
+        let cert = protect(cert, passphrase)?;
         self.own.push(Own {
             cert: armor_secret(&cert)?,
             kind: OwnKind::Software,
@@ -245,6 +270,88 @@ fn revoked_by(cert: &Cert, sig: &Signature, now: SystemTime) -> Option<Cert> {
     (keys::state_of(&merged, now) == keys::KeyState::Revoked).then_some(merged)
 }
 
+/// Argon2id for the secret keys made here (RFC 9580, S2K type 4): RFC 9106's second
+/// recommendation, 3 passes, 4 lanes, 2^16 KiB (64 MiB), well inside [`policy`]'s limits.
+const ARGON2: (u8, u8, u8) = (3, 4, 16);
+
+/// Locks every secret key of `cert` with `passphrase`: Argon2id and AES-256 in OCB mode (S2K
+/// usage 253, the AEAD protection RFC 9580 defines for v4 keys as well). The key stays a v4 key,
+/// so its fingerprint and the public key the contacts see do not change.
+fn protect(cert: Cert, passphrase: &str) -> Result<Cert, Error> {
+    let pw = Password::from(passphrase);
+    let packets = cert
+        .into_tsk()
+        .into_packets()
+        .map(|p| match p {
+            Packet::SecretKey(k) => lock(k, &pw).map(Packet::SecretKey),
+            Packet::SecretSubkey(k) => lock(k, &pw).map(Packet::SecretSubkey),
+            p => Ok(p),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Cert::from_packets(packets.into_iter()).map_err(|_| Error::Failed)
+}
+
+fn lock<R: KeyRole>(key: Key<SecretParts, R>, pw: &Password) -> Result<Key<SecretParts, R>, Error> {
+    let (t, p, m) = ARGON2;
+    let s2k = S2K::argon2(t, p, m).map_err(|_| Error::Failed)?;
+    let (public, mut secret) = key.take_secret();
+    secret
+        .encrypt_in_place_with(
+            &public,
+            s2k,
+            SymmetricAlgorithm::AES256,
+            Some(AEADAlgorithm::OCB),
+            pw,
+        )
+        .map_err(|_| Error::Failed)?;
+    Ok(public.add_secret(secret).0)
+}
+
+/// `cert` with every part that is locked with AEAD or Argon2 (what [`protect`] makes) locked
+/// again with the iterated and salted S2K: SHA-256 over the most bytes OpenPGP can express
+/// (65 011 712), AES-256, S2K usage 254 with the SHA-1 check. That is what GnuPG 2.4 imports;
+/// it does not read usage 253 or Argon2. A wrong passphrase is `NeedSecret`.
+fn for_export(cert: Cert, fp: &str, passphrase: &str) -> Result<Cert, Error> {
+    let packets = cert
+        .into_tsk()
+        .into_packets()
+        .map(|p| match p {
+            Packet::SecretKey(k) => relock(k, fp, passphrase).map(Packet::SecretKey),
+            Packet::SecretSubkey(k) => relock(k, fp, passphrase).map(Packet::SecretSubkey),
+            p => Ok(p),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Cert::from_packets(packets.into_iter()).map_err(|_| Error::Failed)
+}
+
+fn relock<R: KeyRole>(
+    key: Key<SecretParts, R>,
+    fp: &str,
+    passphrase: &str,
+) -> Result<Key<SecretParts, R>, Error> {
+    use sequoia_openpgp::packet::key::SecretKeyMaterial;
+    use sequoia_openpgp::types::HashAlgorithm;
+    let modern = matches!(key.secret(), SecretKeyMaterial::Encrypted(e)
+        if e.aead_algo().is_some() || matches!(e.s2k(), S2K::Argon2 { .. }));
+    if !modern {
+        return Ok(key);
+    }
+    let open = crate::policy::decrypt_secret(key, passphrase)
+        .map_err(|_| Error::NeedSecret(fp.into(), SecretKind::Passphrase))?;
+    let s2k = S2K::new_iterated(HashAlgorithm::SHA256, 0x3e0_0000).map_err(|_| Error::Failed)?;
+    let (public, mut secret) = open.take_secret();
+    secret
+        .encrypt_in_place_with(
+            &public,
+            s2k,
+            SymmetricAlgorithm::AES256,
+            None,
+            &Password::from(passphrase),
+        )
+        .map_err(|_| Error::Failed)?;
+    Ok(public.add_secret(secret).0)
+}
+
 fn set_expiry(
     cert: Cert,
     fp: &str,
@@ -272,6 +379,7 @@ mod tests {
     use crate::keyring::{Source, Trust};
     use crate::keys::KeyState;
     use crate::testing::{generate, public_armor};
+    use sequoia_openpgp::serialize::SerializeInto;
 
     const PASS: &str = "correct horse battery";
 
@@ -302,7 +410,7 @@ mod tests {
         let public = r.export_public(&fp).unwrap();
         assert!(public.contains("BEGIN PGP PUBLIC KEY BLOCK"));
         assert!(!public.contains("PRIVATE"));
-        let secret = r.export_secret(&fp).unwrap();
+        let secret = r.export_secret(&fp, PASS).unwrap();
         assert!(secret.contains("PRIVATE KEY BLOCK"));
         // The stored secret is still locked: it does not open without the passphrase.
         let cert = Cert::from_bytes(secret.as_bytes()).unwrap();
@@ -311,6 +419,158 @@ mod tests {
                 .secret()
                 .all(|k| !k.key().has_unencrypted_secret())
         );
+    }
+
+    /// Every secret part of `cert`: its protection, after checking that it unlocks with
+    /// [`PASS`] and not with another passphrase.
+    fn protections(cert: &Cert) -> Vec<sequoia_openpgp::packet::key::Encrypted> {
+        use sequoia_openpgp::packet::key::SecretKeyMaterial;
+        cert.keys()
+            .secret()
+            .map(|ka| {
+                let key = ka.key().clone();
+                assert_eq!(key.version(), 4, "a v4 key: the public key is what it was");
+                let SecretKeyMaterial::Encrypted(e) = key.secret().clone() else {
+                    panic!("an unprotected secret key");
+                };
+                assert!(crate::policy::decrypt_secret(key.clone(), "wrong passphrase!").is_err());
+                assert!(
+                    crate::policy::decrypt_secret(key, PASS)
+                        .unwrap()
+                        .has_unencrypted_secret()
+                );
+                e
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_key_is_stored_with_argon2_and_exported_the_way_gnupg_reads_it() {
+        use sequoia_openpgp::crypto::mpi::SecretKeyChecksum;
+        use sequoia_openpgp::types::HashAlgorithm;
+        let (mut r, fp) = ring_with_key(365);
+        // Stored: Argon2id and AES-256/OCB (S2K usage 253) on all three parts.
+        let stored = protections(&read_cert(&r.own[0].cert).unwrap());
+        assert_eq!(stored.len(), 3, "the primary key and both subkeys");
+        for e in &stored {
+            assert!(
+                matches!(
+                    e.s2k(),
+                    S2K::Argon2 {
+                        t: 3,
+                        p: 4,
+                        m: 16,
+                        ..
+                    }
+                ),
+                "{:?}",
+                e.s2k()
+            );
+            assert_eq!(e.algo(), SymmetricAlgorithm::AES256);
+            assert_eq!(e.aead_algo(), Some(AEADAlgorithm::OCB));
+        }
+        // Exported: the same passphrase, iterated and salted SHA-256, AES-256, no AEAD and the
+        // SHA-1 check, which is S2K usage 254.
+        assert!(matches!(
+            r.export_secret(&fp, "wrong passphrase!"),
+            Err(Error::NeedSecret(..))
+        ));
+        let secret = r.export_secret(&fp, PASS).unwrap();
+        let cert = Cert::from_bytes(secret.as_bytes()).unwrap();
+        assert_eq!(fp_hex(&cert.fingerprint()), fp);
+        let exported = protections(&cert);
+        assert_eq!(exported.len(), 3);
+        for e in &exported {
+            assert!(
+                matches!(e.s2k(), S2K::Iterated { hash: HashAlgorithm::SHA256, hash_bytes, .. } if *hash_bytes >= 0x3e0_0000),
+                "{:?}",
+                e.s2k()
+            );
+            assert_eq!(e.algo(), SymmetricAlgorithm::AES256);
+            assert_eq!(e.aead_algo(), None);
+            assert_eq!(e.checksum(), Some(SecretKeyChecksum::SHA1));
+        }
+        // The stored key did not change.
+        assert_eq!(
+            protections(&read_cert(&r.own[0].cert).unwrap())[0].s2k(),
+            stored[0].s2k()
+        );
+        // The export imports into another list and the key signs there.
+        let mut other = Keyring::new();
+        assert_eq!(other.import_secret(secret.as_bytes(), now()).unwrap(), fp);
+        other.revoke_own(&fp, PASS, now()).unwrap();
+        assert_eq!(own_state(&other, now()).0, KeyState::Revoked);
+        // Restored over the key the list holds, it keeps the stronger protection it has.
+        r.import_secret(secret.as_bytes(), now()).unwrap();
+        assert!(
+            protections(&read_cert(&r.own[0].cert).unwrap())
+                .iter()
+                .all(|e| matches!(e.s2k(), S2K::Argon2 { .. }))
+        );
+    }
+
+    #[test]
+    fn a_key_of_the_older_kind_still_imports_and_unlocks() {
+        // Keys made before Argon2 (and by GnuPG) use the iterated and salted S2K.
+        let old = generate("old@example.invalid", Some(PASS));
+        let text = old.as_tsk().armored().to_vec().unwrap();
+        let mut r = Keyring::new();
+        let fp = r.import_secret(&text, now()).unwrap();
+        r.revoke_own(&fp, PASS, now()).unwrap();
+        assert_eq!(own_state(&r, now()).0, KeyState::Revoked);
+    }
+
+    #[test]
+    fn a_secret_key_that_asks_for_too_much_argon2_work_is_refused_without_the_work() {
+        use sequoia_openpgp::packet::key::Encrypted;
+        // A file of nobody's making: Argon2 with 2^30 KiB (1 TiB) and with 512 MiB. Nothing
+        // is derived: building the packets costs nothing, the policy refuses before the work.
+        for m in [30, 19] {
+            let cert = generate("big@example.invalid", None);
+            fn hostile<R: KeyRole>(k: Key<SecretParts, R>, m: u8) -> Key<SecretParts, R> {
+                let s2k = S2K::Argon2 {
+                    salt: [0; 16],
+                    t: 1,
+                    p: 1,
+                    m,
+                };
+                let e = Encrypted::new_aead(
+                    s2k,
+                    SymmetricAlgorithm::AES256,
+                    AEADAlgorithm::OCB,
+                    vec![0; 15].into(),
+                    vec![0; 64].into(),
+                );
+                k.take_secret().0.add_secret(e.into()).0
+            }
+            let packets: Vec<Packet> = cert
+                .clone()
+                .into_tsk()
+                .into_packets()
+                .map(|p| match p {
+                    Packet::SecretKey(k) => Packet::SecretKey(hostile(k, m)),
+                    Packet::SecretSubkey(k) => Packet::SecretSubkey(hostile(k, m)),
+                    p => p,
+                })
+                .collect();
+            let cert = Cert::from_packets(packets.into_iter()).unwrap();
+            let started = std::time::Instant::now();
+            let key = cert
+                .primary_key()
+                .key()
+                .clone()
+                .parts_into_secret()
+                .unwrap();
+            assert!(crate::policy::decrypt_secret(key, PASS).is_err());
+            let text = cert.as_tsk().armored().to_vec().unwrap();
+            let mut r = Keyring::new();
+            assert!(matches!(
+                r.import_secret(&text, now()),
+                Err(Error::UnsupportedSecret)
+            ));
+            assert!(r.own_keys(now()).is_empty());
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
     }
 
     #[test]
@@ -370,7 +630,7 @@ mod tests {
     #[test]
     fn restoring_an_older_backup_does_not_undo_a_revocation() {
         let (mut r, fp) = ring_with_key(0);
-        let backup = r.export_secret(&fp).unwrap();
+        let backup = r.export_secret(&fp, PASS).unwrap();
         r.revoke_own(&fp, PASS, now()).unwrap();
         assert_eq!(own_state(&r, now()).0, KeyState::Revoked);
         // The backup was made before the revocation; the list keeps what it knows.
@@ -427,7 +687,7 @@ mod tests {
         let c = generate("agent@example.invalid", None);
         let mut r = Keyring::new();
         let fp = r.import_agent_key(&public_armor(&c), now()).unwrap();
-        assert!(matches!(r.export_secret(&fp), Err(Error::NoSecret)));
+        assert!(matches!(r.export_secret(&fp, PASS), Err(Error::NoSecret)));
         assert!(matches!(
             r.renew_own(&fp, PASS, 10, now()),
             Err(Error::NoSecret)

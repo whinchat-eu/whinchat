@@ -6,20 +6,23 @@ import eu.whinchat.app
 // The passphrase of an encrypted settings file. To write one (`confirm`) it is asked twice and has
 // to be long enough (`App.passphraseStrength`, the core checks it again); to open one it only
 // has to be given. The text is cleared whenever the dialog closes. `errorKey` is a failure of the
-// last try (`wrong-passphrase`), shown under the field.
+// last try (`wrong-passphrase`), shown under the field. `costMib` > 0: the file's key needs that
+// much memory (more than 256 MiB), and the person has to allow it before it is opened.
 AppDialog {
     id: root
     property bool confirm: false
+    property int costMib: 0
+    readonly property alias cost: costBox
     property string errorKey: ""
     property string fileName: ""
     readonly property alias field: first
     readonly property alias again: second
     readonly property int strength: App.passphraseStrength(first.text)
     readonly property bool matches: !confirm || second.text === first.text
-    readonly property bool ready: confirm ? (strength >= 2 && matches) : first.text !== ""
+    readonly property bool ready: confirm ? (strength >= 2 && matches) : (first.text !== "" && costBox.ok)
     // True from "OK" until the dialog opens again: a close after it is not a refusal.
     property bool submitted: false
-    signal passphraseChosen(string passphrase)
+    signal passphraseChosen(string passphrase, bool costAgreed)
 
     title: App.tr(confirm ? "settings-io-pass-title-export" : "settings-io-pass-title-import", App.revision)
     preferredWidth: Theme.px(460)
@@ -31,9 +34,10 @@ AppDialog {
         if (!ready)
             return
         const value = first.text
+        const agreed = costBox.agreed
         submitted = true
         close()
-        passphraseChosen(value)
+        passphraseChosen(value, agreed)
     }
 
     onAboutToShow: {
@@ -56,6 +60,10 @@ AppDialog {
     Txt {
         text: App.tr(root.confirm ? "settings-io-pass-hint-export" : "settings-io-pass-hint-import", App.revision)
         Layout.fillWidth: true
+    }
+    CostWarning {
+        id: costBox
+        mib: root.confirm ? 0 : root.costMib
     }
     InputField {
         id: first

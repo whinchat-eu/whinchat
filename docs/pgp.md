@@ -91,10 +91,16 @@ the interface; there is no separate helper process in this stage (see limits).
   mode 0600, sealed with XChaCha20-Poly1305. The 256-bit key is in the **system keyring**
   (entry `cache:pgp-v1`), never in a file. The sealed JSON holds contacts, your secret keys
   *as imported* (a passphrase-protected key stays protected by its passphrase inside the
-  seal), the choices per conversation and the settings. A write counter is kept in the keyring
+  seal; a key made in Whinchat is locked with Argon2id and AES-256/OCB, see
+  [keys-and-trust.md](keys-and-trust.md), "Secret key protection"), the choices per
+  conversation and the settings. A write counter is kept in the keyring
   entry: a file that opens but is older than the counter was put back by someone, and is set
   aside (`pgp-keys.bin.unreadable`) instead of used. A file that does not open is set aside the
   same way; nothing is silently destroyed or silently restored.
+- **Export.** The only way a secret key leaves the list is the key backup. Its copy is locked
+  again, with the key's own passphrase, in the older protection every OpenPGP program reads
+  (iterated and salted SHA-256, 65 011 712 bytes, AES-256, S2K usage 254), so GnuPG 2.4 imports
+  it; the stored key keeps Argon2. The backup dialog asks for the key's passphrase for that.
 - **No keyring, no file.** Without a system keyring (or with `WHINCHAT_NO_KEYRING`, or in the
   demo) the list lives in memory only and is gone when the program ends. Secret keys are never
   written unsealed. "Delete all local data" removes the file, the set-aside copy and the keyring

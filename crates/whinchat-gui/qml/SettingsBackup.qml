@@ -102,7 +102,8 @@ SettingsPage {
         objectName: "importPass"
         fileName: root.view.file || ""
         errorKey: root.state === "passphrase" ? (root.view.error || "") : ""
-        onPassphraseChosen: pass => App.importPassphrase(pass)
+        costMib: root.state === "passphrase" ? (root.view.costMib || 0) : 0
+        onPassphraseChosen: (pass, agreed) => App.importPassphrase(pass, agreed)
         onClosed: {
             // Closing without a passphrase drops the file that waits.
             if (root.state === "passphrase" && !submitted)

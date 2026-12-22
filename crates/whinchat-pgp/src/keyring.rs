@@ -12,7 +12,9 @@
 use std::time::SystemTime;
 
 use sequoia_openpgp::Cert;
+use sequoia_openpgp::packet::key::SecretKeyMaterial;
 use sequoia_openpgp::parse::Parse;
+use sequoia_openpgp::policy::{Policy as _, S2KContext};
 use sequoia_openpgp::serialize::SerializeInto;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
@@ -572,8 +574,16 @@ impl Keyring {
         if !cert.is_tsk() {
             return Err(Error::NoSecret);
         }
+        let p = policy();
         for k in cert.keys().secret() {
             if !secret_algorithm_allowed(k.key().parts_as_public().role_as_unspecified()) {
+                return Err(Error::UnsupportedSecret);
+            }
+            // A key whose passphrase derivation asks for more than the policy allows (Argon2
+            // beyond 256 MiB) could never be unlocked here: refused now, not at every use.
+            if let SecretKeyMaterial::Encrypted(e) = k.key().secret()
+                && p.s2k(e.s2k(), S2KContext::Key).is_err()
+            {
                 return Err(Error::UnsupportedSecret);
             }
         }
@@ -582,15 +592,17 @@ impl Keyring {
             return Err(Error::TooMany);
         }
         // A key the list already holds is merged, not replaced: an older backup must not undo
-        // a revocation or a later expiry date the list knows of.
+        // a revocation or a later expiry date the list knows of. The secret parts of the
+        // stored key win (Sequoia prefers those of the argument): a backup, exported with the
+        // older protection for other programs, does not replace the Argon2 lock.
         let cert = match self
             .own
             .iter()
             .find(|o| o.kind == OwnKind::Software && own_fp(o) == fp)
             .and_then(|o| read_cert(&o.cert))
         {
-            Some(old) => old
-                .merge_public_and_secret(cert)
+            Some(old) => cert
+                .merge_public_and_secret(old)
                 .map_err(|_| Error::Malformed)?,
             None => cert,
         };

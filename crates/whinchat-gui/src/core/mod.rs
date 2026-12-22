@@ -250,8 +250,9 @@ pub enum Command {
         path: String,
         passphrase: Passphrase,
     },
-    /// Settings import, step 1b: the passphrase of the encrypted file the preview asked for.
-    ImportPassphrase(Passphrase),
+    /// Settings import, step 1b: the passphrase of the encrypted file the preview asked for, and
+    /// whether the person allowed the memory its key needs (asked only above 256 MiB).
+    ImportPassphrase(Passphrase, bool),
     /// Switches one section of the preview (`settings`, `areas`, `accounts`) on or off.
     ImportSection {
         name: String,
