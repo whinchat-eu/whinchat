@@ -69,7 +69,13 @@ async fn the_flag_is_not_part_of_a_settings_export_and_an_import_does_not_change
     h.until("not done", |s| !s.first_start_done).await;
     let path = h.dir.join("export.json");
     h.send(Command::ExportSettings(path.to_string_lossy().into_owned()));
-    until_ok("written", || path.exists()).await;
+    // The view says "exported" only after the file is there: waiting for the file alone lets that
+    // late "exported" overwrite the "preview" below.
+    until_ok("exported", || {
+        serde_json::from_str::<serde_json::Value>(&h.core.snapshot().backup_json)
+            .is_ok_and(|v| v["state"] == "exported")
+    })
+    .await;
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("firstStart"), "{text}");
     // A file written by hand with the key does not set it either.

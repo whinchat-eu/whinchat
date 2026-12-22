@@ -544,7 +544,13 @@ async fn the_setting_is_stored_but_never_exported_and_an_import_cannot_set_it() 
     .await;
     let path = h.dir.join("out").join("export.json");
     h.send(Command::ExportSettings(path.to_string_lossy().into_owned()));
-    until_ok("exported", || path.exists()).await;
+    // The view says "exported" only after the file is there: waiting for the file alone lets that
+    // late "exported" overwrite the "preview" below.
+    until_ok("exported", || {
+        serde_json::from_str::<serde_json::Value>(&h.core.snapshot().backup_json)
+            .is_ok_and(|v| v["state"] == "exported")
+    })
+    .await;
     let text = std::fs::read_to_string(&path).unwrap().to_lowercase();
     for word in ["calendar", "edit", "allowed"] {
         assert!(!text.contains(word), "{word} in the export");
