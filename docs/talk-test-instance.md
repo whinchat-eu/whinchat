@@ -9,7 +9,13 @@ scripts/talk-instance.sh env         # print the env file path
 scripts/talk-instance.sh status|logs
 scripts/talk-instance.sh unthrottle  # reset brute-force counters for 127.0.0.1
 scripts/talk-instance.sh down        # remove container, volume, state dir
+scripts/talk-instance.sh prepare     # pull, install Nextcloud and Talk into the volume, no container
 ```
+
+The test scripts run `prepare` with network and then `up` in a network namespace with only a
+loopback (`scripts/lib/egress.sh`, `docs/ci.md`): the container of `up` reaches nothing outside
+this machine. Both switch off what calls home: the app store, the update check, the news and
+survey apps, and `has_internet_connection` (else Talk hands out `stun.nextcloud.com`).
 
 Variables: `CONTAINER=podman|docker` (default podman), `TALK_PORT` (default 8443),
 `TALK_PREFIX` (default `whinchat-talk-test`; name and label of container, volume and marker, so a
@@ -26,7 +32,7 @@ second instance with its own port and state directory runs next to the first wit
   networking is used because rootless podman bridge/pasta networking needs
   `/dev/net/tun`, which is not always usable; no network object is created.
 - SQLite, Talk installed from the Nextcloud app store (not bundled in the image;
-  needs internet on first `up`). Talk 24.0.9 on Nextcloud 34.0.7 at time of writing.
+  needs internet on first `up` or `prepare`). Talk 24.0.9 on Nextcloud 34.0.7 at time of writing.
 - Self-signed CA + `localhost`/`127.0.0.1` server certificate (14 days) in
   `target/talk-instance/certs/`. Not installed anywhere; tests must trust only `ca.crt`.
 - Users `alice`, `bob` (e-mail `<user>@example.invalid`), random passwords and one

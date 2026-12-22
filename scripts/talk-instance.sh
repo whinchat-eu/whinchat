@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local Nextcloud + Talk (spreed) test instance for integration tests.
 #
-#   scripts/talk-instance.sh up|down|status|env|logs|unthrottle
+#   scripts/talk-instance.sh up|down|status|env|logs|unthrottle|prepare
 #
 # - one container (official nextcloud image, Apache with TLS), SQLite
 # - bound to 127.0.0.1 only; self-signed CA + server certificate are generated
@@ -21,6 +21,11 @@
 # Host networking is used on purpose: it needs no tun device, bridge or NAT
 # (rootless podman networking is unavailable on some machines) and the only
 # listener is Apache on 127.0.0.1:$TALK_PORT inside the host's loopback.
+#
+# The test scripts run `up` in a network namespace with only a loopback (scripts/lib/egress.sh).
+# `prepare` runs before, with network: it pulls the image, installs Nextcloud and the Talk app
+# (from the app store) into the volume and removes the container again; `up` then starts a new
+# one on that volume, which needs no network.
 set -eu
 
 PREFIX=${TALK_PREFIX:-whinchat-talk-test}
@@ -188,9 +193,8 @@ provision() {
   fi
   occ app:enable spreed >/dev/null 2>&1 || true
   log "Talk version $(occ app:list --output=json | jq -r '.enabled.spreed')"
-  # Without this Talk hands out its default STUN server (stun.nextcloud.com) to every call: a
-  # test call would contact a real service. Set after the app store install, which needs it.
-  occ config:system:set has_internet_connection --type=boolean --value=false >/dev/null
+  # Set after the app store install, which needs the network.
+  offline
 
   for u in $TALK_USERS; do
     U=$(upper "$u"); eval "pw=\$PW_$U"
@@ -273,6 +277,17 @@ cmd_up() {
     if "$CONTAINER" volume inspect "$VOLUME" >/dev/null 2>&1; then
       owned volume "$VOLUME" || die "volume $VOLUME exists but is not ours"
     fi
+    run_container
+  fi
+  wait_ready
+  provision
+  seed_data
+  write_env
+  log "ready: $BASE_URL"
+  log "env file: $ENV_FILE (mode 600); CA: $CA_FILE"
+}
+
+run_container() {
     # The admin password is only needed by the installer and is not stored.
     ADMIN_PW=$(rand_pw)
     "$CONTAINER" volume inspect "$VOLUME" >/dev/null 2>&1 || "$CONTAINER" volume create --label "$PREFIX=1" "$VOLUME" >/dev/null
@@ -288,13 +303,42 @@ cmd_up() {
       -e OVERWRITEPROTOCOL=https -e "OVERWRITEHOST=localhost:$TALK_PORT" \
       -e "OVERWRITECLIURL=$BASE_URL/" \
       "$NEXTCLOUD_IMAGE" >/dev/null
+}
+
+# Nextcloud and the Talk app into the volume (needs the app store), then no container.
+cmd_prepare() {
+  if has_container; then
+    owned container "$NAME" || die "container $NAME exists but is not ours"
+    die "container $NAME exists already; run '$0 down' first"
   fi
+  if "$CONTAINER" volume inspect "$VOLUME" >/dev/null 2>&1; then
+    owned volume "$VOLUME" || die "volume $VOLUME exists but is not ours"
+  fi
+  mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"; : >"$MARKER"
+  ensure_image
+  gen_certs
+  gen_apache_conf
+  run_container
   wait_ready
-  provision
-  seed_data
-  write_env
-  log "ready: $BASE_URL"
-  log "env file: $ENV_FILE (mode 600); CA: $CA_FILE"
+  if ! occ app:list --output=json | jq -e '.enabled.spreed' >/dev/null; then
+    log "installing Talk (spreed) from the Nextcloud app store"
+    occ app:install spreed >/dev/null
+  fi
+  offline
+  log "prepared: Talk $(occ app:list --output=json | jq -r '.enabled.spreed'); removing the container"
+  "$CONTAINER" stop -t 30 "$NAME" >/dev/null
+  "$CONTAINER" rm -f "$NAME" >/dev/null
+}
+
+# Nothing that calls home: no app store, no update check, no news, no STUN server of
+# nextcloud.com (without this Talk hands out stun.nextcloud.com to every call).
+offline() {
+  occ config:system:set has_internet_connection --type=boolean --value=false >/dev/null
+  occ config:system:set appstoreenabled --type=boolean --value=false >/dev/null
+  occ config:system:set updatechecker --type=boolean --value=false >/dev/null
+  for a in nextcloud_announcements updatenotification survey_client support; do
+    occ app:disable "$a" >/dev/null 2>&1 || true
+  done
 }
 
 # ---- other commands ---------------------------------------------------------
@@ -341,5 +385,6 @@ case ${1:-} in
   env) cmd_env ;;
   logs) shift; cmd_logs "$@" ;;
   unthrottle) occ security:bruteforce:reset 127.0.0.1 ;; # after repeated failed logins
-  *) echo "usage: $0 up|down|status|env|logs|unthrottle" >&2; exit 2 ;;
+  prepare) cmd_prepare ;;
+  *) echo "usage: $0 up|down|status|env|logs|unthrottle|prepare" >&2; exit 2 ;;
 esac

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local Matrix homeserver (Synapse) test instance for integration tests.
 #
-#   scripts/matrix-instance.sh up|down|status|env|logs
+#   scripts/matrix-instance.sh up|down|status|env|logs|pull
 #
 # - one container (matrixdotorg/synapse), SQLite, TLS served by Synapse itself
 # - bound to 127.0.0.1 only; self-signed CA + server certificate are generated
@@ -25,7 +25,9 @@
 #   no rooms)
 #
 # Host networking is used on purpose: it needs no tun device, bridge or NAT
-# (rootless podman networking is unavailable on some machines).
+# (rootless podman networking is unavailable on some machines). The test scripts run it in a
+# network namespace with only a loopback (scripts/lib/egress.sh); `pull` fetches the image
+# before.
 set -eu
 
 PREFIX=${MATRIX_PREFIX:-whinchat-matrix-test}
@@ -392,5 +394,6 @@ case ${1:-} in
   status) cmd_status ;;
   env) cmd_env ;;
   logs) shift; cmd_logs "$@" ;;
-  *) echo "usage: $0 up|down|status|env|logs" >&2; exit 2 ;;
+  pull) ensure_image ;;
+  *) echo "usage: $0 up|down|status|env|logs|pull" >&2; exit 2 ;;
 esac

@@ -3,8 +3,9 @@
 # local Mattermost (and PostgreSQL):
 #   sh scripts/teamserver-integration.sh [extra cargo test arguments after --]
 # Starts the instance, runs the ignored tests, and removes the instance again,
-# also when a test fails or the script is interrupted. Without podman (or docker,
-# CONTAINER=docker) the tests skip, loudly.
+# also when a test fails or the script is interrupted. Without podman the tests skip, loudly.
+# The containers and the tests run in a network namespace with only a loopback
+# (scripts/lib/egress.sh; rootless podman only, docker is refused); the images are pulled before.
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -25,7 +26,7 @@ skip() {
   exit 0
 }
 
-command -v "$CONTAINER" >/dev/null 2>&1 || skip "no $CONTAINER (set CONTAINER=docker for docker)"
+command -v "$CONTAINER" >/dev/null 2>&1 || skip "no $CONTAINER"
 for tool in curl openssl; do
   command -v "$tool" >/dev/null 2>&1 || skip "no $tool"
 done
@@ -34,6 +35,9 @@ for img in "$PG_IMAGE" "$MM_IMAGE"; do
     "$CONTAINER" pull -q "$img" >/dev/null 2>&1 ||
     skip "the image $img is not here and could not be pulled"
 done
+# The containers and the tests run in a network namespace with only a loopback.
+. "$SCRIPT_DIR/lib/egress.sh"
+egress_enter "$0" "$@"
 
 cleanup() {
   status=$?
@@ -49,6 +53,7 @@ trap 'exit 143' TERM
 "$INSTANCE" up
 WHINCHAT_TEAMSERVER_ENV=$("$INSTANCE" env)
 export WHINCHAT_TEAMSERVER_ENV
+egress_check "${TEAMSERVER_PREFIX:-whinchat-teamserver-test}"
 
 cd "$REPO_DIR"
 # One test at a time: they share the team, the channel and the users.

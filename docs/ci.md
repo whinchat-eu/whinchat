@@ -250,6 +250,22 @@ Tests never read or write the real profile, the keyring or the session bus:
   `CONTAINERS_CONF` and `CONTAINERS_REGISTRIES_CONF`; a `CONTAINERS_STORAGE_CONF` you set is
   kept. The state folders of the test instances go to `$CARGO_TARGET_DIR` when it is set
   (else `target/`).
+- **No way out of the container tests.** `scripts/matrix-integration.sh`,
+  `teamserver-integration.sh`, `talk-integration.sh`, `call-integration.sh` (with `CALL_TALK`,
+  `CALL_HPB`) and `interop-integration.sh` first fetch what needs the network (images, the
+  interop browser image, `cargo fetch`, and with Talk a Nextcloud installed with the Talk app
+  from the app store into its volume: `talk-instance.sh prepare`). Then they run themselves again
+  in a network namespace of their own (`scripts/lib/egress.sh`: `podman unshare unshare -n`, a
+  child of rootless podman's user namespace, no root needed) whose only interface is the
+  loopback. Every container joins it with `--network host`, or gets a pasta namespace whose only
+  way out is pasta in there (Janus, the interop browser); the test processes run in it too, cargo
+  offline. Before the tests, `egress_check` proves it: the namespace has no interface but `lo`,
+  and from the namespace of every running container of the run (nsenter) a TCP connect to
+  1.1.1.1:443 and to 9.9.9.9:53 fails; one that succeeds fails the run. The interop browser also
+  fails the test when Chromium's network log shows a request to any host but `localhost`. Only
+  rootless podman can do this; `CONTAINER=docker` is refused. Without it, measured on the
+  development machine, every container (host networking or pasta) reached both addresses.
+  `tools/run-gui-tests-container.sh` runs with `--network none` already.
 - **Test folders are removed.** The interface's `settings::temp_dir` returns a guard that removes
   the folder when it is dropped, also when the test fails.
 
