@@ -103,7 +103,43 @@ fn never_plain_text_while_a_session_holds_the_conversation() {
     let end = b.end(CONV).unwrap();
     assert_eq!(b.plan(CONV), Plan::Plain);
     assert_eq!(a.row(CONV, &end, false), Some(Body::Note("ended")));
+    // An end is not signed, so it does not open plain text on the other side: A ends too.
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-broken"));
+    assert_eq!(a.conv_json(CONV, true)["phase"], "ended-by-peer");
+    a.end(CONV).unwrap();
     assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
+#[test]
+fn an_end_or_a_blocked_key_from_the_service_never_opens_plain_text() {
+    // The service sends an end in the other side's name.
+    let (a, _b) = pair();
+    let forged = whinchat_mls::wire::encode(whinchat_mls::wire::Kind::End, b"");
+    assert_eq!(a.row(CONV, &forged, false), Some(Body::Note("ended")));
+    assert_ne!(a.plan(CONV), Plan::Plain);
+    // A key A blocked once (M) comes back while A has a session with B.
+    let (a, m) = pair();
+    let end = a.set_level(CONV, "blocked").unwrap().unwrap();
+    m.row(CONV, &end, false);
+    let b = mls(None, None);
+    let invite = b.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    b.row(CONV, &a.accept(CONV).unwrap(), false);
+    assert_eq!(a.set_level(CONV, "verified"), Ok(None));
+    let pinned = a.identities().1[0].1["fingerprint"].clone();
+    let again = m.start(CONV).unwrap();
+    a.row(CONV, &again, false);
+    // Nothing in plain text, the invitation is gone, and B stays pinned and verified.
+    assert_ne!(a.plan(CONV), Plan::Plain);
+    let json = a.conv_json(CONV, true);
+    assert_eq!(json["hasOffer"], false);
+    assert_eq!(json["level"], "verified");
+    assert_eq!(a.identities().1[0].1["fingerprint"], pinned);
+    // So the session is rebuilt with B, not refused as blocked.
+    let invite = a.start(CONV).unwrap();
+    b.row(CONV, &invite, false);
+    a.row(CONV, &b.accept(CONV).unwrap(), false);
+    assert_eq!(a.active(CONV), Some(true));
 }
 
 #[test]
@@ -191,12 +227,42 @@ fn a_blocked_key_that_comes_back_stays_blocked() {
     a.row(CONV, &invite, false);
     assert_eq!(a.conv_json(CONV, true)["level"], "unknown");
     a.decline(CONV).unwrap();
-    // The blocked key again: blocked, its invitation declined.
+    // The blocked key again: its invitation is dropped; the pin stays on the newer key.
     let _ = b.end(CONV);
     let invite = b.start(CONV).unwrap();
     a.row(CONV, &invite, false);
-    assert_eq!(a.conv_json(CONV, true)["level"], "blocked");
     assert_eq!(a.conv_json(CONV, true)["phase"], "idle");
+    assert_eq!(a.conv_json(CONV, true)["hasOffer"], false);
+    assert_eq!(a.accept(CONV), Err("error-mls-state"));
+    assert_eq!(a.identities().1[0].1["history"][0]["level"], "blocked");
+}
+
+#[test]
+fn a_replayed_or_reflected_ciphertext_is_not_shown_as_a_new_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = mls(None, None);
+    let b = mls(Some(path.clone()), Some(keys.clone()));
+    let invite = a.start(CONV).unwrap();
+    b.row_of(CONV, Some("m1"), &invite, false);
+    a.row_of(CONV, Some("m2"), &b.accept(CONV).unwrap(), false);
+    let m = a.encrypt(CONV, "pay the invoice").unwrap();
+    let text = Some(Body::Text("pay the invoice".into()));
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, false), text);
+    // The same message again (history loaded again): the same text.
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, false), text);
+    // The service shows the ciphertext again as a new message, also after a restart.
+    let damaged = Some(Body::Note("damaged"));
+    assert_eq!(b.row_of(CONV, Some("m9"), &m, false), damaged);
+    drop(b);
+    let b = mls(Some(path), Some(keys));
+    assert_eq!(b.row_of(CONV, Some("m9"), &m, false), damaged);
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, false), text);
+    // A's own message shown to A as one of B (a reflection), and B's as one of B's own.
+    assert_eq!(a.row_of(CONV, Some("m3"), &m, false), damaged);
+    assert_eq!(a.row_of(CONV, Some("m3"), &m, true), text);
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, true), damaged);
 }
 
 #[test]
@@ -296,6 +362,11 @@ fn hostile_rows_change_nothing() {
 }
 
 impl Mls {
+    /// A row without a message id of the service (the tests that do not look at replays).
+    fn row(&self, conv: &str, text: &str, from_me: bool) -> Option<Body> {
+        self.row_of(conv, None, text, from_me)
+    }
+
     /// Test only: a renewal applied on this side, as if the other side never got it.
     fn renewal_for_test(&self) -> Option<String> {
         let mut g = self.lock();

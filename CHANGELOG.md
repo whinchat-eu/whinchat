@@ -627,6 +627,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Talk signaling server: an IPv4-mapped spelling of a loopback or link-local address, a
   `localhost.` with a final dot, and a name that resolves to such an address are refused like the
   plain address.
+- MLS (experimental): an `end` that arrives no longer opens plain text. It is not signed, so the
+  service could send one in the other side's name; an active or broken session now stays closed
+  ("the other side ended it") until the person ends it too or rebuilds it. An invitation of a
+  blocked key no longer ends a session or moves the pinned key.
+- MLS (experimental): a key renewal that brings another identity key than the pinned one is
+  refused (the session is out of step); before, the session went on under the new key while the
+  safety number and the "verified" mark still named the old one.
+- MLS (experimental): a ciphertext that the service shows again as a new message, or an own
+  message it shows as one of the other side, is marked as already read; before, the remembered
+  text was shown again as if it had just been sent.
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);

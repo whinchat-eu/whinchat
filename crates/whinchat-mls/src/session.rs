@@ -72,7 +72,8 @@ pub enum Broken {
     Restored,
     /// The other side started a new session (its old one was lost).
     PeerRestarted,
-    /// The other side ended the session while the policy requires encryption.
+    /// The other side ended the session (or someone sent an end in its name): nothing is sent
+    /// in plain text until the person ends it here too or rebuilds it.
     EndedByPeer,
 }
 
@@ -391,6 +392,26 @@ impl Session {
         out(Kind::Msg, bundle.commit())
     }
 
+    /// Test only: a renewal that brings a new identity key, as a client handing the session
+    /// to another key would.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn renewal_with_new_key(&mut self, id: &Identity, new: &Identity) -> Result<String, Error> {
+        let group = self.group.as_mut().ok_or(Error::State)?;
+        let signer = NewSignerBundle {
+            signer: &new.keys,
+            credential_with_key: new.credential(),
+        };
+        let bundle = group
+            .self_update_with_new_signer(
+                &self.provider,
+                &id.keys,
+                signer,
+                LeafNodeParameters::default(),
+            )
+            .map_err(|_| Error::Failed)?;
+        out(Kind::Msg, bundle.commit())
+    }
+
     /// The wire text of a text message.
     pub fn encrypt(&mut self, id: &Identity, text: &str) -> Result<String, Error> {
         if self.phase != Phase::Active {
@@ -434,9 +455,16 @@ impl Session {
                 if self.phase == Phase::Idle && self.offer.is_none() {
                     Event::Ignored
                 } else {
+                    // An end is not signed: whoever carries the messages can send one. A session
+                    // it ends stays closed, so only the person here opens plain text again.
+                    let closed = matches!(self.phase, Phase::Active | Phase::Broken(_));
                     self.wipe();
                     self.offer = None;
-                    self.phase = Phase::Idle;
+                    self.phase = if closed {
+                        Phase::Broken(Broken::EndedByPeer)
+                    } else {
+                        Phase::Idle
+                    };
                     Event::Ended
                 }
             }
@@ -577,7 +605,11 @@ impl Session {
                 let turn = u64::from(from.u32()) == current % 2;
                 let membership_kept = staged.add_proposals().next().is_none()
                     && staged.remove_proposals().next().is_none();
-                if !turn || !membership_kept {
+                // The pinned and verified key stays the one that signs: no new key in a renewal.
+                let same_key = staged
+                    .update_path_leaf_node()
+                    .is_none_or(|l| Some(l.signature_key().as_slice()) == self.peer_key.as_deref());
+                if !turn || !membership_kept || !same_key {
                     self.phase = Phase::Broken(Broken::OutOfStep);
                     return one(Event::OutOfStep);
                 }
