@@ -1,9 +1,8 @@
 //! The real `whinchat-decoder` process behind the `Decoder` handle: every
 //! format, hostile input, crash and timeout handling, and the sandbox state.
 
-use std::io::Cursor;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::io::{Cursor, Write as _};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageFormat as F, RgbaImage};
@@ -308,9 +307,7 @@ async fn parallel_calls_are_served_one_after_the_other() {
 /// `body`. The sandbox is not involved; this tests the handle's handling of a
 /// process that misbehaves.
 fn fake(name: &str, body: &str) -> (PathBuf, Decoder) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("fake-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fake_dir(name);
     let ready = encode(
         &ResponseFrame {
             id: 0,
@@ -321,14 +318,33 @@ fn fake(name: &str, body: &str) -> (PathBuf, Decoder) {
     .unwrap();
     std::fs::write(dir.join("ready.bin"), ready).unwrap();
     let script = dir.join("decoder.sh");
-    std::fs::write(
+    write_script(
         &script,
-        format!("#!/bin/sh\ncat '{}/ready.bin'\n{body}\n", dir.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\ncat '{}/ready.bin'\n{body}\n", dir.display()),
+    );
     let d = Decoder::new(&script).with_timeout(Duration::from_millis(700));
     (dir, d)
+}
+
+fn fake_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("fake-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Writes an executable script from a child process. A write descriptor of this process, even
+/// one held for an instant, is inherited by every child another test thread forks meanwhile, and
+/// running the script then fails with ETXTBSY ("Text file busy"): `Unavailable` (seen on CI).
+fn write_script(path: &Path, body: &str) {
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success(), "writes {}", path.display());
 }
 
 #[tokio::test]
@@ -454,19 +470,16 @@ async fn decode_throughput() {
 /// A fake decoder that says `Ready` and then answers its first request with
 /// `response` (request id 1).
 fn lying(name: &str, response: Response) -> (PathBuf, Decoder) {
-    let (dir, d) = fake(name, "");
+    let dir = fake_dir(name);
+    let frame = encode(&ResponseFrame { id: 1, response }, MAX_RESPONSE_BYTES).unwrap();
+    std::fs::write(dir.join("reply.bin"), frame).unwrap();
+    let (dir, d) = fake(
+        name,
+        &format!("cat '{}/reply.bin'\nexec sleep 30", dir.display()),
+    );
     // The answer comes at once, so a long limit costs nothing; the short one of `fake`
     // turned a slow start under load into `Unavailable` (seen on a busy CI runner).
     let d = d.with_timeout(Duration::from_secs(20));
-    let frame = encode(&ResponseFrame { id: 1, response }, MAX_RESPONSE_BYTES).unwrap();
-    std::fs::write(dir.join("reply.bin"), frame).unwrap();
-    let script = dir.join("decoder.sh");
-    let mut body = std::fs::read_to_string(&script).unwrap();
-    body.push_str(&format!(
-        "cat '{}/reply.bin'\nexec sleep 30\n",
-        dir.display()
-    ));
-    std::fs::write(&script, body).unwrap();
     (dir, d)
 }
 

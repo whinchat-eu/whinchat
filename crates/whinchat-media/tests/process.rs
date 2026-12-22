@@ -391,8 +391,29 @@ fn the_process_has_a_seccomp_filter_and_no_new_privileges() {
     // 2 = a filter is installed.
     assert_eq!(field("Seccomp:").as_deref(), Some("2"));
     assert_eq!(field("NoNewPrivs:").as_deref(), Some("1"));
-    // Not dumpable: nobody else can read its descriptors or memory through /proc.
-    assert!(std::fs::read_dir(format!("/proc/{}/fd", child.id())).is_err());
+    // Not dumpable: nobody else can read its descriptors or memory through /proc. Its memory
+    // is behind the ptrace check, which a dumpable process of the same user passes (the
+    // control: `sleep`). Its descriptor directory only changes its owner to root, so that half
+    // proves nothing when the test itself runs as root (a CI container).
+    let me = std::fs::read_to_string("/proc/self/status").unwrap();
+    let mine = |name: &str| me.lines().find_map(|l| l.strip_prefix(name)).map(str::trim);
+    let root = mine("Uid:").is_some_and(|v| v.split_whitespace().nth(1) == Some("0"));
+    // CAP_SYS_PTRACE (bit 19) passes the check for every process.
+    let ptrace_cap = mine("CapEff:")
+        .and_then(|v| u64::from_str_radix(v, 16).ok())
+        .is_some_and(|caps| caps & (1 << 19) != 0);
+    let mut control = Proc::new("sleep").arg("30").spawn().expect("spawns sleep");
+    let control_readable = std::fs::File::open(format!("/proc/{}/mem", control.id())).is_ok();
+    let _ = control.kill();
+    let _ = control.wait();
+    if control_readable && !ptrace_cap {
+        assert!(std::fs::File::open(format!("/proc/{}/mem", child.id())).is_err());
+    } else {
+        eprintln!("SKIPPED the /proc/<pid>/mem check: ptrace is not decided by dumpability here");
+    }
+    if !root {
+        assert!(std::fs::read_dir(format!("/proc/{}/fd", child.id())).is_err());
+    }
     drop(child.stdin.take());
     assert!(wait_exit(&mut child).success());
 }
@@ -473,14 +494,23 @@ fn a_command_that_is_only_refused_does_not_end_the_process() {
 /// A program that is no media process: it writes its process id where the test says, sends bytes
 /// that are no event, and then ignores everything for five minutes.
 fn rogue_exe(dir: &std::path::Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let exe = dir.join("rogue.sh");
-    std::fs::write(
-        &exe,
-        "#!/bin/sh\necho $$ > \"$PIDFILE\"\nprintf '\\000\\000\\000\\000'\nexec sleep 300\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Written by a child process: a write descriptor of this process would be inherited by the
+    // children the other tests fork meanwhile, and the start would fail with ETXTBSY.
+    let mut sh = Proc::new("sh")
+        .args(["-c", "cat > \"$0\" && chmod 700 \"$0\""])
+        .arg(&exe)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin
+        .take()
+        .unwrap()
+        .write_all(
+            b"#!/bin/sh\necho $$ > \"$PIDFILE\"\nprintf '\\000\\000\\000\\000'\nexec sleep 300\n",
+        )
+        .unwrap();
+    assert!(sh.wait().unwrap().success());
     exe
 }
 
