@@ -381,7 +381,14 @@ impl Pump {
         let known = {
             let mut st = lock(&self.inner.state);
             st.cache.channels.get_mut(&post.channel_id).map(|c| {
-                c.unread += 1;
+                // A post that is not newer than the channel list the cache comes from is in
+                // that list's count already (the post raced the first read or a resync, or
+                // the server sent it twice). shortcut: two posts in the same millisecond
+                // count once; Mattermost stamps posts in milliseconds, so it is rare.
+                if post.create_at > c.last_post_at {
+                    c.unread += 1;
+                    c.last_post_at = post.create_at;
+                }
                 c.unread
             })
         };

@@ -119,6 +119,29 @@ async fn the_socket_opens_with_the_token_in_the_header_only_and_posts_arrive() {
 }
 
 #[tokio::test]
+async fn a_post_the_channel_list_already_counted_does_not_count_again() {
+    let m = Mock::http().await;
+    script(&m);
+    let (_b, mut s) = started(&m).await;
+    let unread = |e: &Event| match e {
+        Event::Unread { count, .. } => Some(*count),
+        _ => None,
+    };
+
+    // The post raced the read of the channel list (create_at 1000 is its last post): the 2 unread
+    // of the list include it.
+    let old = post_json("p6", &town(), &bob(), "raced", 1000);
+    m.ws_send(&posted(&old, &town(), &[]));
+    assert_eq!(until(&mut s, unread).await, 2);
+    // A newer post counts, and the server sending it twice counts once.
+    let fresh = post_json("p7", &town(), &bob(), "fresh", 2500);
+    m.ws_send(&posted(&fresh, &town(), &[]));
+    assert_eq!(until(&mut s, unread).await, 3);
+    m.ws_send(&posted(&fresh, &town(), &[]));
+    assert_eq!(until(&mut s, unread).await, 3);
+}
+
+#[tokio::test]
 async fn edits_deletes_reactions_typing_presence_pins_and_reads_become_events() {
     let m = Mock::http().await;
     script(&m);

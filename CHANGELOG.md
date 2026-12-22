@@ -411,6 +411,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.
+
 - Calls, bug hunt: a blocked account (insecure connection, policy) no longer places, answers or
   rings a call; "Delete all local data" ends running calls and wipes the call log and
   `devices.json`; signing an account out forgets its call-log lines; Matrix honors the "Calls"
