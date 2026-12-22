@@ -28,7 +28,9 @@ AppDialog {
             return false
         if (askPass && (askAgain ? !passOk : pass.text === ""))
             return false
-        if (mode === "backup" || mode === "restore")
+        if (mode === "restore")
+            return filePath !== "" && cost.ok
+        if (mode === "backup")
             return filePath !== ""
         if (askText)
             return paste.text.trim() !== "" || filePath !== ""
@@ -37,6 +39,7 @@ AppDialog {
     readonly property alias nameField: who
     readonly property alias passField: pass
     readonly property alias confirmButton: ok
+    readonly property alias costBox: cost
 
     title: App.tr("keys-form-" + mode + "-title", App.revision)
     preferredWidth: Theme.px(520)
@@ -55,7 +58,7 @@ AppDialog {
         case "renew": Pgp.renewKey(fingerprint, secret, days); break
         case "revoke": Pgp.revokeKey(fingerprint, secret); break
         case "backup": Pgp.backupKey(fingerprint, filePath, secret); break
-        case "restore": Pgp.restoreKey(filePath, secret); break
+        case "restore": Pgp.restoreKey(filePath, secret, cost.agreed); break
         case "paste": Pgp.importText(paste.text, "public"); break
         case "revocation":
             if (paste.text.trim() !== "")
@@ -189,6 +192,11 @@ AppDialog {
             Layout.fillWidth: true
             Accessible.name: text
         }
+    }
+    // A backup whose key needs more than 256 MiB of memory is restored only when allowed.
+    CostWarning {
+        id: cost
+        mib: root.mode === "restore" && root.filePath !== "" ? Pgp.backupCost(root.filePath) : 0
     }
     RowLayout {
         Layout.fillWidth: true

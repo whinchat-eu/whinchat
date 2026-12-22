@@ -233,6 +233,36 @@ Item {
             compare(find(backup, "facts").text, "Encrypted file · format version 1")
             verify(!d.opened)
         }
+        function test_a_file_that_needs_much_memory_is_opened_only_when_allowed() {
+            App.previewImport("/tmp/heavy.age")
+            const d = popup("importPass")
+            tryVerify(() => d.opened)
+            const text = deep(d, "costText")
+            verify(text.visible)
+            compare(text.text, "Opening this file needs about 512 MiB of memory for a moment, more than files made by Whinchat. Only allow it if you trust where the file comes from.")
+            type(d.field, "correct horse battery staple")
+            verify(!deep(d, "passOk").enabled, "not before the memory is allowed")
+            press(deep(d, "costAllow"))
+            tryVerify(() => deep(d, "passOk").enabled)
+            press(deep(d, "passOk"))
+            tryVerify(() => find(backup, "preview").visible)
+            verify(App.lastCostAgreed)
+        }
+        function test_a_normal_file_asks_nothing_about_memory() {
+            App.previewImport("/tmp/in.age")
+            const d = popup("importPass")
+            tryVerify(() => d.opened)
+            verify(!deep(d, "costText").visible)
+            type(d.field, "correct horse battery staple")
+            press(deep(d, "passOk"))
+            tryVerify(() => find(backup, "preview").visible)
+            verify(!App.lastCostAgreed)
+        }
+        function test_a_file_that_needs_more_than_a_gib_is_refused_before_the_passphrase() {
+            App.previewImport("/tmp/huge.age")
+            verify(!popup("importPass").opened)
+            compare(find(backup, "status").text, "The file asks for too much memory to open (the limit is 1 GiB). It was not opened.")
+        }
         function test_closing_the_passphrase_dialog_drops_the_waiting_file() {
             App.previewImport("/tmp/in.age")
             const d = popup("importPass")

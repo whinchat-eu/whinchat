@@ -337,8 +337,8 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `exportSettings(path)` | writes the settings file at the absolute `path` (private file); `backupJson` becomes `exported` or `failed` |
 | `exportSettingsEncrypted(path, passphrase)` | writes the settings as an age file under the passphrase (at least 12 characters; the core checks it again); `backupJson` becomes `exported-encrypted` or `failed` (`weak-passphrase`, `write`) |
 | `passphraseStrength(text) -> int` | 0 (empty), 1 (too short or weak), 2 (good), 3 (strong); only a hint for the dialog, the core decides |
-| `previewImport(path)` | reads and checks the file, changes nothing; `backupJson` becomes `preview` (with the items), `passphrase` (an age file waits for its passphrase) or `failed` |
-| `importPassphrase(passphrase)` | opens the waiting age file; `backupJson` becomes `preview`, or `passphrase` again with `error` `wrong-passphrase`, or `failed` |
+| `previewImport(path)` | reads and checks the file, changes nothing; `backupJson` becomes `preview` (with the items), `passphrase` (an age file waits for its passphrase; `costMib` > 0 when its key needs more than 256 MiB of memory, which the dialog asks the person to allow) or `failed` (`work-factor` above 1 GiB, before any passphrase) |
+| `importPassphrase(passphrase, costAgreed)` | opens the waiting age file; `costAgreed` allows a file of up to 1 GiB (without it the core refuses more than 256 MiB with `work-factor`); `backupJson` becomes `preview`, or `passphrase` again with `error` `wrong-passphrase`, or `failed` |
 | `setImportSection(name, on)` | switches one part (`settings`, `areas`, `accounts`) of the preview on or off; `backupJson` is a new preview |
 | `applyImport()` | applies the previewed file (the parts that are on) in one step; keeps the previous state for `undoImport`; `backupJson` becomes `applied` or `failed` (`nothing-selected` when every part is off) |
 | `cancelImport()` | drops the preview |

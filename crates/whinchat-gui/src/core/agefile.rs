@@ -25,10 +25,42 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// The first line of every age file.
 pub const MAGIC: &[u8] = b"age-encryption.org/v1";
-/// The work factor of a new file (age's own default: about a second, 256 MiB).
-pub const ENCRYPT_LOG_N: u8 = 18;
+/// The work factor of a new file: 2^17, 128 MiB of memory and about half a second. A fixed
+/// value (not measured on this computer), so a file made on a fast one opens on a small one.
+/// Files made before used 2^18 (256 MiB, `age`'s own default); they open without a question.
+pub const ENCRYPT_LOG_N: u8 = 17;
 /// The most a file may ask for when it is read: 2^22 is 4 GiB of memory (age's own limit).
 pub const MAX_LOG_N: u8 = 22;
+/// An import opens a file up to this factor without asking: 2^18 is 256 MiB.
+pub const QUIET_LOG_N: u8 = 18;
+/// Above [`QUIET_LOG_N`] the person is asked first; above this an import refuses the file
+/// before any key is derived: 2^20 is 1 GiB.
+pub const IMPORT_MAX_LOG_N: u8 = 20;
+
+/// The memory scrypt needs for a work factor, in MiB (`1024 * 2^log_n` bytes).
+pub fn memory_mib(log_n: u8) -> u64 {
+    (1u64 << log_n.min(63)) >> 10
+}
+
+/// What an import does with a file of this work factor: `0` opens it without a question,
+/// `-1` refuses it, any other number is the MiB the person is asked to allow.
+pub fn import_cost(log_n: u8) -> i64 {
+    match log_n {
+        n if n <= QUIET_LOG_N => 0,
+        n if n <= IMPORT_MAX_LOG_N => memory_mib(n) as i64,
+        _ => -1,
+    }
+}
+
+/// The work factor an import allows: [`IMPORT_MAX_LOG_N`] once the person agreed to the cost,
+/// else [`QUIET_LOG_N`].
+pub fn import_limit(cost_agreed: bool) -> u8 {
+    if cost_agreed {
+        IMPORT_MAX_LOG_N
+    } else {
+        QUIET_LOG_N
+    }
+}
 /// A header (all lines up to the MAC line) longer than this is refused; ours is about 200 bytes.
 pub const MAX_HEADER: usize = 4096;
 /// Plain text per chunk.
@@ -251,7 +283,7 @@ pub fn encrypt(plain: &[u8], passphrase: &str) -> Result<Vec<u8>, Error> {
     getrandom::fill(&mut salt).map_err(|_| Error::Resources)?;
     getrandom::fill(&mut file_key).map_err(|_| Error::Resources)?;
     getrandom::fill(&mut nonce).map_err(|_| Error::Resources)?;
-    // The tests run unoptimised, where 2^18 takes half a minute: they use a small factor.
+    // The tests run unoptimised, where 2^17 takes many seconds: they use a small factor.
     let log_n = if cfg!(test) { 8 } else { ENCRYPT_LOG_N };
     let out = encrypt_with(plain, passphrase, log_n, &salt, &file_key, &nonce);
     file_key.zeroize();
@@ -512,6 +544,31 @@ mod tests {
         }
     }
 
+    /// A file made by the code before this one, which used [`QUIET_LOG_N`] (2^18, 256 MiB) for
+    /// every new file: generated here with those parameters and a synthetic passphrase. It opens
+    /// without a question at the real factor (the slow derivation is the point of the test).
+    #[test]
+    fn a_file_made_with_the_former_work_factor_opens_without_asking() {
+        const FORMER_ENCRYPT_LOG_N: u8 = 18;
+        let old = encrypt_with(
+            b"{\"format\":\"whinchat-settings\"}",
+            PASS,
+            FORMER_ENCRYPT_LOG_N,
+            &SALT,
+            &KEY,
+            &NONCE,
+        )
+        .unwrap();
+        let log_n = parse_header(&old).unwrap().log_n;
+        assert_eq!(
+            import_cost(log_n),
+            0,
+            "no question for the former own files"
+        );
+        let plain = decrypt(&old, PASS, import_limit(false), 1 << 20).unwrap();
+        assert_eq!(&plain[..], b"{\"format\":\"whinchat-settings\"}");
+    }
+
     #[test]
     fn the_file_has_the_age_layout() {
         let data = seal(b"hello");
@@ -534,7 +591,8 @@ mod tests {
             8,
             "the small factor of the tests"
         );
-        const { assert!(ENCRYPT_LOG_N >= 18 && ENCRYPT_LOG_N <= MAX_LOG_N) };
+        // Bounded both ways: not weaker than 128 MiB, and never a file that would need a question.
+        const { assert!(ENCRYPT_LOG_N >= 17 && ENCRYPT_LOG_N <= QUIET_LOG_N) };
     }
 
     #[test]

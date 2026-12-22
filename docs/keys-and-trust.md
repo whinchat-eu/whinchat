@@ -14,16 +14,45 @@ whether it is a key in this program or in the GnuPG agent, and its dates. Action
 
 | Action | What it does |
 | --- | --- |
-| New key | Makes a Curve25519 key (Ed25519 and X25519) with a name such as `Name <address>`, valid for 1 year, 2 years or without expiry. **Its secret part is always locked with a passphrase** (at least 12 characters, typed twice); there is no unprotected key and no way to recover a lost passphrase. The first own key becomes the signing key. |
+| New key | Makes a Curve25519 key (Ed25519 and X25519) with a name such as `Name <address>`, valid for 1 year, 2 years or without expiry. **Its secret part is always locked with a passphrase** (at least 12 characters, typed twice); there is no unprotected key and no way to recover a lost passphrase. The lock is Argon2id (3 passes, 4 lanes, 64 MiB) with AES-256 in OCB mode (see "Secret key protection" below). The first own key becomes the signing key. |
 | Renew | Signs a new expiry date with the key (needs the passphrase). The expiry is set on the primary key; the subkeys end with it. Your contacts get the new date when you send them the public key again. |
 | Revoke | Signs a revocation with the key (needs the passphrase). A revoked key is never used for encryption or signing again. It cannot be undone. |
 | Export / copy | The **public** key as armor, to a file or the clipboard. The secret part is never part of it. |
-| Back up | Writes the secret key into an **age file** (`age-encryption.org/v1`, passphrase mode, scrypt N = 2^18; the format of the settings backup, see [backup.md](backup.md)) under a backup passphrase of at least 12 characters. The key inside is still locked by its own passphrase, so the file needs both. The file is written like every private file (mode 0600, atomic replace). The secret key is held in memory only for the time of the write and is wiped afterwards. It also opens with the `age` tool. |
-| Restore | Reads such a file (strictly: a regular file of at most 1 MiB, one scrypt stanza, work factor at most 2^20) and adds the key. A key the list already holds is **merged**, not replaced: a revocation or a later expiry the list knows of stays, whatever the age of the backup. A wrong passphrase and a damaged file look the same. |
+| Back up | Writes the secret key into an **age file** (`age-encryption.org/v1`, passphrase mode, scrypt N = 2^17, 128 MiB; the format of the settings backup, see [backup.md](backup.md)) under a backup passphrase of at least 12 characters. The key inside is still locked by its own passphrase, so the file needs both. The file is written like every private file (mode 0600, atomic replace). The secret key is held in memory only for the time of the write and is wiped afterwards. It also opens with the `age` tool. |
+| Restore | Reads such a file (strictly: a regular file of at most 1 MiB, one scrypt stanza) and adds the key. A file whose key needs more than 256 MiB of memory (work factor 2^19 or 2^20) is opened only after the person allowed it in the dialog; above 1 GiB it is refused before the passphrase is used (backups of earlier versions, 2^18, open as before). A key the list already holds is **merged**, not replaced: a revocation or a later expiry the list knows of stays, whatever the age of the backup. A wrong passphrase and a damaged file look the same. |
 | Remove | Removes the key from the list (nothing else). |
 
 A key that lives in the GnuPG agent (a smartcard, a YubiKey) is shown with its public part only;
 renewing, revoking and backing up are done where the secret is (`gpg`, the token tools).
+
+### Secret key protection
+
+A key made here locks each of its three secret parts (primary key and both subkeys) with
+**Argon2id** (RFC 9580 S2K type 4; 3 passes, 4 lanes, 2^16 KiB = 64 MiB, RFC 9106's second
+recommendation) and **AES-256 in OCB mode** (S2K usage 253, the AEAD protection RFC 9580 defines
+for v4 keys too). Before, keys were locked like GnuPG does it: the iterated and salted SHA-256 S2K
+with AES-256, which costs an attacker who has the locked key little memory per guess and so suits
+graphics cards. Argon2 makes every guess at the passphrase cost 64 MiB of memory.
+
+The key itself is still a **v4 key**: its fingerprint and its public key are what they would be
+otherwise, so contacts with any OpenPGP program, GnuPG included, see no difference. Only the secret
+part, which never leaves the computer except in a backup, uses the new format.
+
+- **Reading it back.** Whinchat and every program on Sequoia read and unlock such a key (tested:
+  the exported secret key is parsed again, every part unlocks with the passphrase and not with
+  another one, and it imports into another key list and signs there).
+- **GnuPG does not.** GnuPG 2.4 cannot import the secret part of such a key (checked with 2.4.9:
+  `S2K pseudo algo 253 is not yet supported`). To move a key made here into GnuPG, take the key
+  out of the backup (`age -d`) and give it a passphrase again with a Sequoia tool (`sq key
+  password`) or another program that writes the old protection, then import it into GnuPG. The
+  public key is not affected.
+- **Older keys.** Keys made by earlier versions, and keys imported from GnuPG, keep the
+  protection they have (the iterated S2K) and work as before; nothing is converted.
+- **Limits on keys that are read.** A key is unlocked for every message it signs or opens, so the
+  Argon2 work a secret key may ask for is bounded: at most 256 MiB with up to 8 passes, or 64 MiB
+  with up to 32 passes (`policy.rs` in `whinchat-pgp`; Sequoia's own default allows 2 GiB). A
+  secret key that asks for more is refused when it is imported or restored
+  (`unsupported-secret`), and no passphrase is ever tried on it.
 
 ## Keys of your contacts
 

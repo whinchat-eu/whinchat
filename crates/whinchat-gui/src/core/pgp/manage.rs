@@ -19,7 +19,6 @@ use zeroize::Zeroizing;
 
 use super::keys::{code, notice};
 use super::{Notice, Pgp, qr};
-use crate::core::backup::IMPORT_MAX_LOG_N;
 use crate::core::{agefile, fsutil};
 
 /// A secret that did not open the key is not an "ask again" here: the dialog stays open.
@@ -35,7 +34,8 @@ fn age_failure(e: agefile::Error) -> Notice {
         match e {
             agefile::Error::WrongPassphrase => "wrong-passphrase",
             agefile::Error::WeakPassphrase => "weak-passphrase",
-            agefile::Error::TooBig | agefile::Error::WorkFactor => "too-large",
+            agefile::Error::TooBig => "too-large",
+            agefile::Error::WorkFactor => "work-factor",
             _ => "malformed",
         },
         "",
@@ -204,9 +204,24 @@ impl Pgp {
         });
     }
 
+    /// What restoring the file at `path` costs, before the passphrase is asked: `0` opens
+    /// without a question (also for a file that is no backup: the restore reports it), more is
+    /// the MiB of memory its key needs, which the person has to allow, `-1` refuses the file
+    /// (more than 1 GiB). Reads the header only.
+    pub fn backup_cost(&self, path: &str) -> i64 {
+        let p = Path::new(path);
+        std::fs::metadata(p)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|_| fsutil::read_bytes_bounded(p, agefile::MAX_HEADER as u64))
+            .and_then(|d| agefile::parse_header(&d).ok())
+            .map_or(0, |h| agefile::import_cost(h.log_n))
+    }
+
     /// Reads a backup file made by [`Pgp::backup_key`] (or a plain secret key file under
-    /// an age passphrase) and adds the key.
-    pub fn restore_key(self: &Arc<Self>, path: &str, passphrase: &str) {
+    /// an age passphrase) and adds the key. `cost_agreed`: the person allowed the memory the
+    /// file asks for ([`Pgp::backup_cost`]); without it more than 256 MiB is refused.
+    pub fn restore_key(self: &Arc<Self>, path: &str, passphrase: &str, cost_agreed: bool) {
         if !self.usable() {
             return;
         }
@@ -224,7 +239,8 @@ impl Pgp {
         let me = self.clone();
         let pass = Zeroizing::new(passphrase.to_string());
         self.rt.spawn_blocking(move || {
-            let n = match agefile::decrypt(&data, &pass, IMPORT_MAX_LOG_N, MAX_IMPORT_BYTES) {
+            let limit = agefile::import_limit(cost_agreed);
+            let n = match agefile::decrypt(&data, &pass, limit, MAX_IMPORT_BYTES) {
                 Err(e) => age_failure(e),
                 Ok(plain) => match me.with_ring(|r, now| r.import_secret(&plain, now)) {
                     None => notice("locked", "", 0),

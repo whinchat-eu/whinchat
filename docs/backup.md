@@ -34,9 +34,12 @@ is marked `loosened` in the preview, like such an account choice.
 - At least **12 characters** (counted as characters, not bytes), at most 1024 bytes. The dialog
   shows a hint (too short, weak, good, strong); the core checks the length again and refuses a short
   passphrase (`weak-passphrase`), whatever the interface did.
-- The file is age v1, one `scrypt` recipient: work factor **N = 2^18** (`r = 8`, `p = 1`; about
-  256 MiB and a second or two of work), a random 16-byte salt, a random file key, the header MAC,
-  and the payload in 64 KiB ChaCha20-Poly1305 chunks. It is written like every other settings file
+- The file is age v1, one `scrypt` recipient: work factor **N = 2^17** (`r = 8`, `p = 1`; 128 MiB
+  of memory and about half a second of work; `ENCRYPT_LOG_N` in `core/agefile.rs`), a random
+  16-byte salt, a random file key, the header MAC, and the payload in 64 KiB ChaCha20-Poly1305
+  chunks. The factor is fixed, not measured on the computer that writes the file: a file made on a
+  fast machine has to open on a small one, and 128 MiB fits everywhere Whinchat runs. Files made by
+  earlier versions use 2^18 (256 MiB, also `age`'s default) and still open without a question. It is written like every other settings file
   (a private file, atomic replace).
 - Whinchat does not keep the passphrase. Lost passphrase, lost file; nobody can recover it.
 
@@ -57,13 +60,20 @@ against the real tool when it is installed (`core/agefile.rs` tests; they skip w
 2. An age file asks for its passphrase in a dialog. A wrong passphrase and a damaged file look the
    same on purpose (`wrong-passphrase`) and ask again; closing the dialog drops the file.
 3. **Limits on the work a file can demand.** The header is read first (at most 4 KiB, strict:
-   one `scrypt` stanza, canonical base64, no extra stanzas). A work factor above **2^20** (1 GiB; `IMPORT_MAX_LOG_N` in `core/backup.rs`) is refused
-   (`work-factor`) **before** any key is derived, so a hostile file cannot make the reader compute
-   for minutes. The scrypt memory is allocated with a fallible call; out of memory is
-   `resources`, never an abort. The age format allows up to 2^22 (4 GiB), the reader of
-   `agefile.rs` too, but an import asks for no more than 1 GiB; our own files use 2^18 and so
-   does `age`. A file made by another tool with a smaller factor opens faster. The file itself
-   must be a regular file: a FIFO or a device is refused before it is opened.
+   one `scrypt` stanza, canonical base64, no extra stanzas), and the work factor in it decides
+   what happens **before** any key is derived (`import_cost` in `core/agefile.rs`):
+   - up to **2^18** (256 MiB): the passphrase is asked as usual (all files Whinchat ever wrote);
+   - **2^19 or 2^20** (512 MiB, 1 GiB): the passphrase dialog says how much memory the file needs
+     and the file is opened only after the person switched on "Allow this much memory"; the core
+     refuses such a file (`work-factor`) when the agreement is missing, whatever the interface did;
+   - above **2^20**: refused at once (`work-factor`), no passphrase is asked.
+
+   So a hostile file cannot make the reader compute for minutes or take gigabytes unasked. The
+   scrypt memory is allocated with a fallible call; out of memory is `resources`, never an abort.
+   The age format allows up to 2^22 (4 GiB), the reader of `agefile.rs` too, but an import never
+   allows more than 1 GiB. A file made by another tool with a smaller factor opens faster. The
+   file itself must be a regular file: a FIFO or a device is refused before it is opened. The
+   restore of an OpenPGP key backup ([keys-and-trust.md](keys-and-trust.md)) uses the same rules.
 4. Every chunk is authenticated; a file that ends early, has bytes after its last chunk, has a
    changed header or a flipped bit is refused (`corrupt` or `wrong-passphrase`).
 5. **Preview.** Nothing changes yet. The preview shows the file version, whether it was

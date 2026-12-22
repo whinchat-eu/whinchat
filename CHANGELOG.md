@@ -488,6 +488,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Encrypted backups (settings, OpenPGP key) are written with scrypt 2^17 (128 MiB) instead of
+  2^18. On import the work factor is read first: up to 256 MiB opens as before (older backups
+  included), 512 MiB or 1 GiB only after the person allows the memory in the dialog, more is
+  refused before the passphrase is used. `docs/backup.md`.
+- OpenPGP: new keys lock their secret parts with Argon2id (64 MiB) and AES-256/OCB instead of the
+  iterated SHA-256 S2K; the key stays a v4 key (same public key). GnuPG 2.4 cannot import such a
+  secret key. Every unlock bounds the Argon2 work (at most 256 MiB); a secret key asking for more
+  is refused at import. `docs/keys-and-trust.md`, "Secret key protection".
+
 - The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed
   host and requests the one normalised spelling.
 

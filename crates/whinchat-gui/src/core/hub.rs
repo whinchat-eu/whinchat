@@ -1288,11 +1288,18 @@ impl Inner {
                 .unwrap_or(Err(backup::Error::Unreadable));
             match read {
                 Ok(Ok((parsed, info))) => inner.show_preview(&name, parsed, info),
-                // An encrypted file: the interface asks for the passphrase.
-                Ok(Err(bytes)) => {
-                    *lock(&inner.pending_age) = Some((name.clone(), bytes));
-                    inner.backup_view("passphrase", None, &name, None);
-                }
+                // An encrypted file: the interface asks for the passphrase, unless the file asks
+                // for more key work than an import ever does (refused before the passphrase).
+                Ok(Err(bytes)) => match super::agefile::parse_header(&bytes) {
+                    Err(e) => inner.backup_view("failed", Some(e.into()), &name, None),
+                    Ok(h) if super::agefile::import_cost(h.log_n) < 0 => {
+                        inner.backup_view("failed", Some(backup::Error::WorkFactor), &name, None);
+                    }
+                    Ok(_) => {
+                        *lock(&inner.pending_age) = Some((name.clone(), bytes.clone()));
+                        inner.passphrase_view(&name, &bytes, None);
+                    }
+                },
                 Err(e) => inner.backup_view("failed", Some(e), &name, None),
             }
         });
@@ -2480,7 +2487,9 @@ impl Inner {
             Command::ExportSettingsEncrypted { path, passphrase } => {
                 self.export_settings_encrypted(path, passphrase);
             }
-            Command::ImportPassphrase(passphrase) => self.import_passphrase(passphrase),
+            Command::ImportPassphrase(passphrase, cost_agreed) => {
+                self.import_passphrase(passphrase, cost_agreed);
+            }
             Command::ImportSection { name, on } => self.set_import_section(&name, on),
             Command::UndoImport => self.undo_import(),
             Command::SignInAs(id) => {

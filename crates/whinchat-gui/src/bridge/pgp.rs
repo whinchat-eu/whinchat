@@ -121,7 +121,12 @@ pub mod qobject {
         fn backup_key(self: &Pgp, fingerprint: &QString, path: &QString, passphrase: &QString);
         #[qinvokable]
         #[cxx_name = "restoreKey"]
-        fn restore_key(self: &Pgp, path: &QString, passphrase: &QString);
+        fn restore_key(self: &Pgp, path: &QString, passphrase: &QString, cost_agreed: bool);
+        /// 0: the backup file opens without a question; more: the MiB its key needs, to be
+        /// allowed first; -1: refused (more than 1 GiB). Reads the header only.
+        #[qinvokable]
+        #[cxx_name = "backupCost"]
+        fn backup_cost(self: &Pgp, path: &QString) -> i32;
         /// `{payload, rows}` of the QR code of a key, or empty.
         #[qinvokable]
         #[cxx_name = "qrJson"]
@@ -377,10 +382,16 @@ impl qobject::Pgp {
         }
     }
 
-    pub fn restore_key(&self, path: &QString, passphrase: &QString) {
+    pub fn restore_key(&self, path: &QString, passphrase: &QString, cost_agreed: bool) {
         if let Some(p) = service() {
-            p.restore_key(&path.to_string(), &passphrase.to_string());
+            p.restore_key(&path.to_string(), &passphrase.to_string(), cost_agreed);
         }
+    }
+
+    pub fn backup_cost(&self, path: &QString) -> i32 {
+        service().map_or(0, |p| {
+            i32::try_from(p.backup_cost(&path.to_string())).unwrap_or(-1)
+        })
     }
 
     pub fn qr_json(&self, fingerprint: &QString) -> QString {

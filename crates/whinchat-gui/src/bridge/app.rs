@@ -330,7 +330,7 @@ pub mod qobject {
         fn export_settings_encrypted(self: &App, path: &QString, passphrase: &QString);
         #[qinvokable]
         #[cxx_name = "importPassphrase"]
-        fn import_passphrase(self: &App, passphrase: &QString);
+        fn import_passphrase(self: &App, passphrase: &QString, cost_agreed: bool);
         #[qinvokable]
         #[cxx_name = "setImportSection"]
         fn set_import_section(self: &App, name: &QString, on: bool);
@@ -931,10 +931,11 @@ impl qobject::App {
         });
     }
 
-    pub fn import_passphrase(&self, passphrase: &QString) {
-        send(Command::ImportPassphrase(crate::core::Passphrase::new(
-            passphrase.to_string(),
-        )));
+    pub fn import_passphrase(&self, passphrase: &QString, cost_agreed: bool) {
+        send(Command::ImportPassphrase(
+            crate::core::Passphrase::new(passphrase.to_string()),
+            cost_agreed,
+        ));
     }
 
     pub fn set_import_section(&self, name: &QString, on: bool) {

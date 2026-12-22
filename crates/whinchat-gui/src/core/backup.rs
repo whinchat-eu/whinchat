@@ -35,9 +35,6 @@ pub const VERSION: u64 = 1;
 pub const MAX_BYTES: u64 = 256 * 1024;
 /// The most an import reads of a file: the settings plus what the age format adds.
 pub const MAX_FILE_BYTES: u64 = MAX_BYTES + 16 * 1024;
-/// The most scrypt work an imported file may ask for: 2^22 is 4 GiB, 2^20 is 1 GiB. Our own
-/// files use 2^18 and so does `age`; the format limit in `agefile` is higher than this.
-pub const IMPORT_MAX_LOG_N: u8 = 20;
 /// The steps that bring an older file up to [`VERSION`]: entry `n` changes the JSON of version
 /// `n + 1` into version `n + 2`. There is no older version yet.
 const MIGRATIONS: &[fn(&mut Value)] = &[];
@@ -234,12 +231,25 @@ pub fn parse_bytes(
     passphrase: Option<&Passphrase>,
     lang: Option<&str>,
 ) -> Result<(Parsed, FileInfo), Error> {
+    parse_bytes_with(bytes, passphrase, false, lang)
+}
+
+/// [`parse_bytes`]; `cost_agreed`: the person allowed a file that needs more than 256 MiB for
+/// its key (see [`agefile::import_cost`]).
+pub fn parse_bytes_with(
+    bytes: &[u8],
+    passphrase: Option<&Passphrase>,
+    cost_agreed: bool,
+    lang: Option<&str>,
+) -> Result<(Parsed, FileInfo), Error> {
     if is_encrypted(bytes) {
         let Some(p) = passphrase else {
             return Err(Error::NeedPassphrase);
         };
-        // The work factor of the file is bounded (1 GiB at most) before any key is derived.
-        let plain = agefile::decrypt(bytes, p.as_str(), IMPORT_MAX_LOG_N, MAX_BYTES as usize)?;
+        // The work factor of the file is bounded (256 MiB, or 1 GiB once the person agreed)
+        // before any key is derived.
+        let limit = agefile::import_limit(cost_agreed);
+        let plain = agefile::decrypt(bytes, p.as_str(), limit, MAX_BYTES as usize)?;
         let text = std::str::from_utf8(&plain).map_err(|_| Error::NotOurs)?;
         let (parsed, mut info) = parse_with_info(text, lang)?;
         info.encrypted = true;
@@ -1622,7 +1632,11 @@ mod tests {
             Error::NotOurs
         );
         // A work factor above the import limit is refused as it is read, without the key work.
-        for n in [IMPORT_MAX_LOG_N + 1, agefile::MAX_LOG_N] {
+        for n in [
+            agefile::QUIET_LOG_N + 1,
+            agefile::IMPORT_MAX_LOG_N + 1,
+            agefile::MAX_LOG_N,
+        ] {
             let mut t = bytes.clone();
             let h = agefile::parse_header(&t).unwrap();
             let text = String::from_utf8_lossy(&t[..h.body]).replacen(
@@ -1640,7 +1654,8 @@ mod tests {
             );
             assert!(started.elapsed() < std::time::Duration::from_secs(1), "{n}");
         }
-        const { assert!(agefile::ENCRYPT_LOG_N <= IMPORT_MAX_LOG_N) };
+        const { assert!(agefile::ENCRYPT_LOG_N <= agefile::QUIET_LOG_N) };
+        assert_eq!(agefile::memory_mib(agefile::ENCRYPT_LOG_N), 128);
         // A work factor of 23 is refused as it is read, without the key work.
         let mut t = bytes.clone();
         let h = agefile::parse_header(&t).unwrap();
