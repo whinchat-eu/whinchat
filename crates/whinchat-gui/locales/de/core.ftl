@@ -17,7 +17,6 @@ error-stepwise-unsupported = Die Telegram-Bibliothek (TDLib, libtdjson) wurde au
 error-stepwise-invalid-input = Diese Eingabe wurde nicht angenommen. Prüfe sie und versuche es noch einmal.
 error-insecure-connection = Diese Verbindung ist nicht geschützt und wurde deshalb blockiert. Du kannst sie in den Kontoeinstellungen erlauben.
 error-account-exists = Dieses Konto ist schon hinzugefügt.
-error-storage = Deine Änderungen konnten nicht auf den Datenträger geschrieben werden. Prüfe, ob Platz frei ist und der Ordner beschreibbar ist; die Änderungen bleiben, bis du Whinchat schließt.
 
 presence-available = Verfügbar
 presence-busy = Beschäftigt
@@ -91,7 +90,7 @@ voice-error-input = Das Mikrofon ist ausgefallen.
 
 ## Probleme: was du als Nächstes tun kannst, steht unter dem Grund (core/errinfo.rs).
 
-error-storage = Whinchat konnte seine Daten nicht speichern.
+error-storage = Deine Änderungen konnten nicht auf den Datenträger geschrieben werden. Sie bleiben, bis du Whinchat schließt.
 error-ctx-send = Deine Nachricht wurde nicht gesendet.
 error-ctx-sign-in = Die Anmeldung hat nicht geklappt.
 error-next-generic = Versuche es noch einmal. Wenn es immer wieder passiert, speichere unter Einstellungen > Hilfe und Support ein Support-Paket und gib es an die Person weiter, die dir hilft.
