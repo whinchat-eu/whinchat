@@ -116,6 +116,8 @@ enum Work {
     /// Ends every call (lock, panic).
     EndAll(Block),
     ForgetAccount(String),
+    /// The program ends: running calls are hung up so that the other side hears it.
+    Exit,
     /// "Delete all local data": no call, no log line, no hint is left.
     Wipe,
     /// Time to ask the media process for its counters.
@@ -238,6 +240,25 @@ impl Inner {
     /// Ends every call at once: the panic lock and the lock screen call this.
     pub(super) fn calls_end_all(&self, why: Block) {
         self.calls.send(Work::EndAll(why));
+    }
+
+    /// Hangs up what runs and waits a moment (3 seconds at most) until the backends were told:
+    /// the program ends right after. A call that only rings is left alone.
+    pub(super) fn calls_hang_up_for_exit(&self) {
+        let running = |inner: &Self| {
+            lock(&inner.calls.book)
+                .calls()
+                .iter()
+                .any(|r| r.state != CallState::Ringing)
+        };
+        if !running(self) {
+            return;
+        }
+        self.calls.send(Work::Exit);
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        while running(self) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Forgets every call, the log and the hints (after "delete all local data").
@@ -384,6 +405,17 @@ impl Actor {
                 let sessions: Vec<SessionId> = self.routes.values().copied().collect();
                 for session in sessions {
                     self.send_media(MediaCommand::GetStats { session }).await;
+                }
+            }
+            Work::Exit => {
+                let running: Vec<CallKey> = lock(&inner.calls.book)
+                    .calls()
+                    .iter()
+                    .filter(|r| r.state != CallState::Ringing)
+                    .map(|r| (r.account.clone(), r.info.id.clone()))
+                    .collect();
+                for (key, call) in running {
+                    self.step(inner, &key, &call, CallInput::Hangup, true).await;
                 }
             }
             Work::Wipe => {

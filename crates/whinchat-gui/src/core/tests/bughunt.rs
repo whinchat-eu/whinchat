@@ -166,3 +166,38 @@ async fn signing_out_forgets_the_call_log_of_the_account() {
     until_ok("no calls", || h.core.calls_view().calls.is_empty()).await;
     until_ok("no log", || h.core.calls_view().log.is_empty()).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ending_the_program_hangs_up_a_running_call_and_leaves_a_ringing_one_alone() {
+    use super::devices::{accept, ring, state_of};
+    let factory = FakeFactory::new(&["p1"]);
+    let h = start_with("bh-exit-calls", &factory, |c, _| {
+        c.calls = CallsConfig {
+            media: MediaMode::Synthetic,
+            timeouts: slow(),
+            net: open_net(),
+            ..CallsConfig::default()
+        };
+    });
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    ring(&h, &f, "in-1", CallKind::Audio).await;
+    accept(&h, "in-1", CallKind::Audio);
+    until_ok("active", || {
+        state_of(&h) == Some(whinchat_protocol::CallState::Active)
+    })
+    .await;
+    f.emit(Event::Call(CallEvent::Incoming(incoming("in-2"))));
+    until_ok("second rings", || h.core.calls_view().calls.len() == 2).await;
+    h.core.shutdown();
+    // The peer is told before the program is gone: no wait after `shutdown`.
+    assert!(
+        f.calls().iter().any(|c| c.starts_with("hangup in-1")),
+        "{:?}",
+        f.calls()
+    );
+    assert!(
+        !f.calls().iter().any(|c| c.starts_with("decline_call")),
+        "a ring that nobody answered is left for the person's other devices"
+    );
+}

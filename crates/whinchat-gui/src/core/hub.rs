@@ -2961,6 +2961,7 @@ impl Core {
 
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
+        self.inner.calls_hang_up_for_exit();
         self.inner.drafts.flush();
         self.inner.contacts.flush();
         self.inner.quick.store.flush();
