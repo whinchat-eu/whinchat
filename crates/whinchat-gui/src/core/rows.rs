@@ -746,7 +746,7 @@ mod tests {
             "9"
         );
         for (roles, cells) in [
-            (AccountRow::ROLES.len(), 33),
+            (AccountRow::ROLES.len(), 34),
             (ConvRow::ROLES.len(), 15),
             (MsgRow::ROLES.len(), 19),
             (TrafficRow::ROLES.len(), 10),
