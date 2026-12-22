@@ -74,6 +74,9 @@ against the real tool when it is installed (`core/agefile.rs` tests; they skip w
    allows more than 1 GiB. A file made by another tool with a smaller factor opens faster. The
    file itself must be a regular file: a FIFO or a device is refused before it is opened. The
    restore of an OpenPGP key backup ([keys-and-trust.md](keys-and-trust.md)) uses the same rules.
+   The key inside such a backup is locked with the iterated S2K GnuPG reads, not with the Argon2
+   lock of the stored key (see "Secret key protection" there), so `age -d` and `gpg --import`
+   take it.
 4. Every chunk is authenticated; a file that ends early, has bytes after its last chunk, has a
    changed header or a flipped bit is refused (`corrupt` or `wrong-passphrase`).
 5. **Preview.** Nothing changes yet. The preview shows the file version, whether it was

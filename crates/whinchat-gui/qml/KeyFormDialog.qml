@@ -31,13 +31,14 @@ AppDialog {
         if (mode === "restore")
             return filePath !== "" && cost.ok
         if (mode === "backup")
-            return filePath !== ""
+            return filePath !== "" && keyPass.text !== ""
         if (askText)
             return paste.text.trim() !== "" || filePath !== ""
         return true
     }
     readonly property alias nameField: who
     readonly property alias passField: pass
+    readonly property alias keyPassField: keyPass
     readonly property alias confirmButton: ok
     readonly property alias costBox: cost
 
@@ -57,7 +58,7 @@ AppDialog {
         case "generate": Pgp.generateKey(who.text, secret, days); break
         case "renew": Pgp.renewKey(fingerprint, secret, days); break
         case "revoke": Pgp.revokeKey(fingerprint, secret); break
-        case "backup": Pgp.backupKey(fingerprint, filePath, secret); break
+        case "backup": Pgp.backupKey(fingerprint, filePath, secret, keyPass.text); break
         case "restore": Pgp.restoreKey(filePath, secret, cost.agreed); break
         case "paste": Pgp.importText(paste.text, "public"); break
         case "revocation":
@@ -75,14 +76,16 @@ AppDialog {
 
     onAboutToShow: {
         who.text = ""
+        keyPass.text = ""
         pass.text = ""
         again.text = ""
         paste.text = ""
         filePath = ""
         days = 365
     }
-    onOpened: (askName ? who : askText ? paste : pass).forceActiveFocus()
+    onOpened: (askName ? who : askText ? paste : mode === "backup" ? keyPass : pass).forceActiveFocus()
     onClosed: {
+        keyPass.text = ""
         pass.text = ""
         again.text = ""
         paste.text = ""
@@ -126,6 +129,21 @@ AppDialog {
             { value: "0", label: App.tr("keys-form-valid-never", App.revision) }
         ]
         onPicked: v => root.days = parseInt(v)
+    }
+    // A backup locks the copy in the file again (for other programs): it needs the key's own
+    // passphrase as well as the one of the file.
+    InputField {
+        id: keyPass
+        objectName: "keyOwnPassphrase"
+        visible: root.mode === "backup"
+        echoMode: TextInput.Password
+        passwordMaskDelay: 0
+        inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+        placeholderText: App.tr("keys-form-key-pass", App.revision)
+        Accessible.name: placeholderText
+        Layout.fillWidth: true
+        maximumLength: 1024
+        onAccepted: pass.forceActiveFocus()
     }
     InputField {
         id: pass

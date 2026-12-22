@@ -795,7 +795,10 @@ The key manager (`KeysView.qml`, with `KeyTrustCard.qml`, `KeyFormDialog.qml` an
 opened by `window.openKeys()` and `--view keys`) adds these invokables to `Pgp`: `setTrustLevel(fp,
 level)` (`unknown`, `seen`, `verified`, `blocked`; the contact JSON has `trust` and `source`
 `file|wkd|keyserver|received|manual`), `publicKeyText`, `exportPublicFile`, `generateKey`, `renewKey`,
-`revokeKey`, `applyRevocation`, `applyRevocationFile`, `backupKey`, `restoreKey`, `qrJson`, `checkPayload`,
+`revokeKey`, `applyRevocation`, `applyRevocationFile`, `backupKey(fp, path, filePassphrase,
+keyPassphrase)` (the key's own passphrase locks the copy in the file the way GnuPG reads it),
+`restoreKey(path, passphrase, costAgreed)`, `backupCost(path)` (0, the MiB to allow, or -1 refused),
+`qrJson`, `checkPayload`,
 `checkPayloadFile` and `seedDemo` (demo runs only). Their outcome is the `notice` of the view; a checked
 payload carries the `fingerprint` it named. See `docs/keys-and-trust.md`.
 

@@ -167,8 +167,16 @@ impl Pgp {
     }
 
     /// Writes the secret key of `fingerprint` to `path` as an age file under `passphrase`
-    /// (at least 12 characters). It runs in the background: the key derivation takes a second.
-    pub fn backup_key(self: &Arc<Self>, fingerprint: &str, path: &str, passphrase: &str) {
+    /// (at least 12 characters). `key_passphrase` is the key's own: the copy in the file is
+    /// locked again with it the way GnuPG reads it (`Keyring::export_secret`). It runs in the
+    /// background: the key derivations take a second.
+    pub fn backup_key(
+        self: &Arc<Self>,
+        fingerprint: &str,
+        path: &str,
+        passphrase: &str,
+        key_passphrase: &str,
+    ) {
         if !self.usable() {
             return;
         }
@@ -178,7 +186,7 @@ impl Pgp {
                 drop(g);
                 return self.set_notice(notice("locked", "", 0));
             }
-            g.file.ring.export_secret(fingerprint)
+            g.file.ring.stored_secret(fingerprint)
         };
         let secret = match secret {
             Ok(s) => s,
@@ -187,9 +195,15 @@ impl Pgp {
         if path.is_empty() {
             return self.set_notice(notice("write-failed", "", 0));
         }
-        let (me, path) = (self.clone(), path.to_string());
+        let (me, path, fp) = (self.clone(), path.to_string(), fingerprint.to_string());
         let pass = Zeroizing::new(passphrase.to_string());
+        let key_pass = Zeroizing::new(key_passphrase.to_string());
         self.rt.spawn_blocking(move || {
+            // The copy in the file is locked the way GnuPG reads it; the stored key stays.
+            let secret = match whinchat_pgp::keyring::Keyring::for_export(&secret, &fp, &key_pass) {
+                Ok(s) => s,
+                Err(e) => return me.set_notice(failure(&e)),
+            };
             let n = match agefile::encrypt(secret.as_bytes(), &pass) {
                 Ok(file) => {
                     if fsutil::write_private_atomic(Path::new(&path), &file).is_ok() {

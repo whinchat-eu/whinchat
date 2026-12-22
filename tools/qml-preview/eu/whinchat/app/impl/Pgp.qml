@@ -54,7 +54,7 @@ QtObject {
     function revokeKey(fp, passphrase) { note("revokeKey", [fp, passphrase.length]) }
     function applyRevocation(text) { note("applyRevocation", [text]) }
     function applyRevocationFile(path) { note("applyRevocationFile", [path]) }
-    function backupKey(fp, path, passphrase) { note("backupKey", [fp, path, passphrase.length]) }
+    function backupKey(fp, path, passphrase, keyPassphrase) { note("backupKey", [fp, path, passphrase.length, keyPassphrase.length]) }
     function restoreKey(path, passphrase, costAgreed) { note("restoreKey", [path, passphrase.length, costAgreed === true]) }
     // "heavy.age" needs 512 MiB for its key, "huge.age" more than 1 GiB.
     function backupCost(path) { return /heavy\.age$/.test(path) ? 512 : /huge\.age$/.test(path) ? -1 : 0 }

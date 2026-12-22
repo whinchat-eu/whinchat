@@ -118,7 +118,13 @@ pub mod qobject {
         fn apply_revocation_file(self: &Pgp, path: &QString);
         #[qinvokable]
         #[cxx_name = "backupKey"]
-        fn backup_key(self: &Pgp, fingerprint: &QString, path: &QString, passphrase: &QString);
+        fn backup_key(
+            self: &Pgp,
+            fingerprint: &QString,
+            path: &QString,
+            passphrase: &QString,
+            key_passphrase: &QString,
+        );
         #[qinvokable]
         #[cxx_name = "restoreKey"]
         fn restore_key(self: &Pgp, path: &QString, passphrase: &QString, cost_agreed: bool);
@@ -372,12 +378,19 @@ impl qobject::Pgp {
         }
     }
 
-    pub fn backup_key(&self, fingerprint: &QString, path: &QString, passphrase: &QString) {
+    pub fn backup_key(
+        &self,
+        fingerprint: &QString,
+        path: &QString,
+        passphrase: &QString,
+        key_passphrase: &QString,
+    ) {
         if let Some(p) = service() {
             p.backup_key(
                 &fingerprint.to_string(),
                 &path.to_string(),
                 &passphrase.to_string(),
+                &key_passphrase.to_string(),
             );
         }
     }

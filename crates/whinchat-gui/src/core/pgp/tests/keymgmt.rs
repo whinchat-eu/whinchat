@@ -216,16 +216,33 @@ fn the_backup_is_an_encrypted_file_and_never_holds_the_key_in_the_clear() {
         .generate_key("Demo Person <demo@example.invalid>", PASS, 365);
     let fp = fingerprint_of(&r, "own");
     // A short backup passphrase and a missing path write nothing.
-    r.pgp.backup_key(&fp, file.to_str().unwrap(), "short");
+    r.pgp.backup_key(&fp, file.to_str().unwrap(), "short", PASS);
     r.wait(|| r.notice_kind() == "weak-passphrase");
     assert!(!file.exists());
-    r.pgp.backup_key(&fp, "", "a long enough passphrase");
+    r.pgp.backup_key(&fp, "", "a long enough passphrase", PASS);
     assert_eq!(r.notice_kind(), "write-failed");
-    r.pgp
-        .backup_key("0000", file.to_str().unwrap(), "a long enough passphrase");
+    r.pgp.backup_key(
+        "0000",
+        file.to_str().unwrap(),
+        "a long enough passphrase",
+        PASS,
+    );
     assert_eq!(r.notice_kind(), "unknown-own-key");
-    r.pgp
-        .backup_key(&fp, file.to_str().unwrap(), "a long enough passphrase");
+    // The key's own passphrase is needed to lock the copy for other programs.
+    r.pgp.backup_key(
+        &fp,
+        file.to_str().unwrap(),
+        "a long enough passphrase",
+        "not the key passphrase",
+    );
+    r.wait(|| r.notice_kind() == "wrong-passphrase");
+    assert!(!file.exists());
+    r.pgp.backup_key(
+        &fp,
+        file.to_str().unwrap(),
+        "a long enough passphrase",
+        PASS,
+    );
     r.wait(|| r.notice_kind() == "backup-written");
     let bytes = std::fs::read(&file).unwrap();
     assert!(bytes.starts_with(b"age-encryption.org/v1"));
@@ -307,6 +324,7 @@ fn a_key_in_the_agent_is_not_backed_up() {
         &fp,
         dir.path().join("b.age").to_str().unwrap(),
         "a long enough passphrase",
+        PASS,
     );
     assert_eq!(r.notice_kind(), "no-secret");
     assert!(!dir.path().join("b.age").exists());

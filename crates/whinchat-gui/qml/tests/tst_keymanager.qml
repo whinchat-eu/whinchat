@@ -149,10 +149,15 @@ Item {
             named(form, "keyPassphraseAgain").text = "a long enough passphrase"
             verify(!form.confirmButton.enabled, "no file chosen")
             form.filePath = "/tmp/key.age"
+            verify(!form.confirmButton.enabled, "no passphrase of the key")
+            verify(form.keyPassField.visible)
+            form.keyPassField.text = "correct horse battery"
             verify(form.confirmButton.enabled)
             press(form.confirmButton)
-            compare(last("backupKey"), [fpOwn, "/tmp/key.age", 24])
+            compare(last("backupKey"), [fpOwn, "/tmp/key.age", 24, 21])
+            compare(form.keyPassField.text, "", "cleared on close")
             form.ask("restore", "")
+            verify(!form.keyPassField.visible, "only a backup asks for the key's passphrase")
             form.passField.text = "a long enough passphrase"
             form.filePath = "/tmp/key.age"
             verify(form.confirmButton.enabled)

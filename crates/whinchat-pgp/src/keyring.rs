@@ -592,15 +592,17 @@ impl Keyring {
             return Err(Error::TooMany);
         }
         // A key the list already holds is merged, not replaced: an older backup must not undo
-        // a revocation or a later expiry date the list knows of.
+        // a revocation or a later expiry date the list knows of. The secret parts of the
+        // stored key win (Sequoia prefers those of the argument): a backup, exported with the
+        // older protection for other programs, does not replace the Argon2 lock.
         let cert = match self
             .own
             .iter()
             .find(|o| o.kind == OwnKind::Software && own_fp(o) == fp)
             .and_then(|o| read_cert(&o.cert))
         {
-            Some(old) => old
-                .merge_public_and_secret(cert)
+            Some(old) => cert
+                .merge_public_and_secret(old)
                 .map_err(|_| Error::Malformed)?,
             None => cert,
         };
