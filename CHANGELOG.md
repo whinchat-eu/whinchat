@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The pin bar of a conversation loaded no pins: the account and the conversation id arrive one after the other, and the request went out with an empty id. Also the "@ me" badge and the demo had no state to show.
+- The menus of the conversation list (and the pause menu and the area menu of the rail) had no width and did not show on Qt 6.12.
+- A stored panic shortcut that the app or the text field uses is now said at every start (a line at the top and in the security settings), never switched off or changed silently.
 - The messaging and conversation objects were never started in `Main.qml`: the composer had no attach, voice, poll or formatting buttons (what the backends offer never reached the interface), and pins, threads and polls got no state. Both are started now, and a test checks that `Main.qml` starts every object with an `init`.
 - Final UI review: chat windows no longer offer thread entries they cannot open, the pin bar jumps in its own pane or window, shortcuts rest and the panic lock closes every dialog (viewer, gallery, poll, space rooms, chat window dialogs), dates in lists follow the app language, a missing import preview text, gallery voice durations round like the voice card, the panic key cannot be a writing or app shortcut, and smaller accessibility and text fixes.
 - Matrix: `matrix-sdk` and its crypto crates are updated from 0.20.0 to 0.20.1, which fixes five
@@ -36,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Chat windows of their own have the thread entries and the thread panel, the pin line and the poll dialog, like the main window (`docs/windows.md`).
+- A test runs the real `Main.qml` offscreen with the demo backend (`--demo --ui-report`) and checks what is visible and has state at the three demo levels, in the second window and under every dialog (`docs/gui-contract.md`).
+- `--demo --screenshot` has `--chat <account>:<id>` and `--draft <text>` and many more views (format bar, poll dialog, pins, thread, "@ me", search filters, mute list, voice message and recording, gallery and viewer, conversation menu), for demo pictures.
 - Telegram, prepared for the real TDLib (still **only tested against fakes**, never against the
   real library or a Telegram server): the `libtdjson` file is checked before it is loaded
   (absolute path, regular file, owned by root or you, not writable by others, in a folder others

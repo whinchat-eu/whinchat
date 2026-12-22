@@ -1342,7 +1342,10 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`). More views for demo pictures, each on the conversation it needs when none is chosen with `--open` or `--chat` (Demo Alpha): `formatBar` (`c1`: the composer with the format bar, the draft and the preview; with `--chat 1:c4` it shows what a service with fewer marks does to it), `pollCreate` (`c2`: the dialog with a question and two answers), `pinned` (`c1`: the pin line and the list of pins), `thread` (`c4`: the thread panel), `chatThread` (`c4`: a chat window with its thread panel), `mentions` (the "@ me" list), `searchFilters` (the search with the filters open), `muteList` (two chats muted, the page Notifications scrolled to the list), `voiceCard` (`c1`: a voice message that plays), `voiceRecord` (`c1`: the recording sheet, with the demo's fake microphone), `gallery` and `viewer` (`c1`: its files and the newest picture), `conversationMenu` (the menu of the first row of the list) |
+| `chatAccount`, `chatConv` | `--chat <account>:<id>`: select the conversation with this id (the id the backend gives it, in the demo `notes`, `c1` to `c7`) of the n-th account, instead of the n-th row. The accounts of the demo are the three levels: 0 Demo Alpha (quantum-safe), 1 Demo Beta (encrypted), 2 Demo Gamma (unprotected). `--area 0` shows the work area, which is Alpha only |
+| `draft` | `--draft <text>` (at most 1000 characters): put the text into the composer of the open conversation (never sent); for the view `formatBar` it replaces the demo text |
+| `report` | `--ui-report` (only with `--demo`): see "Test of the real window" below |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 
@@ -1352,8 +1355,31 @@ Command line: `--lang en|de|fr`, `--theme <name>` (the values of `theme`), `--ac
 override the saved language, theme and accent for one run; they are never saved. So do
 `--font-scale <80-200>` (percent, `%` allowed), `--compact` and `--split <n>`.
 
-The hook order is: resize, `selectArea`, `selectConversation`, `selectSecond`, open `view`, then
-save the picture of the window and quit. `ScreenshotHook.qml` implements it.
+The hook order is: resize, `selectArea`, `selectConversation` (`--chat`, or the conversation the view
+needs), `selectSecond`, open `view`, put the `--draft` text in, then save the picture of the window and
+quit. `ScreenshotHook.qml` implements it.
+
+### Test of the real window (`--ui-report`)
+
+`whinchat --demo --ui-report [--chat <n>:<id>] [--view <name>]` runs the real `Main.qml` with the
+demo backend like `--screenshot`, but instead of a picture it writes one line on standard error
+(Qt needs `QT_FORCE_STDERR_LOGGING=1` to put it there) and quits: `WHINCHAT-UI-REPORT {json}`.
+`UiReport.qml` makes it. The JSON has `main` and one entry of `chatWindows` per chat window, each
+with `names` (the `objectName`s of the items that are visible, with their count), `popups` (the
+popups that are open: `name`, `modal`, `escapes` = closes with Esc), `shortcuts` (the shortcuts of
+the window that are enabled) and `modalOpen`; `state` (the open chat, its level, the capabilities
+the account offers, `mentionsCount`, the number of pins); and `menus` (the names the message menu and
+the menu of the first conversation add; only without `--view`).
+
+`crates/whinchat-gui/tests/real_main.rs` runs it for the three demo levels, polls, threads, pins,
+the second window and every dialog, and asserts what must be visible and have state: the attach,
+microphone, poll and format buttons, the pin line, the "@ me" badge, the thread entry and the mute
+and mark-unread entries of the menus. It fails when `Messaging.init()` or `Convo.init()` is missing
+in `Main.qml` (no capabilities, no state) and when a dialog is open that `modalOpen` does not know
+(its shortcuts would still run) or that does not close with Esc. The tests skip with a message
+when the machine has no Qt `offscreen` platform or a QML module is missing; set
+`WHINCHAT_SKIP_UI_TESTS=1` to skip them on purpose. They never use a real profile, microphone,
+camera or screen: the demo has synthetic sources only.
 
 ## Keyboard, accessibility and display
 

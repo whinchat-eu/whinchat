@@ -2,6 +2,8 @@
 
 mod bridge;
 mod core;
+#[cfg(test)]
+mod ui_tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -520,11 +522,14 @@ fn main() {
         core.start_calendar_scheduler();
     }
     bridge::install_core(core.clone());
-    if let Some(path) = &options.screenshot {
+    if options.screenshot.is_some() || options.ui_report {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
             serde_json::json!({
-                "path": path, "open": options.open, "width": width, "height": height,
+                "path": options.screenshot, "open": options.open, "width": width, "height": height,
+                "chatAccount": options.chat.as_ref().map(|c| c.0),
+                "chatConv": options.chat.as_ref().map(|c| c.1.as_str()),
+                "draft": options.draft, "report": options.ui_report,
                 "delay": options.delay.unwrap_or(1500),
                 "signIn": options.sign_in,
                 "area": options.area, "account": options.account, "split": options.split,
