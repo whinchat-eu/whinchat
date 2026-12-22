@@ -158,14 +158,22 @@ if [ "$DO_ARCH" = 1 ]; then
             usr/share/licenses/whinchat/LICENSE usr/share/licenses/whinchat/THIRD-PARTY-LICENSES.md; do
             grep -q " /$f\$" <<<"$list" && ok "has /$f" || fail "missing /$f in the package"
         done
-        # The engine belongs to the media program only (never linked into the interface).
-        if bsdtar -xOf "$PKG" usr/bin/whinchat | grep -aq str0m; then
+        # The engine belongs to the media program only (never linked into the interface). Files, not
+        # pipes: `grep -q` ends early and the pipeline's status would hide a hit (pipefail).
+        for bin in whinchat whinchat-media; do
+            bsdtar -xOf "$PKG" usr/bin/$bin > "$WHINCHAT_PKG_WORK/arch-$bin.bin"
+        done
+        if grep -aq str0m "$WHINCHAT_PKG_WORK/arch-whinchat.bin"; then
             fail "the WebRTC engine (str0m) is linked into usr/bin/whinchat"
         else
             ok "no WebRTC engine in usr/bin/whinchat"
         fi
-        bsdtar -xOf "$PKG" usr/bin/whinchat-media | grep -aq str0m && ok "the engine is in usr/bin/whinchat-media" \
-            || fail "usr/bin/whinchat-media has no WebRTC engine (built without the webrtc feature?)"
+        if grep -aq str0m "$WHINCHAT_PKG_WORK/arch-whinchat-media.bin"; then
+            ok "the engine is in usr/bin/whinchat-media"
+        else
+            fail "usr/bin/whinchat-media has no WebRTC engine (built without the webrtc feature?)"
+        fi
+        rm -f "$WHINCHAT_PKG_WORK"/arch-whinchat*.bin
         LC_ALL=C pacman -Qip "$PKG" | grep -E '^(Name|Version|Installed Size|Depends On)'
         ls -l "$PKG" | awk '{print "package size: " $5 " bytes"}'
         if command -v namcap >/dev/null; then namcap "$PKG" || true; else echo "namcap not installed, skipped"; fi

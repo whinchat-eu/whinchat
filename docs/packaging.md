@@ -1,6 +1,6 @@
 # Packaging
 
-Two packages exist so far: a Flatpak and an Arch `PKGBUILD`. Both are built from the
+Two packages exist so far: a Flatpak and an Arch `PKGBUILD` (both with the media program of calls). Both are built from the
 committed state by scripts, so they can be rerun whenever the app changes. Scratch
 files go to `$WHINCHAT_PKG_WORK` (default `/tmp/whinchat-pkg`).
 
@@ -108,6 +108,11 @@ Flatpak's seccomp profile blocks other calls (for example `mount`, `unshare`, `k
   `--nodeps`, no `pacman -U`), lists the package with `tar -tf` and runs `namcap` if it is
   installed. Missing build dependencies make `makepkg` stop; install them yourself.
 - Cargo uses its own `CARGO_HOME` under `$srcdir`; the user's registry stays untouched.
+- `build()` runs cargo twice, as the Flatpak does (the media program in its own run, so the engine is
+  not linked into `whinchat`) and fails if `whinchat` contains `str0m` or `whinchat-media` is missing.
+  `package()` installs `whinchat-media` next to `whinchat` (`default_exe()` looks there). Calls add no
+  dependency: `qt6-multimedia` was already one; PipeWire is not linked yet (the screen capture agent may
+  add `libpipewire` as a dependency later).
 
 ## TDLib for the Telegram backend (not part of any package)
 
@@ -185,6 +190,46 @@ All checks run by `scripts/package-check.sh`, on a CachyOS machine with Plasma, 
 - Dependencies of the PKGBUILD were checked with `readelf -d`: the first draft listed
   `openssl` (not linked) and missed `sqlite` (linked dynamically); fixed. `qt6-wayland`
   is an optional dependency.
+
+### Verified (third pass, calls: media program, Qt Multimedia)
+
+Same machine (CachyOS, Plasma, kernel 7.x, Landlock ABI 11), 4 build jobs, state of branch
+`p10/pack`. The scratch directory was on a disk.
+
+- **Flatpak, real build**, offline from the regenerated `cargo-sources.json` (the file matched
+  `Cargo.lock`; the previous one lacked the crates of calls, devices, keys and Mattermost): about 21
+  minutes with the runtimes already local (4 jobs, machine loaded by other builds). Two cargo runs
+  (interface and backends; media program). Installed `/app/bin`: `whinchat` 42 MB, `whinchat-host` 72 MB,
+  `whinchat-media` 6.3 MB, `whinchat-decoder` 4 MB, `whinchat-plugin-host` 12 MB. Bundle 129 MB,
+  installed app 430 MB. `package-check.sh --flatpak-only` passes: permissions unchanged
+  (`devices=dri` only, no filesystem, no bus socket), all five programs present, the offscreen
+  `--demo` start writes a correct picture (looked at), `whinchat-host` of `corp`, `talk`, `matrix`,
+  `telegram` and `teamserver` reports `landlock abi 11, files on, ... seccomp Kill`, the decoder
+  and the plugin host end cleanly, **`whinchat-media` applies its sandbox, writes the `Ready` frame
+  (20 bytes) and ends with status 0**, `whinchat` does not contain `str0m`, and the runtime has
+  `libQt6Multimedia` with the FFmpeg and GStreamer plugins. `flatpak-builder-lint builddir` finds only
+  `appstream-missing-screenshots` (the known pending screenshots).
+- The runs used scratch XDG folders through `--env` and `--filesystem`; `config/whinchat` and
+  `data/whinchat` below `~/.var/app/eu.whinchat.Whinchat` (left over from earlier runs) were
+  not changed.
+- **Not verified in the Flatpak:** a real call (no account, no real microphone, speaker or camera
+  was opened by design: the demo uses synthetic sources and the in-process synthetic engine), so the
+  real `whinchat-media` is only proven to start and shake hands, not to carry audio; PulseAudio and
+  Qt Multimedia with a real device; the camera (not granted, see the table).
+- **Arch**, real `makepkg` (checksum of the local `git archive`; `check()`, the workspace tests, was skipped with
+  `--nocheck`): 15 minutes; package 50 MB compressed, 157 MB installed. The file list
+  has all seven programs (`whinchat`, `-host`, `-decoder`, `-media`, `-plugin-host`, `-translate`,
+  `-cli`); `whinchat` has no `str0m`, `whinchat-media` has; the extracted `whinchat-media` links only
+  libc, libm and libgcc and prints the same `Ready` frame. `namcap` (Arch container, all runtime
+  packages installed) has no error and no missing dependency, only the usual notes about
+  implicitly satisfied `glibc`, `libgcc`, `libstdc++`. `namcap PKGBUILD`: only the placeholder checksum
+  and the missing Maintainer line. The `PKGBUILD` needs no new dependency for calls:
+  `qt6-multimedia` was already there.
+- SBOM: `scripts/make-sbom.sh` gives seven documents (`whinchat-media`: 164 components);
+  `tools/test-release-scripts.sh` passes. `cargo deny check` is clean.
+- **Not verified:** the GitHub workflow `flatpak.yml` (it can only run on GitHub). Debian, Ubuntu and
+  Fedora builds of the new C++ (`call_devices.cpp`): no new system package is needed and the Qt
+  classes used exist since Qt 6.2, but the distribution matrix has not run on this state.
 
 ### Findings that need a fix outside the packaging
 
