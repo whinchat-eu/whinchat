@@ -256,7 +256,7 @@ fn the_backup_is_an_encrypted_file_and_never_holds_the_key_in_the_clear() {
     assert_eq!(other.view("")["own"][0]["locked"], true);
     // A normal backup asks nothing about memory; one that asks for more than 256 MiB is
     // opened only once that was allowed, more than 1 GiB never (all refused before the work).
-    assert_eq!(other.pgp.backup_cost(file.to_str().unwrap()), 0);
+    assert_eq!(Pgp::backup_cost(file.to_str().unwrap()), 0);
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let factor = text
         .lines()
@@ -272,7 +272,7 @@ fn the_backup_is_an_encrypted_file_and_never_holds_the_key_in_the_clear() {
         let at = text.find(&format!(" {factor}\n")).unwrap();
         b.splice(at + 1..at + 1 + factor.len(), n.to_string().bytes());
         std::fs::write(&patched, &b).unwrap();
-        assert_eq!(other.pgp.backup_cost(patched.to_str().unwrap()), cost);
+        assert_eq!(Pgp::backup_cost(patched.to_str().unwrap()), cost);
         other
             .pgp
             .set_notice(super::super::keys::notice("none", "", 0));

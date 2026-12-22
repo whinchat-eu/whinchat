@@ -389,9 +389,7 @@ impl qobject::Pgp {
     }
 
     pub fn backup_cost(&self, path: &QString) -> i32 {
-        service().map_or(0, |p| {
-            i32::try_from(p.backup_cost(&path.to_string())).unwrap_or(-1)
-        })
+        i32::try_from(Service::backup_cost(&path.to_string())).unwrap_or(-1)
     }
 
     pub fn qr_json(&self, fingerprint: &QString) -> QString {

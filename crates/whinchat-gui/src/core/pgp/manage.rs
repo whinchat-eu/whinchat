@@ -208,7 +208,7 @@ impl Pgp {
     /// without a question (also for a file that is no backup: the restore reports it), more is
     /// the MiB of memory its key needs, which the person has to allow, `-1` refuses the file
     /// (more than 1 GiB). Reads the header only.
-    pub fn backup_cost(&self, path: &str) -> i64 {
+    pub fn backup_cost(path: &str) -> i64 {
         let p = Path::new(path);
         std::fs::metadata(p)
             .ok()
