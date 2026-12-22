@@ -21,10 +21,16 @@ cp packaging/flatpak/cargo-sources.json "$WORK/tree/"
 # The committed manifest points at ../.. (the repository); here it is the export.
 sed 's|path: \.\./\.\.|path: src|' packaging/flatpak/$ID.yml > "$WORK/tree/$ID.yml"
 
-# The Builder is itself a Flatpak: it needs access to the scratch dir (e.g. under /tmp).
+# The Builder is a Flatpak here (org.flatpak.Builder) unless flatpak-builder is installed
+# natively (the CI does that). The Flatpak needs access to the scratch dir (e.g. under /tmp).
 # state-dir keeps the download and build cache between runs.
+if command -v flatpak-builder >/dev/null; then
+    BUILDER=(flatpak-builder)
+else
+    BUILDER=(flatpak run --filesystem="$WORK" org.flatpak.Builder)
+fi
 env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME \
-    flatpak run --filesystem="$WORK" org.flatpak.Builder \
+    "${BUILDER[@]}" \
     --user "${INSTALL[@]}" --force-clean --disable-rofiles-fuse \
     --state-dir="$WORK/state" --install-deps-from=flathub \
     --jobs="${WHINCHAT_JOBS:-6}" \

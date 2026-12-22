@@ -6,6 +6,7 @@
 pub mod attachment;
 pub mod backend;
 pub mod calendar;
+pub mod calls;
 pub mod content;
 pub mod error;
 pub mod event;
@@ -30,6 +31,11 @@ pub use attachment::{
 };
 pub use backend::{Backend, BackendFactory, BoxFuture, BoxStream, option};
 pub use calendar::{BusyStatus, Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
+pub use calls::{
+    Block, CallDirection, CallError, CallEvent, CallId, CallInfo, CallInput, CallKind, CallNotice,
+    CallPeer, CallSecurity, CallSignal, CallState, EndReason, IceServer, InvalidTransition,
+    NoticeKind, RemoteEvent,
+};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{ConnectionState, Event};
 pub use filename::{MAX_FILENAME_BYTES, sanitize_filename};
@@ -138,6 +144,59 @@ mod wire_tests {
             device_verification: true,
             ..Capabilities::default()
         });
+        round_trip(&Capabilities {
+            call_audio: true,
+            call_video: true,
+            call_security: CallSecurity::TransportOnly,
+            ..Capabilities::default()
+        });
+        let call = CallId("call".into());
+        round_trip(&CallInfo {
+            id: call.clone(),
+            conversation: conv.clone(),
+            direction: CallDirection::Incoming,
+            kind: CallKind::Video,
+            peer: "p".into(),
+            group: false,
+            security: CallSecurity::None,
+        });
+        for state in [
+            CallState::Ringing,
+            CallState::Ended(EndReason::Failed(CallError::Ice)),
+        ] {
+            round_trip(&state);
+        }
+        round_trip(&IceServer {
+            urls: vec!["stun:s.example.invalid:3478".into()],
+            username: None,
+            credential: Some("c".into()),
+        });
+        for event in [
+            CallEvent::Remote {
+                call: call.clone(),
+                event: RemoteEvent::Busy,
+            },
+            CallEvent::Signal {
+                call: call.clone(),
+                peer: "s1".into(),
+                signal: CallSignal::Candidate("candidate:1 1 udp 1 192.0.2.1 9 typ host".into()),
+            },
+            CallEvent::PeerJoined {
+                call,
+                peer: CallPeer {
+                    id: "s1".into(),
+                    name: "n".into(),
+                },
+            },
+            CallEvent::Notice(CallNotice {
+                conversation: ConversationId("c".into()),
+                kind: CallKind::Video,
+                peer: "n".into(),
+                what: NoticeKind::Missed,
+            }),
+        ] {
+            round_trip(&Event::Call(event));
+        }
         round_trip(&Verification::Partial);
         round_trip(&Member {
             person: Person {
@@ -384,8 +443,14 @@ mod wire_tests {
                 || c.attachments
                 || c.password_sign_in
                 || c.device_verification
-                || c.key_backup)
+                || c.key_backup
+                || c.call_audio
+                || c.call_video
+                || c.call_screen_share
+                || c.call_group
+                || c.call_reoffer)
                 && c.max_attachment_bytes == 0
+                && c.call_security == CallSecurity::None
         );
     }
 }

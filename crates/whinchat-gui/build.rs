@@ -104,15 +104,19 @@ fn main() {
         .include_dir("cpp")
         .cpp_file("cpp/webview_init.cpp")
         .cpp_file("cpp/audio_io.cpp")
+        // The devices of calls: the lists, the live speaker and the camera.
+        .cpp_file("cpp/call_devices.cpp")
         .files([
             "src/bridge/ai.rs",
             "src/bridge/app.rs",
             "src/bridge/calendar.rs",
+            "src/bridge/calls.rs",
             "src/bridge/comfort.rs",
             "src/bridge/contacts.rs",
             "src/bridge/convo.rs",
             "src/bridge/focus.rs",
             "src/bridge/crashreports.rs",
+            "src/bridge/devices.rs",
             "src/bridge/linkpreviews.rs",
             "src/bridge/media.rs",
             "src/bridge/models.rs",

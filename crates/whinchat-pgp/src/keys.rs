@@ -33,6 +33,20 @@ pub enum KeyState {
     Invalid,
 }
 
+/// A name from a key or a code as shown to a person: no control characters and no characters
+/// that reorder or hide text (a name must not read as another one), at most 256 characters.
+pub fn shown_text(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() && !is_direction_mark(*c))
+        .take(256)
+        .collect()
+}
+
+/// Characters that reorder text or are invisible in it.
+pub(crate) fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+}
+
 /// What the person sees of a key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KeyInfo {
@@ -223,7 +237,7 @@ pub fn info(cert: &Cert, now: SystemTime) -> KeyInfo {
         for ua in vc.userids() {
             let s = String::from_utf8_lossy(ua.userid().value()).into_owned();
             // A user ID is shown as text; control characters would only confuse.
-            user_ids.push(s.chars().filter(|c| !c.is_control()).take(256).collect());
+            user_ids.push(shown_text(&s));
             if user_ids.len() == 16 {
                 break;
             }
@@ -286,6 +300,15 @@ mod tests {
         assert_eq!(normalize_fingerprint("abcd"), None);
         assert_eq!(normalize_fingerprint(&"zz".repeat(20)), None);
         assert_eq!(spaced("ABCDEF012"), "ABCD EF01 2");
+    }
+
+    #[test]
+    fn a_name_cannot_reorder_or_hide_itself() {
+        assert_eq!(
+            shown_text("Al\u{202e}ice\u{200b} <a@b>\u{7}"),
+            "Alice <a@b>"
+        );
+        assert_eq!(shown_text(&"x".repeat(300)).len(), 256);
     }
 
     #[test]

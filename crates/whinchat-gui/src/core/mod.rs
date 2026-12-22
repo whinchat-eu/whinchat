@@ -15,7 +15,15 @@ mod attach;
 mod backup;
 pub mod cache;
 mod calendar;
+#[allow(dead_code, reason = "the call interface builds on this")]
+pub mod calls;
+#[allow(unused_imports, reason = "the call interface builds on this")]
+pub use calls::{CallCommand, CallsView};
+mod callframe;
+mod callprefs;
+mod callsjson;
 mod comfort;
+pub mod devices;
 pub use calendar::edit::{Draft as CalendarDraft, EditOp as CalendarEditOp};
 pub mod contacts;
 pub mod convo;
@@ -25,6 +33,7 @@ pub mod decode;
 pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;
+mod errinfo;
 mod focus;
 mod fsutil;
 mod hub;
@@ -36,6 +45,7 @@ pub mod mention;
 pub mod netconf;
 pub mod notify;
 pub mod options;
+pub mod perfmark;
 pub mod pgp;
 pub mod plugins;
 pub mod policy;
@@ -61,6 +71,7 @@ pub use state::file_key;
 mod statussync;
 mod store;
 mod suggest;
+pub mod synth;
 #[cfg(test)]
 mod tests;
 mod themes;
@@ -73,6 +84,7 @@ pub mod update;
 pub mod update_parse;
 mod vault;
 pub mod voice;
+pub mod whatsnew;
 mod winprefs;
 mod wipe;
 
@@ -204,6 +216,8 @@ pub enum Command {
     SetRequireQuantumSafe(bool),
     SetLoadExternalOnClick(bool),
     SetNotificationHideContent(bool),
+    /// "Hide my IP address" in calls: only relayed routes.
+    SetCallsHideIp(bool),
     SetLanguage(String),
     SetTheme(String),
     /// `#rrggbb`, or empty for the theme's own accent.
@@ -343,6 +357,9 @@ pub enum Command {
     Window(WindowCommand),
     /// The "@ me" list, pinned messages, threads and polls, see [`ConvoCommand`].
     Convo(ConvoCommand),
+    /// Voice and video calls, see [`CallCommand`].
+    #[allow(dead_code, reason = "sent by the call interface")]
+    Call(CallCommand),
 }
 
 /// A user action of the comfort features (see `core::comfort`, `docs/comfort.md`).
@@ -991,7 +1008,7 @@ impl BackendInfo {
     pub fn of(id: &str) -> Self {
         let (needs_server, needs_password, kinds) = match id {
             "talk" => (true, false, vec![]),
-            "matrix" => (true, true, vec![]),
+            "matrix" | "teamserver" => (true, true, vec![]),
             "telegram" => (false, false, vec![]),
             _ => (false, false, vec!["work", "personal"]),
         };
@@ -1014,6 +1031,10 @@ pub struct Snapshot {
     pub connection: String,
     pub busy: bool,
     pub error_text: String,
+    /// JSON `{"title", "next", "detail"}` for the error shown (core/errinfo.rs), `""` for none.
+    pub error_info: String,
+    /// The setup wizard of the first start was finished or skipped.
+    pub first_start_done: bool,
     pub language: String,
     pub theme: String,
     pub accent: String,
@@ -1046,6 +1067,7 @@ pub struct Snapshot {
     pub require_quantum_safe: bool,
     pub load_external_on_click: bool,
     pub notification_hide_content: bool,
+    pub calls_hide_ip: bool,
     pub data_sheet_account: String,
     /// `{"state", "error", "items", ...}` of the settings export and import,
     /// see `docs/gui-contract.md`.
@@ -1234,6 +1256,8 @@ impl LocalPaths {
                 dir.join("plugin-state"),
                 // The network settings: the file and the added authorities.
                 dir.join("netconf.json"),
+                // What was chosen for the devices of calls (the ids of a microphone, a camera).
+                dir.join("devices.json"),
                 dir.join("trust"),
                 dir.join(linkpreview::SETTINGS_FILE),
                 dir.join(whinchat_crashreport::config::FILE),
@@ -1356,6 +1380,8 @@ pub struct CoreConfig {
     pub crash_reports: Option<Arc<crashreport::CrashService>>,
     /// Plug-in points of the local AI features; `None` is a real run (tests hand in fakes).
     pub ai: Option<AiConfig>,
+    /// Where the media of calls is made (default: nowhere, a call cannot connect) and the timers.
+    pub calls: calls::CallsConfig,
 }
 
 /// See [`CoreConfig::staging`].

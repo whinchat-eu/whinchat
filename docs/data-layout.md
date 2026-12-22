@@ -15,6 +15,7 @@ and `$XDG_DATA_HOME/whinchat`.
 | (all) | `<config>/drafts.bin` (sealed), the `reply_to` of a draft | the quoted message of an unsent reply as a small JSON text (`{"id","sender","preview"}`, at most 2 KiB; a longer one is dropped, not cut). It holds a sender name and a preview of a message, so it is sealed like the draft text and goes with it |
 | Talk | `<config>/talk/<p>` | `profile.json` (server address, no secret), `staging/` |
 | Matrix | `<config>/matrix/<p>` and `<data>/matrix/<p>` | `profile.json` (server address, no secret); the encrypted SDK store, `staging/` |
+| Mattermost (`teamserver`) | `<config>/teamserver/<p>` | `profile.json` (server address, no secret), `staging/`; the token is in the keyring only (`teamserver:<p>`) |
 | Telegram | `<data>/telegram/<p>` | `profile.json` (marker, no secret), `db/` (TDLib's encrypted database and files), `staging/` |
 
 Passwords, tokens and database keys are in the keyring, never in these folders.

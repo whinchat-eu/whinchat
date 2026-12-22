@@ -84,6 +84,7 @@ impl State {
         self.require_quantum_safe = settings.require_quantum_safe;
         self.load_external_on_click = settings.load_external_on_click;
         self.notification_hide_content = settings.notification_hide_content;
+        self.calls_hide_ip = settings.calls_hide_ip;
         // What the desktop asks for is not saved and not imported.
         let desktop_motion = self.ui.system_reduced_motion;
         self.ui = settings.ui.clone();
@@ -205,6 +206,7 @@ impl State {
     /// A refusal by the organisation's policy; `key` is a Fluent key of the core's texts.
     pub fn set_policy_error(&mut self, key: &'static str) {
         self.error = key;
+        self.error_ctx = "";
     }
 
     // ---- the link previews ----

@@ -141,6 +141,10 @@ pub fn export(settings: &Settings, store: &StoreData) -> String {
         // The recent emoji, the mutes and the unread marks of this computer stay here.
         o.remove("comfort");
         o.remove("windows");
+        // The key chord and the call habits of this computer stay here too.
+        o.remove("calls");
+        // Whether this computer showed the first-start wizard is not a setting to carry over.
+        o.remove("firstStartDone");
     }
     let v = json!({
         "format": FORMAT, "version": VERSION,
@@ -311,7 +315,10 @@ fn unknown_entries(v: &Value, known_gui: &Value) -> (usize, Vec<String>) {
         // What an export never holds is known but never imported: it counts as ignored too.
         for k in o.keys().filter(|k| {
             !known.contains_key(*k)
-                || matches!(k.as_str(), "alarm" | "focus" | "comfort" | "windows")
+                || matches!(
+                    k.as_str(),
+                    "alarm" | "focus" | "comfort" | "windows" | "calls"
+                )
         }) {
             note("gui", k);
         }
@@ -570,6 +577,9 @@ fn loosened_settings(cur: &Settings, new: &Settings) -> Vec<&'static str> {
     if cur.notification_hide_content && !new.notification_hide_content {
         out.push("notificationHideContent");
     }
+    if cur.calls_hide_ip && !new.calls_hide_ip {
+        out.push("callsHideIp");
+    }
     let areas = cur
         .notifications
         .areas
@@ -599,11 +609,15 @@ pub fn plan(
 
     // GUI settings: the file's, key by key.
     // What a file never carries (alarm, focus) stays as it is here.
+    let mut file_ui = file.settings.ui.clone();
+    file_ui.first_start_done = cur_settings.ui.first_start_done;
     let file_settings = Settings {
+        ui: file_ui,
         alarm: cur_settings.alarm.clone(),
         focus: cur_settings.focus.clone(),
         comfort: cur_settings.comfort.clone(),
         windows: cur_settings.windows.clone(),
+        calls: cur_settings.calls.clone(),
         ..file.settings.clone()
     };
     let (old, new) = (cur_settings.to_value(), file_settings.to_value());
@@ -1087,6 +1101,7 @@ mod tests {
             "requireQuantumSafe",
             "loadExternalOnClick",
             "notificationHideContent",
+            "callsHideIp",
             "notifications",
             "closeToTray",
             "all",
@@ -1175,7 +1190,7 @@ mod tests {
     fn what_was_exported_comes_back_through_import() {
         let (s, st) = sample();
         let parsed = parse(&export(&s, &st), Some("en")).unwrap();
-        assert_eq!(parsed.settings, s);
+        assert_eq!(parsed.settings, done(&s));
         assert_eq!(parsed.areas, st.areas);
         assert_eq!(parsed.accounts.len(), 2);
         assert_eq!(parsed.accounts[0].source_ref, "corp:acct-1");
@@ -1392,6 +1407,7 @@ mod tests {
         s.require_quantum_safe = true;
         s.load_external_on_click = true;
         s.notification_hide_content = true;
+        s.calls_hide_ip = true;
         s.notifications.all.hide_content = true;
         let flagged = |change: &dyn Fn(&mut Settings)| -> Vec<String> {
             let mut file = parse(&export(&s, &st), None).unwrap();
@@ -1415,6 +1431,7 @@ mod tests {
             flagged(&|f| f.notification_hide_content = false),
             ["notification-hide-content"]
         );
+        assert_eq!(flagged(&|f| f.calls_hide_ip = false), ["calls-hide-ip"]);
         assert_eq!(
             flagged(&|f| f.notifications.all.hide_content = false),
             ["notifications"]
@@ -1505,6 +1522,13 @@ mod tests {
         Passphrase::new(p.to_string())
     }
 
+    /// A file never carries the first-start flag; reading one counts as done.
+    fn done(s: &Settings) -> Settings {
+        let mut s = s.clone();
+        s.ui.first_start_done = true;
+        s
+    }
+
     #[test]
     fn an_encrypted_export_is_an_age_file_with_the_same_content_and_only_allowed_keys() {
         let (s, st) = sample();
@@ -1520,7 +1544,7 @@ mod tests {
         assert_only_allowed_keys(std::str::from_utf8(&plain).unwrap());
         // Reading it back gives the settings that were written.
         let (parsed, info) = parse_bytes(&bytes, Some(&pass(PASS)), Some("en")).unwrap();
-        assert_eq!(parsed.settings, s);
+        assert_eq!(parsed.settings, done(&s));
         assert!(info.encrypted && info.version == 1 && info.unknown == 0);
         // Too weak a passphrase makes no file.
         for weak in ["", "short", "12345678901"] {

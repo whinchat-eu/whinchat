@@ -43,6 +43,18 @@ const DECODER: &[i64] = &[
     libc::SYS_exit_group,
 ];
 
+/// The media process: the decoder's calls plus waiting for its input with a timeout (the
+/// engine's timers drive it), reading the clock, and the thread id (the engine's lock and
+/// thread-local code ask for it; traced with the real engine in a whole call, which needs no
+/// more). Still no socket, no file, no new process.
+const MEDIA_EXTRA: &[i64] = &[libc::SYS_ppoll, libc::SYS_clock_gettime, libc::SYS_gettid];
+
+/// `poll` exists on x86-64 only (the C library uses it there instead of `ppoll`).
+#[cfg(target_arch = "x86_64")]
+const MEDIA_EXTRA_X86: &[i64] = &[libc::SYS_poll];
+#[cfg(not(target_arch = "x86_64"))]
+const MEDIA_EXTRA_X86: &[i64] = &[];
+
 /// Calls a host needs: memory, threads, time, signals, exit.
 const CORE: &[i64] = &[
     libc::SYS_brk,
@@ -324,6 +336,12 @@ pub(crate) fn rules(set: &SyscallSet, _arch: TargetArch) -> Rules {
         allow(DECODER);
         return r;
     }
+    if *set == SyscallSet::Media {
+        allow(DECODER);
+        allow(MEDIA_EXTRA);
+        allow(MEDIA_EXTRA_X86);
+        return r;
+    }
     // The plugin host is CORE without the host's file and socket calls: its
     // pipes are standard input and output, which it holds already.
     allow(CORE);
@@ -431,6 +449,31 @@ mod tests {
     }
 
     #[test]
+    fn the_media_list_is_the_decoders_plus_poll_and_the_clock_and_no_socket() {
+        let media = rules(&SyscallSet::Media, TargetArch::x86_64);
+        let decoder = rules(&SyscallSet::Decoder, TargetArch::x86_64);
+        assert!(decoder.keys().all(|k| media.contains_key(k)));
+        assert!(media.contains_key(&libc::SYS_ppoll));
+        assert!(media.contains_key(&libc::SYS_clock_gettime));
+        assert!(media.len() <= decoder.len() + 4, "{}", media.len());
+        for nr in [
+            libc::SYS_socket,
+            libc::SYS_socketpair,
+            libc::SYS_connect,
+            libc::SYS_bind,
+            libc::SYS_sendto,
+            libc::SYS_recvfrom,
+            libc::SYS_openat,
+            libc::SYS_execve,
+            libc::SYS_clone,
+            libc::SYS_clone3,
+            libc::SYS_ptrace,
+        ] {
+            assert!(!media.contains_key(&nr), "{nr}");
+        }
+    }
+
+    #[test]
     fn the_plugin_host_list_has_no_file_socket_or_process_call_but_what_a_jit_needs() {
         let r = rules(&SyscallSet::PluginHost, TargetArch::x86_64);
         for nr in [
@@ -476,6 +519,7 @@ mod tests {
     fn no_list_has_a_dangerous_call() {
         for set in [
             SyscallSet::Decoder,
+            SyscallSet::Media,
             SyscallSet::PluginHost,
             SyscallSet::Host("corp".into()),
             SyscallSet::Host("talk".into()),

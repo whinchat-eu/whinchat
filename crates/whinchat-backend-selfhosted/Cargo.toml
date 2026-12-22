@@ -17,7 +17,9 @@ libc = "0.2"
 reqwest = { version = "0.13", features = ["json", "rustls", "http2", "query", "form", "stream", "gzip"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "sync", "time", "macros", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "fs", "io-util", "net"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tower-layer = "0.3"
 tower-service = "0.3"
 url = "2"

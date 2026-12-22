@@ -426,6 +426,33 @@ impl Ctx {
             Request::JoinSpaceRoom { account, room, via } => {
                 unit(b.join_space_room(&account, &room, &via).await)
             }
+            Request::StartCall {
+                account,
+                conversation,
+                kind,
+            } => answer(
+                b.start_call(&account, &conversation, kind).await,
+                Response::CallInfo,
+            ),
+            Request::AcceptCall {
+                account,
+                call,
+                kind,
+            } => unit(b.accept_call(&account, &call, kind).await),
+            Request::DeclineCall { account, call } => unit(b.decline_call(&account, &call).await),
+            Request::Hangup { account, call } => unit(b.hangup(&account, &call).await),
+            Request::SendCallSignal {
+                account,
+                call,
+                peer,
+                signal,
+            } => unit(b.send_call_signal(&account, &call, &peer, &signal).await),
+            Request::CallIceServers { account } => {
+                answer(b.call_ice_servers(&account).await, |mut v| {
+                    v.truncate(whinchat_protocol::calls::MAX_ICE_SERVERS);
+                    Response::IceServers(v)
+                })
+            }
             Request::SignOut { account } => answer(b.sign_out(&account).await, |()| {
                 self.binding.forget(&account);
                 Response::Unit

@@ -58,6 +58,7 @@ error-pgp-no-recipients = Not sent: no one was chosen who can read the message. 
 error-pgp-key-change = Not sent: a different key appeared for a recipient. Decide about it in the OpenPGP settings first.
 error-pgp-expired = Not sent: a key has expired.
 error-pgp-revoked = Not sent: a key was revoked.
+error-pgp-blocked = Not sent: a chosen key is blocked. Choose another key or change its trust level.
 error-pgp-unknown-recipient = Not sent: a chosen key is no longer in the list.
 error-pgp-no-encryption-key = Not sent: a key cannot be used to encrypt.
 error-pgp-locked = Not sent: your key needs its passphrase or PIN. Enter it and send again.
@@ -66,6 +67,7 @@ error-pgp-too-large = Not sent: the message is too long to encrypt (at most 128 
 error-pgp-token = Not sent: the GnuPG agent or the token did not sign. Check that it is plugged in and unlocked.
 error-pgp-failed = Not sent: the message could not be encrypted.
 error-pgp-files = Files are not encrypted by OpenPGP, so none is sent in this conversation. Switch OpenPGP off here to send it.
+error-pgp-poll = Polls are not encrypted by OpenPGP, so none is sent in this conversation. Switch OpenPGP off here to send it.
 
 # Pictures and voice messages: reasons the core gives (docs/media.md)
 viewer-error-off = files are not available for this account
@@ -86,3 +88,23 @@ voice-error-no-output = No sound output was found.
 voice-error-no-input = No microphone was found, or access to it is not allowed.
 voice-error-output = The sound output failed.
 voice-error-input = The microphone failed.
+
+## Problems: what to do next, shown under the reason (core/errinfo.rs).
+
+error-storage = Your changes could not be saved to the disk. They stay until you close Whinchat.
+error-ctx-send = Your message was not sent.
+error-ctx-sign-in = The sign-in did not work.
+error-next-generic = Try again. If it keeps happening, save a support bundle under Settings > Help and support and pass it to whoever helps you.
+error-next-sign-in-again = Open Settings > Accounts, pick the account and sign in again.
+error-next-sign-in-declined = Start the sign-in again and allow it on the page of the service.
+error-next-sign-in-expired = Start the sign-in again and enter the code before it runs out.
+error-next-organisation = Ask the person who looks after the accounts or the computers of your organisation.
+error-next-network = Check your internet connection and try again. Whinchat connects again by itself when the network is back.
+error-next-rate-limited = Wait a minute, then try again.
+error-next-not-found = Choose the conversation again from the list. It may have been deleted, or you may have left it.
+error-next-permission = Ask someone who manages the conversation or the account, or use another account.
+error-next-input = Check what you typed and try again.
+error-next-unsupported = This service does not offer it. Use another account or the app of the service.
+error-next-insecure = Check the server address. Allow the connection in the account settings only if you trust this network.
+error-next-account-exists = Pick another account, or first remove the old one under Settings > Accounts.
+error-next-storage = Free some space on the disk and check that the data folder can be written to, then try again.

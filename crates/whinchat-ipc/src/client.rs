@@ -18,12 +18,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
-    BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities,
-    ConnectionState, Conversation, ConversationId, DataSheet, Error, ErrorKind, Event,
-    KeyBackupState, Member, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage,
-    Person, Presence, PrivacySettings, ReactionAction, RecoveryKey, Result, SecurityInfo,
-    SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt, Space, SpaceRoom, SsoOptions,
-    TimeRange, VerificationEmoji, VerificationId,
+    BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId, CallId, CallInfo,
+    CallKind, CallSignal, Capabilities, ConnectionState, Conversation, ConversationId, DataSheet,
+    Error, ErrorKind, Event, IceServer, KeyBackupState, Member, Mention, Message, MessageId,
+    MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings, ReactionAction,
+    RecoveryKey, Result, SecurityInfo, SecurityPolicy, SignInMethod, SignInOutcome, SignInPrompt,
+    Space, SpaceRoom, SsoOptions, TimeRange, VerificationEmoji, VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -1588,6 +1588,82 @@ impl Backend for RemoteBackend {
             account: account.clone(),
             room: room.clone(),
             via: via.to_vec(),
+        }))
+    }
+
+    fn start_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        kind: CallKind,
+    ) -> BoxFuture<'a, Result<CallInfo>> {
+        let request = Request::StartCall {
+            account: account.clone(),
+            conversation: conversation.clone(),
+            kind,
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::CallInfo(i) => Some(i),
+            _ => None,
+        }))
+    }
+
+    fn accept_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+        kind: CallKind,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::AcceptCall {
+            account: account.clone(),
+            call: call.clone(),
+            kind,
+        }))
+    }
+
+    fn decline_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::DeclineCall {
+            account: account.clone(),
+            call: call.clone(),
+        }))
+    }
+
+    fn hangup<'a>(&'a self, account: &'a AccountId, call: &'a CallId) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::Hangup {
+            account: account.clone(),
+            call: call.clone(),
+        }))
+    }
+
+    fn send_call_signal<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+        peer: &'a str,
+        signal: &'a CallSignal,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.unit(Request::SendCallSignal {
+            account: account.clone(),
+            call: call.clone(),
+            peer: peer.to_string(),
+            signal: signal.clone(),
+        }))
+    }
+
+    fn call_ice_servers<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<IceServer>>> {
+        let request = Request::CallIceServers {
+            account: account.clone(),
+        };
+        Box::pin(self.shared.unary_as(request, |r| match r {
+            Response::IceServers(v) => Some(v),
+            _ => None,
         }))
     }
 

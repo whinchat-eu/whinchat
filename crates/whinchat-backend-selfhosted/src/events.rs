@@ -154,6 +154,10 @@ async fn hub(sh: Shared) {
                         });
                     }
                 }
+                let _ = sh.inner.talk_caps().await;
+                for e in sh.inner.ring_events(&rooms) {
+                    let _ = sh.tx.send(e);
+                }
                 rooms.sort_by_key(|r| std::cmp::Reverse(r.last_activity));
                 rooms.truncate(WATCHED_ROOMS);
                 // Tasks that ended (room gone) are forgotten, rooms that left

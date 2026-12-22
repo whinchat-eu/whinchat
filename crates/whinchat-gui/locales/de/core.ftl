@@ -57,6 +57,7 @@ error-pgp-no-recipients = Nicht gesendet: Es wurde niemand gewählt, der die Nac
 error-pgp-key-change = Nicht gesendet: Für einen Empfänger ist ein anderer Schlüssel aufgetaucht. Entscheide zuerst in den OpenPGP-Einstellungen darüber.
 error-pgp-expired = Nicht gesendet: Ein Schlüssel ist abgelaufen.
 error-pgp-revoked = Nicht gesendet: Ein Schlüssel wurde widerrufen.
+error-pgp-blocked = Nicht gesendet: Ein gewählter Schlüssel ist gesperrt. Wähle einen anderen Schlüssel oder ändere seine Vertrauensstufe.
 error-pgp-unknown-recipient = Nicht gesendet: Ein gewählter Schlüssel ist nicht mehr in der Liste.
 error-pgp-no-encryption-key = Nicht gesendet: Ein Schlüssel lässt sich nicht zum Verschlüsseln benutzen.
 error-pgp-locked = Nicht gesendet: Dein Schlüssel braucht seine Passphrase oder PIN. Gib sie ein und sende erneut.
@@ -65,6 +66,7 @@ error-pgp-too-large = Nicht gesendet: Die Nachricht ist zu lang zum Verschlüsse
 error-pgp-token = Nicht gesendet: Der GnuPG-Agent oder der Token hat nicht signiert. Prüfe, ob er eingesteckt und entsperrt ist.
 error-pgp-failed = Nicht gesendet: Die Nachricht ließ sich nicht verschlüsseln.
 error-pgp-files = Dateien werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalte OpenPGP hier aus, um sie zu senden.
+error-pgp-poll = Umfragen werden von OpenPGP nicht verschlüsselt, deshalb wird in dieser Unterhaltung keine gesendet. Schalte OpenPGP hier aus, um sie zu senden.
 
 # Bilder und Sprachnachrichten: Gründe aus dem Kern (docs/media.md)
 viewer-error-off = für dieses Konto sind keine Dateien verfügbar
@@ -85,3 +87,23 @@ voice-error-no-output = Es wurde kein Audioausgang gefunden.
 voice-error-no-input = Es wurde kein Mikrofon gefunden, oder der Zugriff ist nicht erlaubt.
 voice-error-output = Die Audioausgabe ist fehlgeschlagen.
 voice-error-input = Das Mikrofon ist ausgefallen.
+
+## Probleme: was du als Nächstes tun kannst, steht unter dem Grund (core/errinfo.rs).
+
+error-storage = Deine Änderungen konnten nicht auf den Datenträger geschrieben werden. Die Änderungen bleiben, bis du Whinchat schließt.
+error-ctx-send = Deine Nachricht wurde nicht gesendet.
+error-ctx-sign-in = Die Anmeldung hat nicht geklappt.
+error-next-generic = Versuche es noch einmal. Wenn es immer wieder passiert, speichere unter Einstellungen > Hilfe und Support ein Support-Paket und gib es an die Person weiter, die dir hilft.
+error-next-sign-in-again = Öffne Einstellungen > Konten, wähle das Konto und melde dich neu an.
+error-next-sign-in-declined = Starte die Anmeldung neu und erlaube sie auf der Seite des Dienstes.
+error-next-sign-in-expired = Starte die Anmeldung neu und gib den Code ein, bevor er abläuft.
+error-next-organisation = Frage die Person, die sich um die Konten oder Rechner deiner Organisation kümmert.
+error-next-network = Prüfe deine Internetverbindung und versuche es noch einmal. Whinchat verbindet sich von selbst wieder, sobald das Netz zurück ist.
+error-next-rate-limited = Warte eine Minute und versuche es dann noch einmal.
+error-next-not-found = Wähle die Unterhaltung noch einmal aus der Liste. Vielleicht wurde sie gelöscht, oder du hast sie verlassen.
+error-next-permission = Frage jemanden, der die Unterhaltung oder das Konto verwaltet, oder nimm ein anderes Konto.
+error-next-input = Prüfe deine Eingabe und versuche es noch einmal.
+error-next-unsupported = Dieser Dienst bietet das nicht an. Nimm ein anderes Konto oder die App des Dienstes.
+error-next-insecure = Prüfe die Serveradresse. Erlaube die Verbindung in den Kontoeinstellungen nur, wenn du diesem Netz vertraust.
+error-next-account-exists = Wähle ein anderes Konto oder entferne zuerst das alte unter Einstellungen > Konten.
+error-next-storage = Schaffe Platz auf dem Datenträger und prüfe, ob der Datenordner beschreibbar ist, und versuche es dann noch einmal.

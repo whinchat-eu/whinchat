@@ -10,6 +10,8 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property bool narrow: false
+    // A pane too small for all the buttons of the header: the rarer ones move into the "more" menu.
+    readonly property bool tight: width < Theme.px(560)
     property int pane: 0
     // The split view is on: the panes show which one is worked in, and the second can be closed.
     property bool split: false
@@ -58,10 +60,14 @@ Rectangle {
     readonly property bool loadingOlder: second ? (info ? info.loadingOlder === true : false) : App.currentLoadingOlder
     // What the backend of this conversation's account offers, and the files in flight here.
     readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
-    // The thread panel lives in the main window: a chat window of its own offers no thread
-    // chip and no "Reply in thread" (docs/windows.md).
-    readonly property var bubbleCaps: windowInfo !== null && caps.threads === true ? Object.assign({}, caps, { threads: false }) : caps
     readonly property var transfers: Util.parse(Messaging.transfersJson).filter(t => t.accountId === accountId && t.convId === convId)
+    // The call buttons of the header: only where the account can call and the conversation fits
+    // (a person: voice and video; a group: only when the account offers group calls).
+    readonly property var callRules: Util.parseObject(Calls.rulesJson) || ({})
+    readonly property string callKind: hasConversation ? Calls.kindOf(accountId, convId, Calls.revision) : ""
+    readonly property bool callsOn: callRules.callsAllowed !== false && !Privacy.locked
+        && ((callKind === "direct" && caps.callAudio === true) || (callKind === "group" && caps.callAudio === true && caps.callGroup === true))
+    readonly property bool videoCallsOn: callsOn && caps.callVideo === true && callRules.videoAllowed !== false
     readonly property alias messageList: list
     readonly property alias composerItem: composer
     readonly property alias actionMenu: msgMenu
@@ -71,6 +77,7 @@ Rectangle {
     readonly property alias pictureViewer: viewer
     readonly property alias fileGallery: gallery
     readonly property alias pollAsk: pollDialog
+    readonly property alias pinnedBar: pinBar
     readonly property alias transferBar: transfersBar
     // The local translations (EXPERIMENTAL, in memory) and whether this conversation translates by itself.
     readonly property var aiTranslations: Util.parseObject(Ai.translationsJson) || ({})
@@ -125,6 +132,10 @@ Rectangle {
     // Pinned messages and threads, where the account offers them (docs/conversations.md).
     readonly property bool canPin: caps.pins === true
     onCanPinChanged: loadPins()
+    // The account and the conversation id change one after the other: each one asks, and the
+    // request is made once both are there.
+    onAccountIdChanged: loadPins()
+    onConvIdChanged: loadPins()
     // A picture or file list belongs to the conversation it was opened in.
     onConvKeyChanged: {
         loadPins()
@@ -132,7 +143,7 @@ Rectangle {
         gallery.close()
     }
     function loadPins() {
-        if (hasConversation && canPin)
+        if (hasConversation && canPin && accountId !== "" && convId !== "")
             Convo.pinsLoad(accountId, convId)
     }
     function isPinned(id) {
@@ -306,6 +317,29 @@ Rectangle {
     onHasConversationChanged: if (hasConversation && !narrow && (!split || worked)) focusInput()
 
     TextEdit { id: clip; visible: false }
+    // The header buttons that do not fit a small pane.
+    Menu {
+        id: moreMenu
+        objectName: "headerMoreMenu"
+        MenuItem {
+            text: App.tr("later-header", App.revision)
+            onTriggered: root.replyLater(null)
+        }
+        MenuItem {
+            text: App.tr("gallery-button", App.revision)
+            onTriggered: root.openGallery()
+        }
+        MenuItem {
+            text: App.tr("bookmark-header", App.revision)
+            onTriggered: root.bookmark(null)
+        }
+        MenuItem {
+            visible: root.windowInfo === null
+            height: visible ? implicitHeight : 0
+            text: App.tr("window-open", App.revision)
+            onTriggered: root.windowRequested(root.accountId, root.convId)
+        }
+    }
     Menu {
         id: msgMenu
         property var bubble: null
@@ -580,7 +614,21 @@ Rectangle {
                     convId: root.convId
                 }
                 IconButton {
-                    visible: root.hasConversation
+                    objectName: "callAudioButton"
+                    visible: root.callsOn
+                    glyph: "phone"
+                    tip: App.tr("call-start-audio", App.revision)
+                    onClicked: Calls.start(root.accountId, root.convId, "audio")
+                }
+                IconButton {
+                    objectName: "callVideoButton"
+                    visible: root.videoCallsOn
+                    glyph: "video-camera"
+                    tip: App.tr("call-start-video", App.revision)
+                    onClicked: Calls.start(root.accountId, root.convId, "video")
+                }
+                IconButton {
+                    visible: root.hasConversation && !root.tight
                     glyph: "clock"
                     tip: App.tr("later-header", App.revision)
                     iconColor: laterBar.marked ? Theme.accent : Theme.text
@@ -588,13 +636,13 @@ Rectangle {
                 }
                 IconButton {
                     objectName: "galleryButton"
-                    visible: root.hasConversation
+                    visible: root.hasConversation && !root.tight
                     glyph: "images"
                     tip: App.tr("gallery-button", App.revision)
                     onClicked: root.openGallery()
                 }
                 IconButton {
-                    visible: root.hasConversation
+                    visible: root.hasConversation && !root.tight
                     glyph: "bookmark-simple"
                     tip: App.tr("bookmark-header", App.revision)
                     onClicked: root.bookmark(null)
@@ -606,17 +654,33 @@ Rectangle {
                     tip: App.tr("members-button", App.revision)
                     onClicked: root.membersRequested(root.accountId, root.convId)
                 }
+                // The words of the level (long in German and French) show only when the title keeps room.
+                TextMetrics {
+                    id: levelWords
+                    text: App.tr("level-" + root.level, App.revision)
+                    font.bold: true
+                    font.pixelSize: Theme.fontSmall
+                }
                 SecurityIcon {
+                    objectName: "headerSecurity"
                     visible: root.hasConversation
                     level: root.level
-                    showLabel: !root.narrow
+                    showLabel: !root.narrow && root.width >= Theme.px(520) + levelWords.width
                     onClicked: root.securityRequested(root.accountId, root.convId, root.title)
                 }
                 IconButton {
-                    visible: root.hasConversation && root.windowInfo === null
+                    visible: root.hasConversation && root.windowInfo === null && !root.tight
                     glyph: "arrow-square-out"
                     tip: App.tr("window-open", App.revision)
                     onClicked: root.windowRequested(root.accountId, root.convId)
+                }
+                IconButton {
+                    id: moreButton
+                    objectName: "headerMore"
+                    visible: root.hasConversation && root.tight
+                    glyph: "dots-three"
+                    tip: App.tr("header-more", App.revision)
+                    onClicked: moreMenu.popup(moreButton, 0, moreButton.height)
                 }
                 IconButton {
                     visible: root.second
@@ -653,6 +717,7 @@ Rectangle {
             onSnoozeRequested: (account, conv, name) => root.laterSnoozeRequested(account, conv, name)
         }
         PinnedBar {
+            id: pinBar
             Layout.fillWidth: true
             accountId: root.hasConversation ? root.accountId : ""
             convId: root.convId
@@ -818,7 +883,7 @@ Rectangle {
                     convId: root.convId
                     linkPreviews: root.linkPreviews
                     highlighted: root.highlightId !== "" && model.id === root.highlightId
-                    caps: root.bubbleCaps
+                    caps: root.caps
                     transfers: root.transfers
                     cursor: ListView.view.cursor === index
                     translation: root.aiTranslations[root.aiKey(model.id)] || null

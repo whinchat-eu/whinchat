@@ -78,7 +78,7 @@ async fn running(f: &ProcessBackendFactory, profile: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_registered_backend_runs_in_its_own_process() {
-    for id in ["corp", "talk", "matrix", "telegram"] {
+    for id in ["corp", "talk", "matrix", "telegram", "teamserver"] {
         let scratch = Scratch::new(id);
         let f = isolated(id, &scratch);
         let b = f.create("ipc-test").unwrap();
@@ -114,7 +114,7 @@ async fn each_host_sandboxes_itself_and_says_so() {
     if !sandbox_possible() {
         return;
     }
-    for id in ["corp", "talk", "matrix", "telegram"] {
+    for id in ["corp", "talk", "matrix", "telegram", "teamserver"] {
         let scratch = Scratch::new(&format!("sbx-{id}"));
         let f = isolated(id, &scratch);
         let _b = f.create("ipc-test").unwrap();
@@ -428,4 +428,64 @@ async fn a_move_that_fails_stops_the_start_and_changes_nothing() {
             .exists()
     );
     std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// The Mattermost host in its real sandbox against the local test instance
+/// (`scripts/teamserver-instance.sh`; run with `sh scripts/teamserver-integration.sh`): the
+/// sign-in, the REST calls and the WebSocket all work with Landlock and seccomp on. Skips,
+/// loudly, without the instance's env file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the local Mattermost (scripts/teamserver-integration.sh)"]
+async fn the_mattermost_host_works_in_its_sandbox_against_the_local_instance() {
+    use futures::StreamExt;
+    let Some(path) = std::env::var_os("WHINCHAT_TEAMSERVER_ENV") else {
+        eprintln!("SKIPPED: no Mattermost test instance (WHINCHAT_TEAMSERVER_ENV is not set)");
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let var = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(&format!("{k}=")))
+            .unwrap_or_else(|| panic!("{k} in the env file"))
+            .to_string()
+    };
+    let ca = whinchat_tls::pem_to_der(&std::fs::read(var("WHINCHAT_TEAMSERVER_CA")).unwrap())
+        .expect("the instance's CA");
+    let mut options = std::collections::BTreeMap::new();
+    options.insert(option::SERVER.to_string(), var("WHINCHAT_TEAMSERVER_URL"));
+    whinchat_tls::netconf::NetConf {
+        extra_roots: vec![ca],
+        ..Default::default()
+    }
+    .to_options(&mut options);
+
+    let scratch = Scratch::new("sbx-teamserver-real");
+    let f = isolated("teamserver", &scratch);
+    let b = f.create_with("real", &options).unwrap();
+    running(&f, "real").await;
+    let report = f.sandbox_report("real").unwrap();
+    if sandbox_possible() {
+        assert!(report.fs_rules && report.hardened, "{report:?}");
+    }
+    let acc = b
+        .sign_in_with_password(
+            &var("WHINCHAT_TEAMSERVER_ALICE_USER"),
+            &var("WHINCHAT_TEAMSERVER_ALICE_PASSWORD"),
+            AccountKind::Personal,
+        )
+        .await
+        .unwrap();
+    let list = b.conversations(&acc.id, 50).await.unwrap();
+    assert!(list.iter().any(|c| c.title == "General Talk"), "{list:?}");
+    let mut events = b.events(&acc.id).await.unwrap();
+    let up = tokio::time::timeout(Duration::from_secs(20), async {
+        while let Some(e) = events.next().await {
+            if matches!(e, Event::Connection(ConnectionState::Connected)) {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(up, Ok(true), "the WebSocket did not connect in the sandbox");
 }

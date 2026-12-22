@@ -30,6 +30,14 @@ pub struct Layer {
     pub crash_reports_forbidden: bool,
     pub ai_forbidden: bool,
     pub pgp_network_forbidden: bool,
+    /// No voice or video calls at all.
+    pub calls_forbidden: bool,
+    /// No video in calls (voice stays).
+    pub call_video_forbidden: bool,
+    /// No screen sharing in calls.
+    pub screen_share_forbidden: bool,
+    /// Calls always hide this device's address: only relayed routes.
+    pub calls_hide_ip: bool,
     /// The backends that may be used; `None` allows all.
     pub backends_allow: Option<Vec<String>>,
     /// Per backend, the host names a server may have: exact names, or
@@ -146,6 +154,10 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
             "crash_reports",
             "ai",
             "pgp_network",
+            "calls",
+            "call_video",
+            "screen_share",
+            "calls_hide_ip",
             "backends",
             "servers",
             "retention",
@@ -173,6 +185,10 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
     gate(&root, "crash_reports", &mut l.crash_reports_forbidden)?;
     gate(&root, "ai", &mut l.ai_forbidden)?;
     gate(&root, "pgp_network", &mut l.pgp_network_forbidden)?;
+    gate(&root, "calls", &mut l.calls_forbidden)?;
+    gate(&root, "call_video", &mut l.call_video_forbidden)?;
+    gate(&root, "screen_share", &mut l.screen_share_forbidden)?;
+    flag(&root, "calls_hide_ip", &mut l.calls_hide_ip)?;
 
     if let Some(v) = root.get("backends") {
         let Value::Table(t) = v else {
@@ -194,8 +210,8 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
             return Err("`servers` must be a table".into());
         };
         for (backend, list) in t {
-            if !matches!(backend.as_str(), "talk" | "matrix") {
-                w.push("`servers` only restricts `talk` and `matrix` (others have no server to type); entry ignored".into());
+            if !matches!(backend.as_str(), "talk" | "matrix" | "teamserver") {
+                w.push("`servers` only restricts `talk`, `matrix` and `teamserver` (others have no server to type); entry ignored".into());
                 continue;
             }
             let mut out = Vec::new();

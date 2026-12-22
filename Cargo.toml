@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/whinchat-protocol", "crates/whinchat-keyring", "crates/whinchat-tls", "crates/whinchat-redact", "crates/whinchat-ipc", "crates/whinchat-sandbox", "crates/whinchat-decoder", "crates/whinchat-host", "crates/whinchat-backend-corp", "crates/whinchat-backend-selfhosted", "crates/whinchat-backend-telegram", "crates/whinchat-backend-matrix", "crates/whinchat-cli", "crates/whinchat-gui", "crates/whinchat-plugins", "crates/whinchat-plugin-host", "crates/whinchat-plugin-net", "crates/whinchat-policy", "crates/whinchat-pgp", "crates/whinchat-crashreport", "crates/whinchat-ai", "crates/whinchat-translate"]
+members = ["crates/whinchat-protocol", "crates/whinchat-keyring", "crates/whinchat-tls", "crates/whinchat-redact", "crates/whinchat-ipc", "crates/whinchat-sandbox", "crates/whinchat-decoder", "crates/whinchat-host", "crates/whinchat-backend-corp", "crates/whinchat-backend-selfhosted", "crates/whinchat-backend-telegram", "crates/whinchat-backend-matrix", "crates/whinchat-cli", "crates/whinchat-gui", "crates/whinchat-plugins", "crates/whinchat-plugin-host", "crates/whinchat-plugin-net", "crates/whinchat-policy", "crates/whinchat-pgp", "crates/whinchat-crashreport", "crates/whinchat-ai", "crates/whinchat-translate", "crates/whinchat-media", "crates/whinchat-stun", "crates/whinchat-backend-teamserver"]
 
 [workspace.package]
 version = "0.1.0-alpha.1"

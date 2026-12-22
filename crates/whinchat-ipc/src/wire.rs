@@ -15,11 +15,12 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, CHUNK_BYTES,
-    Calendar, CalendarEvent, CalendarEventId, CalendarId, Capabilities, Conversation,
-    ConversationId, DataSheet, Error, Event, KeyBackupState, MAX_INLINE_BYTES, Member, Mention,
-    Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person, Presence, PrivacySettings,
-    ReactionAction, RecoveryKey, SecurityInfo, SecurityPolicy, SignInMethod, SignInPrompt, Space,
-    SpaceRoom, SsoOptions, TimeRange, VerificationEmoji, VerificationId,
+    Calendar, CalendarEvent, CalendarEventId, CalendarId, CallId, CallInfo, CallKind, CallSignal,
+    Capabilities, Conversation, ConversationId, DataSheet, Error, Event, IceServer, KeyBackupState,
+    MAX_INLINE_BYTES, Member, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage,
+    Person, Presence, PrivacySettings, ReactionAction, RecoveryKey, SecurityInfo, SecurityPolicy,
+    SignInMethod, SignInPrompt, Space, SpaceRoom, SsoOptions, TimeRange, VerificationEmoji,
+    VerificationId,
 };
 use whinchat_sandbox::SandboxReport;
 
@@ -402,6 +403,40 @@ pub enum Request {
         message: MessageId,
         edit: OutgoingMessage,
     },
+    // --- Calls (appended in wire version 8, `docs/calls-architecture.md`) ---
+    /// `Backend::start_call`, answered with `Response::CallInfo`.
+    StartCall {
+        account: AccountId,
+        conversation: ConversationId,
+        kind: CallKind,
+    },
+    /// `Backend::accept_call`.
+    AcceptCall {
+        account: AccountId,
+        call: CallId,
+        kind: CallKind,
+    },
+    /// `Backend::decline_call`.
+    DeclineCall {
+        account: AccountId,
+        call: CallId,
+    },
+    /// `Backend::hangup`.
+    Hangup {
+        account: AccountId,
+        call: CallId,
+    },
+    /// `Backend::send_call_signal`; the signal is at most `MAX_SIGNAL_BYTES` long.
+    SendCallSignal {
+        account: AccountId,
+        call: CallId,
+        peer: String,
+        signal: CallSignal,
+    },
+    /// `Backend::call_ice_servers`, answered with `Response::IceServers`.
+    CallIceServers {
+        account: AccountId,
+    },
 }
 
 impl Request {
@@ -456,7 +491,13 @@ impl Request {
             | CreatePoll { account, .. }
             | VotePoll { account, .. }
             | ClosePoll { account, .. }
-            | SendInThread { account, .. } => Some(account),
+            | SendInThread { account, .. }
+            | StartCall { account, .. }
+            | AcceptCall { account, .. }
+            | DeclineCall { account, .. }
+            | Hangup { account, .. }
+            | SendCallSignal { account, .. }
+            | CallIceServers { account } => Some(account),
             Id
             | Capabilities
             | DataSheet
@@ -507,6 +548,9 @@ pub enum Response {
     SsoOptions(SsoOptions),
     Spaces(Vec<Space>),
     SpaceRooms(Vec<SpaceRoom>),
+    // --- calls (appended in wire version 8) ---
+    CallInfo(CallInfo),
+    IceServers(Vec<IceServer>),
 }
 
 /// What the event stream carries besides backend events.
@@ -590,6 +634,7 @@ fn event_nested(e: &Event) -> usize {
         Event::ReactionsChanged { reactions, .. } => reactions.len(),
         Event::PinsChanged { pinned, .. } => pinned.len(),
         Event::PollChanged { poll, .. } => poll.options.len(),
+        Event::Call(_) => 1,
         Event::Verification(i) => match &i.state {
             whinchat_protocol::VerificationState::EmojisReady(v) => v.len(),
             _ => 0,
@@ -627,6 +672,7 @@ impl Frame {
                 }
                 Response::SpaceRooms(v) => v.len() + v.iter().map(|r| r.via.len()).sum::<usize>(),
                 Response::SsoOptions(o) => o.providers.len(),
+                Response::IceServers(v) => v.len() + v.iter().map(|s| s.urls.len()).sum::<usize>(),
                 _ => 0,
             },
             Frame::Request { request, .. } => match request {
@@ -666,6 +712,9 @@ impl Frame {
                 Data::People(v) => too_many(v.len()),
                 Data::Attachment(c) => (c.data.len() > CHUNK_BYTES)
                     .then(|| WireError::Malformed("attachment chunk too long".into())),
+                Data::Event(WireEvent::Event(Event::Call(call))) => {
+                    (!call.is_sane()).then(|| WireError::Malformed("call event too long".into()))
+                }
                 Data::Event(_) => None,
             },
             Frame::Request {
@@ -677,6 +726,25 @@ impl Frame {
                 }
                 _ => None,
             },
+            Frame::Response {
+                response: Response::CallInfo(info),
+                ..
+            } => (!info.is_sane()).then(|| WireError::Malformed("call info too long".into())),
+            Frame::Response {
+                response: Response::IceServers(v),
+                ..
+            } => (!whinchat_protocol::calls::ice_servers_are_sane(v))
+                .then(|| WireError::Malformed("too many or too long ICE servers".into())),
+            Frame::Request {
+                request:
+                    Request::SendCallSignal {
+                        call, peer, signal, ..
+                    },
+                ..
+            } => (call.0.len() > whinchat_protocol::calls::MAX_CALL_TEXT
+                || peer.len() > whinchat_protocol::calls::MAX_CALL_TEXT
+                || signal.text_len() > whinchat_protocol::calls::MAX_SIGNAL_BYTES)
+                .then(|| WireError::Malformed("call signal too long".into())),
             _ => None,
         };
         bad.map_or(Ok(()), Err)

@@ -411,6 +411,22 @@ pub struct Capabilities {
     pub spaces: bool,
     /// The sign-in can go through the service's single sign-on page in the browser.
     pub sso_sign_in: bool,
+    /// Voice calls: `start_call`, `accept_call`, `decline_call`, `hangup`, `send_call_signal`
+    /// and `call_ice_servers` work. (Not `calls`, which is about meetings in the calendar.)
+    pub call_audio: bool,
+    /// Video calls (needs `call_audio`).
+    pub call_video: bool,
+    /// A video track of the screen can be added to a call (needs `call_video`).
+    pub call_screen_share: bool,
+    /// Calls with more than two people.
+    pub call_group: bool,
+    /// The backend can carry a new offer on a running call (an ICE restart after a long outage
+    /// or a changed address). Without it the interface never asks the media engine for one: a
+    /// call that cannot heal by itself ends when its reconnect timer runs out.
+    pub call_reoffer: bool,
+    /// The strongest protection the backend can reach for a call; what a call really has is
+    /// told per call. `CallSecurity::None` when it offers no calls.
+    pub call_security: crate::calls::CallSecurity,
 }
 
 /// The text formatting a service can show. The composer offers only what is on; whatever

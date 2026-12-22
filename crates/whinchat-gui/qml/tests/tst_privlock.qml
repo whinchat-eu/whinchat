@@ -12,6 +12,8 @@ Item {
     width: 700; height: 900
     LockScreen { id: lockScreen }
     PanicLockSettings { id: panic; width: 600 }
+    PanicShortcutNotice { id: conflictNotice; width: 600 }
+    SignalSpy { id: noticeSpy; target: conflictNotice; signalName: "changeRequested" }
     TrackerSettings { id: tracker; x: 0; y: 0; width: 600; visible: false }
     MessageView { id: view; x: 0; y: 0; width: 600; height: 500; pane: 0; visible: false }
 
@@ -166,8 +168,28 @@ Item {
             verify(!panic.capturing)
             compare(Privacy.view.panicShortcut, "Ctrl+Shift+J", "Esc keeps it")
         }
+        // A stored combination of the app (a settings file by hand or an older version): said, never changed.
+        function test_a_stored_reserved_shortcut_is_warned_about_and_kept() {
+            verify(!conflictNotice.visible, "the default is fine")
+            verify(!findChild(panic, "shortcutConflict").visible)
+            Privacy.setShortcut("Ctrl+K")
+            verify(conflictNotice.visible, "the line at the top")
+            verify(findChild(panic, "shortcutConflict").visible, "and in the settings")
+            verify(findChild(panic, "shortcutConflict").text.indexOf("Ctrl+K") >= 0)
+            compare(Privacy.view.panicShortcut, "Ctrl+K", "nothing is switched off or changed")
+            compare(conflictNotice.Accessible.role, Accessible.AlertMessage)
+            noticeSpy.clear()
+            conflictNotice.changeRequested()
+            compare(noticeSpy.count, 1)
+            conflictNotice.dismissed = true
+            verify(!conflictNotice.visible, "dismissed for this run")
+            compare(Privacy.view.panicShortcut, "Ctrl+K", "still unchanged")
+            conflictNotice.dismissed = false
+            Privacy.setShortcut("Ctrl+Alt+L")
+            verify(!conflictNotice.visible)
+        }
         function test_a_combination_of_the_app_is_refused_as_the_panic_shortcut() {
-            for (const s of ["Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "Ctrl+W", "Ctrl+Shift+X", "Ctrl+Shift+C", "Ctrl+Shift+N", "Ctrl+1", "F6"])
+            for (const s of ["Ctrl+B", "Ctrl+I", "Ctrl+U", "Ctrl+E", "Ctrl+W", "Ctrl+Shift+X", "Ctrl+Shift+C", "Ctrl+Shift+N", "Ctrl+1", "F6", "Ctrl+Alt+A", "Ctrl+Alt+D", "Ctrl+Alt+H", "Ctrl+Alt+M", "Ctrl+Alt+V"])
                 verify(PanicKeys.isReserved(s), s)
             verify(!PanicKeys.isReserved("Ctrl+Alt+L"))
             verify(!PanicKeys.isReserved("F9"))
@@ -181,6 +203,27 @@ Item {
             keyClick(Qt.Key_J, Qt.ControlModifier | Qt.ShiftModifier)
             compare(Privacy.view.panicShortcut, "Ctrl+Shift+J")
             verify(!note.visible)
+        }
+        // The panic shortcut is an application shortcut: it would swallow the key that is held to talk.
+        function test_the_push_to_talk_key_is_refused_as_the_panic_shortcut() {
+            CallDevices.pttKey = "F9"
+            CallDevices.pushToTalk = true
+            press(findButton(panic, "Change"))
+            keyClick(Qt.Key_F9)
+            verify(panic.capturing, "the person can try again")
+            compare(Privacy.view.panicShortcut, "Ctrl+Alt+L", "unchanged")
+            const note = findChild(panic, "shortcutRefused")
+            verify(note.visible)
+            compare(note.text, "F9 is your push-to-talk key for calls. Choose another combination.")
+            keyClick(Qt.Key_F8)
+            compare(Privacy.view.panicShortcut, "F8", "another function key is fine")
+            Privacy.setShortcut("Ctrl+Alt+L")
+            CallDevices.pushToTalk = false
+            press(findButton(panic, "Change"))
+            keyClick(Qt.Key_F9)
+            compare(Privacy.view.panicShortcut, "F9", "with push to talk off the key is free")
+            Privacy.setShortcut("Ctrl+Alt+L")
+            CallDevices.pttKey = "Space"
         }
         function test_setting_changing_and_removing_the_passphrase() {
             const fields = findFields(panic, [])

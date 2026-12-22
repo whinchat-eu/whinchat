@@ -11,6 +11,9 @@ import "WindowGeometry.js" as Geo
 ApplicationWindow {
     id: root
     required property int winId
+    // A window of its own, not a child of the main window: while the main window sits hidden in
+    // the tray, a window that is transient for it would stay hidden too.
+    transientParent: null
     // The windows of the app in a row for Ctrl+Tab (the main window asks the others).
     signal cycleRequested(int delta)
     // What a window of its own leaves to the main window: the contact card, the verification.
@@ -28,6 +31,7 @@ ApplicationWindow {
     // The person works in this window: it counts what is shown here as read.
     readonly property bool inUse: active && visibility !== Window.Minimized && visibility !== Window.Hidden && visible
     readonly property alias messages: view
+    readonly property alias threadPanel: threadPanel
 
     function raiseWindow() {
         if (visibility === Window.Minimized)
@@ -47,6 +51,7 @@ ApplicationWindow {
         view.closeMedia()
     }
     function closeWindow() {
+        closeOwnThread()
         Windows.close(winId)
     }
     // Restores the remembered place on a screen that exists now.
@@ -85,6 +90,7 @@ ApplicationWindow {
     onInUseChanged: Windows.setWindowFocus(winId, inUse)
     onClosing: close => {
         close.accepted = true
+        closeOwnThread()
         Windows.close(winId)
     }
     onXChanged: placed.restart()
@@ -173,18 +179,44 @@ ApplicationWindow {
         id: rows
         Component.onCompleted: attach(root.winId)
     }
-    MessageView {
-        id: view
+    // The thread of this chat opens beside the messages (or over them in a narrow window).
+    readonly property bool threadFull: width < Theme.px(640)
+    // The core holds one thread: it shows here when it is one of this window's chat.
+    function ownsThread(t) {
+        return info !== null && t.accountId === info.accountId && t.convId === info.convId
+    }
+    function closeOwnThread() {
+        const t = Util.parseObject(Convo.threadJson)
+        if (t !== null && ownsThread(t))
+            Convo.threadClose()
+    }
+    RowLayout {
         anchors.fill: parent
-        windowInfo: root.info
-        windowModel: rows
-        onCloseRequested: root.closeWindow()
-        onSecurityRequested: (accountId, convId, subject) => security.show(accountId, convId, subject)
-        onMembersRequested: (accountId, convId) => members.show(accountId, convId)
-        onContactRequested: (accountId, name) => root.contactRequested(accountId, name)
-        onReplyLaterRequested: (accountId, convId, messageId, title) => laterEditor.startMark(accountId, convId, messageId, title)
-        onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => bookmarkEditor.start(accountId, convId, messageId, title, text, sender, sentMs)
-        onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
+        spacing: 0
+        MessageView {
+            id: view
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: !(root.threadFull && threadPanel.open)
+            windowInfo: root.info
+            windowModel: rows
+            onCloseRequested: root.closeWindow()
+            onSecurityRequested: (accountId, convId, subject) => security.show(accountId, convId, subject)
+            onMembersRequested: (accountId, convId) => members.show(accountId, convId)
+            onContactRequested: (accountId, name) => root.contactRequested(accountId, name)
+            onReplyLaterRequested: (accountId, convId, messageId, title) => laterEditor.startMark(accountId, convId, messageId, title)
+            onBookmarkRequested: (accountId, convId, messageId, title, text, sender, sentMs) => bookmarkEditor.start(accountId, convId, messageId, title, text, sender, sentMs)
+            onLaterSnoozeRequested: (accountId, convId, title) => laterEditor.startSnooze(accountId, convId, title)
+            onThreadRequested: (accountId, convId, rootId) => Convo.threadOpen(accountId, convId, rootId)
+        }
+        ThreadPanel {
+            id: threadPanel
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.threadFull ? root.width : Math.round(Math.min(Theme.px(340), root.width * 0.45))
+            Layout.fillWidth: root.threadFull
+            owns: t => root.ownsThread(t)
+            onCloseRequested: Convo.threadClose()
+        }
     }
     SecurityDialog {
         id: security

@@ -39,6 +39,9 @@ public:
     ~AudioIn();
     // Opens the microphone. 0 on success, 1 when there is none, 2 when it cannot start.
     int begin();
+    // The same with the device of this id ("" is the default), as `call_device_list` names it.
+    int begin_device(rust::Str id);
+    bool failed() const;
     // What was captured since the last call, as mono signed 16 bit at `rate()`.
     rust::Vec<int16_t> drain();
     int rate() const;

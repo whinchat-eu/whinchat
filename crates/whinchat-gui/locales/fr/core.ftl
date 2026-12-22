@@ -60,6 +60,7 @@ error-pgp-no-recipients = Non envoyé : personne n'a été choisi pour lire le m
 error-pgp-key-change = Non envoyé : une autre clé est apparue pour un destinataire. Décide d'abord quoi en faire dans les réglages OpenPGP.
 error-pgp-expired = Non envoyé : une clé a expiré.
 error-pgp-revoked = Non envoyé : une clé a été révoquée.
+error-pgp-blocked = Non envoyé : une clé choisie est bloquée. Choisis une autre clé ou modifie son niveau de confiance.
 error-pgp-unknown-recipient = Non envoyé : une clé choisie n'est plus dans la liste.
 error-pgp-no-encryption-key = Non envoyé : une clé ne peut pas servir à chiffrer.
 error-pgp-locked = Non envoyé : ta clé a besoin de sa phrase secrète ou de son code PIN. Saisis-la et renvoie le message.
@@ -68,6 +69,7 @@ error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré
 error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifie qu'il est branché et déverrouillé.
 error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.
 error-pgp-files = Les fichiers ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactive OpenPGP ici pour l'envoyer.
+error-pgp-poll = Les sondages ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactive OpenPGP ici pour l'envoyer.
 
 ## Machine translated: Images et messages vocaux : motifs du noyau (docs/media.md)
 viewer-error-off = les fichiers ne sont pas disponibles pour ce compte
@@ -88,3 +90,23 @@ voice-error-no-output = Aucune sortie audio trouvée.
 voice-error-no-input = Aucun microphone trouvé, ou l'accès n'est pas autorisé.
 voice-error-output = La sortie audio a échoué.
 voice-error-input = Le microphone a échoué.
+
+## Machine translated: Problèmes : ce que tu peux faire ensuite, sous la raison (core/errinfo.rs).
+
+error-storage = Tes modifications n'ont pas pu être enregistrées sur le disque. Elles restent jusqu'à la fermeture de Whinchat.
+error-ctx-send = Ton message n'a pas été envoyé.
+error-ctx-sign-in = La connexion n'a pas fonctionné.
+error-next-generic = Réessaie. Si cela se répète, enregistre un paquet d'assistance sous Paramètres > Aide et assistance et transmets-le à la personne qui t'aide.
+error-next-sign-in-again = Ouvre Paramètres > Comptes, choisis le compte et reconnecte-toi.
+error-next-sign-in-declined = Relance la connexion et autorise-la sur la page du service.
+error-next-sign-in-expired = Relance la connexion et saisis le code avant qu'il n'expire.
+error-next-organisation = Demande à la personne qui gère les comptes ou les ordinateurs de ton organisation.
+error-next-network = Vérifie ta connexion internet et réessaie. Whinchat se reconnecte tout seul dès que le réseau est de retour.
+error-next-rate-limited = Attends une minute, puis réessaie.
+error-next-not-found = Choisis de nouveau la conversation dans la liste. Elle a peut-être été supprimée, ou tu l'as quittée.
+error-next-permission = Demande à quelqu'un qui gère la conversation ou le compte, ou utilise un autre compte.
+error-next-input = Vérifie ce que tu as saisi et réessaie.
+error-next-unsupported = Ce service ne le propose pas. Utilise un autre compte ou l'application du service.
+error-next-insecure = Vérifie l'adresse du serveur. N'autorise la connexion dans les paramètres du compte que si tu fais confiance à ce réseau.
+error-next-account-exists = Choisis un autre compte, ou supprime d'abord l'ancien sous Paramètres > Comptes.
+error-next-storage = Libère de la place sur le disque et vérifie que le dossier de données est accessible en écriture, puis réessaie.

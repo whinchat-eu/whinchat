@@ -17,6 +17,7 @@ Rectangle {
 
     readonly property alias conversationList: list
     readonly property alias searchResults: results
+    readonly property alias searchField: search
     // More than two characters in the field search the messages of all accounts; fewer filter the list.
     readonly property bool searching: search.text.trim().length > 2
 

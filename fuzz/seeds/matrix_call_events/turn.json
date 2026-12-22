@@ -1,0 +1,1 @@
+{"username": "u", "password": "p", "uris": ["turn:t.example.invalid:3478?transport=udp", "http://x", "stun:s.example.invalid"], "ttl": 3600}

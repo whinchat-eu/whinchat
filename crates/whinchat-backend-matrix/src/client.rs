@@ -129,6 +129,8 @@ pub struct Inner {
     pub first_sync: tokio::sync::Mutex<()>,
     pub timeline: Mutex<Timeline>,
     pub verifications: Mutex<Verifications>,
+    /// The calls of this account and the TURN servers handed out for them.
+    pub call: crate::call_ops::CallState,
     /// A single sign-on that waits for the browser.
     pub sso: Mutex<crate::sso::SsoState>,
     traffic: Mutex<TrafficSink>,
@@ -277,6 +279,7 @@ impl Inner {
             first_sync: tokio::sync::Mutex::new(()),
             timeline: Mutex::new(Timeline::new()),
             verifications: Mutex::new(Verifications::default()),
+            call: crate::call_ops::CallState::default(),
             sso: Mutex::new(crate::sso::SsoState::default()),
             traffic: Mutex::new(TrafficSink::default()),
             stream: Mutex::new(None),

@@ -65,6 +65,8 @@ are the usual `<name>Changed`.
 | `connection` | string | see enums; the offline/reconnect banner |
 | `busy` | bool | a request is running |
 | `errorText` | string | last error, already translated, `""` when none (clear with `clearError`) |
+| `errorInfo` | string | JSON `{"title", "next", "detail"}` for the error shown, `""` when there is none: what the person was doing, what to do next (both translated, either may be `""`) and a technical line for the fold "Details" (see "Plain error messages") |
+| `firstStartDone` | bool | the setup assistant of the first start was finished or skipped (see "First start and help"); set with `setUi("firstStartDone", "true")` |
 | `language` | string | `en`, `de`, `fr` (change: `setLanguage`) |
 | `theme` | string | `system`, `light`, `dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark` (change: `setTheme`); see `docs/themes.md` |
 | `accent` | string | the person's accent colour as `#rrggbb`, `""` = the theme's own (change: `setAccent`) |
@@ -81,7 +83,7 @@ are the usual `<name>Changed`.
 | `ssoJson` | string | `{"state","server","providers"}`: what the typed homeserver offers for single sign-on, see "Single sign-on" |
 | `keyBackupJson` | string | `{"state","account","working","keyWaiting","restored","error"}` of the key backup of an account (never the key), see "Key backup" |
 | `lastAddedAccount` | string | `accountId` of the account added last (set when `signInState` becomes `done`); open its settings so the person can adjust label, colour, abbreviation, area |
-| `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]},{"id":"telegram","needsServer":false,"needsPassword":false,"stepwise":true,"experimental":true,"kinds":[]}]` backends that can be added (`stepwise` and `experimental` are always present, `true` for Telegram only); `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice; `stepwise` means the account is added with `beginStepwiseSignIn` and `continueSignIn`; `experimental` means the service was not yet tried against the real thing: the account chooser shows the word "Experimental" on its card |
+| `backendsJson` | string | `[{"id":"corp","needsServer":false,"needsPassword":false,"kinds":["work","personal"]},{"id":"talk","needsServer":true,"needsPassword":false,"kinds":[]},{"id":"matrix","needsServer":true,"needsPassword":true,"kinds":[]},{"id":"telegram","needsServer":false,"needsPassword":false,"stepwise":true,"experimental":true,"kinds":[]},{"id":"teamserver","needsServer":true,"needsPassword":true,"kinds":[]}]` backends that can be added (`stepwise` and `experimental` are always present, `true` for Telegram only); `needsServer` means `beginSignIn` needs a server address; `needsPassword` means the account is added with `beginPasswordSignIn` instead (a server address, a user name and a password); `kinds` empty means no choice; `stepwise` means the account is added with `beginStepwiseSignIn` and `continueSignIn`; `experimental` means the service was not yet tried against the real thing: the account chooser shows the word "Experimental" on its card |
 | `currentArea` | string | selected area id, `""` = All |
 | `allUnread` | int | unread of all accounts |
 | `currentKey` | string | key of the selected conversation, `""` when none |
@@ -98,6 +100,7 @@ are the usual `<name>Changed`.
 | `requireQuantumSafe` | bool | global switch "only quantum-safe connections" (default false); change: `setRequireQuantumSafe` |
 | `loadExternalOnClick` | bool | external images, link previews and GIFs load only on click (default true); change: `setLoadExternalOnClick` |
 | `notificationHideContent` | bool | notifications without message text (default false); change: `setNotificationHideContent` |
+| `callsHideIp` | bool | "Hide my IP address" in calls: only relayed routes, no call without a relay server (default false; the policy key `calls_hide_ip` forces it on and the setting is then shown as managed); change: `setCallsHideIp` |
 | `dataSheetAccount` | string | account whose data sheet `DataSheetModel` holds, `""` when none |
 | `backupJson` | string | state of the settings export and import, see "Settings export and import" below |
 | `placeholdersJson` | string | `[{"id","backend","label","color","abbr","server","area"}]`: accounts from an imported file that wait for a sign-in (`[]` when none) |
@@ -413,8 +416,9 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 |---|---|
 | `init()` | call once from `Main.qml` (`Component.onCompleted`) |
 | `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
-| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `formatBar` (`true`/`false`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
+| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `formatBar` (`true`/`false`), `firstStartDone` (`true`/`false`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
 | `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
+| `whatsNew()` | the built-in "What's new" list of the help as a JSON array of texts (from `crates/whinchat-gui/data/whatsnew.md`, compiled in; no file or network access) |
 | `versionText()` | the version and build of the program, as `whinchat --version` prints them (`0.1.0 (1a2b3c4d5e6f)`); Settings > General shows it |
 | `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
 | `clearError()` | |
@@ -465,7 +469,8 @@ time that is not a positive whole number is no limit. `attachmentKind` is `image
 `available` is false when the application has no cache (demo mode, no keyring
 store). `state` per account: `ok`, `off` (retention off), `no-keyring` (no
 system keyring, the cache is off for this account), `altered` (a file was
-changed on disk), `rolled-back` (the files are older than the keyring says).
+changed on disk), `rolled-back` (the files are older than the keyring says),
+`write-failed` (the disk refused a write; messages stay in memory and are written again later).
 Hint text for a state other than `ok` and `off` must be visible on the page.
 
 Offline reading: while an account's state is not `connected`, the history and the
@@ -786,6 +791,13 @@ The singleton `Pgp` (`bridge/pgp.rs`, beside `App`) mirrors `Core::pgp_view_json
 `notice`, `prompt`, and `convs`, the settings of the shown conversations) and hands the person's
 actions to `core::pgp::Pgp`. Its data are described in `docs/pgp.md`. The key change dialog and the
 passphrase dialog are in `PgpKeyChangeDialog.qml` and `PgpSecretDialog.qml`; no secret is kept in QML.
+The key manager (`KeysView.qml`, with `KeyTrustCard.qml`, `KeyFormDialog.qml` and `KeyVerifyDialog.qml`,
+opened by `window.openKeys()` and `--view keys`) adds these invokables to `Pgp`: `setTrustLevel(fp,
+level)` (`unknown`, `seen`, `verified`, `blocked`; the contact JSON has `trust` and `source`
+`file|wkd|keyserver|received|manual`), `publicKeyText`, `exportPublicFile`, `generateKey`, `renewKey`,
+`revokeKey`, `applyRevocation`, `applyRevocationFile`, `backupKey`, `restoreKey`, `qrJson`, `checkPayload`,
+`checkPayloadFile` and `seedDemo` (demo runs only). Their outcome is the `notice` of the view; a checked
+payload carries the `fingerprint` it named. See `docs/keys-and-trust.md`.
 
 The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
 only except for the mirroring switches and the confirmed writing of appointments
@@ -1271,6 +1283,54 @@ file written, without folder).
 A command the policy refuses ends in the usual error text (`error-policy-*`
 keys of `core.ftl`).
 
+## Calls (`Calls` and `CallDevices` singletons)
+
+User level: `docs/calls.md`; the engine and trust model: `docs/calls-architecture.md`. `Main.qml`
+calls `Calls.init()` and `CallDevices.init()` once (a test enforces it). The call buttons and the
+call list are shown only where `Messaging.capsJson[account]` has the capability (the core reports every
+`call*` flag as `false` while the program has no media engine, `MediaMode::Off`, so a backend that
+offers calls gets no button without one): `callAudio`,
+`callVideo`, `callScreenShare`, `callGroup` (bools) and `callSecurity` (`"none"`, `"transport"`,
+`"e2e"`, the best the backend can negotiate; the window shows what *was* negotiated, not this).
+
+`Calls` (`bridge/calls.rs`, `core/hub/calls.rs`, `core/callsjson.rs`) mirrors `Core::calls_view`:
+
+| Property | Meaning |
+|---|---|
+| `revision` | Counts every change; pass it to the functions below to make bindings update |
+| `callsJson` | `[{account, call, conversation, peer, direction ("incoming"/"outgoing"), kind ("audio"/"video"), state ("ringing"/"calling"/"connecting"/"active"/"reconnecting"/"ended"), security ("none"/"transport"/"e2e"), group, connection ("direct"/"relayed"/"unknown", from `CallRow.route`), hideIp ("Hide my IP address" is in force for this call), muted, videoOn, sharing (pictures flow), sharingAsking (the system's dialog is open, nothing is shared yet), screenNote (a text key `call-screen-refused`/`-cancelled`/`-failed` or `""`), silent, quality ("unknown"/"good"/"fair"/"poor"), rttMs (number or null), startedMs, activeMs, peers [{id, name}]}]`; `silent` is a ring the rules held back |
+| `logJson` | `[{account, call, conversation, peer, direction, kind, outcome ("ended"/"missed"), reason, netBlock, startedMs, durationMs, seen}]`, newest first, at most 200; `reason` is one of `hangup declined busy timeout policy privacy network failed-signaling failed-media failed-ice failed-dtls failed-device failed`; `netBlock` is the text key (`call-net-*`) of the network rule that stopped the call, `""` for none, and it is the more exact reason |
+| `noticesJson` | `[{account, conversation, kind ("audio"/"video"), peer, what ("ringing"/"in-progress"/"ended"/"missed"), atMs}]`: hints about calls on services where this program cannot take part (`CallEvent::Notice`), newest first, at most 20, one per conversation; information only, nothing to accept or decline; no name or conversation while locked |
+| `rulesJson` | `{locked, callsAllowed, videoAllowed, screenShareAllowed, prefs: {ringSound, ringVolume, notify}}` (policy and the person's choices; the devices, the processing and push to talk are `CallDevices`, "Hide my IP address" is `App.callsHideIp`). `ringSound` and `ringVolume` are stored but nothing plays a ring yet |
+| `accountsJson` | `{accountId: {name, color, abbr}}` for the ring and the list |
+| `ringing`, `heldBack`, `missedUnseen` | Counts for the rail badge: calls that ring loud, calls the rules held back, missed calls not seen |
+
+Invokables: `start(account, conversation, kind)`, `accept(account, call, kind)` (`kind` `audio`
+answers a video call with sound only), `decline`, `hangup`, `setMute(account, call, on)`,
+`setVideo`, `setScreenShare(account, call, on)` (only a request: the banner shows when the core
+reports `sharing`), `markSeen(account)` (`""` for all), `setPref(key, value)` (keys as in `prefs`;
+the value is a string, anything else is refused), `kindOf(account, conversation, revision)` (`"direct"`, `"group"` or `""`)
+and `frameUrl(account, call, tick)` (the newest picture of the other side as a `data:image/bmp`
+URL, at most 640 px wide, `""` when none; polled by a timer, no change signal). While the
+program is locked the core blanks names and conversations.
+
+`CallDevices` is the device layer (`bridge/devices.rs`, `docs/device-privacy.md`; the full member
+list is in the doc comment of that file): `microphonesJson`, `speakersJson`, `camerasJson`
+(`[{id, name}]`), the chosen ids `microphoneId`, `speakerId`, `cameraId` (`""` is the system
+choice) with `microphoneMissing`, `speakerMissing`, `cameraMissing`, the switches `echoCancel`,
+`noiseSuppress`, `autoGain`, `pushToTalk` (set with `enableEchoCancel(on)` and so on),
+`pttKey`, `pttKeyCode` (a Qt key code, 0 for none), `level`, `peak`, `microphoneOpen`,
+`cameraOpen`, `transmitting`, `error` (a `calldev-error-*` key or `""`); invokables
+`setMicrophone`, `setSpeaker`, `setCamera`, `choosePttKey(name)` (a letter, a digit, `Space` or
+`F1` to `F12`; `false` for any other), `pttKeyName(code)`, `pttPressed(held)`,
+`testStart(microphone, camera)` and `testStop()` (the tests of the settings page),
+`previewUrl(revision)`. A device opens only for `testStart` or an answered call. There is no
+ring tone: a call that only rings opens no device, so `Calls` and the ring window play nothing.
+
+Texts: `call-*`, `calls-*`, `settings-page-calls`, `shortcut-call-*`. Run-time families:
+`call-state-*`, `call-end-*`, `call-quality-*`, `call-security-*`, `call-connection-*`,
+`call-notify-*`, `call-net-*`.
+
 ## Media: viewer, gallery, voice messages (`Media` singleton)
 
 Details and limits: `docs/media.md`. The `Media` singleton owns no message state; the pictures
@@ -1342,7 +1402,10 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), `callRinging` (the ring window; with `--demo` a demo call rings one second after the start unless `WHINCHAT_DEMO_CALL` is set), `callActive` (starts a demo video call in the open conversation, `c1` when none is chosen, and shows its window), `callList` (the call list with a few synthetic entries), `callSharing` (as `callActive`, also on `c1`, and the demo's synthetic screen is shared once the call runs: the notice with its stop button); , or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`). More views for demo pictures, each on the conversation it needs when none is chosen with `--open` or `--chat` (Demo Alpha): `formatBar` (`c1`: the composer with the format bar, the draft and the preview; with `--chat 1:c4` it shows what a service with fewer marks does to it), `pollCreate` (`c2`: the dialog with a question and two answers), `pinned` (`c1`: the pin line and the list of pins), `thread` (`c4`: the thread panel), `chatThread` (`c4`: a chat window with its thread panel), `mentions` (the "@ me" list), `searchFilters` (the search with the filters open), `muteList` (two chats muted, the page Notifications scrolled to the list), `voiceCard` (`c1`: a voice message that plays), `voiceRecord` (`c1`: the recording sheet, with the demo's fake microphone), `gallery` and `viewer` (`c1`: its files and the newest picture), `conversationMenu` (the menu of the first row of the list), `messageList` (`c1`: reply quote, reactions, picture, files, edited and deleted message, voice message), `messageMenu`, `reply`, `emoji` and `mention` (`c1`: the menu of a message, a reply bar, the emoji picker, the list of people after `@Br`), `calendarAgenda` and `settingsCallsEnd` (the call settings scrolled to the end). `WHINCHAT_DEMO_AUDIO_ONLY=1` makes the demo offer no video and no screen sharing, as the real backends do today (so call pictures show what exists) |
+| `chatAccount`, `chatConv` | `--chat <account>:<id>`: select the conversation with this id (the id the backend gives it, in the demo `notes`, `c1` to `c7`) of the n-th account, instead of the n-th row. The accounts of the demo are the three levels: 0 Demo Alpha (quantum-safe), 1 Demo Beta (encrypted), 2 Demo Gamma (unprotected). `--area 0` shows the work area, which is Alpha only |
+| `draft` | `--draft <text>` (at most 1000 characters): put the text into the composer of the open conversation (never sent); for the view `formatBar` it replaces the demo text |
+| `report` | `--ui-report` (only with `--demo`): see "Test of the real window" below |
 | `signIn` | `personal`/`work`: start the in-app sign-in of the first backend |
 | `split` | n-th row of `ConversationsModel` to open in pane 1 (`--split n`; also switches the split view on for the run), `null` = none |
 
@@ -1352,8 +1415,31 @@ Command line: `--lang en|de|fr`, `--theme <name>` (the values of `theme`), `--ac
 override the saved language, theme and accent for one run; they are never saved. So do
 `--font-scale <80-200>` (percent, `%` allowed), `--compact` and `--split <n>`.
 
-The hook order is: resize, `selectArea`, `selectConversation`, `selectSecond`, open `view`, then
-save the picture of the window and quit. `ScreenshotHook.qml` implements it.
+The hook order is: resize, `selectArea`, `selectConversation` (`--chat`, or the conversation the view
+needs), `selectSecond`, open `view`, put the `--draft` text in, then save the picture of the window and
+quit. `ScreenshotHook.qml` implements it.
+
+### Test of the real window (`--ui-report`)
+
+`whinchat --demo --ui-report [--chat <n>:<id>] [--view <name>]` runs the real `Main.qml` with the
+demo backend like `--screenshot`, but instead of a picture it writes one line on standard error
+(Qt needs `QT_FORCE_STDERR_LOGGING=1` to put it there) and quits: `WHINCHAT-UI-REPORT {json}`.
+`UiReport.qml` makes it. The JSON has `main` and one entry of `chatWindows` per chat window, each
+with `names` (the `objectName`s of the items that are visible, with their count), `popups` (the
+popups that are open: `name`, `modal`, `escapes` = closes with Esc), `shortcuts` (the shortcuts of
+the window that are enabled) and `modalOpen`; `state` (the open chat, its level, the capabilities
+the account offers, `mentionsCount`, the number of pins); and `menus` (the names the message menu and
+the menu of the first conversation add; only without `--view`).
+
+`crates/whinchat-gui/tests/real_main.rs` runs it for the three demo levels, polls, threads, pins,
+the second window and every dialog, and asserts what must be visible and have state: the attach,
+microphone, poll and format buttons, the pin line, the "@ me" badge, the thread entry and the mute
+and mark-unread entries of the menus. It fails when `Messaging.init()` or `Convo.init()` is missing
+in `Main.qml` (no capabilities, no state) and when a dialog is open that `modalOpen` does not know
+(its shortcuts would still run) or that does not close with Esc. The tests skip with a message
+when the machine has no Qt `offscreen` platform or a QML module is missing; set
+`WHINCHAT_SKIP_UI_TESTS=1` to skip them on purpose. They never use a real profile, microphone,
+camera or screen: the demo has synthetic sources only.
 
 ## Keyboard, accessibility and display
 
@@ -1372,6 +1458,48 @@ Rules for QML:
   fixed pixel values for text or for boxes that hold text. Compact view: use
   `Theme.rowHeight`, `Theme.listAvatar`, `Theme.messageGap`, `Theme.bubblePad`.
 - Animations use `Theme.ms(n)` and stop when `Theme.reducedMotion` is true.
+
+## First start and help
+
+- **The flag.** `firstStartDone` is saved in `gui.json`. A new profile has none: no settings file and no
+  account. The core decides at start: a settings file that exists (also a broken one), or any stored
+  account, means done (an account without the key writes it). A file written before the assistant
+  existed has no key and counts as done. The flag is not part of a settings export or import.
+- **The assistant** is `SetupWizard.qml`, opened by `Main.qml` at start when `App.firstStartDone` is
+  false, and by `win.openSetupWizard()` (Settings > General, the help). It covers the window and the
+  window behind rests (`modalOpen`, no Tab, no mouse). The account step uses the sign-in page of the
+  window (`addingAccount`) and the assistant waits until that page is left or a sign-in is done. The
+  privacy step shows the switches as they are and sets nothing by itself. `--demo` never shows it unless
+  `--view wizard[:language|look|privacy|account|notify|done]` asks.
+- **Help.** `HelpDialog.qml`: F1 (rests under a dialog; F1 is refused as the panic key and as the
+  push-to-talk key), the `?` button of the left bar, Settings > General. Content: where to start, the
+  padlocks of messages (`level-*`) and calls (`call-security-*`) in the words of the padlocks, "What's
+  new" (`App.whatsNew()`), links to the shortcut list and the assistant. `--view help`.
+
+## Plain error messages
+
+`core/errinfo.rs` adds to the reason of an error (`errorText`, the `error-*` text) a title for the
+situation, a next step and a technical line, so the many places that set an error stay as they are:
+
+- **Title:** only for `send` (`finish_send`, "Your message was not sent.") and `sign-in`
+  (`sign_in_failed`, "The sign-in did not work."); `State::set_error_during(context, kind)`.
+- **Next step:** `error-next-*` (core.ftl), chosen from the error key; an error whose reason already says
+  what to do (the OpenPGP ones, the Telegram setup ones) has none.
+- **Details:** `error=<code>; during=<situation>; version=<x>`, built from fixed words only: no
+  address, name, token or message text.
+- **Storage:** `error-storage` is set when the settings file or the account store cannot be written
+  (a full disk, a folder that is not writable).
+- **In QML:** `ProblemNotice.qml` is the one component (reason, next step, a "Details" fold, an optional
+  action). `ErrorBar` (`errorText` + `errorInfo`), `ConnectionBanner` (offline and reconnecting) and the
+  problem line of `ProcessSection` (a stopped background program) use it.
+- **Not migrated** (these keep their own text and have no next step or fold): the reasons of the
+  settings import and export (`settings-io-error-*`), the OpenPGP refusals (`pgp-notice-*`,
+  `error-pgp-*`), the sign-in step errors of Telegram, the link preview, translation, summary and model
+  download errors, the calendar sync and call end reasons, the plugin messages, the file transfer
+  reasons (`attach-error-*`), the scheduled-message reasons, and the composer's hint for a stopped
+  background program (`process-composer-hint`). Their reasons are plain already; the next step and the
+  fold can be added by giving their place a `ProblemNotice`.
+- Test: `qml/tests/tst_problem.qml` (component and places), `core/tests/firststart.rs` (the core).
 
 ## `--demo`
 

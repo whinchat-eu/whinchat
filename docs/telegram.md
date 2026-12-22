@@ -149,13 +149,33 @@ Tested against the fake, and offered in `Capabilities` only for that reason:
   waiting for the network). A client that TDLib closed is started again by
   the next call; the database opens without a prompt.
 
+## Calls: a hint only
+
+This program takes no part in Telegram calls: TDLib's call API (`createCall`, `acceptCall`,
+`discardCall`, the key exchange, the call protocol) is not used, the capabilities `call_audio`,
+`call_video`, `call_screen_share` and `call_group` stay off and no call button is shown. The
+backend does tell what TDLib says, as `CallEvent::Notice` (a hint, no call id, nothing to accept or
+decline), so the interface can say "incoming call on Telegram, answer in the Telegram app":
+
+- `updateNewCall` / `updateCall` of an **incoming** call (`is_outgoing` false): pending is
+  *ringing*; exchanging keys or ready is *in progress* (somebody answered, perhaps another device of
+  the account); discarded is *missed* (reason missed) or *ended*; an error ends it. A call that ends
+  without having been shown is no news. Outgoing calls (placed in another Telegram program of the
+  account) say nothing.
+- `messageCall`, the service message a call leaves in the chat: *missed* or *ended*, for an incoming
+  call.
+
+The conversation of a hint is the private chat of the caller (its chat id is the user id). Names are
+cut to 100 characters without control characters; at most 32 calls are remembered. The backend
+never sends `acceptCall` or any other call request (the test checks the recorded requests).
+
 ## What does not work, and why
 
 | | |
 |---|---|
 | Albums, stickers, locations, contacts, polls as files | Shown as a bracketed label only; an album is several messages with one file each. Sending a picture sends it as a file (`disable_content_type_detection`), not as a compressed photo. |
 | Files above 100 MiB | Refused (the contract's ceiling, `MAX_ATTACHMENT_BYTES`), though Telegram takes up to 2 GB. |
-| People search, typing indicator, own presence, link previews, calendar, calls | `Unsupported`, flags off. |
+| People search, typing indicator, own presence, link previews, calendar, calls | `Unsupported`, flags off. A call that rings or ends is only a hint (see "Calls"). |
 | Starting a secret chat | Not offered. Existing secret chats are shown and sent to like others; TDLib handles their keys. |
 | E-mail code, registration, QR confirmation at sign-in | End the sign-in with a clear error. |
 | Test data centers | Never used (`use_test_dc` is false). |

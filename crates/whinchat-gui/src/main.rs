@@ -2,6 +2,8 @@
 
 mod bridge;
 mod core;
+#[cfg(test)]
+mod ui_tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,6 +15,8 @@ use whinchat_backend_corp::CorpFactory;
 use whinchat_backend_matrix::MatrixFactory;
 #[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_selfhosted::TalkFactory;
+#[cfg(all(debug_assertions, feature = "in-process"))]
+use whinchat_backend_teamserver::TeamserverFactory;
 #[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_telegram::TelegramFactory;
 use whinchat_ipc::ProcessBackendFactory;
@@ -26,7 +30,7 @@ use crate::core::{CoreConfig, LocalPaths};
 
 /// The real backends, by id: the one table. A further backend is one more
 /// line here (and one in `registry` of `whinchat-host`).
-const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram"];
+const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram", "teamserver"];
 
 /// The factories of the backends and, by backend id, their supervisors.
 type Registry = (Vec<Arc<dyn BackendFactory>>, Vec<(String, Control)>);
@@ -78,6 +82,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
         Arc::new(TalkFactory::new()),
         Arc::new(MatrixFactory::new()),
         Arc::new(TelegramFactory::new()),
+        Arc::new(TeamserverFactory::new()),
     ]
 }
 
@@ -94,10 +99,12 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
 fn profile_dir() -> core::ProfileDir {
     let talk = TalkFactory::new();
     let matrix = MatrixFactory::new();
+    let teamserver = TeamserverFactory::new();
     Arc::new(move |backend, profile| match backend {
         "corp" if !profile.is_empty() => whinchat_backend_corp::config::profile_dir(profile).ok(),
         "talk" => talk.profile_folder(profile),
         "matrix" => matrix.profile_folder(profile),
+        "teamserver" => teamserver.profile_folder(profile),
         _ => None,
     })
 }
@@ -376,6 +383,7 @@ fn isolated_environment(settings: &std::path::Path) -> Vec<(&'static str, PathBu
 }
 
 fn main() {
+    core::perfmark::mark("main", 0);
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
@@ -434,6 +442,30 @@ fn main() {
     }
     let (factories, controls, initial_store): (Vec<Arc<dyn BackendFactory>>, _, _) = if options.demo
     {
+        // `WHINCHAT_DEMO_CALL=audio|video`: the first demo account rings once, a few seconds
+        // after the start (the synthetic media engine carries the call).
+        match env("WHINCHAT_DEMO_CALL").as_deref() {
+            Some("audio") => core::demo::script_incoming_call(
+                std::time::Duration::from_secs(4),
+                whinchat_protocol::CallKind::Audio,
+            ),
+            Some("video") => core::demo::script_incoming_call(
+                std::time::Duration::from_secs(4),
+                whinchat_protocol::CallKind::Video,
+            ),
+            // A picture of the ring (`--view callRinging`) needs one.
+            _ if options.view.as_deref() == Some("callRinging") => {
+                core::demo::script_incoming_call(
+                    std::time::Duration::from_secs(1),
+                    if core::demo::audio_only_demo() {
+                        whinchat_protocol::CallKind::Audio
+                    } else {
+                        whinchat_protocol::CallKind::Video
+                    },
+                );
+            }
+            _ => {}
+        }
         (
             vec![Arc::new(DemoFactory)],
             Vec::new(),
@@ -511,6 +543,24 @@ fn main() {
             link_previews: Some(link_previews_config(options.demo, &paths)),
             crash_reports: Some(crash_service),
             ai: None,
+            calls: core::calls::CallsConfig {
+                // The demo connects calls through the synthetic engine (no device, no network);
+                // a real run uses the sandboxed program next to this one, if it is there.
+                media: core::calls::MediaMode::for_run(
+                    options.demo,
+                    whinchat_media::client::default_exe(),
+                ),
+                // Real microphones, speakers and cameras only in a real run; the demo and the
+                // fake-audio switch use the synthetic ones (a tone, a test pattern).
+                devices: if options.demo || std::env::var_os("WHINCHAT_FAKE_AUDIO").is_some() {
+                    core::devices::DevicesConfig::default()
+                } else {
+                    core::devices::DevicesConfig {
+                        factory: bridge::devices::qt_factory(),
+                    }
+                },
+                ..core::calls::CallsConfig::default()
+            },
         },
         Arc::new(bridge::notify_change),
     );
@@ -520,11 +570,21 @@ fn main() {
         core.start_calendar_scheduler();
     }
     bridge::install_core(core.clone());
-    if let Some(path) = &options.screenshot {
+    if options.demo && options.view.as_deref() == Some("callList") {
+        let core = core.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            core.calls_seed_demo_log();
+        });
+    }
+    if options.screenshot.is_some() || options.ui_report {
         let (width, height) = options.size.unwrap_or((1040, 680));
         bridge::app::install_screenshot(
             serde_json::json!({
-                "path": path, "open": options.open, "width": width, "height": height,
+                "path": options.screenshot, "open": options.open, "width": width, "height": height,
+                "chatAccount": options.chat.as_ref().map(|c| c.0),
+                "chatConv": options.chat.as_ref().map(|c| c.1.as_str()),
+                "draft": options.draft, "report": options.ui_report,
                 "delay": options.delay.unwrap_or(1500),
                 "signIn": options.sign_in,
                 "area": options.area, "account": options.account, "split": options.split,
@@ -539,6 +599,7 @@ fn main() {
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {
         engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
+        core::perfmark::mark("qml-loaded", 0);
     }
     if let Some(app) = app.as_mut() {
         let code = app.exec();

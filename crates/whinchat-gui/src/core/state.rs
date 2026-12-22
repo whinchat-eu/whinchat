@@ -91,6 +91,8 @@ pub fn stepwise_error_key(kind: ErrorKind) -> &'static str {
 
 /// The text key when an account that exists already is added again.
 pub const ERROR_ACCOUNT_EXISTS: &str = "error-account-exists";
+/// The disk did not take what the program writes (a full disk, a folder that cannot be written).
+pub const ERROR_STORAGE: &str = "error-storage";
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -147,6 +149,9 @@ pub struct Msg {
     pub text: String,
     /// `text` as safe rich text (`markdown.rs`), made once.
     pub html: String,
+    /// `text` without markup (`markdown::strip`), made once with `html`: a list of thousands of
+    /// rows is built again at every change and must not render every text again.
+    pub plain: String,
     pub sent_at_ms: i64,
     pub from_me: bool,
     pub pending: bool,
@@ -164,6 +169,18 @@ pub struct Msg {
     pub convo: ConvoBits,
 }
 
+/// The rich text and the plain text of a message text. The plain text is the one without
+/// mentions (`markdown::strip`); it is the one the renderer made when there are none.
+pub(super) fn html_and_plain(text: &str, mentions: &[Mention]) -> (String, String) {
+    let rendered = markdown::render(text, mentions);
+    let plain = if mentions.is_empty() {
+        rendered.plain
+    } else {
+        markdown::strip(text)
+    };
+    (rendered.html, plain)
+}
+
 impl Msg {
     pub fn from_message(m: &Message) -> Self {
         // Names only (a backend without details) are shown as the text; with
@@ -173,12 +190,13 @@ impl Msg {
         } else {
             m.text.clone()
         };
-        let html = markdown::render(&text, &m.mentions).html;
+        let (html, plain) = html_and_plain(&text, &m.mentions);
         Self {
             id: m.id.0.clone(),
             sender: m.sender.name.clone(),
             sender_id: m.sender.id.as_ref().map_or_default(|i| i.0.clone()),
             html,
+            plain,
             text,
             sent_at_ms: m.sent_at_ms.unwrap_or(0),
             from_me: m.from_me,
@@ -319,6 +337,7 @@ pub struct Applied {
 
 mod actions;
 mod ai_view;
+mod callring;
 mod comfort;
 mod convo;
 pub use convo::ConvoBits;
@@ -374,6 +393,9 @@ pub struct State {
     pub require_quantum_safe: bool,
     pub load_external_on_click: bool,
     pub notification_hide_content: bool,
+    /// What the settings say about hiding the address in calls, with the organisation's value on
+    /// top.
+    pub calls_hide_ip: bool,
     /// Unread counters by conversation key; they outlive list reloads.
     unread: HashMap<String, u32>,
     selected: Option<Selected>,
@@ -409,6 +431,8 @@ pub struct State {
     sso: SsoView,
     /// Fluent key of the shown error (`""` for none), translated when shown.
     error: &'static str,
+    /// What the person was doing when it failed (`errinfo::CONTEXTS`), or `""`.
+    error_ctx: &'static str,
     busy: u32,
     language: String,
     theme: String,
@@ -443,6 +467,7 @@ impl State {
             require_quantum_safe: init.settings.require_quantum_safe,
             load_external_on_click: init.settings.load_external_on_click,
             notification_hide_content: init.settings.notification_hide_content,
+            calls_hide_ip: init.settings.calls_hide_ip,
             unread: HashMap::new(),
             selected: None,
             title: String::new(),
@@ -468,6 +493,7 @@ impl State {
             spaces: SpacesState::default(),
             sso: SsoView::default(),
             error: "",
+            error_ctx: "",
             busy: 0,
             language: init.language.to_string(),
             theme: init.theme.to_string(),
@@ -541,10 +567,33 @@ impl State {
 
     pub fn set_error(&mut self, kind: ErrorKind) {
         self.error = error_key(kind);
+        self.error_ctx = "";
+    }
+
+    /// An error that is told with what the person was doing (`errinfo::CONTEXTS`).
+    pub fn set_error_during(&mut self, context: &'static str, kind: ErrorKind) {
+        self.error = error_key(kind);
+        self.error_ctx = context;
     }
 
     pub fn clear_error(&mut self) {
         self.error = "";
+        self.error_ctx = "";
+        self.error_ctx = "";
+    }
+
+    /// The disk refused (or takes again) the account store or the settings: the banner says so,
+    /// the changes stay in memory and are written with the next save.
+    pub fn set_storage_failed(&mut self, failed: bool) {
+        if failed {
+            self.error = ERROR_STORAGE;
+        } else if self.error == ERROR_STORAGE {
+            self.error = "";
+        }
+    }
+
+    pub fn storage_failed(&self) -> bool {
+        self.error == ERROR_STORAGE
     }
 
     pub fn add_busy(&mut self, delta: i32) {
@@ -1372,10 +1421,12 @@ impl State {
                     })
                 })
         });
+        let (html, plain) = html_and_plain(text, &mentions);
         let msg = Msg {
             id: local_id.clone(),
             sender,
-            html: markdown::render(text, &mentions).html,
+            html,
+            plain,
             text: text.to_string(),
             sent_at_ms: now,
             from_me: true,
@@ -1414,7 +1465,7 @@ impl State {
     /// The backend's answer for a message shown by [`State::begin_send`].
     pub fn finish_send(&mut self, local_id: &str, result: Result<(), ErrorKind>) {
         if let Err(kind) = result {
-            self.set_error(kind);
+            self.set_error_during("send", kind);
         }
         // The echo event may have replaced the local message already.
         let second = self.second.iter_mut().flat_map(|p| p.messages.iter_mut());
@@ -1452,6 +1503,7 @@ impl State {
 
     pub fn sign_in_prompt(&mut self, browser: bool, url: &str, code: Option<&str>) {
         self.error = "";
+        self.error_ctx = "";
         self.sign_in_state = if browser { "browser" } else { "waiting" };
         self.sign_in_url = url.to_string();
         self.sign_in_code = code.unwrap_or_default().to_string();
@@ -1470,6 +1522,7 @@ impl State {
         self.sign_in_state = "step";
         self.sign_in_step = step;
         self.error = error.map_or("", stepwise_error_key);
+        self.error_ctx = "";
         true
     }
 
@@ -1507,7 +1560,7 @@ impl State {
     pub fn sign_in_failed(&mut self, kind: ErrorKind) {
         self.sign_in_reset();
         self.sign_in_state = "failed";
-        self.set_error(kind);
+        self.set_error_during("sign-in", kind);
     }
 
     /// The sign-in worked but the account is already there.
@@ -1515,12 +1568,14 @@ impl State {
         self.sign_in_reset();
         self.sign_in_state = "failed";
         self.error = ERROR_ACCOUNT_EXISTS;
+        self.error_ctx = "";
     }
 
     /// Leaves a `failed` sign-in together with its error text.
     pub fn sign_in_cancel(&mut self) {
         if self.sign_in_state == "failed" {
             self.error = "";
+            self.error_ctx = "";
         }
         self.sign_in_reset();
     }
@@ -1697,9 +1752,10 @@ impl State {
             from_me: m.from_me,
             pending: m.pending,
             failed: m.failed,
-            external_unlocked: self
-                .unlocked
-                .contains(&(conv_key.to_string(), m.id.clone())),
+            external_unlocked: !self.unlocked.is_empty()
+                && self
+                    .unlocked
+                    .contains(&(conv_key.to_string(), m.id.clone())),
             cached: m.cached,
             convo_json: m.convo.json(counts.get(&m.id).copied().unwrap_or(0)),
             ..MsgRow::default()
@@ -1888,6 +1944,10 @@ impl State {
             } else {
                 self.tr(self.error, None)
             },
+            error_info: super::errinfo::info_json(self.error, self.error_ctx, &|k| {
+                self.tr(k, None)
+            }),
+            first_start_done: self.ui.first_start_done,
             language: self.language.clone(),
             theme: self.theme.clone(),
             accent: self.accent.clone(),
@@ -1930,6 +1990,7 @@ impl State {
             require_quantum_safe: self.require_quantum_safe,
             load_external_on_click: self.load_external_on_click,
             notification_hide_content: self.notification_hide_content,
+            calls_hide_ip: self.calls_hide_ip,
             data_sheet_account: self.sheet_account.clone(),
             backup_json: self.extra.backup_json.clone(),
             placeholders_json: self.placeholders_json(),

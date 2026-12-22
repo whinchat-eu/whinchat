@@ -77,8 +77,9 @@ first log line is `SandboxReport::summary()`. The interface does not show it yet
 
 | Profile | Files read-write | Files read-only | TCP connect | Calls |
 |---|---|---|---|---|
-| `corp`, `talk`, `telegram` (and `matrix`: they take the common host list; Telegram has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
+| `corp`, `talk`, `telegram` (and `matrix` and `teamserver`: they take the common host list; Telegram has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
 | `decoder` | none | none | none, no bind | 12 |
+| `media` (`whinchat-media`) | none | none | none, no bind, no socket call at all | decoder's 12 plus `ppoll`, `clock_gettime`, `gettid` (and `poll` on x86-64) |
 
 The ports are ports, not hosts: Landlock cannot filter by host (see the next
 section). 53 is there for the resolver's TCP fallback. A new backend gets its
@@ -227,6 +228,16 @@ The lists depend on the C library and the Rust standard library. A new glibc
 that uses a call nobody has seen ends the host with `SIGSYS` (the supervisor
 logs "the host ended: signal: 31 (SIGSYS)"). To find it, run the failing case
 under the tracer in log mode and add the call (the tracer marks it with `*`).
+
+## The media process
+
+`whinchat-media` is the WebRTC side of calls (`docs/calls-architecture.md`). It uses the decoder's recipe:
+no file and no network right, seccomp kill on anything else, `RLIMIT_AS` 2 GiB, 16 descriptors,
+non-dumpable. It opens **no sockets**: the interface process owns them, checks every one against the
+proxy and deny rules, and passes opaque datagrams over the pipe, so the process's list has no
+`socket`, `connect`, `bind`, `openat`, `execve`, `clone` or `ptrace`. Landlock does not filter UDP on
+kernels up to ABI 8, which is why seccomp is what enforces this. The tests start the real program
+under the real sandbox and read `Seccomp: 2` and `NoNewPrivs: 1` from `/proc`.
 
 ## The decoder process
 

@@ -108,6 +108,12 @@ compatible with GPL-3.0-or-later (the full list with licences is checked by
   for platforms without a system store; not compiled on Linux)
 - for tests only: `rcgen` (MIT OR Apache-2.0)
 
+## Talk calls (Rust crates)
+
+The signaling WebSocket of the Nextcloud Talk backend uses `tokio-tungstenite` and
+`tungstenite` (both MIT) and `tokio-rustls` (MIT OR Apache-2.0, listed above); all were already
+in the dependency tree for other parts. `cargo deny check` passes.
+
 ## Organisation settings (Rust crates)
 
 The policy files, the own certificate authorities, the proxy settings and the support
@@ -152,6 +158,8 @@ The encrypted message cache uses these crates, all permissive licences (checked 
 - `hkdf` (MIT OR Apache-2.0) with `hmac`, `sha2` and `chacha20poly1305` (above): the encrypted
   settings file, age v1 passphrase mode written in `core/agefile.rs` (`docs/backup.md`); scrypt is
   written on top of `pbkdf2`, no further package
+- `qrcode` (MIT OR Apache-2.0, no dependencies): the QR code of a key fingerprint
+  (`core/pgp/qr.rs`, `docs/keys-and-trust.md`); it only draws, there is no camera or decoder code
 - `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
   backends use): the data key is kept in the system keyring
 
@@ -188,9 +196,60 @@ the permissive alternative named here is the one used:
 - `html5ever` (MIT OR Apache-2.0) with `markup5ever` and its helpers: the HTML
   tokenizer for link previews, in the decoder process only
 - `rusty-opus` (BSD-3-Clause): the Opus codec (decoder and encoder) of voice messages, in the
-  decoder process only; a pure Rust implementation of RFC 6716, no dependencies. See
+  decoder process, and of call audio, in the media process; a pure Rust implementation of RFC 6716, no dependencies. See
   `docs/media.md` for why it was chosen and what to know about it.
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
+
+## Media process: WebRTC engine (Rust crates)
+
+`whinchat-media` (the sandboxed program that carries calls) uses these crates (the full list with
+licences is checked by `cargo deny check` against `deny.toml`). All are permissive and compatible
+with GPL-3.0-or-later; where a crate offers a choice, the permissive alternative named here is the
+one used. There is no C code in this tree; the C library `aws-lc-sys` that str0m's default crypto
+crate would bring is deliberately not used (see `docs/calls-architecture.md`).
+
+- `str0m` and `str0m-proto` (MIT OR Apache-2.0): the sans-IO WebRTC engine (ICE, DTLS-SRTP, RTP,
+  RTCP, SDP); `dimpl` (MIT OR Apache-2.0): its DTLS implementation; `sctp-proto` (MIT OR
+  Apache-2.0): data channel transport; `is`, `combine` (MIT), `crc` and `crc-catalog` (MIT OR
+  Apache-2.0), `ccm` and `nom` 8 (MIT): their helpers
+- the cryptography under them, from RustCrypto: `aes-gcm` 0.11, `ghash`, `polyval`, `ccm`, `p256`,
+  `p384`, `ecdsa`, `elliptic-curve`, `primeorder`, `primefield`, `ff`, `group`, `wnaf`, `rfc6979`,
+  `sec1`, `crypto-bigint` 0.7, `pem-rfc7468`, `x509-cert`, `der_derive`, `flagset` (Apache-2.0 OR
+  MIT; `flagset` Apache-2.0), plus `hmac`, `sha1`, `sha2`, `aes` and `ctr` as before
+- `rand` 0.9 and `rand_chacha` 0.9 (MIT OR Apache-2.0), `getrandom` 0.3 and 0.4 (MIT OR
+  Apache-2.0), `r-efi` (MIT OR Apache-2.0; the LGPL alternative is not used), `wasip2` and
+  `wit-bindgen` (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; WebAssembly targets only,
+  not built on Linux): helpers of the above
+- `rusty-opus` (BSD-3-Clause): the Opus codec of call audio, see above
+
+Taken over into the source tree: the glue between str0m and RustCrypto (SRTP AES-CM and AES-GCM
+ciphers, SHA-1 and SHA-256 hashes and the DTLS crypto interface) in
+`crates/whinchat-media/src/crypto/`, adapted from the crate `str0m-rust-crypto` of the str0m project
+(Copyright (c) the str0m authors; MIT OR Apache-2.0; the MIT alternative is the one used). The
+certificate generator in the same directory is our own.
+
+## Devices of calls (Rust crates, interface process)
+
+- `nnnoiseless` (BSD-3-Clause): RNNoise, ported to Rust, with its model weights (BSD-3-Clause):
+  noise suppression of the microphone signal. Pure Rust, no C build. Its helpers: `easyfft` (MIT
+  OR Apache-2.0), `array-init`, `generic_singleton`, `anymap3` (MIT OR Apache-2.0).
+- `realfft` (MIT) and `rustfft` (MIT OR Apache-2.0) with `primal-check`, `strength_reduce`,
+  `transpose` (MIT OR Apache-2.0): the FFT of the echo canceller (and of RNNoise).
+
+## STUN and TURN client (`whinchat-stun`)
+
+The crate is our own code (RFC 8489 and RFC 8656, sans-IO). It uses `hmac`, `sha1`, `md-5`
+(the key derivation of the long-term credential, as the RFC prescribes), `crc32fast` (MIT OR
+Apache-2.0) and `getrandom` (MIT OR Apache-2.0), all in the tree already for other reasons.
+
+## Qt and the system libraries behind calls (not bundled)
+
+The interface links Qt 6 (Quick, Quick Controls, Svg, WebEngine Quick and Multimedia) dynamically
+(LGPL-3.0, compatible with GPL-3.0-or-later). Qt Multimedia loads its backend (FFmpeg or
+GStreamer, LGPL/GPL as the distribution builds it) and the sound server (PulseAudio or PipeWire)
+at run time from the distribution or from the Flatpak runtime. Whinchat ships none of them in
+any package; the Arch package depends on `qt6-multimedia`, the Flatpak uses
+`org.kde.Platform//6.11`, which has Qt Multimedia and both backends.
 
 ## Plugin runtime (Rust crates, EXPERIMENTAL feature)
 
@@ -233,6 +292,15 @@ https://github.com/matrix-org/matrix-rust-sdk
 The integration tests run Synapse (AGPL-3.0, image `matrixdotorg/synapse`) in a
 container on the developer's machine. It is a test fixture: it is not linked,
 copied or shipped.
+
+## Mattermost test instance
+
+`whinchat-backend-teamserver` speaks the documented REST API v4 and WebSocket of Mattermost with
+ordinary crates already in the build (reqwest, rustls, tokio-tungstenite); it links no Mattermost
+code. The integration tests run Mattermost Team Edition (image
+`docker.io/mattermost/mattermost-team-edition`, AGPL-3.0 for the server, MIT for the parts that are
+meant for reuse) and PostgreSQL (image `docker.io/library/postgres`, PostgreSQL licence) in
+containers on the developer's machine. They are test fixtures: not linked, copied or shipped.
 
 ## Phosphor Icons
 

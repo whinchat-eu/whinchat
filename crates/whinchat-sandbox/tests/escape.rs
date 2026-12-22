@@ -83,7 +83,7 @@ impl World {
             std::fs::write(base.join("topdir/x.txt"), "synthetic x").unwrap();
             // The folders of the other backends: each has a profile of the same name
             // and another one, a file of the old layout next to them.
-            for backend in ["talk", "matrix", "telegram"] {
+            for backend in ["talk", "matrix", "telegram", "teamserver"] {
                 for (p, f, text) in [
                     ("mine", "own.txt", "synthetic mine"),
                     ("other", "secret.txt", "synthetic other account"),
@@ -667,6 +667,7 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
         ("talk", "talk"),
         ("matrix", "matrix"),
         ("telegram", "telegram"),
+        ("teamserver", "teamserver"),
     ] {
         w.backend = backend;
         w.profile = "mine".into();
@@ -702,6 +703,7 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
             ("talk", "talk"),
             ("matrix", "matrix"),
             ("telegram", "telegram"),
+            ("teamserver", "teamserver"),
         ] {
             if other_backend == backend {
                 continue;
@@ -740,7 +742,14 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
         w.host("read", &p(rel)).denied(libc::EACCES);
         w.host("write", &p(rel)).denied(libc::EACCES);
     }
-    for rel in ["profiles/other", "profiles", "talk", "matrix", "telegram"] {
+    for rel in [
+        "profiles/other",
+        "profiles",
+        "talk",
+        "matrix",
+        "telegram",
+        "teamserver",
+    ] {
         w.host("list", &p(rel)).denied(libc::EACCES);
     }
     // A new top-level entry would need rights on the base folder, which holds
@@ -750,7 +759,7 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
 
     // The backends without a first account get nothing for an empty profile name
     // (this is not a way to ask for the base folder).
-    for backend in ["talk", "matrix", "telegram"] {
+    for backend in ["talk", "matrix", "telegram", "teamserver"] {
         w.backend = backend;
         for rel in ["top.txt", "topdir/x.txt", "talk/other/secret.txt"] {
             w.host("read", &p(rel)).denied(libc::EACCES);
@@ -765,6 +774,7 @@ fn an_account_cannot_reach_the_folders_of_the_others() {
         ("talk", "talk"),
         ("matrix", "matrix"),
         ("telegram", "telegram"),
+        ("teamserver", "teamserver"),
     ] {
         w.backend = backend;
         w.host("list", &p(own_rel)).allowed();

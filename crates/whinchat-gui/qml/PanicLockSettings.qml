@@ -12,6 +12,8 @@ ColumnLayout {
     property bool capturing: false
     // The combination that was refused last (it belongs to a shortcut of the app).
     property string refused: ""
+    // The refused combination is the push-to-talk key of the calls, not one the app uses.
+    property bool refusedPtt: false
 
     spacing: Theme.s3
     function closePopups() {
@@ -95,6 +97,13 @@ ColumnLayout {
                 (m & Qt.AltModifier) !== 0, (m & Qt.ShiftModifier) !== 0, (m & Qt.MetaModifier) !== 0)
             if (PanicKeys.isReserved(s)) {
                 root.refused = s
+                root.refusedPtt = false
+                return
+            }
+            // The key that is held to talk in a call (settings, Calls) would lock instead.
+            if (s !== "" && CallDevices.pushToTalk && s === CallDevices.pttKey) {
+                root.refused = s
+                root.refusedPtt = true
                 return
             }
             if (s !== "") {
@@ -105,10 +114,19 @@ ColumnLayout {
             }
         }
     }
+    // A stored combination that the app uses itself: said every time, never changed on its own.
+    Txt {
+        objectName: "shortcutConflict"
+        visible: PanicKeys.isReserved(root.view.panicShortcut || "")
+        text: App.trArgs("lock-shortcut-conflict", JSON.stringify({ keys: root.view.panicShortcut || "" }), App.revision)
+        color: Theme.danger
+        Layout.fillWidth: true
+        Accessible.role: Accessible.AlertMessage
+    }
     Txt {
         objectName: "shortcutRefused"
         visible: root.refused !== ""
-        text: App.trArgs("lock-shortcut-reserved", JSON.stringify({ keys: root.refused }), App.revision)
+        text: App.trArgs(root.refusedPtt ? "lock-shortcut-ptt" : "lock-shortcut-reserved", JSON.stringify({ keys: root.refused }), App.revision)
         color: Theme.danger
         Layout.fillWidth: true
         Accessible.role: Accessible.AlertMessage

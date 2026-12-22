@@ -23,6 +23,8 @@ use whinchat_protocol::{
 mod ai;
 mod backupenc;
 mod calendar;
+mod calls;
+pub(in crate::core) mod calls_net;
 mod comfort;
 mod contactbook;
 mod convo;
@@ -229,6 +231,8 @@ struct Inner {
     win: windows::WinHub,
     /// The "@ me" list, pins, threads and polls.
     convo: convo::Convo,
+    /// Voice and video calls: the book of calls and the actor that moves them.
+    calls: calls::CallsHub,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -342,10 +346,21 @@ impl Inner {
                 return;
             }
             let data = inner.read(State::store_data);
-            if data.save(&path).is_err() {
+            let saved = data.save(&path);
+            if saved.is_err() {
                 tracing::warn!("the account store could not be written");
+                inner.update(|s| s.set_error_key("error-storage"));
             }
+            inner.note_storage(saved.is_ok());
         });
+    }
+
+    /// Tells the interface that the disk refused what was written, or takes it again. Nothing
+    /// changes (and nobody is notified) while the answer stays the same.
+    fn note_storage(&self, ok: bool) {
+        if self.read(State::storage_failed) == ok {
+            self.update(|s| s.set_storage_failed(!ok));
+        }
     }
 
     fn append_traffic(self: &Arc<Self>, entry: TrafficEntry) {
@@ -360,6 +375,7 @@ impl Inner {
             }
             if traffic::append(&path, &entry).is_err() {
                 tracing::warn!("the traffic log could not be written");
+                inner.note_storage(false);
             }
         });
     }
@@ -396,19 +412,24 @@ impl Inner {
             }
             // Hold the lock while writing, so the last write has the last value.
             let saved = lock(&inner.saved);
-            if saved.save(&path).is_err() {
+            let written = saved.save(&path);
+            drop(saved);
+            if written.is_err() {
                 tracing::warn!("the settings file could not be written");
+                inner.update(|s| s.set_error_key("error-storage"));
             }
+            inner.note_storage(written.is_ok());
         });
     }
 
     /// Stores a change of a global switch, in the state and in the file.
     fn save_switches(self: &Arc<Self>) {
-        let (q, e, n) = self.read(|s| {
+        let (q, e, n, h) = self.read(|s| {
             (
                 s.require_quantum_safe,
                 s.load_external_on_click,
                 s.notification_hide_content,
+                s.calls_hide_ip,
             )
         });
         // A setting the organisation fixes is not written: the file keeps the person's choice.
@@ -422,6 +443,9 @@ impl Inner {
             }
             if p.forced("notification_hide_content").is_none() {
                 f.notification_hide_content = n;
+            }
+            if p.forced("calls_hide_ip").is_none() {
+                f.calls_hide_ip = h;
             }
         });
     }
@@ -782,6 +806,7 @@ impl Inner {
                 }
                 inner.cache_event(&k, &event);
                 inner.convo_pins_event(&k, &event);
+                inner.calls_event(&k, &event);
                 // Read elsewhere: the notification of that conversation goes.
                 if let Event::Unread {
                     conversation,
@@ -1315,10 +1340,15 @@ impl Inner {
             // the person changed since, like the import itself does.
             let current = lock(&inner.saved).clone();
             let settings = Settings {
+                ui: ui::Ui {
+                    first_start_done: current.ui.first_start_done,
+                    ..backup.settings.ui.clone()
+                },
                 alarm: current.alarm.clone(),
                 focus: current.focus.clone(),
                 comfort: current.comfort.clone(),
                 windows: current.windows.clone(),
+                calls: current.calls.clone(),
                 ..backup.settings.clone()
             };
             match inner.commit(settings, target, None).await {
@@ -2096,6 +2126,7 @@ impl Inner {
                     inner.quick_forget_account(&key);
                     inner.comfort_forget_account(&key);
                     inner.convo_forget_account(&key);
+                    inner.calls_forget_account(&key);
                     inner.sched_account_gone(&key);
                     inner.windows_forget_account(&key);
                     inner.update(|s| s.forget_thumbs(&key));
@@ -2214,6 +2245,7 @@ impl Inner {
                     io.reset_link_previews();
                     io.reset_crash_reports();
                     io.windows_wipe();
+                    io.calls_wipe();
                     io.update(|s| {
                         s.reset(&shown);
                         if wiped.is_err() {
@@ -2403,6 +2435,10 @@ impl Inner {
                 self.update(|s| s.notification_hide_content = on);
                 self.save_switches();
             }
+            Command::SetCallsHideIp(on) => {
+                self.update(|s| s.calls_hide_ip = on);
+                self.save_switches();
+            }
             Command::SetLanguage(code) => {
                 if settings::valid_language(&code) {
                     self.update(|s| s.set_language(&code));
@@ -2478,6 +2514,7 @@ impl Inner {
             Command::Quick(c) => self.quick_command(c),
             Command::Comfort(c) => self.comfort_command(c),
             Command::Convo(c) => self.convo_command(c),
+            Command::Call(c) => self.calls_command(c),
             Command::Sched(c) => self.sched_command(c),
             Command::Rules(c) => self.rules_command(c),
             Command::Ai(c) => self.ai_command(c),
@@ -2530,10 +2567,24 @@ impl Core {
         let settings_path = config.paths.settings.clone();
         let paths = config.paths;
         let convo = convo::Convo::new(&paths.drafts);
-        let saved = paths.settings.as_deref().map_or_else(
+        let stored = config.initial_store.unwrap_or_else(|| {
+            paths
+                .store
+                .as_deref()
+                .map_or_else(StoreData::default, StoreData::load)
+        });
+        let mut saved = paths.settings.as_deref().map_or_else(
             || Settings::defaults(lang_env.as_deref()),
             |p| Settings::load(p, lang_env.as_deref()),
         );
+        // A profile that has an account is not new, whatever its settings say: no first-start
+        // wizard for it (the flag is kept, so the wizard never comes later).
+        if !saved.ui.first_start_done && !stored.accounts.is_empty() {
+            saved.ui.first_start_done = true;
+            if let Some(p) = settings_path.as_deref() {
+                let _ = saved.save(p);
+            }
+        }
         let language = config
             .language_override
             .filter(|l| settings::valid_language(l))
@@ -2561,12 +2612,6 @@ impl Core {
         };
         // What the organisation fixes replaces the saved choice (the file keeps the choice).
         let shown = policy::shown(&config.policy, &shown);
-        let stored = config.initial_store.unwrap_or_else(|| {
-            paths
-                .store
-                .as_deref()
-                .map_or_else(StoreData::default, StoreData::load)
-        });
         let log = paths
             .traffic
             .as_deref()
@@ -2610,6 +2655,7 @@ impl Core {
             paths.quick.clone(),
             keys.clone(),
         ));
+        let pgp_demo = config.pgp.is_none();
         let pgp = super::pgp::Pgp::new(
             rt.clone(),
             super::pgp::path_beside(&paths.drafts),
@@ -2617,6 +2663,9 @@ impl Core {
             config.pgp.unwrap_or_else(super::pgp::Wiring::none),
             on_change.clone(),
         );
+        if pgp_demo {
+            pgp.allow_demo();
+        }
         state.set_pgp(pgp.clone());
         let sched_keys = keys.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));
@@ -2650,6 +2699,19 @@ impl Core {
                 on_change.clone(),
             ))
         });
+        // The devices of calls (docs/device-privacy.md): choices beside the settings file.
+        let devices = super::devices::DeviceHost::new(
+            config.calls.devices.factory.clone(),
+            settings_path
+                .as_deref()
+                .and_then(|p| p.parent())
+                .map(|d| d.join("devices.json")),
+            on_change.clone(),
+        );
+        devices.set_policy(
+            config.policy.calls_allowed(),
+            config.policy.call_video_allowed(),
+        );
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
@@ -2703,7 +2765,9 @@ impl Core {
                 saved_for_focus.windows.open_list(),
             ),
             convo,
+            calls: calls::CallsHub::new(config.calls, devices),
         });
+        inner.calls_start_actor();
         let traffic = Arc::downgrade(&inner);
         inner
             .pgp
@@ -2897,6 +2961,7 @@ impl Core {
 
     /// Writes what is pending (the message cache); call when the program ends.
     pub fn shutdown(&self) {
+        self.inner.calls_hang_up_for_exit();
         self.inner.drafts.flush();
         self.inner.contacts.flush();
         self.inner.quick.store.flush();
@@ -2958,6 +3023,45 @@ impl Core {
     #[cfg(test)]
     pub fn focus_tick(&self) {
         self.inner.focus_tick();
+    }
+
+    /// Ends every call at once (the lock screen and the panic shortcut use this; `why` is what
+    /// the log says).
+    #[cfg(test)]
+    pub fn end_all_calls(&self, why: whinchat_protocol::Block) {
+        self.inner.calls_end_all(why);
+    }
+
+    /// The host of the devices of calls: lists, choices, the settings test, push-to-talk.
+    pub fn call_devices(&self) -> std::sync::Arc<super::devices::DeviceHost> {
+        self.inner.calls.devices.clone()
+    }
+
+    /// What the calls look like now: the calls that exist and the log.
+    pub fn calls_view(&self) -> super::CallsView {
+        self.inner.calls_view()
+    }
+
+    /// Test hook: an event as the media process would send it.
+    #[cfg(test)]
+    pub fn calls_inject_media(&self, event: whinchat_media::proto::Event) {
+        self.inner.calls_inject_media(event);
+    }
+
+    /// Fills the call log with a few synthetic lines (the demo's `--view callList`).
+    pub fn calls_seed_demo_log(&self) {
+        self.inner.calls_seed_demo_log();
+    }
+
+    /// `direct`, `group` or `""`: whether a conversation can be called, and as what.
+    pub fn call_conversation_kind(&self, account: &str, conversation: &str) -> &'static str {
+        self.inner
+            .read(|s| s.call_conversation_kind(account, conversation))
+    }
+
+    /// The newest remote picture of a call as a `data:image/bmp` URL (`""` for none).
+    pub fn call_frame_url(&self, account: &str, call: &str) -> String {
+        self.inner.calls_frame_url(account, call)
     }
 
     /// What the `Convo` singleton shows.

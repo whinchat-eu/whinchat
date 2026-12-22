@@ -31,10 +31,15 @@ whinchat-protocol = { path = "../crates/whinchat-protocol" }
 whinchat-ipc = { path = "../crates/whinchat-ipc" }
 whinchat-backend-corp = { path = "../crates/whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../crates/whinchat-backend-selfhosted" }
+whinchat-backend-teamserver = { path = "../crates/whinchat-backend-teamserver" }
 whinchat-plugins = { path = "../crates/whinchat-plugins" }
 whinchat-plugin-host = { path = "../crates/whinchat-plugin-host" }
 whinchat-plugin-net = { path = "../crates/whinchat-plugin-net" }
 whinchat-decoder = { path = "../crates/whinchat-decoder" }
+# The media process: its pipe protocol, the SDP and candidate validator and the engine itself (no client, no tokio).
+whinchat-media = { path = "../crates/whinchat-media", default-features = false, features = ["webrtc"] }
+# The STUN and TURN client of the call pump: its parser and state machine.
+whinchat-stun = { path = "../crates/whinchat-stun" }
 whinchat-crashreport = { path = "../crates/whinchat-crashreport" }
 whinchat-ai = { path = "../crates/whinchat-ai" }
 whinchat-translate = { path = "../crates/whinchat-translate" }
@@ -131,6 +136,13 @@ bench = false
 [[bin]]
 name = "talk_json"
 path = "fuzz_targets/talk_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "talk_signaling"
+path = "fuzz_targets/talk_signaling.rs"
 test = false
 doc = false
 bench = false
@@ -297,8 +309,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "matrix_call_events"
+path = "fuzz_targets/matrix_call_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "matrix_events"
 path = "fuzz_targets/matrix_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mm_events"
+path = "fuzz_targets/mm_events.rs"
 test = false
 doc = false
 bench = false
@@ -474,6 +500,41 @@ bench = false
 [[bin]]
 name = "richtext_parse"
 path = "fuzz_targets/richtext_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_ipc"
+path = "fuzz_targets/media_ipc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_sdp"
+path = "fuzz_targets/media_sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media_net_recv"
+path = "fuzz_targets/media_net_recv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stun_turn_parse"
+path = "fuzz_targets/stun_turn_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "key_import"
+path = "fuzz_targets/key_import.rs"
 test = false
 doc = false
 bench = false

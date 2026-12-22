@@ -251,6 +251,10 @@ impl Inner {
         if self.privlock.locked.swap(true, Ordering::SeqCst) {
             return;
         }
+        // Devices first and synchronously: no microphone, camera or screen stays open for the
+        // length of a lock. The calls themselves end through the actor right after.
+        self.calls.devices.lock_down();
+        self.calls_end_all(whinchat_protocol::Block::Privacy);
         // Step one: nothing decrypted is reachable from here on.
         if let Some(w) = &self.cache {
             w.cache.set_locked(true);
@@ -259,6 +263,7 @@ impl Inner {
         lock(&self.privlock.resume).open = open;
         lock(&self.privlock.texts).unlock = "";
         self.notify_withdraw_all();
+        self.calls_end_all(whinchat_protocol::Block::Privacy);
         self.priv_changed();
         // Step two: the keys and the rest.
         let prefs = lock(&self.privlock.prefs).clone();
@@ -362,6 +367,7 @@ impl Inner {
             None => {}
         }
         self.privlock.locked.store(false, Ordering::SeqCst);
+        self.calls.devices.unlock();
         for key in resume.disconnected {
             let inner = self.clone();
             self.spawn(async move { inner.connect(&key).await });

@@ -27,23 +27,33 @@ use super::traffic::TrafficLog;
 use super::{BackendInfo, Command, Core, CoreConfig, LocalPaths, Password, Snapshot};
 
 mod ai;
+mod bughunt;
 mod cache;
 mod calendar;
 mod calendar_edit;
+mod calls;
+mod callsnet;
+mod callui;
 mod capsrefresh;
 mod comfort;
 mod convo;
+mod devices;
+mod e2e_calls;
+mod fault;
+mod firststart;
 mod focus;
 mod keys;
 mod media;
 mod messaging;
 mod notify;
+mod perf;
 mod policy;
 mod privlock;
 mod process;
 mod quick;
 mod rules;
 mod sched;
+mod screen;
 mod searchwho;
 mod settingsage;
 mod settingsio;
@@ -99,6 +109,10 @@ fn all_caps() -> Capabilities {
     Capabilities {
         calendar: true,
         calls: true,
+        call_audio: true,
+        call_video: true,
+        call_screen_share: true,
+        call_reoffer: true,
         reactions: true,
         attachments: true,
         read_receipts: true,
@@ -915,6 +929,17 @@ struct Fake {
     space_rooms: Mutex<Vec<whinchat_protocol::SpaceRoom>>,
     sso_options: Mutex<whinchat_protocol::SsoOptions>,
     sso_redirect: Mutex<Option<String>>,
+    /// What the call methods answer: the count of calls made, what `send_call_signal` was given,
+    /// and the error they fail with instead.
+    call_seq: Mutex<u32>,
+    signals_out: Mutex<Vec<whinchat_protocol::CallSignal>>,
+    /// The same signals with the participant they were sent for.
+    signals_peers: Mutex<Vec<(String, whinchat_protocol::CallSignal)>>,
+    /// While set, `send_call_signal` refuses every offer after the first one of the call.
+    refuse_reoffer: std::sync::atomic::AtomicBool,
+    /// What `call_ice_servers` answers (default: one STUN server).
+    ice: Mutex<Vec<whinchat_protocol::IceServer>>,
+    call_error: Mutex<Option<ErrorKind>>,
     caps: Mutex<Capabilities>,
     /// Plays a backend behind IPC: the capabilities it reports until `refresh_capabilities` is
     /// called (`Capabilities::default()` before the handshake). `None` answers `caps` live.
@@ -1001,6 +1026,16 @@ impl Fake {
             space_rooms: Mutex::new(Vec::new()),
             sso_options: Mutex::new(whinchat_protocol::SsoOptions::default()),
             sso_redirect: Mutex::new(None),
+            call_seq: Mutex::new(0),
+            signals_out: Mutex::new(Vec::new()),
+            signals_peers: Mutex::new(Vec::new()),
+            refuse_reoffer: std::sync::atomic::AtomicBool::new(false),
+            ice: Mutex::new(vec![whinchat_protocol::IceServer {
+                urls: vec!["stun:stun.example.invalid:3478".into()],
+                username: None,
+                credential: None,
+            }]),
+            call_error: Mutex::new(None),
             caps: Mutex::new(all_caps()),
             caps_snapshot: Mutex::new(None),
             security: Mutex::new(HashMap::from([(None, info(true, false, false))])),
@@ -1834,6 +1869,104 @@ impl Backend for Fake {
             self.log(format!("set_presence {presence:?}"));
             *self.presence.lock().unwrap() = presence.unwrap_or(Presence::Available);
             Ok(())
+        })
+    }
+    fn start_call<'a>(
+        &'a self,
+        _: &'a AccountId,
+        conversation: &'a ConversationId,
+        kind: whinchat_protocol::CallKind,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CallInfo>> {
+        Box::pin(async move {
+            self.log(format!("start_call {conversation} {kind:?}"));
+            if let Some(k) = *self.call_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
+            let n = {
+                let mut seq = self.call_seq.lock().unwrap();
+                *seq += 1;
+                *seq
+            };
+            Ok(whinchat_protocol::CallInfo {
+                id: whinchat_protocol::CallId(format!("out-{n}")),
+                conversation: conversation.clone(),
+                direction: whinchat_protocol::CallDirection::Outgoing,
+                kind,
+                peer: "Peer".into(),
+                group: false,
+                security: whinchat_protocol::CallSecurity::None,
+            })
+        })
+    }
+    fn accept_call<'a>(
+        &'a self,
+        _: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+        kind: whinchat_protocol::CallKind,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("accept_call {call} {kind:?}"));
+            match *self.call_error.lock().unwrap() {
+                Some(k) => Err(Error::new(k, "x")),
+                None => Ok(()),
+            }
+        })
+    }
+    fn decline_call<'a>(
+        &'a self,
+        _: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("decline_call {call}"));
+            Ok(())
+        })
+    }
+    fn hangup<'a>(
+        &'a self,
+        _: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("hangup {call}"));
+            Ok(())
+        })
+    }
+    fn send_call_signal<'a>(
+        &'a self,
+        _: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+        peer: &'a str,
+        signal: &'a whinchat_protocol::CallSignal,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.log(format!("send_call_signal {call} peer={peer:?}"));
+            if self.refuse_reoffer.load(Ordering::SeqCst)
+                && matches!(signal, whinchat_protocol::CallSignal::Offer(_))
+                && self
+                    .signals_out
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|s| matches!(s, whinchat_protocol::CallSignal::Offer(_)))
+            {
+                return Err(Error::new(ErrorKind::InvalidInput, "no second offer"));
+            }
+            self.signals_out.lock().unwrap().push(signal.clone());
+            self.signals_peers
+                .lock()
+                .unwrap()
+                .push((peer.to_string(), signal.clone()));
+            Ok(())
+        })
+    }
+    fn call_ice_servers<'a>(
+        &'a self,
+        _: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::IceServer>>> {
+        Box::pin(async move {
+            self.log("call_ice_servers");
+            Ok(self.ice.lock().unwrap().clone())
         })
     }
     fn events<'a>(&'a self, _: &'a AccountId) -> BoxFuture<'a, Result<BoxStream<'static, Event>>> {
@@ -2857,6 +2990,9 @@ async fn a_sign_in_that_needs_a_server_asks_for_one() {
     assert!(BackendInfo::of("talk").needs_server && BackendInfo::of("talk").kinds.is_empty());
     let m = BackendInfo::of("matrix");
     assert!(m.needs_server && m.needs_password && m.kinds.is_empty());
+    // Mattermost takes the same form: a server, a user and a password (or a token).
+    let t = BackendInfo::of("teamserver");
+    assert!(t.needs_server && t.needs_password && t.kinds.is_empty() && !t.stepwise);
     assert!(!BackendInfo::of("talk").needs_password && !BackendInfo::of("corp").needs_password);
 }
 

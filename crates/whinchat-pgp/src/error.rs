@@ -37,6 +37,8 @@ pub enum Error {
     Revoked(String),
     /// The recipient's key cannot encrypt.
     NoEncryptionKey(String),
+    /// The recipient's key is blocked by the person.
+    Blocked(String),
     /// A different key was seen for this address and waits for the person.
     KeyChangePending(String),
     /// The own key cannot sign.
@@ -49,6 +51,8 @@ pub enum Error {
     Token(String),
     /// The message is not text (binary literal data) or not valid UTF-8.
     NotText,
+    /// A passphrase that is too short for a new key or a backup.
+    WeakPassphrase,
     /// Anything else; no detail on purpose.
     Failed,
 }
@@ -68,12 +72,14 @@ impl fmt::Display for Error {
             Self::Expired(_) => f.write_str("key expired"),
             Self::Revoked(_) => f.write_str("key revoked"),
             Self::NoEncryptionKey(_) => f.write_str("no encryption key"),
+            Self::Blocked(_) => f.write_str("key blocked"),
             Self::KeyChangePending(_) => f.write_str("key change waits for confirmation"),
             Self::NoSigningKey(_) => f.write_str("no signing key"),
             Self::UnknownOwnKey(_) => f.write_str("unknown own key"),
             Self::NeedSecret(..) => f.write_str("secret needed"),
             Self::Token(_) => f.write_str("token operation failed"),
             Self::NotText => f.write_str("not text"),
+            Self::WeakPassphrase => f.write_str("passphrase too short"),
             Self::Failed => f.write_str("failed"),
         }
     }

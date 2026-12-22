@@ -33,6 +33,19 @@ struct Doc {
     msg: CachedMsg,
 }
 
+/// What the memory holds is bounded in bytes too, not only in messages: one message may be 64 KiB.
+pub const DEFAULT_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// What a message costs in memory, roughly: its strings, about as many bytes again for the words
+/// of the index, and the bookkeeping.
+fn cost(m: &CachedMsg) -> usize {
+    200 + m.id.len()
+        + m.conv.len()
+        + m.sender.len()
+        + 2 * m.text.len()
+        + m.attachments.iter().map(String::len).sum::<usize>()
+}
+
 impl Drop for Doc {
     /// The text of a removed message does not stay behind in freed memory.
     fn drop(&mut self) {
@@ -200,6 +213,9 @@ pub struct Index {
     /// The writers, by account and key: for the person picker of the search.
     people: HashMap<(u16, String), PersonStat>,
     live: usize,
+    /// The estimated bytes of the messages held (`cost`).
+    bytes: usize,
+    max_bytes: usize,
     /// Removed documents whose numbers may still be in the posting lists.
     stale: usize,
     max_docs: usize,
@@ -252,9 +268,24 @@ impl Index {
             by_conv: HashMap::new(),
             people: HashMap::new(),
             live: 0,
+            bytes: 0,
+            max_bytes: DEFAULT_MAX_BYTES,
             stale: 0,
             max_docs: max_docs.max(1),
         }
+    }
+
+    /// Another bound of bytes (tests).
+    #[cfg(test)]
+    pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes.max(1);
+        self
+    }
+
+    /// The estimated bytes of the messages held.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.bytes
     }
 
     /// Overwrites the texts of all messages held (before the index is dropped).
@@ -354,6 +385,7 @@ impl Index {
             msg: msg.clone(),
         })));
         self.live += 1;
+        self.bytes += cost(msg);
         change
     }
 
@@ -376,6 +408,7 @@ impl Index {
             }
         }
         self.live -= 1;
+        self.bytes = self.bytes.saturating_sub(cost(&doc.msg));
         self.stale += 1;
         if self.stale >= 1024 && self.stale > self.live / 2 {
             self.vacuum();
@@ -462,32 +495,34 @@ impl Index {
         n
     }
 
-    /// Keeps the number of messages within the bound by dropping the oldest ones
-    /// (to 90 % of it, so it does not run at every message). Returns, per
-    /// account, the time before which everything was dropped.
-    pub fn enforce_bound(&mut self) -> Vec<(String, i64)> {
-        if self.live <= self.max_docs {
+    /// Keeps the number of messages and their bytes within the bounds by dropping the oldest
+    /// ones (to 90 % of them, so it does not run at every message). Returns, per
+    /// account, the time before which everything was dropped and how many messages went.
+    pub fn enforce_bound(&mut self) -> Vec<(String, i64, usize)> {
+        if self.live <= self.max_docs && self.bytes <= self.max_bytes {
             return Vec::new();
         }
         let target = self.max_docs - self.max_docs / 10;
-        let mut cutoffs: BTreeMap<u16, i64> = BTreeMap::new();
+        let target_bytes = self.max_bytes - self.max_bytes / 10;
+        let mut cutoffs: BTreeMap<u16, (i64, usize)> = BTreeMap::new();
         let mut last_time = i64::MIN;
         while let Some(&(time, did)) = self.by_time.first() {
-            if self.live <= target && time != last_time {
+            if self.live <= target && self.bytes <= target_bytes && time != last_time {
                 break;
             }
             last_time = time;
             if let Some(doc) = self.remove_doc(did) {
                 let a = self.convs[doc.conv as usize].0;
-                let e = cutoffs.entry(a).or_insert(i64::MIN);
-                *e = (*e).max(time.saturating_add(1));
+                let e = cutoffs.entry(a).or_insert((i64::MIN, 0));
+                e.0 = e.0.max(time.saturating_add(1));
+                e.1 += 1;
             } else {
                 self.by_time.remove(&(time, did));
             }
         }
         cutoffs
             .into_iter()
-            .map(|(a, t)| (self.accounts[a as usize].clone(), t))
+            .map(|(a, (t, n))| (self.accounts[a as usize].clone(), t, n))
             .collect()
     }
 
@@ -1064,6 +1099,44 @@ mod tests {
         );
         assert_eq!(i.count("b"), 10);
         assert!(i.enforce_bound().is_empty());
+    }
+
+    #[test]
+    fn the_bound_reports_how_many_messages_went_so_the_log_can_be_compacted() {
+        let mut i = Index::new(100);
+        for n in 0..150 {
+            i.upsert("a", &m(&n.to_string(), "c", "word", n));
+        }
+        let before = i.live();
+        let cut = i.enforce_bound();
+        assert_eq!(cut[0].2, before - i.live());
+    }
+
+    #[test]
+    fn a_byte_bound_drops_the_oldest_when_messages_are_big_though_few() {
+        let big = "word ".repeat(2_000);
+        let mut i = Index::new(1_000_000).with_max_bytes(1_000_000);
+        for n in 0..200 {
+            i.upsert("a", &m(&n.to_string(), "c", &big, n));
+        }
+        assert!(i.bytes() > 1_000_000, "{}", i.bytes());
+        let cut = i.enforce_bound();
+        assert!(i.bytes() <= 900_000 + 200 * 100, "{}", i.bytes());
+        assert!(i.live() < 200 && i.live() > 20, "{}", i.live());
+        assert_eq!(cut.len(), 1);
+        // The newest stay, the oldest went.
+        let kept = i.conversation("a", "c", 1000);
+        assert_eq!(kept.last().map(|x| x.id.as_str()), Some("199"));
+        assert!(kept.iter().all(|x| x.sent_ms >= cut[0].1));
+        // Removing and replacing keep the count of bytes right.
+        let held = i.bytes();
+        i.upsert("a", &m("199", "c", "short", 199));
+        assert!(i.bytes() < held);
+        for x in kept {
+            i.remove("a", "c", &x.id);
+        }
+        assert_eq!(i.bytes(), 0);
+        assert_eq!(i.live(), 0);
     }
 
     #[test]

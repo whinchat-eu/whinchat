@@ -9,10 +9,12 @@
 pub mod ai;
 pub mod app;
 pub mod calendar;
+pub mod calls;
 pub mod comfort;
 pub mod contacts;
 pub mod convo;
 pub mod crashreports;
+pub mod devices;
 pub mod focus;
 pub mod linkpreviews;
 pub mod media;

@@ -34,6 +34,10 @@ pub struct Policy {
     pub crash_reports_forbidden: bool,
     pub ai_forbidden: bool,
     pub pgp_network_forbidden: bool,
+    pub calls_forbidden: bool,
+    pub call_video_forbidden: bool,
+    pub screen_share_forbidden: bool,
+    pub calls_hide_ip: bool,
     pub backends_allow: Option<Vec<String>>,
     /// Per backend one list per file that names one; a server must be on every list.
     pub servers: BTreeMap<String, Vec<Vec<String>>>,
@@ -122,6 +126,30 @@ impl Policy {
                 "pgp_network",
                 &mut p.sources,
             );
+            or(
+                l.calls_forbidden,
+                &mut p.calls_forbidden,
+                "calls",
+                &mut p.sources,
+            );
+            or(
+                l.call_video_forbidden,
+                &mut p.call_video_forbidden,
+                "call_video",
+                &mut p.sources,
+            );
+            or(
+                l.screen_share_forbidden,
+                &mut p.screen_share_forbidden,
+                "screen_share",
+                &mut p.sources,
+            );
+            or(
+                l.calls_hide_ip,
+                &mut p.calls_hide_ip,
+                "calls_hide_ip",
+                &mut p.sources,
+            );
             if let Some(allow) = &l.backends_allow {
                 p.backends_allow = Some(match p.backends_allow.take() {
                     None => allow.clone(),
@@ -170,6 +198,9 @@ impl Policy {
         }
         if p.plugins_forbidden {
             p.locked.insert("plugins_enabled".into(), false);
+        }
+        if p.calls_hide_ip {
+            p.locked.insert("calls_hide_ip".into(), true);
         }
         p
     }
@@ -332,6 +363,31 @@ impl PolicyView {
         self.0.deny_hosts.clone()
     }
 
+    /// Voice and video calls at all. A policy can only forbid; nothing here widens.
+    #[must_use]
+    pub fn calls_allowed(&self) -> bool {
+        !self.0.calls_forbidden
+    }
+
+    /// Video in calls: off when calls are off, or video alone is.
+    #[must_use]
+    pub fn call_video_allowed(&self) -> bool {
+        self.calls_allowed() && !self.0.call_video_forbidden
+    }
+
+    /// Whether calls must hide this device's address (only relayed routes). The person may
+    /// switch it on without a policy; a policy can only force it on.
+    #[must_use]
+    pub fn hide_ip_required(&self) -> bool {
+        self.0.calls_hide_ip
+    }
+
+    /// Screen sharing in calls: it is a video track, so it follows video as well.
+    #[must_use]
+    pub fn screen_share_allowed(&self) -> bool {
+        self.call_video_allowed() && !self.0.screen_share_forbidden
+    }
+
     /// For the `OpenPGP` key lookups on the network (WKD, key servers).
     #[must_use]
     pub fn pgp_network_allowed(&self) -> bool {
@@ -402,6 +458,12 @@ impl PolicyView {
     /// # Errors
     /// [`Denied::Server`].
     pub fn check_server(&self, backend: &str, server: &str) -> Result<(), Denied> {
+        // A server the person typed is no exception to `network.deny_hosts`.
+        if let Some(host) = host_of(server)
+            && self.0.deny_hosts.iter().any(|p| matches_pattern(&host, p))
+        {
+            return Err(Denied::Server);
+        }
         let Some(lists) = self.0.servers.get(backend) else {
             return Ok(());
         };
@@ -449,7 +511,7 @@ impl PolicyView {
             Some(s) if !s.is_empty() => self.check_server(backend, s),
             _ if self.0.servers.contains_key(backend)
                 && adding
-                && matches!(backend, "talk" | "matrix") =>
+                && matches!(backend, "talk" | "matrix" | "teamserver") =>
             {
                 Err(Denied::Server)
             }

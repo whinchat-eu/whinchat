@@ -97,8 +97,81 @@ and the unstable spelling and sent with the unstable one. Details and limits in
 `docs/conversations.md`. Not tested against a real homeserver here (the Synapse test instance of
 `docs/matrix-test-instance.md` is the place for it).
 
+## Calls (one to one)
+
+A call between two people uses the Matrix VoIP events of version 1 (`m.call.invite`,
+`m.call.answer`, `m.call.candidates`, `m.call.hangup`, `m.call.reject`, `m.call.select_answer`).
+The backend carries the signalling only; the media runs in `whinchat-media`
+(`docs/calls-architecture.md`). Capabilities: `call_audio`, nothing else (`call_video`,
+`call_screen_share`, `call_group` and `call_reoffer` are off), `call_security` is `TransportOnly`.
+`m.call.negotiate` is not built: a second offer on a running call (an ICE restart after a long
+outage) is refused and an incoming `negotiate` is ignored, so a call that lost its route and does
+not get it back ends when its reconnect timer runs out.
+
+What the backend does:
+
+- **Starting.** `start_call` works in a chat with exactly two joined members and makes the call
+  (a random call id and party id); the invitation goes out with the offer, because the offer is the
+  invitation (`lifetime` 60 s, `invitee` the other person). The candidates are collected for a
+  moment and sent in one `m.call.candidates` event (at most 32 each); the empty candidate ends
+  them. The callee's first answer is taken and chosen with `m.call.select_answer`; later answers
+  of other devices are ignored.
+- **Ringing.** An invitation rings only if all of this holds: version `"1"` (a number, version 0,
+  is another protocol), the sender has joined the room, the room has exactly two joined members,
+  the invitation is not for somebody else (`invitee`), its age (the server's `unsigned.age`, else
+  the local clock against `origin_server_ts`) is below its `lifetime` (a longer lifetime than two
+  minutes is cut to two), the offer is a SDP of at most 64 KiB, the call id is new, and in an
+  encrypted room the event really arrived encrypted (a plain `m.call.*` event in an encrypted room
+  could be a homeserver's own and is dropped). An invitation that is already running for the same
+  room is a second call and is ignored. Ids are at most 128 bytes without control characters.
+- **Glare** (both people ring each other at once): the call of the **smaller user id** wins. The
+  other side hangs up its own call (`m.call.hangup`) and the person is asked about the winner's
+  call; it is not answered by itself (the specification answers automatically; here nothing opens
+  a microphone without a decision).
+- **Other devices.** An answer, rejection or hangup of another device of the same account stops
+  the ring here (shown as a missed call: the interface has no "answered elsewhere"). A
+  `select_answer` that names another party does the same.
+- **Ending.** `hangup` sends `m.call.hangup` (`user_hangup`), declining sends `m.call.reject`; an
+  invitation of ours that nobody answered within its lifetime ends with `invite_timeout`. Reasons
+  of the other side are mapped (`user_busy`, `ice_failed`, `invite_timeout`).
+- **TURN.** `call_ice_servers` reads `/_matrix/client/v3/voip/turnServer` and keeps the answer
+  until 80 % of its `ttl` is over, then asks again. Only `stun:`, `stuns:`, `turn:` and `turns:`
+  addresses are taken. A homeserver without TURN gives an empty list (no call goes to a server
+  the homeserver did not name: there is no built-in fallback server). The credentials change
+  hands only in memory and are not shown in logs.
+- **Switch.** The privacy switch `calls` turns every call function off for the account: no capability, no new call, an invitation is not shown.
+- **Data sheet.** The feature `calls` lists the homeserver only; the TURN servers the homeserver
+  hands out are reached by the media path of a call, which the network pump of the interface
+  checks against `require_proxy` and `deny_hosts`.
+
+**"End-to-end encrypted room" is not "end-to-end encrypted call".** In an encrypted room the
+signalling (the offer, the answer and the candidates, which contain addresses) is encrypted for
+the two people. The media is DTLS-SRTP between the two programs, with the DTLS fingerprints in
+the (encrypted) offer and answer. That protects the media against anybody on the network and, with
+verified devices, against a homeserver that swaps fingerprints, but the program does not check that
+and so shows the call as **transport protection only**. `m.call.encryption_keys` (frame keys, as
+MatrixRTC uses them) are not exchanged: the media engine has no frame encryption.
+
+**Group calls are not built.** Matrix group calls are MatrixRTC (MSC3401/MSC4143/MSC4195:
+`org.matrix.msc3401.call.member` state events, a `/get_token` request to the LiveKit JWT service,
+and a WebSocket session with a LiveKit selective forwarding unit). That needs a LiveKit client
+engine (signalling over the SFU WebSocket, a publisher and a subscriber peer connection, simulcast
+and data channels, end-to-end frame keys), which this program does not have. `call_group` stays
+off. What the backend does: a `call.member` event of somebody else in a room (also the older
+`memberships` list) becomes a hint, "a call is going on in this room" (`CallEvent::Notice`,
+`InProgress`), and its end a hint `Ended`; nothing can be joined. A MatrixRTC call in a room of
+two is not answered either: only the hint shows.
+
+Not supported inside one-to-one calls: `m.call.negotiate` (hold, renegotiation: an event of that
+type is ignored), `m.call.replaces`, DTMF, and version 0 clients. Tested against transcripts
+(`call.rs`), the fuzz target `matrix_call_events` and, with the Synapse test instance, in
+`tests/integration.rs` (an invitation, answer, candidates both ways, hangup and decline between two
+people; a glare; an encrypted room; a room of three refused). Synapse refuses a call invitation in
+a public room (the test uses private rooms).
+
 ## Not supported
 
+- **Group calls, video, screen sharing, call-level end-to-end keys** (see "Calls").
 - **OIDC-native sign-in** (the account-management flow of the newest servers): the sign-in
   uses the classic `m.login.sso` / `m.login.token` exchange, which servers keep for clients
   that are not registered with the identity provider.

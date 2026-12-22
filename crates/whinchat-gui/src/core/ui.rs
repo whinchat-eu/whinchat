@@ -32,6 +32,9 @@ pub struct Ui {
     pub restore_windows: bool,
     /// The formatting bar above the composer is shown.
     pub format_bar: bool,
+    /// The setup wizard of the first start was finished or skipped. A file that does not have the
+    /// key is an older profile and counts as done; only a profile without a file is new.
+    pub first_start_done: bool,
     /// What the desktop asks for; read at start, never saved.
     #[serde(skip)]
     pub system_reduced_motion: bool,
@@ -49,6 +52,7 @@ impl Default for Ui {
             show_abbr: false,
             restore_windows: true,
             format_bar: true,
+            first_start_done: false,
             system_reduced_motion: false,
         }
     }
@@ -75,6 +79,11 @@ impl Ui {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         ui.format_bar = v.get("formatBar").and_then(Value::as_bool).unwrap_or(true);
+        // A file without the key is from before the wizard: that person has seen the program.
+        ui.first_start_done = v
+            .get("firstStartDone")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         ui.split = v.get("split").and_then(Value::as_bool).unwrap_or(false);
         if let Some(n) = num("splitRatio") {
             ui.split_ratio =
@@ -109,6 +118,7 @@ impl Ui {
             "showAbbr" => flag().map(|b| self.show_abbr = b).is_some(),
             "restoreWindows" => flag().map(|b| self.restore_windows = b).is_some(),
             "formatBar" => flag().map(|b| self.format_bar = b).is_some(),
+            "firstStartDone" => flag().map(|b| self.first_start_done = b).is_some(),
             "sendMode" if SEND_MODES.contains(&value) => {
                 self.send_mode = value.into();
                 true
@@ -184,6 +194,18 @@ mod tests {
     }
 
     #[test]
+    fn the_first_start_flag_is_new_for_no_file_and_done_for_every_older_file() {
+        assert!(!Ui::default().first_start_done, "a new profile");
+        assert!(Ui::from_json(&json!({"theme": "dark"})).first_start_done);
+        assert!(Ui::from_json(&json!({"firstStartDone": "no"})).first_start_done);
+        assert!(!Ui::from_json(&json!({"firstStartDone": false})).first_start_done);
+        let mut ui = Ui::default();
+        assert!(ui.set("firstStartDone", "true") && ui.first_start_done);
+        assert!(!ui.set("firstStartDone", "maybe") && ui.first_start_done);
+        assert!(ui.set("firstStartDone", "false") && !ui.first_start_done);
+    }
+
+    #[test]
     fn the_file_is_read_defensively() {
         let ui = Ui::from_json(&json!({"fontScale": 140, "compact": true, "splitRatio": 5,
             "sendMode": "ctrl-enter", "reducedMotion": "bogus", "split": "yes"}));
@@ -191,7 +213,16 @@ mod tests {
         assert!(ui.compact && !ui.split);
         assert_eq!((ui.split_ratio, ui.send_mode.as_str()), (25, "ctrl-enter"));
         assert_eq!(ui.reduced_motion, "system");
-        assert_eq!(Ui::from_json(&json!({})), Ui::default());
+        // Only the first-start flag differs: a file without it is an older profile.
+        let empty = Ui::from_json(&json!({}));
+        assert!(empty.first_start_done);
+        assert_eq!(
+            Ui {
+                first_start_done: false,
+                ..empty
+            },
+            Ui::default()
+        );
     }
 
     #[test]

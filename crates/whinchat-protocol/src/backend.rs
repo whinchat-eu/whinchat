@@ -9,6 +9,7 @@ use futures_core::Stream;
 
 use crate::attachment::{AttachmentChunk, AttachmentUpload};
 use crate::calendar::{Calendar, CalendarEvent, CalendarEventId, CalendarId, TimeRange};
+use crate::calls::{CallId, CallInfo, CallKind, CallSignal, IceServer};
 use crate::error::{Error, ErrorKind, Result};
 use crate::event::Event;
 use crate::keybackup::{KeyBackupState, RecoveryKey};
@@ -640,6 +641,73 @@ pub trait Backend: Send + Sync {
         unsupported("join_space_room")
     }
 
+    // --- Optional: calls (`Capabilities::call_audio`) ---
+    //
+    // The backend carries the signalling only. The media runs in `whinchat-media`; the interface
+    // moves SDP and candidates between the two (`docs/calls-architecture.md`). A device is
+    // opened only after `accept_call` or for an outgoing call the person started.
+
+    /// Rings the people of a conversation (starts a call, or joins the running call of a group
+    /// conversation). Returns the call; its state changes arrive as `Event::Call`. A kind the
+    /// backend does not offer (`call_video`) fails with `ErrorKind::Unsupported`.
+    fn start_call<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _conversation: &'a ConversationId,
+        _kind: CallKind,
+    ) -> BoxFuture<'a, Result<CallInfo>> {
+        unsupported("start_call")
+    }
+
+    /// Answers a ringing call (`CallEvent::Incoming`); `kind` is what this side sends (an audio
+    /// answer to a video call is allowed).
+    fn accept_call<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _call: &'a CallId,
+        _kind: CallKind,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("accept_call")
+    }
+
+    /// Declines a ringing call.
+    fn decline_call<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _call: &'a CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("decline_call")
+    }
+
+    /// Ends a call that is not ringing here (also cancels an outgoing one that rings).
+    fn hangup<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _call: &'a CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("hangup")
+    }
+
+    /// Sends a signalling message of the local media process (offer, answer, candidate) to the
+    /// participant `peer` of the call.
+    fn send_call_signal<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        _call: &'a CallId,
+        _peer: &'a str,
+        _signal: &'a CallSignal,
+    ) -> BoxFuture<'a, Result<()>> {
+        unsupported("send_call_signal")
+    }
+
+    /// The STUN and TURN servers the service hands out for calls (short-lived credentials).
+    fn call_ice_servers<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<IceServer>>> {
+        unsupported("call_ice_servers")
+    }
+
     // --- Optional: calendar (`Capabilities::calendar_read`, `calendar_write`) ---
 
     /// The calendars of the account.
@@ -1017,6 +1085,21 @@ mod tests {
         assert!(unsupported(
             b.list_events(&a, TimeRange::default()).await.unwrap_err()
         ));
+        let call = CallId("call".into());
+        assert!(unsupported(
+            b.start_call(&a, &c, CallKind::Audio).await.unwrap_err()
+        ));
+        assert!(unsupported(
+            b.accept_call(&a, &call, CallKind::Audio).await.unwrap_err()
+        ));
+        assert!(unsupported(b.decline_call(&a, &call).await.unwrap_err()));
+        assert!(unsupported(b.hangup(&a, &call).await.unwrap_err()));
+        assert!(unsupported(
+            b.send_call_signal(&a, &call, "p", &CallSignal::EndOfCandidates)
+                .await
+                .unwrap_err()
+        ));
+        assert!(unsupported(b.call_ice_servers(&a).await.unwrap_err()));
         let ev = CalendarEvent::default();
         assert!(unsupported(b.create_event(&a, &ev).await.unwrap_err()));
         assert!(unsupported(b.update_event(&a, &ev).await.unwrap_err()));

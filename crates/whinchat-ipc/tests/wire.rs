@@ -417,8 +417,8 @@ fn requests() -> Vec<Request> {
             message: m.clone(),
         },
         Request::SendInThread {
-            account: a,
-            conversation: c,
+            account: a.clone(),
+            conversation: c.clone(),
             root: m,
             message: OutgoingMessage {
                 text: "t".into(),
@@ -427,6 +427,31 @@ fn requests() -> Vec<Request> {
                 format: None,
             },
         },
+        Request::StartCall {
+            account: a.clone(),
+            conversation: c,
+            kind: CallKind::Video,
+        },
+        Request::AcceptCall {
+            account: a.clone(),
+            call: CallId("k".into()),
+            kind: CallKind::Audio,
+        },
+        Request::DeclineCall {
+            account: a.clone(),
+            call: CallId("k".into()),
+        },
+        Request::Hangup {
+            account: a.clone(),
+            call: CallId("k".into()),
+        },
+        Request::SendCallSignal {
+            account: a.clone(),
+            call: CallId("k".into()),
+            peer: "s1".into(),
+            signal: CallSignal::Offer("v=0".into()),
+        },
+        Request::CallIceServers { account: a },
     ]
 }
 
@@ -495,6 +520,12 @@ fn request_name(r: &Request) -> &'static str {
         VotePoll { .. } => "VotePoll",
         ClosePoll { .. } => "ClosePoll",
         SendInThread { .. } => "SendInThread",
+        StartCall { .. } => "StartCall",
+        AcceptCall { .. } => "AcceptCall",
+        DeclineCall { .. } => "DeclineCall",
+        Hangup { .. } => "Hangup",
+        SendCallSignal { .. } => "SendCallSignal",
+        CallIceServers { .. } => "CallIceServers",
     }
 }
 
@@ -559,7 +590,25 @@ fn responses() -> Vec<Response> {
             suggested: false,
             via: vec![],
         }]),
+        Response::CallInfo(call_info()),
+        Response::IceServers(vec![IceServer {
+            urls: vec!["turn:t.example.invalid:3478?transport=udp".into()],
+            username: Some("u".into()),
+            credential: Some("c".into()),
+        }]),
     ]
+}
+
+fn call_info() -> CallInfo {
+    CallInfo {
+        id: CallId("k".into()),
+        conversation: conv(),
+        direction: CallDirection::Incoming,
+        kind: CallKind::Audio,
+        peer: "Demo".into(),
+        group: false,
+        security: CallSecurity::TransportOnly,
+    }
 }
 
 fn response_name(r: &Response) -> &'static str {
@@ -587,6 +636,8 @@ fn response_name(r: &Response) -> &'static str {
         SsoOptions(_) => "SsoOptions",
         Spaces(_) => "Spaces",
         SpaceRooms(_) => "SpaceRooms",
+        CallInfo(_) => "CallInfo",
+        IceServers(_) => "IceServers",
     }
 }
 
@@ -666,6 +717,16 @@ fn events() -> Vec<Event> {
                 closed: true,
             },
         },
+        Event::Call(CallEvent::Incoming(call_info())),
+        Event::Call(CallEvent::Signal {
+            call: CallId("k".into()),
+            peer: "s1".into(),
+            signal: CallSignal::Candidate("candidate:1 1 udp 1 192.0.2.1 9 typ host".into()),
+        }),
+        Event::Call(CallEvent::Remote {
+            call: CallId("k".into()),
+            event: RemoteEvent::Busy,
+        }),
     ]
 }
 
@@ -793,15 +854,15 @@ fn distinct<T>(items: &[T], name: impl Fn(&T) -> &'static str) -> usize {
 fn every_variant_is_in_the_lists() {
     assert_eq!(
         distinct(&requests(), request_name),
-        60,
+        66,
         "one Request per Backend and BackendFactory method"
     );
-    assert_eq!(distinct(&responses(), response_name), 22);
+    assert_eq!(distinct(&responses(), response_name), 24);
     assert_eq!(distinct(&datas(), data_name), 6);
     assert_eq!(distinct(&frames(), frame_name), 11);
     // Event is `non_exhaustive`: ten variants today (the verification one twice,
     // with two of its states).
-    assert_eq!(events().len(), 14);
+    assert_eq!(events().len(), 17);
 }
 
 #[test]
@@ -1108,4 +1169,77 @@ fn a_deeply_nested_document_is_an_error_and_not_a_stack_overflow() {
     let deep = include_bytes!("../../../fuzz/seeds/wire_message/nested_format_deep.bin");
     assert!(decode_message(ok).is_ok());
     assert!(matches!(decode_message(deep), Err(WireError::Malformed(_))));
+}
+
+#[test]
+fn call_messages_are_bounded_on_the_wire() {
+    use whinchat_protocol::calls::{MAX_CALL_TEXT, MAX_ICE_SERVERS, MAX_SIGNAL_BYTES};
+    let refused = |f: &Frame| {
+        let bytes = encode_frame(f).unwrap();
+        assert!(bytes.len() < MAX_FRAME_BYTES);
+        matches!(decode_frame(&bytes), Err(WireError::Malformed(_)))
+    };
+    let accepted = |f: &Frame| decode_frame(&encode_frame(f).unwrap()).is_ok();
+    let signal = |text: usize| Frame::Request {
+        id: 1,
+        request: Request::SendCallSignal {
+            account: acc(),
+            call: CallId("k".into()),
+            peer: "s1".into(),
+            signal: CallSignal::Offer("x".repeat(text)),
+        },
+    };
+    assert!(accepted(&signal(MAX_SIGNAL_BYTES)));
+    assert!(refused(&signal(MAX_SIGNAL_BYTES + 1)));
+    let event = |peer: usize| Frame::Data {
+        id: 1,
+        data: Data::Event(WireEvent::Event(Event::Call(CallEvent::PeerLeft {
+            call: CallId("k".into()),
+            peer: "p".repeat(peer),
+        }))),
+    };
+    assert!(accepted(&event(MAX_CALL_TEXT)));
+    assert!(refused(&event(MAX_CALL_TEXT + 1)));
+    // The marker of a call through a media server is the last variant of `CallEvent` and travels
+    // like the others.
+    let marker = |len: usize| Frame::Data {
+        id: 1,
+        data: Data::Event(WireEvent::Event(Event::Call(CallEvent::MediaServer {
+            call: CallId("k".repeat(len)),
+        }))),
+    };
+    assert!(accepted(&marker(MAX_CALL_TEXT)));
+    assert!(refused(&marker(MAX_CALL_TEXT + 1)));
+    let notice = |peer: usize| Frame::Data {
+        id: 1,
+        data: Data::Event(WireEvent::Event(Event::Call(CallEvent::Notice(
+            CallNotice {
+                conversation: conv(),
+                kind: CallKind::Audio,
+                peer: "p".repeat(peer),
+                what: NoticeKind::Ringing,
+            },
+        )))),
+    };
+    assert!(accepted(&notice(MAX_CALL_TEXT)));
+    assert!(refused(&notice(MAX_CALL_TEXT + 1)));
+    let servers = |n: usize| Frame::Response {
+        id: 1,
+        response: Response::IceServers(vec![
+            IceServer {
+                urls: vec!["stun:s.example.invalid:3478".into()],
+                username: None,
+                credential: None,
+            };
+            n
+        ]),
+    };
+    assert!(accepted(&servers(MAX_ICE_SERVERS)));
+    assert!(refused(&servers(MAX_ICE_SERVERS + 1)));
+    let mut info = call_info();
+    info.peer = "x".repeat(MAX_CALL_TEXT + 1);
+    assert!(refused(&Frame::Response {
+        id: 1,
+        response: Response::CallInfo(info),
+    }));
 }

@@ -13,7 +13,7 @@
 #                                    in CI), see docs/ci.md
 #
 # Environment: CONTAINER_ENGINE (podman|docker, default podman), RUST_TOOLCHAIN (default:
-# stable, as in ci.yml), CARGO_BUILD_JOBS,
+# stable, as in ci.yml), WHINCHAT_CI_OPTIONAL (1: also install the optional development packages, PipeWire), CARGO_BUILD_JOBS,
 # CARGO_TARGET_DIR, WHINCHAT_CI_CACHE (podman mode: host directory for cargo registry,
 # rustup and target; default $HOME/.cache/whinchat-ci/<image>).
 set -euo pipefail
@@ -41,6 +41,11 @@ rpm_packages="ca-certificates curl git gcc gcc-c++ make pkgconf-pkg-config dbus-
   qt6-qtmultimedia-devel qt6-qtwebengine-devel mesa-libGL-devel vulkan-headers dbus-daemon dbus-x11 gnome-keyring xz"
 rpm_gui_test_packages="qt6-qtdeclarative-devel"
 
+# Optional, for the screen capture agent (PipeWire and the ScreenCast portal): installed only when
+# WHINCHAT_CI_OPTIONAL=1, so the standard run does not pay for what no crate links yet.
+deb_optional_packages="libpipewire-0.3-dev"
+rpm_optional_packages="pipewire-devel"
+
 os_id() { . /etc/os-release && echo "${ID}"; }
 
 step() { echo; echo "=== $* ($(date +%T)) ==="; }
@@ -58,10 +63,14 @@ install_deps() {
             apt-get update
             # shellcheck disable=SC2086
             apt-get install -y --no-install-recommends $deb_packages $deb_gui_test_packages $extra
+            # shellcheck disable=SC2086
+            [ "${WHINCHAT_CI_OPTIONAL:-0}" != 1 ] || apt-get install -y --no-install-recommends $deb_optional_packages
             ;;
         fedora)
             # shellcheck disable=SC2086
             dnf install -y --setopt=install_weak_deps=False $rpm_packages $rpm_gui_test_packages
+            # shellcheck disable=SC2086
+            [ "${WHINCHAT_CI_OPTIONAL:-0}" != 1 ] || dnf install -y --setopt=install_weak_deps=False $rpm_optional_packages
             ;;
         *) echo "unsupported distribution: $(os_id)" >&2; exit 1 ;;
     esac
@@ -161,7 +170,7 @@ run_podman() {
         -v "$here:/src" -w /src \
         -v "$cache/cargo:/root/.cargo" -v "$cache/rustup:/root/.rustup" -v "$cache/target:/target" \
         -e CARGO_TARGET_DIR=/target -e TEST_LOG=/target/test.log -e CARGO_TERM_COLOR=never \
-        -e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-5}" -e "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
+        -e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-5}" -e "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" -e "WHINCHAT_CI_OPTIONAL=${WHINCHAT_CI_OPTIONAL:-0}" \
         -e CARGO_PROFILE_DEV_DEBUG=line-tables-only \
         "$image" bash -c 'set -e; scripts/ci-distro.sh deps && scripts/ci-distro.sh "$0"' "$step_name"
 }

@@ -11,7 +11,7 @@ changes the release scripts.
 | --- | --- |
 | What still stands between this state and a release | `scripts/check-release-ready.sh [--version X] [--release]` |
 | Source tarball, `SHA256SUMS`, optional signatures | `scripts/make-release-artifacts.sh X` |
-| CycloneDX SBOM of the six binaries (deterministic) | `scripts/make-sbom.sh X` |
+| CycloneDX SBOM of the seven binaries (deterministic) | `scripts/make-sbom.sh X` |
 | Tarball and SBOM as a workflow artifact (nothing signed or published) | `.github/workflows/release-artifacts.yml` |
 | Do two release builds give the same binaries? | `scripts/repro-check.sh` |
 | Tests of the release scripts (throwaway repository, no network) | `tools/test-release-scripts.sh` |
@@ -48,7 +48,8 @@ before `0.1.0`.
    then `cargo update --workspace` and check that only the workspace crates changed in
    `Cargo.lock`.
 2. `CHANGELOG.md`: rename `## [Unreleased]` content into `## [X] - YYYY-MM-DD`, open a new
-   empty `## [Unreleased]`.
+   empty `## [Unreleased]`. Also refresh `crates/whinchat-gui/data/whatsnew.md` (the "What's new"
+   of the in-app help; short English lines, at most 20), by hand.
 3. AppStream: add `<release version="X" date="YYYY-MM-DD" type="development">` (alpha and
    beta) or `type="stable"` to the `<releases>` of the metainfo, newest first. **Date
    policy:** the date in the repository is a draft; the owner sets it to the day of the tag
@@ -107,7 +108,7 @@ not part of this (see `docs/packaging.md`: the packages build from the tarball).
 
 ### Reproducible builds (binaries)
 
-`scripts/repro-check.sh` builds the five release binaries twice, from `git archive HEAD` in two
+`scripts/repro-check.sh` builds the six release binaries (the media program included; the first run below was made with five) twice, from `git archive HEAD` in two
 directories with different names and lengths (`--locked`, the commit's `SOURCE_DATE_EPOCH`,
 `CARGO_INCREMENTAL=0`, `--remap-path-prefix` for the sources, the registry and the toolchain,
 `-ffile-prefix-map` for C and C++), and compares the SHA-256 sums. CI runs it weekly and on
@@ -156,11 +157,15 @@ scripts/make-sbom.sh X --out dist
 It writes, next to the tarball:
 
 - `dist/sbom/<binary>.cdx.json` for `whinchat`, `whinchat-host`, `whinchat-decoder`,
-  `whinchat-plugin-host`, `whinchat-translate` and `whinchat-cli`: CycloneDX 1.5, made from `Cargo.lock` for the
+  `whinchat-media`, `whinchat-plugin-host`, `whinchat-translate` and `whinchat-cli`: CycloneDX 1.5, made from `Cargo.lock` for the
   Linux x86-64 target without dev dependencies, so each document lists exactly the crates
   that binary is built from (the sign-in window and the Qt libraries are system libraries
   and are not crates; they are listed in `THIRD-PARTY-LICENSES.md` and the packages).
-- `dist/whinchat-X-sbom.tar.gz`: the five files in a deterministic archive (sorted, the
+  Known limit: `cargo-cyclonedx` resolves features for the whole workspace, so the document of `whinchat`
+  also lists the WebRTC engine crates (`str0m`, `dimpl`) although the interface is linked without them
+  (`cargo tree -p whinchat-gui` has none, and the package checks look for them in the binary): it errs on
+  the side of listing too much, never too little.
+- `dist/whinchat-X-sbom.tar.gz`: the seven files in a deterministic archive (sorted, the
   commit's time, owner 0, `gzip -n`). Its line is added to `dist/SHA256SUMS` (**run the
   script before signing** `SHA256SUMS`; a signature made earlier no longer matches).
 

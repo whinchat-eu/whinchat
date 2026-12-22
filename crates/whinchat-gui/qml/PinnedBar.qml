@@ -87,11 +87,12 @@ Rectangle {
             wrapMode: Text.NoWrap
         }
         IconButton {
+            id: listButton
             objectName: "pinList"
             visible: root.pins.length > 1
             glyph: "caret-down"
             tip: App.tr("pins-list", App.revision)
-            onClicked: listMenu.popup(this, 0, height)
+            onClicked: root.openList()
         }
         IconButton {
             objectName: "pinRemove"
@@ -105,6 +106,11 @@ Rectangle {
         width: parent.width
         height: 1
         color: Theme.line
+    }
+    // The list of all pins (the caret button; the screenshot hook opens it too).
+    function openList() {
+        if (pins.length > 1)
+            listMenu.popup(listButton, listButton.width - Theme.px(320), listButton.height)
     }
     Menu {
         id: listMenu

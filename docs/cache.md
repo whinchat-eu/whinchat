@@ -61,6 +61,14 @@ frame  = seq(u64 BE) len(u32 BE) nonce(24) ciphertext(len >= 16)
   segments atomically (temporary file, `fsync`, rename) and then removes the old
   ones. A crash in between leaves both; the reader applies them in order, so the
   later record of an id wins and nothing is lost.
+- A write that fails (the disk is full, the folder is gone) is never half-trusted: the
+  writer remembers that the end of the segment may hold a piece of a frame and cuts the
+  file back to its last whole frame (or starts a new segment) before the next frame. The
+  account shows the state `write-failed` on the settings page, what is in memory is still
+  shown and searched, and after a pause (one minute, at most once a minute) the whole log is
+  written again from memory, so that what the disk missed comes back as soon as the disk
+  takes writes. A disk that refuses to open the folder at all is also `write-failed`, not
+  "no keyring".
 
 ## The key
 
@@ -206,9 +214,13 @@ message, edit and deletion. It is never written to disk.
     when dropped); it is not stored anywhere else.
 - A hit opens its conversation at the message: the cached neighbours are merged into the history
   so an old message has its row, and the live history merges by id without dropping it.
-- The index holds at most 200,000 messages (default). Above that the oldest are
-  dropped from the index and, through a `prune` record, from the cache. The
-  bound is per Whinchat, over all accounts.
+- The index holds at most 200,000 messages (default) and an estimated 256 MiB of memory
+  (the text, the names and the index entries of a message are counted). Above either bound
+  the oldest are dropped from the index (down to 90 % of the bound, so that the next
+  message does not drop one again) and, through a `prune` record, from the cache. Messages
+  dropped this way count as dead records, so the log is compacted afterwards and the disk
+  does not grow without end behind the bound. The bounds are per Whinchat, over all
+  accounts.
 
 ## Retention
 
@@ -277,5 +289,5 @@ three accounts, forty conversations):
 Each query returns the best 50 hits with snippets. In a debug build the same
 test takes 1.4 s for the index and 5 to 230 ms per query; it asserts only
 generous bounds (120 s, 2 s), so it passes on a busy machine. The memory of the
-index was not measured; the bound of 200,000 messages keeps it proportional to
-the text of at most that many messages.
+index with 500,000 synthetic messages written and the bound at 200,000 is in
+`docs/performance.md` (load test).

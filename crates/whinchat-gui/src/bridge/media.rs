@@ -30,6 +30,9 @@ pub mod qobject {
         fn played_us(self: &AudioOut) -> u64;
         fn finished(self: &AudioOut) -> bool;
         fn begin(self: Pin<&mut AudioIn>) -> i32;
+        /// The microphone with this id (`""`: the default one); used by `bridge/devices.rs`.
+        fn begin_device(self: Pin<&mut AudioIn>, id: &str) -> i32;
+        fn failed(self: &AudioIn) -> bool;
         fn drain(self: Pin<&mut AudioIn>) -> Vec<i16>;
         fn rate(self: &AudioIn) -> i32;
         fn end(self: Pin<&mut AudioIn>);

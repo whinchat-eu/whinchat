@@ -76,4 +76,7 @@ pub enum Event {
         message: MessageId,
         poll: Poll,
     },
+    /// Something about a call (`Capabilities::call_audio`): somebody rings, the other end
+    /// changed it, a signalling message for the media process arrived.
+    Call(crate::calls::CallEvent),
 }

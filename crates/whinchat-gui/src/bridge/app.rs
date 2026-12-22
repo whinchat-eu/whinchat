@@ -26,6 +26,8 @@ pub mod qobject {
         #[qproperty(QString, connection)]
         #[qproperty(bool, busy)]
         #[qproperty(QString, error_text, cxx_name = "errorText")]
+        #[qproperty(QString, error_info, cxx_name = "errorInfo")]
+        #[qproperty(bool, first_start_done, cxx_name = "firstStartDone")]
         #[qproperty(QString, language)]
         #[qproperty(QString, theme)]
         #[qproperty(QString, accent)]
@@ -70,6 +72,7 @@ pub mod qobject {
         #[qproperty(bool, require_quantum_safe, cxx_name = "requireQuantumSafe")]
         #[qproperty(bool, load_external_on_click, cxx_name = "loadExternalOnClick")]
         #[qproperty(bool, notification_hide_content, cxx_name = "notificationHideContent")]
+        #[qproperty(bool, calls_hide_ip, cxx_name = "callsHideIp")]
         #[qproperty(QString, data_sheet_account, cxx_name = "dataSheetAccount")]
         #[qproperty(QString, backup_json, cxx_name = "backupJson")]
         #[qproperty(QString, placeholders_json, cxx_name = "placeholdersJson")]
@@ -111,6 +114,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "versionText"]
         fn version_text(self: &App) -> QString;
+        #[qinvokable]
+        #[cxx_name = "whatsNew"]
+        fn whats_new(self: &App) -> QString;
         #[qinvokable]
         #[cxx_name = "trArgs"]
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
@@ -274,6 +280,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setNotificationHideContent"]
         fn set_notification_hide_content_to(self: &App, on: bool);
+        #[qinvokable]
+        #[cxx_name = "setCallsHideIp"]
+        fn set_calls_hide_ip_to(self: &App, on: bool);
         #[qinvokable]
         #[cxx_name = "loadDataSheet"]
         fn load_data_sheet(self: &App, account_id: &QString);
@@ -460,6 +469,8 @@ pub struct AppRust {
     connection: QString,
     busy: bool,
     error_text: QString,
+    error_info: QString,
+    first_start_done: bool,
     language: QString,
     theme: QString,
     accent: QString,
@@ -500,6 +511,7 @@ pub struct AppRust {
     require_quantum_safe: bool,
     load_external_on_click: bool,
     notification_hide_content: bool,
+    calls_hide_ip: bool,
     data_sheet_account: QString,
     backup_json: QString,
     placeholders_json: QString,
@@ -566,6 +578,8 @@ impl qobject::App {
         self.as_mut().set_connection(q(&s.connection));
         self.as_mut().set_busy(s.busy);
         self.as_mut().set_error_text(q(&s.error_text));
+        self.as_mut().set_error_info(q(&s.error_info));
+        self.as_mut().set_first_start_done(s.first_start_done);
         self.as_mut().set_language(q(&s.language));
         self.as_mut().set_theme(q(&s.theme));
         self.as_mut().set_accent(q(&s.accent));
@@ -617,6 +631,7 @@ impl qobject::App {
             .set_load_external_on_click(s.load_external_on_click);
         self.as_mut()
             .set_notification_hide_content(s.notification_hide_content);
+        self.as_mut().set_calls_hide_ip(s.calls_hide_ip);
         self.as_mut()
             .set_data_sheet_account(q(&s.data_sheet_account));
         self.as_mut().set_backup_json(q(&s.backup_json));
@@ -664,6 +679,11 @@ impl qobject::App {
             env!("CARGO_PKG_VERSION"),
             env!("WHINCHAT_BUILD_ID")
         ))
+    }
+
+    /// The built-in "What's new" list of the help dialog, as a JSON array of texts.
+    pub fn whats_new(&self) -> QString {
+        q(&crate::core::whatsnew::json(&self.language().to_string()))
     }
 
     /// The JSON text of a built-in theme; empty for an unknown name.
@@ -1177,6 +1197,10 @@ impl qobject::App {
 
     pub fn set_notification_hide_content_to(&self, on: bool) {
         send(Command::SetNotificationHideContent(on));
+    }
+
+    pub fn set_calls_hide_ip_to(&self, on: bool) {
+        send(Command::SetCallsHideIp(on));
     }
 
     pub fn load_data_sheet(&self, account_id: &QString) {

@@ -16,8 +16,13 @@ ApplicationWindow {
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
-        || spaceRooms.visible || personVerify.visible || members.visible || view0.dialogOpen || view1.dialogOpen
+        || spaceRooms.visible || personVerify.visible || members.visible || callList.visible || keysView.visible || view0.dialogOpen || view1.dialogOpen
+        || sidebar.conversationList.contextMenu.visible || helpDialog.visible || wizard.shown
+    readonly property alias keysViewItem: keysView
+    readonly property alias wizardItem: wizard
+    readonly property alias helpItem: helpDialog
     readonly property alias pane0: view0
+    readonly property alias sidebarItem: sidebar
     readonly property alias spaceRoomsDialog: spaceRooms
     readonly property string signInState: App.signInState
     readonly property bool showSignIn: !App.signedIn || addingAccount
@@ -47,6 +52,7 @@ ApplicationWindow {
         LinkPreviews.init()
         CrashReports.init()
         Media.init()
+        CallDevices.init()
         CrashReports.setQtVersion(Qt.version)
         Scheduler.init()
         Rules.init()
@@ -54,7 +60,12 @@ ApplicationWindow {
         Windows.init()
         Messaging.init()
         Convo.init()
+        Calls.init()
         Notifications.windowActive(appInUse)
+        // The first start of a new profile: the setup assistant (never for one that has an account
+        // or a settings file, the core decides, docs/manual.md).
+        if (!App.firstStartDone)
+            wizard.open()
     }
 
     // The window is shown and the person works in it: no notification for what is open.
@@ -78,6 +89,10 @@ ApplicationWindow {
             Qt.quit()
         }
     }
+    // Hidden to the tray or minimised: the camera of a call stops if the person chose that, and a
+    // held push-to-talk key is let go (docs/device-privacy.md).
+    onVisibilityChanged: CallDevices.setWindowHidden(win.visibility === Window.Hidden
+        || win.visibility === Window.Minimized)
     // A click on a notification or on the tray icon.
     function showFromTray() {
         if (visibility === Window.Minimized)
@@ -240,6 +255,7 @@ ApplicationWindow {
         case "calendar": openCalendar(); break
         case "people": openQuickSwitcher("@"); break
         case "shortcuts": openShortcutHelp(); break
+        case "calls": openCallList(); break
         }
     }
     Connections {
@@ -261,6 +277,46 @@ ApplicationWindow {
     }
     function openShortcutHelp() {
         help.open()
+    }
+    // F1: the help (offline, built in). From there the shortcuts and the setup assistant.
+    function openHelp() {
+        helpDialog.open()
+    }
+    function openSetupWizard() {
+        settings.close()
+        helpDialog.close()
+        wizard.open()
+    }
+    // The account step of the assistant uses the sign-in page of the window.
+    function addAccountFromWizard() {
+        addingAccount = true
+    }
+    // The calls (docs/calls.md): the list, and the call the shortcuts act on (the one that runs; else the one that rings).
+    function openCallList() {
+        callList.show()
+    }
+    // The windows of the calls, for the screenshot hook.
+    function ringWindowItem() {
+        return ringWindow.visible ? ringWindow.content : null
+    }
+    function callWindowItem() {
+        for (let i = 0; i < callWindows.instances.count; i++) {
+            const w = callWindows.instances.objectAt(i)
+            if (w && w.visible)
+                return w.content
+        }
+        return null
+    }
+    function liveCall(state) {
+        const calls = Util.parse(Calls.callsJson)
+        return calls.find(c => c.state === state) || null
+    }
+    function currentCall() {
+        return liveCall("active") || liveCall("reconnecting") || liveCall("connecting") || liveCall("calling")
+    }
+    function ringingCall() {
+        const calls = Util.parse(Calls.callsJson)
+        return calls.find(c => c.state === "ringing" && !c.silent) || calls.find(c => c.state === "ringing") || null
     }
     // The read-only calendar of all accounts that offer one.
     function openCalendar() {
@@ -327,14 +383,21 @@ ApplicationWindow {
             at = delta > 0 ? -1 : 0
         zones[(at + delta + zones.length) % zones.length].go()
     }
+    // Keys and trust: own keys, contacts' keys with their levels, Matrix device verification.
+    function openKeys() {
+        keysView.open()
+    }
     function closePopups() {
+        keysView.close()
         switcher.close()
         laterView.close()
         laterEditor.close()
         bookmarksView.close()
         mentionsView.close()
+        callList.close()
         bookmarkEditor.close()
         help.close()
+        helpDialog.close()
         calendarDialog.close()
         settings.closePopups()
         security.close()
@@ -368,11 +431,18 @@ ApplicationWindow {
     }
 
     onSignInStateChanged: if (signInState === "done") {
+        // The setup assistant goes on with its next step; else the core's suggestion of label,
+        // colour, abbreviation and area is shown for adjusting.
+        const inWizard = wizard.waiting
+        if (inWizard)
+            wizard.resume(true)
         addingAccount = false
-        // The core suggested label, colour, abbreviation and area: show them for adjusting.
-        if (App.lastAddedAccount !== "")
+        if (!inWizard && App.lastAddedAccount !== "")
             Qt.callLater(() => win.openSettings("accounts", App.lastAddedAccount))
     }
+    // The sign-in page was left by its back button: the assistant comes back.
+    onAddingAccountChanged: if (!addingAccount && wizard.waiting)
+        wizard.resume(false)
 
     Shortcut {
         sequence: "Escape"
@@ -436,6 +506,58 @@ ApplicationWindow {
         enabled: !win.showSignIn && !win.modalOpen
         onActivated: win.openMentions()
     }
+    // Calls: answer, decline, hang up, mute, camera. Ctrl+Alt+<letter> is not used by the app, the text
+    // fields or the panic lock's default (Ctrl+Alt+L); PanicKeys.js refuses these as the panic key.
+    Shortcut {
+        sequence: "Ctrl+Alt+A"
+        context: Qt.ApplicationShortcut
+        enabled: !win.showSignIn && !Privacy.locked && win.ringingCall() !== null
+        onActivated: {
+            const c = win.ringingCall()
+            if (c)
+                Calls.accept(c.account, c.call, c.kind)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+D"
+        context: Qt.ApplicationShortcut
+        enabled: !win.showSignIn && !Privacy.locked && win.ringingCall() !== null
+        onActivated: {
+            const c = win.ringingCall()
+            if (c)
+                Calls.decline(c.account, c.call)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+H"
+        context: Qt.ApplicationShortcut
+        enabled: !Privacy.locked && win.currentCall() !== null
+        onActivated: {
+            const c = win.currentCall()
+            if (c)
+                Calls.hangup(c.account, c.call)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+M"
+        context: Qt.ApplicationShortcut
+        enabled: !Privacy.locked && win.currentCall() !== null
+        onActivated: {
+            const c = win.currentCall()
+            if (c)
+                Calls.setMute(c.account, c.call, !c.muted)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+V"
+        context: Qt.ApplicationShortcut
+        enabled: !Privacy.locked && win.currentCall() !== null && win.currentCall().kind === "video"
+        onActivated: {
+            const c = win.currentCall()
+            if (c)
+                Calls.setVideo(c.account, c.call, !c.videoOn)
+        }
+    }
     Shortcut {
         sequence: "Ctrl+Shift+K"
         enabled: !win.showSignIn && !win.modalOpen && Calendar.available
@@ -451,8 +573,15 @@ ApplicationWindow {
     }
     Shortcut {
         sequences: ["Ctrl+/", "?"]
-        enabled: !win.showSignIn && !switcher.visible && !help.visible
+        enabled: !win.showSignIn && !switcher.visible && !help.visible && !wizard.shown
         onActivated: win.openShortcutHelp()
+    }
+    // F1: the help. It rests under a dialog, as the other keys do; F1 is refused as the panic key
+    // and as the push-to-talk key (PanicKeys.js).
+    Shortcut {
+        sequence: "F1"
+        enabled: !win.modalOpen
+        onActivated: win.openHelp()
     }
     Shortcut {
         sequence: "Alt+Up"
@@ -518,11 +647,21 @@ ApplicationWindow {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        // The window rests (no mouse, no Tab) behind the setup assistant.
+        enabled: !wizard.shown
 
         ErrorBar {
             Layout.fillWidth: true
         }
         UpdateNotice {
+            Layout.fillWidth: true
+        }
+        PanicShortcutNotice {
+            Layout.fillWidth: true
+            onChangeRequested: win.openSettings("security")
+        }
+        // The screen is shared in a call: cannot be closed, has the stop button.
+        SharingStrip {
             Layout.fillWidth: true
         }
         Item {
@@ -552,7 +691,9 @@ ApplicationWindow {
                     onLaterRequested: win.openReplyLater()
                     onBookmarksRequested: win.openBookmarks()
                     onMentionsRequested: win.openMentions()
+                    onCallsRequested: win.openCallList()
                     onSettingsRequested: win.openSettings("general")
+                    onHelpRequested: win.openHelp()
                 }
                 Sidebar {
                     id: sidebar
@@ -654,6 +795,8 @@ ApplicationWindow {
                 }
                 ThreadPanel {
                     id: threadPanel
+                    // A thread of a chat that has a window of its own shows there.
+                    owns: t => !chatWins.windowOf(t.accountId, t.convId)
                     Layout.fillHeight: true
                     Layout.preferredWidth: win.narrow ? parent.width : Theme.px(340)
                     Layout.fillWidth: win.narrow
@@ -662,12 +805,33 @@ ApplicationWindow {
             }
         }
     }
+    SetupWizard {
+        id: wizard
+        anchors.fill: parent
+        z: 100
+        onAddAccountRequested: win.addAccountFromWizard()
+    }
+    HelpDialog {
+        id: helpDialog
+        onShortcutsRequested: {
+            helpDialog.close()
+            win.openShortcutHelp()
+        }
+        onSetupRequested: win.openSetupWizard()
+    }
     PgpDialogs {}
     SettingsDialog {
         id: settings
+        onSetupRequested: win.openSetupWizard()
+        onHelpRequested: win.openHelp()
         onAddAccountRequested: win.openAddAccount()
         onContactsRequested: win.openContacts()
         onScheduledRequested: scheduledList.open()
+        onKeysRequested: win.openKeys()
+    }
+    KeysView {
+        id: keysView
+        onVerifyDeviceRequested: accountId => personVerify.show(accountId)
     }
     SecurityDialog {
         id: security
@@ -721,6 +885,20 @@ ApplicationWindow {
     }
     CalendarDialog {
         id: calendarDialog
+    }
+    CallList {
+        id: callList
+        onShowRequested: (accountId, callId) => {
+            callList.close()
+            callWindows.raiseCall(accountId, callId)
+        }
+    }
+    // The ring and the windows of the calls that run (docs/calls.md).
+    CallRingWindow {
+        id: ringWindow
+    }
+    CallWindows {
+        id: callWindows
     }
     ContactsDialog {
         id: contactsDialog

@@ -10,8 +10,8 @@
 A multi-protocol desktop messenger for Linux, written in Rust.
 
 Whinchat brings conversations from several services together in one
-place. Microsoft Teams, Nextcloud Talk (on a server you run yourself) and Matrix (on
-any homeserver) are supported. The protocol layer is kept separate from the interface so that
+place. Microsoft Teams, Nextcloud Talk (on a server you run yourself), Matrix (on
+any homeserver) and Mattermost (on a server you run yourself) are supported. The protocol layer is kept separate from the interface so that
 further services can be added without touching the UI.
 
 Whinchat is an independent project. It is not affiliated with,
@@ -44,6 +44,14 @@ What exists today:
   sign-in is kept in the system keyring and the SDK's encrypted store. Limits: verifying
   a person needs an existing direct chat; after a single sign-on this device is not
   verified until another device of the account verifies it.
+- `whinchat-backend-teamserver`: the Mattermost backend (backend id `teamserver`) on the
+  official REST API v4 and its WebSocket only: sign-in with a password (and a code for
+  two-step verification) or a personal access token, teams (as spaces), public and private
+  channels, direct and group messages, threads, reactions, pins, edit and delete, files,
+  mentions, Markdown, unread counts and "mark read", mute, presence and typing. A lost
+  connection comes back with a resync (no post lost or shown twice), a rate limit (HTTP
+  429) is waited out, a message is never sent twice. Single sign-on is not offered. See
+  `docs/mattermost.md`.
 - `whinchat-backend-telegram`: the Telegram backend (backend id `telegram`) over
   TDLib, loaded at run time. It needs your own Telegram API key and the TDLib
   library (never bundled; the file is checked before it is loaded); sign-in is stepwise
@@ -91,6 +99,23 @@ What exists today:
   engine in a sandboxed helper; models only downloaded on a click, after seeing host, size and
   checksum) and local summaries (a model server on your own machine or network; nothing goes to
   a cloud service), see `docs/ai.md`.
+- Calls: voice calls through Nextcloud Talk (one-to-one through the internal signaling, groups
+  through a signaling server with a media server) and Matrix (one-to-one, VoIP version 1), with
+  the lock level "transport only"; Teams, Telegram and Matrix room calls show a hint only. The
+  interface has a ring window, a call window with tiles, an honest lock and a direct or relayed
+  notice, a call list with missed calls, a settings page for devices and "Hide my IP address", and
+  ring rules that follow your notification rules. A call button appears only where the account can
+  call and the media program is there; an incoming call has no ring sound yet. Everything is only
+  tested against mocks and fakes (the demo runs calls through a synthetic engine); no video yet.
+  See `docs/calls.md`, `docs/calls-architecture.md`, `docs/talk.md` and `docs/matrix.md`.
+- **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
+  it (or while you run a test on the settings page), and closes at hang-up, lock and panic. No
+  recording, no global key for push-to-talk. See [docs/device-privacy.md](docs/device-privacy.md).
+- **Screen sharing (not sendable yet).** A screen is asked for only through the desktop portal on a
+  Wayland session, in the system's own dialog each time; a notice with a *Stop* button stays in
+  the call window, the main window and the tray tooltip while it lives; X11 is refused. The media
+  engine has no video yet, so no real backend offers it: it works in the demo and the tests with a
+  fake portal. See [docs/screen-sharing.md](docs/screen-sharing.md).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,
@@ -139,6 +164,10 @@ What exists today:
   a file, the Web Key Directory or a key server (only when you ask), your own key in a file or on a
   smartcard or YubiKey through the GnuPG agent. A changed key is never used until you decide.
   Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
+- **Keys and trust.** One place for your OpenPGP keys and your contacts' keys: origin, dates,
+  fingerprint, trust level (unknown, seen, verified, blocked, kept only on your computer), new
+  key, renew, revoke, passphrase-protected backup, fingerprint comparison with a QR code, and
+  Matrix device verification in its own section. See [docs/keys-and-trust.md](docs/keys-and-trust.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so
   you can read them offline and search all accounts (filters: accounts, area, person, days
@@ -176,9 +205,9 @@ What exists today:
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits: no calls yet; the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
-typing indicator, reactions, link previews or calls, and its rooms are not
-end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
+Known limits: calls are only tested against mocks, fakes and an in-memory network (the media engine is real, but no call has run over the internet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
+typing indicator, reactions or link previews, and its rooms are not
+end-to-end encrypted. Matrix has no link previews and only one-to-one audio calls. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
 room are the homeserver's business, not a Whinchat connection). The transport
 report for a Matrix account comes from the real connection of the SDK's HTTP
@@ -220,6 +249,8 @@ scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 
 ## Graphical client
 
+New here? `docs/manual.md` is the short user manual (install, first start, accounts, privacy, calls, troubleshooting). The same help is in the app: F1 or the question mark in the left bar. A setup assistant runs on the first start of a new profile; Settings > General can run it again.
+
 After `scripts/dev.sh install` Whinchat is in the application menu, or run
 `whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,
 `dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark`),
@@ -253,6 +284,13 @@ against it are in `docs/talk-test-instance.md`.
 `127.0.0.1` with synthetic users and its own certificate;
 `scripts/matrix-integration.sh` runs the ignored integration tests against it
 and removes it again. See `docs/matrix-test-instance.md`.
+
+## Test instance for Mattermost
+
+`scripts/teamserver-instance.sh up` starts a throw-away Mattermost with PostgreSQL in two
+containers on `127.0.0.1` with synthetic users and its own certificate;
+`scripts/teamserver-integration.sh` runs the ignored integration tests against it and removes it
+again (it says SKIPPED without podman). See `docs/mattermost.md`.
 
 ## Command line
 

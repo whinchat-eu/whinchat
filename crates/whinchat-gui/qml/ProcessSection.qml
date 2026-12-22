@@ -40,10 +40,14 @@ ColumnLayout {
             }
         }
     }
-    Txt {
+    ProblemNotice {
+        objectName: "processProblem"
         visible: root.problem
-        text: root.model.processText
-        color: Theme.muted
+        tone: root.procState === "failed" ? "danger" : "warn"
+        dismissible: false
+        message: root.model.processText
+        next: App.tr("process-next-" + root.procState, App.revision)
+        detail: "process=" + root.procState + "; restarts=" + root.model.processRestarts
         Layout.fillWidth: true
     }
     Txt {

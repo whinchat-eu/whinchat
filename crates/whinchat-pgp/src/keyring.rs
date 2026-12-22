@@ -23,6 +23,8 @@ use crate::keys::{
 use crate::policy::policy;
 use crate::{Error, SecretKind};
 
+mod mgmt;
+
 /// The most contacts, own keys and waiting changes kept.
 pub const MAX_CONTACTS: usize = 2000;
 pub const MAX_OWN: usize = 16;
@@ -30,23 +32,47 @@ pub const MAX_PENDING: usize = 32;
 /// The largest serialized key list read back.
 pub const MAX_STORED_BYTES: usize = 64 * 1024 * 1024;
 
-/// Whether the person checked the fingerprint with the owner.
+/// What the person decided about a contact's key. Kept on this computer only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Trust {
+    /// Never looked at (older lists called this `unverified`).
     #[default]
-    Unverified,
+    #[serde(alias = "unverified")]
+    Unknown,
+    /// The person saw the key and its fingerprint but did not compare it with the owner.
+    Seen,
+    /// The person compared the fingerprint with the owner ("I checked this fingerprint").
     Verified,
+    /// Never used: no encryption to it, no signature of it counts as checked.
+    Blocked,
+}
+
+impl Trust {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "unknown" => Some(Self::Unknown),
+            "seen" => Some(Self::Seen),
+            "verified" => Some(Self::Verified),
+            "blocked" => Some(Self::Blocked),
+            _ => None,
+        }
+    }
 }
 
 /// Where a key came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
+    /// A key file the person chose.
     #[default]
     File,
     Wkd,
     Keyserver,
+    /// A key that came as an attachment of a message.
+    Received,
+    /// Pasted or typed by the person.
+    Manual,
 }
 
 /// How an own key does its secret operations.
@@ -280,6 +306,42 @@ impl Keyring {
             if text.as_str() == self.contacts[i].cert.as_str() {
                 return Ok(Imported::Unchanged(fp));
             }
+            // A key that gains an address that another contact's key is pinned to is a key
+            // change as well: it waits for the person, the stored key stays as it was.
+            let had = emails(&old, now);
+            for email in emails(&merged, now)
+                .into_iter()
+                .filter(|e| !had.contains(e))
+            {
+                let others: Vec<String> = self
+                    .contact_certs()
+                    .filter(|(j, c)| *j != i && emails(c, now).contains(&email))
+                    .map(|(_, c)| fp_hex(&c.fingerprint()))
+                    .collect();
+                if others.is_empty() {
+                    continue;
+                }
+                let waiting = self.pending.iter().any(|p| {
+                    p.email == email
+                        && read_cert(&p.new_cert).is_some_and(|c| fp_hex(&c.fingerprint()) == fp)
+                });
+                if !waiting {
+                    if self.pending.len() >= MAX_PENDING {
+                        return Err(Error::TooMany);
+                    }
+                    self.pending.push(PendingRec {
+                        email: email.clone(),
+                        new_cert: text,
+                        source,
+                        since_ms: ms(now),
+                    });
+                }
+                return Ok(Imported::KeyChange {
+                    email,
+                    old: others,
+                    new: fp,
+                });
+            }
             self.contacts[i].cert = text;
             // A revocation or new expiry is a change of state, not of identity.
             return Ok(Imported::Updated(fp));
@@ -330,7 +392,7 @@ impl Keyring {
         }
         self.contacts.push(Contact {
             cert: armor_public(&cert)?,
-            trust: Trust::Unverified,
+            trust: Trust::Unknown,
             source,
             added_ms: ms(now),
         });
@@ -391,12 +453,22 @@ impl Keyring {
             }
             removed = doomed;
         }
+        // A known key that gained the address: its stored key is updated and keeps its level.
+        let fp = fp_hex(&cert.fingerprint());
+        let known = self
+            .contact_certs()
+            .find(|(_, c)| fp_hex(&c.fingerprint()) == fp)
+            .map(|(i, _)| i);
+        if let Some(i) = known {
+            self.contacts[i].cert = armor_public(&cert)?;
+            return Ok(removed);
+        }
         if self.contacts.len() >= MAX_CONTACTS {
             return Err(Error::TooMany);
         }
         self.contacts.push(Contact {
             cert: armor_public(&cert)?,
-            trust: Trust::Unverified,
+            trust: Trust::Unknown,
             source: rec.source,
             added_ms: ms(now),
         });
@@ -473,6 +545,9 @@ impl Keyring {
         if let Some(p) = self.pending.iter().find(|p| em.contains(&p.email)) {
             return Err(Error::KeyChangePending(p.email.clone()));
         }
+        if self.trust_of(fp) == Some(Trust::Blocked) {
+            return Err(Error::Blocked(fp.into()));
+        }
         let info = keys::info(cert, now);
         match info.state {
             KeyState::Revoked => Err(Error::Revoked(fp.into())),
@@ -506,6 +581,19 @@ impl Keyring {
         if self.own.len() >= MAX_OWN && !self.own.iter().any(|o| own_fp(o) == fp) {
             return Err(Error::TooMany);
         }
+        // A key the list already holds is merged, not replaced: an older backup must not undo
+        // a revocation or a later expiry date the list knows of.
+        let cert = match self
+            .own
+            .iter()
+            .find(|o| o.kind == OwnKind::Software && own_fp(o) == fp)
+            .and_then(|o| read_cert(&o.cert))
+        {
+            Some(old) => old
+                .merge_public_and_secret(cert)
+                .map_err(|_| Error::Malformed)?,
+            None => cert,
+        };
         let text = armor_secret(&cert)?;
         let rec = Own {
             cert: text,

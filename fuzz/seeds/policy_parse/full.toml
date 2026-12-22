@@ -5,6 +5,9 @@ plugins = "forbidden"
 crash_reports = "forbidden"
 ai = "forbidden"
 pgp_network = "forbidden"
+calls = "forbidden"
+call_video = "forbidden"
+screen_share = "forbidden"
 [backends]
 allow = ["talk", "matrix"]
 [servers]

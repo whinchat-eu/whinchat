@@ -73,7 +73,8 @@ thread composer's text as a quote of the root.
 The window: the root of a thread shows a chip "3 replies" (counted from the shown messages),
 an answer shows "In a thread"; both open `ThreadPanel.qml` on the right, which lists the root and
 the answers shown so far and has a composer of its own (text only). The message menu has "Reply
-in thread". Thread answers are also shown in the main history, so no message is hidden. The
+in thread". A chat in a window of its own (`docs/windows.md`) has the same entries and its own
+panel. Thread answers are also shown in the main history, so no message is hidden. The
 panel is built from the messages that are loaded; older answers appear when older history is
 loaded.
 

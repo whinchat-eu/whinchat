@@ -154,6 +154,13 @@ Item {
             }
         }
     }
+    readonly property alias contextMenu: convMenu
+    // The menu of the n-th row, like the menu key (the interface report of `--ui-report` uses it).
+    function openMenuOfRow(n) {
+        view.currentIndex = n
+        if (view.currentItem)
+            view.currentItem.contextRequested()
+    }
     Menu {
         id: convMenu
         objectName: "conversationMenu"
@@ -166,6 +173,7 @@ Item {
         // What the service of the account takes over; the rest is kept on this computer only.
         readonly property var caps: (Util.parseObject(Messaging.capsJson) || {})[accountId] || ({})
         background: Rectangle {
+            implicitWidth: Theme.px(240)
             radius: Theme.radiusM
             color: Theme.card
             border.color: Theme.line
@@ -194,6 +202,7 @@ Item {
             objectName: "muteMenu"
             title: App.tr("conversation-mute", App.revision)
             background: Rectangle {
+                implicitWidth: Theme.px(240)
                 radius: Theme.radiusM
                 color: Theme.card
                 border.color: Theme.line

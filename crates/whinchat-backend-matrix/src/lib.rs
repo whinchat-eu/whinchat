@@ -7,6 +7,8 @@
 #![recursion_limit = "256"]
 
 mod backend;
+mod call;
+mod call_ops;
 mod client;
 mod convo;
 mod decode;
@@ -116,6 +118,110 @@ pub mod fuzzing {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Call events as a room delivers them (one event, a list, a sync-like object), together
+    /// with the person's own moves. Whatever comes, at most `MAX_CALLS` calls exist, every event
+    /// for the interface is within its bounds and every event sent speaks version 1. The first
+    /// bytes choose the room's facts (members, encryption, own id).
+    pub fn call_events(data: &[u8]) {
+        use crate::call::{Action, Calls, Facts, MAX_CALLS};
+        use whinchat_protocol::{CallKind, CallSignal};
+        let Some((&mode, rest)) = data.split_first() else {
+            return;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(rest) else {
+            return;
+        };
+        let mut list = Vec::new();
+        collect(&v, &mut list, 0);
+        let own = if mode & 1 == 0 {
+            "@a:example.invalid"
+        } else {
+            "@z:example.invalid"
+        };
+        let mut calls = Calls::default();
+        let mut now = 1_700_000_000_000_i64;
+        let check = |actions: &[Action]| {
+            for a in actions {
+                match a {
+                    Action::Emit(e) => assert!(e.is_sane(), "an event out of bounds: {e:?}"),
+                    Action::Send { content, kind, .. } => {
+                        assert!(kind.starts_with("m.call."));
+                        assert_eq!(content["version"], "1");
+                        assert!(content.to_string().len() < 200_000);
+                    }
+                }
+            }
+        };
+        for ev in list {
+            let sender = ev.get("sender").and_then(Value::as_str).unwrap_or("");
+            let facts = Facts {
+                room: if mode & 2 == 0 {
+                    "!r:example.invalid"
+                } else {
+                    "!s:example.invalid"
+                },
+                own,
+                joined: u64::from((mode >> 2) & 3) + 1,
+                sender_joined: mode & 16 == 0,
+                encrypted_room: mode & 32 != 0,
+                event_encrypted: mode & 64 != 0,
+                sender_name: sender,
+                now_ms: now,
+            };
+            let actions = calls.on_event(ev, &facts);
+            check(&actions);
+            assert!(calls.len() <= MAX_CALLS);
+            // The person answers whatever rings, then sends signals into whatever exists.
+            for a in &actions {
+                if let Action::Emit(whinchat_protocol::CallEvent::Incoming(i)) = a {
+                    let _ = calls.accept(&i.id.0, now);
+                    for s in [
+                        CallSignal::Answer(
+                            "v=0
+a=mid:x
+"
+                            .into(),
+                        ),
+                        CallSignal::Candidate("candidate:1 1 udp 1 192.0.2.1 9 typ host".into()),
+                        CallSignal::EndOfCandidates,
+                    ] {
+                        if let Ok(l) = calls.local_signal(&i.id.0, &s, now) {
+                            check(&l.actions);
+                        }
+                    }
+                    check(&calls.flush(&i.id.0));
+                    check(&calls.hangup(&i.id.0));
+                }
+            }
+            if mode & 128 != 0 {
+                if let Ok(info) =
+                    calls.start(facts.room, "@p:example.invalid", "P", CallKind::Audio, now)
+                {
+                    if let Ok(l) = calls.local_signal(
+                        &info.id.0,
+                        &CallSignal::Offer(
+                            "v=0
+"
+                            .into(),
+                        ),
+                        now,
+                    ) {
+                        check(&l.actions);
+                    }
+                }
+            }
+            now += i64::from(mode) * 700;
+            calls.expire(now);
+            check(&calls.drain());
+        }
+        if let Ok(s) = std::str::from_utf8(rest) {
+            if let Some((servers, ttl)) = crate::call::turn_servers(s.as_bytes()) {
+                assert!(whinchat_protocol::calls::ice_servers_are_sane(&servers));
+                assert!(ttl <= 86_400);
+            }
         }
     }
 

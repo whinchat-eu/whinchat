@@ -36,6 +36,68 @@ fn no_folder_means_no_policy() {
             .is_ok()
     );
     assert!(v.plugins_allowed() && v.ai_allowed() && v.crash_reports_allowed());
+    assert!(v.calls_allowed() && v.call_video_allowed() && v.screen_share_allowed());
+}
+
+#[test]
+fn hide_ip_can_only_be_forced_on() {
+    let view = |text: &str| {
+        let (l, w) = parse(&format!("policy_version = 1\n{text}")).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        PolicyView::from(Policy::merge(
+            &[("10-x.toml".into(), l)],
+            Vec::new(),
+            Vec::new(),
+        ))
+    };
+    let none = view("");
+    assert!(!none.hide_ip_required());
+    // Without the key the person's choice stands.
+    assert!(!none.effective("calls_hide_ip", false) && none.effective("calls_hide_ip", true));
+    let forced = view("calls_hide_ip = true");
+    assert!(forced.hide_ip_required());
+    assert_eq!(forced.forced("calls_hide_ip"), Some(true));
+    assert!(forced.effective("calls_hide_ip", false));
+    assert_eq!(forced.source("calls_hide_ip"), Some("10-x.toml"));
+    // `false` forces nothing (a policy cannot widen), and a wrong type invalidates the file.
+    assert!(!view("calls_hide_ip = false").hide_ip_required());
+    assert!(parse("policy_version = 1\ncalls_hide_ip = \"yes\"").is_err());
+    // The same through `[locked]`: only the safer value is taken.
+    let locked = view("[locked]\ncalls_hide_ip = true");
+    assert_eq!(locked.forced("calls_hide_ip"), Some(true));
+}
+
+#[test]
+fn calls_video_and_screen_share_can_be_forbidden_one_by_one() {
+    let view = |text: &str| {
+        let (l, w) = parse(&format!("policy_version = 1\n{text}")).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let p = Policy::merge(&[("10-x.toml".into(), l)], Vec::new(), Vec::new());
+        PolicyView::from(p)
+    };
+    let none = view("");
+    assert!(none.calls_allowed() && none.call_video_allowed() && none.screen_share_allowed());
+    let screen = view("screen_share = \"forbidden\"");
+    assert!(screen.call_video_allowed() && !screen.screen_share_allowed());
+    // Video off also takes the screen with it: it is a video track.
+    let video = view("call_video = \"forbidden\"");
+    assert!(video.calls_allowed() && !video.call_video_allowed() && !video.screen_share_allowed());
+    let calls = view("calls = \"forbidden\"");
+    assert!(!calls.calls_allowed() && !calls.call_video_allowed() && !calls.screen_share_allowed());
+    assert_eq!(calls.source("calls"), Some("10-x.toml"));
+    // "allowed" is the default and widens nothing; other values make the file invalid.
+    assert!(view("calls = \"allowed\"").calls_allowed());
+    assert!(parse("policy_version = 1\ncalls = true").is_err());
+    assert!(parse("policy_version = 1\ncall_video = \"off\"").is_err());
+    // Two files: one forbidding is enough.
+    let (a, _) = parse("policy_version = 1\ncalls = \"allowed\"").unwrap();
+    let (b, _) = parse("policy_version = 1\ncalls = \"forbidden\"").unwrap();
+    let p = Policy::merge(
+        &[("10-a.toml".into(), a), ("20-b.toml".into(), b)],
+        Vec::new(),
+        Vec::new(),
+    );
+    assert!(!PolicyView::from(p).calls_allowed());
 }
 
 #[test]
@@ -48,6 +110,9 @@ plugins = "forbidden"
 crash_reports = "forbidden"
 ai = "forbidden"
 pgp_network = "forbidden"
+calls = "forbidden"
+call_video = "forbidden"
+screen_share = "forbidden"
 require_proxy = true
 [network]
 deny_hosts = ["Tracker.example.com", "*.corp.example"]
@@ -66,6 +131,7 @@ load_external_on_click = true
     let (l, warnings) = parse(text).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
     assert!(l.require_quantum_safe && l.plugins_forbidden && l.ai_forbidden);
+    assert!(l.calls_forbidden && l.call_video_forbidden && l.screen_share_forbidden);
     assert_eq!(
         l.backends_allow.as_deref(),
         Some(&["talk".to_string(), "matrix".to_string()][..])
@@ -74,6 +140,62 @@ load_external_on_click = true
     assert!(!l.locked["check_updates"]);
     assert!(l.require_proxy);
     assert_eq!(l.deny_hosts, ["tracker.example.com", "*.corp.example"]);
+}
+
+#[test]
+fn deny_hosts_holds_for_every_spelling_of_a_typed_server_address() {
+    let d = folder();
+    put(
+        d.path(),
+        "10-a.toml",
+        "policy_version = 1\n[network]\ndeny_hosts = [\"bad.example.com\", \"*.zone.example.com\", \"198.51.100.7\", \"xn--bcher-kva.example\"]\n",
+    );
+    let v = view(d.path());
+    for typed in [
+        "bad.example.com",
+        "BAD.Example.COM",
+        "bad.example.com.",
+        "bad.example.com:8443",
+        "https://bad.example.com",
+        "https://bad.example.com:8443/nextcloud/",
+        "http://user@bad.example.com",
+        "https://user:pw@bad.example.com/",
+        "  bad.example.com  ",
+        "bad%2eexample.com",
+        "bad\u{3002}example.com",
+        "a.zone.example.com",
+        "x.y.zone.example.com/path",
+        "198.51.100.7",
+        "https://198.51.100.7:8448",
+        // Another spelling of the same address.
+        "0xc6336407",
+        "3325256711",
+        "198.51.100.7.",
+        "b\u{fc}cher.example",
+    ] {
+        for backend in ["talk", "matrix", "teamserver"] {
+            assert_eq!(
+                v.check_server(backend, typed),
+                Err(Denied::Server),
+                "{backend}: {typed}"
+            );
+            assert_eq!(
+                v.check_account(backend, Some(typed), true),
+                Err(Denied::Server),
+                "{backend}: {typed}"
+            );
+        }
+    }
+    // What the list does not name stays possible: the suffix itself for `*.`, look-alikes.
+    for typed in [
+        "zone.example.com",
+        "xbad.example.com",
+        "bad.example.com.evil.example",
+        "good.example.com",
+        "198.51.100.8",
+    ] {
+        assert_eq!(v.check_server("talk", typed), Ok(()), "{typed}");
+    }
 }
 
 #[test]

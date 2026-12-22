@@ -16,9 +16,12 @@ use whinchat_protocol::{
 };
 
 mod calendar;
+mod calls;
 mod convo;
 mod files;
+pub mod scale;
 
+pub use self::calls::{audio_only_demo, script_incoming_call};
 use self::convo::{seed_poll, seed_thread, seeded_pins};
 use super::state::now_ms;
 use super::store::{AccountMeta, Area, StoreData};
@@ -176,6 +179,8 @@ struct Data {
     policy: SecurityPolicy,
     /// Events caused by the person's own actions (a poll sent, a vote), told by the stream.
     outbox: Vec<Event>,
+    /// The calls the scripted peer plays along with (`demo/calls.rs`).
+    calls: calls::Calls,
 }
 
 struct Shared {
@@ -235,6 +240,9 @@ impl DemoBackend {
                 counter: 0,
                 policy: SecurityPolicy::default(),
                 outbox: Vec::new(),
+                calls: calls::Calls::with_ring(calls::scripted_ring(
+                    spec.profile == SPECS[0].profile,
+                )),
             }),
             calendar: calendar::DemoCalendar::new(spec.kind == AccountKind::Work),
         };
@@ -251,6 +259,9 @@ pub struct DemoFactory;
 impl DemoFactory {
     /// Areas and account choices for a run without files.
     pub fn seed() -> StoreData {
+        if let Some(scale) = scale::from_env() {
+            return scale::seed(scale);
+        }
         let area = |id: &str, name: &str| Area {
             id: id.into(),
             name: name.into(),
@@ -280,6 +291,9 @@ impl BackendFactory for DemoFactory {
     }
 
     fn create(&self, profile: &str) -> Result<Arc<dyn Backend>> {
+        if let Some(b) = scale::from_env().and_then(|s| scale::backend(s, profile)) {
+            return Ok(b);
+        }
         let backend = if let Some(spec) = SPECS.iter().find(|s| s.profile == profile) {
             DemoBackend::new(spec, profile, true)
         } else {
@@ -301,6 +315,9 @@ impl BackendFactory for DemoFactory {
     }
 
     fn profiles(&self) -> Vec<String> {
+        if let Some(scale) = scale::from_env() {
+            return scale::profiles(scale);
+        }
         SPECS.iter().map(|s| s.profile.to_string()).collect()
     }
 }
@@ -533,6 +550,12 @@ impl Shared {
             calendar_read: self.calendar_and_calls,
             calendar_write: self.calendar_and_calls,
             calls: self.calendar_and_calls,
+            call_audio: true,
+            call_video: !audio_only_demo(),
+            call_screen_share: !audio_only_demo(),
+            call_group: true,
+            call_reoffer: true,
+            call_security: self.call_security(),
             reactions: true,
             attachments: true,
             replies: true,
@@ -822,7 +845,7 @@ impl Shared {
         d.counter += 1;
         let id = MessageId(format!("in{}", d.counter));
         let conv = &mut d.convs[index];
-        let message = Message {
+        let mut message = Message {
             id,
             conversation: conv.info.id.clone(),
             sender: Sender {
@@ -835,6 +858,12 @@ impl Shared {
             from_me: false,
             ..Default::default()
         };
+        // The first message of the fifth conversation names the account: the "@ me" view and
+        // its badge have something to show from the start.
+        if index == 4 && n == 0 {
+            message.text = format!("@{} {}", self.display_name, message.text);
+            message.mentions_me = true;
+        }
         conv.info.preview = Some(message.text.clone());
         conv.info.last_activity_ms = message.sent_at_ms;
         conv.info.unread += 1;
@@ -885,7 +914,8 @@ fn event_stream(shared: Arc<Shared>) -> BoxStream<'static, Event> {
                     let step = (shared.event_every - waited).min(Duration::from_millis(50));
                     tokio::time::sleep(step).await;
                     waited += step;
-                    let own = std::mem::take(&mut lock(&shared.data).outbox);
+                    let mut own = std::mem::take(&mut lock(&shared.data).outbox);
+                    own.extend(shared.due_ring());
                     if !own.is_empty() || waited >= shared.event_every {
                         break own;
                     }
@@ -1280,6 +1310,57 @@ impl Backend for DemoBackend {
         message: &'a MessageId,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { self.shared.close_poll(conversation, message) })
+    }
+
+    fn start_call<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        conversation: &'a ConversationId,
+        kind: whinchat_protocol::CallKind,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::CallInfo>> {
+        Box::pin(async move { self.shared.start_call(conversation, kind) })
+    }
+
+    fn accept_call<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+        _kind: whinchat_protocol::CallKind,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.accept_call(call) })
+    }
+
+    fn decline_call<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.end_call(call) })
+    }
+
+    fn hangup<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.end_call(call) })
+    }
+
+    fn send_call_signal<'a>(
+        &'a self,
+        _account: &'a AccountId,
+        call: &'a whinchat_protocol::CallId,
+        _peer: &'a str,
+        signal: &'a whinchat_protocol::CallSignal,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.shared.call_signal(call, signal) })
+    }
+
+    fn call_ice_servers<'a>(
+        &'a self,
+        _account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<whinchat_protocol::IceServer>>> {
+        Box::pin(async move { Ok(Shared::ice_servers()) })
     }
 
     fn pin_message<'a>(
@@ -1678,6 +1759,199 @@ mod tests {
             }
         }
         assert!(presence >= 1);
+    }
+
+    /// The call events of the stream, until `stop` says it had enough.
+    async fn call_events(
+        s: &mut BoxStream<'static, Event>,
+        stop: impl Fn(&whinchat_protocol::CallEvent) -> bool,
+    ) -> Vec<whinchat_protocol::CallEvent> {
+        let mut out = Vec::new();
+        for _ in 0..200 {
+            if let Some(Event::Call(c)) = s.next().await {
+                let done = stop(&c);
+                out.push(c);
+                if done {
+                    return out;
+                }
+            }
+        }
+        panic!("the call events did not come: {out:?}");
+    }
+
+    async fn direct(b: &DemoBackend, acct: &AccountId) -> ConversationId {
+        b.conversations(acct, 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.kind == ConversationKind::Direct)
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn the_scripted_peer_answers_an_outgoing_call() {
+        use whinchat_protocol::{CallEvent, CallKind, CallSecurity, CallSignal, RemoteEvent};
+        let spec = SPECS
+            .iter()
+            .find(|s| s.level == DemoLevel::Encrypted)
+            .unwrap();
+        let b = demo_of(spec);
+        let acct = AccountId(format!("{}-account", spec.profile));
+        let caps = b.capabilities();
+        assert!(caps.call_audio && caps.call_video && caps.call_screen_share);
+        assert_eq!(caps.call_security, CallSecurity::TransportOnly);
+        let mut s = b.events(&acct).await.unwrap();
+        let info = b
+            .start_call(&acct, &direct(&b, &acct).await, CallKind::Video)
+            .await
+            .unwrap();
+        assert!(!info.group && info.kind == CallKind::Video);
+        // The peer says nothing before it has the offer.
+        let offer = CallSignal::Offer(whinchat_media::synthetic::sample_sdp(
+            whinchat_media::proto::SdpKind::Offer,
+            true,
+        ));
+        b.send_call_signal(&acct, &info.id, "", &offer)
+            .await
+            .unwrap();
+        let got = call_events(&mut s, |c| {
+            matches!(
+                c,
+                CallEvent::Signal {
+                    signal: CallSignal::EndOfCandidates,
+                    ..
+                }
+            )
+        })
+        .await;
+        assert!(matches!(
+            got[0],
+            CallEvent::Remote {
+                event: RemoteEvent::Accepted,
+                ..
+            }
+        ));
+        assert!(matches!(
+            &got[1],
+            CallEvent::Signal { signal: CallSignal::Answer(a), .. } if a.contains("m=video")
+        ));
+        // Not the post-quantum account: no end-to-end claim.
+        assert!(!got.iter().any(|c| matches!(c, CallEvent::Security { .. })));
+        b.hangup(&acct, &info.id).await.unwrap();
+        // A call that is over gets no more answers.
+        b.send_call_signal(&acct, &info.id, "", &offer)
+            .await
+            .unwrap();
+        assert!(lock(&b.shared.data).outbox.is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_demo_account_claims_end_to_end_calls() {
+        use whinchat_protocol::{CallEvent, CallKind, CallSecurity, CallSignal};
+        for spec in &SPECS {
+            // The unprotected account refuses everything that is not encrypted, calls included.
+            if spec.level == DemoLevel::Unprotected {
+                continue;
+            }
+            let b = demo_of(spec);
+            assert_eq!(b.capabilities().call_security, CallSecurity::TransportOnly);
+            let acct = AccountId(format!("{}-account", spec.profile));
+            let mut s = b.events(&acct).await.unwrap();
+            let conv = b
+                .conversations(&acct, 50)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|c| c.kind == ConversationKind::Direct)
+                .unwrap()
+                .id;
+            let info = b.start_call(&acct, &conv, CallKind::Audio).await.unwrap();
+            let offer = CallSignal::Offer(whinchat_media::synthetic::sample_sdp(
+                whinchat_media::proto::SdpKind::Offer,
+                false,
+            ));
+            b.send_call_signal(&acct, &info.id, "", &offer)
+                .await
+                .unwrap();
+            let got = call_events(&mut s, |c| {
+                matches!(
+                    c,
+                    CallEvent::Signal {
+                        signal: CallSignal::EndOfCandidates,
+                        ..
+                    }
+                )
+            })
+            .await;
+            assert!(
+                !got.iter().any(|c| matches!(c, CallEvent::Security { .. })),
+                "{}",
+                spec.profile
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scripted_incoming_call_rings_once_with_its_offer() {
+        use whinchat_protocol::{CallDirection, CallEvent, CallKind, CallSignal};
+        let b = demo();
+        lock(&b.shared.data).calls = calls::Calls::with_ring(Some((
+            std::time::Instant::now() + Duration::from_millis(30),
+            CallKind::Audio,
+        )));
+        let mut s = b.events(&acct()).await.unwrap();
+        let got = call_events(&mut s, |c| {
+            matches!(
+                c,
+                CallEvent::Signal {
+                    signal: CallSignal::EndOfCandidates,
+                    ..
+                }
+            )
+        })
+        .await;
+        let CallEvent::Incoming(info) = &got[0] else {
+            panic!("the call rings first: {got:?}");
+        };
+        assert_eq!(info.direction, CallDirection::Incoming);
+        assert!(matches!(
+            &got[1],
+            CallEvent::Signal {
+                signal: CallSignal::Offer(_),
+                ..
+            }
+        ));
+        // Once: the account does not ring again.
+        assert!(lock(&b.shared.data).calls.ring_is_spent());
+        // And it can be answered and ended like a real one.
+        b.accept_call(&acct(), &info.id, CallKind::Audio)
+            .await
+            .unwrap();
+        b.hangup(&acct(), &info.id).await.unwrap();
+        assert!(
+            b.accept_call(&acct(), &info.id, CallKind::Audio)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn notes_cannot_be_called() {
+        let b = demo();
+        let notes = b
+            .conversations(&acct(), 50)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.kind == ConversationKind::Notes)
+            .unwrap()
+            .id;
+        let e = b
+            .start_call(&acct(), &notes, whinchat_protocol::CallKind::Audio)
+            .await
+            .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidInput);
     }
 
     #[tokio::test]

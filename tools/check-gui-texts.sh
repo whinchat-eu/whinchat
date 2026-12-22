@@ -3,6 +3,9 @@
 # all files define the same keys; fr must say it is machine translated. Keys of the core (core.ftl) are skipped.
 cd "$(dirname "$0")/../crates/whinchat-gui" || exit 2
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
+# A key defined twice in one file: the later one silently wins and the earlier text is dead.
+dup=$(for f in locales/*/*.ftl; do grep -oE '^[a-z0-9-]+ =' "$f" | sort | uniq -d | sed "s|^|$f: |"; done)
+[ -z "$dup" ] || { echo "keys defined twice:"; echo "$dup"; exit 1; }
 # Keys: the first literal of tr()/trArgs(), plus hyphenated literals on tr lines (ternaries);
 # a literal ending in "-" is a prefix of a run-time key and is listed in `family` below.
 {
@@ -18,8 +21,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family process-state- starting running restarting failed stopped
   family process-sandbox- active files-only calls-only unsupported off developer
   family category- account messages contacts presence files calendar metadata
-  family feature- messages contacts presence files calendar calendar-sync account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup crash-reports
-  family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint
+  family feature- messages contacts presence files calendar calendar-sync calls account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup crash-reports
+  family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint teamserver teamserver-hint
   family verify-state- starting waiting requested ready emojis confirmed done cancelled failed
   family verify-person- waiting requested emojis confirmed done
   family keybackup-state- idle checking unknown disabled enabled incomplete
@@ -27,9 +30,9 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family security-verification- not-applicable unverified verified unknown
   family security-proxy- environment manual blocked
   family theme- system light dark high-contrast-light high-contrast-dark solarized-light solarized-dark
-  family settings-page- general accounts areas notifications focus alarm rules security privacy cache plugins network policy support snippets crash backup connections appearance
-  family settings-cat- general accounts notifications privacy appearance ai plugins advanced
-  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion restore-windows format-bar
+  family settings-page- general accounts areas notifications focus alarm rules security privacy cache plugins network policy support snippets crash backup connections appearance calls
+  family settings-cat- general accounts notifications privacy appearance ai plugins advanced calls
+  family settings-io-key- language theme accent require-quantum-safe load-external-on-click notification-hide-content calls-hide-ip notifications font-scale compact show-abbr split split-ratio send-mode reduced-motion restore-windows format-bar
   family settings-io-field- new label abbr color area privacy policy sync loosened
   family settings-io-error- unreadable too-big not-ours too-new no-backup write need-passphrase wrong-passphrase weak-passphrase age-format work-factor corrupt resources nothing-selected
   family settings-io-pass-strength- 0 1 2 3
@@ -37,13 +40,14 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-io-group- settings areas accounts
   family cache-retention- off 1h 1d 7d 30d 90d 1y forever
   family lock-pass-result- set removed wrong short wait
+  family call-net- denied-host proxy-required proxy-setting proxy-no-udp address no-relay direct-forbidden
   family net-path- plugins previews models keys crashreports updates telegram summary
   family net-via- proxy direct refused local
   family preview-error- fetch blocked address limit proxy parser empty
   family crash-field- component kind time-utc version build-id build-profile os kernel arch qt-version sandbox panic-location signal exit-code stack log-tail states hosts
   family crash-url-error- long invalid https credentials query host
   family crash-send-error- url body status network
-  family cache-state- off no-keyring altered rolled-back
+  family cache-state- off no-keyring altered rolled-back write-failed
   family search-date- any day week month year custom
   family search-date-error- invalid reversed
   family search-attach- image audio video document archive other
@@ -64,7 +68,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
   family policy-setting- require-quantum-safe plugins-enabled check-updates load-external-on-click notification-hide-content
-  family policy-rule- backends servers-talk servers-matrix max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network require-proxy deny-hosts strict-on-error
+  family policy-rule- backends servers-talk servers-matrix servers-teamserver max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network require-proxy deny-hosts strict-on-error
   family net-proxy-mode- system direct manual
   family net-error- ca-empty ca-too-big ca-too-many ca-private-key ca-invalid proxy-url proxy-extra proxy-https proxy-no-proxy proxy-user proxy-password write no-keyring
   family sched-preset- in-30m in-1h in-3h evening tomorrow monday
@@ -97,6 +101,14 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family focus-result- waiting published failed skipped-capability skipped-blocked skipped-privacy
   family focus-policy-hint- all alarm none all-dnd
   family calsync-stop- disabled kill run-cap day-cap rate-limited backing-off source target unwritable marker off
+  family call-notice- ringing in-progress ended missed
+  family call-state- ringing calling connecting active reconnecting ended missed
+  family call-end- missed hangup declined busy timeout policy privacy network failed failed-signaling failed-media failed-ice failed-dtls failed-device
+  family call-screen- refused cancelled failed
+  family call-quality- unknown good fair poor
+  family call-security- none none-hint transport transport-hint e2e e2e-hint
+  family call-connection- direct relayed unknown hidden
+  family call-notify- title audio video neutral
   # The command palette's titles, the reminder texts and the refusals are used by the core.
   family cmd-settings- general accounts areas notifications focus alarm rules security privacy cache pgp plugins network policy support snippets crash translation summary backup connections appearance
   family cmd- panic-lock later-show later-add bookmarks-show bookmarks-add snippets-insert search calendar person shortcuts pause resume area-all area account later-show-keywords bookmarks-show-keywords snippets-insert-keywords person-keywords pause-keywords resume-keywords
@@ -106,7 +118,10 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-page- pgp
   family feature- pgp-wkd pgp-keyserver
   family pgp-state- valid expired revoked invalid
-  family pgp-source- file wkd keyserver
+  family pgp-source- file wkd keyserver received manual
+  family keys-level- unknown seen verified blocked
+  family keys-form- generate-title generate-text generate-do renew-title renew-text renew-do revoke-title revoke-text revoke-do backup-title backup-text backup-do restore-title restore-text restore-do paste-title paste-text paste-do revocation-title revocation-text revocation-do
+  family pgp-notice- generated renewed revoked-own revocation-applied exported backup-written restored wrong-passphrase weak-passphrase write-failed blocked payload-match payload-mismatch payload-unknown payload-own payload-invalid
   family format-color- red orange green teal blue purple pink gray
   family format-kind- bold italic underline strike code code-block quote lists links color headings
   family format- bold italic underline strike code code-block quote bullets numbers heading link color
@@ -114,6 +129,9 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family pgp-badge- pending locked token no-key invalid too-large not-text multiple
   family pgp-badge-sig- none bad unknown-key expired revoked weak
   family pgp-notice- policy imported unchanged key-change own-imported disabled locked unreadable-file not-found fetch-failed bad-server empty too-large too-many malformed unsupported-secret no-secret unsupported-recipient no-recipients unknown-recipient expired revoked no-encryption-key no-signing-key unknown-own-key token not-text failed
+  family calldev-error- none failed locked policy
+  family wizard-title- welcome language look privacy account notify done
+  family process-next- starting restarting failed stopped
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do
@@ -121,6 +139,11 @@ for l in en de fr; do
   [ "$(sort "$tmp/$l" | uniq -d | wc -l)" -eq 0 ] || { echo "duplicate keys in $l:"; sort "$tmp/$l" | uniq -d; exit 1; }
 done
 status=0
+# A key defined twice in core.ftl silently keeps only one text.
+for l in en de fr; do
+  d=$(grep -oE '^[a-z][a-z0-9-]*' locales/$l/core.ftl | sort | uniq -d)
+  [ -z "$d" ] || { echo "duplicate keys in $l/core.ftl:"; echo "$d"; status=1; }
+done
 for l in en de fr; do
   missing=$(comm -23 "$tmp/used" "$tmp/$l")
   [ -z "$missing" ] || { echo "used in QML, missing in $l/gui.ftl:"; echo "$missing"; status=1; }

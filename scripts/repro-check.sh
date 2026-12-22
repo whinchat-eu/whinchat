@@ -12,7 +12,7 @@
 #
 # Fixed for both builds: `--locked`, the same SOURCE_DATE_EPOCH (commit time of HEAD), the
 # same rustc and the same flags apart from the path remapping, which names the build
-# directory. Exit status 0: all five binaries are identical; 1: at least one differs (a
+# directory. Exit status 0: all six binaries are identical; 1: at least one differs (a
 # summary says which and where); 2: the check could not run. See docs/releasing.md for what
 # is known to differ.
 set -euo pipefail
@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
         *) sed -n '2,15p' "$0" >&2; exit 2 ;;
     esac
 done
-BINARIES=(whinchat whinchat-host whinchat-decoder whinchat-plugin-host whinchat-cli)
+BINARIES=(whinchat whinchat-host whinchat-decoder whinchat-plugin-host whinchat-cli whinchat-media)
 PACKAGES=(whinchat-gui whinchat-host whinchat-decoder whinchat-plugin-host whinchat-cli)
 
 cd "$(git rev-parse --show-toplevel)"
@@ -67,6 +67,8 @@ build() { # name dir
         for p in "${PACKAGES[@]}"; do pkgs+=(-p "$p"); done
         echo "== build $name in $dir ($(date +%T))"
         cargo build --release --locked "${pkgs[@]}" 2>&1 | tail -3
+        # The media program in its own run, as the packages do: features unify inside one run.
+        cargo build --release --locked -p whinchat-media 2>&1 | tail -3
     )
 }
 start=$SECONDS

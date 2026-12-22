@@ -8,12 +8,13 @@ import eu.whinchat.app
 Popup {
     id: root
     // The order of the pages is the order of the StackLayout below.
-    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "rules", "security", "privacy", "cache", "pgp", "plugins", "network", "policy", "support", "snippets", "crash", "translation", "summary", "backup", "connections", "appearance"]
+    readonly property var pages: ["general", "accounts", "areas", "notifications", "focus", "alarm", "rules", "security", "privacy", "cache", "pgp", "plugins", "network", "policy", "support", "snippets", "crash", "translation", "summary", "backup", "connections", "appearance", "calls"]
     // Each page is in exactly one category; the first page opens with its category.
     readonly property var categories: [
         { id: "general", pages: ["general", "snippets", "backup"] },
         { id: "accounts", pages: ["accounts", "areas"] },
         { id: "notifications", pages: ["notifications", "focus", "alarm", "rules"] },
+        { id: "calls", pages: ["calls"] },
         { id: "privacy", pages: ["security", "privacy", "cache", "pgp", "crash"] },
         { id: "appearance", pages: ["appearance"] },
         { id: "ai", pages: ["translation", "summary"] },
@@ -25,7 +26,10 @@ Popup {
     readonly property bool compact: width < 640
     signal addAccountRequested
     signal contactsRequested
+    signal keysRequested
     signal scheduledRequested
+    signal setupRequested
+    signal helpRequested
 
     // Opens the settings on `name`; `accountId` selects an account (accounts) or its data sheet (privacy).
     function openPage(name, accountId) {
@@ -45,6 +49,7 @@ Popup {
         pgpPage.closePopups()
         pluginsPage.closePopups()
         snippetsPage.closePopups()
+        callsPage.closePopups()
         crashPage.closePopups()
         rulesPage.closePopups()
         translationPage.closePopups()
@@ -58,7 +63,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     width: Math.min(Theme.settingsWidth, (Overlay.overlay ? Overlay.overlay.width : 800) - 2 * Theme.s4)
     height: compact ? (Overlay.overlay ? Overlay.overlay.height : 600) - 2 * Theme.s4
-        : Math.min(640, (Overlay.overlay ? Overlay.overlay.height : 600) - 2 * Theme.s4)
+        : Math.min(Theme.px(760), (Overlay.overlay ? Overlay.overlay.height : 600) - 2 * Theme.s4)
     padding: Theme.s5
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -157,7 +162,10 @@ Popup {
                 Layout.column: root.compact ? 0 : 1
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                SettingsGeneral {}
+                SettingsGeneral {
+                    onSetupRequested: root.setupRequested()
+                    onHelpRequested: root.helpRequested()
+                }
                 SettingsAccounts {
                     id: accountsPage
                     onAddRequested: root.addAccountRequested()
@@ -186,6 +194,7 @@ Popup {
                 }
                 SettingsPgp {
                     id: pgpPage
+                    onKeysRequested: root.keysRequested()
                 }
                 SettingsPlugins {
                     id: pluginsPage
@@ -208,6 +217,9 @@ Popup {
                 SettingsBackup {}
                 TrafficLog {}
                 SettingsAppearance {}
+                SettingsCalls {
+                    id: callsPage
+                }
             }
         }
     }

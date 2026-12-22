@@ -278,6 +278,12 @@ impl Egress {
         }
     }
 
+    /// Whether the policy's deny list names `host` (a host name or an address in text form).
+    #[must_use]
+    pub fn is_denied(&self, host: &str) -> bool {
+        denied(&self.deny_hosts, host)
+    }
+
     /// How a connection to `host` would be made, without making it.
     ///
     /// # Errors

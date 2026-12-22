@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import eu.whinchat.app
 
-// Matrix: the address of the homeserver, a user name and a password. The password goes to
+// Matrix and Mattermost: the address of the server, a user name and a password. The password goes to
 // the backend once, with `submitted`, and the field is emptied at once; nothing here keeps it.
 ColumnLayout {
     id: root
@@ -46,7 +46,7 @@ ColumnLayout {
     InputField {
         id: server
         glyph: "link"
-        placeholderText: App.tr("sign-in-server-placeholder-matrix", App.revision)
+        placeholderText: App.tr(root.backend === "teamserver" ? "sign-in-server-placeholder-teamserver" : "sign-in-server-placeholder-matrix", App.revision)
         Accessible.name: App.tr("sign-in-server-label", App.revision)
         inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
         Layout.fillWidth: true
@@ -61,7 +61,7 @@ ColumnLayout {
     }
     InputField {
         id: user
-        placeholderText: App.tr("sign-in-user-placeholder", App.revision)
+        placeholderText: App.tr(root.backend === "teamserver" ? "sign-in-user-placeholder-teamserver" : "sign-in-user-placeholder", App.revision)
         Accessible.name: App.tr("sign-in-user-label", App.revision)
         inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
         Layout.fillWidth: true
@@ -82,7 +82,7 @@ ColumnLayout {
         onAccepted: root.submit()
     }
     Txt {
-        text: App.tr("sign-in-password-hint", App.revision)
+        text: App.tr(root.backend === "teamserver" ? "sign-in-password-hint-teamserver" : "sign-in-password-hint", App.revision)
         color: Theme.muted
         font.pixelSize: Theme.fontSmall
         Layout.fillWidth: true

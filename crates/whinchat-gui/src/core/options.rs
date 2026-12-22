@@ -46,6 +46,15 @@ pub struct Options {
     pub account: Option<usize>,
     /// With `--screenshot`: the dialog or view to open, see the contract.
     pub view: Option<String>,
+    /// With `--screenshot`: open this conversation instead of the n-th row: the account (0 is
+    /// the first) and the id the backend gives the conversation (`--chat 0:c1`).
+    pub chat: Option<(usize, String)>,
+    /// With `--screenshot`: put this text into the composer of the open conversation (a
+    /// demo picture of the formatting bar; never sent).
+    pub draft: Option<String>,
+    /// With `--demo`: print what the real window shows as one JSON line on standard error and
+    /// quit (the test of the real `Main.qml`, see the contract); needs no `--screenshot`.
+    pub ui_report: bool,
     /// `--version`: print the version and quit, before anything else runs.
     pub version: bool,
     /// `--help`: print the usage and quit, before anything else runs.
@@ -55,8 +64,9 @@ pub struct Options {
 /// What `--help` prints (and a bad option, on standard error).
 pub const USAGE: &str = "usage: whinchat [--demo [--process <state>]] [--in-process (debug builds with the feature in-process)] [--lang en|de|fr] [--theme <name>] [--accent <#rrggbb>]
        [--font-scale <80-200>] [--compact] [--settings <file>]
-       [--screenshot <png> [--open <n>] [--area <n>] [--account <n>] [--view <name>] [--split <n>]
-        [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]
+       [--screenshot <png> [--open <n> | --chat <account>:<id>] [--area <n>] [--account <n>] [--view <name>]
+        [--draft <text>] [--split <n>] [--size <w>x<h>] [--delay <ms>] [--sign-in personal|work]]
+       whinchat --demo --ui-report [the same selectors]
        whinchat --version | --help";
 
 /// The states `--process` knows (demo runs).
@@ -87,7 +97,53 @@ pub const VIEWS: &[&str] = &[
     "chatWindow",
     "gallery",
     "viewer",
+    "formatBar",
+    "pollCreate",
+    "pinned",
+    "thread",
+    "mentions",
+    "searchFilters",
+    "muteList",
+    "voiceCard",
+    "voiceRecord",
+    "chatThread",
+    "conversationMenu",
+    "pollCard",
+    "threadCard",
+    "calendar",
+    "contacts",
+    "bookmarks",
+    "replyLater",
+    // Calls (docs/calls.md): the ring of a demo call, a running demo call, the call list.
+    "callRinging",
+    "callActive",
+    "callSharing",
+    "callList",
+    "keys",
+    "keysVerify",
+    // Pictures of the website.
+    "messageList",
+    "messageMenu",
+    "reply",
+    "emoji",
+    "mention",
+    "calendarAgenda",
+    "settingsCallsEnd",
+    // Help (F1), the setup assistant (first start; the demo only shows it when asked, at a
+    // step) and a demo error with its next step and details.
+    "help",
+    "wizard",
+    "wizard:language",
+    "wizard:look",
+    "wizard:privacy",
+    "wizard:account",
+    "wizard:notify",
+    "wizard:done",
+    "errorDemo",
 ];
+
+/// The longest `--draft` text (a demo picture needs a few lines).
+pub const DRAFT_MAX: usize = 1000;
 
 impl Options {
     /// `args` without the program name.
@@ -107,6 +163,7 @@ impl Options {
             };
             match name.as_str() {
                 "--demo" => o.demo = true,
+                "--ui-report" => o.ui_report = true,
                 "--version" | "-V" => o.version = true,
                 "--help" | "-h" => o.help = true,
                 "--in-process" if cfg!(all(debug_assertions, feature = "in-process")) => {
@@ -204,6 +261,26 @@ impl Options {
                             .map_err(|_| format!("--account: '{v}' is not a number"))?,
                     );
                 }
+                "--chat" => {
+                    let v = value("<account>:<conversation id>")?;
+                    let parsed = v.split_once(':').and_then(|(a, c)| {
+                        let ok = !c.is_empty()
+                            && c.len() <= 64
+                            && c.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                        ok.then_some((a.parse().ok()?, c.to_string()))
+                    });
+                    o.chat = Some(parsed.ok_or_else(|| {
+                        format!("--chat: '{v}' is not <account number>:<conversation id>")
+                    })?);
+                }
+                "--draft" => {
+                    let v = value("a text")?;
+                    if v.chars().count() > DRAFT_MAX {
+                        return Err(format!("--draft: longer than {DRAFT_MAX} characters"));
+                    }
+                    o.draft = Some(v);
+                }
                 "--view" => {
                     let v = value("a view name")?;
                     let page = v.strip_prefix("settings:").is_some_and(|p| {
@@ -231,6 +308,9 @@ impl Options {
                 }
                 _ => {}
             }
+        }
+        if o.ui_report && !o.demo {
+            return Err("--ui-report needs --demo".into());
         }
         Ok(o)
     }
@@ -311,6 +391,23 @@ mod tests {
             parse(&["--view", "settings:"]).is_err() && parse(&["--view", "settings:A"]).is_err()
         );
         assert!(parse(&["--area", "x"]).is_err());
+    }
+
+    #[test]
+    fn chat_draft_and_report_options() {
+        let o = parse(&["--demo", "--chat", "0:c1", "--draft=**x** y", "--ui-report"]).unwrap();
+        assert_eq!(o.chat, Some((0, "c1".into())));
+        assert_eq!(o.draft.as_deref(), Some("**x** y"));
+        assert!(o.ui_report);
+        for bad in ["c1", "x:c1", "0:", "0:a b", "0:../x", "-1:c1"] {
+            assert!(parse(&["--chat", bad]).is_err(), "{bad}");
+        }
+        assert!(parse(&["--draft", &"x".repeat(DRAFT_MAX + 1)]).is_err());
+        assert!(parse(&["--draft"]).is_err());
+        assert!(parse(&["--ui-report"]).is_err());
+        for v in VIEWS {
+            assert!(parse(&["--view", v]).is_ok(), "{v}");
+        }
     }
 
     #[test]

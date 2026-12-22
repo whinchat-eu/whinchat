@@ -11,7 +11,7 @@ arch=('x86_64')
 url='https://whinchat.eu'
 _repo=https://github.com/whinchat-eu/whinchat
 license=('GPL-3.0-or-later')
-# Checked with readelf -d on the built binaries: Qt (Gui, Qml, WebEngineQuick) and sqlite are
+# Checked with readelf -d on the built binaries: Qt (Gui, Qml, Multimedia, WebEngineQuick) and sqlite are
 # linked dynamically; TLS and libdbus are built in (vendored), so no openssl or libdbus.
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-multimedia' 'qt6-webengine' 'sqlite' 'dbus' 'gnome-keyring')
 makedepends=('cargo' 'gcc' 'pkgconf' 'qt6-tools' 'qt6-shadertools')
@@ -46,6 +46,12 @@ build() {
     cd "$(_dir)"
     _rustenv
     cargo build --frozen --release -p whinchat-gui -p whinchat-host -p whinchat-decoder -p whinchat-plugin-host -p whinchat-translate -p whinchat-cli
+    # Its own run: features unify inside one run, and the interface must link the media
+    # library without the WebRTC engine that only this program carries.
+    cargo build --frozen --release -p whinchat-media
+    # The engine must not be in the interface, and the media program must exist.
+    test -x target/release/whinchat-media
+    ! grep -aq str0m target/release/whinchat
 }
 
 check() {
@@ -63,6 +69,8 @@ package() {
     # The backends run in their own processes; whinchat looks for this next to itself.
     install -Dm755 target/release/whinchat-host "$pkgdir/usr/bin/whinchat-host"
     install -Dm755 target/release/whinchat-decoder "$pkgdir/usr/bin/whinchat-decoder"
+    # The WebRTC engine of calls: no files, no sockets.
+    install -Dm755 target/release/whinchat-media "$pkgdir/usr/bin/whinchat-media"
     install -Dm755 target/release/whinchat-plugin-host "$pkgdir/usr/bin/whinchat-plugin-host"
     install -Dm755 target/release/whinchat-translate "$pkgdir/usr/bin/whinchat-translate"
     install -Dm755 target/release/whinchat-cli "$pkgdir/usr/bin/whinchat-cli"

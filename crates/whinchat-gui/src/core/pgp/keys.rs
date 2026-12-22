@@ -28,6 +28,8 @@ pub(super) fn code(e: &Error) -> &'static str {
         Error::Expired(_) => "expired",
         Error::Revoked(_) => "revoked",
         Error::NoEncryptionKey(_) => "no-encryption-key",
+        Error::Blocked(_) => "blocked",
+        Error::WeakPassphrase => "weak-passphrase",
         Error::KeyChangePending(_) => "key-change",
         Error::NoSigningKey(_) => "no-signing-key",
         Error::UnknownOwnKey(_) => "unknown-own-key",
@@ -60,11 +62,12 @@ impl ImportKind {
     }
 }
 
-fn notice(kind: &'static str, detail: impl Into<String>, count: usize) -> Notice {
+pub(super) fn notice(kind: &'static str, detail: impl Into<String>, count: usize) -> Notice {
     Notice {
         kind,
         detail: detail.into(),
         count,
+        fingerprint: String::new(),
     }
 }
 
@@ -94,7 +97,7 @@ fn import_notice(done: &[Imported]) -> Notice {
 
 impl Pgp {
     /// Runs `f` on the key list and writes it; `None` while the list is locked.
-    fn with_ring<R>(
+    pub(super) fn with_ring<R>(
         &self,
         f: impl FnOnce(&mut whinchat_pgp::keyring::Keyring, std::time::SystemTime) -> R,
     ) -> Option<R> {
@@ -108,7 +111,7 @@ impl Pgp {
         Some(r)
     }
 
-    fn set_notice(&self, n: Notice) {
+    pub(super) fn set_notice(&self, n: Notice) {
         self.lock().notice = Some(n);
         self.changed();
     }
@@ -152,7 +155,7 @@ impl Pgp {
         if text.len() > MAX_IMPORT_BYTES {
             return self.set_notice(notice("too-large", "", 0));
         }
-        self.import_bytes(text.as_bytes(), kind, Source::File);
+        self.import_bytes(text.as_bytes(), kind, Source::Manual);
     }
 
     /// Imports from a file. Only a regular file of at most 1 MiB is read (never a pipe or
@@ -170,12 +173,13 @@ impl Pgp {
     }
 
     pub fn set_trust(&self, fingerprint: &str, verified: bool) {
-        let t = if verified {
-            Trust::Verified
-        } else {
-            Trust::Unverified
-        };
-        self.with_ring(|r, _| r.set_trust(fingerprint, t));
+        // The switch only moves between "verified" and "not verified": switching it off
+        // leaves "seen" and "blocked" as they are.
+        self.with_ring(|r, _| match (verified, r.trust_of(fingerprint)) {
+            (true, _) => r.set_trust(fingerprint, Trust::Verified),
+            (false, Some(Trust::Verified)) => r.set_trust(fingerprint, Trust::Unknown),
+            _ => false,
+        });
         self.changed();
     }
 

@@ -12,7 +12,7 @@ Usage: scripts/dev.sh <command>
   build    cargo build --workspace --locked
   test     cargo test --workspace --locked
   check    fmt --check, clippy -D warnings, audit, deny, gitleaks
-  install  install whinchat, whinchat-host, whinchat-decoder, whinchat-plugin-host, whinchat-translate (next
+  install  install whinchat, whinchat-host, whinchat-decoder, whinchat-media, whinchat-plugin-host, whinchat-translate (next
            to whinchat) and whinchat-cli to ~/.local/bin, the desktop entry
            to ~/.local/share/applications and the icons to ~/.local/share/icons
   hooks    enable the git hooks in .githooks
@@ -41,6 +41,8 @@ install_gui() {
     # The interface starts the backends as separate programs and finds them next to itself.
     cargo install --path crates/whinchat-host --locked --root "$HOME/.local" --force -j "$JOBS"
     cargo install --path crates/whinchat-decoder --locked --root "$HOME/.local" --force -j "$JOBS"
+    # The WebRTC engine of calls, in a sandboxed process with no file and no socket.
+    cargo install --path crates/whinchat-media --locked --root "$HOME/.local" --force -j "$JOBS"
     # Experimental plugins run in a sandboxed process of their own (off until switched on).
     cargo install --path crates/whinchat-plugin-host --locked --root "$HOME/.local" --force -j "$JOBS"
     # The sandboxed helper of the experimental local translation (off until switched on).

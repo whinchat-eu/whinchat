@@ -16,6 +16,7 @@ whinchat-tls = { path = "../whinchat-tls" }
 whinchat-backend-corp = { path = "../whinchat-backend-corp" }
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted" }
 whinchat-backend-matrix = { path = "../whinchat-backend-matrix" }
+whinchat-backend-teamserver = { path = "../whinchat-backend-teamserver" }
 whinchat-backend-telegram = { path = "../whinchat-backend-telegram" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 

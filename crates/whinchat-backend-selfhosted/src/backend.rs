@@ -11,10 +11,11 @@ use whinchat_protocol::privacy::feature;
 use whinchat_protocol::{
     Account, AccountId, AccountKind, AttachmentChunk, AttachmentId, AttachmentUpload, Backend,
     BackendFactory, BoxFuture, BoxStream, Calendar, CalendarEvent, CalendarEventId, CalendarId,
-    Capabilities, Conversation, ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo,
-    Error, ErrorKind, Event, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage,
-    Person, Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy,
-    SignInMethod, SignInPrompt, TimeRange, TransportInfo, Verification, option,
+    CallId, CallInfo, CallKind, CallSecurity, CallSignal, Capabilities, Conversation,
+    ConversationId, DataCategory, DataFlow, DataSheet, EndToEndInfo, Error, ErrorKind, Event,
+    IceServer, Mention, Message, MessageId, MuteSetting, NewPoll, OutgoingMessage, Person,
+    Presence, PrivacySettings, ReactionAction, Result, SecurityInfo, SecurityPolicy, SignInMethod,
+    SignInPrompt, TimeRange, TransportInfo, Verification, option,
 };
 
 use crate::client::{Env, Inner, Timing, lock};
@@ -42,6 +43,7 @@ impl std::fmt::Debug for TalkBackend {
 impl Drop for TalkBackend {
     fn drop(&mut self) {
         self.inner.stop_stream();
+        self.inner.drop_calls();
     }
 }
 
@@ -128,7 +130,23 @@ impl Backend for TalkBackend {
             .filter(crate::actions::TalkCaps::talk);
         let privacy = self.inner.privacy();
         let offers = |what: &str| talk.as_ref().is_some_and(|c| c.has(what));
+        let calls = self.inner.call_abilities();
         Capabilities {
+            call_audio: calls.audio,
+            call_video: calls.video,
+            call_screen_share: calls.screen_share,
+            call_group: calls.group,
+            // Talk's own signaling keeps the connection id of a call, so a second offer on it is
+            // a renegotiation the other side answers. Through a signaling server (the group
+            // path) nothing was tried: not offered.
+            call_reoffer: calls.audio && !calls.group,
+            // Talk's calls are DTLS-SRTP to the other side or to the server's media relay;
+            // the server sees (or can see) the media. Never end to end.
+            call_security: if calls.audio {
+                CallSecurity::TransportOnly
+            } else {
+                CallSecurity::None
+            },
             attachments: true,
             max_attachment_bytes: crate::attachments::MAX_BYTES,
             read_receipts: true,
@@ -160,6 +178,13 @@ impl Backend for TalkBackend {
             .iter()
             .map(Server::host)
             .collect();
+        let call_hosts: Vec<String> = hosts
+            .iter()
+            .cloned()
+            .chain(lock(&self.inner.calls).hosts.iter().cloned())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let flow = |key: &str, categories: Vec<DataCategory>, optional: bool| DataFlow {
             feature: key.to_string(),
             hosts: hosts.clone(),
@@ -187,6 +212,17 @@ impl Backend for TalkBackend {
                 // CalDAV, on the same host with the same app password.
                 flow(feature::CALENDAR, vec![DataCategory::Calendar], true),
                 flow(feature::CALENDAR_SYNC, vec![DataCategory::Calendar], true),
+                // Call signaling goes to the server; the STUN and TURN servers and the signaling
+                // server (if any) are the ones the server announces, so the sheet lists those it
+                // has announced so far. The media itself is sent by the media process.
+                DataFlow {
+                    hosts: call_hosts,
+                    ..flow(
+                        feature::CALLS,
+                        vec![DataCategory::Metadata, DataCategory::Presence],
+                        true,
+                    )
+                },
             ],
         }
     }
@@ -531,6 +567,79 @@ impl Backend for TalkBackend {
                     |mut rx| async move { rx.recv().await.map(|e| (e, rx)) },
                 );
             Ok(Box::pin(stream) as BoxStream<'static, Event>)
+        })
+    }
+
+    fn start_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        conversation: &'a ConversationId,
+        kind: CallKind,
+    ) -> BoxFuture<'a, Result<CallInfo>> {
+        Box::pin(async move {
+            let s = self.inner.session_for(account).await?;
+            self.inner.start_call(&s, conversation, kind).await
+        })
+    }
+
+    fn accept_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+        kind: CallKind,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let s = self.inner.session_for(account).await?;
+            self.inner.accept_call(&s, call, kind).await
+        })
+    }
+
+    fn decline_call<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.decline_call(call);
+            Ok(())
+        })
+    }
+
+    fn hangup<'a>(&'a self, account: &'a AccountId, call: &'a CallId) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.hangup(call).await;
+            Ok(())
+        })
+    }
+
+    fn send_call_signal<'a>(
+        &'a self,
+        account: &'a AccountId,
+        call: &'a CallId,
+        peer: &'a str,
+        signal: &'a CallSignal,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            self.inner.send_call_signal(call, peer, signal)
+        })
+    }
+
+    fn call_ice_servers<'a>(
+        &'a self,
+        account: &'a AccountId,
+    ) -> BoxFuture<'a, Result<Vec<IceServer>>> {
+        Box::pin(async move {
+            self.inner.session_for(account).await?;
+            if !self.inner.call_abilities().audio {
+                return Err(Error::new(
+                    ErrorKind::Unsupported,
+                    "This server's Talk does not offer calls",
+                ));
+            }
+            self.inner.call_ice().await
         })
     }
 

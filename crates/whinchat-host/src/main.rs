@@ -29,6 +29,9 @@ fn registry(id: &str) -> Option<Box<dyn BackendFactory>> {
         "talk" => Some(Box::new(whinchat_backend_selfhosted::TalkFactory::new())),
         "matrix" => Some(Box::new(whinchat_backend_matrix::MatrixFactory::new())),
         "telegram" => Some(Box::new(whinchat_backend_telegram::TelegramFactory::new())),
+        "teamserver" => Some(Box::new(
+            whinchat_backend_teamserver::TeamserverFactory::new(),
+        )),
         _ => None,
     }
 }
@@ -156,6 +159,11 @@ fn sandbox(args: &Args) -> Result<whinchat_sandbox::SandboxReport, String> {
             &args.profile,
         )),
         "matrix" => extra_ports.extend(whinchat_backend_matrix::stored_server_port(&args.profile)),
+        "teamserver" => {
+            extra_ports.extend(whinchat_backend_teamserver::stored_server_port(
+                &args.profile,
+            ));
+        }
         _ => {}
     }
     // The proxy of the network settings is the one more place this host connects to.
@@ -272,6 +280,14 @@ fn apply_network_settings(options: &BTreeMap<String, String>) {
                 .map(whinchat_protocol::secrets::SecretValue::into_string)
         })
         .flatten();
+    // The paths of a backend that route themselves (the signaling WebSocket of calls) read the
+    // settings here, `require_proxy` included; the libraries read the environment below.
+    whinchat_tls::route::set_process(&net, credentials.clone());
+    whinchat_tls::route::set_deny_hosts(
+        options
+            .get(whinchat_tls::netconf::OPT_DENY_HOSTS)
+            .map_or_else(Vec::new, |v| v.split(',').map(str::to_string).collect()),
+    );
     for (name, value) in net.env(credentials.as_deref()) {
         // SAFETY: still single-threaded here (the runtime starts after this).
         unsafe {
@@ -513,12 +529,37 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_network_options_reach_the_connections_a_host_makes_itself() {
+        // (The proxy stays at its default, so no variable of the environment is touched.)
+        let opts = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        apply_network_settings(&opts(&[
+            ("require_proxy", "true"),
+            ("deny_hosts", "hpb.example.invalid,*.zone.example.invalid"),
+        ]));
+        assert!(whinchat_tls::route::process().0.require_proxy);
+        assert!(whinchat_tls::route::host_denied("hpb.example.invalid"));
+        assert!(whinchat_tls::route::host_denied("a.zone.example.invalid"));
+        assert!(!whinchat_tls::route::host_denied("zone.example.invalid"));
+        // A host that starts without them has none.
+        apply_network_settings(&opts(&[]));
+        assert!(!whinchat_tls::route::process().0.require_proxy);
+        assert!(!whinchat_tls::route::host_denied("hpb.example.invalid"));
+    }
+
     #[test]
     fn the_registry_knows_its_backends() {
         assert_eq!(registry("corp").unwrap().id(), "corp");
         assert_eq!(registry("talk").unwrap().id(), "talk");
         assert_eq!(registry("matrix").unwrap().id(), "matrix");
         assert_eq!(registry("telegram").unwrap().id(), "telegram");
+        assert_eq!(registry("teamserver").unwrap().id(), "teamserver");
         assert!(registry("nope").is_none());
     }
 }
