@@ -238,6 +238,34 @@ fn a_blocked_key_that_comes_back_stays_blocked() {
 }
 
 #[test]
+fn a_replayed_or_reflected_ciphertext_is_not_shown_as_a_new_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = mls(None, None);
+    let b = mls(Some(path.clone()), Some(keys.clone()));
+    let invite = a.start(CONV).unwrap();
+    b.row_of(CONV, Some("m1"), &invite, false);
+    a.row_of(CONV, Some("m2"), &b.accept(CONV).unwrap(), false);
+    let m = a.encrypt(CONV, "pay the invoice").unwrap();
+    let text = Some(Body::Text("pay the invoice".into()));
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, false), text);
+    // The same message again (history loaded again): the same text.
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, false), text);
+    // The service shows the ciphertext again as a new message, also after a restart.
+    let damaged = Some(Body::Note("damaged"));
+    assert_eq!(b.row_of(CONV, Some("m9"), &m, false), damaged);
+    drop(b);
+    let b = mls(Some(path), Some(keys));
+    assert_eq!(b.row_of(CONV, Some("m9"), &m, false), damaged);
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, false), text);
+    // A's own message shown to A as one of B (a reflection), and B's as one of B's own.
+    assert_eq!(a.row_of(CONV, Some("m3"), &m, false), damaged);
+    assert_eq!(a.row_of(CONV, Some("m3"), &m, true), text);
+    assert_eq!(b.row_of(CONV, Some("m3"), &m, true), damaged);
+}
+
+#[test]
 fn the_sealed_file_keeps_sessions_and_a_rollback_never_reuses_keys() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mls-state.bin");
@@ -334,6 +362,11 @@ fn hostile_rows_change_nothing() {
 }
 
 impl Mls {
+    /// A row without a message id of the service (the tests that do not look at replays).
+    fn row(&self, conv: &str, text: &str, from_me: bool) -> Option<Body> {
+        self.row_of(conv, None, text, from_me)
+    }
+
     /// Test only: a renewal applied on this side, as if the other side never got it.
     fn renewal_for_test(&self) -> Option<String> {
         let mut g = self.lock();

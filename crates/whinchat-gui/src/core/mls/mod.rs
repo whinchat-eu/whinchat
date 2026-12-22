@@ -84,6 +84,9 @@ struct Conv {
     key_changed: bool,
     history: Vec<OldKey>,
     shown: HashMap<String, String>,
+    /// Where a remembered wire text first showed: `me` (sent here) or the message id of the
+    /// service. The same ciphertext elsewhere is a replay or a reflection, not a new message.
+    origin: HashMap<String, String>,
     order: VecDeque<String>,
 }
 
@@ -96,6 +99,7 @@ impl Conv {
             key_changed: false,
             history: Vec::new(),
             shown: HashMap::new(),
+            origin: HashMap::new(),
             order: VecDeque::new(),
         }
     }
@@ -106,7 +110,22 @@ impl Conv {
             while self.order.len() > MAX_SHOWN {
                 if let Some(old) = self.order.pop_front() {
                     self.shown.remove(&old);
+                    self.origin.remove(&old);
                 }
+            }
+        }
+    }
+
+    /// Whether the wire text `id` may show here (message `msg` of the service, or own); the first
+    /// place it shows is kept.
+    fn same_origin(&mut self, id: &str, msg: Option<&str>, from_me: bool) -> bool {
+        let here = if from_me { "me" } else { msg.unwrap_or("") };
+        match self.origin.get(id) {
+            Some(o) if o == "me" || here == "me" => o == here,
+            Some(o) => here.is_empty() || o.is_empty() || o == here,
+            None => {
+                self.origin.insert(id.to_string(), here.to_string());
+                true
             }
         }
     }
@@ -213,6 +232,8 @@ struct ConvFile {
     #[serde(default)]
     history: Vec<OldKey>,
     shown: Vec<(String, String)>,
+    #[serde(default)]
+    origin: Vec<(String, String)>,
 }
 
 struct Inner {
@@ -260,6 +281,11 @@ impl Inner {
                         .order
                         .iter()
                         .filter_map(|id| c.shown.get(id).map(|v| (id.clone(), v.clone())))
+                        .collect(),
+                    origin: c
+                        .origin
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
                         .collect(),
                 },
             );
@@ -364,6 +390,11 @@ impl Mls {
             for (id, v) in f.shown {
                 c.remember(id, v);
             }
+            c.origin = f
+                .origin
+                .into_iter()
+                .filter(|(id, _)| c.shown.contains_key(id))
+                .collect();
             if status == Status::RolledBack {
                 // An older copy: no secret of it is ever used again.
                 c.s.mark_restored();
@@ -473,8 +504,9 @@ impl Mls {
         (g.on() && c.s.phase() == Phase::Active).then_some(c.trust == Trust::Verified)
     }
 
-    /// What a row shows of `text`; `None` for a text that is not a wire message.
-    pub fn row(&self, conv: &str, text: &str, from_me: bool) -> Option<Body> {
+    /// What the row of message `msg` shows of `text`; `None` for a text that is not a wire
+    /// message.
+    pub fn row_of(&self, conv: &str, msg: Option<&str>, text: &str, from_me: bool) -> Option<Body> {
         if !wire::looks_like(text) {
             return None;
         }
@@ -486,8 +518,11 @@ impl Mls {
         }
         let rule = g.rule;
         let c = g.convs.entry(conv.to_string()).or_insert_with(Conv::new);
-        if let Some(v) = c.shown.get(&id) {
-            return Some(body_of(v));
+        if c.shown.contains_key(&id) {
+            if !c.same_origin(&id, msg, from_me) {
+                return Some(Body::Note("damaged"));
+            }
+            return c.shown.get(&id).map(|v| body_of(v));
         }
         let mut shown = None;
         for (t, e) in c.s.receive(text, from_me) {
@@ -523,6 +558,7 @@ impl Mls {
             }
             c.remember(tid, value);
         }
+        c.same_origin(&id, msg, from_me);
         g.save();
         drop(g);
         self.changed();
@@ -561,6 +597,7 @@ impl Mls {
             }
             if let Some(w) = wire::parse(&out) {
                 c.remember(msg_id(&w), value);
+                c.same_origin(&msg_id(&w), None, true);
             }
             g.save();
             out
@@ -616,6 +653,7 @@ impl Mls {
         let out = c.s.begin_renewal(&id).ok()?;
         if let Some(w) = wire::parse(&out) {
             c.remember(msg_id(&w), "s:own-renewal".into());
+            c.same_origin(&msg_id(&w), None, true);
         }
         Some(out)
     }

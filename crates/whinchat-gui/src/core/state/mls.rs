@@ -26,7 +26,10 @@ impl State {
 
     /// The row of a wire message: its plaintext or a line about the session, and the badge.
     pub(super) fn mls_shown(&self, conv: &str, m: &Msg) -> Option<(Option<Msg>, String)> {
-        let body = self.mls.as_ref()?.row(conv, &m.text, m.from_me)?;
+        let body = self
+            .mls
+            .as_ref()?
+            .row_of(conv, Some(&m.id), &m.text, m.from_me)?;
         let (text, badge) = match body {
             Body::Text(t) => (t, "text"),
             Body::Note(n) => (

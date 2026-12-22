@@ -555,6 +555,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MLS (experimental): a key renewal that brings another identity key than the pinned one is
   refused (the session is out of step); before, the session went on under the new key while the
   safety number and the "verified" mark still named the old one.
+- MLS (experimental): a ciphertext that the service shows again as a new message, or an own
+  message it shows as one of the other side, is marked as already read; before, the remembered
+  text was shown again as if it had just been sent.
 
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)

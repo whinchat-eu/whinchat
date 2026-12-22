@@ -37,7 +37,9 @@ externally audited" wherever the feature shows up, and so should you when you re
   messages and polls (they would go out in the clear). Reactions are made by the service.
 - **Dropping, delaying and replaying.** The provider can hold messages back, delete them or show an
   old ciphertext again in another place. A missing key renewal is noticed (the session is out of
-  step and is rebuilt); a replayed ciphertext shows the text of the message it was copied from.
+  step and is rebuilt); a ciphertext shown again as a new message (a replay), or an own message
+  shown as one of the other side (a reflection), is marked "could not be read (already read)"
+  instead of showing its text again.
 - **The end points.** Malware on either computer, a screenshot, a forwarded text.
 - **Quantum computers.** The cipher suite is classic (X25519, Ed25519). It is **not post-quantum**;
   see "Cipher suite". The "require quantum-safe" setting does not make these messages quantum-safe.
@@ -162,7 +164,7 @@ arrives.
 | Case | What happens |
 | --- | --- |
 | Lost text message | Nothing: the next ones decrypt (the ratchet skips up to 1000 keys). |
-| Duplicate (history loaded again, a service that shows a message twice) | Each wire text is processed once; its plaintext is remembered (sealed) by the SHA-256 of the text and shown again. |
+| Duplicate (history loaded again) | Each wire text is processed once; its plaintext is remembered (sealed) by the SHA-256 of the text, with the service's id of the message it came in, and shown again for that message only. The same text under another message id is shown as already read. |
 | Reordered within an epoch | Decrypts (out-of-order window of 100 messages). |
 | A message of the previous epochs after a renewal | Decrypts (the secrets of 3 past epochs are kept). |
 | A message of the next epoch before its renewal commit | Held back and shown as "waiting for the key renewal", read when the commit arrives. |
