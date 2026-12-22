@@ -974,3 +974,47 @@ async fn the_signaling_server_is_named_in_the_data_sheet() {
     // A group conversation is refused here without a media server in the call: this one has one.
     let _ = (ConversationId(T.into()), resp(200, ""));
 }
+
+#[test]
+fn the_signaling_connection_obeys_the_policy_require_proxy_and_a_broken_setting() {
+    use whinchat_tls::netconf::{NetConf, ProxyMode};
+    use whinchat_tls::route::Route;
+    // The policy demands a proxy and none applies: nothing is connected.
+    let conf = NetConf {
+        proxy: ProxyMode::Direct,
+        require_proxy: true,
+        ..NetConf::default()
+    };
+    assert!(crate::hpb::signaling_route(&conf, None, "hpb.example.invalid").is_err());
+    // A proxy setting that does not check out is a refusal as well.
+    let conf = NetConf {
+        proxy: ProxyMode::Blocked,
+        ..NetConf::default()
+    };
+    assert!(crate::hpb::signaling_route(&conf, None, "hpb.example.invalid").is_err());
+    // A manual proxy is used (the host on its exception list is no way around `require_proxy`).
+    let manual = ProxyMode::Manual {
+        url: "http://proxy.example.invalid:3128".into(),
+        no_proxy: "exempt.example.invalid".into(),
+        auth: false,
+    };
+    let conf = NetConf {
+        proxy: manual.clone(),
+        require_proxy: true,
+        ..NetConf::default()
+    };
+    assert!(matches!(
+        crate::hpb::signaling_route(&conf, None, "hpb.example.invalid"),
+        Ok(Route::Proxy(_))
+    ));
+    assert!(crate::hpb::signaling_route(&conf, None, "exempt.example.invalid").is_err());
+    // Without the policy the exception goes direct.
+    let conf = NetConf {
+        proxy: manual,
+        ..NetConf::default()
+    };
+    assert!(matches!(
+        crate::hpb::signaling_route(&conf, None, "exempt.example.invalid"),
+        Ok(Route::Direct)
+    ));
+}

@@ -1008,6 +1008,24 @@ impl Actor {
         // session moves the call (a lost voice of one of many does not end the call).
         let own = peer == MAIN;
         match event {
+            MediaEvent::Sdp { .. } | MediaEvent::LocalCandidate { .. }
+                if lock(&inner.calls.book)
+                    .get(&key, &call)
+                    .is_some_and(|r| r.hide_ip)
+                    && match &event {
+                        MediaEvent::Sdp { sdp, .. } => names_a_local_address(sdp),
+                        MediaEvent::LocalCandidate { candidate, .. } => {
+                            names_a_local_address(candidate)
+                        }
+                        _ => false,
+                    } =>
+            {
+                // The media process would tell the peer an address of this device although the
+                // person asked to hide it: nothing is sent, the call ends (never silently).
+                tracing::warn!(target: "whinchat::calls", "a call ended: the media process offered a direct candidate while the address is hidden");
+                self.step(inner, &key, &call, CallInput::Blocked(Block::Privacy), true)
+                    .await;
+            }
             MediaEvent::Sdp { kind, sdp, .. } => {
                 let signal = match kind {
                     SdpKind::Offer => CallSignal::Offer(sdp),
@@ -1553,6 +1571,21 @@ fn parse_device_id(id: &str) -> Option<CallKey> {
         .map(|(a, c)| (a.to_string(), CallId(c.to_string())))
 }
 
+/// Whether a text for the peer (an SDP, or one candidate line) holds a candidate that is not a
+/// relayed one, or one that cannot be read: under "hide my IP address" that would tell the peer
+/// an address of this device (the host or the reflexive address, or the base of a relay).
+fn names_a_local_address(text: &str) -> bool {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("a=candidate:") || l.starts_with("candidate:"))
+        .any(|l| {
+            !matches!(
+                whinchat_media::sdp::validate_candidate(l),
+                Ok(c) if c.typ == whinchat_media::sdp::CandidateType::Relay
+            )
+        })
+}
+
 fn state_of(inner: &Arc<Inner>, key: &str, call: &CallId) -> Option<CallState> {
     lock(&inner.calls.book).get(key, call).map(|r| r.state)
 }
@@ -1716,4 +1749,36 @@ impl Inner {
 enum EndReasonOrMissed {
     Missed,
     Ended(whinchat_protocol::EndReason),
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::names_a_local_address;
+
+    const RELAY: &str =
+        "candidate:7 1 udp 16777215 203.0.113.5 50002 typ relay raddr 0.0.0.0 rport 0";
+
+    #[test]
+    fn only_relayed_candidates_may_go_to_the_peer_when_the_address_is_hidden() {
+        assert!(!names_a_local_address(RELAY));
+        assert!(!names_a_local_address(&format!("a={RELAY}")));
+        assert!(!names_a_local_address(
+            "v=0\r\ns=-\r\nt=0 0\r\na=ice-ufrag:x\r\n"
+        ));
+        // An SDP with a relay and a host line leaks through the host line.
+        let sdp = format!(
+            "v=0\r\ns=-\r\na={RELAY}\r\na=candidate:1 1 udp 2130706431 192.0.2.10 50000 typ host\r\n"
+        );
+        assert!(names_a_local_address(&sdp));
+        for line in [
+            "candidate:1 1 udp 2130706431 192.0.2.10 50000 typ host",
+            "candidate:2 1 udp 1694498815 198.51.100.7 50001 typ srflx raddr 192.0.2.10 rport 50000",
+            "candidate:3 1 udp 1 198.51.100.7 50001 typ prflx",
+            // A line that cannot be read is not trusted either.
+            "candidate:4 garbage",
+            "a=candidate:",
+        ] {
+            assert!(names_a_local_address(line), "{line}");
+        }
+    }
 }

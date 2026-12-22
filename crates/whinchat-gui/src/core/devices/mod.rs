@@ -97,6 +97,8 @@ pub enum DeviceError {
     Refused,
     /// The person closed the system's dialog without choosing a screen or a window.
     Cancelled,
+    /// The organisation's policy forbids calls (or video): nothing opens, not even for a test.
+    Forbidden,
 }
 
 impl DeviceError {
@@ -109,6 +111,7 @@ impl DeviceError {
             Self::Locked => "calldev-error-locked",
             Self::Refused => "call-screen-refused",
             Self::Cancelled => "call-screen-cancelled",
+            Self::Forbidden => "calldev-error-policy",
         }
     }
 }

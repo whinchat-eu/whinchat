@@ -84,7 +84,9 @@ The data sheet gets a flow `calls` (optional, categories "metadata" and "presenc
 * the STUN and TURN hosts that the server announced, once a call used them.
 
 A host that is not in the sheet is refused, as everywhere else. With the proxy setting
-`require_proxy` or `deny_hosts`, the signaling WebSocket obeys them; the media transport itself
+`require_proxy` or `deny_hosts`, the signaling WebSocket obeys them (the host process gets both with
+its options; a signaling server on the deny list is refused, and with `require_proxy` and no proxy
+that applies nothing is connected); the media transport itself
 (STUN, TURN, UDP) is the media process's concern and is covered by the privacy work, not here.
 
 ## Limits

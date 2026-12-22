@@ -273,6 +273,11 @@ engine adds the candidate to its agent as a local candidate with that socket id,
 treats `NetSend` and `NetRecv` for that id like any other socket. Without it the call uses the
 engine's own sockets (`NetOpen`) and the rules above apply to them.
 
+Two more checks sit behind the media process. Under "Hide my IP address" the pump does not even
+let it open a socket to a STUN server of the ICE list (only to relays), and the interface refuses
+to forward an SDP or a candidate that names a host or reflexive candidate (or one it cannot read):
+the call then ends as blocked for privacy instead of telling the peer an address of this device.
+
 ### Hosts a call contacts
 
 Only the ICE servers that the account's own server hands out (STUN, TURN) and the addresses of

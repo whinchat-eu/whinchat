@@ -399,6 +399,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calls, privacy review: under "Hide my IP address" the media process can no longer open a socket
+  to a STUN server of the call, and an SDP or candidate that names a direct address is not
+  forwarded (the call ends as blocked); the signaling WebSocket of Talk calls obeys
+  `require_proxy` and `network.deny_hosts` (it used to read neither); the settings test of the
+  microphone and the camera is refused by the core where the policy forbids calls or video, and
+  ends when the window is hidden; sound captured before a microphone is opened is dropped; a
+  device that reports a sample rate below 4 kHz is refused.
 - Performance and stability (see `docs/performance.md`): a conversation that moves up the list
   because of a new message no longer resets the whole list model (rows that move are removed and
   inserted, the list keeps its scroll position and selection, and a long message list is rebuilt

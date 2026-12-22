@@ -38,7 +38,8 @@ pub struct Resampler {
 }
 
 impl Resampler {
-    /// `None` for a rate that is 0 or above 384 kHz.
+    /// `None` for a rate below 4 kHz or above 384 kHz (a device that claims less is broken: the
+    /// output of one second of input would be a hundred thousand samples or more).
     #[must_use]
     pub fn new(from_rate: u32) -> Option<Self> {
         Self::with_rates(from_rate, SAMPLE_RATE)
@@ -47,7 +48,7 @@ impl Resampler {
     /// Any rate to any rate (the speaker needs 48 kHz to what the device wants).
     #[must_use]
     pub fn with_rates(from_rate: u32, to_rate: u32) -> Option<Self> {
-        let ok = |r: u32| (1..=384_000).contains(&r);
+        let ok = |r: u32| (4_000..=384_000).contains(&r);
         if !ok(from_rate) || !ok(to_rate) {
             return None;
         }
@@ -470,6 +471,11 @@ mod tests {
         let mut r = Resampler::new(48_000).unwrap();
         assert_eq!(r.process(&[1, 2, 3]), vec![1, 2, 3]);
         assert!(Resampler::new(0).is_none());
+        // A device that reports a tiny rate would blow one chunk up a thousandfold.
+        assert!(Resampler::new(1).is_none());
+        assert!(Resampler::new(3_999).is_none());
+        assert!(Resampler::with_rates(48_000, 1).is_none());
+        assert!(Resampler::new(4_000).is_some());
         assert!(Resampler::new(10_000_000).is_none());
     }
 

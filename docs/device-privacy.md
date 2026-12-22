@@ -37,8 +37,14 @@ once, a device error closes, ringing/declined/missed never open.
 
 The settings page can show the microphone's level and a preview of the camera. It starts only on a
 click (`CallDevices.testStart(mic, camera)`), ends on `testStop()` (the page calls it when it is
-left) and by itself after five minutes and on lock. It follows the same rules; it plays nothing.
-During a call the test shares the call's devices (it opens no second one).
+left) and by itself after five minutes, on lock, and when the window is hidden (tray, minimised). It
+follows the same rules; it plays nothing. During a call the test shares the call's devices (it
+opens no second one).
+
+The **policy** holds in the core, not only on the page: with `calls = "forbidden"` no device opens
+for a call or a test (a refused test says so: `calldev-error-policy`), and with
+`call_video = "forbidden"` (or `screen_share`) the camera and the screen stay closed while the
+microphone test still works (`DeviceHost::set_policy`).
 
 ## Choosing and unplugging
 

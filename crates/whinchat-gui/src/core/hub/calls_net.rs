@@ -240,7 +240,6 @@ impl Pump {
                 let Some(target) = Target::parse(url) else {
                     continue;
                 };
-                allowed.insert((target.host.clone(), target.port));
                 if target.scheme == Scheme::Turn {
                     any_turn = true;
                 }
@@ -250,8 +249,11 @@ impl Pump {
                     _ => None,
                 };
                 if target.scheme == Scheme::Stun && relay_only {
+                    // Under "hide my IP address" a STUN server learns nothing: the media process
+                    // may not open a socket to it either.
                     continue;
                 }
+                allowed.insert((target.host.clone(), target.port));
                 match gate.server(&target) {
                     Ok(plan) => {
                         let entry = Server {

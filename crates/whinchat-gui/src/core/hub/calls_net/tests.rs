@@ -1113,3 +1113,38 @@ async fn limits_hold() {
     );
     let _ = channel_data(0x4000, b"", false);
 }
+
+/// "Hide my IP address": the media process may ask for a socket to a STUN server that the call
+/// was given (the server is in the ICE list), but under the rule nothing but relays is used: no
+/// datagram goes to a server that would learn this device's address.
+#[tokio::test]
+async fn hide_my_address_refuses_a_socket_to_a_stun_server_asked_for_by_the_media_process() {
+    let (mut p, mut rx, d) = pump_with(direct(), false, true);
+    p.open_session(
+        S,
+        &[
+            ice(&["stun:s.example.com:3478"], None),
+            ice(&["turn:t.example.com:3478?transport=tcp"], Some("u")),
+        ],
+        true,
+    )
+    .unwrap();
+    p.net_open(
+        S,
+        SocketId(1),
+        NetTransport::Udp,
+        Some(NetTarget {
+            host: "s.example.com".into(),
+            port: 3478,
+        }),
+    );
+    assert!(matches!(
+        next(&mut rx).await,
+        NetMsg::Failed {
+            failure: NetFailure::Blocked,
+            ..
+        }
+    ));
+    assert!(d.attempts().is_empty(), "{:?}", d.attempts());
+    assert_eq!(p.socket_count(S), 0);
+}

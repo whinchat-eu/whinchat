@@ -78,6 +78,11 @@ impl Inner {
         netconf::set_current(&conf, credentials);
         let mut options = BTreeMap::new();
         conf.to_options(&mut options);
+        // The policy's deny list, for what a host connects to by itself (calls' signaling).
+        let deny = self.policy.deny_hosts();
+        if !deny.is_empty() {
+            options.insert(whinchat_tls::netconf::OPT_DENY_HOSTS.into(), deny.join(","));
+        }
         for control in self.controls.values() {
             control.set_extra_options(&options);
         }

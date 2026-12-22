@@ -2693,6 +2693,10 @@ impl Core {
                 .map(|d| d.join("devices.json")),
             on_change.clone(),
         );
+        devices.set_policy(
+            config.policy.calls_allowed(),
+            config.policy.call_video_allowed(),
+        );
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             factories: config.factories,
