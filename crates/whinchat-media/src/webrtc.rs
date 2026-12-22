@@ -928,6 +928,12 @@ impl MediaEngine for WebRtcEngine {
                     .sessions
                     .get_mut(&session)
                     .ok_or(MediaError::UnknownSession)?;
+                // str0m's ICE agent schedules its checks only once it has seen the time, and a lite
+                // peer (a media server such as Janus) never sends the first check that would show
+                // it: without this the session waits forever.
+                if sdp.lines().any(|l| l.trim_end() == "a=ice-lite") {
+                    let _ = s.rtc.handle_input(RtcInput::Timeout(now));
+                }
                 match kind {
                     SdpKind::Offer => {
                         // Two offers at once, or an offer after ours: the caller sorts that out.
