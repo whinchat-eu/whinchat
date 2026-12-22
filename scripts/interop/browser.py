@@ -287,6 +287,12 @@ def element(d):
     serve(d, hangup)
 
 
+IN_CALL = """
+return [...document.querySelectorAll('button, [role=button]')].some((b) => b.offsetParent
+  && [b.getAttribute('aria-label'), (b.textContent || '').trim()].includes('Leave call'));
+"""
+
+
 def talk(d):
     e = env_file("/env/talk.env")
     url = e["WHINCHAT_TALK_URL"]
@@ -318,11 +324,16 @@ def talk(d):
         if not click_text(d, texts, secs):
             raise TimeoutError(what)
         # The device check before a call (if shown) has its own button of the same name. On a
-        # loaded machine it opens late: without waiting for it the call button of the page was
-        # clicked again and the call never started.
+        # loaded machine the page takes a click before it has joined the room, or the check
+        # opens late: the check's button, else the page's, is clicked until the call view shows.
         time.sleep(2)
         d.save_screenshot(os.path.join(WORK, ROUND[0] + "room.png"))
-        click_text(d, texts, 15, tags=("[role=dialog] button",))
+        end = time.time() + 60
+        while not d.execute_script(IN_CALL) and time.time() < end:
+            if not click_text(d, texts, 0, tags=("[role=dialog] button",)):
+                click_text(d, texts, 0)
+            time.sleep(3)
+            gave_up()
         until(d, "window.__connected", 150, "the call did not come up")
         d.save_screenshot(os.path.join(WORK, ROUND[0] + "call.png"))
 
