@@ -59,6 +59,10 @@ impl Inner {
             let (token, me) = self.login(user, secret).await?;
             (token, me, false)
         };
+        // The id goes into paths later (`/users/{id}/...`): only what the server makes is taken.
+        if !crate::api::valid_id(&me.id) {
+            return Err(crate::client::unexpected());
+        }
         let display = me.display();
         let session = Session {
             user_id: me.id.clone(),
