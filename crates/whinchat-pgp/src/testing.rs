@@ -44,6 +44,26 @@ pub fn secret_armor(c: &Cert) -> Vec<u8> {
     c.as_tsk().armored().to_vec().expect("armor")
 }
 
+/// The revocation certificate (binary) of a key made by [`generate`], signed by the key itself.
+pub fn revocation_certificate(c: &Cert) -> Vec<u8> {
+    use sequoia_openpgp::packet::Packet;
+    use sequoia_openpgp::types::ReasonForRevocation;
+    let mut signer = c
+        .primary_key()
+        .key()
+        .clone()
+        .parts_into_secret()
+        .expect("secret")
+        .into_keypair()
+        .expect("unlocked");
+    let sig = CertRevocationBuilder::new()
+        .set_reason_for_revocation(ReasonForRevocation::KeyRetired, b"")
+        .expect("reason")
+        .build(&mut signer, c, None)
+        .expect("revocation");
+    Packet::from(sig).to_vec().expect("serialize")
+}
+
 pub fn now() -> SystemTime {
     SystemTime::now()
 }

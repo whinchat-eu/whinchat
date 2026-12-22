@@ -787,6 +787,13 @@ The singleton `Pgp` (`bridge/pgp.rs`, beside `App`) mirrors `Core::pgp_view_json
 `notice`, `prompt`, and `convs`, the settings of the shown conversations) and hands the person's
 actions to `core::pgp::Pgp`. Its data are described in `docs/pgp.md`. The key change dialog and the
 passphrase dialog are in `PgpKeyChangeDialog.qml` and `PgpSecretDialog.qml`; no secret is kept in QML.
+The key manager (`KeysView.qml`, with `KeyTrustCard.qml`, `KeyFormDialog.qml` and `KeyVerifyDialog.qml`,
+opened by `window.openKeys()` and `--view keys`) adds these invokables to `Pgp`: `setTrustLevel(fp,
+level)` (`unknown`, `seen`, `verified`, `blocked`; the contact JSON has `trust` and `source`
+`file|wkd|keyserver|received|manual`), `publicKeyText`, `exportPublicFile`, `generateKey`, `renewKey`,
+`revokeKey`, `applyRevocation`, `applyRevocationFile`, `backupKey`, `restoreKey`, `qrJson`, `checkPayload`,
+`checkPayloadFile` and `seedDemo` (demo runs only). Their outcome is the `notice` of the view; a checked
+payload carries the `fingerprint` it named. See `docs/keys-and-trust.md`.
 
 The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
 only except for the mirroring switches and the confirmed writing of appointments

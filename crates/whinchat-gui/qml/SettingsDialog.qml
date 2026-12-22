@@ -26,6 +26,7 @@ Popup {
     readonly property bool compact: width < 640
     signal addAccountRequested
     signal contactsRequested
+    signal keysRequested
     signal scheduledRequested
 
     // Opens the settings on `name`; `accountId` selects an account (accounts) or its data sheet (privacy).
@@ -188,6 +189,7 @@ Popup {
                 }
                 SettingsPgp {
                     id: pgpPage
+                    onKeysRequested: root.keysRequested()
                 }
                 SettingsPlugins {
                     id: pluginsPage

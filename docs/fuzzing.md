@@ -158,6 +158,7 @@ with `#[path]` (`fuzz/src/lib.rs`): the fuzzers run the real code.
 | `pgp_message` | Reading an OpenPGP message with a throwaway key list: any bytes inside an armor frame, any text, and a valid message with bytes replaced by the input. Nothing panics and the plaintext stays within its cap. |
 | `pgp_keys` | Keys from outside: key files and pasted text (binary and armored), the answers of Web Key Directory and key server lookups, the stored key list, fingerprints, addresses and server addresses (only https, or http for this computer, no credentials). |
 | `pgp_agent` | What the GnuPG agent sends: Assuan lines (including binary data lines) and canonical S-expressions, which write out and read back the same. |
+| `key_import` | The key payload of the QR code and of pasted verification text (`whinchat_pgp::payload`) and revocation certificates (`Keyring::apply_revocation`): any bytes. No panic; a payload that parses has a 40 or 64 digit fingerprint and a bounded name, and writes out and parses again as the same payload; the text limit holds; an empty key list refuses every certificate. |
 
 ### Not yet covered
 

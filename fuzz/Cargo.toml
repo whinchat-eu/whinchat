@@ -523,3 +523,10 @@ path = "fuzz_targets/stun_turn_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "key_import"
+path = "fuzz_targets/key_import.rs"
+test = false
+doc = false
+bench = false

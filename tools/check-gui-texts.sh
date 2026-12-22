@@ -114,7 +114,10 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family settings-page- pgp
   family feature- pgp-wkd pgp-keyserver
   family pgp-state- valid expired revoked invalid
-  family pgp-source- file wkd keyserver
+  family pgp-source- file wkd keyserver received manual
+  family keys-level- unknown seen verified blocked
+  family keys-form- generate-title generate-text generate-do renew-title renew-text renew-do revoke-title revoke-text revoke-do backup-title backup-text backup-do restore-title restore-text restore-do paste-title paste-text paste-do revocation-title revocation-text revocation-do
+  family pgp-notice- generated renewed revoked-own revocation-applied exported backup-written restored wrong-passphrase weak-passphrase write-failed blocked payload-match payload-mismatch payload-unknown payload-own payload-invalid
   family format-color- red orange green teal blue purple pink gray
   family format-kind- bold italic underline strike code code-block quote lists links color headings
   family format- bold italic underline strike code code-block quote bullets numbers heading link color

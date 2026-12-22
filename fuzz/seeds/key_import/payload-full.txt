@@ -1,0 +1,1 @@
+whinchat-key:1?fp=0123456789ABCDEF0123456789ABCDEF01234567&uid=Demo%20Person%20%3Cdemo%40example.invalid%3E

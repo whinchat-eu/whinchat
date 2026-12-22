@@ -158,6 +158,8 @@ The encrypted message cache uses these crates, all permissive licences (checked 
 - `hkdf` (MIT OR Apache-2.0) with `hmac`, `sha2` and `chacha20poly1305` (above): the encrypted
   settings file, age v1 passphrase mode written in `core/agefile.rs` (`docs/backup.md`); scrypt is
   written on top of `pbkdf2`, no further package
+- `qrcode` (MIT OR Apache-2.0, no dependencies): the QR code of a key fingerprint
+  (`core/pgp/qr.rs`, `docs/keys-and-trust.md`); it only draws, there is no camera or decoder code
 - `keyring-core` (MIT OR Apache-2.0) and its platform stores (the same ones the
   backends use): the data key is kept in the system keyring
 

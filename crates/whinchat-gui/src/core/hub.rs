@@ -2626,6 +2626,7 @@ impl Core {
             paths.quick.clone(),
             keys.clone(),
         ));
+        let pgp_demo = config.pgp.is_none();
         let pgp = super::pgp::Pgp::new(
             rt.clone(),
             super::pgp::path_beside(&paths.drafts),
@@ -2633,6 +2634,9 @@ impl Core {
             config.pgp.unwrap_or_else(super::pgp::Wiring::none),
             on_change.clone(),
         );
+        if pgp_demo {
+            pgp.allow_demo();
+        }
         state.set_pgp(pgp.clone());
         let sched_keys = keys.clone();
         let drafts = Arc::new(super::vault::Drafts::open(paths.drafts.clone(), keys));

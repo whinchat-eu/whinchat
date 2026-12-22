@@ -90,6 +90,52 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "unlockKeys"]
         fn unlock_keys(self: &Pgp);
+        // ---- key management (docs/keys-and-trust.md) ----
+        /// `level`: `unknown`, `seen`, `verified` or `blocked`.
+        #[qinvokable]
+        #[cxx_name = "setTrustLevel"]
+        fn set_trust_level(self: &Pgp, fingerprint: &QString, level: &QString);
+        #[qinvokable]
+        #[cxx_name = "publicKeyText"]
+        fn public_key_text(self: &Pgp, fingerprint: &QString) -> QString;
+        #[qinvokable]
+        #[cxx_name = "exportPublicFile"]
+        fn export_public_file(self: &Pgp, fingerprint: &QString, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "generateKey"]
+        fn generate_key(self: &Pgp, user_id: &QString, passphrase: &QString, days: i32);
+        #[qinvokable]
+        #[cxx_name = "renewKey"]
+        fn renew_key(self: &Pgp, fingerprint: &QString, passphrase: &QString, days: i32);
+        #[qinvokable]
+        #[cxx_name = "revokeKey"]
+        fn revoke_key(self: &Pgp, fingerprint: &QString, passphrase: &QString);
+        #[qinvokable]
+        #[cxx_name = "applyRevocation"]
+        fn apply_revocation(self: &Pgp, text: &QString);
+        #[qinvokable]
+        #[cxx_name = "applyRevocationFile"]
+        fn apply_revocation_file(self: &Pgp, path: &QString);
+        #[qinvokable]
+        #[cxx_name = "backupKey"]
+        fn backup_key(self: &Pgp, fingerprint: &QString, path: &QString, passphrase: &QString);
+        #[qinvokable]
+        #[cxx_name = "restoreKey"]
+        fn restore_key(self: &Pgp, path: &QString, passphrase: &QString);
+        /// `{payload, rows}` of the QR code of a key, or empty.
+        #[qinvokable]
+        #[cxx_name = "qrJson"]
+        fn qr_json(self: &Pgp, fingerprint: &QString) -> QString;
+        #[qinvokable]
+        #[cxx_name = "checkPayload"]
+        fn check_payload(self: &Pgp, text: &QString);
+        #[qinvokable]
+        #[cxx_name = "checkPayloadFile"]
+        fn check_payload_file(self: &Pgp, path: &QString);
+        /// Synthetic keys for the demo pictures; does nothing outside a demo run.
+        #[qinvokable]
+        #[cxx_name = "seedDemo"]
+        fn seed_demo(self: &Pgp);
     }
 
     impl cxx_qt::Threading for Pgp {}
@@ -262,6 +308,102 @@ impl qobject::Pgp {
     pub fn unlock_keys(&self) {
         if let Some(p) = service() {
             p.unlock_keys();
+        }
+    }
+
+    pub fn set_trust_level(&self, fingerprint: &QString, level: &QString) {
+        if let Some(p) = service() {
+            p.set_trust_level(&fingerprint.to_string(), &level.to_string());
+        }
+    }
+
+    pub fn public_key_text(&self, fingerprint: &QString) -> QString {
+        service().map_or_else(QString::default, |p| {
+            QString::from(&p.public_key_text(&fingerprint.to_string()))
+        })
+    }
+
+    pub fn export_public_file(&self, fingerprint: &QString, path: &QString) {
+        if let Some(p) = service() {
+            p.export_public_file(&fingerprint.to_string(), &path.to_string());
+        }
+    }
+
+    pub fn generate_key(&self, user_id: &QString, passphrase: &QString, days: i32) {
+        if let Some(p) = service() {
+            p.generate_key(
+                &user_id.to_string(),
+                &passphrase.to_string(),
+                u32::try_from(days).unwrap_or(u32::MAX),
+            );
+        }
+    }
+
+    pub fn renew_key(&self, fingerprint: &QString, passphrase: &QString, days: i32) {
+        if let Some(p) = service() {
+            p.renew_key(
+                &fingerprint.to_string(),
+                &passphrase.to_string(),
+                u32::try_from(days).unwrap_or(u32::MAX),
+            );
+        }
+    }
+
+    pub fn revoke_key(&self, fingerprint: &QString, passphrase: &QString) {
+        if let Some(p) = service() {
+            p.revoke_key(&fingerprint.to_string(), &passphrase.to_string());
+        }
+    }
+
+    pub fn apply_revocation(&self, text: &QString) {
+        if let Some(p) = service() {
+            p.apply_revocation(text.to_string().as_bytes());
+        }
+    }
+
+    pub fn apply_revocation_file(&self, path: &QString) {
+        if let Some(p) = service() {
+            p.apply_revocation_file(&path.to_string());
+        }
+    }
+
+    pub fn backup_key(&self, fingerprint: &QString, path: &QString, passphrase: &QString) {
+        if let Some(p) = service() {
+            p.backup_key(
+                &fingerprint.to_string(),
+                &path.to_string(),
+                &passphrase.to_string(),
+            );
+        }
+    }
+
+    pub fn restore_key(&self, path: &QString, passphrase: &QString) {
+        if let Some(p) = service() {
+            p.restore_key(&path.to_string(), &passphrase.to_string());
+        }
+    }
+
+    pub fn qr_json(&self, fingerprint: &QString) -> QString {
+        service().map_or_else(QString::default, |p| {
+            QString::from(&p.qr_json(&fingerprint.to_string()))
+        })
+    }
+
+    pub fn check_payload(&self, text: &QString) {
+        if let Some(p) = service() {
+            p.check_payload(&text.to_string());
+        }
+    }
+
+    pub fn check_payload_file(&self, path: &QString) {
+        if let Some(p) = service() {
+            p.check_payload_file(&path.to_string());
+        }
+    }
+
+    pub fn seed_demo(&self) {
+        if let Some(p) = service() {
+            p.seed_demo();
         }
     }
 }

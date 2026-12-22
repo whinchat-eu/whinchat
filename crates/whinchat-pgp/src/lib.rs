@@ -12,6 +12,7 @@ pub mod engine;
 pub mod error;
 pub mod keyring;
 pub mod keys;
+pub mod payload;
 pub mod policy;
 
 pub use error::{Error, SecretKind};

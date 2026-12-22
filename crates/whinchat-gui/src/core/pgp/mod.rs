@@ -13,8 +13,11 @@
 // The texts name OpenPGP, GnuPG and the like; they are not code.
 #![allow(clippy::doc_markdown)]
 
+mod demo;
 mod fetch;
 mod keys;
+mod manage;
+mod qr;
 mod send;
 mod store;
 mod view;
@@ -162,6 +165,9 @@ pub(crate) struct Notice {
     pub kind: &'static str,
     pub detail: String,
     pub count: usize,
+    /// The key the notice is about, when it is about one (a checked QR payload).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fingerprint: String,
 }
 
 pub(crate) struct Shared {
@@ -205,6 +211,8 @@ pub struct Pgp {
     wiring: Wiring,
     traffic: Mutex<Option<TrafficHook>>,
     clock: fn() -> SystemTime,
+    /// A demo run or a test: `seed_demo` may fill the list with synthetic keys.
+    demo: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -275,6 +283,7 @@ impl Pgp {
             wiring,
             traffic: Mutex::new(None),
             clock,
+            demo: AtomicBool::new(false),
         })
     }
 

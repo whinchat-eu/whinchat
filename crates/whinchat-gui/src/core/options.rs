@@ -118,6 +118,8 @@ pub const VIEWS: &[&str] = &[
     "callRinging",
     "callActive",
     "callList",
+    "keys",
+    "keysVerify",
 ];
 
 /// The longest `--draft` text (a demo picture needs a few lines).

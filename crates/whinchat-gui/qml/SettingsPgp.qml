@@ -15,6 +15,7 @@ SettingsPage {
     readonly property bool on: view.enabled === true
     readonly property bool locked: view.locked === true
     property string importKind: "public"
+    signal keysRequested
 
     title: App.tr("settings-page-pgp", App.revision)
 
@@ -380,6 +381,12 @@ SettingsPage {
             onPicked: v => Pgp.setKeyserver(root.config.keyserverEnabled === true, serverUrl.text, v)
         }
 
+        // ---- key management ----
+        AppButton {
+            objectName: "manageKeys"
+            text: App.tr("keys-open", App.revision)
+            onClicked: root.keysRequested()
+        }
         // ---- the lock ----
         AppButton {
             text: App.tr("pgp-lock-now", App.revision)

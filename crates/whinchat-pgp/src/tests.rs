@@ -662,7 +662,7 @@ fn key_change_for_a_known_address_waits_and_blocks_encryption() {
     let gone = ring.resolve(&fp(&new), Resolution::Replace, now()).unwrap();
     assert_eq!(gone, vec![fp(&old)]);
     assert!(ring.contact(&fp(&old)).is_none());
-    assert_eq!(ring.trust_of(&fp(&new)), Some(Trust::Unverified));
+    assert_eq!(ring.trust_of(&fp(&new)), Some(Trust::Unknown));
     assert!(ring.recipients(&[fp(&new)], now()).is_ok());
     assert!(ring.pending(now()).is_empty());
 }
