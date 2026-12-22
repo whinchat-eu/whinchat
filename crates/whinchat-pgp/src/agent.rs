@@ -117,11 +117,6 @@ pub fn keygrip(key: &Key<PublicParts, UnspecifiedRole>) -> Result<String, Error>
                 (b'n', &n),
                 (b'q', q),
             ] {
-                let v = if v.first() == Some(&0x40) && name != b'g' {
-                    &v[1..]
-                } else {
-                    v
-                };
                 ctx.update(format!("(1:{}{}:", name as char, v.len()).as_bytes());
                 ctx.update(v);
                 ctx.update(b")");
@@ -943,6 +938,29 @@ mod tests {
             Err(Error::Token(_))
         ));
         let _ = h.join();
+    }
+
+    /// A point whose x coordinate itself starts with the prefix byte 0x40 (one key in 256): only
+    /// the prefix goes. Key and grip made by GnuPG 2.4.9 with libgcrypt 1.12.5.
+    #[test]
+    fn a_point_that_starts_with_the_prefix_byte_keeps_that_byte_in_the_grip() {
+        let q = hex_bytes("40400BE63AED92041BDDDAFB30F266E0334C3B67C11F231384E1936B27A99BB53B");
+        let key: Key<PublicParts, UnspecifiedRole> = sequoia_openpgp::packet::key::Key4::new(
+            std::time::UNIX_EPOCH,
+            sequoia_openpgp::types::PublicKeyAlgorithm::ECDH,
+            mpi::PublicKey::ECDH {
+                curve: Curve::Cv25519,
+                q: mpi::MPI::new(&q),
+                hash: HashAlgorithm::SHA256,
+                sym: sequoia_openpgp::types::SymmetricAlgorithm::AES128,
+            },
+        )
+        .unwrap()
+        .into();
+        assert_eq!(
+            keygrip(&key).unwrap(),
+            "CB4A4CA48308D91C922A4A55DF68CAD778E653B9"
+        );
     }
 
     #[test]

@@ -487,6 +487,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- OpenPGP: a signature made by a clock a little ahead of this one (even by one second, or a
+  second after the message was opened) showed as "bad". The library's clock skew tolerance of 30
+  minutes now applies; a signature from further in the future is still bad.
+- OpenPGP with gpg-agent: about one key in 256 (an ECC point whose first byte after the prefix is
+  0x40 as well) got a wrong key grip, so the agent never found it. Only the prefix is dropped now.
 - Calls: a `turns:` TURN server listed after a `turn:?transport=tcp` one was never used (only two
   allocations were gathered: UDP and the first stream). The pump now allocates once per way (UDP,
   TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
@@ -616,6 +621,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The interface process writes no core file in release builds (soft `RLIMIT_CORE` 0 at start): it
+  holds keys, MLS state and plaintext. Debug builds keep the shell's limit (`docs/sandbox.md`,
+  "The interface process").
 - Calls: an ICE check from a private network (a peer-reflexive address) makes that address a
   peer only under the same rule as private candidates (the account's server is in a private
   network, or the person allowed it); before, one check got this device sending into its own

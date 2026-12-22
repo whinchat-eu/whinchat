@@ -606,6 +606,31 @@ fn signature_states_bad_expired_revoked() {
     ));
 }
 
+/// A sender whose clock is a little ahead (or a signature made a moment after the reader took its
+/// time) is not a forgery; one from hours in the future still is.
+#[test]
+fn a_signature_from_a_clock_a_little_ahead_is_good_and_one_far_ahead_is_bad() {
+    let p = pair();
+    let ahead = signed_with(
+        keypair(&p.alice),
+        &p.bob,
+        Some(now() + std::time::Duration::from_secs(60)),
+    );
+    let d = text_of(engine::decrypt(&env(&p.bob_ring, &NoSecrets), &ahead));
+    assert!(
+        matches!(d.signature, Signature::Good { .. }),
+        "{:?}",
+        d.signature
+    );
+    let far = signed_with(
+        keypair(&p.alice),
+        &p.bob,
+        Some(now() + std::time::Duration::from_hours(2)),
+    );
+    let d = text_of(engine::decrypt(&env(&p.bob_ring, &NoSecrets), &far));
+    assert_eq!(d.signature, Signature::Bad);
+}
+
 #[test]
 fn a_known_key_that_gains_a_pinned_address_is_a_key_change() {
     use sequoia_openpgp::cert::prelude::*;

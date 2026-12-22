@@ -382,7 +382,31 @@ fn isolated_environment(settings: &std::path::Path) -> Vec<(&'static str, PathBu
     .into()
 }
 
+/// No core file of this process: it holds keys, MLS state and plaintext. Only the soft limit (what
+/// the kernel and systemd-coredump read), so programs it starts can still raise theirs. Not
+/// `PR_SET_DUMPABLE=0`: that makes `/proc/<pid>/root` unreadable for the desktop portal, which then
+/// refuses this process outside Flatpak (docs/sandbox.md, "The interface process").
+#[cfg(unix)]
+fn no_core_files() {
+    // SAFETY: getrlimit and setrlimit on a local struct.
+    unsafe {
+        let mut core = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        if libc::getrlimit(libc::RLIMIT_CORE, &raw mut core) == 0 {
+            core.rlim_cur = 0;
+            let _ = libc::setrlimit(libc::RLIMIT_CORE, &raw const core);
+        }
+    }
+}
+
 fn main() {
+    // Debug builds keep the limit of the shell, so a developer can still get a core file.
+    #[cfg(unix)]
+    if !cfg!(debug_assertions) {
+        no_core_files();
+    }
     core::perfmark::mark("main", 0);
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(o) => o,
@@ -691,6 +715,59 @@ fn qt_threads_left_at_exit() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A process that ran `no_core_files` has a soft core limit of 0, read from outside through
+    /// `/proc/<pid>/limits`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_that_forbids_core_files_has_a_core_limit_of_zero() {
+        use std::io::{BufRead, Write};
+        const CHILD: &str = "WHINCHAT_TEST_NO_CORE_CHILD";
+        let name = "tests::a_process_that_forbids_core_files_has_a_core_limit_of_zero";
+        if std::env::var_os(CHILD).is_some() {
+            // From the highest limit allowed (a runner may start with 0 already).
+            // SAFETY: getrlimit and setrlimit on a local struct.
+            unsafe {
+                let mut core = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
+                };
+                libc::getrlimit(libc::RLIMIT_CORE, &raw mut core);
+                core.rlim_cur = core.rlim_max;
+                libc::setrlimit(libc::RLIMIT_CORE, &raw const core);
+            }
+            no_core_files();
+            println!("ready");
+            std::io::stdout().flush().unwrap();
+            let _ = std::io::stdin().read_line(&mut String::new());
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        while !line.contains("ready") {
+            line.clear();
+            assert!(
+                out.read_line(&mut line).unwrap() > 0,
+                "the child ended early"
+            );
+        }
+        let limits = std::fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap();
+        drop(child.stdin.take());
+        let _ = child.wait();
+        let row = limits
+            .lines()
+            .find(|l| l.starts_with("Max core file size"))
+            .unwrap();
+        let soft = row.split_whitespace().nth(4).unwrap();
+        assert_eq!(soft, "0", "{row}");
+    }
 
     #[cfg(all(debug_assertions, feature = "in-process"))]
     #[test]

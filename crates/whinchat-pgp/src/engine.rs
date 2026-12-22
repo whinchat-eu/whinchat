@@ -661,7 +661,11 @@ pub fn decrypt(env: &Env, armored: &str) -> Outcome {
     let Ok(builder) = DecryptorBuilder::from_bytes(armored.as_bytes()) else {
         return Outcome::Invalid;
     };
-    let mut d = match builder.with_policy(&p, Some(env.now), helper) {
+    // An explicit time turns off the clock skew tolerance of the library: a signature made by a
+    // clock a few seconds ahead (or a second after `env.now`) would read as forged. Its default
+    // tolerance is kept (the library uses this time only for the signature's own time checks).
+    let time = env.now + sequoia_openpgp::packet::signature::subpacket::CLOCK_SKEW_TOLERANCE;
+    let mut d = match builder.with_policy(&p, Some(time), helper) {
         Ok(d) => d,
         Err(e) => return failure(&e),
     };

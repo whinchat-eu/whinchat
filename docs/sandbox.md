@@ -501,6 +501,21 @@ Results of the runs of this stage (10 minutes each, `-max_total_time=600`): `wir
 crash, no timeout, no out-of-memory. The corpus is not committed (only the seeds in
 `fuzz/seeds/decoder_frame`).
 
+## The interface process
+
+The interface process (`whinchat`) has no sandbox of its own, but it holds the keys, the MLS
+state and the plaintext. A release build sets its soft `RLIMIT_CORE` to 0 first thing in `main`,
+so a crash writes no core file (the kernel and `systemd-coredump`, which logs "Resource limits
+disable core dumping", honour it). Debug builds keep the limit of the shell: a developer who
+needs a core file runs a debug build with `ulimit -c unlimited`. The crash reports
+(`whinchat-crashreport`) do not need core files: they use the panic hook and a run marker.
+
+It does not set `PR_SET_DUMPABLE=0`: that makes `/proc/<pid>/root` unreadable for other
+processes of the same user, and `xdg-desktop-portal` (1.22) opens it to tell a Flatpak from a
+host program; it then refuses every request of a host install (notifications, the screen cast
+of a shared screen). Inside Flatpak the portal could read it (it holds the capabilities of the
+sandbox's user namespace), outside it could not (measured with a non-dumpable test process).
+
 ## Flatpak
 
 The packaging stage measured that Landlock (ABI 11 on the test machine) and
