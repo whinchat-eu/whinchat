@@ -92,6 +92,17 @@ if [ -x "$CHECK" ]; then
     expect "--warn-only always exits 0" "$CHECK" --warn-only
     refuse "a wrong version fails" "$CHECK" --version 9.9.9
     expect "a wrong version only warns with --warn-only" "$CHECK" --version 9.9.9 --warn-only
+    # Entries left under [Unreleased] are an ERROR with --release, a WARN without.
+    printf '## [Unreleased]\n\n### Added\n\n- one\n- two\n\n## [9.9.9] - 2026-01-01\n\n### Added\n\n- old\n\n### Added\n\n- again\n' > "$T/cl-pending.md"
+    printf '## [Unreleased]\n\n## [9.9.9] - 2026-01-01\n\n### Added\n\n- old\n' > "$T/cl-empty.md"
+    WHINCHAT_CHANGELOG=$T/cl-pending.md "$CHECK" --version 9.9.9 --release >"$T/cl-out" 2>&1 || true
+    expect "--release: pending [Unreleased] entries are an error" grep -q '^ERROR  CHANGELOG.md has 2 entries under \[Unreleased\]' "$T/cl-out"
+    expect "a repeated heading in the version section warns" grep -q '^WARN   the section of 9.9.9 repeats the headings: ### Added' "$T/cl-out"
+    WHINCHAT_CHANGELOG=$T/cl-pending.md "$CHECK" --version 9.9.9 >"$T/cl-out" 2>&1 || true
+    expect "without --release: pending entries only warn" grep -q '^WARN   CHANGELOG.md has 2 entries under \[Unreleased\]' "$T/cl-out"
+    WHINCHAT_CHANGELOG=$T/cl-empty.md "$CHECK" --version 9.9.9 --release >"$T/cl-out" 2>&1 || true
+    expect "an empty [Unreleased] is fine" grep -q '^ok     CHANGELOG.md \[Unreleased\] is empty' "$T/cl-out"
+    expect "one heading each is fine" grep -q '^ok     the section of 9.9.9 has each heading once' "$T/cl-out"
 fi
 echo; [ "$fails" -eq 0 ] && echo "all release script tests passed" || echo "$fails FAILED"
 exit "$fails"
