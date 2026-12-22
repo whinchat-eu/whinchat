@@ -105,6 +105,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sh scripts/matrix-integration.sh
 
+  # The Mattermost backend against throw-away local containers (Mattermost Team Edition and
+  # PostgreSQL, 127.0.0.1 only, own CA; scripts/teamserver-integration.sh). Like the Matrix job it
+  # only reports: a runner without working rootless podman or an image pull problem never blocks
+  # a merge (the script says SKIPPED when podman or the images are missing).
+  teamserver-integration:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libdbus-1-dev podman curl openssl
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sh scripts/teamserver-integration.sh
+
   audit:
     runs-on: ubuntu-latest
     steps:

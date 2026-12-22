@@ -9,6 +9,7 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | `ci.yml` | every push and pull request | `build-test`, `lint`, `gui-tests`, `audit`, `deny`, `secrets` | yes (required checks) | 15-25 min |
 | `ci.yml` | same | `release-ready` (`scripts/check-release-ready.sh --warn-only`) | no, only warnings | 2 min |
 | `ci.yml` | same | `matrix-integration` (`scripts/matrix-integration.sh`: 21 tests against a local Synapse container) | no (`continue-on-error`) | 10 min |
+| `ci.yml` | same | `teamserver-integration` (`scripts/teamserver-integration.sh`: the Mattermost tests against local Mattermost and PostgreSQL containers; `docs/mattermost.md`) | no (`continue-on-error`) | 10 min |
 | `ci.yml` | same | `fuzz-smoke` (30 s per fuzz target, 61 targets: 30 min build plus 33 min run) | no (`continue-on-error`) | 60-70 min |
 | `fuzz-nightly.yml` | daily 02:17 UTC, on demand | one job per fuzz target, 10 min each | a finding fails its own job; nothing else depends on it | 15 min each |
 | `distros.yml` | push and pull request on `main`/`dev`, Mondays 03:41 UTC, on demand | `distro` (Ubuntu 24.04, Debian 13, Fedora latest) | no (`continue-on-error`) | 25-45 min each |
