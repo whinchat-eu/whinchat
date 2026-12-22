@@ -2216,3 +2216,11 @@ shortcut-viewer-ends = In the picture viewer: first or last picture
 shortcut-viewer-close = Close the picture viewer
 shortcut-voice-seek = On the waveform of a voice message: five seconds back or forward
 shortcut-panic = Panic lock (the key can be changed in the settings under Security)
+
+call-net-denied-host = The call was blocked: a server it needs is on your organisation's list of forbidden addresses.
+call-net-proxy-required = The call was blocked: your organisation requires a proxy, and calls cannot be set up through it.
+call-net-proxy-setting = The call was blocked: the proxy setting is broken, so no direct connection was tried.
+call-net-proxy-no-udp = The call was blocked: a proxy cannot carry the direct connection a call needs.
+call-net-address = The call was blocked: the address it needs is not allowed by the network rules.
+call-net-no-relay = The call was not started: "Hide my IP address" is on, but the server offers no relay for calls.
+call-net-direct-forbidden = The call was blocked: "Hide my IP address" is on, so a direct connection is not allowed.

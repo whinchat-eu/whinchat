@@ -374,6 +374,9 @@ pub struct State {
     pub require_quantum_safe: bool,
     pub load_external_on_click: bool,
     pub notification_hide_content: bool,
+    /// What the settings say about hiding the address in calls, with the organisation's value on
+    /// top.
+    pub calls_hide_ip: bool,
     /// Unread counters by conversation key; they outlive list reloads.
     unread: HashMap<String, u32>,
     selected: Option<Selected>,
@@ -443,6 +446,7 @@ impl State {
             require_quantum_safe: init.settings.require_quantum_safe,
             load_external_on_click: init.settings.load_external_on_click,
             notification_hide_content: init.settings.notification_hide_content,
+            calls_hide_ip: init.settings.calls_hide_ip,
             unread: HashMap::new(),
             selected: None,
             title: String::new(),
@@ -1930,6 +1934,7 @@ impl State {
             require_quantum_safe: self.require_quantum_safe,
             load_external_on_click: self.load_external_on_click,
             notification_hide_content: self.notification_hide_content,
+            calls_hide_ip: self.calls_hide_ip,
             data_sheet_account: self.sheet_account.clone(),
             backup_json: self.extra.backup_json.clone(),
             placeholders_json: self.placeholders_json(),

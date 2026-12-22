@@ -18,7 +18,22 @@ use crate::core::calls::{CallsConfig, LogOutcome, MediaMode, Timeouts};
 const KEY: &str = "corp:p1";
 
 fn cfg(media: MediaMode, timeouts: Timeouts) -> CallsConfig {
-    CallsConfig { media, timeouts }
+    CallsConfig {
+        media,
+        timeouts,
+        // The rules of these tests are the open ones, whatever the environment says.
+        net: crate::core::hub::calls_net::NetSetup {
+            egress: Some(whinchat_plugin_net::Egress::new(
+                whinchat_tls::netconf::NetConf {
+                    proxy: whinchat_tls::netconf::ProxyMode::Direct,
+                    ..whinchat_tls::netconf::NetConf::default()
+                },
+                None,
+                Vec::new(),
+            )),
+            ..crate::core::hub::calls_net::NetSetup::default()
+        },
+    }
 }
 
 /// Timers far away: a test that is not about a timer never meets one.

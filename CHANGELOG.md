@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls, network side: the new crate `whinchat-stun` (sans-IO STUN and TURN client, with a fuzz target) and a network pump in the interface that owns every socket of a call. Each socket and each datagram destination passes `deny_hosts` and the address rules, `require_proxy` is never bypassed (over a proxy only TURN over TCP or TLS through `CONNECT` is used; a call that has no allowed route ends as blocked with the reason), and TURN credentials are never logged.
+- Setting "Hide my IP address" for calls (`calls.hide_ip`, off by default): only relayed candidates, no STUN, no direct connection; a call without a relay does not start. Organisations can force it with the policy key `calls_hide_ip`. The call list shows whether a connection is direct or relayed.
 - Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
   a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call

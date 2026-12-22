@@ -140,3 +140,14 @@ the encrypted message cache, the pins and the thread panel live in memory, and t
 "delete all data" clear them. A poll is as public as the service makes it: Talk polls created here
 are public (the server shows who voted), Telegram polls are anonymous, Matrix polls are open
 (`m.poll.disclosed`) so everyone in the room sees the votes. See `docs/conversations.md`.
+
+## Calls: hosts and addresses
+
+A call contacts only the STUN and TURN servers that the account's own server hands out and the
+addresses of the peer's candidates, through the interface's network pump, which applies
+`deny_hosts` and `require_proxy` to every socket and every datagram destination
+(`docs/calls-architecture.md`, section 5). TURN credentials are not logged. By default a direct
+connection shows the peer this device's address; the call list says whether the connection is
+direct or relayed. "Hide my IP address" (off by default; an organisation can force it with the
+policy key `calls_hide_ip`) allows only the relay, so the peer sees the relay's address and the
+call does not start when the server offers no relay.

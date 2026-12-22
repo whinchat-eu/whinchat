@@ -16,6 +16,7 @@ pub(super) fn shown(p: &whinchat_policy::PolicyView, settings: &Settings) -> Set
     s.load_external_on_click = p.effective("load_external_on_click", s.load_external_on_click);
     s.notification_hide_content =
         p.effective("notification_hide_content", s.notification_hide_content);
+    s.calls_hide_ip = p.effective("calls_hide_ip", s.calls_hide_ip);
     s
 }
 
@@ -31,6 +32,7 @@ impl Inner {
             Command::SetNotificationHideContent(on) => {
                 p.check_setting("notification_hide_content", *on)
             }
+            Command::SetCallsHideIp(on) => p.check_setting("calls_hide_ip", *on),
             Command::SetCheckUpdates(on) => p.check_setting("check_updates", *on),
             Command::SetFeatureEnabled {
                 account,

@@ -153,8 +153,78 @@ applies, in order:
    candidates and refuses to start without a TURN server. The call shows when the connection is
    direct, because then the peer sees this device's address.
 
-Today the hub answers every `NetOpen` with `Blocked`: the pump is the first piece of work for the
-real engine. The synthetic engine opens no sockets, so tests and the demo are not affected.
+### What exists
+
+The pump lives in `crates/whinchat-gui/src/core/hub/calls_net.rs` (with `gate.rs`, `io.rs` and
+`relay.rs`), the STUN and TURN client in the crate `whinchat-stun`.
+
+- **`whinchat-stun`** is sans-IO: it consumes and produces bytes and timer deadlines and owns no
+  socket. It speaks RFC 8489 and RFC 8656 (Allocate with long-term credentials, Refresh,
+  CreatePermission, ChannelBind, Send and Data indications, ChannelData) over UDP and over a byte
+  stream (TCP, TLS), with IPv4 and IPv6. It answers 401 and 438 with a new nonce, treats 437 and
+  other errors as failures, retransmits over UDP (500 ms, doubling, six times) and times out on
+  streams after 20 s. Parsing is strict and bounded (messages up to 33 KiB, 24 attributes, 32
+  pending requests, 32 peers); a success response to a signed request is only believed when its
+  message integrity verifies. The fuzz target `stun_turn_parse` covers the parser, the stream
+  decoder and the client state machine. Credentials are never logged (`Debug` hides them).
+- **`Gate`** (`gate.rs`) applies the three rules above to a target address and to each datagram
+  destination, using `whinchat_plugin_net::Egress` (the same decision as for plugin HTTP).
+- **`Dialer`** (`io.rs`) is the only code that opens a socket. A test replaces it with a loopback
+  fake. Through a proxy it sends `CONNECT` (strict: status 200, no bytes after the header, header
+  at most 8 KiB, Basic login if configured).
+- **`Pump`** tracks the sockets of each call (at most 16, of them at most 2 relays). The engine may
+  only open sockets to hosts and ports that appear in the call's ICE server list. When a call
+  closes, the pump closes every socket and releases each relay allocation (refresh with
+  lifetime 0).
+
+TLS for `turns:` is done by the interface, with the profile's TLS configuration
+(`whinchat_tls::client_config`), not in the media process: the engine sees a plain byte stream.
+This keeps certificate stores and the TLS stack out of the sandbox.
+
+A call whose network rules leave no way ends as `EndReason::NetworkBlocked`. The call log keeps
+the reason (`NetBlock`: denied host, proxy required, broken proxy setting, a proxy that cannot
+carry UDP, an address that is not allowed, no relay, direct connection forbidden) and the interface
+shows it in the person's language. `CallRow::route` says whether the connection is direct or
+relayed (unknown until the first statistics arrive) and `CallRow::hide_ip` whether the setting
+applied. As a second line of defence a call under "Hide my IP address" whose engine reports a
+direct path ends as blocked.
+
+### Relay candidates
+
+With a TURN server the pump allocates on the relay, then hands the relayed address to the engine
+as a local candidate that is bound to the pump's own socket id (ids from `0x8000_0000` up, so
+they never clash with the engine's). The engine sends through it with `NetSend { socket, to }`
+and receives with `NetRecv { socket, from }`; the pump wraps and unwraps TURN framing and creates
+permissions and channels on demand. The candidate carries no related address (`raddr 0.0.0.0
+rport 0`), and the mapped address of the allocation is never passed on, so under "Hide my IP
+address" the peer does not learn this device's address from the candidate either.
+
+The hub starts this gathering only when it is switched on (`NetSetup::gather`), because the
+engine needs one command that does not exist yet. The hub side is prepared
+(`local_candidate_command` in `hub/calls.rs` returns `None` today). The media pipe expects:
+
+    Command::AddLocalCandidate { session: SessionId, socket: SocketId, candidate: String }
+
+(plus, optionally, a "no more local candidates" command so the engine can finish gathering). The
+engine adds the candidate to its agent as a local candidate with that socket id, and from then on
+treats `NetSend` and `NetRecv` for that id like any other socket. Without it the call uses the
+engine's own sockets (`NetOpen`) and the rules above apply to them.
+
+### Hosts a call contacts
+
+Only the ICE servers that the account's own server hands out (STUN, TURN) and the addresses of
+the peer's candidates. Nothing else; no public STUN server is built in. Over a proxy (or with
+"Hide my IP address") only the relay and the proxy are contacted.
+
+### Residual risks
+
+- A compromised engine can still send datagrams to any public address (the pump does not limit
+  them to the peer's announced candidates), so it could leak data to an address it chooses. It
+  cannot read tokens, keys or messages, and it cannot reach loopback, link-local, multicast,
+  denied or (when a proxy is required) any direct address.
+- ICE servers on a private network are not supported: a TURN server inside a company network is
+  not reached. Peers on a private network are.
+- A relay allocation lingers on the server for up to two seconds after the call ends.
 
 ## 6. Capture and playback
 

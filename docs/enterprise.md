@@ -53,6 +53,7 @@ pgp_network = "forbidden"             # same, for OpenPGP key lookups (WKD, key 
 calls = "forbidden"                   # no voice or video calls at all
 call_video = "forbidden"              # voice only; no camera, no video from others
 screen_share = "forbidden"            # no screen sharing in calls
+calls_hide_ip = true                  # calls only through relays: peers never see the device address
 require_proxy = true                  # plugins, link previews, model downloads and Telegram only through a proxy
 
 [network]
@@ -86,6 +87,7 @@ require_quantum_safe = true
 | `plugins` | `"forbidden"`: no plugin starts, the switch is off and disabled. |
 | `crash_reports`, `ai`, `pgp_network` | `"forbidden"` switches off the feature of that name where it exists. The core offers `PolicyView::crash_reports_allowed()`, `ai_allowed()` and `pgp_network_allowed()`; a feature has to ask before it starts. |
 | `calls`, `call_video`, `screen_share` | `"forbidden"` switches calls off at the core: a call is neither started nor answered (an incoming one is declined as blocked by the policy), no media process is started, no microphone or camera is opened. `call_video` keeps voice calls and removes video, and with it screen sharing; `screen_share` removes only the sharing. The core offers `PolicyView::calls_allowed()`, `call_video_allowed()` and `screen_share_allowed()`; a policy can only forbid, there is no value that allows what a backend or the person's settings do not. The proxy rules below (`require_proxy`, `network.deny_hosts`) also hold for the media route of a call (`docs/calls-architecture.md`). |
+| `calls_hide_ip` | `true` forces the setting "Hide my IP address" for calls on (it is off by default). Calls then use only relayed candidates from a TURN server of the account's server; a call whose server offers no relay does not start and ends as blocked. A policy can only force it on; `false` is the same as not setting it. Also lockable as `locked.calls_hide_ip = true`. The core offers `PolicyView::hide_ip_required()`. |
 | `require_proxy` | The paths that make their own connections (plugin HTTP, link previews, model downloads, PGP key lookup, crash report upload, update check, Telegram) never connect directly. With a proxy in force they use it; with none (or a host on the exception list) the connection is refused with a message. See "Proxy and SSRF". |
 | `network.deny_hosts` | Host names those paths never contact: an exact name or `*.suffix` (subdomains only, like `servers`). The lists of all files add up. It applies with and without a proxy. |
 | `backends.allow` | The backends that may be used. Accounts of other backends cannot be added, and stored ones are not started (they stay in the list, marked as blocked by the policy). |
@@ -96,9 +98,10 @@ require_quantum_safe = true
 | `locked.<key>` | The value is fixed. The setting is shown disabled with the note "Managed by your organisation". |
 
 The settings that can be locked are `require_quantum_safe`, `plugins_enabled`,
-`check_updates`, `load_external_on_click` and `notification_hide_content`. A policy
+`check_updates`, `load_external_on_click`, `notification_hide_content` and
+`calls_hide_ip`. A policy
 can only restrict, so only the safer value is accepted: `require_quantum_safe`,
-`load_external_on_click` and `notification_hide_content` can be locked to `true`;
+`load_external_on_click`, `notification_hide_content` and `calls_hide_ip` can be locked to `true`;
 `plugins_enabled` and `check_updates` (both off by default) can be locked to
 `false`. The other value is ignored with a warning in the policy view. The
 dedicated keys above (`require_quantum_safe = true`, `plugins = "forbidden"`) always
@@ -346,6 +349,24 @@ redirects to anything that fails the rules above, and accept only the content
 type that was asked for; model downloads still stay on the host of the registry
 entry and are verified by size and SHA-256 before anything is installed. The
 timeouts, the redirect limit (3) and the header limits are the same.
+
+### Calls
+
+A call opens its sockets in the interface, never in the media process (see
+`docs/calls-architecture.md`, section 5), and every one passes the same rules:
+
+| Situation | What happens |
+| --- | --- |
+| The server of an ICE entry is on `deny_hosts` or fails the address rules | The entry is left out. With "Hide my IP address" and no other relay the call ends as blocked. |
+| `require_proxy`, a proxy applies | Only TURN over TCP (`?transport=tcp`) or TLS (`turns:`) through the proxy's `CONNECT` is used, with the proxy login. UDP (STUN, TURN over UDP, direct media) is not possible and is not tried. If no relay is left the call ends as blocked with the reason. |
+| `require_proxy`, no proxy applies, or the proxy setting is broken | Nothing is contacted; the call ends as blocked. |
+| A datagram to a peer | The destination is checked for every packet: never loopback, link-local, multicast or unspecified, never a denied address. Peers on a private network are allowed, because two devices on one LAN call each other directly. |
+| "Hide my IP address" (setting or `calls_hide_ip`) | No host or server-reflexive candidate, no STUN request, no direct socket. Only the relay is used; its address in the offer carries no related address, so the peer never learns this device's address. A call that would be direct ends as blocked. |
+
+The servers of a call come from the account's server (their addresses and credentials
+are not logged). The pump contacts only those, plus the peer addresses the other side
+sends. Servers on a private address (a TURN server inside a company network) are not
+supported yet: ICE servers must be public addresses.
 
 ### Residual risk
 

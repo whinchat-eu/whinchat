@@ -2217,3 +2217,11 @@ shortcut-viewer-ends = Dans la visionneuse : première ou dernière image
 shortcut-viewer-close = Fermer la visionneuse
 shortcut-voice-seek = Sur la forme d’onde d’un message vocal : cinq secondes en arrière ou en avant
 shortcut-panic = Verrouillage d’urgence (la touche se change dans les réglages, sous Sécurité)
+
+call-net-denied-host = L’appel a été bloqué : un serveur dont il a besoin figure sur la liste des adresses interdites de ton organisation.
+call-net-proxy-required = L’appel a été bloqué : ton organisation exige un proxy, et les appels ne peuvent pas être établis par ce biais.
+call-net-proxy-setting = L’appel a été bloqué : le réglage du proxy est défectueux, aucune connexion directe n’a donc été tentée.
+call-net-proxy-no-udp = L’appel a été bloqué : un proxy ne peut pas transporter la connexion directe dont un appel a besoin.
+call-net-address = L’appel a été bloqué : l’adresse dont il a besoin n’est pas autorisée par les règles du réseau.
+call-net-no-relay = L’appel n’a pas été lancé : « Masquer mon adresse IP » est activé, mais le serveur n’offre aucun relais pour les appels.
+call-net-direct-forbidden = L’appel a été bloqué : « Masquer mon adresse IP » est activé, une connexion directe n’est donc pas autorisée.
