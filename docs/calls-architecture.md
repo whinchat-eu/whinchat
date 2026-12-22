@@ -403,8 +403,9 @@ a real microphone, camera or screen.
     decoded frames a second (burst 10); after a gap or a refused frame only a keyframe is
     decoded. What is dropped is counted in `frames_dropped`. We send at most 30 frames a second,
     camera up to 1280 × 720, screen up to 1920 × 1080; a larger picture is `BadFrame`.
-  * **Keyframes.** A peer's PLI or FIR makes the next frame a keyframe, and one comes every 300
-    frames anyway. A frame we cannot use asks the peer for one (PLI, else FIR), at most every
+  * **Keyframes.** A peer's PLI or FIR makes the next frame a keyframe, but keyframes come at
+    most every 300 ms (a keyframe costs several frames' bits and rate control never skips one, so
+    a peer asking with every frame would multiply our rate); one comes every 300 frames anyway. A frame we cannot use asks the peer for one (PLI, else FIR), at most every
     300 ms.
   * **Bandwidth.** str0m's TWCC estimate (or a peer's REMB) less 48 kbit/s for audio is the
     video budget (start 300 kbit/s; at most 1.5 Mbit/s camera, 2.5 Mbit/s screen). The encoder
