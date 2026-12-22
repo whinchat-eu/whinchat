@@ -115,11 +115,19 @@ async fn the_portal_is_not_asked_until_the_person_asks_in_an_answered_call() {
     // A ringing call, and then an answered one that nobody shares in: no session.
     share(&r, true);
     settle().await;
-    assert_eq!(r.portal.sessions_opened(), 0, "ringing: the portal is not asked");
+    assert_eq!(
+        r.portal.sessions_opened(),
+        0,
+        "ringing: the portal is not asked"
+    );
     accept(&r.h, "in-1", CallKind::Audio);
     until_ok("active", || state_of(&r.h) == Some(CallState::Active)).await;
     settle().await;
-    assert_eq!(r.portal.sessions_opened(), 0, "answered, but nobody asked to share");
+    assert_eq!(
+        r.portal.sessions_opened(),
+        0,
+        "answered, but nobody asked to share"
+    );
     assert!(!row(&r).sharing && !row(&r).share_asking);
 }
 
@@ -212,7 +220,11 @@ async fn a_session_without_a_portal_is_refused_with_a_message() {
     active_call(&r).await;
     share(&r, true);
     until_ok("note", || row(&r).screen_note == "call-screen-refused").await;
-    assert_eq!(r.portal.sessions_opened(), 0, "nothing was asked, nothing captured");
+    assert_eq!(
+        r.portal.sessions_opened(),
+        0,
+        "nothing was asked, nothing captured"
+    );
     assert!(!row(&r).sharing && !row(&r).share_asking);
     assert_eq!(state_of(&r.h), Some(CallState::Active));
 }

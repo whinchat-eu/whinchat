@@ -198,11 +198,11 @@ use cxx_qt_lib::QString;
 use crate::core::devices::convert::{Resampler, bmp, device_picture, shrink_i420};
 use crate::core::devices::host::{DeviceHost, Failure};
 use crate::core::devices::prefs::{ptt_key_code, ptt_key_name};
+use crate::core::devices::screen::{LinkState, PortalScreen, ScreenLink};
 use crate::core::devices::{
     AudioCapture, AudioPlayback, DeviceError, DeviceFactory, DeviceInfo, DeviceKind, MAX_DEVICES,
     ScreenCapture, VideoCapture, VideoFrame, valid_id,
 };
-use crate::core::devices::screen::{LinkState, PortalScreen, ScreenLink};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)

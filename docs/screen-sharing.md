@@ -79,17 +79,20 @@ again, and the dialog appears again.
 
 ## Flatpak and permissions
 
-The sandbox needs the portal and nothing broader:
+A Flatpak app reaches the portals (`org.freedesktop.portal.Desktop`) without any permission of its
+own, and the portal hands the PipeWire connection over as a file descriptor
+(`OpenPipeWireRemote`), so the manifest (`packaging/flatpak/eu.whinchat.Whinchat.yml`) needs **no
+new line** for screen sharing. Where a sandbox filters the session bus by name (a different
+packaging, a policy proxy), the only name this feature needs is:
 
 ```
 --talk-name=org.freedesktop.portal.Desktop
 ```
 
-(the ScreenCast interface lives on that name), plus Wayland (`--socket=wayland`) and PipeWire access
-as the base runtime gives it through the portal's remote. No `--filesystem`, no `--device=all`, no
-`--socket=x11` for this, and no `org.freedesktop.ScreenSaver`/`org.gnome.Shell.Screencast` names:
-the program must not talk to a shell's private screen cast interface. Check these lines in the
-manifest (`packaging/flatpak/eu.whinchat.Whinchat.yml`) when screen sharing is switched on.
+and nothing broader: no `--filesystem`, no `--device=all`, no `--socket=session-bus`, no PipeWire
+socket, and **never** a name of a shell's private screen cast interface
+(`org.gnome.Shell.Screencast`, `org.kde.KWin.ScreenShot2`): the program must not bypass the portal's
+dialog.
 
 ## Privacy notes
 

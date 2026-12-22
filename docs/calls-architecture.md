@@ -316,8 +316,12 @@ and no sockets cannot open a device at all. Devices are opened **only after the 
   1280×720, and converted to I420 (BT.601), even sides, within the pipe's limits, before it crosses
   the pipe. The conversions are Rust functions with tests (`core/devices/convert.rs`); the C++ only
   moves buffers.
-* **Screen**: `xdg-desktop-portal` ScreenCast with PipeWire (Wayland and X11 alike); the portal
-  asks the person which window or screen. Not built yet (the trait and a synthetic screen are).
+* **Screen**: Qt Multimedia's screen capture on a Wayland session, which runs the
+  `xdg-desktop-portal` ScreenCast flow and reads the PipeWire stream; the portal asks the person
+  which monitor or window, every time. Any other platform is refused (X11 would be read without
+  asking). The capture is built and tested with a fake portal (`core/devices/screen.rs`, notice
+  and closing rules in `docs/screen-sharing.md`); **sending** it needs video in the engine
+  (section 7), so `call_screen_share` stays false.
 * **Playback**: decoded PCM from `Event::Frame` goes to the speaker (and, as the reference, to the
   echo canceller); decoded pictures are kept for the call window (`CallDevices.videoUrl`).
 * **Threads**: Qt devices live on the Qt thread. The proxies that the host holds only write what

@@ -7,7 +7,7 @@
 //! [`DeviceError::Refused`] and nothing is captured.
 //!
 //! [`ScreenLink`] is the connection to the portal and its stream (the real one is Qt Multimedia's
-//! screen capture, which runs the portal's ScreenCast flow and reads the PipeWire stream:
+//! screen capture, which runs the portal's `ScreenCast` flow and reads the `PipeWire` stream:
 //! `bridge/devices.rs`, `cpp/call_devices.cpp`). [`PortalScreen`] turns a link into the
 //! [`ScreenCapture`] the device host opens and closes. Every test uses [`fake::FakePortal`]: no
 //! test and no demo ever opens a real screen.
@@ -38,7 +38,7 @@ pub trait ScreenLink: Send {
     /// Whether the portal can be asked here: false for a session without a portal that asks
     /// (X11): the screen is then never captured.
     fn available(&self) -> bool;
-    /// Opens a new portal session (CreateSession, SelectSources, Start) without a saved choice, so
+    /// Opens a new portal session (`CreateSession`, `SelectSources`, `Start`) without a saved choice, so
     /// the dialog appears. Returns at once.
     fn start(&mut self);
     fn state(&self) -> LinkState;
@@ -156,7 +156,10 @@ pub mod fake {
 
     impl Control {
         fn with<R>(&self, f: impl FnOnce(&mut Log) -> R) -> R {
-            f(&mut self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+            f(&mut self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner))
         }
 
         /// The portal is missing (X11).
@@ -236,9 +239,7 @@ pub mod fake {
         }
 
         fn state(&self) -> LinkState {
-            self.control
-                .with(|l| l.state)
-                .unwrap_or(LinkState::Failed)
+            self.control.with(|l| l.state).unwrap_or(LinkState::Failed)
         }
 
         fn take(&mut self) -> Option<VideoFrame> {

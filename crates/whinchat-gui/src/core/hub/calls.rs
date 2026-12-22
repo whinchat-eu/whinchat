@@ -332,7 +332,7 @@ impl Actor {
                 self.deliver(pumped.targets, pumped.audio, pumped.camera, pumped.screen)
                     .await;
                 self.device_failures(inner, &pumped.failures).await;
-                self.refresh_sharing(inner);
+                inner.refresh_sharing();
             }
             Work::Command(c) => self.command(inner, c).await,
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
@@ -479,7 +479,7 @@ impl Actor {
             }
             return;
         }
-        self.screen_failed(inner, failures);
+        inner.screen_failed(failures);
         if failures.iter().any(|f| f.slot == Slot::Camera) {
             // The call goes on without picture.
             let changed: Vec<CallKey> = {

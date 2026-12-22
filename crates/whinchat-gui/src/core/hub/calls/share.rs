@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use super::{Actor, CallKey, Inner, lock};
-use whinchat_protocol::CallState;
 use crate::core::devices::{DeviceError, Failure, ScreenState, Slot};
+use whinchat_protocol::CallState;
 
 /// The text key that says why a share did not start or stopped.
 fn note_for(error: DeviceError) -> &'static str {
@@ -26,46 +26,14 @@ impl Inner {
         lock(&self.calls.book)
             .calls()
             .iter()
-            .any(|r| r.wants_screen())
-    }
-}
-
-impl Actor {
-    /// The person asks to share or to stop. A request is never more than a request: the row says
-    /// "asking" until the device host reports that the person chose in the system's dialog.
-    pub(super) async fn set_screen_share(
-        &mut self,
-        inner: &Arc<Inner>,
-        key: &str,
-        call: &whinchat_protocol::CallId,
-        enabled: bool,
-    ) {
-        let touched = lock(&inner.calls.book).get_mut(key, call).map(|r| {
-            if enabled {
-                if r.state == CallState::Active && !r.wants_screen() {
-                    r.share_asking = true;
-                    r.screen_note = "";
-                }
-            } else {
-                r.sharing = false;
-                r.share_asking = false;
-            }
-        });
-        if touched.is_none() {
-            return;
-        }
-        // Closing is synchronous here: the screen is closed before this returns.
-        self.sync_devices(inner).await;
-        self.refresh_sharing(inner);
-        inner.calls_changed();
-        inner.notify_tray();
+            .any(crate::core::calls::Record::wants_screen)
     }
 
     /// Brings the rows in step with the screen device. Called after every tick and request.
-    pub(super) fn refresh_sharing(&mut self, inner: &Arc<Inner>) {
-        let state = inner.calls.devices.screen_state();
-        let allowed = inner.policy.screen_share_allowed();
-        let mut book = lock(&inner.calls.book);
+    pub(in crate::core::hub) fn refresh_sharing(&self) {
+        let state = self.calls.devices.screen_state();
+        let allowed = self.policy.screen_share_allowed();
+        let mut book = lock(&self.calls.book);
         let keys: Vec<CallKey> = book
             .calls()
             .iter()
@@ -95,23 +63,23 @@ impl Actor {
         drop(book);
         if stop {
             // The policy changed under a running share: close it now, with the next sync.
-            inner.calls.devices.stop_screen();
+            self.calls.devices.stop_screen();
         }
         if changed {
-            inner.calls_changed();
-            inner.notify_tray();
+            self.calls_changed();
+            self.notify_tray();
         }
     }
 
     /// A screen that was refused, cancelled in the dialog or ended: only the share stops, the call
     /// goes on.
-    pub(super) fn screen_failed(&mut self, inner: &Arc<Inner>, failures: &[Failure]) {
+    pub(in crate::core::hub) fn screen_failed(&self, failures: &[Failure]) {
         let Some(f) = failures.iter().find(|f| f.slot == Slot::Screen) else {
             return;
         };
         let note = note_for(f.error);
         {
-            let mut book = lock(&inner.calls.book);
+            let mut book = lock(&self.calls.book);
             let keys: Vec<CallKey> = book
                 .calls()
                 .iter()
@@ -126,6 +94,38 @@ impl Actor {
                 }
             }
         }
+        self.calls_changed();
+        self.notify_tray();
+    }
+}
+
+impl Actor {
+    /// The person asks to share or to stop. A request is never more than a request: the row says
+    /// "asking" until the device host reports that the person chose in the system's dialog.
+    pub(super) async fn set_screen_share(
+        &mut self,
+        inner: &Arc<Inner>,
+        key: &str,
+        call: &whinchat_protocol::CallId,
+        enabled: bool,
+    ) {
+        let touched = lock(&inner.calls.book).get_mut(key, call).map(|r| {
+            if enabled {
+                if r.state == CallState::Active && !r.wants_screen() {
+                    r.share_asking = true;
+                    r.screen_note = "";
+                }
+            } else {
+                r.sharing = false;
+                r.share_asking = false;
+            }
+        });
+        if touched.is_none() {
+            return;
+        }
+        // Closing is synchronous here: the screen is closed before this returns.
+        self.sync_devices(inner).await;
+        inner.refresh_sharing();
         inner.calls_changed();
         inner.notify_tray();
     }
