@@ -90,8 +90,8 @@ The microphone button sits in the composer. It is shown only where the account's
    "Send". The microphone closes on Send and Cancel. It also closes, and the recording **pauses**
    and is kept, when the window is minimised or hidden (also to the tray), the pane shows another
    conversation or account, or the screen locks (lock and panic lock): a started recording is
-   never dropped without a click. The paused bar shows a pause sign, the time, "Paused, the
-   microphone is off" and "Resume", "Cancel" and "Send"; only "Resume" opens the microphone
+   never dropped without a click. The paused bar shows a pause sign, the time, "Paused, microphone
+   off" and "Resume", "Cancel" and "Send"; only "Resume" opens the microphone
    again. Other conversations say that a paused voice message waits elsewhere and offer
    "Discard". During the lock the paused recording (at most 5 minutes of PCM) stays in the
    interface's memory, like a draft, so that it is still there after the unlock.

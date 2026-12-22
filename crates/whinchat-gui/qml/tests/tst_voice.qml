@@ -257,7 +257,7 @@ Item {
             verify(Media.recording && Media.recordPaused, "kept, the microphone is off")
             compare(calls("record-cancel").length, 0)
             verify(find(bar(), "recordPausedIcon").visible)
-            verify(find(bar(), "recordNote").text.indexOf("Paused, the microphone is off") === 0)
+            verify(find(bar(), "recordNote").text.indexOf("Paused, microphone off") === 0)
             verify(find(bar(), "recordTime").Accessible.name.indexOf("Recording paused") === 0)
             verify(find(bar(), "recordResume").visible)
             verify(find(bar(), "recordSend").visible && find(bar(), "recordCancel").visible)
