@@ -429,6 +429,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The message input had no room in a narrow window: at 360 px it was 0 px wide (nothing could be
+  typed), at 480 px a few letters. Below 600 px the input and the send button now get a line of
+  their own and the buttons (attach, record, poll, snippets, later, format, emoji) wrap below.
 - The paused voice recording in a narrow window (360 px, German, French) pushed "Fortsetzen",
   "Abbrechen" and "Senden" past the right edge and over the note: below 560 px the buttons show
   their icons only (with names and tips), and the note gives way.
