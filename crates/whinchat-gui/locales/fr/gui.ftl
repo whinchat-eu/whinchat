@@ -1496,6 +1496,7 @@ lock-shortcut-press = Appuie sur les nouvelles touches … (Échap annule)
 lock-shortcut-change = Modifier
 lock-shortcut-hint = Actif tant qu'une fenêtre de Whinchat a le focus. Utilise Ctrl, Alt ou Meta avec une lettre ou un chiffre, ou une touche de fonction. Le menu de la zone de notification propose aussi « Verrouiller maintenant ».
 lock-shortcut-reserved = { $keys } est utilisé pour écrire ou par l’application. Choisis une autre combinaison.
+lock-shortcut-ptt = { $keys } est ta touche pour parler dans les appels. Choisis une autre combinaison.
 lock-shortcut-conflict = Le raccourci panique { $keys } sert aussi à écrire ou à l’application, il risque donc de ne pas verrouiller. Whinchat ne l'a pas modifié : choisis une autre combinaison.
 lock-shortcut-conflict-change = Changer le raccourci
 lock-pass-heading = Phrase secrète de l'écran de verrouillage
@@ -2064,6 +2065,7 @@ sign-in-sso-hint = Ton navigateur ouvre la page de connexion de ton serveur d'ac
 
 # Fenêtres de discussion (docs/windows.md)
 window-open = Ouvrir dans une nouvelle fenêtre
+header-more = Plus d’actions
 window-close = Fermer cette fenêtre
 window-chat-name = Discussion : { $name }
 window-restore = Rétablir les fenêtres de discussion
@@ -2257,7 +2259,11 @@ call-ring-title-audio = Appel vocal entrant
 call-ring-title-video = Appel vidéo entrant
 call-ring-neutral = Appel entrant
 call-ring-via = via { $account }
-call-ring-more = { $n } autres appels sonnent encore.
+call-ring-more =
+    { $n ->
+        [one] Un autre appel sonne encore.
+       *[other] { $n } autres appels sonnent encore.
+    }
 call-ring-hint = Entrée décroche, Échap coupe la sonnerie. Un appel en sourdine peut encore être pris dans la liste des appels.
 call-accept = Accepter
 call-accept-audio = Accepter avec le son seulement
@@ -2331,7 +2337,7 @@ call-list-empty = Pas encore d’appels.
 call-list-recent = Appels récents
 call-list-accounts = Afficher les appels de
 call-list-all-accounts = Tous les comptes
-call-mark-seen = Marquer les appels manqués comme vus
+call-mark-seen = Marquer comme vus
 call-back = Rappeler
 call-back-video = Rappeler avec la vidéo
 call-notify-title = Appel entrant

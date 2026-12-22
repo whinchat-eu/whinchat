@@ -1495,6 +1495,7 @@ lock-shortcut-press = Drücke die neuen Tasten … (Esc bricht ab)
 lock-shortcut-change = Ändern
 lock-shortcut-hint = Gilt, solange ein Whinchat-Fenster den Fokus hat. Nimm Strg, Alt oder Meta mit einem Buchstaben oder einer Ziffer, oder eine Funktionstaste. Das Tray-Menü hat auch „Jetzt sperren“.
 lock-shortcut-reserved = { $keys } wird beim Schreiben oder von der App benutzt. Wähle eine andere Tastenkombination.
+lock-shortcut-ptt = { $keys } ist deine Push-to-talk-Taste für Anrufe. Wähle eine andere Tastenkombination.
 lock-shortcut-conflict = Das Panik-Kürzel { $keys } wird auch zum Schreiben oder von der App benutzt und löst deshalb vielleicht nicht aus. Whinchat hat es nicht geändert: Wähle eine andere Kombination.
 lock-shortcut-conflict-change = Kürzel ändern
 lock-pass-heading = Passphrase des Sperrbildschirms
@@ -2063,6 +2064,7 @@ sign-in-sso-hint = Dein Browser öffnet die Anmeldeseite deines Homeservers. Whi
 
 # Chatfenster (docs/windows.md)
 window-open = In neuem Fenster öffnen
+header-more = Weitere Aktionen
 window-close = Dieses Fenster schließen
 window-chat-name = Chat: { $name }
 window-restore = Chatfenster wiederherstellen
@@ -2256,7 +2258,11 @@ call-ring-title-audio = Eingehender Sprachanruf
 call-ring-title-video = Eingehender Videoanruf
 call-ring-neutral = Eingehender Anruf
 call-ring-via = über { $account }
-call-ring-more = Es klingeln noch { $n } weitere Anrufe.
+call-ring-more =
+    { $n ->
+        [one] Es klingelt noch ein weiterer Anruf.
+       *[other] Es klingeln noch { $n } weitere Anrufe.
+    }
 call-ring-hint = Enter nimmt an, Esc schaltet das Klingeln stumm. Ein stummer Anruf lässt sich in der Anrufliste noch annehmen.
 call-accept = Annehmen
 call-accept-audio = Nur mit Ton annehmen
@@ -2330,7 +2336,7 @@ call-list-empty = Noch keine Anrufe.
 call-list-recent = Letzte Anrufe
 call-list-accounts = Anrufe anzeigen von
 call-list-all-accounts = Alle Konten
-call-mark-seen = Verpasste Anrufe als gesehen markieren
+call-mark-seen = Als gesehen markieren
 call-back = Zurückrufen
 call-back-video = Mit Video zurückrufen
 call-notify-title = Eingehender Anruf
@@ -2369,7 +2375,7 @@ calls-ptt = Push-to-talk
 calls-ptt-hint = Das Mikrofon ist nur offen, solange du die Taste hältst. Es funktioniert nur, solange ein Anruffenster den Fokus hat.
 calls-ptt-key = Push-to-talk-Taste
 calls-ptt-none = keine Taste gewählt
-calls-ptt-press = Drück jetzt die Taste (Esc bricht ab)
+calls-ptt-press = Drücke jetzt die Taste (Esc bricht ab)
 calls-ptt-change = Taste wählen
 calls-ptt-reserved = { $keys } wird von der App benutzt oder ist die Panik-Sperre. Wähle eine andere Taste.
 calls-hide-ip = Meine IP-Adresse verbergen
@@ -2393,7 +2399,7 @@ call-notice-missed = Ein Anruf in dieser Unterhaltung wurde verpasst. Dieses Pro
 keys-title = Schlüssel und Vertrauen
 keys-intro = Deine OpenPGP-Schlüssel und die Schlüssel der Menschen, denen du schreibst. Was du hier festlegst (unbekannt, gesehen, geprüft, gesperrt), bleibt nur auf diesem Computer: Nichts wird hochgeladen, kein Server gefragt, niemand informiert.
 keys-off = OpenPGP ist ausgeschaltet. Schalte es in den Einstellungen (OpenPGP) ein, um Schlüssel hinzuzufügen oder zu benutzen.
-keys-locked = Die Schlüssel sind aus dem Speicher entfernt (Notfallsperre). Öffne sie wieder, bevor du etwas änderst.
+keys-locked = Die Schlüssel sind aus dem Speicher entfernt (Panik-Sperre). Öffne sie wieder, bevor du etwas änderst.
 keys-change-banner =
     { $count ->
         [one] Der Schlüssel eines Kontakts hat sich geändert.
@@ -2431,7 +2437,7 @@ keys-backup = Sichern …
 keys-revoke = Widerrufen …
 keys-verify-title = Fingerabdruck vergleichen
 keys-verify-hint = Lies der Person den Fingerabdruck vor oder lass sie ihren vorlesen, über einen Weg, dem du traust (persönlich, am Telefon). Jede Gruppe muss stimmen. Erst dann markiere den Schlüssel als geprüft.
-keys-verify-own-hint = Zeig das der anderen Person, damit sie es mit dem Schlüssel vergleichen kann, den sie für dich hat.
+keys-verify-own-hint = Zeige das der anderen Person, damit sie es mit dem Schlüssel vergleichen kann, den sie für dich hat.
 keys-verify-qr = QR-Code mit Fingerabdruck und Name
 keys-verify-no-qr = Für diesen Schlüssel konnte kein QR-Code erzeugt werden.
 keys-verify-copy = Text des Codes kopieren
