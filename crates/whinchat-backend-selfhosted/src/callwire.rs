@@ -644,6 +644,20 @@ mod tests {
     }
 
     #[test]
+    fn a_candidate_names_the_first_media_section_of_its_connection() {
+        let offer = "v=0\r\na=group:BUNDLE a1b v2c\r\nm=audio 9 x\r\na=mid:a1b\r\nm=video 9 x\r\na=mid:v2c\r\n";
+        let mid = mid_of(offer);
+        assert_eq!(mid, "a1b");
+        assert_eq!(mid_of("v=0\r\na=mid:\r\n"), "0");
+        let cand = CallSignal::Candidate("candidate:1 1 udp 1 192.0.2.1 9 typ host".into());
+        let data = message_data("peer", "sid1", &cand, &mid).unwrap();
+        assert_eq!(data["payload"]["candidate"]["sdpMid"], "a1b");
+        assert_eq!(data["payload"]["candidate"]["sdpMLineIndex"], 0);
+        let data = message_data("peer", "sid1", &CallSignal::EndOfCandidates, "0").unwrap();
+        assert_eq!(data["payload"]["candidate"]["sdpMid"], "0");
+    }
+
+    #[test]
     fn what_is_sent_reads_back() {
         for signal in [
             CallSignal::Offer("v=0\r\n".into()),

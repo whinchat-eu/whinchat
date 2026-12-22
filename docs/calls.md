@@ -202,8 +202,19 @@ by default, one at a time); `CALL_FILTER=<part of a test name>` runs one of them
   The bad network is a wrapper of the pump's datagram sockets (`Dialer`), so no root and no `tc`.
 * `CALL_TALK=1 sh scripts/call-integration.sh` also starts the Nextcloud instance
   (`scripts/talk-instance.sh`; it downloads the Talk app from the Nextcloud app store) and runs a
-  Talk one-to-one call through internal signalling (polling). Group calls with a signalling
-  server need extra containers and are not covered.
+  Talk one-to-one call through internal signalling (polling).
+* `CALL_HPB=1 sh scripts/call-integration.sh` also starts `scripts/hpb-instance.sh`: the Nextcloud
+  instance with three users and a group conversation, a signaling server
+  (`nextcloud-spreed-signaling`), its media server (Janus with the videoroom plugin, ICE-lite, in a
+  network namespace of its own with its ports published on 127.0.0.1) and a coturn that Talk hands
+  out as its only STUN and TURN server. Three cores (alice, bob, carol) join one Talk group call
+  through it: the tone of each reaches the other two (the talker hears silence), carol leaves and
+  the other two go on, carol joins the running call again; and with "hide my IP address" on all
+  three every datagram goes to the TURN server (none to the media server, `route` is `Relayed`);
+  a video group call shows the synthetic camera's pictures on every side. Without `CALL_TALK=1`
+  the one-to-one Talk test runs through the signaling server too. Each group test waits until the
+  conversation has no call left: a call that already runs when a side first sees the conversation
+  does not ring there.
 
 `CALL_CAPTURE=1 sh scripts/call-integration.sh` (podman only) proves the "hide my IP address"
 cases with a real packet capture. The script builds first, then runs itself again in a network

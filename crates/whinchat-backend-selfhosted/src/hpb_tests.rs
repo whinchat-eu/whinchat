@@ -516,10 +516,46 @@ async fn a_group_call_has_a_received_session_per_participant() {
         .map(|(to, _)| to)
         .collect();
     assert_eq!(asked.len(), 2);
-    // One of them leaves: the call goes on.
+    // The candidates of a connection name the first media section of its SDP (a bundling peer,
+    // Janus or a browser, drops a candidate for another one): ours for the published session, the
+    // media server's offer's for a received one.
+    let sdp = |mid: &str| format!("v=0\r\na=group:BUNDLE {mid}\r\nm=audio 9 x\r\na=mid:{mid}\r\n");
+    for (peer, signal) in [
+        ("", CallSignal::Offer(sdp("pub7"))),
+        ("", CallSignal::Candidate(CAND.into())),
+        (SIG_BOB, CallSignal::Answer(sdp("sub3"))),
+        (SIG_BOB, CallSignal::Candidate(CAND.into())),
+    ] {
+        fx.b.send_call_signal(&fx.me, &call(), peer, &signal)
+            .await
+            .unwrap();
+    }
+    until("both candidates sent", || {
+        fake.messages()
+            .iter()
+            .filter(|(_, d)| d["type"] == "candidate")
+            .count()
+            >= 2
+    })
+    .await;
+    let mids: Vec<(String, Value)> = fake
+        .messages()
+        .into_iter()
+        .filter(|(_, d)| d["type"] == "candidate")
+        .map(|(to, d)| (to, d["payload"]["candidate"]["sdpMid"].clone()))
+        .collect();
+    assert_eq!(
+        mids,
+        [
+            (SIG_ME.to_string(), json!("pub7")),
+            (SIG_BOB.to_string(), json!("sub3"))
+        ]
+    );
+    // One of them leaves: the call goes on (the media server's answer to our offer is skipped).
     fake.push(Fake::leaves(NC_CAROL, 0));
     assert_eq!(
-        fx.call_event(|_| true).await,
+        fx.call_event(|e| !matches!(e, CallEvent::Signal { .. }))
+            .await,
         CallEvent::PeerLeft {
             call: call(),
             peer: SIG_CAROL.into()

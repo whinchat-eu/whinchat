@@ -31,11 +31,16 @@ pub(super) struct Instance {
 
 /// The instance's settings, or `None` (the test skips) without its env file.
 pub(super) fn instance() -> Option<Instance> {
-    let path = std::env::var_os("WHINCHAT_TALK_ENV").map_or_else(
+    let path: std::path::PathBuf = std::env::var_os("WHINCHAT_TALK_ENV").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/talk-instance/talk.env"),
         Into::into,
     );
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    instance_at(&path)
+}
+
+/// The settings in the env file at `path` (its users: `WHINCHAT_TALK_USERS`, else alice and bob).
+pub(super) fn instance_at(path: &Path) -> Option<Instance> {
+    let Ok(text) = std::fs::read_to_string(path) else {
         eprintln!("skipped: no Talk test instance env file");
         return None;
     };
@@ -45,8 +50,11 @@ pub(super) fn instance() -> Option<Instance> {
         .filter_map(|l| l.split_once('='))
         .collect();
     let ca_path = (*vars.get("WHINCHAT_TALK_CA")?).to_string();
-    let users = ["alice", "bob"]
-        .into_iter()
+    let names: Vec<&str> = vars
+        .get("WHINCHAT_TALK_USERS")
+        .map_or_else(|| vec!["alice", "bob"], |u| u.split(',').collect());
+    let users = names
+        .iter()
         .map(|u| {
             let k = u.to_uppercase();
             let user = vars.get(format!("WHINCHAT_TALK_{k}_USER").as_str())?;
@@ -54,8 +62,8 @@ pub(super) fn instance() -> Option<Instance> {
             Some((u.to_string(), ((*user).to_string(), (*pw).to_string())))
         })
         .collect::<Option<_>>()?;
-    let passwords = ["alice", "bob"]
-        .into_iter()
+    let passwords = names
+        .iter()
         .map(|u| {
             let k = u.to_uppercase();
             let pw = vars.get(format!("WHINCHAT_TALK_{k}_PASSWORD").as_str())?;
@@ -93,6 +101,39 @@ impl Instance {
         )
         .unwrap();
         (b, AccountId(user.clone()))
+    }
+
+    /// Whether the conversation `token` has a call running, as `name` sees it (`None`: no
+    /// answer). A call of an earlier test that ended without hanging up stays until the
+    /// server drops its sessions.
+    pub(super) fn room_has_call(&self, name: &str, token: &str) -> Option<bool> {
+        use std::io::Write;
+        let (user, pw) = &self.users[name];
+        let quoted = |v: &str| v.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut child = Process::new("curl")
+            .args(["-sS", "--cacert", &self.ca_path, "-K", "-"])
+            .args([
+                "-H",
+                "OCS-APIRequest: true",
+                "-H",
+                "Accept: application/json",
+            ])
+            .arg(format!(
+                "{}/ocs/v2.php/apps/spreed/api/v4/room/{token}",
+                self.url
+            ))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("curl is installed");
+        // Secrets go through stdin, never through the arguments.
+        let config = format!("user = \"{}\"\n", quoted(&format!("{user}:{pw}")));
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(config.as_bytes());
+        }
+        let out = child.wait_with_output().ok()?;
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        v["ocs"]["data"]["hasCall"].as_bool()
     }
 
     /// The person agrees to the login flow `flow_url` in the browser: the

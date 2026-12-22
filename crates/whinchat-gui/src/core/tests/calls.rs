@@ -819,6 +819,41 @@ async fn a_call_through_a_media_server_has_a_session_per_participant() {
 }
 
 #[tokio::test]
+async fn the_caller_of_a_one_to_one_call_through_a_media_server_receives_who_answered() {
+    let (h, f) = up("calls-sfu-callee", MediaMode::Synthetic, slow()).await;
+    start_call(&h, CallKind::Audio);
+    until_ok("the offer went out", || sent_to(&f, "", false)).await;
+    call_event(
+        &f,
+        CallEvent::MediaServer {
+            call: CallId("out-1".into()),
+        },
+    );
+    // A one-to-one call: the other side is announced while it still rings, and its joining is
+    // what answers the call.
+    joined(&f, "out-1", "bob");
+    until_ok("bob announced", || {
+        h.core.calls_view().calls[0].peers.len() == 1
+    })
+    .await;
+    call_event(
+        &f,
+        CallEvent::Remote {
+            call: CallId("out-1".into()),
+            event: RemoteEvent::Accepted,
+        },
+    );
+    until_ok("connecting", || state_of(&h) == Some(CallState::Connecting)).await;
+    signal_to(
+        &f,
+        "out-1",
+        "bob",
+        CallSignal::Offer(sample_sdp(SdpKind::Offer, false)),
+    );
+    until_ok("bob is answered", || sent_to(&f, "bob", true)).await;
+}
+
+#[tokio::test]
 async fn an_answered_call_through_a_media_server_makes_its_own_offer() {
     let (h, f) = up("calls-sfu-in", MediaMode::Synthetic, slow()).await;
     call_event(&f, CallEvent::Incoming(incoming("in-1", CallKind::Audio)));

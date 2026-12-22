@@ -13,6 +13,10 @@
 #       server. Needs the image docker.io/nicolaka/netshoot (CAPTURE_IMAGE) for tcpdump.)
 #   CALL_INTEROP=1 ...   also Element Web and a headless browser for the interop tests (see
 #                        scripts/interop-integration.sh, which sets it)
+#   CALL_HPB=1 sh scripts/call-integration.sh    (also the Talk group calls through a local
+#                                                  signaling server, Janus and coturn:
+#                                                  scripts/hpb-instance.sh; without CALL_TALK
+#                                                  the one-to-one Talk call goes through it too)
 # Starts coturn (UDP, TCP and TLS with a certificate of a throw-away authority) and Synapse (both
 # on 127.0.0.1, random ports, a random shared secret per run), runs the ignored tests
 # `core::tests::e2e_calls`, and removes everything again, also when a test fails or the script is
@@ -78,6 +82,10 @@ cleanup() {
     TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk "$SCRIPT_DIR/talk-instance.sh" down \
       || echo "warning: the Talk instance could not be removed completely" >&2
   fi
+  if [ -n "${CALL_HPB:-}" ]; then
+    HPB_PREFIX=$PREFIX-hpb HPB_STATE_DIR=$STATE_DIR/hpb "$SCRIPT_DIR/hpb-instance.sh" down \
+      || echo "warning: the HPB instance could not be removed completely" >&2
+  fi
   MATRIX_PREFIX=$PREFIX MATRIX_STATE_DIR=$STATE_DIR/matrix "$SCRIPT_DIR/matrix-instance.sh" down \
     || echo "warning: the Synapse instance could not be removed completely" >&2
   "$CONTAINER" rm -f "$NAME" "$NAME-cap" >/dev/null 2>&1 || true
@@ -92,6 +100,7 @@ trap 'exit 143' TERM
 # A clean slate: what a run that was killed hard may have left behind.
 MATRIX_PREFIX=$PREFIX MATRIX_STATE_DIR=$STATE_DIR/matrix "$SCRIPT_DIR/matrix-instance.sh" down >/dev/null 2>&1 || true
 TALK_PREFIX=$PREFIX-talk TALK_STATE_DIR=$STATE_DIR/talk "$SCRIPT_DIR/talk-instance.sh" down >/dev/null 2>&1 || true
+[ -z "${CALL_HPB:-}" ] || HPB_PREFIX=$PREFIX-hpb HPB_STATE_DIR=$STATE_DIR/hpb "$SCRIPT_DIR/hpb-instance.sh" down >/dev/null 2>&1 || true
 
 mkdir -p "$STATE_DIR/turn"
 chmod 700 "$STATE_DIR"
@@ -191,6 +200,19 @@ if [ -n "${CALL_INTEROP:-}" ]; then
 else
   # The interop tests need the browser and Element Web.
   set -- --skip e2e_calls::interop "$@"
+fi
+
+if [ -n "${CALL_HPB:-}" ]; then
+  # Nextcloud with Talk (app store), a signaling server, Janus and coturn of their own.
+  export HPB_PREFIX="$PREFIX-hpb" HPB_STATE_DIR="$STATE_DIR/hpb"
+  "$SCRIPT_DIR/hpb-instance.sh" up
+  WHINCHAT_HPB_ENV=$("$SCRIPT_DIR/hpb-instance.sh" env)
+  export WHINCHAT_HPB_ENV
+  # Without CALL_TALK the one-to-one Talk test runs through the signaling server.
+  if [ -z "${WHINCHAT_TALK_ENV:-}" ]; then
+    WHINCHAT_TALK_ENV=$HPB_STATE_DIR/talk/talk.env
+    export WHINCHAT_TALK_ENV
+  fi
 fi
 
 cd "$REPO_DIR"

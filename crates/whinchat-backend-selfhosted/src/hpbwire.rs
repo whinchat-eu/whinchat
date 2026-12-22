@@ -189,8 +189,12 @@ pub fn parse(frame: &str) -> Option<In> {
                         .flatten()
                         .take(MAX_ROSTER)
                         .filter_map(|p| {
+                            // Signaling server 2.x names the signaling session in `sessionId` and
+                            // the Nextcloud one (what `roomsessionid` of a join names) in
+                            // `nextcloudSessionId`; older ones send only the Nextcloud one.
                             Some(InCall {
-                                room_session: text(p, "sessionId")
+                                room_session: text(p, "nextcloudSessionId")
+                                    .or_else(|| text(p, "sessionId"))
                                     .filter(|s| valid_session_id(s))?
                                     .to_string(),
                                 flags: p.get("inCall").and_then(Value::as_i64)?,
@@ -285,6 +289,32 @@ pub fn websocket_url(server: &str) -> Option<url::Url> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_in_call_update_names_the_nextcloud_session() {
+        // As signaling server 2.2 sends it (a join names the same session as `roomsessionid`).
+        let u = parse(
+            r#"{"type":"event","event":{"target":"participants","type":"update","update":{"roomid":"r1","users":[
+            {"actorType":"users","sessionId":"sig-bob","nextcloudSessionId":"nc/bob+1","actorId":"bob","inCall":7,"userId":"bob"},
+            {"sessionId":"nc-old","inCall":3}]}}}"#,
+        );
+        assert_eq!(
+            u,
+            Some(In::Participants {
+                all_left: false,
+                users: vec![
+                    InCall {
+                        room_session: "nc/bob+1".into(),
+                        flags: 7
+                    },
+                    InCall {
+                        room_session: "nc-old".into(),
+                        flags: 3
+                    }
+                ]
+            })
+        );
+    }
 
     #[test]
     fn the_server_messages_are_read() {

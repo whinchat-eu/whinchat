@@ -459,6 +459,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
 - Talk calls placed by Whinchat to the Talk web client connect: our ICE candidates named the media section "0", but our offers name their sections at random, and the browser refused the candidates. They now name the section of our own offer or answer (internal signaling and the signaling server). Found by the interop tests.
 - Calls with Element Web: Element now plays what Whinchat sends. The answer of the media program named its streams with the ids of the caller's own streams, so Element took them for its own and dropped them (no sound from Whinchat). The answer names its own streams now, and our offers put sound and pictures into one stream. Found by the interop tests (`docs/calls.md`, "Interop with web clients").
+- Talk group calls through a real signaling server (2.2) and Janus (1.4), found with the new local
+  test setup (`scripts/hpb-instance.sh`, `CALL_HPB=1 sh scripts/call-integration.sh`): the media
+  engine never started its connectivity checks toward an ICE-lite peer such as Janus, so no
+  session connected; participants who joined after this side were never received (the in-call
+  update names the Nextcloud session in `nextcloudSessionId`); the voices of several participants
+  were played one after the other as one stream of twice the length instead of mixed; and the
+  candidates sent to Talk named the media section `0` instead of the SDP's first `mid`, which
+  Janus drops as browsers do (the same fix as the Talk web client entry above). The caller of a one-to-one Talk call through a signaling server heard
+  nothing: the other side was announced before its joining answered the call, and its session was
+  never opened.
 
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
 - A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.

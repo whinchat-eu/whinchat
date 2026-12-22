@@ -1723,3 +1723,116 @@ fn an_answer_names_its_own_streams_not_those_of_the_offer() {
     // The call still connects.
     h.run_until_connected(Duration::from_secs(10));
 }
+
+/// A media server (Janus with ICE-lite, as the Talk signaling server drives it) answers the offer
+/// of the published session and trickles its one host candidate afterwards: the engine must start
+/// connectivity checks toward it (a lite agent never checks first).
+#[test]
+fn the_answer_of_an_ice_lite_media_server_gets_connectivity_checks() {
+    let mut server = MediaServer::new(WebRtcEngine::new());
+    let mut now = Instant::now();
+    let session = S;
+    let mut events = server.handle(
+        Command::Open {
+            session,
+            config: config(false, false),
+        },
+        now,
+    );
+    events.extend(server.handle(Command::CreateOffer { session }, now));
+    let mut offer = None;
+    let mut queue: VecDeque<Event> = events.into();
+    let mut opened = Vec::new();
+    while let Some(e) = queue.pop_front() {
+        match e {
+            Event::NetOpen { socket, .. } => {
+                let local = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 20)), 40_000);
+                opened.push(socket);
+                queue.extend(server.handle(
+                    Command::NetOpened {
+                        session,
+                        socket,
+                        local: Some(local),
+                    },
+                    now,
+                ));
+                queue.extend(server.handle(Command::LocalGatheringDone { session }, now));
+            }
+            Event::Sdp {
+                kind: SdpKind::Offer,
+                sdp,
+                ..
+            } => offer = Some(sdp),
+            _ => {}
+        }
+    }
+    let offer = offer.expect("an offer");
+    let mid = offer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=mid:"))
+        .expect("a mid")
+        .to_string();
+    // What Janus 1.4 answers (its addresses are 192.0.2.10; the candidate comes by trickle).
+    let answer = [
+        "v=0",
+        "o=- 3654457469315597586 2 IN IP4 192.0.2.10",
+        "s=VideoRoom 7452889669883240",
+        "t=0 0",
+        &format!("a=group:BUNDLE {mid}"),
+        "a=ice-options:trickle",
+        "a=fingerprint:sha-256 4B:5F:2B:AE:96:5B:DA:38:3B:5E:8A:53:8E:0C:4F:32:19:93:A9:02:50:CB:F7:79:EC:A7:1D:EA:AA:FC:D2:83",
+        "a=extmap-allow-mixed",
+        "a=msid-semantic: WMS *",
+        "a=ice-lite",
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+        "c=IN IP4 192.0.2.10",
+        "a=recvonly",
+        &format!("a=mid:{mid}"),
+        "a=rtcp-mux",
+        "a=ice-ufrag:evZf",
+        "a=ice-pwd:UNE51/MhWxpgacYu3NQKRs",
+        "a=ice-options:trickle",
+        "a=setup:active",
+        "a=rtpmap:111 opus/48000/2",
+        "a=fmtp:111 useinbandfec=1",
+        "a=rtcp-fb:111 transport-cc",
+        "a=msid:janus janusQIa",
+        "a=ssrc:2851102510 cname:janus",
+        "",
+    ]
+    .join("\r\n");
+    let mut events = server.handle(
+        Command::SetRemote {
+            session,
+            kind: SdpKind::Answer,
+            sdp: answer,
+        },
+        now,
+    );
+    events.extend(server.handle(
+        Command::AddRemoteCandidate {
+            session,
+            candidate: "candidate:1 1 udp 2015363327 192.0.2.10 27052 typ host".into(),
+        },
+        now,
+    ));
+    for _ in 0..200 {
+        now += STEP;
+        events.extend(server.tick(now));
+    }
+    let janus = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)), 27_052);
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Error { .. })),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::NetSend { to: Some(t), .. } if *t == janus)),
+        "no check toward the media server: {:?}",
+        events
+            .iter()
+            .filter(|e| !matches!(e, Event::Frame { .. }))
+            .collect::<Vec<_>>()
+    );
+}

@@ -34,6 +34,7 @@ use whinchat_protocol::{
 
 use super::calls_net::{NetMsg, Pump};
 
+mod mix;
 mod share;
 use super::{Inner, lock};
 use crate::core::calls::{
@@ -197,6 +198,8 @@ struct Actor {
     net_live: Arc<std::sync::atomic::AtomicBool>,
     /// The burst of network changes that waits to settle, and when it began.
     net_burst: Option<(u64, std::time::Instant)>,
+    /// The voices of each call, mixed for the one speaker.
+    mixers: HashMap<CallKey, mix::Mixer>,
 }
 
 impl Inner {
@@ -228,6 +231,7 @@ impl Inner {
             media_gen: 0,
             net_live: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             net_burst: None,
+            mixers: HashMap::new(),
         };
         if let Some(watch) = &self.calls.cfg.net_watch {
             let tx = self.calls.tx.clone();
@@ -971,6 +975,8 @@ impl Actor {
                 let tell = false;
                 self.step(inner, key, &call, CallInput::Remote(event), tell)
                     .await;
+                // The callee of a one-to-one call is announced before its joining answers it.
+                self.open_known_peers(inner, key, &call).await;
             }
             CallEvent::Signal { call, peer, signal } => {
                 self.signal(inner, key, &call, &peer, signal).await;
@@ -1013,15 +1019,7 @@ impl Actor {
                 if state_of(inner, key, &call).is_some_and(CallState::has_media) {
                     self.make_offer(&ck).await;
                 }
-                // Participants announced before the call had media get their session now.
-                let known: Vec<String> = lock(&inner.calls.book)
-                    .get(key, &call)
-                    .map_or_else(Vec::new, |r| r.peers.iter().map(|p| p.id.clone()).collect());
-                if state_of(inner, key, &call).is_some_and(CallState::has_media) {
-                    for id in known {
-                        self.open_peer(inner, key, &call, &id).await;
-                    }
-                }
+                self.open_known_peers(inner, key, &call).await;
             }
             CallEvent::Security { call, security } => {
                 if let Some(r) = lock(&inner.calls.book).get_mut(key, &call) {
@@ -1470,7 +1468,16 @@ impl Actor {
                 // The sound of the other side goes to the speaker; only the newest picture is
                 // kept, for the call view.
                 match frame.data {
-                    FrameData::Audio { pcm } => inner.calls.devices.play(&pcm),
+                    FrameData::Audio { pcm } => {
+                        let ready = self
+                            .mixers
+                            .entry((key.clone(), call.clone()))
+                            .or_default()
+                            .push(session, &pcm);
+                        if !ready.is_empty() {
+                            inner.calls.devices.play(&ready);
+                        }
+                    }
                     FrameData::Video {
                         width,
                         height,
@@ -1637,6 +1644,20 @@ impl Actor {
         true
     }
 
+    /// Participants announced before the call had media get their session now (`open_peer`
+    /// skips the ones that have one).
+    async fn open_known_peers(&mut self, inner: &Arc<Inner>, key: &str, call: &CallId) {
+        if !state_of(inner, key, call).is_some_and(CallState::has_media) {
+            return;
+        }
+        let known: Vec<String> = lock(&inner.calls.book)
+            .get(key, call)
+            .map_or_else(Vec::new, |r| r.peers.iter().map(|p| p.id.clone()).collect());
+        for id in known {
+            self.open_peer(inner, key, call, &id).await;
+        }
+    }
+
     /// Opens the session that receives one participant of a call through a media server (the
     /// server's offer for it arrives as a signal with this `peer`).
     async fn open_peer(&mut self, inner: &Arc<Inner>, key: &str, call: &CallId, peer: &str) {
@@ -1695,6 +1716,9 @@ impl Actor {
             return;
         }
         if let Some(session) = self.routes.remove(&(ck.clone(), peer.to_string())) {
+            if let Some(m) = self.mixers.get_mut(ck) {
+                m.forget(session);
+            }
             self.back.remove(&session);
             self.offered.remove(&session);
             self.ice_down.remove(&session);
@@ -1836,6 +1860,7 @@ impl Actor {
         let ck = (key.to_string(), call.clone());
         self.epochs.remove(&ck);
         self.pending.remove(&ck);
+        self.mixers.remove(&ck);
         lock(&inner.calls.frames).remove(&(key.to_string(), call.0.clone()));
         inner.notify_withdraw(&format!("call-{}", call.0));
         self.media_servers.remove(&ck);
