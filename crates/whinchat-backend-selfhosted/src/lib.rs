@@ -78,6 +78,7 @@ mod client;
 mod dav_xml;
 mod events;
 mod hpb;
+mod hpbwire;
 mod ical;
 mod login;
 mod observe;
@@ -96,6 +97,8 @@ pub mod test_support;
 mod actions_tests;
 #[cfg(test)]
 mod calls_tests;
+#[cfg(test)]
+mod hpb_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]

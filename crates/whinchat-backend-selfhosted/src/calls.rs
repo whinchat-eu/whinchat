@@ -169,6 +169,28 @@ impl Calls {
     }
 }
 
+/// Starts the task of a call and makes it the running one: `spawn` gets the generation, the
+/// receiver of the commands and the stop switch.
+pub(crate) fn install(
+    inner: &Inner,
+    token: &str,
+    spawn: impl FnOnce(u64, mpsc::UnboundedReceiver<Cmd>, watch::Receiver<bool>) -> JoinHandle<()>,
+) {
+    let (cmds, cmd_rx) = mpsc::unbounded_channel();
+    let (stop, stop_rx) = watch::channel(false);
+    let mut st = lock(&inner.calls);
+    st.generation += 1;
+    let generation = st.generation;
+    let task = spawn(generation, cmd_rx, stop_rx);
+    st.active = Some(Active {
+        token: token.to_string(),
+        generation,
+        cmds,
+        stop,
+        task,
+    });
+}
+
 fn host_of(url: &str) -> Option<String> {
     let rest = url
         .split_once("://")
@@ -262,7 +284,7 @@ impl Inner {
 
     /// Joins the conversation as a session (taking over one the same account has elsewhere, as
     /// the other Talk clients do) and returns its id.
-    async fn join_room(&self, token: &str) -> Result<String> {
+    pub(crate) async fn join_room(&self, token: &str) -> Result<String> {
         let r = self
             .send(
                 Req::post(
@@ -279,7 +301,7 @@ impl Inner {
         callwire::parse_joined_room(&r.body)
     }
 
-    async fn join_call(&self, token: &str, flags: i64) -> Result<()> {
+    pub(crate) async fn join_call(&self, token: &str, flags: i64) -> Result<()> {
         let r = self
             .send(
                 Req::post(
@@ -297,7 +319,7 @@ impl Inner {
     }
 
     /// Who is in the call now (best effort: the pull says it too, later).
-    async fn call_roster(&self, token: &str) -> Vec<Participant> {
+    pub(crate) async fn call_roster(&self, token: &str) -> Vec<Participant> {
         let r = self
             .send(
                 Req::get(
@@ -316,7 +338,7 @@ impl Inner {
 
     /// Leaves the call and the conversation's session; failures do not matter (the server drops
     /// a session that stops pinging).
-    async fn leave(&self, token: &str) {
+    pub(crate) async fn leave(&self, token: &str) {
         for path in [
             format!("{CALL}/{token}"),
             format!("{ROOM}/{token}/participants/active"),
@@ -463,34 +485,24 @@ impl Inner {
             return Err(e);
         }
         let roster = self.call_roster(token).await;
-        let (cmds, cmd_rx) = mpsc::unbounded_channel();
-        let (stop, stop_rx) = watch::channel(false);
-        let generation = {
-            let mut st = lock(&self.calls);
-            st.generation += 1;
-            st.generation
-        };
-        let driver = Driver {
-            inner: self.clone(),
-            call: CallId(token.to_string()),
-            token: token.to_string(),
-            own: session,
-            user: s.user.clone(),
-            outgoing,
-            generation,
-            remote: None,
-            sid: None,
-            queued: Vec::new(),
-            roster,
-            accepted: false,
-        };
-        let task = tokio::spawn(driver.run(cmd_rx, stop_rx));
-        lock(&self.calls).active = Some(Active {
-            token: token.to_string(),
-            generation,
-            cmds,
-            stop,
-            task,
+        let (own_user, call) = (s.user.clone(), CallId(token.to_string()));
+        let (inner, token_owned) = (self.clone(), token.to_string());
+        install(self, token, move |generation, cmd_rx, stop_rx| {
+            let driver = Driver {
+                inner,
+                call,
+                token: token_owned,
+                own: session,
+                user: own_user,
+                outgoing,
+                generation,
+                remote: None,
+                sid: None,
+                queued: Vec::new(),
+                roster,
+                accepted: false,
+            };
+            tokio::spawn(driver.run(cmd_rx, stop_rx))
         });
         Ok(())
     }
@@ -536,7 +548,7 @@ impl Inner {
 
     /// The running call of `generation` ends by itself: frees the slot (`false` when the call
     /// was already taken away, for example by a hangup) and leaves the call.
-    async fn end_by_itself(&self, generation: u64) -> bool {
+    pub(crate) async fn end_by_itself(&self, generation: u64) -> bool {
         let taken = {
             let mut st = lock(&self.calls);
             if st

@@ -58,6 +58,8 @@ pub struct Timing {
     pub call_pull_fails: u32,
     /// The `timeout` of a pull of the call signaling the server is asked for, in seconds.
     pub call_wait: Duration,
+    /// How often a missing offer of a participant is asked for again (signaling server).
+    pub call_retry: Duration,
 }
 
 impl Default for Timing {
@@ -74,6 +76,7 @@ impl Default for Timing {
             call_ring: Duration::from_secs(90),
             call_pull_fails: 8,
             call_wait: Duration::from_secs(40),
+            call_retry: Duration::from_secs(10),
         }
     }
 }
@@ -470,9 +473,22 @@ impl Inner {
         bytes_out: u64,
         bytes_in: u64,
     ) {
+        self.record_host(&server.host(), feature, category, bytes_out, bytes_in);
+    }
+
+    /// Like [`Self::record`], for a connection to a host the server announced (the signaling
+    /// server).
+    pub(crate) fn record_host(
+        &self,
+        host: &str,
+        feature: &str,
+        category: DataCategory,
+        bytes_out: u64,
+        bytes_in: u64,
+    ) {
         let rec = TrafficRecord {
             time_ms: now_ms(),
-            host: server.host(),
+            host: host.to_string(),
             feature: feature.to_string(),
             category,
             bytes_out,

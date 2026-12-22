@@ -405,6 +405,12 @@ pub enum CallEvent {
         call: CallId,
         security: CallSecurity,
     },
+    /// The call's media goes through a media server (a selective forwarding unit): this side
+    /// publishes in one media session of its own and *makes the offer* (also for an incoming
+    /// call), and every participant announced by `PeerJoined` is received in one more media
+    /// session whose offer comes from the server (`CallEvent::Signal` with that participant's
+    /// `peer` id; an empty `peer` stays the published session). `PeerLeft` ends that session.
+    MediaServer { call: CallId },
 }
 
 impl CallEvent {
@@ -422,7 +428,7 @@ impl CallEvent {
                 short(&call.0) && short(&peer.id) && short(&peer.name)
             }
             Self::PeerLeft { call, peer } => short(&call.0) && short(peer),
-            Self::Security { call, .. } => short(&call.0),
+            Self::Security { call, .. } | Self::MediaServer { call } => short(&call.0),
         }
     }
 }

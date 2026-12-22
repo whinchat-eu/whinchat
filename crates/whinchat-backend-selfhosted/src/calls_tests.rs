@@ -17,13 +17,13 @@ use crate::actions_tests::{CAPS, ROOMS, signed_in};
 use crate::backend::TalkBackend;
 use crate::mock::{Mock, Resp, ocs, resp};
 
-const T: &str = "room1234";
-const ME: &str = "S-ALICE";
-const BOB: &str = "S-BOB";
-const CALL: &str = "/ocs/v2.php/apps/spreed/api/v4/call";
-const SIG: &str = "/ocs/v2.php/apps/spreed/api/v3/signaling";
+pub(crate) const T: &str = "room1234";
+pub(crate) const ME: &str = "S-ALICE";
+pub(crate) const BOB: &str = "S-BOB";
+pub(crate) const CALL: &str = "/ocs/v2.php/apps/spreed/api/v4/call";
+pub(crate) const SIG: &str = "/ocs/v2.php/apps/spreed/api/v3/signaling";
 
-const FEATURES: [&str; 7] = [
+pub(crate) const FEATURES: [&str; 7] = [
     "chat-v2",
     "audio",
     "video",
@@ -33,7 +33,7 @@ const FEATURES: [&str; 7] = [
     "notification-levels",
 ];
 
-fn caps(features: &[&str], enabled: bool) -> Resp {
+pub(crate) fn caps(features: &[&str], enabled: bool) -> Resp {
     ocs(&json!({ "capabilities": { "spreed": {
         "features": features,
         "config": { "call": { "enabled": enabled }, "signaling": { "mode": "internal" } },
@@ -41,40 +41,40 @@ fn caps(features: &[&str], enabled: bool) -> Resp {
     .to_string())
 }
 
-fn room_json(token: &str, kind: i64, has_call: bool, flags: i64, mine: i64) -> Value {
+pub(crate) fn room_json(token: &str, kind: i64, has_call: bool, flags: i64, mine: i64) -> Value {
     json!({ "token": token, "type": kind, "name": "bob", "displayName": "Bob",
             "hasCall": has_call, "callFlag": flags, "participantFlags": mine,
             "canStartCall": true, "lastActivity": 100 })
 }
 
-fn path(suffix: &str) -> String {
+pub(crate) fn path(suffix: &str) -> String {
     format!("{SIG}/{suffix}")
 }
 
-fn pull(items: &Value) -> Resp {
+pub(crate) fn pull(items: &Value) -> Resp {
     ocs(&items.to_string())
 }
 
-fn roster(users: &[(&str, &str, i64)]) -> Value {
+pub(crate) fn roster(users: &[(&str, &str, i64)]) -> Value {
     json!({ "type": "usersInRoom", "data": users.iter()
         .map(|(s, u, f)| json!({ "sessionId": s, "userId": u, "inCall": f }))
         .collect::<Vec<_>>() })
 }
 
-fn message(from: &str, to: &str, kind: &str, payload: &Value) -> Value {
+pub(crate) fn message(from: &str, to: &str, kind: &str, payload: &Value) -> Value {
     let data = json!({ "from": from, "to": to, "type": kind, "roomType": "video",
                        "sid": "sid-bob", "payload": payload });
     json!({ "type": "message", "data": data.to_string() })
 }
 
 /// `v` (a message item) with the connection id `sid`.
-fn resid(v: Value, sid: &str) -> Value {
+pub(crate) fn resid(v: Value, sid: &str) -> Value {
     let mut data: Value = serde_json::from_str(v["data"].as_str().unwrap()).unwrap();
     data["sid"] = json!(sid);
     json!({ "type": "message", "data": data.to_string() })
 }
 
-fn offer_msg(from: &str, to: &str) -> Value {
+pub(crate) fn offer_msg(from: &str, to: &str) -> Value {
     message(
         from,
         to,
@@ -83,7 +83,7 @@ fn offer_msg(from: &str, to: &str) -> Value {
     )
 }
 
-fn answer_msg(from: &str, to: &str) -> Value {
+pub(crate) fn answer_msg(from: &str, to: &str) -> Value {
     message(
         from,
         to,
@@ -92,7 +92,7 @@ fn answer_msg(from: &str, to: &str) -> Value {
     )
 }
 
-fn cand_msg(from: &str, to: &str, line: &str) -> Value {
+pub(crate) fn cand_msg(from: &str, to: &str, line: &str) -> Value {
     message(
         from,
         to,
@@ -101,22 +101,22 @@ fn cand_msg(from: &str, to: &str, line: &str) -> Value {
     )
 }
 
-const CAND: &str = "candidate:1 1 UDP 2130706431 192.0.2.7 50000 typ host";
+pub(crate) const CAND: &str = "candidate:1 1 UDP 2130706431 192.0.2.7 50000 typ host";
 
 /// A Talk that offers calls, with the answers every call needs. `pulls` are the answers of the
 /// signaling long poll (the last one repeats); `rooms` the answers of the room list.
-fn server(pulls: Vec<Resp>, rooms: Vec<Resp>) -> Mock {
+pub(crate) fn server(pulls: Vec<Resp>, rooms: Vec<Resp>) -> Mock {
     server_with(pulls, rooms, ocs("[]"), ocs("null"))
 }
 
 /// Like [`server`], with the answer of joining the call and of sending a signal.
-fn server_with(pulls: Vec<Resp>, rooms: Vec<Resp>, join_call: Resp, send: Resp) -> Mock {
+pub(crate) fn server_with(pulls: Vec<Resp>, rooms: Vec<Resp>, join_call: Resp, send: Resp) -> Mock {
     let mock = Mock::http();
     fill(&mock, pulls, rooms, join_call, send);
     mock
 }
 
-fn fill(mock: &Mock, pulls: Vec<Resp>, rooms: Vec<Resp>, join_call: Resp, send: Resp) {
+pub(crate) fn fill(mock: &Mock, pulls: Vec<Resp>, rooms: Vec<Resp>, join_call: Resp, send: Resp) {
     mock.on("GET", CAPS, vec![caps(&FEATURES, true)]);
     mock.on("GET", ROOMS, rooms);
     mock.on(
@@ -155,18 +155,18 @@ fn fill(mock: &Mock, pulls: Vec<Resp>, rooms: Vec<Resp>, join_call: Resp, send: 
     mock.on("POST", &path(T), vec![send]);
 }
 
-fn idle() -> Resp {
+pub(crate) fn idle() -> Resp {
     pull(&json!([roster(&[(ME, "alice", 3)])])).delayed(Duration::from_millis(150))
 }
 
-struct Fx {
-    mock: Mock,
-    b: TalkBackend,
-    me: AccountId,
-    events: BoxStream<'static, Event>,
+pub(crate) struct Fx {
+    pub(crate) mock: Mock,
+    pub(crate) b: TalkBackend,
+    pub(crate) me: AccountId,
+    pub(crate) events: BoxStream<'static, Event>,
 }
 
-async fn start(mock: Mock) -> Fx {
+pub(crate) async fn start(mock: Mock) -> Fx {
     let (b, me) = signed_in(&mock);
     let events = b.events(&me).await.unwrap();
     Fx {
@@ -178,7 +178,7 @@ async fn start(mock: Mock) -> Fx {
 }
 
 impl Fx {
-    async fn call_event(&mut self, f: impl Fn(&CallEvent) -> bool) -> CallEvent {
+    pub(crate) async fn call_event(&mut self, f: impl Fn(&CallEvent) -> bool) -> CallEvent {
         tokio::time::timeout(Duration::from_secs(10), async {
             while let Some(e) = self.events.next().await {
                 if let Event::Call(c) = e {
@@ -194,7 +194,7 @@ impl Fx {
         .expect("the call event did not arrive in time")
     }
 
-    async fn call_events(&mut self, n: usize) -> Vec<CallEvent> {
+    pub(crate) async fn call_events(&mut self, n: usize) -> Vec<CallEvent> {
         let mut v = Vec::new();
         while v.len() < n {
             v.push(self.call_event(|_| true).await);
@@ -203,7 +203,7 @@ impl Fx {
     }
 
     /// What was sent through the signaling endpoint (the refused ones included).
-    fn posts_to_signaling(&self) -> Vec<Value> {
+    pub(crate) fn posts_to_signaling(&self) -> Vec<Value> {
         self.mock
             .requests_to(&path(T))
             .into_iter()
@@ -219,7 +219,7 @@ impl Fx {
             .collect()
     }
 
-    fn count(&self, method: &str, p: &str) -> usize {
+    pub(crate) fn count(&self, method: &str, p: &str) -> usize {
         self.mock
             .requests_to(p)
             .iter()
@@ -228,7 +228,7 @@ impl Fx {
     }
 }
 
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
+pub(crate) async fn until(what: &str, mut f: impl FnMut() -> bool) {
     for _ in 0..500 {
         if f() {
             return;
@@ -238,16 +238,16 @@ async fn until(what: &str, mut f: impl FnMut() -> bool) {
     panic!("{what}");
 }
 
-fn conv() -> ConversationId {
+pub(crate) fn conv() -> ConversationId {
     ConversationId(T.into())
 }
 
-fn call() -> CallId {
+pub(crate) fn call() -> CallId {
     CallId(T.into())
 }
 
 /// The empty room list: the stream runs and sees nothing.
-fn no_rooms() -> Vec<Resp> {
+pub(crate) fn no_rooms() -> Vec<Resp> {
     vec![ocs("[]")]
 }
 
