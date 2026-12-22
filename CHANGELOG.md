@@ -9,66 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Whinchat-to-Whinchat encryption with MLS (RFC 9420, OpenMLS with its pure-Rust provider),
-  EXPERIMENTAL, off by default, not externally audited: one-to-one chats of Nextcloud Talk and
-  Mattermost between two Whinchat users, carried as normal messages with a neutral hint line for
-  people without Whinchat. Invitation and acceptance with consent on both sides, a safety number with a
-  QR code, the key pinned per conversation with the four levels of Keys and trust (a blocked key gets
-  no session; a changed key starts unknown and is kept in a history; the MLS keys have a section in
-  Keys and trust); key renewal in turns; lost, duplicated, reordered, edited
-  and deleted messages handled, an out-of-step session is shown and rebuilt; never a fallback to plain
-  text. State sealed like the drafts; a restored older copy never reuses old keys. Lock level
-  "end-to-end" only while a session is active. Policy `mls = "forbidden" | "required"`. Fuzz target
-  `mls_wire`. `docs/mls.md`.
-- Conversation list without the limit of 50 per account: backends hand it out in pages
-  (`Capabilities::conversation_paging`, `Backend::conversations_page`; Teams, Talk, Mattermost,
-  Matrix, Telegram and the demo). The list loads the next page when scrolled near its end, a few
-  more in the background (one every two seconds), and says "Loading more conversations …" while
-  it goes on. The search shows the conversations whose title matches and, on a click, asks the
-  services for those not loaded yet (`Capabilities::conversation_search`,
-  `Backend::search_conversations`). Wire: the requests `ConversationsPage` and
-  `SearchConversations` and the response `ConversationPage` appended (version 8 stays).
-  `docs/conversations.md`.
+#### Calls
 
-- Calls: an audible ring tone for incoming calls and a ringback for outgoing ones, made by the program itself while it plays (no sound file), on the chosen speaker through the device layer of calls. Do not disturb, a pause, quiet hours, focus profiles and muted conversations keep it quiet, as they hold back the ring; it stops at once on accept, decline, Esc in the ring window, the caller giving up, the lock and the panic lock, and plays once however many calls, accounts and windows ring. Settings > Calls has a switch and a volume slider. `docs/calls.md`, "The ring tone".
-- Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
-- Calls: a changed network (another Wi-Fi, a cable, a VPN up or down) and a wake-up from standby restart ICE at once instead of after the 8 s outage timer; bursts of changes are one restart. The watcher reads the kernel's address and route tables under `/proc` while a call runs (no privilege, no bus). Matrix calls can now restart too: the new offer and its answer travel as `m.call.negotiate`.
-
-- End-to-end call tests (`scripts/call-integration.sh`, `core::tests::e2e_calls`, ignored by
-  default): two cores with their own profiles, sandboxed media processes and synthetic devices call
-  each other through a local Synapse and coturn (Matrix), and through a local Nextcloud Talk
-  (`CALL_TALK=1`); a tone arrives both ways, also with "hide my IP address" (relay only), under
-  packet loss, reordering, delay and blackholes (made in the pump's socket layer, no root), and
-  after the media process of one side was killed. `scripts/matrix-instance.sh` can hand out a TURN
-  server (`MATRIX_TURN_URIS`, `MATRIX_TURN_SECRET`). `docs/calls.md`, "End-to-end tests".
-  "Hide my IP address" is tested with TURN over UDP, TCP and TLS (coturn with a certificate of an
-  authority made for the run); `CALL_CAPTURE=1` runs everything in a network namespace of its own
-  and proves with a packet capture per test that no packet of a hidden call went anywhere but the
-  TURN server.
-
-- Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
-  conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
-  of the offscreen demo at scale, `WHINCHAT_DEMO_SCALE`) and `tools/soak-demo.sh` (a long run with
-  samples of memory, file handles and threads, and a verdict on steady growth). All use their own
-  folders and never the real profile. Automated fault tests for a full or refusing disk, a damaged
-  cache folder and the interface's reaction to both.
-- Setup assistant on the first start of a new profile: language, look, privacy (it only shows the switches that exist and changes none by itself; nothing that sends data is turned on), the first account (the normal sign-in) and notifications. Every step and the whole assistant can be skipped, Back works, Esc skips it; it is never shown for a profile that has an account or a settings file. `firstStartDone` is kept in the settings file (a file without the key counts as done; the settings export does not carry it) and Settings > General has "Run the setup again". `--demo --view wizard[:step]` shows it; plain `--demo` does not.
-- Plain error messages: one shared notice (`ProblemNotice`) with a message in plain words, the next step to take and a folded "Details" (code, step and version only, never a secret or a message). Used for sign-in, a failed send, the offline banner, the stopped-backend notice and, new, a settings or account file that cannot be written (`error-storage`). The places not moved yet are listed in `docs/gui-contract.md`.
-- In-app help (F1, the question mark in the left bar, Settings > General): start tips, the shortcut list, what the padlock levels of messages and of calls mean, and "What's new" built into the program (`crates/whinchat-gui/data/whatsnew.md`, English). Works offline. F1 is reserved: it cannot be chosen as a panic key or push-to-talk key.
-- `docs/manual.md`: the user manual.
-- Mattermost backend (`whinchat-backend-teamserver`, backend id `teamserver`) on the official REST API v4 and its WebSocket: sign-in with a password (a second factor as "password, space, code") or a personal access token (user name `[token]`), teams as spaces, public and private channels, direct and group messages, threads, reactions, pins, edit and delete, file upload and download, mentions, Markdown, unread counts and "mark read", mute, presence and incoming typing. A broken connection is made again with a growing wait and a resync (no post lost, none shown twice); an HTTP 429 is waited out as the server says; a message is sent with a client-made `pending_post_id`, so a repeat after a lost answer is not a second post. TLS 1.2 or newer with no switch to skip the check, `require_proxy` and `require_quantum_safe` also hold for the WebSocket, and the data sheet names the one server. Single sign-on is not offered. Tests against a loopback mock server and, with `scripts/teamserver-integration.sh`, against a local Mattermost container; new fuzz target `mm_events`. See `docs/mattermost.md`.
-- The enterprise policy knows the backend `teamserver` (`backends.allow`, `[servers]`), and `network.deny_hosts` now also refuses a server address typed for a Talk, Matrix or Mattermost account.
-- Screen sharing in calls (`docs/screen-sharing.md`), capture side only: the screen is asked for through the desktop portal (Qt Multimedia's Wayland screen capture; the system's own dialog appears every time, nothing is remembered) and refused on X11. While a share lives, or its dialog is open, a notice that cannot be dismissed stays in the call window (also the small one), in a strip of the main window and in the tray tooltip, with a *Stop sharing* button; "sharing" is shown only when pictures really flow. A cancelled dialog, a refusal or an ended stream only stops the share. Stop, hang-up, lock and panic close the portal session at once. The media engine has no video, so `call_screen_share` stays false for every real backend (no button, the portal is never asked); the path is tested with a fake portal and works in `--demo` (`--view callSharing`). No new dependency.
-- Devices of calls (`docs/device-privacy.md`): microphone, speaker, camera and screen behind
-  traits with synthetic implementations for tests and `--demo`; a device host that opens a device
-  only for an answered call (or the explicit test of the settings page) and closes it at hang-up,
-  lock, panic, on any error and, for the camera, while the window is hidden if chosen. The
-  privacy rule is tested at the level of the hub. Qt Multimedia implementations (device by id,
-  hot-plug, camera to I420), a `CallDevices` bridge object, choices in `devices.json`, noise
-  suppression (RNNoise via `nnnoiseless`), an echo canceller (adaptive filter, measured on a
-  synthetic echo), automatic gain, a level meter and a camera preview for the settings page, and
-  push-to-talk that works only while a call window has the keyboard.
+- Calls, foundation: the decision document `docs/calls-architecture.md` (str0m in
+  a sandboxed process, the interface owns every socket and capture, honest lock levels); the call
+  types, the call state machine and the capabilities `call_audio`, `call_video`,
+  `call_screen_share`, `call_group` and `call_security` in `whinchat-protocol` with optional
+  backend methods (`start_call`, `accept_call`, `decline_call`, `hangup`, `send_call_signal`,
+  `call_ice_servers`) and `Event::Call`, appended to the wire (version 8); the new crate
+  `whinchat-media` (the sandboxed program, its checked pipe, a validator for SDP and ICE
+  candidates and a synthetic engine without devices or network); the policy keys `calls`,
+  `call_video` and `screen_share`; a call book, log and actor in the interface core; scripted calls
+  in the demo (`WHINCHAT_DEMO_CALL=audio|video`); fuzz targets `media_ipc` and `media_sdp`.
 - Calls: the media process carries a real WebRTC call for audio. It runs str0m (ICE, DTLS-SRTP, RTP) with Opus in the sandbox, with no socket and no C code: all datagrams go through the interface, and the cryptography is pure Rust. Tested with two engines over an in-memory network (loss of 5 and 20 %, reordering, a short and a long outage, a changed address, a hostile peer, a relay-only call that never uses a direct address) and with two real, sandboxed processes that call each other; a 440 Hz tone comes out as the tone that went in. The media pipe is at protocol 2: `AddLocalCandidate`, `RestartIce`, `LocalGatheringDone` and `MediaError::Unsupported` are added at the end of the enums. Video stays off (see `docs/calls-architecture.md`). New fuzz target `media_net_recv` feeds arbitrary datagrams to a running engine.
+- Calls, network side: the new crate `whinchat-stun` (sans-IO STUN and TURN client, with a fuzz target) and a network pump in the interface that owns every socket of a call. Each socket and each datagram destination passes `deny_hosts` and the address rules, `require_proxy` is never bypassed (over a proxy only TURN over TCP or TLS through `CONNECT` is used; a call that has no allowed route ends as blocked with the reason), and TURN credentials are never logged.
+- Setting "Hide my IP address" for calls (`calls.hide_ip`, off by default): only relayed candidates, no STUN, no direct connection; a call without a relay does not start. Organisations can force it with the policy key `calls_hide_ip`. The call list shows whether a connection is direct or relayed.
 - Nextcloud Talk calls (tested against a mock server and a fake signaling WebSocket only; no real
   Talk server, signaling server, TURN server or WebRTC media engine was involved): voice calls one to one
   through the internal signaling (join, ring detection from the room list, offer, answer and
@@ -80,9 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   privacy switch key `calls`, and a note in `docs/talk.md`. Wire: `CallEvent` gets a last variant
   `MediaServer` (wire version unchanged at 8); the interface keys its media sessions by call and
   participant.
-- Calls, network side: the new crate `whinchat-stun` (sans-IO STUN and TURN client, with a fuzz target) and a network pump in the interface that owns every socket of a call. Each socket and each datagram destination passes `deny_hosts` and the address rules, `require_proxy` is never bypassed (over a proxy only TURN over TCP or TLS through `CONNECT` is used; a call that has no allowed route ends as blocked with the reason), and TURN credentials are never logged.
-- Setting "Hide my IP address" for calls (`calls.hide_ip`, off by default): only relayed candidates, no STUN, no direct connection; a call without a relay does not start. Organisations can force it with the policy key `calls_hide_ip`. The call list shows whether a connection is direct or relayed.
-- Calls, interface: the ring window (accept, decline, accept as voice call only), the call window (tiles or speaker, your own picture, mute, camera, share screen, small window, quality indicator, elapsed time), an honest lock of the call (red, encrypted to the server, end-to-end only when negotiated), a direct or relayed notice, a permanent banner while the screen is shared, reasons in words for an ended call, the call list with missed calls and call back, and the settings page Calls (devices with a level meter and a camera preview, echo cancellation, noise suppression, automatic volume, push to talk, "Hide my IP address" and the notification; there is no ring sound yet, and the page says so). Hints about calls the program cannot join are listed too. Without the media program no call button shows, an incoming call is declined and logged as failed, and the synthetic engine is never connected to a real backend. Calls ring (window and notification, no sound) by the rules of your notifications (mute, do not disturb, pause, quiet hours, focus profiles; alarm contacts break through) and are logged as missed when held back. The panic lock ends every call. Shortcuts Ctrl+Alt+A, D, H, M and V; `docs/calls.md`.
 - Matrix calls, one to one: the backend carries the signalling of audio calls with the Matrix
   VoIP events of version 1 (`m.call.invite`, `answer`, `candidates`, `hangup`, `reject`,
   `select_answer`; party ids, a 60 second lifetime, glare resolved by the smaller user id, only in
@@ -98,6 +50,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chat: started, ended, missed), Telegram (`updateNewCall`, `updateCall` and `messageCall` of
   incoming calls; TDLib's call API is never used) and Matrix (a MatrixRTC room call). The call
   buttons of those backends stay hidden. The core keeps the newest hint per conversation.
+- Calls, interface: the ring window (accept, decline, accept as voice call only), the call window (tiles or speaker, your own picture, mute, camera, share screen, small window, quality indicator, elapsed time), an honest lock of the call (red, encrypted to the server, end-to-end only when negotiated), a direct or relayed notice, a permanent banner while the screen is shared, reasons in words for an ended call, the call list with missed calls and call back, and the settings page Calls (devices with a level meter and a camera preview, echo cancellation, noise suppression, automatic volume, push to talk, "Hide my IP address" and the notification). Hints about calls the program cannot join are listed too. Without the media program no call button shows, an incoming call is declined and logged as failed, and the synthetic engine is never connected to a real backend. Calls ring (window, notification and the ring tone) by the rules of your notifications (mute, do not disturb, pause, quiet hours, focus profiles; alarm contacts break through) and are logged as missed when held back. The panic lock ends every call. Shortcuts Ctrl+Alt+A, D, H, M and V; `docs/calls.md`.
+- Calls: an audible ring tone for incoming calls and a ringback for outgoing ones, made by the program itself while it plays (no sound file), on the chosen speaker through the device layer of calls. Do not disturb, a pause, quiet hours, focus profiles and muted conversations keep it quiet, as they hold back the ring; it stops at once on accept, decline, Esc in the ring window, the caller giving up, the lock and the panic lock, and plays once however many calls, accounts and windows ring. Settings > Calls has a switch and a volume slider. `docs/calls.md`, "The ring tone".
+- Calls: ICE restart. After a route stays lost for 8 s the side that offers restarts ICE once per
+  outage (new offer through the backend, the pump gathers again under the same network rules). A
+  changed network (another Wi-Fi, a cable, a VPN up or down) and a wake-up from standby restart it
+  at once instead of after the 8 s timer; bursts of changes are one restart. The watcher reads the
+  kernel's address and route tables under `/proc` while a call has media (no privilege, no bus).
+  Matrix carries the new offer and its answer as `m.call.negotiate`; Talk with a signaling server
+  cannot carry a second offer (`Capabilities::call_reoffer`), and there the reconnect timer ends the
+  call. Only the offering side restarts.
+- Devices of calls (`docs/device-privacy.md`): microphone, speaker, camera and screen behind
+  traits with synthetic implementations for tests and `--demo`; a device host that opens a device
+  only for an answered call (or the explicit test of the settings page) and closes it at hang-up,
+  lock, panic, on any error and, for the camera, while no call window is on screen if chosen. The
+  privacy rule is tested at the level of the hub. Qt Multimedia implementations (device by id,
+  hot-plug, camera to I420), a `CallDevices` bridge object, choices in `devices.json`, noise
+  suppression (RNNoise via `nnnoiseless`), an echo canceller (adaptive filter, measured on a
+  synthetic echo), automatic gain, a level meter and a camera preview for the settings page, and
+  push-to-talk that works only while a call window has the keyboard.
+- Screen sharing in calls (`docs/screen-sharing.md`), capture side only: the screen is asked for through the desktop portal (Qt Multimedia's Wayland screen capture; the system's own dialog appears every time, nothing is remembered) and refused on X11. While a share lives, or its dialog is open, a notice that cannot be dismissed stays in the call window (also the small one), in a strip of the main window and in the tray tooltip, with a *Stop sharing* button; "sharing" is shown only when pictures really flow. A cancelled dialog, a refusal or an ended stream only stops the share. Stop, hang-up, lock and panic close the portal session at once. The media engine has no video, so `call_screen_share` stays false for every real backend (no button, the portal is never asked); the path is tested with a fake portal and works in `--demo` (`--view callSharing`). No new dependency.
+- End-to-end call tests (`scripts/call-integration.sh`, `core::tests::e2e_calls`, ignored by
+  default): two cores with their own profiles, sandboxed media processes and synthetic devices call
+  each other through a local Synapse and coturn (Matrix), and through a local Nextcloud Talk
+  (`CALL_TALK=1`); a tone arrives both ways, also with "hide my IP address" (relay only), under
+  packet loss, reordering, delay and blackholes (made in the pump's socket layer, no root), and
+  after the media process of one side was killed. `scripts/matrix-instance.sh` can hand out a TURN
+  server (`MATRIX_TURN_URIS`, `MATRIX_TURN_SECRET`). `docs/calls.md`, "End-to-end tests".
+  "Hide my IP address" is tested with TURN over UDP, TCP and TLS (coturn with a certificate of an
+  authority made for the run); `CALL_CAPTURE=1` runs everything in a network namespace of its own
+  and proves with a packet capture per test that no packet of a hidden call went anywhere but the
+  TURN server.
+
+#### Encryption, keys and privacy
+
+- Whinchat-to-Whinchat encryption with MLS (RFC 9420, OpenMLS with its pure-Rust provider),
+  EXPERIMENTAL, off by default, not externally audited: one-to-one chats of Nextcloud Talk and
+  Mattermost between two Whinchat users, carried as normal messages with a neutral hint line for
+  people without Whinchat. Invitation and acceptance with consent on both sides, a safety number with a
+  QR code, the key pinned per conversation with the four levels of Keys and trust (a blocked key gets
+  no session; a changed key starts unknown and is kept in a history; the MLS keys have a section in
+  Keys and trust); key renewal in turns; lost, duplicated, reordered, edited
+  and deleted messages handled, an out-of-step session is shown and rebuilt; never a fallback to plain
+  text. State sealed like the drafts; a restored older copy never reuses old keys. Lock level
+  "end-to-end" only while a session is active. Policy `mls = "forbidden" | "required"`. Fuzz target
+  `mls_wire`. `docs/mls.md`.
 - **Keys and trust.** A key manager (Settings > OpenPGP > "Manage keys and trust…", `--view keys` in the
   demo): your own keys and your contacts' keys with their origin (file, pasted, received, Web Key
   Directory, key server), dates, algorithm, state and fingerprint; make a new key, renew and revoke
@@ -109,246 +106,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   QR code (`whinchat-key:1`), and checks a pasted code; there is no camera. Matrix device
   verification sits in the same view as a separate section with its own state. New fuzz target
   `key_import`. See [docs/keys-and-trust.md](docs/keys-and-trust.md).
-
-- Calls, foundation: the decision document `docs/calls-architecture.md` (str0m in
-  a sandboxed process, the interface owns every socket and capture, honest lock levels); the call
-  types, the call state machine and the capabilities `call_audio`, `call_video`,
-  `call_screen_share`, `call_group` and `call_security` in `whinchat-protocol` with optional
-  backend methods (`start_call`, `accept_call`, `decline_call`, `hangup`, `send_call_signal`,
-  `call_ice_servers`) and `Event::Call`, appended to the wire (version 8); the new crate
-  `whinchat-media` (the sandboxed program, its checked pipe, a validator for SDP and ICE
-  candidates and a synthetic engine without devices or network); the policy keys `calls`,
-  `call_video` and `screen_share`; a call book, log and actor in the interface core; scripted calls
-  in the demo (`WHINCHAT_DEMO_CALL=audio|video`); fuzz targets `media_ipc` and `media_sdp`.
-- Chat windows of their own have the thread entries and the thread panel, the pin line and the poll dialog, like the main window (`docs/windows.md`).
-- A test runs the real `Main.qml` offscreen with the demo backend (`--demo --ui-report`) and checks what is visible and has state at the three demo levels, in the second window and under every dialog (`docs/gui-contract.md`).
-- `--demo --screenshot` has `--chat <account>:<id>` and `--draft <text>` and many more views (format bar, poll dialog, pins, thread, "@ me", search filters, mute list, voice message and recording, gallery and viewer, conversation menu), for demo pictures.
-- Telegram, prepared for the real TDLib (still **only tested against fakes**, never against the
-  real library or a Telegram server): the `libtdjson` file is checked before it is loaded
-  (absolute path, regular file, owned by root or you, not writable by others, in a folder others
-  cannot write to; no search by the dynamic loader); `loadChats` before `getChats`; the history
-  no longer repeats the message a page starts from; flood waits are read from all three
-  wordings TDLib uses (`FLOOD_WAIT_n`, `retry after n`, `retry_after`); a refused API id or hash
-  ends the sign-in as "not set up". The sign-in shows the two-step password's hint, a countdown
-  until a new code can be asked for and a "Send the code again" button
-  (`resendAuthenticationCode`). `apply_proxy` and `TelegramFactory::with_proxy` hand a proxy
-  policy to TDLib before the person is asked for anything (the host turns it on from the network settings). New fake
-  `libtdjson` (an example crate target) with hand-written JSON transcripts; 20 new tests; the
-  `telegram_updates` fuzz target covers the new shapes. `SignInPrompt` has a new field `hint`
-  (IPC wire version 8). See `docs/telegram.md` ("Needs a human test") and `docs/packaging.md`.
-
-- **Plugins, link previews and model downloads now go through the proxy.** They used
-  to connect directly because the SSRF protection (resolve, check, pin the address)
-  cannot work when a proxy resolves the name. One shared function
-  (`whinchat_plugin_net::Egress::connect`) now decides per connection: no proxy applies:
-  as before (pinned, public addresses only); a proxy applies: the name is checked in
-  front (no address in any spelling, no `localhost`/`.local`/`.internal`/... names, no
-  address spelled into a name, `https` on 443, no login), on every redirect hop too, and
-  the proxy resolves it. A broken proxy setting, or a policy that requires a proxy while
-  none applies, refuses the connection; a proxy that fails fails the request; there is
-  never a fallback to a direct connection. The plugins' host lists, the link preview caps
-  and the model checksums are unchanged. New policy keys `require_proxy` and
-  `[network] deny_hosts` (restrictions only). Settings, Network shows for each path whether
-  it goes through the proxy, direct, is refused or is a local server. The residual risk
-  (the proxy resolves names) is described in `docs/enterprise.md`, "Proxy and SSRF".
-  Telegram: `whinchat-host` hands the proxy decision (`NetConf::transport_proxy`) to TDLib; a
-  policy `require_proxy` without a proxy keeps Telegram accounts from connecting. Fuzz target `proxy_route`.
-
-- Small comfort features (`docs/comfort.md`): a "Recently used" tab in the emoji picker and
-  first in the reaction picker (24 at most, local, not exported, removed by "Delete all local
-  data"); Up in an empty composer edits your last message; "Quote" in the message menu (key Q)
-  quotes the selection or the whole message without making it an answer; a quote bar is now part
-  of the encrypted draft; "Mark as unread" / "Mark as read" and "Mute…" (1 hour, 8 hours, 1 day,
-  1 week, until turned on) and "Unmute" in the conversation menu, with the mutes listed in
-  Settings > Notifications. Mutes and marks work locally for every backend (alarm contacts and
-  keywords still break through a mute); `Backend::mark_unread` and `Backend::set_muted`
-  (unsupported by default) pass them on to Matrix (`m.marked_unread`, push rule), Telegram
-  (`toggleChatIsMarkedAsUnread`, `setChatNotificationSettings` with a duration), Talk
-  (notification level) and Teams (`alerts`). IPC wire version 8 (`MarkUnread`, `SetMuted`).
-- Matrix: single sign-on in the browser (`m.login.sso`, finished with `m.login.token`). The
-  sign-in form looks up what the typed homeserver offers (`GET /_matrix/client/v3/login`) and
-  shows "Sign in with single sign-on" (or one button per identity provider) only when the
-  server offers it. The interface listens once on `127.0.0.1` (a port the system picks, a
-  random 128-bit state in the path, the exact `Host` header, one good request, 5 minutes at
-  most, no redirect and a page without secrets) and opens the server's page in the system
-  browser; the one-time token goes to the backend and nowhere else. Capability `sso_sign_in`
-  (Matrix only); new trait methods `sso_options` and `begin_sso_sign_in`. Fuzz targets
-  `matrix_sso` and `gui_sso_request`.
-- Matrix: Spaces. The backend reads `m.space.child` / `m.space.parent` (a claimed parent counts
-  only when the parent lists the room), lists joined and invited spaces and asks the server's
-  `/hierarchy` for the rooms of a space; spaces no longer appear as conversations. The sidebar
-  has a space switcher (nested spaces, unread counts, invitations) that filters the
-  conversation list, and a dialog with the rooms of the chosen space you have not joined, each
-  with a "Join" button. Capability `spaces` (Matrix only); new trait methods `list_spaces`,
-  `space_hierarchy` and `join_space_room`.
-- Matrix: the key backup dialog has a "Copy the key" button; the recovery key still reaches the
-  clipboard only on that click, is shown once, and is never stored or logged. Integration tests
-  for the verification of another device of the same account and for a mismatch; the local
-  Synapse test instance gets users `frank` and `grace` and `login_via_existing_session`.
-- IPC wire version 8: requests `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy`
-  and `JoinSpaceRoom`, responses `SsoOptions`, `Spaces` and `SpaceRooms` (appended).
-
-- Chat windows: a conversation can be opened in a window of its own ("Open in new window" in
-  the list menu and the header, Ctrl+Shift+N, the command palette). Each window has its own
-  message list, composer state and scroll position; only the window you work in marks its chat
-  as read; a chat that has a window is brought to the front instead of opened twice (also from a
-  notification); up to 8 windows. Ctrl+W closes a chat window, Ctrl+Tab and Ctrl+Shift+Tab go
-  through the windows, F6 moves between messages and composer, every window's title is its
-  accessible name ("Chat: <name>"). Position and size are remembered per conversation, the open
-  windows come back at the next start (setting "Restore chat windows", on by default) and are
-  moved onto the screens that exist. The settings file keeps ids only; the list is not exported
-  and goes with "Delete all local data". `--view chatWindow` for screenshots. See
-  `docs/windows.md`.
-
-- Encrypted settings export and import (Settings → Backup): "Export encrypted…" writes the
-  settings as an age v1 passphrase file (scrypt 2^18, ChaCha20-Poly1305; `age -d` opens it, and a
-  file made by `age -p` opens here); the passphrase needs 12 characters, is asked twice and is
-  wiped after use. Import accepts `.json` and `.age`, refuses files over the size limit and work
-  factors above 2^20 before any key work, shows a preview (file version, encrypted or not, unknown
-  entries ignored), lets you switch the parts Settings, Areas and Accounts on or off, applies
-  atomically with a rollback copy and an undo, and migrates older file versions step by step.
-  Never in the file: tokens, passwords, keys, messages. age and scrypt are written in
-  `core/agefile.rs` from parts already in the tree (`hkdf` and `hmac` are now direct dependencies of
-  the interface, no new package). Fuzz target `age_import`; see `docs/backup.md`.
-- Global search: filter by person (picked from the people the encrypted index knows, by account and
-  stable id; a person you joined in the contact book counts as one entry over all their accounts),
-  by any two days with a keyboard-accessible calendar picker (the presets stay), and by kind of
-  attachment (image, audio, video, document, archive, other, or any). All filters combine; a
-  reversed date range or an unknown person finds nothing, never everything. Nothing new is written
-  to disk: the index stays in memory, the cache stays sealed. Fuzz target `search_query`.
-
-- Pictures, files and voice messages (`docs/media.md`). A **picture viewer** opens on a click on
-  a picture: zoom by wheel, pinch, keys and buttons, fit and 100 %, pan, next and previous
-  picture, save as, Esc. The full picture is fetched only then and decoded only in the sandboxed
-  decoder, which hands back a re-encoded PNG. A **file gallery** per conversation lists the
-  files of the loaded history (pictures as thumbnails, audio, other files; filter; newest
-  first; view, save, show in the conversation); nothing is stored for it. **Voice messages**
-  play in a voice card (waveform, seek, speed 1x, 1.5x, 2x) and can be recorded (5 minutes at
-  most, consent text, visible indicator, cancel) where the backend has them: Matrix (`m.audio`
-  with the voice marker, length and waveform) and Telegram (voice note, EXPERIMENTAL, fake
-  TDLib only); Corp and Nextcloud Talk have no record button. Opus in Ogg is decoded and encoded
-  in the decoder process by the pure Rust `rusty-opus` (new decoder requests `DecodeVoice` and
-  `EncodeVoice`, a bounded Ogg reader, fuzz target `decoder_voice`); the sandbox profile did not
-  change. Sound goes through Qt Multimedia: new build dependency `qt6-multimedia` (Flatpak:
-  `--socket=pulseaudio`). Wire version 8: `AttachmentUpload` has an optional `voice` field.
-
-- Conversation features (`docs/conversations.md`, wire version 8): an "@ me" view of the
-  messages that mention you, across accounts, with an unseen badge on a rail button, Ctrl+Shift+M
-  and a palette action (the service says who is mentioned, never the text; the encrypted cache
-  keeps the flag, a `mentions-seen.json` beside the drafts holds only ids and times); pinned
-  messages with a bar above the history (Matrix, Telegram, demo); threads with a chip, a side
-  panel and a composer of its own (Matrix, demo; a backend without threads gets a quote of the
-  root); polls with a card in the message, a "Create a poll" dialog, voting and closing (Matrix,
-  Talk with `talk-polls`, Telegram, demo). Every control is gated on the new capabilities `pins`,
-  `threads` and `polls`. Protocol: `Message::mentions_me`, `thread_root` and `poll`, the types
-  `Poll`, `PollOption` and `NewPoll`, the events `PinsChanged` and `PollChanged`, the requests
-  `PinMessage`, `UnpinMessage`, `ListPinned`, `SendInThread`, `CreatePoll`, `VotePoll` and
-  `ClosePoll`. Parsers for the new data have hostile-input tests and fuzz seeds
-  (`matrix_events/polls.json`, `talk_json/poll*.json`, `telegram_updates/poll.json`). More tests for
-  reactions.
-- Formatting of messages. The composer has a formatting bar (buttons only for what the
-  conversation's service shows, a preview of the message as the other side gets it, a note before
-  sending that names what will arrive as plain text; the bar can be hidden and the choice is
-  kept) and the shortcuts Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X and Ctrl+Shift+C. Typed
-  Markdown works. A new document model in `whinchat-protocol` (`richtext`) holds the
-  parser, the degradation (what a service cannot show becomes plain text, never dropped), the
-  one allowlist sanitizer for received HTML and the writers; Teams gets HTML (through the same
-  sanitizer as received HTML), Matrix `org.matrix.custom.html` with a plain `body`, Talk Markdown
-  and Telegram entities; edits carry the formatting too. Colours come from a fixed palette,
-  links are `http`, `https` or `mailto` only. IPC protocol version 8 (`OutgoingMessage.format`,
-  request `EditMessageWith`). Fuzz target `richtext_parse`; `docs/formatting.md`.
-- Plugin `http_get` now has a real provider, in the interface process (new crate
-  `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
-  trailing dot are normalised), name lookup by the application with **every** resolved address
-  checked (private, loopback, link-local, unique-local, CGNAT, multicast, reserved,
-  documentation and benchmarking ranges, and IPv4-mapped, 6to4 and NAT64 forms of those; one
-  blocked address in the answer refuses the request) and the connection pinned to the checked
-  addresses, so DNS rebinding cannot redirect it. Redirects are followed (at most 3) only to
-  hosts that are on the list too, over https, and the lookup and checks run again for every
-  hop; no cookies, credentials or referrer. Answers: 200 only, 16 KiB of headers, no
-  compression (refused), 128 KiB of body at most (reading stops at the limit and the call
-  fails), 10 s in all; 30 requests a minute and 2 under way per plugin. Every request is a line
-  of the connection log (host and sizes, feature `plugins:<name>`). The permission dialog says
-  that redirects, addresses inside the user's network and credentials are never involved.
-  Fuzz target `plugin_net`.
-- CI on other distributions: `.github/workflows/distros.yml` builds and tests the workspace
-  and runs the QML tests on Ubuntu 24.04, Debian 13 and the current Fedora in containers
-  (`scripts/ci-distro.sh`, the same script runs in rootless podman). Skipped tests are
-  listed as warnings and in the job summary. Reports only; `ci.yml` and its required checks
-  are unchanged. Overview of all workflows: `docs/ci.md`.
-- `scripts/flatpak-lint.sh` runs `flatpak-builder-lint`, `appstreamcli` and
-  `desktop-file-validate` on the Flatpak manifest and the metadata (also a warn-only CI job
-  and a step of `scripts/package-check.sh`). The metainfo gained `vcs-browser` and keywords,
-  and says that the app wants an internet connection.
-- CycloneDX SBOM per shipped binary: `scripts/make-sbom.sh` (cargo-cyclonedx pinned, output
-  deterministic, an archive added to `SHA256SUMS`), and the workflow
-  `.github/workflows/release-artifacts.yml` that builds tarball and SBOM on a tag or on demand
-  and keeps them as a workflow artifact. It signs and publishes nothing: the owner signs
-  (`docs/releasing.md`). `scripts/check-release-ready.sh` warns if the SBOM script is missing.
-- Reproducible-build check: `scripts/repro-check.sh` builds the release binaries twice in
-  different directories and compares them; `.github/workflows/reproducible.yml` runs it
-  weekly and on `main`/`dev` as a warning that never blocks.
-- **Organisation policy.** Files in `/etc/whinchat/policy.d/*.toml` (Flatpak:
-  the host's `/etc` when given to the sandbox) can fix settings, allow only some
-  backends and servers, require quantum-safe connections, limit how long the
-  cache keeps messages, forbid plugins, crash reports, local AI and OpenPGP key
-  lookups, and force the update check on or off. A policy only restricts; files
-  that are not root-owned, are writable by others, are links or are invalid are
-  ignored with a warning (`strict_on_error` refuses new accounts instead). The
-  new Policy page in Settings shows what is fixed and by which file; fixed
-  controls are disabled with "Managed by your organisation". See
-  [docs/enterprise.md](docs/enterprise.md).
-- **Own certificate authorities and proxy.** Settings, Network adds root
-  certificates (to the system's, checks stay on) and an HTTP(S) proxy over
-  `CONNECT` with an optional login (only for an `https://` proxy, kept in the
-  keyring) and a `NO_PROXY` list; the environment is the default. TLS stays end
-  to end and the backend sandboxes allow exactly the proxy's port. The security
-  details show them.
-- **Support bundle.** Settings, Support writes a `.tar.gz` with versions, system
-  facts, a fixed list of settings, the policy summary, process states and
-  scrubbed log tails, but no messages, tokens or keys, and host names only when
-  asked. It is never uploaded.
-- Fuzz targets `policy_parse` and `net_settings`.
-- Unified contacts across all accounts (`docs/contacts-focus.md`): a local, encrypted contact
-  book (`contacts.bin`, wiped by "Delete all local data", never exported) that joins the identities
-  of one person into a contact with a name, colour and notes. Joining is always manual
-  ("Join with …" or an accepted suggestion); suggestions (same name, same address or number where a
-  backend exposes it, similar names) are only hints, "Not the same person" is remembered, and an
-  unmerge gives every account back as it was. Contacts dialog (rail button, Ctrl+Shift+C), "Show
-  contact" in the message menu, and the unified list feeds the mention completion.
-- Focus profiles: named profiles with a status to show on all or chosen accounts (only where the
-  service has a status and its privacy switch allows it, with the reason shown for every account
-  that is skipped), muted accounts, areas and conversations, a notification policy (all, only
-  alarm, none), an optional end timer and an optional weekly schedule. Quick switch in the sidebar,
-  the tray menu and Ctrl+Shift+F; ending restores the previous status. Settings page "Focus".
-- Alarm mode (off by default): chosen contacts, accounts of a person and plain keywords break
-  through do not disturb, mute, schedules, pause and focus (except the policy "None") with an
-  "Alarm" notification, optional alarm sound and a test button. Settings page "Alarm".
-- Fuzz targets `gui_alarm_focus` and `contact_book`.
-- Quick access (`docs/quick-access.md`): "Reply later" marks with a reminder (presets or a
-  time of your own, a list with snooze and done, a notification that follows the pause, quiet
-  hours and hide-content rules, a marker in the conversation list); local bookmarks of messages
-  and conversations with a note and a tag (a reference only unless you keep a copy); text
-  snippets with `{date}`, `{time}`, `{name}` and `{me}` (a `/` trigger in the composer, a
-  picker, JSON import and export); and Ctrl+K as a command palette next to the quick switcher,
-  with a registry in the core that other features add commands to. The lists live in an
-  encrypted local file (`quick.bin`) with rollback protection and a replaceable key, and
-  "Delete all local data" removes it. New fuzz targets: `quick_snippet`, `quick_fuzzy`,
-  `quick_data`.
-- Panic lock: Ctrl+Alt+L (changeable) or the tray entry covers the window, empties the views,
-  drops the cache and draft keys from memory and withholds notification content. Optional
-  passphrase (salted PBKDF2 hash, with a wait after wrong tries), optional deletion of the
-  cache, optional disconnect, and a hook for key rotation at unlock. See
-  `docs/privacy-features.md` for what it does not protect.
-- Self-destructing cache: the retention per account now has 1 hour, 1 day and 90 days besides
-  7 days, 30 days, 1 year and forever. The check runs every minute, at start and at unlock;
-  segment files are rewritten when something expired and the old files are overwritten before
-  they are removed (best effort).
-- Tracker remover for links: tracking parameters (utm_\*, fbclid, gclid and others) are taken
-  out of links when they are opened or copied; redirect wrappers of Safe Links, Facebook,
-  Google, Instagram and YouTube are unwrapped locally. The list is editable in the settings.
-  Optional display of cleaned links in messages. A "Copy link" entry in the link menu.
-- Fuzz target `tracker_links`.
 - Experimental OpenPGP messages (off by default, `docs/pgp.md`) on top of any account: a
   conversation can encrypt what you send with the public keys of the people you pick (and your own
   key, so you can read it later), signed unless you switch that off, and sent as ordinary armor text
@@ -372,6 +129,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Settings page "OpenPGP", a button next to the message field, a line under each message that holds
   armor, and "Remove keys from memory". English, German and French texts.
 - Fuzz targets `pgp_armor`, `pgp_message`, `pgp_keys`, `pgp_agent`.
+- Encrypted settings export and import (Settings → Backup): "Export encrypted…" writes the
+  settings as an age v1 passphrase file (scrypt 2^18, ChaCha20-Poly1305; `age -d` opens it, and a
+  file made by `age -p` opens here); the passphrase needs 12 characters, is asked twice and is
+  wiped after use. Import accepts `.json` and `.age`, refuses files over the size limit and work
+  factors above 2^20 before any key work, shows a preview (file version, encrypted or not, unknown
+  entries ignored), lets you switch the parts Settings, Areas and Accounts on or off, applies
+  atomically with a rollback copy and an undo, and migrates older file versions step by step.
+  Never in the file: tokens, passwords, keys, messages. age and scrypt are written in
+  `core/agefile.rs` from parts already in the tree (`hkdf` and `hmac` are now direct dependencies of
+  the interface, no new package). Fuzz target `age_import`; see `docs/backup.md`.
+- Panic lock: Ctrl+Alt+L (changeable) or the tray entry covers the window, empties the views,
+  drops the cache and draft keys from memory and withholds notification content. Optional
+  passphrase (salted PBKDF2 hash, with a wait after wrong tries), optional deletion of the
+  cache, optional disconnect, and a hook for key rotation at unlock. See
+  `docs/privacy-features.md` for what it does not protect.
+- Self-destructing cache: the retention per account now has 1 hour, 1 day and 90 days besides
+  7 days, 30 days, 1 year and forever. The check runs every minute, at start and at unlock;
+  segment files are rewritten when something expired and the old files are overwritten before
+  they are removed (best effort).
+- Tracker remover for links: tracking parameters (utm_\*, fbclid, gclid and others) are taken
+  out of links when they are opened or copied; redirect wrappers of Safe Links, Facebook,
+  Google, Instagram and YouTube are unwrapped locally. The list is editable in the settings.
+  Optional display of cleaned links in messages. A "Copy link" entry in the link menu.
+- Fuzz target `tracker_links`.
 - Link previews on click. A link in a message shows its host and a "Preview" button; nothing is
   requested before the click and there is no "always preview" setting. The click makes the
   interface fetch the page through the plugin provider's open mode (new in
@@ -398,6 +179,151 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `crash_reports_allowed()` and the setting `crash_reports_policy_locked` switch it off.
   Fuzz target `crashreport_scrub`; `docs/crash-reports.md`.
 
+#### Services and accounts
+
+- Mattermost backend (`whinchat-backend-teamserver`, backend id `teamserver`) on the official REST API v4 and its WebSocket: sign-in with a password (a second factor as "password, space, code") or a personal access token (user name `[token]`), teams as spaces, public and private channels, direct and group messages, threads, reactions, pins, edit and delete, file upload and download, mentions, Markdown, unread counts and "mark read", mute, presence and incoming typing. A broken connection is made again with a growing wait and a resync (no post lost, none shown twice); an HTTP 429 is waited out as the server says; a message is sent with a client-made `pending_post_id`, so a repeat after a lost answer is not a second post. TLS 1.2 or newer with no switch to skip the check, `require_proxy` and `require_quantum_safe` also hold for the WebSocket, and the data sheet names the one server. Single sign-on is not offered. Tests against a loopback mock server and, with `scripts/teamserver-integration.sh`, against a local Mattermost container; new fuzz target `mm_events`. See `docs/mattermost.md`.
+- The enterprise policy knows the backend `teamserver` (`backends.allow`, `[servers]`), and `network.deny_hosts` now also refuses a server address typed for a Talk, Matrix or Mattermost account.
+- Telegram, prepared for the real TDLib (still **only tested against fakes**, never against the
+  real library or a Telegram server): the `libtdjson` file is checked before it is loaded
+  (absolute path, regular file, owned by root or you, not writable by others, in a folder others
+  cannot write to; no search by the dynamic loader); `loadChats` before `getChats`; the history
+  no longer repeats the message a page starts from; flood waits are read from all three
+  wordings TDLib uses (`FLOOD_WAIT_n`, `retry after n`, `retry_after`); a refused API id or hash
+  ends the sign-in as "not set up". The sign-in shows the two-step password's hint, a countdown
+  until a new code can be asked for and a "Send the code again" button
+  (`resendAuthenticationCode`). `apply_proxy` and `TelegramFactory::with_proxy` hand a proxy
+  policy to TDLib before the person is asked for anything (the host turns it on from the network settings). New fake
+  `libtdjson` (an example crate target) with hand-written JSON transcripts; 20 new tests; the
+  `telegram_updates` fuzz target covers the new shapes. `SignInPrompt` has a new field `hint`
+  (IPC wire version 8). See `docs/telegram.md` ("Needs a human test") and `docs/packaging.md`.
+- Matrix: single sign-on in the browser (`m.login.sso`, finished with `m.login.token`). The
+  sign-in form looks up what the typed homeserver offers (`GET /_matrix/client/v3/login`) and
+  shows "Sign in with single sign-on" (or one button per identity provider) only when the
+  server offers it. The interface listens once on `127.0.0.1` (a port the system picks, a
+  random 128-bit state in the path, the exact `Host` header, one good request, 5 minutes at
+  most, no redirect and a page without secrets) and opens the server's page in the system
+  browser; the one-time token goes to the backend and nowhere else. Capability `sso_sign_in`
+  (Matrix only); new trait methods `sso_options` and `begin_sso_sign_in`. Fuzz targets
+  `matrix_sso` and `gui_sso_request`.
+- Matrix: Spaces. The backend reads `m.space.child` / `m.space.parent` (a claimed parent counts
+  only when the parent lists the room), lists joined and invited spaces and asks the server's
+  `/hierarchy` for the rooms of a space; spaces no longer appear as conversations. The sidebar
+  has a space switcher (nested spaces, unread counts, invitations) that filters the
+  conversation list, and a dialog with the rooms of the chosen space you have not joined, each
+  with a "Join" button. Capability `spaces` (Matrix only); new trait methods `list_spaces`,
+  `space_hierarchy` and `join_space_room`.
+- Matrix: the key backup dialog has a "Copy the key" button; the recovery key still reaches the
+  clipboard only on that click, is shown once, and is never stored or logged. Integration tests
+  for the verification of another device of the same account and for a mismatch; the local
+  Synapse test instance gets users `frank` and `grace` and `login_via_existing_session`.
+- IPC wire version 8: requests `SsoOptions`, `BeginSsoSignIn`, `ListSpaces`, `SpaceHierarchy`
+  and `JoinSpaceRoom`, responses `SsoOptions`, `Spaces` and `SpaceRooms` (appended).
+
+#### Conversations and messages
+
+- Conversation list without the limit of 50 per account: backends hand it out in pages
+  (`Capabilities::conversation_paging`, `Backend::conversations_page`; Teams, Talk, Mattermost,
+  Matrix, Telegram and the demo). The list loads the next page when scrolled near its end, a few
+  more in the background (one every two seconds), and says "Loading more conversations …" while
+  it goes on. The search shows the conversations whose title matches and, on a click, asks the
+  services for those not loaded yet (`Capabilities::conversation_search`,
+  `Backend::search_conversations`). Wire: the requests `ConversationsPage` and
+  `SearchConversations` and the response `ConversationPage` appended (version 8 stays).
+  `docs/conversations.md`.
+- Pictures, files and voice messages (`docs/media.md`). A **picture viewer** opens on a click on
+  a picture: zoom by wheel, pinch, keys and buttons, fit and 100 %, pan, next and previous
+  picture, save as, Esc. The full picture is fetched only then and decoded only in the sandboxed
+  decoder, which hands back a re-encoded PNG. A **file gallery** per conversation lists the
+  files of the loaded history (pictures as thumbnails, audio, other files; filter; newest
+  first; view, save, show in the conversation); nothing is stored for it. **Voice messages**
+  play in a voice card (waveform, seek, speed 1x, 1.5x, 2x) and can be recorded (5 minutes at
+  most, consent text, visible indicator, cancel) where the backend has them: Matrix (`m.audio`
+  with the voice marker, length and waveform) and Telegram (voice note, EXPERIMENTAL, fake
+  TDLib only); Corp and Nextcloud Talk have no record button. Opus in Ogg is decoded and encoded
+  in the decoder process by the pure Rust `rusty-opus` (new decoder requests `DecodeVoice` and
+  `EncodeVoice`, a bounded Ogg reader, fuzz target `decoder_voice`); the sandbox profile did not
+  change. Sound goes through Qt Multimedia: new build dependency `qt6-multimedia` (Flatpak:
+  `--socket=pulseaudio`). Wire version 8: `AttachmentUpload` has an optional `voice` field.
+- Conversation features (`docs/conversations.md`, wire version 8): an "@ me" view of the
+  messages that mention you, across accounts, with an unseen badge on a rail button, Ctrl+Shift+M
+  and a palette action (the service says who is mentioned, never the text; the encrypted cache
+  keeps the flag, a `mentions-seen.json` beside the drafts holds only ids and times); pinned
+  messages with a bar above the history (Matrix, Telegram, demo); threads with a chip, a side
+  panel and a composer of its own (Matrix, demo; a backend without threads gets a quote of the
+  root); polls with a card in the message, a "Create a poll" dialog, voting and closing (Matrix,
+  Talk with `talk-polls`, Telegram, demo). Every control is gated on the new capabilities `pins`,
+  `threads` and `polls`. Protocol: `Message::mentions_me`, `thread_root` and `poll`, the types
+  `Poll`, `PollOption` and `NewPoll`, the events `PinsChanged` and `PollChanged`, the requests
+  `PinMessage`, `UnpinMessage`, `ListPinned`, `SendInThread`, `CreatePoll`, `VotePoll` and
+  `ClosePoll`. Parsers for the new data have hostile-input tests and fuzz seeds
+  (`matrix_events/polls.json`, `talk_json/poll*.json`, `telegram_updates/poll.json`). More tests for
+  reactions.
+- Formatting of messages. The composer has a formatting bar (buttons only for what the
+  conversation's service shows, a preview of the message as the other side gets it, a note before
+  sending that names what will arrive as plain text; the bar can be hidden and the choice is
+  kept) and the shortcuts Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X and Ctrl+Shift+C. Typed
+  Markdown works. A new document model in `whinchat-protocol` (`richtext`) holds the
+  parser, the degradation (what a service cannot show becomes plain text, never dropped), the
+  one allowlist sanitizer for received HTML and the writers; Teams gets HTML (through the same
+  sanitizer as received HTML), Matrix `org.matrix.custom.html` with a plain `body`, Talk Markdown
+  and Telegram entities; edits carry the formatting too. Colours come from a fixed palette,
+  links are `http`, `https` or `mailto` only. IPC protocol version 8 (`OutgoingMessage.format`,
+  request `EditMessageWith`). Fuzz target `richtext_parse`; `docs/formatting.md`.
+- Global search: filter by person (picked from the people the encrypted index knows, by account and
+  stable id; a person you joined in the contact book counts as one entry over all their accounts),
+  by any two days with a keyboard-accessible calendar picker (the presets stay), and by kind of
+  attachment (image, audio, video, document, archive, other, or any). All filters combine; a
+  reversed date range or an unknown person finds nothing, never everything. Nothing new is written
+  to disk: the index stays in memory, the cache stays sealed. Fuzz target `search_query`.
+- Small comfort features (`docs/comfort.md`): a "Recently used" tab in the emoji picker and
+  first in the reaction picker (24 at most, local, not exported, removed by "Delete all local
+  data"); Up in an empty composer edits your last message; "Quote" in the message menu (key Q)
+  quotes the selection or the whole message without making it an answer; a quote bar is now part
+  of the encrypted draft; "Mark as unread" / "Mark as read" and "Mute…" (1 hour, 8 hours, 1 day,
+  1 week, until turned on) and "Unmute" in the conversation menu, with the mutes listed in
+  Settings > Notifications. Mutes and marks work locally for every backend (alarm contacts and
+  keywords still break through a mute); `Backend::mark_unread` and `Backend::set_muted`
+  (unsupported by default) pass them on to Matrix (`m.marked_unread`, push rule), Telegram
+  (`toggleChatIsMarkedAsUnread`, `setChatNotificationSettings` with a duration), Talk
+  (notification level) and Teams (`alerts`). IPC wire version 8 (`MarkUnread`, `SetMuted`).
+- Chat windows: a conversation can be opened in a window of its own ("Open in new window" in
+  the list menu and the header, Ctrl+Shift+N, the command palette). Each window has its own
+  message list, composer state and scroll position; only the window you work in marks its chat
+  as read; a chat that has a window is brought to the front instead of opened twice (also from a
+  notification); up to 8 windows. Ctrl+W closes a chat window, Ctrl+Tab and Ctrl+Shift+Tab go
+  through the windows, F6 moves between messages and composer, every window's title is its
+  accessible name ("Chat: <name>"). Position and size are remembered per conversation, the open
+  windows come back at the next start (setting "Restore chat windows", on by default) and are
+  moved onto the screens that exist. The settings file keeps ids only; the list is not exported
+  and goes with "Delete all local data". `--view chatWindow` for screenshots. See
+  `docs/windows.md`.
+- Chat windows of their own have the thread entries and the thread panel, the pin line and the poll dialog, like the main window (`docs/windows.md`).
+- Unified contacts across all accounts (`docs/contacts-focus.md`): a local, encrypted contact
+  book (`contacts.bin`, wiped by "Delete all local data", never exported) that joins the identities
+  of one person into a contact with a name, colour and notes. Joining is always manual
+  ("Join with …" or an accepted suggestion); suggestions (same name, same address or number where a
+  backend exposes it, similar names) are only hints, "Not the same person" is remembered, and an
+  unmerge gives every account back as it was. Contacts dialog (rail button, Ctrl+Shift+C), "Show
+  contact" in the message menu, and the unified list feeds the mention completion.
+- Focus profiles: named profiles with a status to show on all or chosen accounts (only where the
+  service has a status and its privacy switch allows it, with the reason shown for every account
+  that is skipped), muted accounts, areas and conversations, a notification policy (all, only
+  alarm, none), an optional end timer and an optional weekly schedule. Quick switch in the sidebar,
+  the tray menu and Ctrl+Shift+F; ending restores the previous status. Settings page "Focus".
+- Alarm mode (off by default): chosen contacts, accounts of a person and plain keywords break
+  through do not disturb, mute, schedules, pause and focus (except the policy "None") with an
+  "Alarm" notification, optional alarm sound and a test button. Settings page "Alarm".
+- Fuzz targets `gui_alarm_focus` and `contact_book`.
+- Quick access (`docs/quick-access.md`): "Reply later" marks with a reminder (presets or a
+  time of your own, a list with snooze and done, a notification that follows the pause, quiet
+  hours and hide-content rules, a marker in the conversation list); local bookmarks of messages
+  and conversations with a note and a tag (a reference only unless you keep a copy); text
+  snippets with `{date}`, `{time}`, `{name}` and `{me}` (a `/` trigger in the composer, a
+  picker, JSON import and export); and Ctrl+K as a command palette next to the quick switcher,
+  with a registry in the core that other features add commands to. The lists live in an
+  encrypted local file (`quick.bin`) with rollback protection and a replaceable key, and
+  "Delete all local data" removes it. New fuzz targets: `quick_snippet`, `quick_fuzzy`,
+  `quick_data`.
 - Scheduled messages ("Send later" in the composer, `docs/scheduling-rules.md`): text,
   mentions, the quoted message and up to 10 files are kept encrypted on this computer
   (XChaCha20-Poly1305, own keyring entry, rollback protection, covered by the key rotation and
@@ -413,8 +339,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stop flag, switch per rule, a test over the recent messages, and JSON import and export.
   No regular expressions; the rules file is read strictly and with size limits (fuzz target
   `rules_json`).
-
-
 - Local translation and summary (EXPERIMENTAL, off by default, forced off by the policy,
   `docs/ai.md`). Translation of single messages by the program `bergamot` (not part of
   Whinchat; the settings page says when it is not installed), run by a new sandboxed helper
@@ -436,16 +360,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `whinchat-translate`; fuzz targets `ai_registry`, `ai_summary_json`, `ai_endpoint`,
   `ai_settings`, `translate_frame`.
 
+#### Interface and help
+
+- Setup assistant on the first start of a new profile: language, look, privacy (it only shows the switches that exist and changes none by itself; nothing that sends data is turned on), the first account (the normal sign-in) and notifications. Every step and the whole assistant can be skipped, Back works, Esc skips it; it is never shown for a profile that has an account or a settings file. `firstStartDone` is kept in the settings file (a file without the key counts as done; the settings export does not carry it) and Settings > General has "Run the setup again". `--demo --view wizard[:step]` shows it; plain `--demo` does not.
+- Plain error messages: one shared notice (`ProblemNotice`) with a message in plain words, the next step to take and a folded "Details" (code, step and version only, never a secret or a message). Used for sign-in, a failed send, the offline banner, the stopped-backend notice and, new, a settings or account file that cannot be written (`error-storage`). The places not moved yet are listed in `docs/gui-contract.md`.
+- In-app help (F1, the question mark in the left bar, Settings > General): start tips, the shortcut list, what the padlock levels of messages and of calls mean, and "What's new" built into the program (`crates/whinchat-gui/data/whatsnew.md`, English). Works offline. F1 is reserved: it cannot be chosen as a panic key or push-to-talk key.
+- `docs/manual.md`: the user manual.
+
+#### Organisations, network and plugins
+
+- **Organisation policy.** Files in `/etc/whinchat/policy.d/*.toml` (Flatpak:
+  the host's `/etc` when given to the sandbox) can fix settings, allow only some
+  backends and servers, require quantum-safe connections, limit how long the
+  cache keeps messages, forbid plugins, crash reports, local AI and OpenPGP key
+  lookups, and force the update check on or off. A policy only restricts; files
+  that are not root-owned, are writable by others, are links or are invalid are
+  ignored with a warning (`strict_on_error` refuses new accounts instead). The
+  new Policy page in Settings shows what is fixed and by which file; fixed
+  controls are disabled with "Managed by your organisation". See
+  [docs/enterprise.md](docs/enterprise.md).
+- **Own certificate authorities and proxy.** Settings, Network adds root
+  certificates (to the system's, checks stay on) and an HTTP(S) proxy over
+  `CONNECT` with an optional login (only for an `https://` proxy, kept in the
+  keyring) and a `NO_PROXY` list; the environment is the default. TLS stays end
+  to end and the backend sandboxes allow exactly the proxy's port. The security
+  details show them.
+- **Support bundle.** Settings, Support writes a `.tar.gz` with versions, system
+  facts, a fixed list of settings, the policy summary, process states and
+  scrubbed log tails, but no messages, tokens or keys, and host names only when
+  asked. It is never uploaded.
+- Fuzz targets `policy_parse` and `net_settings`.
+- **Plugins, link previews and model downloads now go through the proxy.** They used
+  to connect directly because the SSRF protection (resolve, check, pin the address)
+  cannot work when a proxy resolves the name. One shared function
+  (`whinchat_plugin_net::Egress::connect`) now decides per connection: no proxy applies:
+  as before (pinned, public addresses only); a proxy applies: the name is checked in
+  front (no address in any spelling, no `localhost`/`.local`/`.internal`/... names, no
+  address spelled into a name, `https` on 443, no login), on every redirect hop too, and
+  the proxy resolves it. A broken proxy setting, or a policy that requires a proxy while
+  none applies, refuses the connection; a proxy that fails fails the request; there is
+  never a fallback to a direct connection. The plugins' host lists, the link preview caps
+  and the model checksums are unchanged. New policy keys `require_proxy` and
+  `[network] deny_hosts` (restrictions only). Settings, Network shows for each path whether
+  it goes through the proxy, direct, is refused or is a local server. The residual risk
+  (the proxy resolves names) is described in `docs/enterprise.md`, "Proxy and SSRF".
+  Telegram: `whinchat-host` hands the proxy decision (`NetConf::transport_proxy`) to TDLib; a
+  policy `require_proxy` without a proxy keeps Telegram accounts from connecting. Fuzz target `proxy_route`.
+- Plugin `http_get` now has a real provider, in the interface process (new crate
+  `whinchat-plugin-net`): only the hosts the user granted (one spelling: case, IDNA and one
+  trailing dot are normalised), name lookup by the application with **every** resolved address
+  checked (private, loopback, link-local, unique-local, CGNAT, multicast, reserved,
+  documentation and benchmarking ranges, and IPv4-mapped, 6to4 and NAT64 forms of those; one
+  blocked address in the answer refuses the request) and the connection pinned to the checked
+  addresses, so DNS rebinding cannot redirect it. Redirects are followed (at most 3) only to
+  hosts that are on the list too, over https, and the lookup and checks run again for every
+  hop; no cookies, credentials or referrer. Answers: 200 only, 16 KiB of headers, no
+  compression (refused), 128 KiB of body at most (reading stops at the limit and the call
+  fails), 10 s in all; 30 requests a minute and 2 under way per plugin. Every request is a line
+  of the connection log (host and sizes, feature `plugins:<name>`). The permission dialog says
+  that redirects, addresses inside the user's network and credentials are never involved.
+  Fuzz target `plugin_net`.
+
+#### Tests, tools and build
+
+- Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
+  conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
+  of the offscreen demo at scale, `WHINCHAT_DEMO_SCALE`) and `tools/soak-demo.sh` (a long run with
+  samples of memory, file handles and threads, and a verdict on steady growth). All use their own
+  folders and never the real profile. Automated fault tests for a full or refusing disk, a damaged
+  cache folder and the interface's reaction to both.
+- A test runs the real `Main.qml` offscreen with the demo backend (`--demo --ui-report`) and checks what is visible and has state at the three demo levels, in the second window and under every dialog (`docs/gui-contract.md`).
+- `--demo --screenshot` has `--chat <account>:<id>` and `--draft <text>` and many more views (format bar, poll dialog, pins, thread, "@ me", search filters, mute list, voice message and recording, gallery and viewer, conversation menu), for demo pictures.
+- CI on other distributions: `.github/workflows/distros.yml` builds and tests the workspace
+  and runs the QML tests on Ubuntu 24.04, Debian 13 and the current Fedora in containers
+  (`scripts/ci-distro.sh`, the same script runs in rootless podman). Skipped tests are
+  listed as warnings and in the job summary. Reports only; `ci.yml` and its required checks
+  are unchanged. Overview of all workflows: `docs/ci.md`.
+- `scripts/flatpak-lint.sh` runs `flatpak-builder-lint`, `appstreamcli` and
+  `desktop-file-validate` on the Flatpak manifest and the metadata (also a warn-only CI job
+  and a step of `scripts/package-check.sh`). The metainfo gained `vcs-browser` and keywords,
+  and says that the app wants an internet connection.
+- CycloneDX SBOM per shipped binary: `scripts/make-sbom.sh` (cargo-cyclonedx pinned, output
+  deterministic, an archive added to `SHA256SUMS`), and the workflow
+  `.github/workflows/release-artifacts.yml` that builds tarball and SBOM on a tag or on demand
+  and keeps them as a workflow artifact. It signs and publishes nothing: the owner signs
+  (`docs/releasing.md`). `scripts/check-release-ready.sh` warns if the SBOM script is missing.
+- Reproducible-build check: `scripts/repro-check.sh` builds the release binaries twice in
+  different directories and compares them; `.github/workflows/reproducible.yml` runs it
+  weekly and on `main`/`dev` as a warning that never blocks.
+
 ### Fixed
 
 - Calls: a `turns:` TURN server listed after a `turn:?transport=tcp` one was never used (only two
   allocations were gathered: UDP and the first stream). The pump now allocates once per way (UDP,
   TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
-- Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
-- A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
-
-- Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.
-
 - Calls, bug hunt: a blocked account (insecure connection, policy) no longer places, answers or
   rings a call; "Delete all local data" ends running calls and wipes the call log and
   `devices.json`; signing an account out forgets its call-log lines; Matrix honors the "Calls"
@@ -458,6 +466,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   microphone and the camera is refused by the core where the policy forbids calls or video, and
   ends when the window is hidden; sound captured before a microphone is opened is dropped; a
   device that reports a sample rate below 4 kHz is refused.
+- The microphone no longer drops the rest of a chunk that ends inside a sample frame.
+- Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
+- A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
+- Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.
 - Performance and stability (see `docs/performance.md`): a conversation that moves up the list
   because of a new message no longer resets the whole list model (rows that move are removed and
   inserted, the list keeps its scroll position and selection, and a long message list is rebuilt
@@ -497,8 +509,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   marks settings it makes less private; Telegram gets an IPv6 proxy host without brackets.
 - Applying an import reports `write` when the settings file or the account store cannot be
   written (nothing is applied, the way back is kept), instead of "applied".
-- The microphone no longer drops the rest of a chunk that ends inside a sample frame.
-
 - Review fixes for the conversation, comfort and window features: "Delete all local data"
   also forgets the seen marks of the "@ me" list in memory, so they are not written back; polls,
   threads and pins work in chats in windows of their own; a message dated far in the future no
@@ -530,10 +540,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   locked again with the key's passphrase in the iterated form GnuPG 2.4 imports (the dialog asks
   for that passphrase). Every unlock bounds the Argon2 work (at most 256 MiB); a secret key asking
   for more is refused at import. `docs/keys-and-trust.md`, "Secret key protection".
-
 - The URL check of `http_get` accepts one trailing dot and any capitalisation of a listed
   host and requests the one normalised spelling.
-
 - On the first start after the update, the files of existing Talk, Matrix and Telegram
   accounts are moved to the new layout, before any host starts. Before it moves anything it
   copies the old layout to `<backend>.pre-migration-<n>` next to it (owner-only; kept, the
@@ -542,7 +550,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error rolls back and leaves your data untouched. The files of Telegram uploads by path
   (`staging`) now lie in the profile's own folder, where the host can read them.
   Going back to an older version needs the copy (`docs/data-layout.md`).
-
 - The cache no longer checks the retention once a day but every minute, and compacts the files
   when messages expired.
 
@@ -557,7 +564,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multicast and cloud metadata addresses are refused in both directions. The media process can no
   longer map executable memory once its sandbox is on (W^X in its seccomp filter), and data
   channels (`m=application`) of a peer are rejected in the answer instead of being negotiated.
-
 - Lock and panic lock stop the microphone, the camera and the media process locally at once
   (under 200 ms, tested with a backend that does not answer); hang-ups and refusals go to the
   server in the background with a 20 s bound and never hold up the calls' actor (review F4).
@@ -567,7 +573,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A voice recording pauses (microphone off, recording kept) when its window is minimised or
   hidden, its pane shows another conversation, or the screen locks; "Resume" opens the
   microphone again. A started recording is no longer dropped without a click (review F9).
-
 - A poll is no longer sent in a conversation that is set to OpenPGP (its question and answers
   would have gone out as plain text); like a file, it is refused with a reason.
 - Restoring a key backup or importing a secret key that the key list already holds merges it
@@ -579,16 +584,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update that adds a name) is a key change now: it waits for the decision instead of being merged.
 - Names in keys and in key-comparison codes lose direction marks and zero-width characters (a
   name could read as another one); a code with such a name is refused.
-- Importing an encrypted settings file accepts a scrypt work factor of at most 2^20 (1 GiB), not
-  2^22 (4 GiB): a hostile `.age` file could make the program allocate gigabytes before the
-  passphrase was checked. Export stays at 2^18, as `age` itself writes.
-- A voice recording stops when the window is hidden to the tray (main and chat windows), when the
-  screen locks, and when the conversation or account changes.
+- Importing an encrypted settings file or key backup reads the scrypt work factor first and
+  accepts at most 2^20 (1 GiB), 2^19 and 2^20 only after the person agrees, not 2^22 (4 GiB) as
+  before: a hostile `.age` file could make the program allocate gigabytes before the passphrase
+  was checked (see Changed for the new export factor).
 - The import preview marks an account change that makes it less private (read receipts, typing
   indicator, features switched back on, status sync) with a warning, and shows the names of
   unknown entries without bidi, zero-width and control characters.
 - The import refuses a FIFO or a device as the file (no wait for a writer).
-
 - **PGP key lookup, crash report upload and update check now follow the network settings
   and the policy.** The key lookup and the crash report upload used their own HTTP clients and
   ignored a manual proxy, a broken proxy setting, `require_proxy` and `deny_hosts` (with "No
@@ -624,7 +627,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names of sign-in providers do now).
 - The sign-in page link only opens `http`, `https` and `mailto` addresses. The policy's
   `deny_hosts` and `require_proxy` are set before the link previews and plugins can connect.
-
 - Talk, Matrix and Telegram now keep one folder per profile (`<backend>/<profile>/`, see
   `docs/data-layout.md`) and the sandbox of a host gets exactly its own folder. Before,
   the host of every profile could read and write one folder shared by all profiles of its
@@ -636,7 +638,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   backends). The one-shot listing of profiles has no write or file right any more. The
   sandbox also stops making `profiles/<profile>` for the other backends (which showed up
   as an empty account of the corporate backend).
-
 - Plugin folder: files are opened without a race (`O_NOFOLLOW`, `O_NONBLOCK`, `openat`
   relative to an opened folder descriptor) and checked on the opened descriptor (regular
   file, one link, owned by you, not writable by group or others, size). A FIFO, link,
@@ -655,7 +656,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text/profile/animation chunks of a PNG dropped before decoding, the picture is made small
   before it is converted). Frames: the nested lists of one frame are bounded to 20 000
   elements together, so a 4 MiB frame cannot grow to about 100 MiB in memory.
-
 - `deny.toml` ignores `RUSTSEC-2023-0071` and `RUSTSEC-2026-0387` (RustCrypto `rsa` and
   `crypto-bigint`, pulled in by Sequoia's pure-Rust back end), with the reason: no RSA or NIST secret
   key is ever used by the program. The two Sequoia crates are allowed under their LGPL-2.0-or-later
