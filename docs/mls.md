@@ -15,8 +15,12 @@ externally audited" wherever the feature shows up, and so should you when you re
   reads its database or its backups, an administrator of the server) stores and forwards only
   ciphertext. It cannot read the text and cannot change it without the change being noticed:
   a changed message does not decrypt and is shown as damaged.
-- **Forward secrecy.** Each message has its own key, derived in a ratchet and deleted after use.
-  Whoever steals the state of a device later cannot read messages it had already read.
+- **Forward secrecy of the keys.** Each message has its own key, derived in a ratchet and deleted
+  after use (the secrets of the last 3 epochs are kept for late messages). Whoever steals the state
+  of a device later cannot decrypt old ciphertexts with it. It does **not** hide the history this
+  installation already shows: the plaintexts of the last 2000 messages of each conversation are
+  kept, sealed, in the state file (see "Storage"), and whoever has that file and its keyring key
+  reads them, as with any message history on the computer.
 - **Recovery after a compromise.** The two sides renew their keys in turns (an MLS commit, see
   "Key renewal"). After a renewal an attacker who had copied the old state cannot read new messages.
 - **Who wrote a message.** Every message is signed with the sender's MLS identity key; a message
@@ -170,7 +174,7 @@ arrives.
 | A message of the next epoch before its renewal commit | Held back and shown as "waiting for the key renewal", read when the commit arrives. |
 | Lost or deleted renewal commit | After 3 held-back messages, or a message two epochs ahead, the session is **out of step**. |
 | Edited message | An edit made in Whinchat sends a new ciphertext; the service shows the new text, which is read as a new message. A text changed by the service does not decrypt and is shown as damaged. |
-| Deleted message | Nothing to do; the plaintext of a deleted message is dropped from memory with the row. |
+| Deleted message | Nothing to do. Its remembered plaintext stays in the sealed state until it drops out of the last 2000 of the conversation (or "Delete all local data"). |
 | Own messages | MLS cannot decrypt what this installation sent; the plaintext is remembered (sealed) when it is sent and shown for the echo. A message sent from another device shows "sent from another device". |
 
 **Out of step (divergence):** the conversation shows a banner "The encrypted session is out of
