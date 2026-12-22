@@ -56,6 +56,7 @@ mod rules;
 mod sched;
 mod screen;
 mod searchwho;
+mod seclock;
 mod settingsage;
 mod settingsio;
 mod spaces;
@@ -958,8 +959,9 @@ struct Fake {
     people: Mutex<Vec<Person>>,
     /// Held by the first search until opened.
     people_gate: Gate<()>,
-    /// Held by the first `start_call` / `hangup` until opened (a slow or hanging server).
+    /// Held by the first `start_call` / `accept_call` / `hangup` until opened (a slow server).
     start_gate: Gate<()>,
+    accept_gate: Gate<()>,
     hangup_gate: Gate<()>,
     /// The bytes of the attachments by id; every chunk of a download waits `chunk_wait`.
     files: Mutex<HashMap<String, Vec<u8>>>,
@@ -1051,6 +1053,7 @@ impl Fake {
             people: Mutex::new(Vec::new()),
             people_gate: Mutex::new(None),
             start_gate: Mutex::new(None),
+            accept_gate: Mutex::new(None),
             hangup_gate: Mutex::new(None),
             files: Mutex::new(HashMap::new()),
             chunk_wait: Mutex::new(Duration::ZERO),
@@ -1913,6 +1916,7 @@ impl Backend for Fake {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.log(format!("accept_call {call} {kind:?}"));
+            self.wait_at(&self.accept_gate).await;
             match *self.call_error.lock().unwrap() {
                 Some(k) => Err(Error::new(k, "x")),
                 None => Ok(()),
