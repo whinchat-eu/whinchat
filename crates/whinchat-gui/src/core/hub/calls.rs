@@ -34,6 +34,7 @@ use whinchat_protocol::{
 
 use super::calls_net::{NetMsg, Pump};
 
+mod mix;
 mod share;
 use super::{Inner, lock};
 use crate::core::calls::{
@@ -187,6 +188,8 @@ struct Actor {
     ticker: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Counts the starts of the media process: the end of an older one changes nothing.
     media_gen: u64,
+    /// The voices of each call, mixed for the one speaker.
+    mixers: HashMap<CallKey, mix::Mixer>,
 }
 
 impl Inner {
@@ -216,6 +219,7 @@ impl Inner {
             next_epoch: 1,
             ticker: None,
             media_gen: 0,
+            mixers: HashMap::new(),
         };
         let ticks = self.calls.tx.clone();
         self.spawn(async move {
@@ -1391,7 +1395,16 @@ impl Actor {
                 // The sound of the other side goes to the speaker; only the newest picture is
                 // kept, for the call view.
                 match frame.data {
-                    FrameData::Audio { pcm } => inner.calls.devices.play(&pcm),
+                    FrameData::Audio { pcm } => {
+                        let ready = self
+                            .mixers
+                            .entry((key.clone(), call.clone()))
+                            .or_default()
+                            .push(session, &pcm);
+                        if !ready.is_empty() {
+                            inner.calls.devices.play(&ready);
+                        }
+                    }
                     FrameData::Video {
                         width,
                         height,
@@ -1616,6 +1629,9 @@ impl Actor {
             return;
         }
         if let Some(session) = self.routes.remove(&(ck.clone(), peer.to_string())) {
+            if let Some(m) = self.mixers.get_mut(ck) {
+                m.forget(session);
+            }
             self.back.remove(&session);
             self.offered.remove(&session);
             self.ice_down.remove(&session);
@@ -1757,6 +1773,7 @@ impl Actor {
         let ck = (key.to_string(), call.clone());
         self.epochs.remove(&ck);
         self.pending.remove(&ck);
+        self.mixers.remove(&ck);
         lock(&inner.calls.frames).remove(&(key.to_string(), call.0.clone()));
         inner.notify_withdraw(&format!("call-{}", call.0));
         self.media_servers.remove(&ck);
