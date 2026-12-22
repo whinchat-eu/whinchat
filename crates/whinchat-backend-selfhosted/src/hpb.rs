@@ -389,6 +389,7 @@ pub(crate) async fn enter(
         flags: HashMap::new(),
         peers: BTreeSet::new(),
         sids: HashMap::new(),
+        mids: HashMap::new(),
         asked: HashMap::new(),
         queued: Vec::new(),
         accepted: false,
@@ -426,6 +427,8 @@ struct Driver {
     peers: BTreeSet<String>,
     /// The connection id of each session's offer (`""` is ours).
     sids: HashMap<String, String>,
+    /// The first media section of each connection's SDP (what its candidates name).
+    mids: HashMap<String, String>,
     /// Participants whose offer was asked for and has not come yet.
     asked: HashMap<String, Instant>,
     /// Signals of the published session held back until the other side of a one-to-one call
@@ -528,6 +531,7 @@ impl Driver {
         for p in gone {
             self.peers.remove(&p);
             self.sids.remove(&p);
+            self.mids.remove(&p);
             self.asked.remove(&p);
             self.emit(CallEvent::PeerLeft {
                 call: self.call.clone(),
@@ -594,7 +598,11 @@ impl Driver {
             .or_insert_with(|| callwire::new_sid(Inner::next_nonce()))
             .clone();
         let to = self.own_sig.clone();
-        match callwire::message_data(&to, &sid, signal) {
+        if let Some(m) = callwire::first_mid(signal) {
+            self.mids.insert(String::new(), m);
+        }
+        let mid = self.mids.get("").cloned();
+        match callwire::message_data(&to, &sid, signal, mid.as_deref()) {
             Some(data) => self.send_data(ws, &to, &data).await,
             None => Ok(()),
         }
@@ -617,7 +625,15 @@ impl Driver {
             .cloned()
             .filter(|_| self.peers.contains(&peer))
         {
-            match callwire::message_data(&peer, &sid, &signal) {
+            if let Some(m) = callwire::first_mid(&signal) {
+                self.mids.insert(peer.clone(), m);
+            }
+            match callwire::message_data(
+                &peer,
+                &sid,
+                &signal,
+                self.mids.get(&peer).map(String::as_str),
+            ) {
                 Some(data) => self.send_data(ws, &peer, &data).await,
                 None => Ok(()),
             }

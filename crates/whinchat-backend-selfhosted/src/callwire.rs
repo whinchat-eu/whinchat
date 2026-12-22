@@ -402,20 +402,36 @@ pub fn parse_pull(body: &[u8]) -> Result<Vec<Pulled>> {
 
 // ---------------------------------------------------------------- what is sent
 
-/// The `data` of a signaling message that carries `signal` from this session to `to`.
+/// The first `a=mid:` of an offer or answer: the media section whose transport the whole bundle
+/// uses, which every trickled candidate must name.
 #[must_use]
-pub fn message_data(to: &str, sid: &str, signal: &CallSignal) -> Option<Value> {
+pub fn first_mid(signal: &CallSignal) -> Option<String> {
+    let (CallSignal::Offer(sdp) | CallSignal::Answer(sdp)) = signal else {
+        return None;
+    };
+    sdp.lines()
+        .find_map(|l| l.trim_end().strip_prefix("a=mid:"))
+        .filter(|m| !m.is_empty() && m.len() <= 32 && m.bytes().all(|b| b.is_ascii_graphic()))
+        .map(str::to_string)
+}
+
+/// The `data` of a signaling message that carries `signal` from this session to `to`. `mid`: the
+/// first media section of the connection's SDP ([`first_mid`]); a peer that bundles drops a
+/// candidate that names another one (Janus does, and so does a browser).
+#[must_use]
+pub fn message_data(to: &str, sid: &str, signal: &CallSignal, mid: Option<&str>) -> Option<Value> {
     let mut data = json!({ "to": to, "sid": sid, "roomType": "video" });
+    let mid = mid.unwrap_or("0");
     let (kind, payload) = match signal {
         CallSignal::Offer(sdp) => ("offer", json!({ "type": "offer", "sdp": sdp })),
         CallSignal::Answer(sdp) => ("answer", json!({ "type": "answer", "sdp": sdp })),
         CallSignal::Candidate(c) => (
             "candidate",
-            json!({ "candidate": { "candidate": c, "sdpMLineIndex": 0, "sdpMid": "0" } }),
+            json!({ "candidate": { "candidate": c, "sdpMLineIndex": 0, "sdpMid": mid } }),
         ),
         CallSignal::EndOfCandidates => (
             "candidate",
-            json!({ "candidate": { "candidate": "", "sdpMLineIndex": 0, "sdpMid": "0" } }),
+            json!({ "candidate": { "candidate": "", "sdpMLineIndex": 0, "sdpMid": mid } }),
         ),
         _ => return None,
     };
@@ -632,6 +648,27 @@ mod tests {
     }
 
     #[test]
+    fn a_candidate_names_the_first_media_section_of_its_connection() {
+        let offer = CallSignal::Offer("v=0\r\na=group:BUNDLE a1b v2c\r\nm=audio 9 x\r\na=mid:a1b\r\nm=video 9 x\r\na=mid:v2c\r\n".into());
+        let mid = first_mid(&offer);
+        assert_eq!(mid.as_deref(), Some("a1b"));
+        assert_eq!(
+            first_mid(&CallSignal::Candidate("candidate:1".into())),
+            None
+        );
+        assert_eq!(
+            first_mid(&CallSignal::Answer("v=0\r\na=mid:\r\n".into())),
+            None
+        );
+        let cand = CallSignal::Candidate("candidate:1 1 udp 1 192.0.2.1 9 typ host".into());
+        let data = message_data("peer", "sid1", &cand, mid.as_deref()).unwrap();
+        assert_eq!(data["payload"]["candidate"]["sdpMid"], "a1b");
+        assert_eq!(data["payload"]["candidate"]["sdpMLineIndex"], 0);
+        let data = message_data("peer", "sid1", &CallSignal::EndOfCandidates, None).unwrap();
+        assert_eq!(data["payload"]["candidate"]["sdpMid"], "0");
+    }
+
+    #[test]
     fn what_is_sent_reads_back() {
         for signal in [
             CallSignal::Offer("v=0\r\n".into()),
@@ -639,7 +676,7 @@ mod tests {
             CallSignal::Candidate("candidate:1 1 UDP 1 192.0.2.1 9 typ host".into()),
             CallSignal::EndOfCandidates,
         ] {
-            let mut data = message_data("peer", "sid1", &signal).unwrap();
+            let mut data = message_data("peer", "sid1", &signal, None).unwrap();
             data["from"] = json!("me");
             let back = parse_message(&data, None).unwrap();
             assert_eq!((back.to.as_str(), back.sid.as_str()), ("peer", "sid1"));

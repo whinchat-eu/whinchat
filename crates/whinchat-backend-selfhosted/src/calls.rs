@@ -501,6 +501,7 @@ impl Inner {
                 generation,
                 remote: None,
                 sid: None,
+                mid: None,
                 queued: Vec::new(),
                 roster,
                 accepted: false,
@@ -720,6 +721,8 @@ struct Driver {
     /// The other side's session, once it is in the call.
     remote: Option<String>,
     sid: Option<String>,
+    /// The first media section of the connection's offer (what candidates name).
+    mid: Option<String>,
     /// Signals held back until `remote` is known.
     queued: Vec<CallSignal>,
     roster: Vec<Participant>,
@@ -909,7 +912,10 @@ impl Driver {
             .sid
             .get_or_insert_with(|| callwire::new_sid(Inner::next_nonce()))
             .clone();
-        let Some(data) = callwire::message_data(&to, &sid, signal) else {
+        if let Some(m) = callwire::first_mid(signal) {
+            self.mid = Some(m);
+        }
+        let Some(data) = callwire::message_data(&to, &sid, signal, self.mid.as_deref()) else {
             return false;
         };
         let body = callwire::internal_body(&self.own, &data);
