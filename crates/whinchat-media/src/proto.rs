@@ -97,14 +97,62 @@ pub enum Track {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub enum FrameData {
     /// Mono PCM, signed 16 bit little endian, [`AUDIO_RATE`]; 10, 20, 40 or 60 ms.
-    Audio { pcm: Vec<u8> },
+    Audio {
+        #[serde(with = "bytes")]
+        pcm: Vec<u8>,
+    },
     /// Planar YUV 4:2:0 (I420): `width * height` luma bytes, then two planes of a quarter size.
     /// Width and height are even.
     Video {
         width: u16,
         height: u16,
+        #[serde(with = "bytes")]
         i420: Vec<u8>,
     },
+}
+
+/// The media as one block of bytes rather than a sequence of single bytes. In postcard both are
+/// the same on the pipe (a length, then the bytes), so nothing changes for the other side; the
+/// block is copied in one go, where a sequence costs a call for every byte (a picture of the
+/// screen has millions).
+mod bytes {
+    use serde::de::{Deserializer, Error, SeqAccess, Visitor};
+    use serde::ser::Serializer;
+
+    pub fn serialize<S: Serializer>(v: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(v)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        d.deserialize_byte_buf(Bytes)
+    }
+
+    struct Bytes;
+
+    impl<'de> Visitor<'de> for Bytes {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("bytes")
+        }
+
+        fn visit_bytes<E: Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+            Ok(v.to_vec())
+        }
+
+        fn visit_byte_buf<E: Error>(self, v: Vec<u8>) -> Result<Vec<u8>, E> {
+            Ok(v)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
+            // Bounded by what the deserializer was given: no capacity from the length prefix.
+            let mut out = Vec::new();
+            while let Some(b) = seq.next_element::<u8>()? {
+                out.push(b);
+            }
+            Ok(out)
+        }
+    }
 }
 
 impl std::fmt::Debug for FrameData {
@@ -614,6 +662,42 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The media fields go over the pipe exactly as a plain `Vec<u8>` did: a process of the last
+    /// build and one of this build understand each other.
+    #[test]
+    fn media_bytes_are_the_same_on_the_pipe_as_a_sequence() {
+        #[derive(Serialize, Deserialize)]
+        enum OldData {
+            Audio {
+                pcm: Vec<u8>,
+            },
+            Video {
+                width: u16,
+                height: u16,
+                i420: Vec<u8>,
+            },
+        }
+        let i420: Vec<u8> = (0..(320 * 180 * 3 / 2)).map(|i| (i % 251) as u8).collect();
+        let new = FrameData::Video {
+            width: 320,
+            height: 180,
+            i420: i420.clone(),
+        };
+        let old = OldData::Video {
+            width: 320,
+            height: 180,
+            i420,
+        };
+        let bytes = postcard::to_stdvec(&new).unwrap();
+        assert_eq!(bytes, postcard::to_stdvec(&old).unwrap());
+        assert_eq!(postcard::from_bytes::<FrameData>(&bytes).unwrap(), new);
+        let pcm = OldData::Audio { pcm: vec![1, 2, 3] };
+        let back: FrameData = postcard::from_bytes(&postcard::to_stdvec(&pcm).unwrap()).unwrap();
+        assert_eq!(back, FrameData::Audio { pcm: vec![1, 2, 3] });
+        // A length prefix larger than what follows is refused, not allocated.
+        assert!(postcard::from_bytes::<FrameData>(&[0, 0xff, 0xff, 0xff, 0x0f, 1]).is_err());
+    }
 
     fn video(w: u16, h: u16, len: usize) -> MediaFrame {
         MediaFrame {

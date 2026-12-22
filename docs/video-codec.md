@@ -74,7 +74,7 @@ A frame from the network is dropped, and counted, before the decoder sees it whe
   1080 × 1920 is allowed;
 * it is not a keyframe and no keyframe was decoded yet, or the stream had a gap (then a keyframe
   is asked for with PLI, at most every 300 ms, and the frames until it are dropped);
-* more than 60 frames a second arrive (a token bucket, burst of ten).
+* more than 30 frames a second arrive (a token bucket, burst of ten).
 
 Frames we send are refused above 1280 × 720 for the camera and 1920 × 1080 for the screen
 (`MAX_CAMERA_*`, `MAX_SCREEN_*`), and are sent at most 30 times a second.

@@ -30,8 +30,10 @@ pub const MAX_SCREEN_WIDTH: u32 = 1920;
 pub const MAX_SCREEN_HEIGHT: u32 = 1080;
 /// What audio is given before video gets anything (Opus at its highest step plus headers).
 pub const AUDIO_RESERVE_BPS: u64 = 48_000;
-/// Below this much for video, no video is sent at all: video drops first, audio goes on.
-pub const MIN_VIDEO_BPS: u32 = 60_000;
+/// Below this much for video, no video is sent at all: video drops first, audio goes on. Kept
+/// low (libwebrtc's floor): a small picture keeps the video track busy, and a busy track is what
+/// lets the estimate see that the link can carry more again.
+pub const MIN_VIDEO_BPS: u32 = 30_000;
 /// The most bits a second video may use, camera and screen.
 pub const MAX_CAMERA_BPS: u32 = 1_500_000;
 pub const MAX_SCREEN_BPS: u32 = 2_500_000;

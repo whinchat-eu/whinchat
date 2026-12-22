@@ -104,7 +104,10 @@ Costs of the choice, accepted knowingly:
 
 Framing: `u32` big-endian length, then a `postcard` body. The length is checked against
 `MAX_FRAME_BYTES` (largest video frame plus 64 KiB) **before** any buffer is allocated; trailing
-bytes after a message are refused. The process says `Event::Ready { protocol, sandbox }` first; a
+bytes after a message are refused. The sound and the pictures (`pcm`, `i420`) are written as one
+block of bytes, not as a sequence of single bytes; in postcard both look the same on the pipe, so
+this is no change of the protocol, but a picture is copied in one go (in a debug build 0.6 ms
+rather than 10 ms to write and read a 320 × 180 frame). The process says `Event::Ready { protocol, sandbox }` first; a
 different protocol version or a first message that is not `Ready` ends the session. Every
 command and event has a `validate()` that checks shapes and limits (frame sizes against track and
 format, strings against length and charset, sessions against `MAX_SESSIONS`).
@@ -366,7 +369,7 @@ a real microphone, camera or screen.
   * **Bandwidth.** str0m's TWCC estimate (or a peer's REMB) less 48 kbit/s for audio is the
     video budget (start 300 kbit/s; at most 1.5 Mbit/s camera, 2.5 Mbit/s screen). The encoder
     follows it; when a picture would get fewer than 0.04 bits a pixel at 30 frames a second,
-    it is sent at half, then a quarter of each side; below 60 kbit/s no video is sent at all.
+    it is sent at half, then a quarter of each side; below 30 kbit/s no video is sent at all.
     Audio is never paced and goes first.
   * **Tests** (`tests/loopback.rs`, `tests/process.rs`, unit tests in `video.rs`): pictures both
     ways next to the tone; 600 ms of lost video brings a keyframe and the picture back; a link of

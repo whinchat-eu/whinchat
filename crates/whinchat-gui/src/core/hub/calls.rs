@@ -67,7 +67,7 @@ pub(super) struct CallsHub {
     revision: AtomicI32,
     /// The newest remote picture of each call (the interface draws it; nothing is kept after the
     /// call).
-    frames: Mutex<HashMap<(String, String), Picture>>,
+    frames: Mutex<HashMap<(String, String), Arc<Picture>>>,
     tx: mpsc::UnboundedSender<Work>,
     rx: Mutex<Option<mpsc::UnboundedReceiver<Work>>>,
 }
@@ -343,12 +343,14 @@ impl Inner {
         if self.is_locked() {
             return String::new();
         }
-        let frames = lock(&self.calls.frames);
-        frames
+        // The picture is taken out of the lock first: the media events that bring the next one
+        // never wait for the conversion.
+        let picture = lock(&self.calls.frames)
             .get(&(key.to_string(), call.to_string()))
-            .map_or_else(String::new, |p| {
-                crate::core::callframe::bmp_data_url(p.width, p.height, &p.i420)
-            })
+            .cloned();
+        picture.map_or_else(String::new, |p| {
+            crate::core::callframe::bmp_data_url(p.width, p.height, &p.i420)
+        })
     }
 
     fn calls_changed(&self) {
@@ -1322,11 +1324,11 @@ impl Actor {
                     } if matches!(frame.track, Track::Camera | Track::Screen) => {
                         lock(&inner.calls.frames).insert(
                             (key, call.0),
-                            Picture {
+                            Arc::new(Picture {
                                 width,
                                 height,
                                 i420,
-                            },
+                            }),
                         );
                     }
                     FrameData::Video { .. } => {}

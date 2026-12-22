@@ -1122,6 +1122,47 @@ fn the_video_rate_follows_a_narrow_link_and_the_audio_goes_on() {
     }
 }
 
+/// A link too narrow for any video: the estimate falls below what the video needs and the
+/// sender pauses it, the voice keeps what there is. Once the link is wide again the estimate grows
+/// back without the video's help (str0m probes) and the video returns by itself.
+#[test]
+fn the_video_comes_back_after_a_link_too_narrow_for_it() {
+    let mut h = video_call(59, 320, 240);
+    h.capacity_bps = Some(90_000);
+    h.run(Duration::from_secs(12));
+    for who in 0..2 {
+        let v = h.video(who);
+        assert!(
+            v.budget_bps < whinchat_media::video::MIN_VIDEO_BPS,
+            "side {who}: the estimate fell: {v:?}"
+        );
+    }
+    let tail = &h.sides[1].got[h.sides[1].got.len() - 4 * 48_000..];
+    let ratio = tone_ratio(tail, 440.0);
+    assert!(ratio > 0.8, "the tone on the narrow link is {ratio}");
+    h.capacity_bps = None;
+    let wide = h.now;
+    h.run(Duration::from_secs(15));
+    for who in 0..2 {
+        let v = h.video(who);
+        // Measured: 1.6 and 2.1 Mbit/s after 20 s, 0.3 Mbit/s or more after 4 s.
+        assert!(
+            v.budget_bps > 300_000,
+            "side {who}: the estimate grew again: {v:?}"
+        );
+        assert!(
+            !pictures_since(&h, who, wide).is_empty(),
+            "side {who}: no picture came back"
+        );
+        let late = pictures_since(&h, who, h.now - Duration::from_secs(2));
+        assert!(
+            late.len() > 20,
+            "side {who}: only {} pictures in the last 2 s",
+            late.len()
+        );
+    }
+}
+
 #[test]
 fn the_video_rate_grows_on_a_wide_link() {
     let mut h = video_call(53, 640, 360);

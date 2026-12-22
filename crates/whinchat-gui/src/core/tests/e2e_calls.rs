@@ -875,10 +875,15 @@ async fn a_matrix_video_call_carries_pictures_both_ways_through_the_relay() {
         );
     }
     assert_tones(&tone_both_ways(&r).await);
-    // The pictures keep coming: a new one replaces the one seen above.
-    let first = r.b.h.core.call_frame_url(&r.b.account, &ids.1);
-    within(10, "a newer picture", || {
-        r.b.h.core.call_frame_url(&r.b.account, &ids.1) != first
+    // The pictures keep coming both ways: a new one replaces the one seen above (the test pattern
+    // moves with every frame).
+    let first = (
+        r.a.h.core.call_frame_url(&r.a.account, &ids.0),
+        r.b.h.core.call_frame_url(&r.b.account, &ids.1),
+    );
+    within(10, "a newer picture on both sides", || {
+        r.a.h.core.call_frame_url(&r.a.account, &ids.0) != first.0
+            && r.b.h.core.call_frame_url(&r.b.account, &ids.1) != first.1
     })
     .await;
     r.hang_up().await;

@@ -19,7 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is chosen when the call starts (no renegotiation), the camera goes off and on in the call (the
   peer keeps a black picture), and a shared screen replaces the camera on the video track. A voice
   call shows no camera or share button. The Flatpak has no camera access (no `--device=all`, the
-  camera portal is not built). Fuzz target `media_video`.
+  camera portal is not built). Fuzz target `media_video`. The media pipe writes sound and pictures
+  as one block of bytes (the same bytes on the pipe as before, so no protocol change; a 320 × 180
+  picture costs 0.6 ms instead of 10 ms in a debug build), and debug builds optimise the denoiser
+  and its FFTs, which held up every datagram of a call in the integration test.
 
 - Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
 
