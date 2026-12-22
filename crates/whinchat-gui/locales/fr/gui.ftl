@@ -975,6 +975,7 @@ cache-state-off = cache désactivé
 cache-state-no-keyring = Pas de trousseau du système : le cache est désactivé pour ce compte.
 cache-state-altered = Le cache de ce compte a été modifié sur le disque et n'est pas utilisé.
 cache-state-rolled-back = Le cache de ce compte a été rétabli à un état plus ancien et n'est pas utilisé.
+cache-state-write-failed = Le disque n'a pas accepté le cache de ce compte. Les messages sont affichés et recherchés, mais ne sont plus enregistrés tant que le disque ne fonctionne pas.
 cache-clear-account = Vider le cache
 cache-clear-account-named = Vider le cache de { $account }
 cache-clear-all = Vider tous les caches

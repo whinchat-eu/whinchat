@@ -226,6 +226,28 @@ pub struct AccountStore {
     segment_len: u64,
     seq: u64,
     bytes: u64,
+    /// A write failed half way: the file may end in a piece of a frame (see `repair_tail`).
+    tail_unsure: bool,
+}
+
+/// Faults of the disk for tests: the writes of this thread stop after some bytes, as on a full disk.
+#[cfg(test)]
+pub mod inject {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FULL: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// From now on every append of this thread writes only `part` bytes of its frame and fails
+    /// like a full disk; `None` ends the fault.
+    pub fn full_disk_after(part: Option<usize>) {
+        FULL.with(|f| f.set(part));
+    }
+
+    pub(super) fn part() -> Option<usize> {
+        FULL.with(Cell::get)
+    }
 }
 
 impl AccountStore {
@@ -257,7 +279,15 @@ impl AccountStore {
         let mut last_seq = 0u64;
         let mut tail: Option<(u64, u64, bool)> = None; // id, valid_len, appendable
         let mut bytes_total = 0u64;
-        let mut max_id = 0u64;
+        // Counts every name, also a folder that bears a segment's name: a new segment must not
+        // collide with it.
+        let max_id = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| segment_id(e.file_name().to_str()?))
+            .max()
+            .unwrap_or(0);
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             if e.file_name().to_str().is_some_and(|n| {
                 n.rsplit('.')
@@ -268,7 +298,6 @@ impl AccountStore {
             }
         }
         for (id, path) in Self::segments(dir) {
-            max_id = max_id.max(id);
             let Ok(data) = std::fs::read(&path) else {
                 report.bad_headers += 1;
                 continue;
@@ -318,6 +347,7 @@ impl AccountStore {
             segment_len: 0,
             seq: last_seq,
             bytes: bytes_total,
+            tail_unsure: false,
         };
         match tail {
             Some((id, len, true)) if id == max_id => {
@@ -339,6 +369,7 @@ impl AccountStore {
             segment_len: 0,
             seq: last_seq,
             bytes: 0,
+            tail_unsure: false,
         };
         s.start_segment(1)?;
         Ok(s)
@@ -367,8 +398,27 @@ impl AccountStore {
             .ok_or_else(|| std::io::Error::other("a record could not be sealed"))
     }
 
+    /// After a failed write the file may end in a piece of a frame, and the next frame would
+    /// follow it: the reader takes such a frame for damage and loses what comes after. The piece
+    /// is cut off; when that does not work either, a new segment starts.
+    fn repair_tail(&mut self) -> std::io::Result<()> {
+        let path = self.dir.join(segment_name(self.segment));
+        let cut = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(self.segment_len));
+        if cut.is_err() {
+            self.start_segment(self.segment + 1)?;
+        }
+        self.tail_unsure = false;
+        Ok(())
+    }
+
     /// Appends one record. A new segment starts when this one is full.
     pub fn append(&mut self, rec: &Rec) -> std::io::Result<()> {
+        if self.tail_unsure {
+            self.repair_tail()?;
+        }
         let probe = self.frame(rec, self.seq + 1, self.segment)?;
         if self.segment_len + probe.len() as u64 > SEGMENT_MAX
             && self.segment_len > HEADER_LEN as u64
@@ -377,7 +427,20 @@ impl AccountStore {
         }
         let seq = self.seq + 1;
         let frame = self.frame(rec, seq, self.segment)?;
-        fsutil::append_private(&self.dir.join(segment_name(self.segment)), &frame)?;
+        let path = self.dir.join(segment_name(self.segment));
+        #[cfg(test)]
+        if let Some(part) = inject::part() {
+            let _ = fsutil::append_private(&path, &frame[..part.min(frame.len())]);
+            self.tail_unsure = true;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "injected: the disk is full",
+            ));
+        }
+        if let Err(e) = fsutil::append_private(&path, &frame) {
+            self.tail_unsure = true;
+            return Err(e);
+        }
         self.seq = seq;
         self.segment_len += frame.len() as u64;
         self.bytes += frame.len() as u64;

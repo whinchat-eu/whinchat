@@ -105,7 +105,7 @@ fn restart(dir: &Path, keys: &Arc<MemoryKeyStore>, now: i64) -> (Cache, Duration
     cache.start_loading(move || {
         let _ = tx.send(());
     });
-    rx.recv_timeout(Duration::from_secs(1800))
+    rx.recv_timeout(Duration::from_mins(30))
         .expect("the index is built");
     (cache, created, t0.elapsed())
 }
@@ -126,8 +126,8 @@ fn fill(cache: &Cache, world: &World, page: usize) {
     let mut next = vec![0usize; world.conversation_count()];
     loop {
         let mut any = false;
-        for c in 0..world.conversation_count() {
-            let from = next[c];
+        for (c, slot) in next.iter_mut().enumerate() {
+            let from = *slot;
             if from >= world.messages_in(c) {
                 continue;
             }
@@ -137,7 +137,7 @@ fn fill(cache: &Cache, world: &World, page: usize) {
                 let chunk = world.messages(c, chunk_from, (chunk_from + page).min(to));
                 cache.store_messages(&account_key(world.account_of(c)), &chunk);
             }
-            next[c] = to;
+            *slot = to;
         }
         if !any {
             break;
@@ -371,7 +371,7 @@ fn perf_cache_load() {
         std::thread::sleep(Duration::from_millis(20));
     }
     emit("search_while_building", &spread(times));
-    let _ = rx.recv_timeout(Duration::from_secs(1800));
+    let _ = rx.recv_timeout(Duration::from_mins(30));
     drop(cache);
     let _ = std::fs::remove_dir_all(&dir);
 }

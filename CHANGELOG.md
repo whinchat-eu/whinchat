@@ -36,9 +36,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rules, "@ me" and pin snippets and the search use the text people read, not its Markdown
   source; a poll, a voice note or a bare file is not offered for editing; the settings import
   marks settings it makes less private; Telegram gets an IPv6 proxy host without brackets.
+- Performance and stability (see `docs/performance.md`): a conversation that moves up the list
+  because of a new message no longer resets the whole list model (rows that move are removed and
+  inserted, the list keeps its scroll position and selection, and a long message list is rebuilt
+  about ten times faster, because the plain text of a message is made once); the cache log no
+  longer grows past the index bound (messages dropped by the bound count as dead records and the
+  log is compacted; start-up reads about 40 % less), the cache index is also bounded in bytes
+  (256 MiB), a write that failed halfway no longer leaves a piece of a frame in front of the
+  next one, a disk that refuses the cache folder is shown as `write-failed` and not as a missing
+  keyring, and what the disk missed is written again later; a disk that refuses the account store
+  or the settings file now shows a banner ("could not be saved") instead of failing silently.
 
 ### Added
 
+- Load and soak tools: `tools/perf-cache.sh` (cache, list models and core at 10 accounts, 2,000
+  conversations and 500,000 synthetic messages), `tools/perf-gui.sh` (start-up, memory and idle CPU
+  of the offscreen demo at scale, `WHINCHAT_DEMO_SCALE`) and `tools/soak-demo.sh` (a long run with
+  samples of memory, file handles and threads, and a verdict on steady growth). All use their own
+  folders and never the real profile. Automated fault tests for a full or refusing disk, a damaged
+  cache folder and the interface's reaction to both.
 - Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
   a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call

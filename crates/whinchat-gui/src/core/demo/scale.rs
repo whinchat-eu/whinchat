@@ -159,12 +159,12 @@ mod tests {
 
     #[test]
     fn a_scaled_backend_holds_its_share_of_the_synthetic_world() {
-        let scale = Scale::parse("3:4:10").unwrap();
+        let scale = Scale::parse("3:8:10").unwrap();
         let seed = seed(scale);
         assert_eq!(seed.accounts.len(), 3);
         let b = backend(scale, "demo-scale-1").expect("a scaled profile");
         let data = super::super::lock(&b.shared.data);
-        assert_eq!(data.convs.len(), 4);
+        assert_eq!(data.convs.len(), 8);
         assert!(data.convs.iter().all(|c| !c.messages.is_empty()));
         drop(data);
         assert!(backend(scale, "demo-scale-3").is_none());

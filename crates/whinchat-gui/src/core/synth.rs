@@ -93,6 +93,7 @@ impl Spec {
 }
 
 /// The key of the n-th synthetic account.
+#[cfg(test)]
 pub fn account_key(n: usize) -> String {
     format!("synth:acct{n}")
 }
@@ -141,11 +142,13 @@ impl World {
         }
     }
 
+    #[cfg(test)]
     pub fn conversation_count(&self) -> usize {
         self.counts.len()
     }
 
     /// The account a global conversation number belongs to.
+    #[cfg(test)]
     pub fn account_of(&self, conv: usize) -> usize {
         conv % self.spec.accounts.max(1)
     }
@@ -203,7 +206,7 @@ impl World {
             kind,
             last_activity_ms: Some(newest),
             preview: Some("synthetic preview".to_string()),
-            muted: conv % 11 == 0,
+            muted: conv.is_multiple_of(11),
             unread: u32::try_from(conv % 4).unwrap_or(0),
         }
     }

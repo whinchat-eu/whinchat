@@ -58,6 +58,11 @@ pub fn resolve(text: &str, picked: &[Picked]) -> Vec<Mention> {
 /// What `mentions` stand for in `text`, for editing a sent message: the text of
 /// each range and the id. A range outside the text is dropped.
 pub fn picked_of(text: &str, mentions: &[Mention]) -> Vec<Picked> {
+    // Most messages name nobody: no copy of the text, which a long list of rows would pay for
+    // on every change.
+    if mentions.is_empty() {
+        return Vec::new();
+    }
     let chars: Vec<char> = text.chars().collect();
     mentions
         .iter()

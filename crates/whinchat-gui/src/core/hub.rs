@@ -345,10 +345,20 @@ impl Inner {
                 return;
             }
             let data = inner.read(State::store_data);
-            if data.save(&path).is_err() {
+            let saved = data.save(&path);
+            if saved.is_err() {
                 tracing::warn!("the account store could not be written");
             }
+            inner.note_storage(saved.is_ok());
         });
+    }
+
+    /// Tells the interface that the disk refused what was written, or takes it again. Nothing
+    /// changes (and nobody is notified) while the answer stays the same.
+    fn note_storage(&self, ok: bool) {
+        if self.read(State::storage_failed) == ok {
+            self.update(|s| s.set_storage_failed(!ok));
+        }
     }
 
     fn append_traffic(self: &Arc<Self>, entry: TrafficEntry) {
@@ -363,6 +373,7 @@ impl Inner {
             }
             if traffic::append(&path, &entry).is_err() {
                 tracing::warn!("the traffic log could not be written");
+                inner.note_storage(false);
             }
         });
     }
@@ -399,9 +410,12 @@ impl Inner {
             }
             // Hold the lock while writing, so the last write has the last value.
             let saved = lock(&inner.saved);
-            if saved.save(&path).is_err() {
+            let written = saved.save(&path);
+            drop(saved);
+            if written.is_err() {
                 tracing::warn!("the settings file could not be written");
             }
+            inner.note_storage(written.is_ok());
         });
     }
 

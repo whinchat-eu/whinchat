@@ -11,6 +11,8 @@
 
 mod crypto;
 #[cfg(test)]
+mod fault_tests;
+#[cfg(test)]
 mod filter_tests;
 mod filters;
 mod index;
@@ -60,6 +62,10 @@ pub const DEFAULT_MAX_INDEXED: usize = 200_000;
 const CHECKPOINT_EVERY: usize = 256;
 /// How long an account waits before it asks a missing keyring again.
 const KEYRING_RETRY_MS: i64 = 5 * 60 * 1000;
+/// How long an account waits before it tries a disk that failed again.
+const DISK_RETRY_MS: i64 = 60 * 1000;
+/// How often the log is written again from memory after a write failed (what was lost comes back).
+const HEAL_RETRY_MS: i64 = 60 * 1000;
 /// Messages per record.
 const PAGE: usize = 100;
 
@@ -106,7 +112,7 @@ struct SettingsFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountView {
     pub retention: Retention,
-    /// `ok`, `off`, `no-keyring`, `altered`, `rolled-back`.
+    /// `ok`, `off`, `no-keyring`, `write-failed`, `altered`, `rolled-back`.
     pub state: &'static str,
     pub bytes: u64,
     pub messages: usize,
@@ -122,6 +128,18 @@ struct Acct {
     checkpointed_seq: u64,
     altered: bool,
     rolled_back: bool,
+    /// A write failed (a full or unwritable disk): what is in memory is not all on the disk.
+    write_failed: bool,
+    /// The earliest time of the next try to write the whole log again.
+    heal_at: i64,
+}
+
+/// Why an account could not be opened.
+enum OpenFail {
+    /// The keyring did not answer.
+    Keyring,
+    /// The folder or the files could not be read or written.
+    Disk,
 }
 
 enum Slot {
@@ -130,6 +148,8 @@ enum Slot {
     Ready(Box<Acct>),
     /// The keyring did not answer; ask again after this time.
     NoKeyring(i64),
+    /// The disk did not take the folder or the files; try again after this time.
+    DiskFailed(i64),
 }
 
 struct Entry {
@@ -279,18 +299,23 @@ impl Cache {
         let now = self.now();
         match entry.slot {
             Slot::Ready(_) => {}
-            Slot::NoKeyring(retry) if now < retry => return None,
+            Slot::NoKeyring(retry) | Slot::DiskFailed(retry) if now < retry => return None,
             _ => {
                 let dir = self.dir_of(account)?;
                 let exists = dir.is_dir();
                 if !exists && !create {
                     return None;
                 }
-                if let Ok(acct) = self.open_account(account, &dir, exists) {
-                    entry.slot = Slot::Ready(Box::new(acct));
-                } else {
-                    entry.slot = Slot::NoKeyring(now + KEYRING_RETRY_MS);
-                    return None;
+                match self.open_account(account, &dir, exists) {
+                    Ok(acct) => entry.slot = Slot::Ready(Box::new(acct)),
+                    Err(OpenFail::Keyring) => {
+                        entry.slot = Slot::NoKeyring(now + KEYRING_RETRY_MS);
+                        return None;
+                    }
+                    Err(OpenFail::Disk) => {
+                        entry.slot = Slot::DiskFailed(now + DISK_RETRY_MS);
+                        return None;
+                    }
                 }
             }
         }
@@ -301,9 +326,9 @@ impl Cache {
     }
 
     /// `Err` when the keyring cannot be used.
-    fn open_account(&self, account: &str, dir: &Path, exists: bool) -> Result<Acct, ()> {
+    fn open_account(&self, account: &str, dir: &Path, exists: bool) -> Result<Acct, OpenFail> {
         let keys = &self.0.cfg.keys;
-        let found = keys.load(account).map_err(|_| ())?;
+        let found = keys.load(account).map_err(|_| OpenFail::Keyring)?;
         if let Some(rec) = found
             && exists
         {
@@ -312,7 +337,7 @@ impl Cache {
             let (mut store, report) = AccountStore::open(dir, account, rec.key.clone(), &mut |r| {
                 self.apply(account, r, &mut convs, &mut dead);
             })
-            .map_err(|_| ())?;
+            .map_err(|_| OpenFail::Disk)?;
             if report.good == 0 && report.bad > 0 {
                 // Nothing opens under this key: the data is useless. It is a cache: start over.
                 self.index_write().remove_account(account);
@@ -339,6 +364,8 @@ impl Cache {
                 appended: 0,
                 altered: report.altered(),
                 rolled_back,
+                write_failed: false,
+                heal_at: 0,
             });
         }
         // No key, or no data: whatever data exists cannot be read any more.
@@ -346,7 +373,7 @@ impl Cache {
             self.index_write().remove_account(account);
             let _ = std::fs::remove_dir_all(dir);
         }
-        let key = DataKey::generate().ok_or(())?;
+        let key = DataKey::generate().ok_or(OpenFail::Keyring)?;
         self.create_account(account, dir, key, 0, false)
     }
 
@@ -357,9 +384,9 @@ impl Cache {
         key: DataKey,
         counter: u64,
         replace_key: bool,
-    ) -> Result<Acct, ()> {
+    ) -> Result<Acct, OpenFail> {
         let key = if replace_key {
-            DataKey::generate().ok_or(())?
+            DataKey::generate().ok_or(OpenFail::Keyring)?
         } else {
             key
         };
@@ -374,8 +401,9 @@ impl Cache {
                     counter,
                 },
             )
-            .map_err(|_| ())?;
-        let store = AccountStore::create(dir, account, key.clone(), counter).map_err(|_| ())?;
+            .map_err(|_| OpenFail::Keyring)?;
+        let store =
+            AccountStore::create(dir, account, key.clone(), counter).map_err(|_| OpenFail::Disk)?;
         Ok(Acct {
             store,
             key,
@@ -385,6 +413,8 @@ impl Cache {
             checkpointed_seq: counter,
             altered: false,
             rolled_back: false,
+            write_failed: false,
+            heal_at: 0,
         })
     }
 
@@ -480,6 +510,7 @@ impl Cache {
     fn append(acct: &mut Acct, rec: &Rec) {
         if let Err(e) = acct.store.append(rec) {
             tracing::debug!("a cache record was not written: {}", e.kind());
+            acct.write_failed = true;
             return;
         }
         acct.appended += 1;
@@ -493,6 +524,15 @@ impl Cache {
         let live = self.index_read().count(account);
         if acct.dead >= 1000 && acct.dead > live {
             self.compact(account, acct);
+        } else if acct.write_failed {
+            // A write failed: after a pause the log is written again from memory, so that what
+            // the disk missed comes back as soon as the disk works (at most once a minute).
+            if acct.heal_at == 0 {
+                acct.heal_at = self.now() + HEAL_RETRY_MS;
+            } else if self.now() >= acct.heal_at {
+                acct.heal_at = self.now() + HEAL_RETRY_MS;
+                self.compact(account, acct);
+            }
         }
     }
 
@@ -530,6 +570,8 @@ impl Cache {
         }
         if acct.store.rewrite(&recs).is_ok() {
             acct.dead = 0;
+            acct.write_failed = false;
+            acct.heal_at = 0;
             self.checkpoint_acct(account, acct);
         }
     }
@@ -571,12 +613,15 @@ impl Cache {
     /// they do not come back at the next start.
     fn enforce_bound(&self) {
         let cutoffs = self.index_write().enforce_bound();
-        for (account, before_ms) in cutoffs {
+        for (account, before_ms, removed) in cutoffs {
             let entry = self.entry(&account);
             let mut e = lock(&entry);
             if let Slot::Ready(acct) = &mut e.slot {
-                acct.dead += 1;
+                // The dropped messages are dead records in the log: counted, so that the log is
+                // written again without them and does not grow past the bound.
+                acct.dead += 1 + removed;
                 Self::append(acct, &Rec::Prune { before_ms });
+                self.upkeep(&account, acct);
             }
         }
     }
@@ -888,6 +933,8 @@ impl Cache {
                 let state = match (&e.slot, e.retention) {
                     (_, Retention::Off) => "off",
                     (Slot::NoKeyring(_), _) => "no-keyring",
+                    (Slot::DiskFailed(_), _) => "write-failed",
+                    (Slot::Ready(acct), _) if acct.write_failed => "write-failed",
                     (Slot::Ready(acct), _) if acct.rolled_back => "rolled-back",
                     (Slot::Ready(acct), _) if acct.altered => "altered",
                     _ => "ok",

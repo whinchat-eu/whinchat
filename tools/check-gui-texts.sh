@@ -43,7 +43,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family crash-field- component kind time-utc version build-id build-profile os kernel arch qt-version sandbox panic-location signal exit-code stack log-tail states hosts
   family crash-url-error- long invalid https credentials query host
   family crash-send-error- url body status network
-  family cache-state- off no-keyring altered rolled-back
+  family cache-state- off no-keyring altered rolled-back write-failed
   family search-date- any day week month year custom
   family search-date-error- invalid reversed
   family search-attach- image audio video document archive other
