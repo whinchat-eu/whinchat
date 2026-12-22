@@ -205,9 +205,9 @@ What exists today:
   <img src="docs/screenshots/demo-dark.png" alt="Whinchat with demo data, dark theme" width="48%">
 </p>
 
-Known limits: calls are only tested against mocks (no real media engine yet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
+Known limits: calls are only tested against mocks, fakes and an in-memory network (the media engine is real, but no call has run over the internet); the interface has only been run against demo data and local test servers, not yet against live services in everyday use. Nextcloud Talk has no
 typing indicator, reactions or link previews, and its rooms are not
-end-to-end encrypted. Matrix has no calls or link previews. Its data sheet lists only the
+end-to-end encrypted. Matrix has no link previews and only one-to-one audio calls. Its data sheet lists only the
 homeserver you enter (media live there too; other homeservers in a federated
 room are the homeserver's business, not a Whinchat connection). The transport
 report for a Matrix account comes from the real connection of the SDK's HTTP
