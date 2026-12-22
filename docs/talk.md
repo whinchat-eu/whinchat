@@ -107,10 +107,12 @@ that applies nothing is connected); the media transport itself
   another host are not tested.
 * **Nextcloud container.** The throw-away instance (`scripts/talk-instance.sh`) installs Talk from
   the Nextcloud app store, which needs internet; the official image does not bundle it.
-* **Glare with a browser.** In a one-to-one call, Talk's web client makes the session with the
-  larger session id offer. This backend lets the caller offer. If both offer, the interface
-  ignores the offer of the other side while it has its own outgoing offer, so a call with a
-  browser can fail. Browser interop is untested.
+* **Glare with a browser.** This backend lets the caller offer. Talk's web client (Talk 24.0.11 in
+  `scripts/interop-integration.sh`) offers too when it joins a call that our side placed: the
+  interface ignores that offer while it has its own outgoing one, the web client then answers our
+  offer, drops its first connection and with it the new one ("Remove disconnected peer"), and the
+  call ends with a timeout. Seen in most runs of the interop test's second call (Whinchat calls the
+  browser); a call the browser places works.
 * **No reconnect.** A broken signaling WebSocket, a `bye` from the server or a dead pull session
   ends the call with `Failed(Signaling)`. There is no `resumeid` and no rejoin. The pull loop
   itself retries with a back-off and gives up after `Timing.call_pull_fails` (8) failures in a

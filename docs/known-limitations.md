@@ -66,7 +66,9 @@ in the same change.
 - **Interoperability** with other clients was tried with Element Web 1.12.38 (its one-to-one
   calls, `m.call.*`) and the Talk web UI, both ways, sound and video, on one machine. Not tried:
   Element Call (MatrixRTC), other clients, screen sharing, muting and a network change against
-  them. Element notes that our events carry no `sdp_stream_metadata`.
+  them. Element notes that our events carry no `sdp_stream_metadata`. A call that Whinchat places
+  to the Talk web UI fails most of the time: both sides offer (`docs/talk.md`, "Glare with a
+  browser").
 - **Network changes.** Only the side that placed the call restarts ICE; the other side recovers
   through the caller's 8-second outage timer. Talk group calls through a signaling server do not
   restart. A change that keeps the same addresses and routes (the same Wi-Fi with the same
