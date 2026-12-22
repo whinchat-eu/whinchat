@@ -141,6 +141,18 @@ Item {
             badge.pgp = null
         }
 
+        function test_plain_text_in_a_session_is_marked() {
+            badge.pgp = { mls: "plain" }
+            verify(badge.visible)
+            verify(badge.warn)
+            compare(badge.label, App.tr("mls-badge-plain", 0))
+            compare(badge.icon, "warning-circle")
+            const line = findChild(badge, "pgpBadgeLine")
+            compare(line.text, App.tr("mls-badge-plain", 0))
+            compare(line.Accessible.name, App.tr("mls-badge-plain", 0))
+            badge.pgp = null
+        }
+
         function test_settings_switch_and_policy() {
             const sw = findChild(settings, "mlsSwitch")
             verify(sw.enabled)

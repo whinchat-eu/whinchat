@@ -1743,22 +1743,25 @@ impl State {
         let Some(sel) = &self.selected else {
             return Vec::new();
         };
-        let counts = convo::reply_counts(&self.messages);
-        self.messages
-            .iter()
-            .map(|m| self.row_of(&sel.key, m, &counts))
-            .collect()
+        self.rows_of(&sel.key, &self.messages)
     }
 
     pub fn second_message_rows(&self) -> Vec<MsgRow> {
         let Some(p) = &self.second else {
             return Vec::new();
         };
-        let counts = convo::reply_counts(&p.messages);
-        p.messages
+        self.rows_of(&p.sel.key, &p.messages)
+    }
+
+    /// The rows of a pane's messages.
+    pub(super) fn rows_of(&self, conv_key: &str, messages: &[Msg]) -> Vec<MsgRow> {
+        let counts = convo::reply_counts(messages);
+        let rows = messages
             .iter()
-            .map(|m| self.row_of(&p.sel.key, m, &counts))
-            .collect()
+            .map(|m| self.row_of(conv_key, m, &counts))
+            .collect();
+        // After the rows: they read the wire messages, which may start the session.
+        self.mls_mark_plain(conv_key, messages, rows)
     }
 
     fn row_of(&self, conv_key: &str, m: &Msg, counts: &HashMap<String, usize>) -> MsgRow {

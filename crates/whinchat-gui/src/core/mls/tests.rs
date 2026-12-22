@@ -361,6 +361,74 @@ fn hostile_rows_change_nothing() {
     );
 }
 
+/// One look at the conversation, as the rows do it: the wire messages are read first, then the
+/// plain-text ones are checked. Returns the ids marked "not end-to-end encrypted".
+fn look(m: &Mls, list: &[(&str, &str, bool)]) -> Vec<String> {
+    for (id, text, from_me) in list {
+        m.row_of(CONV, Some(id), text, *from_me);
+    }
+    let plain: Vec<(&str, &str)> = list.iter().map(|(id, t, _)| (*id, *t)).collect();
+    let mut out: Vec<String> = m
+        .unprotected(CONV, &plain)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn plain_text_that_comes_during_a_session_is_marked_and_older_history_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = mls(None, None);
+    let b = mls(Some(path.clone()), Some(keys.clone()));
+    let invite = a.start(CONV).unwrap();
+    let mut list = vec![
+        ("p0", "older plain text", false),
+        ("w1", invite.as_str(), false),
+        ("p1", "plain text while invited", false),
+    ];
+    // Invited, then looked at again: nothing is marked.
+    assert!(look(&b, &list).is_empty());
+    assert!(look(&b, &list).is_empty());
+    let accept = b.accept(CONV).unwrap();
+    a.row_of(CONV, Some("w2"), &accept, false);
+    list.push(("w2", accept.as_str(), true));
+    // The service puts a plain text into the active session.
+    list.push(("p2", "injected by the service", false));
+    assert_eq!(look(&b, &list), ["p2"]);
+    // Older history that loads in front later is not marked.
+    list.insert(0, ("p00", "much older plain text", false));
+    assert_eq!(look(&b, &list), ["p2"]);
+    // The mark is sealed with the state and survives a restart; what comes next is marked too.
+    drop(b);
+    let b = mls(Some(path), Some(keys));
+    list.push(("p3", "another one", true));
+    assert_eq!(look(&b, &list), ["p2", "p3"]);
+    // A window with nothing seen before (more came than it holds): all of it is new.
+    assert_eq!(
+        look(&b, &[("q1", "x", false), ("q2", "y", false)]),
+        ["q1", "q2"]
+    );
+    // Ended by the person: plain text is expected again, the old marks stay.
+    b.end(CONV).unwrap();
+    list.push(("p4", "after the end", false));
+    assert_eq!(look(&b, &list), ["p2", "p3"]);
+    // The inviter looks only after the acceptance came: what the other side wrote before it
+    // accepted is not marked, what follows the acceptance is.
+    let list = [
+        ("w1", invite.as_str(), true),
+        ("r1", "plain text before the acceptance", false),
+        ("w2", accept.as_str(), false),
+        ("r2", "injected by the service", false),
+    ];
+    assert_eq!(look(&a, &list), ["r2"]);
+    // A conversation without a session marks nothing.
+    assert!(a.unprotected("talk:a1|other", &[("x", "plain")]).is_empty());
+}
+
 impl Mls {
     /// A row without a message id of the service (the tests that do not look at replays).
     fn row(&self, conv: &str, text: &str, from_me: bool) -> Option<Body> {

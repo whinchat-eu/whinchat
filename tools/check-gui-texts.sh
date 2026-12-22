@@ -129,7 +129,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family format- bold italic underline strike code code-block quote bullets numbers heading link color
   family pgp-status- memory unreadable rolled-back
   family pgp-badge- pending locked token no-key invalid too-large not-text multiple
-  family mls-badge- text note warn hint
+  family mls-badge- text note warn hint plain
   family mls-bar- blocked idle inviting invited active-verified active-unverified out-of-step restored peer-restarted ended-by-peer ended-by-peer-required
   family mls-verify- match mismatch invalid
   family pgp-badge-sig- none bad unknown-key expired revoked weak

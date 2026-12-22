@@ -2622,6 +2622,7 @@ mls-badge-text = Chiffré de bout en bout (MLS)
 mls-badge-note = Discussion chiffrée (MLS)
 mls-badge-warn = Discussion chiffrée (MLS) : illisible
 mls-badge-hint = Le chiffrement Whinchat est désactivé
+mls-badge-plain = Non chiffré de bout en bout
 mls-bar-idle = L'autre personne et toi utilisez Whinchat ? Cette discussion peut être chiffrée de bout en bout (MLS).
 mls-bar-inviting = Attends que l'autre côté accepte la discussion chiffrée. En attendant, rien n'est envoyé en clair.
 mls-bar-invited = L'autre côté t'invite à une discussion chiffrée de bout en bout (MLS). Le service voit toujours qui écrit à qui et quand.

@@ -207,6 +207,31 @@ The conversation's lock shows **end-to-end** only while its session is *Active*,
 details say "MLS (experimental, not externally audited)" with "verified" or "not verified". In every
 other state the lock is what the service reports (Talk and Mattermost: encrypted to the server).
 
+### Plain text during a session
+
+Only the wire messages are protected. The service can still put an ordinary text into the
+conversation, in the other side's name or as one of this person's own (from "another device").
+Such a message is marked **"Not end-to-end encrypted"** (a warning badge on the message, also its
+accessible name) when it came while the conversation's session was *Active* or *Broken*; the
+header and the bar go on describing the session, the badge describes the message.
+
+"Came" is judged on this installation, never by the time the service gives the message: the
+interface keeps, sealed in the state file with the rest (the last 2000 per conversation), the
+plain-text messages it has seen and whether each came during the session. A plain text that was
+not seen before and shows behind one that was, and behind the message that started the session
+when that is shown, is new and marked; when nothing shown was seen before (more came than the
+history window holds), all of it is new. What shows in front of everything seen is older
+history (an older page that loads later) and is not marked, and neither is anything that came
+before the session started, after the person ended it, or while the feature was switched off.
+The mark stays when the session ends later, and it survives a restart when the state does.
+Without a keyring it lasts for the program run, like the session.
+
+Limits: a text the service delivers only in the loaded history and places in front of everything
+seen, or before the start of the session, looks like older history and is not marked (it shows
+above what the person already read, or above "the encrypted chat started"). This side never sends
+plain text while a session protects the conversation (see "Never plaintext by accident"), so an
+own message in plain text can only come from another device or the service.
+
 ### Enterprise policy
 
 `mls = "forbidden"` switches the feature off and disables its switch; sessions are not started or
@@ -240,9 +265,10 @@ leaves it *Broken*, as always, and here the person cannot end it either). `"forb
   duplicated, reordered, edited and deleted messages, key renewal in turns, concurrent commits,
   restore from a backup, rebuild, hostile input.
 - The interface module: no plaintext fallback, consent, the lock level, the policy, the sealed file
-  and rollback; a round trip through the Talk and Mattermost mock backends.
+  and rollback, plain text during a session; a round trip through the Talk and Mattermost mock
+  backends.
 - Fuzz target `mls_wire` (`docs/fuzzing.md`): any text as a wire message, and any bytes as MLS
   message and invitation fed into a session.
 - Demo picture: `WHINCHAT_DEMO_MLS=1 whinchat --demo --chat 0:c1` gives the first one-to-one demo
-  chat an active session with an in-process second client, once its history has come, and two
-  encrypted messages from it.
+  chat an active session with an in-process second client, once its history has come, two
+  encrypted messages from it and a plain text "from the service" that shows the warning badge.

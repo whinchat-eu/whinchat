@@ -217,12 +217,7 @@ impl State {
         let Some(w) = self.wins.list.iter().find(|w| w.id == id) else {
             return Vec::new();
         };
-        let counts = super::convo::reply_counts(&w.pane.messages);
-        w.pane
-            .messages
-            .iter()
-            .map(|m| self.row_of(&w.pane.sel.key, m, &counts))
-            .collect()
+        self.rows_of(&w.pane.sel.key, &w.pane.messages)
     }
 
     /// The windows the main window of QML builds its own windows from.

@@ -117,7 +117,7 @@ impl super::Core {
     }
 
     /// Demo only (`WHINCHAT_DEMO_MLS=1 whinchat --demo`): the first one-to-one demo chat gets an
-    /// active session with an in-process second client, and two messages from it.
+    /// active session with an in-process second client, two messages from it and a plain text.
     pub fn mls_seed_demo(&self) {
         let found = self.inner.read(|s| {
             s.keys().into_iter().find_map(|k| {
@@ -132,7 +132,11 @@ impl super::Core {
         let Some((account, conv, title)) = found else {
             return;
         };
-        let texts = self.inner.mls.seed_demo(&conv_key(&account, &conv.0));
+        let mut texts = self.inner.mls.seed_demo(&conv_key(&account, &conv.0));
+        // And one the service put in itself: it shows "not end-to-end encrypted".
+        if !texts.is_empty() {
+            texts.push("This text came from the service, not through the encrypted chat.".into());
+        }
         let now = crate::core::state::now_ms();
         for (i, text) in texts.into_iter().enumerate() {
             let m = whinchat_protocol::Message {

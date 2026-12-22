@@ -45,6 +45,7 @@ mod focus;
 mod keys;
 mod media;
 mod messaging;
+mod mlsplain;
 mod notify;
 mod paging;
 mod perf;

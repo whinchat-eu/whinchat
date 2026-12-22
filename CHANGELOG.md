@@ -637,6 +637,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MLS (experimental): a ciphertext that the service shows again as a new message, or an own
   message it shows as one of the other side, is marked as already read; before, the remembered
   text was shown again as if it had just been sent.
+- MLS (experimental): a plain text that the service puts into a conversation while its session is
+  active (or broken) is marked "Not end-to-end encrypted"; before, it looked like any other
+  message while the header said end-to-end. What came is judged by the order this installation
+  saw the messages in, not by the service's time; older history is not marked. The mark is kept
+  in the sealed state.
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
