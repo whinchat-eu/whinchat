@@ -13,10 +13,10 @@ pub const VERSION: u64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallPrefs {
-    /// An incoming call rings (a sound) when the rules for notifications allow it. Stored for
-    /// the ring tone; nothing plays one yet and the settings page does not offer the switch.
+    /// An incoming call rings (a sound) when the rules for notifications allow it, and an
+    /// outgoing one plays the ringback (`devices/ring.rs`).
     pub ring_sound: bool,
-    /// Volume of the ring, 0 to 100 (stored, see `ring_sound`).
+    /// Volume of the ring and the ringback, 0 to 100.
     pub ring_volume: u8,
     /// An incoming call also asks the desktop for a notification (a call that rings in the
     /// window of its own needs none).

@@ -105,8 +105,10 @@ synthetic media engine, not against real servers, so expect rough edges.
   The setting "Hide my IP address" allows relayed calls only.
 - **Devices.** The microphone and camera open only for a call you answered, and close at hang-up,
   lock or on an error. Settings > Calls has the devices, a level meter and push to talk.
-- **Keys:** Ctrl+Alt+A accept, D decline, H hang up, M mute, V camera. There is no ring sound yet; a
-  window and a notification show the call. Details: `docs/calls.md`.
+- **Ring sound:** an incoming call rings on the chosen speaker, and you hear a ringback while your own
+  call rings at the other end. Settings > Calls switches it off or sets its volume; do not disturb,
+  a pause, the quiet hours and a focus profile keep it quiet. Esc in the ring window stops it.
+- **Keys:** Ctrl+Alt+A accept, D decline, H hang up, M mute, V camera. Details: `docs/calls.md`.
 
 ## Keys and trust
 

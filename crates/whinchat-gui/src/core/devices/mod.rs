@@ -20,6 +20,7 @@ pub mod audioproc;
 pub mod convert;
 pub mod host;
 pub mod prefs;
+pub mod ring;
 pub mod screen;
 pub mod synthetic;
 

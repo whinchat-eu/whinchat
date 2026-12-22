@@ -13,10 +13,10 @@ and the settings page says "set by your organisation".
 ## What you see
 
 * **Ringing.** A small window on top of the others shows who calls (name, the account, voice or
-  video) with *Accept*, *Decline* and, for a video call, *Accept as voice call only*. Enter
-  accepts, Esc silences the ring and leaves the call in the call list (it can still be answered
-  there until the caller gives up). The microphone and the camera are **not** opened before you
-  accept.
+  video) with *Accept*, *Decline* and, for a video call, *Accept as voice call only*, and the ring
+  tone plays (see "The ring tone" below). Enter accepts, Esc silences the ring (the tone stops,
+  the window goes) and leaves the call in the call list (it can still be answered there until the
+  caller gives up). The microphone and the camera are **not** opened before you accept.
 * **The call.** A window of its own: a tile per person (a grid, or one big speaker with the
   others small; the button in the bar switches), your own picture small in the corner (only with
   the camera on), the time, a quality indicator (three bars, with the word as text for screen
@@ -76,10 +76,36 @@ is never connected to a real backend.
 | Echo cancellation, noise suppression, automatic volume | The first two are on by default (`docs/device-privacy.md`) |
 | Push to talk | Press and hold a key to speak. The key is captured in the settings: a letter, a digit, Space or F1 to F12 on its own; keys the program uses (`docs/shortcuts.md`) and your panic key are refused with a message. It works while a call window has the focus, never as a system-wide hook |
 | Hide my IP address | The setting of the whole program (`docs/privacy-features.md`): only relayed connections (TURN); a call that could only go direct is not placed, and the window says which rule stopped it. An organisation can force it on (`calls_hide_ip`, `docs/enterprise.md`); the switch then says "managed by your organisation". Off: the notice "the other side can see your IP address when the connection is direct" stays in the settings |
-| Ring sound | **There is none yet.** An incoming call shows the ring window (and a notification if you want one); the page says so. The device layer opens no speaker for a call that only rings |
+| Ring sound | On by default: the ring tone of incoming calls and the ringback of outgoing ones, on the chosen speaker. Switch it off, or set its volume (0 to 100, default 70) |
 | Notification for calls | A desktop notification when a call rings |
 
 These settings stay on the device. They are not part of an export (`docs/backup.md`).
+
+## The ring tone
+
+The program makes its own tones while they play (`crates/whinchat-gui/src/core/devices/ring.rs`,
+GPL-3.0-or-later like the rest of the code): no sound file, nothing of anyone else.
+
+* **Ring** (an incoming call): two soft chimes, 784 Hz and 523 Hz with an octave above each,
+  0.4 s apart, every 3 s.
+* **Ringback** (an outgoing call that rings at the other end): 440 Hz with a little 480 Hz, 1 s on,
+  3 s off.
+
+Both go through the same device layer as the sound of a call (`DeviceHost`, `docs/device-privacy.md`):
+the speaker you chose in Settings > Calls opens for the tone and closes when it stops. In tests and
+in `--demo` the speaker is the synthetic one; no real device is opened. Rules:
+
+* It plays only for an incoming call that rings out loud by the rules below (do not disturb, a
+  pause, quiet hours, a focus profile, a muted conversation and a blocked contact keep it quiet;
+  an alarm contact breaks through), and never while the program is locked.
+* It stops at once on accept, decline, Esc (or closing the ring window), the caller giving up,
+  the ring running out, the lock screen and the panic lock. When a call is answered, the speaker
+  is closed and opened again for the call, so no rest of the tone is heard.
+* One tone for the whole program: several calls (also the same call on several accounts) and
+  several windows never ring twice. While a call runs, a second incoming call rings in its window
+  only; the running call keeps the speaker.
+* The ringback follows the same switch and volume. It is not held back by do not disturb: you
+  started the call yourself.
 
 ## When does a call ring?
 

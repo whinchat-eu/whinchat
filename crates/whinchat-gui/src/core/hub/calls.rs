@@ -40,6 +40,7 @@ use crate::core::calls::{
     self, ApplyError, CallBook, CallCommand, CallsConfig, CallsRules, CallsView, LogEntry,
     LogOutcome, MAX_BUFFERED_SIGNALS, MediaMode, NetBlock, Refusal,
 };
+use crate::core::devices::ring::{Ring, Tone};
 use crate::core::devices::{ActiveCall, DeviceError, DeviceHost, Failure, Slot};
 use crate::core::notify::Notification;
 use crate::core::state::now_ms;
@@ -485,6 +486,12 @@ impl Actor {
     /// open) and runs the ticker while something is. A device that cannot open ends the calls
     /// that need it; a camera that cannot open only turns the video off.
     async fn sync_devices(&mut self, inner: &Arc<Inner>) {
+        // The ring first: a call that was just answered stops it before its own speaker opens.
+        let prefs = lock(&inner.saved).calls.clone();
+        let ring = ring_of(&lock(&inner.calls.book), &prefs);
+        for f in inner.calls.devices.set_ring(ring) {
+            tracing::info!(target: "whinchat::calls", "the ring has no speaker: {:?}", f.error);
+        }
         for _ in 0..3 {
             let active: Vec<ActiveCall> = lock(&inner.calls.book)
                 .calls()
@@ -504,7 +511,7 @@ impl Actor {
                 .collect();
             let failures = inner.calls.devices.sync_calls(&active);
             if failures.is_empty() {
-                self.run_ticker(inner, !active.is_empty());
+                self.run_ticker(inner, !active.is_empty() || ring.is_some());
                 return;
             }
             self.device_failures(inner, &failures).await;
@@ -695,6 +702,11 @@ impl Actor {
                 }
                 self.set_screen_share(inner, &account, &CallId(call), enabled)
                     .await;
+            }
+            CallCommand::Silence { account, call } => {
+                if let Some(r) = lock(&inner.calls.book).get_mut(&account, &CallId(call)) {
+                    r.hushed = true;
+                }
             }
             CallCommand::MarkSeen { account } => {
                 lock(&inner.calls.book).mark_seen(&account);
@@ -1752,6 +1764,30 @@ async fn push_signal(
     wait(instance.send_call_signal(&account, call, peer, signal))
         .await
         .is_ok()
+}
+
+/// Which tone plays: the ring while an incoming call rings out loud (the rules for notifications
+/// let it, and nobody silenced it), else the ringback while an outgoing call rings at the other
+/// end. One tone for all calls of all accounts and windows. Off with the person's choice.
+fn ring_of(book: &CallBook, prefs: &crate::core::callprefs::CallPrefs) -> Option<Ring> {
+    if !prefs.ring_sound || prefs.ring_volume == 0 {
+        return None;
+    }
+    let tone = if book
+        .calls()
+        .iter()
+        .any(|r| r.state == CallState::Ringing && !r.silent && !r.hushed)
+    {
+        Tone::Ring
+    } else if book.calls().iter().any(|r| r.state == CallState::Calling) {
+        Tone::Ringback
+    } else {
+        return None;
+    };
+    Some(Ring {
+        tone,
+        volume: prefs.ring_volume,
+    })
 }
 
 fn device_id(account: &str, call: &CallId) -> String {

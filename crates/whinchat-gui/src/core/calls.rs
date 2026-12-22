@@ -155,6 +155,12 @@ pub enum CallCommand {
         call: String,
         enabled: bool,
     },
+    /// Silences the ring tone of a ringing call (Esc in the ring window); the call goes on ringing
+    /// without sound.
+    Silence {
+        account: String,
+        call: String,
+    },
     /// The missed calls of an account (`""`: all accounts) were looked at.
     MarkSeen {
         account: String,
@@ -380,6 +386,9 @@ pub struct Record {
     pub rtt_ms: Option<u32>,
     /// The rules for notifications held the ring back: no window, no sound.
     pub silent: bool,
+    /// The person silenced the ring (Esc in the ring window): no more sound, the call still rings
+    /// in its window and the list.
+    pub hushed: bool,
     /// The screen is shared in this call: the person chose in the system's dialog and pictures
     /// flow. Set only from what the screen device reports, never from the request alone.
     pub sharing: bool,
@@ -469,6 +478,7 @@ impl CallBook {
             quality: CallQuality::Unknown,
             rtt_ms: None,
             silent: false,
+            hushed: false,
             sharing: false,
             share_asking: false,
             screen_note: "",

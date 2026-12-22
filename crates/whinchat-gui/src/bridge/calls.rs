@@ -43,6 +43,9 @@ pub mod qobject {
         fn decline(self: &Calls, account_id: &QString, call_id: &QString);
         #[qinvokable]
         fn hangup(self: &Calls, account_id: &QString, call_id: &QString);
+        /// Stops the ring tone of a ringing call (Esc in the ring window).
+        #[qinvokable]
+        fn silence(self: &Calls, account_id: &QString, call_id: &QString);
         #[qinvokable]
         #[cxx_name = "setMute"]
         fn set_mute(self: &Calls, account_id: &QString, call_id: &QString, muted: bool);
@@ -162,6 +165,13 @@ impl qobject::Calls {
 
     pub fn hangup(&self, account_id: &QString, call_id: &QString) {
         send(CallCommand::Hangup {
+            account: account_id.to_string(),
+            call: call_id.to_string(),
+        });
+    }
+
+    pub fn silence(&self, account_id: &QString, call_id: &QString) {
+        send(CallCommand::Silence {
             account: account_id.to_string(),
             call: call_id.to_string(),
         });

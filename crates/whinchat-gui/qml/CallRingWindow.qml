@@ -36,6 +36,8 @@ ApplicationWindow {
     function silence() {
         if (!current)
             return
+        // The tone stops in the core (one tone for every window); the window goes away here.
+        Calls.silence(current.account, current.call)
         const s = Object.assign({}, silenced)
         s[current.account + "|" + current.call] = true
         silenced = s
@@ -61,8 +63,8 @@ ApplicationWindow {
         close.accepted = true
         silence()
     }
-    // There is no ring tone: the window (and the notification, if chosen) is the signal. The
-    // device layer opens no speaker for a call that only rings (docs/device-privacy.md).
+    // The ring tone is the core's (devices/ring.rs): it plays on the chosen speaker while a call
+    // rings here and stops on answer, decline, Esc, the caller's hang-up and the lock.
 
     palette {
         window: Theme.canvas

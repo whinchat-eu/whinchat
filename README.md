@@ -105,7 +105,8 @@ What exists today:
   interface has a ring window, a call window with tiles, an honest lock and a direct or relayed
   notice, a call list with missed calls, a settings page for devices and "Hide my IP address", and
   ring rules that follow your notification rules. A call button appears only where the account can
-  call and the media program is there; an incoming call has no ring sound yet. Everything is only
+  call and the media program is there; an incoming call rings with a tone made by the program (and
+  an outgoing one plays a ringback) on the chosen speaker, held back by the same rules. Everything is only
   tested against mocks and fakes (the demo runs calls through a synthetic engine); no video yet.
   See `docs/calls.md`, `docs/calls-architecture.md`, `docs/talk.md` and `docs/matrix.md`.
 - **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
