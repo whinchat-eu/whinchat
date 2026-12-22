@@ -38,6 +38,7 @@ mod comfort;
 mod convo;
 mod devices;
 mod fault;
+mod firststart;
 mod focus;
 mod keys;
 mod media;

@@ -16,6 +16,10 @@ QtObject {
     property string connection: "connected"
     property bool busy: false
     property string errorText: ""
+    // JSON {title, next, detail} of the error shown (core/errinfo.rs), "" for none
+    property string errorInfo: ""
+    // the setup assistant of the first start was finished or skipped; the mock is an old profile
+    property bool firstStartDone: true
     property string language: "en"
     property string theme: "system"
     property string accent: ""
@@ -167,6 +171,7 @@ QtObject {
     }
     function tr(key, rev) { return Ftl.format(texts, key, {}) }
     function versionText() { return "0.1.0-alpha.1 (preview)" }
+    function whatsNew() { return JSON.stringify(["A first item of the list.", "A second item of the list."]) }
     function trArgs(key, argsJson, rev) { return Ftl.format(texts, key, JSON.parse(argsJson)) }
 
     function minutesAgo(m) { return Date.now() - m * 60000 }
@@ -812,6 +817,7 @@ QtObject {
         case "splitRatio": splitRatio = num(value, 25, 75); break
         case "compact": compact = value === "true"; break
         case "formatBar": formatBar = value === "true"; break
+        case "firstStartDone": firstStartDone = value === "true"; break
         case "showAbbr": showAbbr = value === "true"; break
         case "split": split = value === "true"; break
         case "sendMode": if (value === "enter" || value === "ctrl-enter") sendMode = value; break
@@ -1033,5 +1039,5 @@ QtObject {
     function setLanguage(code) { language = code; load(code); revision++ }
     function setTheme(name) { theme = name }
     function setAccent(color) { accent = color }
-    function clearError() { errorText = "" }
+    function clearError() { errorText = ""; errorInfo = "" }
 }

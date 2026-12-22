@@ -17,8 +17,10 @@ ApplicationWindow {
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
         || spaceRooms.visible || personVerify.visible || members.visible || callList.visible || keysView.visible || view0.dialogOpen || view1.dialogOpen
-        || sidebar.conversationList.contextMenu.visible
+        || sidebar.conversationList.contextMenu.visible || helpDialog.visible || wizard.shown
     readonly property alias keysViewItem: keysView
+    readonly property alias wizardItem: wizard
+    readonly property alias helpItem: helpDialog
     readonly property alias pane0: view0
     readonly property alias sidebarItem: sidebar
     readonly property alias spaceRoomsDialog: spaceRooms
@@ -60,6 +62,10 @@ ApplicationWindow {
         Convo.init()
         Calls.init()
         Notifications.windowActive(appInUse)
+        // The first start of a new profile: the setup assistant (never for one that has an account
+        // or a settings file, the core decides, docs/manual.md).
+        if (!App.firstStartDone)
+            wizard.open()
     }
 
     // The window is shown and the person works in it: no notification for what is open.
@@ -272,6 +278,19 @@ ApplicationWindow {
     function openShortcutHelp() {
         help.open()
     }
+    // F1: the help (offline, built in). From there the shortcuts and the setup assistant.
+    function openHelp() {
+        helpDialog.open()
+    }
+    function openSetupWizard() {
+        settings.close()
+        helpDialog.close()
+        wizard.open()
+    }
+    // The account step of the assistant uses the sign-in page of the window.
+    function addAccountFromWizard() {
+        addingAccount = true
+    }
     // The calls (docs/calls.md): the list, and the call the shortcuts act on (the one that runs; else the one that rings).
     function openCallList() {
         callList.show()
@@ -378,6 +397,7 @@ ApplicationWindow {
         callList.close()
         bookmarkEditor.close()
         help.close()
+        helpDialog.close()
         calendarDialog.close()
         settings.closePopups()
         security.close()
@@ -411,11 +431,18 @@ ApplicationWindow {
     }
 
     onSignInStateChanged: if (signInState === "done") {
+        // The setup assistant goes on with its next step; else the core's suggestion of label,
+        // colour, abbreviation and area is shown for adjusting.
+        const inWizard = wizard.waiting
+        if (inWizard)
+            wizard.resume(true)
         addingAccount = false
-        // The core suggested label, colour, abbreviation and area: show them for adjusting.
-        if (App.lastAddedAccount !== "")
+        if (!inWizard && App.lastAddedAccount !== "")
             Qt.callLater(() => win.openSettings("accounts", App.lastAddedAccount))
     }
+    // The sign-in page was left by its back button: the assistant comes back.
+    onAddingAccountChanged: if (!addingAccount && wizard.waiting)
+        wizard.resume(false)
 
     Shortcut {
         sequence: "Escape"
@@ -546,8 +573,15 @@ ApplicationWindow {
     }
     Shortcut {
         sequences: ["Ctrl+/", "?"]
-        enabled: !win.showSignIn && !switcher.visible && !help.visible
+        enabled: !win.showSignIn && !switcher.visible && !help.visible && !wizard.shown
         onActivated: win.openShortcutHelp()
+    }
+    // F1: the help. It rests under a dialog, as the other keys do; F1 is refused as the panic key
+    // and as the push-to-talk key (PanicKeys.js).
+    Shortcut {
+        sequence: "F1"
+        enabled: !win.modalOpen
+        onActivated: win.openHelp()
     }
     Shortcut {
         sequence: "Alt+Up"
@@ -613,6 +647,8 @@ ApplicationWindow {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        // The window rests (no mouse, no Tab) behind the setup assistant.
+        enabled: !wizard.shown
 
         ErrorBar {
             Layout.fillWidth: true
@@ -657,6 +693,7 @@ ApplicationWindow {
                     onMentionsRequested: win.openMentions()
                     onCallsRequested: win.openCallList()
                     onSettingsRequested: win.openSettings("general")
+                    onHelpRequested: win.openHelp()
                 }
                 Sidebar {
                     id: sidebar
@@ -768,9 +805,25 @@ ApplicationWindow {
             }
         }
     }
+    SetupWizard {
+        id: wizard
+        anchors.fill: parent
+        z: 100
+        onAddAccountRequested: win.addAccountFromWizard()
+    }
+    HelpDialog {
+        id: helpDialog
+        onShortcutsRequested: {
+            helpDialog.close()
+            win.openShortcutHelp()
+        }
+        onSetupRequested: win.openSetupWizard()
+    }
     PgpDialogs {}
     SettingsDialog {
         id: settings
+        onSetupRequested: win.openSetupWizard()
+        onHelpRequested: win.openHelp()
         onAddAccountRequested: win.openAddAccount()
         onContactsRequested: win.openContacts()
         onScheduledRequested: scheduledList.open()

@@ -143,6 +143,8 @@ pub fn export(settings: &Settings, store: &StoreData) -> String {
         o.remove("windows");
         // The key chord and the call habits of this computer stay here too.
         o.remove("calls");
+        // Whether this computer showed the first-start wizard is not a setting to carry over.
+        o.remove("firstStartDone");
     }
     let v = json!({
         "format": FORMAT, "version": VERSION,
@@ -607,7 +609,10 @@ pub fn plan(
 
     // GUI settings: the file's, key by key.
     // What a file never carries (alarm, focus) stays as it is here.
+    let mut file_ui = file.settings.ui.clone();
+    file_ui.first_start_done = cur_settings.ui.first_start_done;
     let file_settings = Settings {
+        ui: file_ui,
         alarm: cur_settings.alarm.clone(),
         focus: cur_settings.focus.clone(),
         comfort: cur_settings.comfort.clone(),
@@ -1185,7 +1190,7 @@ mod tests {
     fn what_was_exported_comes_back_through_import() {
         let (s, st) = sample();
         let parsed = parse(&export(&s, &st), Some("en")).unwrap();
-        assert_eq!(parsed.settings, s);
+        assert_eq!(parsed.settings, done(&s));
         assert_eq!(parsed.areas, st.areas);
         assert_eq!(parsed.accounts.len(), 2);
         assert_eq!(parsed.accounts[0].source_ref, "corp:acct-1");
@@ -1517,6 +1522,13 @@ mod tests {
         Passphrase::new(p.to_string())
     }
 
+    /// A file never carries the first-start flag; reading one counts as done.
+    fn done(s: &Settings) -> Settings {
+        let mut s = s.clone();
+        s.ui.first_start_done = true;
+        s
+    }
+
     #[test]
     fn an_encrypted_export_is_an_age_file_with_the_same_content_and_only_allowed_keys() {
         let (s, st) = sample();
@@ -1532,7 +1544,7 @@ mod tests {
         assert_only_allowed_keys(std::str::from_utf8(&plain).unwrap());
         // Reading it back gives the settings that were written.
         let (parsed, info) = parse_bytes(&bytes, Some(&pass(PASS)), Some("en")).unwrap();
-        assert_eq!(parsed.settings, s);
+        assert_eq!(parsed.settings, done(&s));
         assert!(info.encrypted && info.version == 1 && info.unknown == 0);
         // Too weak a passphrase makes no file.
         for weak in ["", "short", "12345678901"] {

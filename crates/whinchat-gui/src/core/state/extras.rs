@@ -206,6 +206,7 @@ impl State {
     /// A refusal by the organisation's policy; `key` is a Fluent key of the core's texts.
     pub fn set_policy_error(&mut self, key: &'static str) {
         self.error = key;
+        self.error_ctx = "";
     }
 
     // ---- the link previews ----

@@ -65,6 +65,8 @@ are the usual `<name>Changed`.
 | `connection` | string | see enums; the offline/reconnect banner |
 | `busy` | bool | a request is running |
 | `errorText` | string | last error, already translated, `""` when none (clear with `clearError`) |
+| `errorInfo` | string | JSON `{"title", "next", "detail"}` for the error shown, `""` when there is none: what the person was doing, what to do next (both translated, either may be `""`) and a technical line for the fold "Details" (see "Plain error messages") |
+| `firstStartDone` | bool | the setup assistant of the first start was finished or skipped (see "First start and help"); set with `setUi("firstStartDone", "true")` |
 | `language` | string | `en`, `de`, `fr` (change: `setLanguage`) |
 | `theme` | string | `system`, `light`, `dark`, `high-contrast-light`, `high-contrast-dark`, `solarized-light`, `solarized-dark` (change: `setTheme`); see `docs/themes.md` |
 | `accent` | string | the person's accent colour as `#rrggbb`, `""` = the theme's own (change: `setAccent`) |
@@ -414,8 +416,9 @@ Field labels are `crash-field-<key>` with `_` written as `-`.
 |---|---|
 | `init()` | call once from `Main.qml` (`Component.onCompleted`) |
 | `setLanguage(code)`, `setTheme(name)` | saved in `gui.json`; an unknown value is ignored |
-| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `formatBar` (`true`/`false`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
+| `setUi(key, value)` | one display or input choice, saved in `gui.json`: `fontScale` (clamped to 80..200), `splitRatio` (25..75), `compact`, `split`, `showAbbr` (`true`/`false`), `sendMode` (`enter`, `ctrl-enter`), `formatBar` (`true`/`false`), `firstStartDone` (`true`/`false`), `reducedMotion` (`system`, `on`, `off`); an unknown name or invalid value is ignored |
 | `setAccent(color)` | `#rrggbb` (`#rgb` and a missing `#` are accepted), `""` resets; saved in `gui.json` as `accent`; an invalid value is ignored |
+| `whatsNew()` | the built-in "What's new" list of the help as a JSON array of texts (from `crates/whinchat-gui/data/whatsnew.md`, compiled in; no file or network access) |
 | `versionText()` | the version and build of the program, as `whinchat --version` prints them (`0.1.0 (1a2b3c4d5e6f)`); Settings > General shows it |
 | `themeJson(id)` | the JSON text of a built-in theme file, `""` for an unknown id (returns a value; `Main.qml` binds it to `Theme.themeText`) |
 | `clearError()` | |
@@ -1399,7 +1402,7 @@ must add:
 | `open` | n-th row of `ConversationsModel` to select first (`--open n`), `null` = none |
 | `area` | n-th row of `AreasModel` to select (`--area n`), `null` = stay on All |
 | `account` | n-th row of `AccountsModel` the dialog `view` is about (`--account n`), `null` = 0 |
-| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), `callRinging` (the ring window; with `--demo` a demo call rings one second after the start unless `WHINCHAT_DEMO_CALL` is set), `callActive` (starts a demo video call in the open conversation and shows its window), `callList` (the call list with a few synthetic entries), `callSharing` (as `callActive`, and the demo's synthetic screen is shared once the call runs: the notice with its stop button), or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`). More views for demo pictures, each on the conversation it needs when none is chosen with `--open` or `--chat` (Demo Alpha): `formatBar` (`c1`: the composer with the format bar, the draft and the preview; with `--chat 1:c4` it shows what a service with fewer marks does to it), `pollCreate` (`c2`: the dialog with a question and two answers), `pinned` (`c1`: the pin line and the list of pins), `thread` (`c4`: the thread panel), `chatThread` (`c4`: a chat window with its thread panel), `mentions` (the "@ me" list), `searchFilters` (the search with the filters open), `muteList` (two chats muted, the page Notifications scrolled to the list), `voiceCard` (`c1`: a voice message that plays), `voiceRecord` (`c1`: the recording sheet, with the demo's fake microphone), `gallery` and `viewer` (`c1`: its files and the newest picture), `conversationMenu` (the menu of the first row of the list), `messageList` (`c1`: reply quote, reactions, picture, files, edited and deleted message, voice message), `messageMenu`, `reply`, `emoji` and `mention` (`c1`: the menu of a message, a reply bar, the emoji picker, the list of people after `@Br`), `calendarAgenda` and `settingsCallsEnd` (the call settings scrolled to the end). `WHINCHAT_DEMO_AUDIO_ONLY=1` makes the demo offer no video and no screen sharing, as the real backends do today (so call pictures show what exists) |
+| `view` | `""` (main window), `settings`, `accounts` (the account list), `accountSettings`, `security` (details of the selected conversation, else of the account), `dataSheet`, `trafficLog`, `addAccount`, `backup`, `privacy`, `notifications`, `crashReports`, `quickSwitcher`, `shortcutHelp`, `gallery` (the files of the open conversation), `viewer` (its newest picture), `chatWindow` (the open conversation in a chat window of its own, `docs/windows.md`), `callRinging` (the ring window; with `--demo` a demo call rings one second after the start unless `WHINCHAT_DEMO_CALL` is set), `callActive` (starts a demo video call in the open conversation and shows its window), `callList` (the call list with a few synthetic entries), `callSharing` (as `callActive`, and the demo's synthetic screen is shared once the call runs: the notice with its stop button); , or `settings:<page>` for any settings page (`settings:pgp`); the hook opens it (`--view name`). More views for demo pictures, each on the conversation it needs when none is chosen with `--open` or `--chat` (Demo Alpha): `formatBar` (`c1`: the composer with the format bar, the draft and the preview; with `--chat 1:c4` it shows what a service with fewer marks does to it), `pollCreate` (`c2`: the dialog with a question and two answers), `pinned` (`c1`: the pin line and the list of pins), `thread` (`c4`: the thread panel), `chatThread` (`c4`: a chat window with its thread panel), `mentions` (the "@ me" list), `searchFilters` (the search with the filters open), `muteList` (two chats muted, the page Notifications scrolled to the list), `voiceCard` (`c1`: a voice message that plays), `voiceRecord` (`c1`: the recording sheet, with the demo's fake microphone), `gallery` and `viewer` (`c1`: its files and the newest picture), `conversationMenu` (the menu of the first row of the list), `messageList` (`c1`: reply quote, reactions, picture, files, edited and deleted message, voice message), `messageMenu`, `reply`, `emoji` and `mention` (`c1`: the menu of a message, a reply bar, the emoji picker, the list of people after `@Br`), `calendarAgenda` and `settingsCallsEnd` (the call settings scrolled to the end). `WHINCHAT_DEMO_AUDIO_ONLY=1` makes the demo offer no video and no screen sharing, as the real backends do today (so call pictures show what exists) |
 | `chatAccount`, `chatConv` | `--chat <account>:<id>`: select the conversation with this id (the id the backend gives it, in the demo `notes`, `c1` to `c7`) of the n-th account, instead of the n-th row. The accounts of the demo are the three levels: 0 Demo Alpha (quantum-safe), 1 Demo Beta (encrypted), 2 Demo Gamma (unprotected). `--area 0` shows the work area, which is Alpha only |
 | `draft` | `--draft <text>` (at most 1000 characters): put the text into the composer of the open conversation (never sent); for the view `formatBar` it replaces the demo text |
 | `report` | `--ui-report` (only with `--demo`): see "Test of the real window" below |
@@ -1455,6 +1458,48 @@ Rules for QML:
   fixed pixel values for text or for boxes that hold text. Compact view: use
   `Theme.rowHeight`, `Theme.listAvatar`, `Theme.messageGap`, `Theme.bubblePad`.
 - Animations use `Theme.ms(n)` and stop when `Theme.reducedMotion` is true.
+
+## First start and help
+
+- **The flag.** `firstStartDone` is saved in `gui.json`. A new profile has none: no settings file and no
+  account. The core decides at start: a settings file that exists (also a broken one), or any stored
+  account, means done (an account without the key writes it). A file written before the assistant
+  existed has no key and counts as done. The flag is not part of a settings export or import.
+- **The assistant** is `SetupWizard.qml`, opened by `Main.qml` at start when `App.firstStartDone` is
+  false, and by `win.openSetupWizard()` (Settings > General, the help). It covers the window and the
+  window behind rests (`modalOpen`, no Tab, no mouse). The account step uses the sign-in page of the
+  window (`addingAccount`) and the assistant waits until that page is left or a sign-in is done. The
+  privacy step shows the switches as they are and sets nothing by itself. `--demo` never shows it unless
+  `--view wizard[:language|look|privacy|account|notify|done]` asks.
+- **Help.** `HelpDialog.qml`: F1 (rests under a dialog; F1 is refused as the panic key and as the
+  push-to-talk key), the `?` button of the left bar, Settings > General. Content: where to start, the
+  padlocks of messages (`level-*`) and calls (`call-security-*`) in the words of the padlocks, "What's
+  new" (`App.whatsNew()`), links to the shortcut list and the assistant. `--view help`.
+
+## Plain error messages
+
+`core/errinfo.rs` adds to the reason of an error (`errorText`, the `error-*` text) a title for the
+situation, a next step and a technical line, so the many places that set an error stay as they are:
+
+- **Title:** only for `send` (`finish_send`, "Your message was not sent.") and `sign-in`
+  (`sign_in_failed`, "The sign-in did not work."); `State::set_error_during(context, kind)`.
+- **Next step:** `error-next-*` (core.ftl), chosen from the error key; an error whose reason already says
+  what to do (the OpenPGP ones, the Telegram setup ones) has none.
+- **Details:** `error=<code>; during=<situation>; version=<x>`, built from fixed words only: no
+  address, name, token or message text.
+- **Storage:** `error-storage` is set when the settings file or the account store cannot be written
+  (a full disk, a folder that is not writable).
+- **In QML:** `ProblemNotice.qml` is the one component (reason, next step, a "Details" fold, an optional
+  action). `ErrorBar` (`errorText` + `errorInfo`), `ConnectionBanner` (offline and reconnecting) and the
+  problem line of `ProcessSection` (a stopped background program) use it.
+- **Not migrated** (these keep their own text and have no next step or fold): the reasons of the
+  settings import and export (`settings-io-error-*`), the OpenPGP refusals (`pgp-notice-*`,
+  `error-pgp-*`), the sign-in step errors of Telegram, the link preview, translation, summary and model
+  download errors, the calendar sync and call end reasons, the plugin messages, the file transfer
+  reasons (`attach-error-*`), the scheduled-message reasons, and the composer's hint for a stopped
+  background program (`process-composer-hint`). Their reasons are plain already; the next step and the
+  fold can be added by giving their place a `ProblemNotice`.
+- Test: `qml/tests/tst_problem.qml` (component and places), `core/tests/firststart.rs` (the core).
 
 ## `--demo`
 

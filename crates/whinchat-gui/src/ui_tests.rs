@@ -308,6 +308,65 @@ fn polls_threads_and_the_poll_dialog_show_in_the_real_window() {
     );
 }
 
+/// The setup assistant shows only when asked (never for the plain demo), steps have their own
+/// controls, and the help dialog and a plain error show in the real window.
+#[test]
+fn the_setup_assistant_the_help_and_a_plain_error_show_in_the_real_window() {
+    let Some(plain) = report(&[]) else {
+        return;
+    };
+    has_not(
+        &names(&plain["main"]["names"]),
+        &["setupWizard", "wizardNext", "wizardSkipAll"],
+        "the plain demo has an account",
+    );
+    assert_eq!(plain["main"]["modalOpen"], false);
+    let Some(first) = report(&["--view", "wizard"]) else {
+        return;
+    };
+    has(
+        &names(&first["main"]["names"]),
+        &["wizardHeading", "wizardNext", "wizardSkipAll"],
+        "the first step",
+    );
+    assert_eq!(first["main"]["modalOpen"], true);
+    let Some(privacy) = report(&["--view", "wizard:privacy"]) else {
+        return;
+    };
+    has(
+        &names(&privacy["main"]["names"]),
+        &[
+            "wizardBack",
+            "wizardNext",
+            "wizardExternal",
+            "wizardUpdates",
+        ],
+        "the privacy step",
+    );
+    let Some(help) = report(&["--view", "help"]) else {
+        return;
+    };
+    has(
+        &names(&help["main"]["names"]),
+        &["helpShortcuts", "helpSetup"],
+        "the help dialog",
+    );
+    assert_eq!(help["main"]["modalOpen"], true);
+    let Some(error) = report(&["--view", "errorDemo"]) else {
+        return;
+    };
+    has(
+        &names(&error["main"]["names"]),
+        &[
+            "errorBar",
+            "problemMessage",
+            "problemNext",
+            "problemDetailsButton",
+        ],
+        "the plain error",
+    );
+}
+
 /// The detached window has the same features: thread entry and panel, pin bar, poll button.
 #[test]
 fn the_second_window_has_threads_pins_and_polls() {
@@ -370,6 +429,9 @@ fn shortcuts_rest_and_esc_closes_under_every_dialog_of_the_real_window() {
         &["--view", "keysVerify"],
         &["--view", "conversationMenu"],
         &["--view", "dataSheet"],
+        &["--view", "help"],
+        &["--view", "wizard"],
+        &["--view", "wizard:privacy"],
     ];
     let next = std::sync::atomic::AtomicUsize::new(0);
     let failures = std::sync::Mutex::new(Vec::<String>::new());

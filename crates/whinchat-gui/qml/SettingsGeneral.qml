@@ -6,6 +6,8 @@ import eu.whinchat.app
 SettingsPage {
     id: page
     title: App.tr("settings-page-general", App.revision)
+    signal setupRequested
+    signal helpRequested
 
     ChoiceRow {
         Layout.fillWidth: true
@@ -17,6 +19,22 @@ SettingsPage {
             { value: "fr", label: App.tr("language-name-fr", App.revision) }
         ]
         onPicked: value => App.setLanguage(value)
+    }
+    // Help (F1) and the setup assistant of the first start, which can be run again.
+    Flow {
+        Layout.fillWidth: true
+        spacing: Theme.s2
+        AppButton {
+            objectName: "settingsHelp"
+            text: App.tr("help-open", App.revision)
+            onClicked: page.helpRequested()
+        }
+        AppButton {
+            objectName: "settingsRunSetup"
+            text: App.tr("wizard-run-again", App.revision)
+            Accessible.description: App.tr("wizard-run-again-hint", App.revision)
+            onClicked: page.setupRequested()
+        }
     }
     Txt {
         text: App.tr("settings-version", App.revision) + " " + App.versionText()

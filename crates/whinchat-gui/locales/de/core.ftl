@@ -88,3 +88,23 @@ voice-error-no-output = Es wurde kein Audioausgang gefunden.
 voice-error-no-input = Es wurde kein Mikrofon gefunden, oder der Zugriff ist nicht erlaubt.
 voice-error-output = Die Audioausgabe ist fehlgeschlagen.
 voice-error-input = Das Mikrofon ist ausgefallen.
+
+## Probleme: was du als Nächstes tun kannst, steht unter dem Grund (core/errinfo.rs).
+
+error-storage = Whinchat konnte seine Daten nicht speichern.
+error-ctx-send = Deine Nachricht wurde nicht gesendet.
+error-ctx-sign-in = Die Anmeldung hat nicht geklappt.
+error-next-generic = Versuche es noch einmal. Wenn es immer wieder passiert, speichere unter Einstellungen > Hilfe und Support ein Support-Paket und gib es an die Person weiter, die dir hilft.
+error-next-sign-in-again = Öffne Einstellungen > Konten, wähle das Konto und melde dich neu an.
+error-next-sign-in-declined = Starte die Anmeldung neu und erlaube sie auf der Seite des Dienstes.
+error-next-sign-in-expired = Starte die Anmeldung neu und gib den Code ein, bevor er abläuft.
+error-next-organisation = Frage die Person, die sich um die Konten oder Rechner deiner Organisation kümmert.
+error-next-network = Prüfe deine Internetverbindung und versuche es noch einmal. Whinchat verbindet sich von selbst wieder, sobald das Netz zurück ist.
+error-next-rate-limited = Warte eine Minute und versuche es dann noch einmal.
+error-next-not-found = Wähle die Unterhaltung noch einmal aus der Liste. Vielleicht wurde sie gelöscht, oder du hast sie verlassen.
+error-next-permission = Frage jemanden, der die Unterhaltung oder das Konto verwaltet, oder nimm ein anderes Konto.
+error-next-input = Prüfe deine Eingabe und versuche es noch einmal.
+error-next-unsupported = Dieser Dienst bietet das nicht an. Nimm ein anderes Konto oder die App des Dienstes.
+error-next-insecure = Prüfe die Serveradresse. Erlaube die Verbindung in den Kontoeinstellungen nur, wenn du diesem Netz vertraust.
+error-next-account-exists = Wähle ein anderes Konto oder entferne zuerst das alte unter Einstellungen > Konten.
+error-next-storage = Schaffe Platz auf dem Datenträger und prüfe, ob der Datenordner beschreibbar ist, und versuche es dann noch einmal.

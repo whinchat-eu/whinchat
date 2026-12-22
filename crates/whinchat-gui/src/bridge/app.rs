@@ -26,6 +26,8 @@ pub mod qobject {
         #[qproperty(QString, connection)]
         #[qproperty(bool, busy)]
         #[qproperty(QString, error_text, cxx_name = "errorText")]
+        #[qproperty(QString, error_info, cxx_name = "errorInfo")]
+        #[qproperty(bool, first_start_done, cxx_name = "firstStartDone")]
         #[qproperty(QString, language)]
         #[qproperty(QString, theme)]
         #[qproperty(QString, accent)]
@@ -112,6 +114,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "versionText"]
         fn version_text(self: &App) -> QString;
+        #[qinvokable]
+        #[cxx_name = "whatsNew"]
+        fn whats_new(self: &App) -> QString;
         #[qinvokable]
         #[cxx_name = "trArgs"]
         fn tr_args(self: &App, key: &QString, args_json: &QString, revision: i32) -> QString;
@@ -464,6 +469,8 @@ pub struct AppRust {
     connection: QString,
     busy: bool,
     error_text: QString,
+    error_info: QString,
+    first_start_done: bool,
     language: QString,
     theme: QString,
     accent: QString,
@@ -571,6 +578,8 @@ impl qobject::App {
         self.as_mut().set_connection(q(&s.connection));
         self.as_mut().set_busy(s.busy);
         self.as_mut().set_error_text(q(&s.error_text));
+        self.as_mut().set_error_info(q(&s.error_info));
+        self.as_mut().set_first_start_done(s.first_start_done);
         self.as_mut().set_language(q(&s.language));
         self.as_mut().set_theme(q(&s.theme));
         self.as_mut().set_accent(q(&s.accent));
@@ -670,6 +679,11 @@ impl qobject::App {
             env!("CARGO_PKG_VERSION"),
             env!("WHINCHAT_BUILD_ID")
         ))
+    }
+
+    /// The built-in "What's new" list of the help dialog, as a JSON array of texts.
+    pub fn whats_new(&self) -> QString {
+        q(&crate::core::whatsnew::json())
     }
 
     /// The JSON text of a built-in theme; empty for an unknown name.

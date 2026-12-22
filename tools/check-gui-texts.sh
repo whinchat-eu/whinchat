@@ -127,6 +127,8 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family pgp-badge-sig- none bad unknown-key expired revoked weak
   family pgp-notice- policy imported unchanged key-change own-imported disabled locked unreadable-file not-found fetch-failed bad-server empty too-large too-many malformed unsupported-secret no-secret unsupported-recipient no-recipients unknown-recipient expired revoked no-encryption-key no-signing-key unknown-own-key token not-text failed
   family calldev-error- none failed locked policy
+  family wizard-title- welcome language look privacy account notify done
+  family process-next- starting restarting failed stopped
 } >> "$tmp/used"
 sort -u "$tmp/used" -o "$tmp/used"
 for l in en de fr; do

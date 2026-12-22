@@ -269,6 +269,7 @@ impl State {
     /// Shows an error by its text key (the ones of the actions have their own).
     pub fn set_error_key(&mut self, key: &'static str) {
         self.error = key;
+        self.error_ctx = "";
     }
 
     /// What every account's backend offers, as JSON for QML: `{accountId: {...}}`.
