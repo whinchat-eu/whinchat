@@ -15,8 +15,9 @@ Ctrl+/ or ? (also in the settings under General, "Show keyboard shortcuts").
 | Ctrl+Shift+F | End the running focus profile, or open the focus profile menu |
 | Ctrl+, | Open the settings |
 | Ctrl+/ or ? | Show the shortcuts (`?` only when no text field has the focus) |
+| F1 | Open the help (offline: first steps, what the padlocks mean, what is new). It rests under a dialog like the other keys. F1 cannot be the panic key or the push-to-talk key |
 | Esc | Close a dialog or the quick switcher; in a narrow window leave the history and go back to the list |
-| Ctrl+Alt+L | Panic lock: covers the window, empties the views and drops the keys from memory. The key can be changed in the settings under Security; it works while a Whinchat window has the focus (the tray menu has "Lock" too). Combinations that the app or the text field uses (Ctrl+B/I/U/E/W/K/F/A/C/V/X/Z/Y, Ctrl+1…9, Ctrl+Shift+C/F/L/B/M/U/N/K/X/Z, Ctrl+Alt+A/D/H/M/V, F5, F6) are refused as the key |
+| Ctrl+Alt+L | Panic lock: covers the window, empties the views and drops the keys from memory. The key can be changed in the settings under Security; it works while a Whinchat window has the focus (the tray menu has "Lock" too). Combinations that the app or the text field uses (Ctrl+B/I/U/E/W/K/F/A/C/V/X/Z/Y, Ctrl+1…9, Ctrl+Shift+C/F/L/B/M/U/N/K/X/Z, Ctrl+Alt+A/D/H/M/V, F1, F5, F6) are refused as the key |
 | Alt+Up, Alt+Down | Previous or next conversation in the list (in the pane you work in) |
 | Ctrl+Shift+U | Next conversation with unread messages (muted ones are skipped) |
 | Ctrl+1 to Ctrl+9 | Switch area: 1 is All, 2 the first area, and so on |
