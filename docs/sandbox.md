@@ -79,7 +79,7 @@ first log line is `SandboxReport::summary()`. The interface does not show it yet
 |---|---|---|---|---|
 | `corp`, `talk`, `telegram` (and `matrix` and `teamserver`: they take the common host list; Telegram has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
 | `decoder` | none | none | none, no bind | 12 |
-| `media` (`whinchat-media`) | none | none | none, no bind, no socket call at all | decoder's 12 plus `ppoll`, `clock_gettime`, `gettid` (and `poll` on x86-64) |
+| `media` (`whinchat-media`) | none | none | none, no bind, no socket call at all | decoder's 12 plus `ppoll`, `clock_gettime`, `gettid` (and `poll` on x86-64); `mmap`/`mprotect` never with `PROT_EXEC` |
 
 The ports are ports, not hosts: Landlock cannot filter by host (see the next
 section). 53 is there for the resolver's TCP fallback. A new backend gets its
@@ -238,6 +238,18 @@ proxy and deny rules, and passes opaque datagrams over the pipe, so the process'
 `socket`, `connect`, `bind`, `openat`, `execve`, `clone` or `ptrace`. Landlock does not filter UDP on
 kernels up to ABI 8, which is why seccomp is what enforces this. The tests start the real program
 under the real sandbox and read `Seccomp: 2` and `NoNewPrivs: 1` from `/proc`.
+
+**W^X.** Once the filter is on, `mmap` and `mprotect` are allowed only without `PROT_EXEC`
+(the filter compares the protection argument with a mask; `pkey_mprotect` is not on the list,
+`mremap` keeps a mapping's protection). The program and its libraries are mapped before the
+filter is applied, and no part of the engine (Opus, DTLS, SRTP, str0m) generates code. A call that
+asks for executable memory ends the process like any other call outside the list. The escape test
+`the_media_process_can_map_memory_but_never_executable_memory` maps memory (also large blocks)
+under the profile and checks that a JIT-style `mprotect` and an executable `mmap` kill the probe,
+and that both work without the sandbox. This needs no Landlock feature, so it holds on ABI 8. A
+future library that needs executable memory after the start (a codec with a JIT or run-time
+generated assembly) must be documented here and given its own process or profile; the media
+profile is not loosened for it.
 
 ## The decoder process
 

@@ -173,6 +173,8 @@ pub enum Command {
     SetAccountAbbr(String, String),
     SetAccountArea(String, String),
     SetAllowUnprotected(String, bool),
+    /// Calls of the account accept peers in a private network.
+    SetCallsPrivatePeers(String, bool),
     SetReadReceipts(String, bool),
     SetTypingIndicator(String, bool),
     /// `account` `""` is every account; `name` `None` hands the status back

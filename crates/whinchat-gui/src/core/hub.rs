@@ -2336,6 +2336,10 @@ impl Inner {
                     self.policy_changed(vec![key]);
                 }
             }
+            Command::SetCallsPrivatePeers(key, on) => {
+                let c = self.update(|s| s.set_calls_private_peers(&key, on));
+                stored(self, c);
+            }
             Command::SetReadReceipts(key, on) => {
                 let c = self.update(|s| s.set_read_receipts(&key, on));
                 stored(self, c);

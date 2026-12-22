@@ -2559,3 +2559,5 @@ process-next-restarting = Wait a moment: Whinchat starts it again by itself.
 process-next-failed = Press "Restart". If it stops again, save a support bundle under Settings > Help and support.
 process-next-stopped = Press "Restart" to start it again.
 settings-io-key-first-start-done = Setup assistant finished
+account-calls-private-peers = Calls: allow peers in the local network
+account-calls-private-peers-hint = A call may then connect directly to an address in a private network (such as 192.168.x.x). Off: such addresses of the other side are ignored, so nobody in a call can make this device contact the devices of your network. Calls over the internet or a relay still work. Always allowed when the account's server is itself in a private network.

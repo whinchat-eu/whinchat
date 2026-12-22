@@ -2560,3 +2560,5 @@ process-next-restarting = Attends un instant : Whinchat le redémarre tout seul.
 process-next-failed = Appuie sur « Redémarrer ». S'il s'arrête encore, enregistre un paquet d'assistance sous Paramètres > Aide et assistance.
 process-next-stopped = Appuie sur « Redémarrer » pour le relancer.
 settings-io-key-first-start-done = Assistant de configuration terminé
+account-calls-private-peers = Appels : autoriser les correspondants du réseau local
+account-calls-private-peers-hint = Un appel peut alors se connecter directement à une adresse d’un réseau privé (par exemple 192.168.x.x). Désactivé : ces adresses de l’autre côté sont ignorées, pour que personne dans un appel ne puisse faire contacter les appareils de ton réseau par cet appareil. Les appels par Internet ou par un relais fonctionnent toujours. Toujours autorisé quand le serveur du compte est lui-même dans un réseau privé.

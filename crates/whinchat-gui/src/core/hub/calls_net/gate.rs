@@ -123,20 +123,14 @@ pub enum Class {
 #[must_use]
 pub fn class_of(ip: IpAddr) -> Class {
     let ip = ip.to_canonical();
+    // (The media process's own rule first: it names the metadata services, too.)
+    if !whinchat_media::sdp::address_is_allowed(ip) {
+        return Class::Never;
+    }
     if is_public(ip) {
         return Class::Public;
     }
-    let private = match ip {
-        IpAddr::V4(a) => {
-            let [o0, o1, ..] = a.octets();
-            o0 == 10
-                || (o0 == 172 && (16..32).contains(&o1))
-                || (o0 == 192 && o1 == 168)
-                || (o0 == 100 && (64..128).contains(&o1))
-        }
-        IpAddr::V6(a) => a.segments()[0] & 0xfe00 == 0xfc00,
-    };
-    if private {
+    if whinchat_media::sdp::address_is_private(ip) {
         Class::Private
     } else {
         Class::Never
@@ -526,5 +520,9 @@ mod tests {
         assert_eq!(c("127.0.0.1"), Class::Never);
         assert_eq!(c("203.0.113.5"), Class::Never);
         assert_eq!(c("fe80::1"), Class::Never);
+        // Metadata services, also where they look public or private.
+        assert_eq!(c("168.63.129.16"), Class::Never);
+        assert_eq!(c("100.100.100.200"), Class::Never);
+        assert_eq!(c("fd00:ec2::254"), Class::Never);
     }
 }

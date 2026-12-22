@@ -224,6 +224,8 @@ pub struct AccountRow {
     pub cap_verification: bool,
     /// The backend offers the opt-in backup of the encryption keys.
     pub cap_key_backup: bool,
+    /// Calls accept peers in a private network (the person's switch).
+    pub calls_private_peers: bool,
 }
 
 impl Row for AccountRow {
@@ -261,6 +263,7 @@ impl Row for AccountRow {
         "sandboxSummary",
         "capVerification",
         "capKeyBackup",
+        "callsPrivatePeers",
     ];
     fn cell(&self, role: usize) -> Cell {
         match role {
@@ -290,6 +293,7 @@ impl Row for AccountRow {
             30 => s(&self.sandbox_summary),
             31 => Cell::Bool(self.cap_verification),
             32 => Cell::Bool(self.cap_key_backup),
+            33 => Cell::Bool(self.calls_private_peers),
             _ => Cell::Str(String::new()),
         }
     }

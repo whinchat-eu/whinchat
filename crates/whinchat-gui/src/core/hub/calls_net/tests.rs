@@ -660,6 +660,7 @@ async fn direct_datagrams_flow_when_the_rules_allow_them() {
     let local = open_host(&mut p, &mut rx, 1).await;
     let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let to = peer.local_addr().unwrap();
+    assert!(p.allow_peer(S, to));
     p.net_send(S, SocketId(1), Some(to), b"to the peer".to_vec())
         .unwrap();
     let mut buf = [0u8; 64];
@@ -706,6 +707,7 @@ async fn a_relay_over_udp_allocates_carries_data_and_is_released() {
     let (mut p, mut rx, _d) = pump_with(direct(), true, true);
     p.open_session(S, &[ice(&[&turn_url(turn.addr, false)], Some("u"))], true)
         .unwrap();
+    assert!(p.allow_peer(S, peer_addr()));
     let (socket, line) = candidate_of(&mut rx).await;
     assert!(socket.0 >= OWN_SOCKET_BASE);
     // A relayed candidate that names no base address: the peer never learns this one's.
@@ -718,6 +720,15 @@ async fn a_relay_over_udp_allocates_carries_data_and_is_released() {
         matches!(m, NetMsg::GatherDone { .. }).then_some(())
     })
     .await;
+    // Not to an address that is no peer, also not through the relay.
+    p.net_send(
+        S,
+        socket,
+        Some("198.51.100.77:9".parse().unwrap()),
+        b"no".to_vec(),
+    )
+    .unwrap();
+    assert_eq!(p.dropped(S).stranger, 1);
     // To a peer through the relay (two datagrams: the first waits for the permission).
     p.net_send(S, socket, Some(peer_addr()), b"one".to_vec())
         .unwrap();
@@ -807,6 +818,7 @@ async fn a_relay_over_tcp_through_a_proxy_uses_connect_and_the_login() {
         true,
     )
     .unwrap();
+    assert!(p.allow_peer(S, peer_addr()));
     let (socket, line) = candidate_of(&mut rx).await;
     assert!(line.contains("typ relay"));
     assert_eq!(
@@ -986,6 +998,7 @@ async fn a_connection_lost_in_the_middle_of_a_call_closes_the_relay_socket() {
     let (mut p, mut rx, _d) = pump_with(direct(), true, true);
     p.open_session(S, &[ice(&[&turn_url(turn.addr, true)], Some("u"))], true)
         .unwrap();
+    assert!(p.allow_peer(S, peer_addr()));
     let (socket, _) = candidate_of(&mut rx).await;
     p.net_send(S, socket, Some(peer_addr()), b"x".to_vec())
         .unwrap();
@@ -1179,4 +1192,168 @@ async fn hide_my_address_refuses_a_socket_to_a_stun_server_asked_for_by_the_medi
     ));
     assert!(d.attempts().is_empty(), "{:?}", d.attempts());
     assert_eq!(p.socket_count(S), 0);
+}
+
+// ---- a media process that was taken over ----
+
+/// What a hostile media process may ask for: datagrams to any address of its choosing. Only the
+/// peers of the call (the candidates the interface accepted) get them; the rest is dropped and
+/// counted, and nothing arrives anywhere else.
+#[tokio::test]
+async fn a_hostile_media_process_reaches_only_the_peers_of_the_call() {
+    let (mut p, mut rx, _d) = pump_with(direct(), false, true);
+    p.open_session(S, &[], false).unwrap();
+    let _local = open_host(&mut p, &mut rx, 1).await;
+    let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stranger = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    assert!(p.allow_peer(S, peer.local_addr().unwrap()));
+    let targets = [
+        stranger.local_addr().unwrap(),
+        "203.0.113.50:443".parse().unwrap(),
+        "[2001:db8::5]:443".parse().unwrap(),
+        // The peer's address, on another port.
+        SocketAddr::new(peer.local_addr().unwrap().ip(), 9),
+    ];
+    for to in targets {
+        assert_eq!(p.net_send(S, SocketId(1), Some(to), b"x".to_vec()), Ok(()));
+    }
+    assert_eq!(
+        p.dropped(S),
+        Dropped {
+            stranger: targets.len() as u64,
+            over_budget: 0
+        }
+    );
+    // The peer gets its datagram; the stranger nothing.
+    p.net_send(
+        S,
+        SocketId(1),
+        Some(peer.local_addr().unwrap()),
+        b"to the peer".to_vec(),
+    )
+    .unwrap();
+    let mut buf = [0u8; 64];
+    let (n, _) = tokio::time::timeout(Duration::from_secs(5), peer.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buf[..n], b"to the peer");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), stranger.recv_from(&mut buf))
+            .await
+            .is_err()
+    );
+    // An IPv4-mapped spelling of the peer is the peer.
+    let mapped = match peer.local_addr().unwrap() {
+        SocketAddr::V4(a) => SocketAddr::new(IpAddr::V6(a.ip().to_ipv6_mapped()), a.port()),
+        a @ SocketAddr::V6(_) => a,
+    };
+    p.net_send(S, SocketId(1), Some(mapped), b"again".to_vec())
+        .unwrap();
+    assert_eq!(p.dropped(S).stranger, targets.len() as u64);
+    // A session of its own holds at most `MAX_PEERS` addresses.
+    for port in 1..=MAX_PEERS as u16 {
+        let _ = p.allow_peer(S, SocketAddr::new("198.51.100.1".parse().unwrap(), port));
+    }
+    assert!(!p.allow_peer(S, "198.51.100.2:1".parse().unwrap()));
+    assert!(!p.allow_peer(SessionId(99), peer.local_addr().unwrap()));
+}
+
+/// A peer that sends an ICE check from an address it never announced (behind a NAT that maps
+/// anew per destination) becomes a peer: the answer must go there. Anything else it sends does
+/// not make an address a peer.
+#[tokio::test]
+async fn an_ice_check_from_an_unannounced_address_makes_it_a_peer() {
+    let (mut p, mut rx, _d) = pump_with(direct(), false, true);
+    p.open_session(S, &[], false).unwrap();
+    let _local = open_host(&mut p, &mut rx, 1).await;
+    let noise: SocketAddr = "198.51.100.20:4000".parse().unwrap();
+    let checker: SocketAddr = "198.51.100.21:4000".parse().unwrap();
+    p.note_recv(S, Some(noise), b"not a check at all, longer than twenty");
+    let (_, check) = whinchat_stun::binding_request();
+    // A Binding success response is no check either.
+    let mut response = check.clone();
+    response[..2].copy_from_slice(&[0x01, 0x01]);
+    p.note_recv(S, Some(noise), &response);
+    p.note_recv(S, Some(checker), &check);
+    p.net_send(S, SocketId(1), Some(noise), b"x".to_vec())
+        .unwrap();
+    assert_eq!(p.dropped(S).stranger, 1);
+    p.net_send(S, SocketId(1), Some(checker), b"x".to_vec())
+        .unwrap();
+    assert_eq!(p.dropped(S).stranger, 1);
+}
+
+/// The send budget of a call: a burst beyond it is dropped, the sessions of one call share it,
+/// another call has its own.
+#[tokio::test]
+async fn the_send_budget_of_a_call_holds() {
+    let (mut p, mut rx, _d) = pump_with(direct(), false, true);
+    let s2 = SessionId(2);
+    let other = SessionId(3);
+    for s in [S, s2, other] {
+        p.open_session(s, &[], false).unwrap();
+    }
+    p.share_limit(s2, S);
+    let _ = open_host(&mut p, &mut rx, 1).await;
+    for s in [s2, other] {
+        p.net_open(s, SocketId(1), NetTransport::Udp, None);
+        expect(&mut rx, |m| {
+            matches!(m, NetMsg::Opened { session, .. } if *session == s).then_some(())
+        })
+        .await;
+    }
+    let sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let to = sink.local_addr().unwrap();
+    for s in [S, s2, other] {
+        assert!(p.allow_peer(s, to));
+    }
+    // Packets: twice the budget at once.
+    let tries = 2 * MAX_PACKETS_PER_SECOND as u64;
+    for _ in 0..tries {
+        p.net_send(S, SocketId(1), Some(to), vec![0; 100]).unwrap();
+    }
+    let over = p.dropped(S).over_budget;
+    // (The bucket fills again while the loop runs: a little more than the budget passes.)
+    assert!(over >= tries / 4 && over <= tries / 2, "{over} of {tries}");
+    // The second session of the call finds the budget spent; another call does not.
+    p.net_send(s2, SocketId(1), Some(to), vec![0; 100]).unwrap();
+    assert_eq!(p.dropped(s2).over_budget, 1);
+    p.net_send(other, SocketId(1), Some(to), vec![0; 100])
+        .unwrap();
+    assert_eq!(p.dropped(other).over_budget, 0);
+    // Bytes: large datagrams spend the byte budget before the packet budget.
+    let big = super::MAX_NET_BYTES;
+    let fit = (MAX_BYTES_PER_SECOND as usize / big) as u64;
+    for _ in 0..2 * fit {
+        p.net_send(other, SocketId(1), Some(to), vec![0; big])
+            .unwrap();
+    }
+    let over = p.dropped(other).over_budget;
+    assert!(over >= fit / 2 && over <= fit, "{over} of {}", 2 * fit);
+}
+
+/// The bucket refills with the time: half a second gives half the budget back.
+#[test]
+fn the_send_budget_refills_with_time() {
+    let mut l = Limit::new();
+    let t0 = l.at;
+    let drain = |l: &mut Limit, at| {
+        let mut n = 0u32;
+        while l.take_at(at, 10) {
+            n += 1;
+        }
+        n
+    };
+    assert_eq!(drain(&mut l, t0), MAX_PACKETS_PER_SECOND);
+    let half = drain(&mut l, t0 + Duration::from_millis(500));
+    assert!(
+        (MAX_PACKETS_PER_SECOND / 2 - 1..=MAX_PACKETS_PER_SECOND / 2).contains(&half),
+        "{half}"
+    );
+    assert_eq!(
+        drain(&mut l, t0 + Duration::from_secs(10)),
+        MAX_PACKETS_PER_SECOND,
+        "never more than one second"
+    );
 }

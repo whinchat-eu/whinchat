@@ -165,6 +165,15 @@ SettingsPage {
         value: root.model.allowUnprotected
         onToggledTo: on => on ? allow.ask(root.accountId, root.model.label) : App.setAllowUnprotected(root.accountId, false)
     }
+    // Calls: candidates of the other side in a private network (default off).
+    SwitchRow {
+        Layout.fillWidth: true
+        visible: root.model.capCalls === true
+        label: App.tr("account-calls-private-peers", App.revision)
+        hint: App.tr("account-calls-private-peers-hint", App.revision)
+        value: root.model.callsPrivatePeers === true
+        onToggledTo: on => App.setCallsPrivatePeers(root.accountId, on)
+    }
 
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line; visible: root.model.capPresence }
     StatusSyncCard {

@@ -2559,3 +2559,5 @@ process-next-restarting = Warte einen Moment: Whinchat startet es von selbst neu
 process-next-failed = Drücke „Neu starten“. Hält es wieder an, speichere unter Einstellungen > Hilfe und Support ein Support-Paket.
 process-next-stopped = Drücke „Neu starten“, um es wieder zu starten.
 settings-io-key-first-start-done = Einrichtungsassistent abgeschlossen
+account-calls-private-peers = Anrufe: Gegenstellen im lokalen Netz zulassen
+account-calls-private-peers-hint = Ein Anruf darf sich dann direkt mit einer Adresse in einem privaten Netz verbinden (etwa 192.168.x.x). Aus: Solche Adressen der Gegenseite werden übergangen, damit niemand in einem Anruf dieses Gerät die Geräte in deinem Netz ansprechen lassen kann. Anrufe über das Internet oder ein Relay gehen weiterhin. Immer erlaubt, wenn der Server des Kontos selbst in einem privaten Netz steht.
