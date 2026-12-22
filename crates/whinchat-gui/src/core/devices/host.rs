@@ -713,6 +713,7 @@ impl DeviceHost {
     }
 
     /// Whether a ring tone is going to the speaker now.
+    #[cfg(test)]
     #[must_use]
     pub fn ring_playing(&self) -> bool {
         let st = lock(&self.st);
