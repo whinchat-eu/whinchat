@@ -11,7 +11,7 @@
 //! - [`sdp`]: the validator for SDP and ICE candidates that runs before an engine sees them.
 //! - [`engine`]: the sans-I/O engine trait; [`synthetic`]: the engine without devices and
 //!   network, used by every test and by `--demo`.
-//! - `audio` and `webrtc` (feature `webrtc`): Opus and the real engine, str0m.
+//! - `audio`, `video` and `webrtc` (feature `webrtc`): Opus, VP8 and the real engine, str0m.
 //! - [`server`]: the checked command loop around an engine.
 //! - [`client`] (feature `client`): the interface's side.
 
@@ -27,6 +27,8 @@ pub mod proto;
 pub mod sdp;
 pub mod server;
 pub mod synthetic;
+#[cfg(feature = "webrtc")]
+pub mod video;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
 

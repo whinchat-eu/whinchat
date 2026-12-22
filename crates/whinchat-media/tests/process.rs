@@ -154,6 +154,17 @@ fn tone_ratio(pcm: &[i16]) -> f64 {
 /// signalling, and a 440 Hz tone goes both ways in real time.
 #[tokio::test]
 async fn two_real_processes_call_each_other_and_a_tone_comes_through() {
+    two_processes(CallKind::Audio).await;
+}
+
+/// The same with video: the VP8 encoder and decoder run under the sandbox (a system call the
+/// filter does not allow would kill the process), and pictures come through both ways.
+#[tokio::test]
+async fn two_real_processes_carry_video_under_the_sandbox() {
+    two_processes(CallKind::Video).await;
+}
+
+async fn two_processes(kind: CallKind) {
     use std::collections::BTreeMap;
     use std::net::SocketAddr;
     use whinchat_media::proto::{FrameData, MediaFrame, SocketId, Track};
@@ -175,7 +186,7 @@ async fn two_real_processes_call_each_other_and_a_tone_comes_through() {
     }
     let clients = [a, b];
     let cfg = SessionConfig {
-        kind: CallKind::Audio,
+        kind,
         ice_servers: Vec::new(),
         policy: MediaPolicy::default(),
     };
@@ -196,6 +207,8 @@ async fn two_real_processes_call_each_other_and_a_tone_comes_through() {
     let mut sockets: BTreeMap<SocketAddr, (usize, SocketId)> = BTreeMap::new();
     let mut mine: [BTreeMap<SocketId, SocketAddr>; 2] = [BTreeMap::new(), BTreeMap::new()];
     let mut got: [Vec<i16>; 2] = [Vec::new(), Vec::new()];
+    let mut pictures = [0usize; 2];
+    let video = kind == CallKind::Video;
     let mut pos = [0usize; 2];
     let mut connected = [false; 2];
     let mut tick = tokio::time::interval(Duration::from_millis(20));
@@ -225,8 +238,22 @@ async fn two_real_processes_call_each_other_and_a_tone_comes_through() {
                         session: S,
                         frame: MediaFrame { track: Track::Audio, pts_us, data: FrameData::Audio { pcm } },
                     });
+                    if video && (pos[i] / 960) % 2 == 0 {
+                        let mut i420 = vec![128u8; 320 * 240 * 3 / 2];
+                        for (n, v) in i420[..320 * 240].iter_mut().enumerate() {
+                            *v = ((n / 8 + pos[i] / 960) % 200) as u8;
+                        }
+                        let _ = c.try_send(Command::Frame {
+                            session: S,
+                            frame: MediaFrame {
+                                track: Track::Camera,
+                                pts_us,
+                                data: FrameData::Video { width: 320, height: 240, i420 },
+                            },
+                        });
+                    }
                 }
-                if got.iter().all(|g| g.len() > 48_000 * 4) {
+                if got.iter().all(|g| g.len() > 48_000 * 4) && (!video || pictures.iter().all(|&p| p > 25)) {
                     break;
                 }
                 continue;
@@ -303,16 +330,18 @@ async fn two_real_processes_call_each_other_and_a_tone_comes_through() {
                 connected[who] = state == MediaState::Connected;
             }
             Event::Security { security, .. } => assert_eq!(security, CallSecurity::TransportOnly),
-            Event::Frame { frame, .. } => {
-                if let FrameData::Audio { pcm } = frame.data {
-                    got[who].extend(
-                        pcm.as_chunks::<2>()
-                            .0
-                            .iter()
-                            .map(|b| i16::from_le_bytes(*b)),
-                    );
+            Event::Frame { frame, .. } => match frame.data {
+                FrameData::Audio { pcm } => got[who].extend(
+                    pcm.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|b| i16::from_le_bytes(*b)),
+                ),
+                FrameData::Video { width, height, .. } => {
+                    assert_eq!((width, height), (320, 240));
+                    pictures[who] += 1;
                 }
-            }
+            },
             Event::Error { error, .. } => panic!("process {who} reported {error:?}"),
             _ => {}
         }

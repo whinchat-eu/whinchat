@@ -50,3 +50,12 @@ unchecked_time_subtraction = "allow" # test-only Instant arithmetic on short spa
 trivially_copy_pass_by_ref = "allow" # signatures kept as they are
 enum_glob_use = "allow" # local use Enum::* in one match-heavy function
 maybe_infinite_iter = "allow" # false positive on a bounded iterator
+
+# The VP8 codec is slow without optimisation (a 320x240 picture takes 50 ms to encode and decode),
+# which would make every video test and a debug run of a video call crawl.
+[profile.dev.package.vp8-encoder]
+opt-level = 3
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+[profile.dev.package.fabric_vp8]
+opt-level = 3

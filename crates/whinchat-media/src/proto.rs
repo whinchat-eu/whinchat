@@ -34,9 +34,13 @@ pub const AUDIO_FRAME_SAMPLES: [usize; 4] = [480, 960, 1920, 2880];
 /// The largest audio frame in bytes.
 pub const MAX_AUDIO_FRAME_BYTES: usize = 2880 * 2;
 /// The largest video frame side in pixels. The interface scales captures to this before it hands
-/// them over (a larger screen is scaled down).
+/// them over (a larger screen is scaled down). A frame may be portrait (a phone's camera): either
+/// side may be up to `MAX_VIDEO_WIDTH` as long as it has at most [`MAX_VIDEO_PIXELS`].
 pub const MAX_VIDEO_WIDTH: u32 = 1920;
+/// The largest height of a landscape capture (what the interface scales its own pictures to).
 pub const MAX_VIDEO_HEIGHT: u32 = 1080;
+/// The most pixels of one video frame: 1920 x 1080.
+pub const MAX_VIDEO_PIXELS: u64 = 1920 * 1080;
 /// The smallest video frame side.
 pub const MIN_VIDEO_SIDE: u32 = 16;
 /// The largest video frame in bytes (planar YUV 4:2:0, the size of 1920 x 1080).
@@ -146,7 +150,8 @@ impl MediaFrame {
             ) => {
                 let (w, h) = (u32::from(*width), u32::from(*height));
                 let sides = (MIN_VIDEO_SIDE..=MAX_VIDEO_WIDTH).contains(&w)
-                    && (MIN_VIDEO_SIDE..=MAX_VIDEO_HEIGHT).contains(&h)
+                    && (MIN_VIDEO_SIDE..=MAX_VIDEO_WIDTH).contains(&h)
+                    && u64::from(w) * u64::from(h) <= MAX_VIDEO_PIXELS
                     && w % 2 == 0
                     && h % 2 == 0;
                 if sides && i420.len() == (w * h * 3 / 2) as usize {
@@ -637,12 +642,15 @@ mod tests {
         }
         assert!(video(320, 240, 320 * 240 * 3 / 2).validate().is_ok());
         assert!(video(1920, 1080, MAX_VIDEO_FRAME_BYTES).validate().is_ok());
-        // Wrong length, odd side, too small, too large, zero.
+        // Portrait, as a phone sends it.
+        assert!(video(1080, 1920, MAX_VIDEO_FRAME_BYTES).validate().is_ok());
+        // Wrong length, odd side, too small, too large, too many pixels, zero.
         for (w, h, len) in [
             (320, 240, 10),
             (321, 240, 321 * 240 * 3 / 2),
             (8, 8, 96),
             (1922, 1080, 1922 * 1080 * 3 / 2),
+            (1920, 1920, 1920 * 1920 * 3 / 2),
             (0, 0, 0),
             (u16::MAX, u16::MAX, 0),
         ] {
