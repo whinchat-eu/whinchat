@@ -876,6 +876,56 @@ async fn participants_beyond_the_session_limit_are_not_received() {
 }
 
 #[tokio::test]
+async fn a_participant_with_a_bad_offer_cannot_end_the_call_for_the_others() {
+    let (h, f) = up("calls-sfu-bad-peer", MediaMode::Synthetic, slow()).await;
+    start_call(&h, CallKind::Audio);
+    until_ok("the offer went out", || sent_to(&f, "", false)).await;
+    call_event(
+        &f,
+        CallEvent::MediaServer {
+            call: CallId("out-1".into()),
+        },
+    );
+    call_event(
+        &f,
+        CallEvent::Remote {
+            call: CallId("out-1".into()),
+            event: RemoteEvent::Accepted,
+        },
+    );
+    joined(&f, "out-1", "mallory");
+    joined(&f, "out-1", "bob");
+    signal_to(
+        &f,
+        "out-1",
+        "",
+        CallSignal::Answer(sample_sdp(SdpKind::Answer, false)),
+    );
+    until_ok("active", || state_of(&h) == Some(CallState::Connecting)).await;
+    // One participant sends an offer the validator refuses (no DTLS fingerprint).
+    signal_to(
+        &f,
+        "out-1",
+        "mallory",
+        CallSignal::Offer("v=0\r\ns=-\r\nt=0 0\r\nm=audio 9 RTP/AVP 0\r\n".into()),
+    );
+    signal_to(
+        &f,
+        "out-1",
+        "bob",
+        CallSignal::Offer(sample_sdp(SdpKind::Offer, false)),
+    );
+    until_ok("bob is answered", || sent_to(&f, "bob", true)).await;
+    // The call goes on, and it has not been hung up on the backend.
+    assert!(matches!(
+        state_of(&h),
+        Some(CallState::Connecting | CallState::Active)
+    ));
+    assert!(!noted(&f, "hangup out-1"));
+    assert!(log_outcomes(&h).is_empty());
+}
+
+#[tokio::test]
 async fn a_notice_is_a_hint_and_never_a_call() {
     let (h, f) = up("calls-notice", MediaMode::Synthetic, slow()).await;
     let notice = |what| {
