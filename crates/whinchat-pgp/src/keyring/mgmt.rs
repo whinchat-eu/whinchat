@@ -343,6 +343,8 @@ mod tests {
             Err(Error::NeedSecret(..))
         ));
         assert_eq!(own_state(&r, later).0, KeyState::Expired);
+        // The key was made in this second: the renewal must be a second newer to win.
+        std::thread::sleep(Duration::from_millis(1100));
         r.renew_own(&fp, PASS, 365, now()).unwrap();
         assert_eq!(own_state(&r, later).0, KeyState::Valid);
         // Signatures are dated to the second; a newer one has to be a second newer to win.
