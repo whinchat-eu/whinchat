@@ -88,8 +88,8 @@ async fn up(name: &str, share_cap: bool) -> Rig {
 }
 
 async fn active_call(r: &Rig) {
-    ring(&r.h, &r.f, "in-1", CallKind::Audio).await;
-    accept(&r.h, "in-1", CallKind::Audio);
+    ring(&r.h, &r.f, "in-1", CallKind::Video).await;
+    accept(&r.h, "in-1", CallKind::Video);
     until_ok("active", || state_of(&r.h) == Some(CallState::Active)).await;
 }
 
@@ -111,7 +111,7 @@ fn row(r: &Rig) -> crate::core::calls::CallRow {
 #[tokio::test]
 async fn the_portal_is_not_asked_until_the_person_asks_in_an_answered_call() {
     let r = up("scr-ask", true).await;
-    ring(&r.h, &r.f, "in-1", CallKind::Audio).await;
+    ring(&r.h, &r.f, "in-1", CallKind::Video).await;
     // A ringing call, and then an answered one that nobody shares in: no session.
     share(&r, true);
     settle().await;
@@ -120,7 +120,7 @@ async fn the_portal_is_not_asked_until_the_person_asks_in_an_answered_call() {
         0,
         "ringing: the portal is not asked"
     );
-    accept(&r.h, "in-1", CallKind::Audio);
+    accept(&r.h, "in-1", CallKind::Video);
     until_ok("active", || state_of(&r.h) == Some(CallState::Active)).await;
     settle().await;
     assert_eq!(
@@ -129,6 +129,20 @@ async fn the_portal_is_not_asked_until_the_person_asks_in_an_answered_call() {
         "answered, but nobody asked to share"
     );
     assert!(!row(&r).sharing && !row(&r).share_asking);
+}
+
+#[tokio::test]
+async fn a_voice_call_has_no_track_for_the_screen_and_never_asks_the_portal() {
+    let r = up("scr-voice", true).await;
+    ring(&r.h, &r.f, "in-1", CallKind::Video).await;
+    // Answered as a voice call: no video section, so nothing to share on.
+    accept(&r.h, "in-1", CallKind::Audio);
+    until_ok("active", || state_of(&r.h) == Some(CallState::Active)).await;
+    share(&r, true);
+    settle().await;
+    assert_eq!(r.portal.sessions_opened(), 0);
+    assert!(!row(&r).sharing && !row(&r).share_asking);
+    assert_eq!(row(&r).kind, CallKind::Audio);
 }
 
 #[tokio::test]

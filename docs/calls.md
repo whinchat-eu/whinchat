@@ -40,8 +40,15 @@ and the settings page says "set by your organisation".
   asks the desktop what to share; the program never picks a screen on its own. The banner follows
   the real state: while the system's dialog is open it says nothing is shared yet (with *Cancel*),
   and "You are sharing your screen" only when pictures flow. The main window has the same strip
-  and the tray tooltip says it too. No real backend can send the picture yet (the engine has no
-  video); see `docs/screen-sharing.md`.
+  and the tray tooltip says it too. The screen goes out on the call's video track in place of
+  the camera, so sharing needs a video call; see `docs/screen-sharing.md`.
+* **Video.** A video call has one picture each way (VP8, `docs/video-codec.md`). The camera
+  button switches your picture off and on during the call; the other side then keeps a black
+  picture, not your last one. Video is decided when the call starts: a voice call (also a video
+  call answered "as voice call only") shows no camera and no share button, because none of the
+  services lets this program add video to a running call (Matrix has no renegotiation built,
+  Talk's would need a new offer that is not built). On a slow line the picture gets smaller,
+  then stops; the voice always goes first.
 * **Why a call ended.** The window says it in words: hung up, declined, busy, not answered, no
   network path, blocked by the proxy or host rules, blocked by the privacy setting "Hide my IP
   address", not allowed by your organisation, the device went away, or a failure of signalling,

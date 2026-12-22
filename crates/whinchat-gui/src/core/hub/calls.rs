@@ -687,9 +687,11 @@ impl Actor {
                 call,
                 enabled,
             } => {
+                // The screen goes out on the video track: a voice call has none (no new offer).
                 let allowed = inner
                     .read(|s| s.caps_of(&account))
-                    .is_some_and(|c| c.call_screen_share && inner.policy.screen_share_allowed());
+                    .is_some_and(|c| c.call_screen_share && inner.policy.screen_share_allowed())
+                    && is_video_call(inner, &account, &CallId(call.clone()));
                 if !allowed && enabled {
                     return;
                 }
@@ -732,7 +734,8 @@ impl Actor {
                 let call = CallId(call);
                 let allowed = inner
                     .read(|s| s.caps_of(&account))
-                    .is_some_and(|c| c.call_video && inner.policy.call_video_allowed());
+                    .is_some_and(|c| c.call_video && inner.policy.call_video_allowed())
+                    && is_video_call(inner, &account, &call);
                 if !allowed && enabled {
                     return;
                 }
@@ -861,6 +864,8 @@ impl Actor {
         let video = kind == CallKind::Video;
         if let Some(r) = lock(&inner.calls.book).get_mut(key, call) {
             r.video_on = video;
+            // Answered as a voice call: the session has no video section, so the call is one.
+            r.info.kind = kind;
         }
         if !self.open_media(inner, key, call, kind).await {
             return;
@@ -1780,6 +1785,13 @@ fn names_a_local_address(text: &str) -> bool {
 
 fn state_of(inner: &Arc<Inner>, key: &str, call: &CallId) -> Option<CallState> {
     lock(&inner.calls.book).get(key, call).map(|r| r.state)
+}
+
+/// Whether the call's media session carries video (a video call, not answered as a voice call).
+fn is_video_call(inner: &Arc<Inner>, key: &str, call: &CallId) -> bool {
+    lock(&inner.calls.book)
+        .get(key, call)
+        .is_some_and(|r| r.info.kind == CallKind::Video)
 }
 
 fn account_of(inner: &Arc<Inner>, key: &str) -> Option<AccountId> {

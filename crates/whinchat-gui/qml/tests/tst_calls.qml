@@ -301,11 +301,17 @@ Item {
         }
         function test_the_controls_follow_the_capabilities_and_the_policy() {
             caps()
-            Calls.setCalls([running({ call: "c1" })])
+            Calls.setCalls([running({ call: "c1", kind: "video" })])
             tryVerify(() => callWindow() !== null)
             const w = callWindow()
             verify(find(w.content, "cameraButton").visible)
             verify(find(w.content, "shareButton").visible)
+            // A voice call has no video track: no camera and no screen to switch on.
+            Calls.setCalls([running({ call: "c1", kind: "audio" })])
+            tryVerify(() => !find(w.content, "cameraButton").visible)
+            verify(!find(w.content, "shareButton").visible)
+            Calls.setCalls([running({ call: "c1", kind: "video" })])
+            tryVerify(() => find(w.content, "cameraButton").visible)
             caps({ callVideo: false, callScreenShare: false })
             tryVerify(() => !find(w.content, "cameraButton").visible)
             verify(!find(w.content, "shareButton").visible)

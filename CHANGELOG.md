@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Video calls (`docs/video-codec.md`, `docs/calls-architecture.md` section 7): VP8 in the sandboxed
+  media process, encoded with `vp8-encoder` and decoded with `fabric_vp8` (both pure Rust; the
+  decoder has no `unsafe`), no new system package. Every frame from the network is checked for
+  size, rate and picture size before it is decoded; a frame that cannot be used asks the peer for
+  a keyframe (PLI or FIR, both ways). The bandwidth estimate (TWCC) sets the video rate after the
+  audio's share, the picture gets smaller on a slow line and video stops before the voice does.
+  Talk and Matrix offer video calls and screen sharing (`call_video`, `call_screen_share`); video
+  is chosen when the call starts (no renegotiation), the camera goes off and on in the call (the
+  peer keeps a black picture), and a shared screen replaces the camera on the video track. A voice
+  call shows no camera or share button. The Flatpak has no camera access (no `--device=all`, the
+  camera portal is not built). Fuzz target `media_video`.
+
 - Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
 
 - End-to-end call tests (`scripts/call-integration.sh`, `core::tests::e2e_calls`, ignored by

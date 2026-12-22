@@ -8,12 +8,12 @@ shared, what the program refuses to do, and what is **not** working yet. It belo
 
 The capture side is built and tested with a fake portal: the request to the desktop portal, the
 consent dialog, the stream, the notice that cannot be dismissed, and closing on stop, hang-up, lock
-and panic. **Sending the picture to the other side is not possible yet**: the media engine has no
-video (`call_video` and `call_screen_share` are `false` for every real backend and the engine
-answers `Unsupported`, see `docs/calls-architecture.md` section 7). Because the capabilities are
-false, a real run **shows no share button, and the portal is never asked**. Screen sharing works
-end to end only in `--demo` and in the tests, with a synthetic screen and a fake portal. Nothing
-in this page was run against a real portal (see "What needs a human test").
+and panic. **The picture is sent**: in a video call the screen's pictures go to the media process,
+which encodes them with VP8 (`docs/video-codec.md`) and sends them on the call's video track in
+place of the camera (`docs/calls-architecture.md`, section 7). A voice call has no video track,
+so it shows no share button. Talk and Matrix offer it (`call_screen_share`). Nothing in this page
+was run against a real portal or a real browser on the other side (see "What needs a human
+test").
 
 ## How a share starts (Wayland)
 
@@ -116,23 +116,23 @@ dialog.
 | Banner, strip, notes | `qml/CallWindow.qml`, `qml/SharingStrip.qml` (in `Main.qml`) |
 | Tests | `core/devices/screen.rs`, `core/tests/screen.rs`, `qml/tests/tst_calls*.qml` |
 
-## What is missing for a real share (next steps)
+## How the picture goes out, and what is not built
 
-1. **Engine: video.** The media engine must accept a video track (`Command` frames of `Track::Screen`
-   and `Track::Camera`, today `Unsupported`): a separate video m-line for the screen (`a=content:slides`
-   or a second video section), VP8 encoding (`vp8-encoder`, measured to interoperate, see section
-   7), keyframes on PLI/FIR and on a timer, a bandwidth estimate for the encoder rate, resolution
-   changes within `MAX_VIDEO_*`, and renegotiation when video is switched on in a running call.
-   Then a fuzz target for the VP8 input path and tests against real peers.
-2. **Backends**: set `call_video` and `call_screen_share` for the backends whose peers accept the
-   track (the Talk backend and Matrix first), and send the track signalling (an extra m-line in
-   the offer/answer, or `m.call.negotiate`).
-3. **Interface**: show the received screen of the other side (the tile of the shared screen is in
-   `CallTile`, fed by `Track::Screen` frames).
-4. **X11**: optional portal client of our own (CreateSession, SelectSources with no restore token,
-   Start, OpenPipeWireRemote through `ashpd`, which the program already depends on for the secret
-   portal) and a PipeWire reader; this adds `libpipewire` as a build requirement, so it was not
-   done here.
+* The device host hands the media process a screen picture every 40 ms while the share is live
+  (`Track::Screen`). The engine encodes it at up to 1920 × 1080 (the capture is scaled to 1280 ×
+  720 today), at most 30 a second, and sends it on the video track; the camera waits while
+  screen pictures come and takes the track back one second after the last. *Stop* closes the
+  portal session at once, so no picture is read after it; what the send queue still held goes
+  out (at most about half a second at a low rate, measured in
+  `the_shared_screen_takes_the_track_and_stops_at_once`).
+* The screen shares the camera's track: the other side sees the screen where our camera was.
+  Talk's web client has a separate "screen" connection, Element a second video section after
+  `m.call.negotiate`; neither is built. The screen of the other side arrives the same way, as
+  the picture of the call.
+* **X11**: optional portal client of our own (CreateSession, SelectSources with no restore token,
+  Start, OpenPipeWireRemote through `ashpd`, which the program already depends on for the secret
+  portal) and a PipeWire reader; this adds `libpipewire` as a build requirement, so it was not
+  done here.
 
 ## What needs a human test (real Wayland session)
 

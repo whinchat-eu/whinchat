@@ -261,11 +261,12 @@ async fn the_abilities_follow_the_servers_talk_and_the_build() {
     assert!(!b.capabilities().call_audio);
     b.conversations(&me, 5).await.unwrap();
     let c = b.capabilities();
-    assert!(c.call_audio && !c.call_group && !c.call_screen_share);
+    assert!(c.call_audio && !c.call_group);
     // One-to-one calls on Talk's own signaling can carry a second offer.
     assert!(c.call_reoffer);
-    // No real engine yet: video is not offered, whatever the server can.
-    assert_eq!(c.call_video, crate::calls::ENGINE_VIDEO);
+    // The engine has video (VP8): a server with Talk's "video" feature gets video calls and
+    // screen sharing.
+    assert!(c.call_video && c.call_screen_share);
     // Never end to end: the server's media relay sees the media.
     assert_eq!(c.call_security, CallSecurity::TransportOnly);
 
@@ -477,18 +478,21 @@ async fn an_outgoing_call_runs_from_the_join_to_the_hangup() {
 }
 
 #[tokio::test]
-async fn video_is_refused_while_the_engine_cannot_send_it() {
-    let mock = server(vec![idle()], no_rooms());
+async fn video_is_refused_where_the_server_has_no_video() {
+    let mock = Mock::http();
+    let no_video: Vec<&str> = FEATURES.iter().copied().filter(|f| *f != "video").collect();
+    mock.on("GET", CAPS, vec![caps(&no_video, true)]);
+    mock.on("GET", ROOMS, no_rooms());
     let (b, me) = signed_in(&mock);
     b.conversations(&me, 5).await.unwrap();
-    if !crate::calls::ENGINE_VIDEO {
-        let e = b
-            .start_call(&me, &conv(), CallKind::Video)
-            .await
-            .unwrap_err();
-        assert_eq!(e.kind(), ErrorKind::Unsupported);
-        assert!(mock.requests_to(&format!("{CALL}/{T}")).is_empty());
-    }
+    let c = b.capabilities();
+    assert!(c.call_audio && !c.call_video && !c.call_screen_share);
+    let e = b
+        .start_call(&me, &conv(), CallKind::Video)
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Unsupported);
+    assert!(mock.requests_to(&format!("{CALL}/{T}")).is_empty());
 }
 
 #[tokio::test]
