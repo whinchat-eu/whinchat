@@ -39,7 +39,8 @@ and replace the `dir` source of the manifest by the release tag (`docs/releasing
 ## All checks in one run
 
 `scripts/package-check.sh` builds this Flatpak and the Arch package from `HEAD` and checks
-both (sources fresh, metainfo, permissions, start, sandbox of host and decoder). See
+both (sources fresh, metainfo, permissions, start, sandbox of host, decoder, media program and plugin host,
+no WebRTC engine in the interface binary). See
 `docs/packaging.md`.
 
 ## Build and try (no sudo, user installation)
@@ -72,7 +73,7 @@ Runtimes and the SDK extension are installed from flathub on first use
 
 ## Sandbox of the host and the decoder
 
-`whinchat-host`, `whinchat-decoder` and `whinchat-plugin-host` put Landlock and seccomp on themselves
+`whinchat-host`, `whinchat-decoder`, `whinchat-media` and `whinchat-plugin-host` put Landlock and seccomp on themselves
 (`docs/sandbox.md`). This sits inside the Flatpak sandbox, not instead of it: the
 packaging stage measured that Landlock (ABI 11 on the test machine) and seccomp
 filters stack on top of Flatpak's own, so the self-applied sandbox works in the
@@ -82,8 +83,9 @@ the account as failed; there is no silent fallback.
 
 What the manifest does for them (checked in a running Flatpak, see `docs/packaging.md`):
 
-- `whinchat-host`, `whinchat-decoder` and `whinchat-plugin-host` are installed next to `/app/bin/whinchat`
-  (`Decoder::default_exe` and the factory look for them beside the running binary).
+- `whinchat-host`, `whinchat-decoder`, `whinchat-media` and `whinchat-plugin-host` are installed next to
+  `/app/bin/whinchat` (`Decoder::default_exe`, `whinchat_media::client::default_exe` and the factory
+  look for them beside the running binary). The host carries every backend, Mattermost included.
 - Paths the profile names are read from the environment of the process: the data
   folders from `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
   `XDG_CACHE_HOME` and `XDG_STATE_HOME` (below `~/.var/app/eu.whinchat.Whinchat`),
@@ -105,6 +107,19 @@ flatpak run --filesystem=$S --env=XDG_CONFIG_HOME=$S/config --env=XDG_DATA_HOME=
     --env=XDG_CACHE_HOME=$S/cache --env=XDG_STATE_HOME=$S/state \
     --command=whinchat-host eu.whinchat.Whinchat --backend matrix --list-profiles
 ```
+
+## Calls: media program, Qt Multimedia, devices
+
+- `whinchat-media` (the WebRTC engine of calls, no files and no sockets) is built in its own cargo
+  run, so the interface binary does not contain the engine; the manifest fails the build if it does.
+- Qt Multimedia comes with `org.kde.Platform//6.11` (library and the FFmpeg and GStreamer backend
+  plugins), so the manifest builds no extra module.
+- Sound: `--socket=pulseaudio`. Camera: nothing yet (`--device=all` is not granted; calls have no
+  video). Screen sharing: the ScreenCast portal needs no permission. The reasons and the plan are in
+  `docs/packaging.md`.
+- Try the media program in the Flatpak (prints a `Ready` frame, status 0; it applies its sandbox
+  first and exits with status 3 if it cannot):
+  `flatpak run --command=whinchat-media eu.whinchat.Whinchat </dev/null | od -An -tx1`
 
 ## Permissions (`finish-args`), each with its reason
 

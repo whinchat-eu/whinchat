@@ -14,6 +14,7 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | `fuzz-nightly.yml` | daily 02:17 UTC, on demand | one job per fuzz target, 10 min each | a finding fails its own job; nothing else depends on it | 15 min each |
 | `distros.yml` | push and pull request on `main`/`dev`, Mondays 03:41 UTC, on demand | `distro` (Ubuntu 24.04, Debian 13, Fedora latest) | no (`continue-on-error`) | 25-45 min each |
 | `distros.yml` | same | `flatpak-lint` | no (`continue-on-error`) | 5 min |
+| `flatpak.yml` | tag `v*`, Wednesdays 04:17 UTC, on demand | `flatpak-build` (`scripts/package-check.sh --flatpak-only --keep`: build, permissions, files, offscreen `--demo`, sandbox of host, decoder, media program and plugin host; uploads the bundle and the screenshot) | no (`continue-on-error`) | 40-70 min, about 25 GB |
 | `reproducible.yml` | push on `main`/`dev`, Mondays 04:23 UTC, on demand | `repro` | no (`continue-on-error`, a difference is a warning) | 40-90 min |
 | `release-artifacts.yml` | tag `v*`, on demand, push that changes the release scripts (dry run) | `artifacts` | not a check: makes files | 10 min |
 
@@ -62,6 +63,12 @@ tests use the container's own home.
 | QML test modules | `qml6-module-qttest`, `-qtqml`, `-qtqml-models`, `-qtqml-workerscript`, `-qtquick`, `-qtquick-controls`, `-dialogs`, `-layouts`, `-templates`, `-window`, `qml6-module-qtwebengine` | in `qt6-qtdeclarative-devel` and the Qt packages above |
 | keyring and D-Bus tests | `dbus gnome-keyring` | `dbus-daemon gnome-keyring` |
 | fetching | `ca-certificates curl git` | `ca-certificates curl git` |
+
+Calls need no further package: the media process is pure Rust (no C library), the audio and
+camera classes use only Qt Multimedia (`qt6-multimedia-dev`, already in the list) and the
+QML tests import no Multimedia module. For the screen capture agent (PipeWire, ScreenCast portal)
+`WHINCHAT_CI_OPTIONAL=1 scripts/ci-distro.sh ...` also installs `libpipewire-0.3-dev` (Debian,
+Ubuntu) or `pipewire-devel` (Fedora); the workflow does not set it yet because no crate links it.
 
 TLS is rustls with aws-lc-rs: no OpenSSL headers, no `cmake`, no `clang`. `aws-lc-sys` builds
 its C code with the distribution's GCC (prebuilt bindings).
@@ -161,6 +168,25 @@ address does not answer (`url-not-reachable`, `screenshot-image-not-found`: the 
 is not published yet) are listed as pending and do not fail the script; any other finding does.
 The job itself never blocks. Not covered: the lint of a finished build (`builddir`, `repo`),
 which needs the Flatpak build of `scripts/package-check.sh`.
+
+## `flatpak.yml`: the Flatpak build
+
+Job `flatpak-build` runs `scripts/package-check.sh --flatpak-only --keep` on an Ubuntu runner with
+`flatpak` and `flatpak-builder` from apt (the build script uses the native `flatpak-builder` when
+there is one): the crate sources must match `Cargo.lock`, the metainfo and desktop file are
+validated, the Flatpak is built offline from `cargo-sources.json` against the KDE 6.11 runtime
+(runtimes come from Flathub), the permissions are compared with the documented set, the files
+(`whinchat`, `whinchat-host`, `whinchat-decoder`, `whinchat-media`, `whinchat-plugin-host`) must be
+there, the app must start offscreen with `--demo` and write a picture, and the host, decoder, media
+program and plugin host must start under their own Landlock and seccomp sandbox. The bundle and the
+picture are kept 7 days. The workspace is `/mnt/whinchat-pkg` (the runner's big disk).
+
+It runs on a version tag, on Wednesdays and on demand, never on a push: 40 to 70 minutes and about
+25 GB. It reports only (`continue-on-error`). **It has not run on GitHub yet**: the steps were run
+on a developer machine (`docs/packaging.md`, "Verified (third pass)"); what is untested is the
+runner itself (`flatpak-builder` from apt, bubblewrap and the AppArmor restriction of user
+namespaces on the runner image, the disk). If it fails there, read the log of the failing step
+first; the most likely finding is the user-namespace sysctl line.
 
 ## `release-artifacts.yml`
 

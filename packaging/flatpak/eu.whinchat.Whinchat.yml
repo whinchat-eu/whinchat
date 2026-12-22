@@ -18,9 +18,15 @@ finish-args:
   - --share=ipc
   - --device=dri
   - --share=network
-  # Voice messages: sound output, and the microphone (opened only after a click and the
-  # consent text of the app, see docs/media.md). Through PulseAudio (PipeWire answers it too).
+  # Sound output and the microphone of voice messages and calls (opened only after a click and
+  # the consent text of the app, see docs/media.md and docs/device-privacy.md). Through
+  # PulseAudio (PipeWire answers it too). Qt Multimedia of the runtime talks to it.
   - --socket=pulseaudio
+  # Camera: no --device=all on purpose. Calls carry no video yet (the engine answers
+  # "unsupported"), so nothing needs /dev/video*. When video ships, the camera needs either
+  # --device=all (Qt Multimedia's default backend lists V4L2 devices; not verified without a
+  # camera) or a PipeWire camera path; decide then (docs/packaging.md). Screen sharing will use the
+  # ScreenCast portal (org.freedesktop.portal.Desktop), which is reachable without a permission.
   # Secret Service (keyring) for tokens. There is no portal for it that the keyring
   # crate uses, so the name is needed.
   - --talk-name=org.freedesktop.secrets
@@ -59,7 +65,14 @@ modules:
     build-commands:
       - mkdir -p qt-libs && ln -sf /usr/lib/*/libQt6* /usr/lib/*/libGLX.so /usr/lib/*/libOpenGL.so qt-libs/ && ln -sf /app/lib/*/libQt6* qt-libs/
       # Offline: the vendored crates come from cargo-sources.json (cargo/config).
-      - cargo --offline build --release --locked -p whinchat-gui -p whinchat-host -p whinchat-decoder -p whinchat-media -p whinchat-plugin-host -j "${FLATPAK_BUILDER_N_JOBS}"
+      # Two cargo runs on purpose: features unify inside one run, and the media program needs
+      # the WebRTC engine of `whinchat-media` while the interface must link that library
+      # without it (no engine code in the interface process, docs/calls-architecture.md).
+      - cargo --offline build --release --locked -p whinchat-gui -p whinchat-host -p whinchat-decoder -p whinchat-plugin-host -j "${FLATPAK_BUILDER_N_JOBS}"
+      - cargo --offline build --release --locked -p whinchat-media -j "${FLATPAK_BUILDER_N_JOBS}"
+      # Fails the build if the engine leaked into the interface or the media program is missing.
+      - test -x /run/build/whinchat/target/release/whinchat-media
+      - '! grep -aq str0m /run/build/whinchat/target/release/whinchat'
       - install -Dm755 /run/build/whinchat/target/release/whinchat /app/bin/whinchat
       # The backends run in their own processes; whinchat looks for this next to itself.
       - install -Dm755 /run/build/whinchat/target/release/whinchat-host /app/bin/whinchat-host

@@ -9,7 +9,7 @@
 # /tmp/whinchat-pkg; put it on a disk with ~25 GB free, not on a small tmpfs).
 # Steps: crate sources fresh? -> metainfo and desktop file valid -> Flatpak build ->
 # permissions are the minimal set -> app starts offscreen -> host and decoder sandbox in
-# the Flatpak -> Arch build -> package has every expected file.
+# the Flatpak (host, decoder, media program) -> Arch build -> package has every expected file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -74,7 +74,7 @@ if [ "$DO_FLATPAK" = 1 ]; then
 
     step "Flatpak: files installed"
     files=$(flatpak run --command=sh $ID -c 'ls /app/bin; ls /app/share/applications /app/share/metainfo /app/share/licenses/'$ID)
-    for f in whinchat whinchat-host whinchat-decoder whinchat-plugin-host $ID.desktop $ID.metainfo.xml LICENSE THIRD-PARTY-LICENSES.md; do
+    for f in whinchat whinchat-host whinchat-decoder whinchat-media whinchat-plugin-host $ID.desktop $ID.metainfo.xml LICENSE THIRD-PARTY-LICENSES.md; do
         grep -qx "$f" <<<"$files" && ok "has $f" || fail "missing $f in the Flatpak"
     done
 
@@ -95,7 +95,7 @@ if [ "$DO_FLATPAK" = 1 ]; then
     fi
 
     step "Flatpak: process isolation (Landlock and seccomp of host and decoder)"
-    for b in corp talk matrix; do
+    for b in corp talk matrix telegram teamserver; do
         out=$("${FPRUN[@]}" --command=whinchat-host $ID --backend "$b" --list-profiles 2>&1) \
             && grep -q 'landlock abi [0-9]*, files on.*scope on, seccomp Kill' <<<"$out" \
             && ok "host $b: $out" || fail "host $b sandbox: $out"
@@ -106,6 +106,26 @@ if [ "$DO_FLATPAK" = 1 ]; then
         ok "decoder starts under its sandbox and ends cleanly"
     else
         fail "decoder status $? (159 = killed by seccomp)"
+    fi
+
+    # The media program of calls: sandbox applied, then the Ready event on standard output
+    # (status 0 on an empty input; 3 = no sandbox, 159 = killed by seccomp).
+    if "${FPRUN[@]}" --command=whinchat-media $ID </dev/null >"$SCRATCH/media.out" && [ -s "$SCRATCH/media.out" ]; then
+        ok "media program starts under its sandbox, sends Ready and ends cleanly ($(stat -c %s "$SCRATCH/media.out") bytes)"
+    else
+        fail "media program: status $? or no Ready event (3 = sandbox refused, 159 = killed by seccomp)"
+    fi
+    # The WebRTC engine lives in the media program only, not in the interface process.
+    if flatpak run --command=sh $ID -c 'grep -aq str0m /app/bin/whinchat'; then
+        fail "the WebRTC engine (str0m) is linked into the interface binary"
+    else
+        ok "no WebRTC engine in the interface binary"
+    fi
+    # Qt Multimedia must be loadable in the sandbox (the runtime carries it and its backends).
+    if flatpak run --command=sh $ID -c 'ls /usr/lib/*/libQt6Multimedia.so.6 /usr/lib/plugins/multimedia/*.so' >/dev/null; then
+        ok "Qt Multimedia and its backend plugins are in the runtime"
+    else
+        fail "Qt Multimedia or its backend plugin is missing in the runtime"
     fi
 
     # The plugin host the same way: ready, then a clean end on an empty input.
@@ -131,12 +151,29 @@ if [ "$DO_ARCH" = 1 ]; then
     PKG=$(ls "$WHINCHAT_PKG_WORK"/arch/build/*.pkg.tar.zst 2>/dev/null | grep -v debug | head -1 || true)
     if [ -n "$PKG" ]; then
         list=$(pacman -Qlp "$PKG")
-        for f in usr/bin/whinchat usr/bin/whinchat-host usr/bin/whinchat-decoder usr/bin/whinchat-plugin-host usr/bin/whinchat-cli \
+        for f in usr/bin/whinchat usr/bin/whinchat-host usr/bin/whinchat-decoder usr/bin/whinchat-media usr/bin/whinchat-plugin-host \
+            usr/bin/whinchat-translate usr/bin/whinchat-cli \
             usr/share/applications/$ID.desktop usr/share/metainfo/$ID.metainfo.xml \
             usr/share/icons/hicolor/scalable/apps/$ID.svg usr/share/icons/hicolor/256x256/apps/$ID.png \
             usr/share/licenses/whinchat/LICENSE usr/share/licenses/whinchat/THIRD-PARTY-LICENSES.md; do
             grep -q " /$f\$" <<<"$list" && ok "has /$f" || fail "missing /$f in the package"
         done
+        # The engine belongs to the media program only (never linked into the interface). Files, not
+        # pipes: `grep -q` ends early and the pipeline's status would hide a hit (pipefail).
+        for bin in whinchat whinchat-media; do
+            bsdtar -xOf "$PKG" usr/bin/$bin > "$WHINCHAT_PKG_WORK/arch-$bin.bin"
+        done
+        if grep -aq str0m "$WHINCHAT_PKG_WORK/arch-whinchat.bin"; then
+            fail "the WebRTC engine (str0m) is linked into usr/bin/whinchat"
+        else
+            ok "no WebRTC engine in usr/bin/whinchat"
+        fi
+        if grep -aq str0m "$WHINCHAT_PKG_WORK/arch-whinchat-media.bin"; then
+            ok "the engine is in usr/bin/whinchat-media"
+        else
+            fail "usr/bin/whinchat-media has no WebRTC engine (built without the webrtc feature?)"
+        fi
+        rm -f "$WHINCHAT_PKG_WORK"/arch-whinchat*.bin
         LC_ALL=C pacman -Qip "$PKG" | grep -E '^(Name|Version|Installed Size|Depends On)'
         ls -l "$PKG" | awk '{print "package size: " $5 " bytes"}'
         if command -v namcap >/dev/null; then namcap "$PKG" || true; else echo "namcap not installed, skipped"; fi
