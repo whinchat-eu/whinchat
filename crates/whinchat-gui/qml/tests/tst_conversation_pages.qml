@@ -111,8 +111,12 @@ Item {
             results.visible = true
             results.query = "nothing like this"
             tryVerify(() => results.convServer, 2000)
+            waitForRendering(results)
             mouseClick(find(results, c => c.objectName === "searchServerButton"))
-            verify(find(results, c => c.text === "The servers found no other conversations with this name.").visible)
+            tryVerify(() => {
+                const t = find(results, c => c.text === "The servers found no other conversations with this name.")
+                return t !== null && t.visible
+            }, 2000)
         }
     }
 }

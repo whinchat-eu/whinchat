@@ -95,7 +95,11 @@ fn the_title_search_merges_what_the_services_found() {
         .iter()
         .map(|h| (h["convId"].as_str().unwrap(), h["fromServer"] == true))
         .collect();
-    assert_eq!(got, [("a", true), ("g", true)]);
+    assert_eq!(
+        got,
+        [("g", true), ("a", false)],
+        "only the new find is from the server"
+    );
     s.begin_conv_search("", &[]);
     assert_eq!(s.conv_search_json(), "");
 }

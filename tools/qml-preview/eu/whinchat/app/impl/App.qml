@@ -1019,8 +1019,7 @@ QtObject {
             const found = moreConvs.filter(c => c.title.toLowerCase().indexOf(q) >= 0)
             setConversations(loaded.concat(found))
             moreConvs = moreConvs.filter(c => found.indexOf(c) < 0)
-            for (const c of found)
-                hits.push(hit(c, true))
+            hits.unshift(...found.map(c => hit(c, true)))
         }
         convSearchJson = JSON.stringify({ query: q, running: false, server: true, asked: server === true, hits: hits })
     }

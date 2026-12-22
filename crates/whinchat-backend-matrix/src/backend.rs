@@ -318,13 +318,12 @@ impl Backend for MatrixBackend {
         Box::pin(async move {
             whinchat_protocol::paging::check_cursor(cursor)?;
             let (c, s) = self.inner.ready(account).await?;
-            let all = match self.pages.kept(account, cursor) {
-                Some(all) => all,
-                None => {
-                    let all = self.inner.all_conversations(&c, &s).await?;
-                    self.pages.keep(account, &all);
-                    all
-                }
+            let all = if let Some(all) = self.pages.kept(account, cursor) {
+                all
+            } else {
+                let all = self.inner.all_conversations(&c, &s).await?;
+                self.pages.keep(account, &all);
+                all
             };
             whinchat_protocol::page_of(all, cursor, limit)
         })

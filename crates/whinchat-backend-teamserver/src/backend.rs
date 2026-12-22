@@ -260,13 +260,12 @@ impl Backend for TeamserverBackend {
             let s = self.inner.session_for(account).await?;
             // Mattermost lists the channels of the account in one answer (with a few requests
             // for teams and read state): the next pages come from the kept list.
-            let all = match self.pages.kept(account, cursor) {
-                Some(all) => all,
-                None => {
-                    let all = self.inner.conversations(&s, usize::MAX).await?;
-                    self.pages.keep(account, &all);
-                    all
-                }
+            let all = if let Some(all) = self.pages.kept(account, cursor) {
+                all
+            } else {
+                let all = self.inner.conversations(&s, usize::MAX).await?;
+                self.pages.keep(account, &all);
+                all
             };
             whinchat_protocol::page_of(all, cursor, limit)
         })

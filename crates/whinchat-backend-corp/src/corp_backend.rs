@@ -990,15 +990,14 @@ impl Backend for CorpBackend {
             // The chat service hands out the whole list already (its older time slices are
             // read and kept for ten minutes, see `list_chats_data`): the next pages are cut
             // from the list of the first one and cost no request.
-            let all = match self.pages.kept(account, cursor) {
-                Some(all) => all,
-                None => {
-                    let all = self
-                        .conversations(account, whinchat_protocol::MAX_PAGE)
-                        .await?;
-                    self.pages.keep(account, &all);
-                    all
-                }
+            let all = if let Some(all) = self.pages.kept(account, cursor) {
+                all
+            } else {
+                let all = self
+                    .conversations(account, whinchat_protocol::MAX_PAGE)
+                    .await?;
+                self.pages.keep(account, &all);
+                all
             };
             whinchat_protocol::page_of(all, cursor, limit)
         })

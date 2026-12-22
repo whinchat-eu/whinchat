@@ -124,7 +124,7 @@ are the usual `<name>Changed`.
 | `focusedPane` | int | 0 or 1, the pane the person works in |
 | `searchJson` | string | result of the last `search`, `""` for none: see "Message cache and search" |
 | `conversationsMore` | bool | some account's conversation list goes on beyond what is loaded (the list says so at its end); `docs/conversations.md` |
-| `convSearchJson` | string | the title search over the conversations, `""` for none: `{"query", "running", "server", "asked", "hits": [{"key", "accountId", "convId", "title", "kind", "accountName", "accountColor", "accountAbbr", "fromServer"}]}`; `server`: some account's service can search, `asked`: it was asked for this query, `running`: an answer is still missing. `hits` are up to 8 loaded conversations, then those the services found |
+| `convSearchJson` | string | the title search over the conversations, `""` for none: `{"query", "running", "server", "asked", "hits": [{"key", "accountId", "convId", "title", "kind", "accountName", "accountColor", "accountAbbr", "fromServer"}]}`; `server`: some account's service can search, `asked`: it was asked for this query, `running`: an answer is still missing. `hits` are those the services found that were not loaded (`fromServer`), then up to 8 loaded conversations |
 | `cacheJson` | string | state of the message cache per account (settings page): see "Message cache and search" |
 | `jumpMessage` | string | id of a message to scroll to in the selected conversation, `""` for none; set by `openMessage`, cleared by `clearJump` |
 | `currentProcessState` | string | the background process of the selected conversation's account, as `AccountsModel.processState`; `""` without a process |

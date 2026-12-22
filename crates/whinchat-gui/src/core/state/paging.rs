@@ -133,23 +133,27 @@ impl State {
         let Some(slot) = self.slot(key) else {
             return;
         };
-        let seen: HashSet<&str> = slot.conversations.iter().map(|c| c.id.0.as_str()).collect();
-        let new: Vec<Conversation> = found
-            .iter()
-            .filter(|c| !seen.contains(c.id.0.as_str()))
-            .cloned()
-            .collect();
-        if !new.is_empty() {
-            let mut list = slot.conversations.clone();
-            list.extend(new);
-            let more = slot.more.clone();
-            self.set_conversations(key, list);
-            if let Some(s) = self.slot_mut(key) {
-                s.more = more;
-            }
+        // What was loaded already is a hit of the loaded list: only the new finds count as
+        // "found on the server".
+        let new: Vec<Conversation> = {
+            let seen: HashSet<&str> = slot.conversations.iter().map(|c| c.id.0.as_str()).collect();
+            found
+                .into_iter()
+                .filter(|c| !seen.contains(c.id.0.as_str()))
+                .collect()
+        };
+        if new.is_empty() {
+            return;
         }
-        for c in found {
-            let k = conv_key(key, &c.id.0);
+        let keys: Vec<String> = new.iter().map(|c| conv_key(key, &c.id.0)).collect();
+        let mut list = slot.conversations.clone();
+        list.extend(new);
+        let more = slot.more.clone();
+        self.set_conversations(key, list);
+        if let Some(s) = self.slot_mut(key) {
+            s.more = more;
+        }
+        for k in keys {
             if !self.conv_search.found.contains(&k) {
                 self.conv_search.found.push(k);
             }
@@ -157,8 +161,8 @@ impl State {
     }
 
     /// `{"query", "running", "server", "asked", "hits": [...]}`, `""` without a search. `hits`
-    /// are the loaded conversations whose title matches (at most 8) and then those the
-    /// services found (`fromServer: true`).
+    /// are those the services found that were not loaded (`fromServer: true`, first, so that
+    /// they are in view) and then the loaded conversations whose title matches (at most 8).
     pub fn conv_search_json(&self) -> String {
         let q = self.conv_search.query.trim();
         if q.is_empty() {
@@ -174,21 +178,23 @@ impl State {
             })
         };
         let found: HashSet<&str> = self.conv_search.found.iter().map(String::as_str).collect();
-        let mut hits: Vec<serde_json::Value> = rows
+        let mut hits: Vec<serde_json::Value> = self
+            .conv_search
+            .found
             .iter()
-            .filter(|r| !found.contains(r.key.as_str()))
-            .filter(|r| {
-                let t = r.title.to_lowercase();
-                words.iter().all(|w| t.contains(w.as_str()))
-            })
-            .take(LOCAL_HITS)
-            .map(|r| hit(r, false))
+            .filter_map(|k| rows.iter().find(|r| &r.key == k))
+            .map(|r| hit(r, true))
             .collect();
-        for k in &self.conv_search.found {
-            if let Some(r) = rows.iter().find(|r| &r.key == k) {
-                hits.push(hit(r, true));
-            }
-        }
+        hits.extend(
+            rows.iter()
+                .filter(|r| !found.contains(r.key.as_str()))
+                .filter(|r| {
+                    let t = r.title.to_lowercase();
+                    words.iter().all(|w| t.contains(w.as_str()))
+                })
+                .take(LOCAL_HITS)
+                .map(|r| hit(r, false)),
+        );
         json!({
             "query": q,
             "running": !self.conv_search.pending.is_empty(),

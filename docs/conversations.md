@@ -23,9 +23,9 @@ every word, above the message hits. Where an account's backend has
 `Capabilities::conversation_search`, a button "Search all conversations on the servers" asks
 `Backend::search_conversations` once per account (only on the person's click, at most 20 hits,
 queries of at most 200 characters); what it finds joins the account's list, so it opens like any
-other conversation, and is marked "found on the server". "The servers found no other
-conversations with this name." says when there was nothing. Clearing the field and the panic
-lock end the search.
+other conversation, and is marked "found on the server" at the top of the hits (what was loaded
+already stays a plain hit). "The servers found no other conversations with this name." says
+when there was nothing new. Clearing the field and the panic lock end the search.
 
 How each backend pages and searches:
 
