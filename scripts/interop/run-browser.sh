@@ -3,6 +3,8 @@
 # crates/whinchat-gui/src/core/tests/e2e_calls/interop.rs):
 #   run-browser.sh start element|talk <work folder>   (runs until the calls are over)
 #   run-browser.sh stop <work folder>
+#   run-browser.sh probe <work folder>   (the same network, a sleep instead of the browser, in the
+#                                        background: scripts/lib/egress.sh looks into it)
 # The settings come from scripts/interop-integration.sh: INTEROP_BROWSER_IMAGE, INTEROP_PREFIX,
 # INTEROP_ELEMENT_URL, INTEROP_MATRIX_ENV, INTEROP_TALK_ENV (env files of the instances; their CAs
 # are trusted inside the container only), INTEROP_TCP_PORTS and INTEROP_UDP_PORTS.
@@ -16,12 +18,17 @@ name() { echo "$INTEROP_PREFIX-browser-$(basename "$1")"; }
 case $1 in
   stop) "$CONTAINER" rm -f "$(name "$2")" >/dev/null 2>&1 || true; exit 0 ;;
   start) client=$2; work=$3 ;;
-  *) echo "usage: $0 start element|talk <dir> | stop <dir>" >&2; exit 2 ;;
+  probe) client=; work=$2 ;;
+  *) echo "usage: $0 start element|talk <dir> | stop <dir> | probe <dir>" >&2; exit 2 ;;
 esac
 net=pasta:--no-map-gw,-4
 for p in $INTEROP_TCP_PORTS; do net="$net,-T,$p"; done
 for p in $INTEROP_UDP_PORTS; do net="$net,-U,$p"; done
 echo "[browser] network $net"
+if [ -z "$client" ]; then
+  exec "$CONTAINER" run -d --rm --name "$(name "$work")" --label "$INTEROP_PREFIX=1" --network "$net" \
+    --userns=keep-id "$INTEROP_BROWSER_IMAGE" sleep 600
+fi
 set --
 for f in "${INTEROP_MATRIX_ENV:-}" "${INTEROP_TALK_ENV:-}"; do
   [ -n "$f" ] || continue

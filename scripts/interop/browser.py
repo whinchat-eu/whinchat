@@ -24,6 +24,7 @@ import struct
 import sys
 import time
 import traceback
+import urllib.parse
 import wave
 
 from selenium import webdriver
@@ -124,7 +125,8 @@ def browser():
         "Chrome/156.0.0.0 Safari/537.36",
     ]:
         o.add_argument(a)
-    o.set_capability("goog:loggingPrefs", {"browser": "ALL"})
+    # "performance": the network log of the page, for outside_requests.
+    o.set_capability("goog:loggingPrefs", {"browser": "ALL", "performance": "ALL"})
     d = webdriver.Chrome(service=Service("/usr/bin/chromedriver"), options=o)
     with open(os.path.join(HERE, "shim.js")) as f:
         d.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": f.read()})
@@ -217,6 +219,26 @@ def until(d, script, secs, what):
     raise TimeoutError(what)
 
 
+def outside_requests(d):
+    """Hosts beyond this machine that the page asked for since the last call (Chromium's network
+    log). The network namespace lets nothing out; this shows that the web client did not try."""
+    hosts, seen = set(), 0
+    for entry in d.get_log("performance"):
+        m = json.loads(entry["message"])["message"]
+        if m.get("method") not in ("Network.requestWillBeSent", "Network.webSocketCreated"):
+            continue
+        url = m["params"].get("request", {}).get("url") or m["params"].get("url", "")
+        seen += 1
+        host = urllib.parse.urlsplit(url).hostname
+        if url.split(":", 1)[0] in ("http", "https", "ws", "wss") and host not in ("localhost", "127.0.0.1"):
+            hosts.add(host)
+    log("network log:", seen, "requests, outside this machine:", sorted(hosts) or "none")
+    # A page that polls its server asks for something in every call: an empty log is a broken one.
+    if not seen:
+        raise RuntimeError("Chromium's network log is empty")
+    return sorted(hosts)
+
+
 def serve(d, hangup):
     """Answers measure requests until the call is over; `hangup` ends it from this side."""
     put("remote.sdp", d.execute_script(
@@ -245,6 +267,9 @@ def serve(d, hangup):
         gave_up()
         time.sleep(0.2)
     time.sleep(1)
+    outside = outside_requests(d)
+    if outside:
+        raise RuntimeError("the web client asked for hosts beyond this machine: " + ", ".join(outside))
     put("ended.json", {"over": True})
     d.save_screenshot(os.path.join(WORK, "ended.png"))
     log("call is over")

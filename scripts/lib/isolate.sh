@@ -29,6 +29,14 @@ isolate_cleanup() {
     _iso_dir=
 }
 
+# A script that runs itself again (scripts/lib/egress.sh) hands its scratch folder on; only
+# that run takes it (and removes it), not the scripts it starts.
+if [ -n "${ISOLATE_SCRATCH:-}" ] && [ -d "$ISOLATE_SCRATCH" ]; then
+    _iso_dir=$ISOLATE_SCRATCH
+    trap isolate_cleanup EXIT
+fi
+unset ISOLATE_SCRATCH
+
 # Exit status 0 when $1 is unset, relative, or inside the real profile folders.
 _iso_real() {
     case ${1:-} in /*) ;; *) return 0 ;; esac

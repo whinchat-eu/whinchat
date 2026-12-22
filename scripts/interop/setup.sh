@@ -3,28 +3,28 @@
 # CALL_TALK, Nextcloud are up): Element Web on the loopback, the browser image, and the settings
 # the interop tests read. Everything it starts carries the label "$PREFIX=1" (the script's cleanup
 # removes it).
-ELEMENT_IMAGE=${ELEMENT_IMAGE:-docker.io/vectorim/element-web:v1.12.38}
-BROWSER_IMAGE=${INTEROP_BROWSER_IMAGE:-localhost/whinchat-interop-browser:trixie}
-
-if ! "$CONTAINER" image exists "$BROWSER_IMAGE" >/dev/null 2>&1; then
-  echo "[$PREFIX] building $BROWSER_IMAGE (Debian packages only)"
-  # Without a systemd user session buildah cannot use the systemd cgroup manager.
-  "$CONTAINER" ${CONTAINER_BUILD_FLAGS:---cgroup-manager=cgroupfs} build --network host -q \
-    -t "$BROWSER_IMAGE" "$SCRIPT_DIR/interop" >/dev/null
-fi
-"$CONTAINER" image exists "$ELEMENT_IMAGE" >/dev/null 2>&1 || "$CONTAINER" pull -q "$ELEMENT_IMAGE" >/dev/null
+. "$SCRIPT_DIR/interop/images.sh"
 
 ELEMENT_PORT=$(free_port)
 mkdir -p "$STATE_DIR/element"
 matrix_url=$(sed -n 's/^WHINCHAT_MATRIX_URL=//p' "$WHINCHAT_MATRIX_ENV")
 # A DM of two uses Element's own one-to-one calls (m.call.*); Element Call (MatrixRTC) needs a
 # LiveKit service that this test does not have, so it is switched off: no other call stack to pick.
+# Nothing of Element's built-in defaults that names a service elsewhere: no identity server, no
+# integration manager (scalar.vector.im), no Jitsi (meet.element.io), no room directory of
+# matrix.org, no map tiles (location sharing off), no analytics or crash reports (no posthog or
+# sentry settings), no download hints.
 jq -n --arg hs "$matrix_url" '{
   default_server_config: {"m.homeserver": {base_url: $hs, server_name: "localhost"}},
   disable_custom_urls: true, disable_guests: true, disable_3pid_login: true,
   brand: "Element", show_labs_settings: false, default_theme: "light",
   element_call: {disable: true},
-  setting_defaults: {"UIFeature.Feedback": false, "UIFeature.registration": false}
+  integrations_ui_url: "", integrations_rest_url: "", integrations_widgets_urls: [],
+  jitsi: {preferred_domain: "jitsi.invalid"}, room_directory: {servers: ["localhost"]},
+  default_federate: false, desktop_builds: {available: false}, mobile_guide_toast: false,
+  setting_defaults: {"UIFeature.Feedback": false, "UIFeature.registration": false,
+    "UIFeature.identityServer": false, "UIFeature.thirdPartyId": false, "UIFeature.widgets": false,
+    "UIFeature.locationSharing": false}
 }' >"$STATE_DIR/element/config.json"
 chmod 644 "$STATE_DIR/element/config.json"
 echo "[$PREFIX] starting Element Web ($ELEMENT_IMAGE) on 127.0.0.1:$ELEMENT_PORT"

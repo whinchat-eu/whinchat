@@ -26,6 +26,17 @@ out=$(run XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG
 case $out in "$T"/whinchat-iso.*/XDG_CONFIG_HOME\ *XDG_DATA_HOME\ *XDG_CACHE_HOME\ "$T/s "*) ok "real and relative values are replaced" ;;
     *) bad "real and relative values are replaced: $out" ;; esac
 
+# A run again (scripts/lib/egress.sh) takes the scratch folder of the first and removes it; a
+# script that it starts does not.
+mkdir -p "$T/handed/XDG_CONFIG_HOME"
+env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME TMPDIR="$T" \
+    ISOLATE_SCRATCH="$T/handed" XDG_CONFIG_HOME="$T/handed/XDG_CONFIG_HOME" \
+    sh -c '. "$1"; env | grep -c "^ISOLATE_SCRATCH=" > "$2/child"; [ -d "$2/handed" ]' _ "$lib" "$T" \
+    && [ "$(cat "$T/child")" = 0 ] && [ ! -d "$T/handed" ] \
+    && ok "a scratch folder handed on is taken, removed, and not handed further" \
+    || bad "a scratch folder handed on: $(ls -A "$T")"
+rm -f "$T/child"
+
 status=0
 # A home of its own: the real one is never written to.
 mkdir -p "$T/home/.cache"

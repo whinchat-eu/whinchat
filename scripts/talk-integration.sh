@@ -3,7 +3,9 @@
 # local Nextcloud:
 #   sh scripts/talk-integration.sh [extra cargo test arguments after --]
 # Starts the instance, runs the ignored tests, and removes the instance again,
-# also when a test fails or the script is interrupted. Not part of CI.
+# also when a test fails or the script is interrupted. Not part of CI. The container and the
+# tests run in a network namespace with only a loopback (scripts/lib/egress.sh); Nextcloud and
+# the Talk app are installed before, with network (talk-instance.sh prepare).
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -12,6 +14,7 @@ REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 export ISOLATE_PODMAN=1
 . "$SCRIPT_DIR/lib/isolate.sh"
 INSTANCE="$SCRIPT_DIR/talk-instance.sh"
+. "$SCRIPT_DIR/lib/egress.sh"
 
 cleanup() {
   status=$?
@@ -24,9 +27,15 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if egress_outside; then
+  "$INSTANCE" down >/dev/null 2>&1 || true
+  "$INSTANCE" prepare
+  egress_enter "$0" "$@"
+fi
 "$INSTANCE" up
 WHINCHAT_TALK_ENV=$("$INSTANCE" env)
 export WHINCHAT_TALK_ENV
+egress_check "${TALK_PREFIX:-whinchat-talk-test}"
 # The brute-force protection of the instance counts the tests' wrong logins.
 "$INSTANCE" unthrottle >/dev/null 2>&1 || true
 

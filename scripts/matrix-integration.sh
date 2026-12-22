@@ -3,7 +3,8 @@
 # local Synapse:
 #   sh scripts/matrix-integration.sh [extra cargo test arguments after --]
 # Starts the instance, runs the ignored tests, and removes the instance again,
-# also when a test fails or the script is interrupted.
+# also when a test fails or the script is interrupted. The container and the tests run in a
+# network namespace with only a loopback (scripts/lib/egress.sh): the image is pulled before.
 set -eu
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -12,6 +13,11 @@ REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 export ISOLATE_PODMAN=1
 . "$SCRIPT_DIR/lib/isolate.sh"
 INSTANCE="$SCRIPT_DIR/matrix-instance.sh"
+. "$SCRIPT_DIR/lib/egress.sh"
+if egress_outside; then
+  "$INSTANCE" pull
+  egress_enter "$0" "$@"
+fi
 
 cleanup() {
   status=$?
@@ -27,6 +33,7 @@ trap 'exit 143' TERM
 "$INSTANCE" up
 WHINCHAT_MATRIX_ENV=$("$INSTANCE" env)
 export WHINCHAT_MATRIX_ENV
+egress_check "${MATRIX_PREFIX:-whinchat-matrix-test}"
 
 cd "$REPO_DIR"
 # One test at a time: they share the seeded rooms and users.
