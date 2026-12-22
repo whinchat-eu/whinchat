@@ -123,7 +123,10 @@ code). Ubuntu 24.04 ships Qt 6.4.2: the workspace builds there and all Rust test
 the QML tests fail (48 of 166 on the Qt 6.4 engine: `Type ... unavailable`, `Overlay is not
 defined`) and the application would not run. The script therefore skips the QML tests when
 `qmake -query QT_VERSION` is below 6.5, with a `SKIPPED` line, a warning and a line in the
-job summary (`QML_FORCE=1` runs them anyway). On Ubuntu 24.04 use the Flatpak or a newer Qt.
+job summary (`QML_FORCE=1` runs them anyway). The window tests of `whinchat-gui` (the real
+`Main.qml`, `src/ui_tests.rs`) skip the same way, with a `SKIPPED` line, when the Qt the test
+links is older than 6.5. The program itself ends with a message (status 1) when its window
+cannot be built, instead of running on without one. On Ubuntu 24.04 use the Flatpak or a newer Qt.
 This is a finding about the product's minimum, not about the job; the README says Qt 6.5.
 Screen sharing needs `QScreenCapture` (Qt 6.5) as well: with an older Qt, `cpp/call_devices.cpp`
 is built without it and reports screen sharing as unavailable, so the workspace still builds.

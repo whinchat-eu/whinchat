@@ -95,22 +95,15 @@ fn program() -> Option<std::path::PathBuf> {
     Some(beside)
 }
 
-/// The report of one run, or `None` when the machine cannot run a Qt window (said once).
-fn report(args: &[&str]) -> Option<Value> {
-    if std::env::var_os("WHINCHAT_SKIP_UI_TESTS").is_some() {
-        if !SKIP_SAID.swap(true, Ordering::SeqCst) {
-            say("SKIPPED: WHINCHAT_SKIP_UI_TESTS is set");
-        }
-        return None;
-    }
-    let scratch = tempfile::tempdir().expect("a scratch folder");
+/// Starts the program offscreen in the demo, with every folder in `scratch`: nothing of the real
+/// profile, keyring or session bus.
+fn launch(program: &Path, args: &[&str], scratch: &Path) -> std::process::Child {
     let dir = |name: &str| {
-        let p = scratch.path().join(name);
+        let p = scratch.join(name);
         std::fs::create_dir_all(&p).expect("a scratch folder");
         p
     };
-    let program = program()?;
-    let mut child = Command::new(program)
+    Command::new(program)
         .args(["--demo", "--ui-report", "--delay", "900"])
         .args(args)
         .env_clear()
@@ -131,7 +124,29 @@ fn report(args: &[&str]) -> Option<Value> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("the program starts");
+        .expect("the program starts")
+}
+
+/// The report of one run, or `None` when the machine cannot run a Qt window (said once).
+fn report(args: &[&str]) -> Option<Value> {
+    if std::env::var_os("WHINCHAT_SKIP_UI_TESTS").is_some() {
+        if !SKIP_SAID.swap(true, Ordering::SeqCst) {
+            say("SKIPPED: WHINCHAT_SKIP_UI_TESTS is set");
+        }
+        return None;
+    }
+    let qt = crate::core::support::qt_version();
+    if older_than_6_5(&qt) {
+        if !SKIP_SAID.swap(true, Ordering::SeqCst) {
+            say(&format!(
+                "SKIPPED: Qt {qt} is older than 6.5, which the window needs (docs/ci.md)"
+            ));
+        }
+        return None;
+    }
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let program = program()?;
+    let mut child = launch(&program, args, scratch.path());
     let mut stderr = child.stderr.take().expect("a pipe");
     let reader = std::thread::spawn(move || {
         let mut text = String::new();
@@ -169,6 +184,60 @@ fn report(args: &[&str]) -> Option<Value> {
         return None;
     }
     panic!("{args:?}: no report in the output:\n{text}");
+}
+
+/// Whether a Qt version (`6.4.2`) is older than the 6.5 the window needs; `unknown` is not.
+fn older_than_6_5(version: &str) -> bool {
+    let mut parts = version.split('.').map(|p| p.parse::<u32>().ok());
+    match (parts.next(), parts.next()) {
+        (Some(Some(major)), Some(Some(minor))) => (major, minor) < (6, 5),
+        _ => false,
+    }
+}
+
+/// With a Qt older than 6.5 the window cannot be built: the program says so and ends (status 1)
+/// instead of running on without a window. Only such a Qt shows it; elsewhere this ends at once.
+#[test]
+fn a_window_that_cannot_be_built_ends_the_program_with_a_message() {
+    if !older_than_6_5(&crate::core::support::qt_version())
+        || std::env::var_os("WHINCHAT_SKIP_UI_TESTS").is_some()
+    {
+        return;
+    }
+    let Some(program) = program() else { return };
+    let scratch = tempfile::tempdir().expect("a scratch folder");
+    let mut child = launch(&program, &[], scratch.path());
+    let mut stderr = child.stderr.take().expect("a pipe");
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the program can be waited for") {
+            break status;
+        }
+        if start.elapsed() > LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the program runs on without a window");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let text = reader.join().expect("the reader ends");
+    assert_eq!(status.code(), Some(1), "{text}");
+    assert!(text.contains("the window could not be built"), "{text}");
+}
+
+#[test]
+fn qt_versions_below_6_5_are_told_apart() {
+    assert!(older_than_6_5("6.4.2"));
+    assert!(older_than_6_5("5.15.13"));
+    assert!(!older_than_6_5("6.5.0"));
+    assert!(!older_than_6_5("6.12.1"));
+    assert!(!older_than_6_5("7.0"));
+    assert!(!older_than_6_5("unknown"));
 }
 
 fn names(v: &Value) -> HashSet<&str> {
