@@ -20,6 +20,8 @@ pub mod feature {
     pub const REACTIONS: &str = "reactions";
     /// Editing and deleting sent messages.
     pub const EDIT: &str = "edit";
+    /// Voice and video calls (signalling and the STUN/TURN servers a service announces).
+    pub const CALLS: &str = "calls";
 }
 
 /// What kind of data a connection carries.

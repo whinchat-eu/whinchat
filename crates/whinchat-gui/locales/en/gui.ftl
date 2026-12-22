@@ -382,6 +382,7 @@ feature-calendar = Calendar
 calendar-mirror-notice = Mirroring creates a "Busy" entry (no title, place or people) in the other account's calendar for events of this account. The other service and everyone who sees that calendar can see when you are busy.
 calendar-sync-warning = Automatic mirroring creates, changes and deletes "Busy" entries in the other account's calendar by itself, and the other service and everyone who sees that calendar can see when you are busy. Only entries this app created are touched. Switch it on only if you want that.
 feature-calendar-sync = Calendar mirroring
+feature-calls = Calls (signalling and the STUN/TURN servers the server announces)
 feature-link-previews = Link previews
 feature-gifs = GIFs
 feature-external-images = External images

@@ -72,9 +72,12 @@ mod actions;
 mod attachments;
 mod backend;
 mod calendar_caldav;
+mod calls;
+mod callwire;
 mod client;
 mod dav_xml;
 mod events;
+mod hpb;
 mod ical;
 mod login;
 mod observe;
@@ -91,6 +94,8 @@ pub mod test_support;
 
 #[cfg(test)]
 mod actions_tests;
+#[cfg(test)]
+mod calls_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]

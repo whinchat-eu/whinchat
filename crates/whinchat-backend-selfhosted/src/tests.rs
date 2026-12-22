@@ -37,6 +37,9 @@ fn fast() -> Timing {
         long_poll_secs: 30,
         min_cycle: Duration::from_millis(20),
         probe_retry: Duration::from_secs(300),
+        call_ring: Duration::from_millis(400),
+        call_pull_fails: 3,
+        call_wait: Duration::from_secs(5),
     }
 }
 

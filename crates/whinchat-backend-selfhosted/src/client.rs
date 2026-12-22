@@ -52,6 +52,12 @@ pub struct Timing {
     /// How long a failed handshake-only connection ([`Inner::handshake`]) is
     /// not repeated.
     pub probe_retry: Duration,
+    /// How long a call waits for the other side to join before it gives up.
+    pub call_ring: Duration,
+    /// Failed pulls of the call signaling in a row before the call ends.
+    pub call_pull_fails: u32,
+    /// The `timeout` of a pull of the call signaling the server is asked for, in seconds.
+    pub call_wait: Duration,
 }
 
 impl Default for Timing {
@@ -65,6 +71,9 @@ impl Default for Timing {
             long_poll_secs: 30,
             min_cycle: Duration::from_millis(250),
             probe_retry: Duration::from_secs(30),
+            call_ring: Duration::from_secs(90),
+            call_pull_fails: 8,
+            call_wait: Duration::from_secs(40),
         }
     }
 }
@@ -145,6 +154,9 @@ pub struct Req {
     raw: Option<(Vec<u8>, &'static str)>,
     /// An `Accept` other than JSON.
     accept: Option<&'static str>,
+    /// Send the cookies the server set when the conversation was joined (the call API keeps the
+    /// session of the conversation in one).
+    cookies: bool,
 }
 
 impl Req {
@@ -168,7 +180,13 @@ impl Req {
             headers: Vec::new(),
             raw: None,
             accept: None,
+            cookies: false,
         }
+    }
+    /// Sends the session cookies of the conversation along.
+    pub fn with_cookies(mut self) -> Self {
+        self.cookies = true;
+        self
     }
     /// A `WebDAV` method (`PROPFIND`, `REPORT`, ...).
     pub fn dav(
@@ -236,6 +254,8 @@ pub struct Resp {
     pub body: Vec<u8>,
     /// The `ETag` header, quotes as the server sent them.
     pub etag: Option<String>,
+    /// The `name=value` pairs of the `Set-Cookie` headers (attributes dropped).
+    pub set_cookies: Vec<String>,
 }
 
 impl Resp {
@@ -293,6 +313,8 @@ pub struct Inner {
     pub next_prompt: std::sync::atomic::AtomicU64,
     /// The calendar home found by discovery (path on the server).
     pub calendar_home: Mutex<Option<String>>,
+    /// Calls (see [`crate::calls`]).
+    pub calls: Mutex<crate::calls::Calls>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -361,6 +383,7 @@ impl Inner {
             pending: Mutex::new(std::collections::HashMap::new()),
             next_prompt: std::sync::atomic::AtomicU64::new(1),
             calendar_home: Mutex::new(None),
+            calls: Mutex::new(crate::calls::Calls::default()),
         })
     }
 
@@ -466,6 +489,15 @@ impl Inner {
         if sink.backlog.len() > BACKLOG {
             sink.backlog.pop_front();
         }
+    }
+
+    /// Hands an event to the running event stream; `false` when none runs (the event is lost: a
+    /// call event that nobody can see is of no use later).
+    pub fn emit(&self, event: Event) -> bool {
+        lock(&self.traffic)
+            .tx
+            .as_ref()
+            .is_some_and(|tx| tx.send(event).is_ok())
     }
 
     /// Starts a new event stream: the old one stops, the backlog of traffic
@@ -637,6 +669,11 @@ impl Inner {
         for (k, v) in &r.headers {
             req = req.header(*k, v);
         }
+        if r.cookies
+            && let Some(c) = lock(&self.calls).cookie_header()
+        {
+            req = req.header("Cookie", c);
+        }
         if let Some((user, pw)) = &creds {
             req = req.basic_auth(user, Some(pw.expose()));
         }
@@ -670,6 +707,16 @@ async fn read(req: reqwest::RequestBuilder) -> Result<Resp> {
         .get(reqwest::header::ETAG)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let set_cookies = resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|v| v.split(';').next())
+        .map(|v| v.trim().to_string())
+        .filter(|v| v.contains('='))
+        .take(16)
+        .collect();
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(net_error)? {
         body.extend_from_slice(&chunk);
@@ -680,7 +727,12 @@ async fn read(req: reqwest::RequestBuilder) -> Result<Resp> {
             ));
         }
     }
-    Ok(Resp { status, body, etag })
+    Ok(Resp {
+        status,
+        body,
+        etag,
+        set_cookies,
+    })
 }
 
 /// A transport failure without the address or any detail that could hold
