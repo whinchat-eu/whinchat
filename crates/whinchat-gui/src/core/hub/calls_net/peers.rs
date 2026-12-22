@@ -14,6 +14,10 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use whinchat_media::sdp::{address_is_private, validate_candidate};
+use whinchat_plugin_net::Egress;
+use whinchat_tls::route::Route;
+
+use super::io::Dialer;
 
 /// The address of a candidate line of the other side, when the interface accepts it.
 #[must_use]
@@ -86,24 +90,21 @@ fn special_use(host: &str) -> bool {
 }
 
 /// Whether the account's server is in a private network: every address it resolves to is a
-/// private one. A name that does not resolve (in two seconds) is not.
-pub async fn server_is_private(server: Option<&str>) -> bool {
+/// private one. A name that does not resolve (in two seconds) is not. A name is resolved here only
+/// when the network settings connect to it directly: through a proxy the proxy resolves it, and
+/// asking the local resolver would tell the local network which server this device uses.
+pub async fn server_is_private(server: Option<&str>, egress: &Egress, dialer: &dyn Dialer) -> bool {
     let Some(host) = server.map(host_of).filter(|h| !h.is_empty()) else {
         return false;
     };
     let ips: Vec<IpAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
         vec![ip]
-    } else if special_use(host) {
+    } else if special_use(host) || !matches!(egress.route(host), Ok(Route::Direct)) {
         // (RFC 6761: no resolver is asked for these.)
         return false;
     } else {
-        match tokio::time::timeout(
-            Duration::from_secs(2),
-            tokio::net::lookup_host((host.to_string(), 443)),
-        )
-        .await
-        {
-            Ok(Ok(addrs)) => addrs.map(|a| a.ip()).collect(),
+        match tokio::time::timeout(Duration::from_secs(2), dialer.resolve(host)).await {
+            Ok(Ok(ips)) => ips,
             _ => return false,
         }
     };
@@ -112,6 +113,7 @@ pub async fn server_is_private(server: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::io::{BoxFut, Datagram, Stream};
     use super::*;
 
     fn cand(addr: &str, typ: &str) -> String {
@@ -217,17 +219,97 @@ mod tests {
         }
     }
 
+    /// A resolver that knows two names and writes down what it was asked.
+    #[derive(Debug, Default)]
+    struct Names(std::sync::Mutex<Vec<String>>);
+
+    impl Dialer for Names {
+        fn resolve<'a>(&'a self, host: &'a str) -> BoxFut<'a, std::io::Result<Vec<IpAddr>>> {
+            self.0.lock().unwrap().push(host.to_string());
+            Box::pin(async move {
+                match host {
+                    "nas.example.com" => Ok(vec!["192.168.1.5".parse().unwrap()]),
+                    "cloud.example.com" => Ok(vec!["93.184.216.34".parse().unwrap()]),
+                    _ => Err(std::io::ErrorKind::NotFound.into()),
+                }
+            })
+        }
+        fn udp_socket(
+            &self,
+            _: IpAddr,
+        ) -> BoxFut<'_, std::io::Result<std::sync::Arc<dyn Datagram>>> {
+            Box::pin(async { Err(std::io::ErrorKind::Unsupported.into()) })
+        }
+        fn tcp(&self, _: SocketAddr) -> BoxFut<'_, std::io::Result<Box<dyn Stream>>> {
+            Box::pin(async { Err(std::io::ErrorKind::Unsupported.into()) })
+        }
+        fn tls<'a>(
+            &'a self,
+            _: &'a str,
+            _: Box<dyn Stream>,
+        ) -> BoxFut<'a, std::io::Result<Box<dyn Stream>>> {
+            Box::pin(async { Err(std::io::ErrorKind::Unsupported.into()) })
+        }
+    }
+
+    fn egress(proxy: whinchat_tls::netconf::ProxyMode, require: bool) -> Egress {
+        Egress::new(
+            whinchat_tls::netconf::NetConf {
+                proxy,
+                require_proxy: require,
+                ..Default::default()
+            },
+            None,
+            Vec::new(),
+        )
+    }
+
+    fn direct() -> Egress {
+        egress(whinchat_tls::netconf::ProxyMode::Direct, false)
+    }
+
     #[tokio::test]
     async fn a_server_in_a_private_network() {
-        assert!(server_is_private(Some("https://10.1.2.3/")).await);
-        assert!(server_is_private(Some("[fd12::1]:443")).await);
-        assert!(!server_is_private(Some("https://93.184.216.34/")).await);
-        assert!(!server_is_private(Some("127.0.0.1")).await);
-        assert!(!server_is_private(None).await);
-        assert!(!server_is_private(Some("")).await);
-        // Special-use names are not resolved (and the test asks no resolver).
-        assert!(!server_is_private(Some("https://chat.example.invalid")).await);
-        assert!(!server_is_private(Some("hs.test:8448")).await);
-        assert!(!server_is_private(Some("localhost")).await);
+        let (e, n) = (direct(), Names::default());
+        let private = |s: &'static str| server_is_private(Some(s), &e, &n);
+        assert!(private("https://10.1.2.3/").await);
+        assert!(private("[fd12::1]:443").await);
+        assert!(!private("https://93.184.216.34/").await);
+        assert!(!private("127.0.0.1").await);
+        assert!(!server_is_private(None, &e, &n).await);
+        assert!(!private("").await);
+        assert!(private("https://nas.example.com/").await);
+        assert!(!private("https://cloud.example.com/").await);
+        assert!(!private("https://gone.example.com/").await);
+        // Special-use names are not resolved.
+        assert!(!private("https://chat.example.invalid").await);
+        assert!(!private("hs.test:8448").await);
+        assert!(!private("localhost").await);
+        assert_eq!(
+            *n.0.lock().unwrap(),
+            ["nas.example.com", "cloud.example.com", "gone.example.com"]
+        );
+    }
+
+    /// Through a proxy (or with a proxy required but none set) the name is not given to the local
+    /// resolver: the proxy resolves it, and nothing else may learn it.
+    #[tokio::test]
+    async fn a_server_behind_a_proxy_is_not_resolved_here() {
+        let proxy = whinchat_tls::netconf::ProxyMode::Manual {
+            url: "http://proxy.example.com:3128".into(),
+            no_proxy: String::new(),
+            auth: false,
+        };
+        let n = Names::default();
+        for e in [
+            egress(proxy, false),
+            egress(whinchat_tls::netconf::ProxyMode::Direct, true),
+            egress(whinchat_tls::netconf::ProxyMode::Blocked, false),
+        ] {
+            assert!(!server_is_private(Some("https://nas.example.com/"), &e, &n).await);
+            // A literal names no one: it still counts.
+            assert!(server_is_private(Some("https://10.1.2.3/"), &e, &n).await);
+        }
+        assert!(n.0.lock().unwrap().is_empty(), "{:?}", n.0.lock().unwrap());
     }
 }

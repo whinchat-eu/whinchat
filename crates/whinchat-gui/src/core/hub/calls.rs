@@ -1504,7 +1504,22 @@ impl Actor {
                     .map(|x| (x.meta.calls_private_peers, x.meta.server.clone()))
             })
             .unwrap_or_default();
-        if allowed || super::calls_net::peers::server_is_private(server.as_deref()).await {
+        let egress = self
+            .cfg
+            .net
+            .egress
+            .clone()
+            .unwrap_or_else(whinchat_plugin_net::Egress::current);
+        let dialer = self
+            .cfg
+            .net
+            .dialer
+            .clone()
+            .unwrap_or_else(|| Arc::new(super::calls_net::SystemDialer));
+        if allowed
+            || super::calls_net::peers::server_is_private(server.as_deref(), &egress, &*dialer)
+                .await
+        {
             self.private_peers.insert((key.to_string(), call.clone()));
         }
         let session = SessionId(self.next_session);

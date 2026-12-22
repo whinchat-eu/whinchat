@@ -541,6 +541,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   peer only under the same rule as private candidates (the account's server is in a private
   network, or the person allowed it); before, one check got this device sending into its own
   network.
+- Calls: whether the account's server is in a private network is no longer asked of the local
+  resolver when the network settings route the server through a proxy (the proxy resolves it).
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
