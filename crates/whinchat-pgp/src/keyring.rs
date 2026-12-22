@@ -23,6 +23,8 @@ use crate::keys::{
 use crate::policy::policy;
 use crate::{Error, SecretKind};
 
+mod mgmt;
+
 /// The most contacts, own keys and waiting changes kept.
 pub const MAX_CONTACTS: usize = 2000;
 pub const MAX_OWN: usize = 16;
@@ -30,23 +32,47 @@ pub const MAX_PENDING: usize = 32;
 /// The largest serialized key list read back.
 pub const MAX_STORED_BYTES: usize = 64 * 1024 * 1024;
 
-/// Whether the person checked the fingerprint with the owner.
+/// What the person decided about a contact's key. Kept on this computer only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Trust {
+    /// Never looked at (older lists called this `unverified`).
     #[default]
-    Unverified,
+    #[serde(alias = "unverified")]
+    Unknown,
+    /// The person saw the key and its fingerprint but did not compare it with the owner.
+    Seen,
+    /// The person compared the fingerprint with the owner ("I checked this fingerprint").
     Verified,
+    /// Never used: no encryption to it, no signature of it counts as checked.
+    Blocked,
+}
+
+impl Trust {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "unknown" => Some(Self::Unknown),
+            "seen" => Some(Self::Seen),
+            "verified" => Some(Self::Verified),
+            "blocked" => Some(Self::Blocked),
+            _ => None,
+        }
+    }
 }
 
 /// Where a key came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
+    /// A key file the person chose.
     #[default]
     File,
     Wkd,
     Keyserver,
+    /// A key that came as an attachment of a message.
+    Received,
+    /// Pasted or typed by the person.
+    Manual,
 }
 
 /// How an own key does its secret operations.
@@ -330,7 +356,7 @@ impl Keyring {
         }
         self.contacts.push(Contact {
             cert: armor_public(&cert)?,
-            trust: Trust::Unverified,
+            trust: Trust::Unknown,
             source,
             added_ms: ms(now),
         });
@@ -396,7 +422,7 @@ impl Keyring {
         }
         self.contacts.push(Contact {
             cert: armor_public(&cert)?,
-            trust: Trust::Unverified,
+            trust: Trust::Unknown,
             source: rec.source,
             added_ms: ms(now),
         });
@@ -472,6 +498,9 @@ impl Keyring {
         let em = emails(cert, now);
         if let Some(p) = self.pending.iter().find(|p| em.contains(&p.email)) {
             return Err(Error::KeyChangePending(p.email.clone()));
+        }
+        if self.trust_of(fp) == Some(Trust::Blocked) {
+            return Err(Error::Blocked(fp.into()));
         }
         let info = keys::info(cert, now);
         match info.state {
