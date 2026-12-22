@@ -1256,6 +1256,8 @@ impl LocalPaths {
                 dir.join("plugin-state"),
                 // The network settings: the file and the added authorities.
                 dir.join("netconf.json"),
+                // What was chosen for the devices of calls (the ids of a microphone, a camera).
+                dir.join("devices.json"),
                 dir.join("trust"),
                 dir.join(linkpreview::SETTINGS_FILE),
                 dir.join(whinchat_crashreport::config::FILE),

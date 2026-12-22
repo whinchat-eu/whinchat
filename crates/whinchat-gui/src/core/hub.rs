@@ -2245,6 +2245,7 @@ impl Inner {
                     io.reset_link_previews();
                     io.reset_crash_reports();
                     io.windows_wipe();
+                    io.calls_wipe();
                     io.update(|s| {
                         s.reset(&shown);
                         if wiped.is_err() {

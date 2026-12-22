@@ -116,6 +116,8 @@ enum Work {
     /// Ends every call (lock, panic).
     EndAll(Block),
     ForgetAccount(String),
+    /// "Delete all local data": no call, no log line, no hint is left.
+    Wipe,
     /// Time to ask the media process for its counters.
     StatsTick,
 }
@@ -236,6 +238,11 @@ impl Inner {
     /// Ends every call at once: the panic lock and the lock screen call this.
     pub(super) fn calls_end_all(&self, why: Block) {
         self.calls.send(Work::EndAll(why));
+    }
+
+    /// Forgets every call, the log and the hints (after "delete all local data").
+    pub(super) fn calls_wipe(&self) {
+        self.calls.send(Work::Wipe);
     }
 
     pub(super) fn calls_forget_account(&self, key: &str) {
@@ -378,6 +385,28 @@ impl Actor {
                 for session in sessions {
                     self.send_media(MediaCommand::GetStats { session }).await;
                 }
+            }
+            Work::Wipe => {
+                let all: Vec<CallKey> = lock(&inner.calls.book)
+                    .calls()
+                    .iter()
+                    .map(|r| (r.account.clone(), r.info.id.clone()))
+                    .collect();
+                // The accounts are signed out already: nobody is told.
+                for (key, call) in all {
+                    self.step(
+                        inner,
+                        &key,
+                        &call,
+                        CallInput::Blocked(Block::Privacy),
+                        false,
+                    )
+                    .await;
+                }
+                lock(&inner.calls.book).clear_log();
+                lock(&inner.calls.frames).clear();
+                inner.calls.devices.forget_prefs();
+                inner.calls_changed();
             }
             Work::ForgetAccount(key) => {
                 lock(&inner.calls.book).drop_notices(&key);
@@ -675,6 +704,10 @@ impl Actor {
         ) else {
             return;
         };
+        // A blocked account (an insecure connection, a policy) does nothing, as for a message.
+        if !inner.read(|s| s.account_usable(key)) {
+            return;
+        }
         if let Err(refusal) = calls::gate(&caps, &inner.policy, &inner.calls.cfg.media, kind) {
             tracing::info!(target: "whinchat::calls", "a call was refused: {refusal:?}");
             if let Some(reason) = refusal.reason() {
@@ -725,7 +758,9 @@ impl Actor {
     }
 
     async fn accept(&mut self, inner: &Arc<Inner>, key: &str, call: &CallId, kind: CallKind) {
-        if state_of(inner, key, call) != Some(CallState::Ringing) {
+        if state_of(inner, key, call) != Some(CallState::Ringing)
+            || !inner.read(|s| s.account_usable(key))
+        {
             return;
         }
         let (Some(instance), Some(account), Some(caps)) = (
@@ -871,7 +906,7 @@ impl Actor {
     }
 
     async fn incoming(&mut self, inner: &Arc<Inner>, key: &str, info: whinchat_protocol::CallInfo) {
-        if info.direction != CallDirection::Incoming {
+        if info.direction != CallDirection::Incoming || !inner.read(|s| s.account_usable(key)) {
             return;
         }
         let (Some(instance), Some(account), Some(caps)) = (
