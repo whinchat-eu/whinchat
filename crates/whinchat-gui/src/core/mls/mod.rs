@@ -467,11 +467,11 @@ impl Mls {
 
     /// Starts (or rebuilds) the session: the invitation to send.
     pub fn start(&self, conv: &str) -> Result<String, &'static str> {
-        self.act(conv, "s:own-invite".into(), |s, id| s.invite(id))
+        self.act(conv, "s:own-invite".into(), Session::invite)
     }
 
     pub fn accept(&self, conv: &str) -> Result<String, &'static str> {
-        self.act(conv, "s:own-accept".into(), |s, id| s.accept(id))
+        self.act(conv, "s:own-accept".into(), Session::accept)
     }
 
     pub fn decline(&self, conv: &str) -> Result<String, &'static str> {

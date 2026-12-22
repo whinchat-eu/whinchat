@@ -1,4 +1,4 @@
-//! The MLS state on disk: `mls-state.bin`, sealed like the OpenPGP key list and the drafts.
+//! The MLS state on disk: `mls-state.bin`, sealed like the `OpenPGP` key list and the drafts.
 //!
 //! XChaCha20-Poly1305 with a random 256-bit key in the system keyring (entry `cache:mls-v1`),
 //! never in a file; the keyring entry also keeps a write counter. Without a keyring nothing is

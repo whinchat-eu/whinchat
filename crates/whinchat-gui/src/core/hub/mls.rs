@@ -33,7 +33,7 @@ impl Action {
 
 impl Inner {
     /// The MLS form of an outgoing text: `None` when the conversation has no session (the
-    /// OpenPGP rules apply then), else the wire text or why nothing may be sent.
+    /// `OpenPGP` rules apply then), else the wire text or why nothing may be sent.
     pub(super) async fn mls_wire_text(
         &self,
         key: &str,
