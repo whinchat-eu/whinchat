@@ -28,3 +28,7 @@ windows-native-keyring-store = "1"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }

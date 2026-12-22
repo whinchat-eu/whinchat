@@ -850,6 +850,8 @@ mod tests {
         let l = UnixListener::bind(&path).unwrap();
         let h = std::thread::spawn(move || {
             let (s, _) = l.accept().unwrap();
+            // Connected: the socket's folder is not needed any more.
+            let _ = std::fs::remove_dir_all(&dir);
             let mut w = s.try_clone().unwrap();
             let mut r = BufReader::new(s);
             w.write_all(b"OK Pleased to meet you\n").unwrap();

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Renders the UI in many states (mock data) to PNG files in the given directory.
 # ONLY=<regex> renders just the scenes whose names match.
+set -eu
 out=$(realpath -m "${1:?usage: shots.sh <output dir>}")
 mkdir -p "$out"
 root=$(cd "$(dirname "$0")/../.." && pwd)

@@ -121,6 +121,8 @@ in-process = [
 ]
 
 [dev-dependencies]
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 # Hostile and sample plugin modules of the plugin tests are written in the text format.
 wat = "1"
 tempfile = "3"

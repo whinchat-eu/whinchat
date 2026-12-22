@@ -1,6 +1,7 @@
 #!/bin/sh
 # Checks the GUI texts: every key used in QML exists in every gui.ftl (en, de, fr) and
 # all files define the same keys; fr must say it is machine translated. Keys of the core (core.ftl) are skipped.
+set -eu
 cd "$(dirname "$0")/../crates/whinchat-gui" || exit 2
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
 # A key defined twice in one file: the later one silently wins and the earlier text is dead.

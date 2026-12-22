@@ -214,11 +214,40 @@ the first differing binary, the sizes, and the strings or sections that differ (
 when installed), the job warns and uploads both sets of binaries. What is known to differ
 is in `docs/releasing.md` ("Reproducible builds").
 
+## Test isolation: never the real profile
+
+Tests never read or write the real profile, the keyring or the session bus:
+
+- **Test builds refuse the real profile.** Every crate turns on the `test-guard` feature of
+  `whinchat-protocol` in its dev-dependencies. In such a build the functions that name the
+  profile folders (`whinchat_protocol::paths`, `layout::Bases::from_env`, the interface's
+  `LocalPaths`, the corporate cache folder) panic when the folder lies below `$HOME/.config`,
+  `$HOME/.local` or `$HOME/.cache`, whatever the XDG variables say: a test that forgot to
+  isolate them fails instead of touching data. A binary that `cargo test` built
+  (`target/debug/whinchat` right after a test run) has the guard too; `cargo build` or
+  `cargo run` build it again without.
+- **Scripts source `scripts/lib/isolate.sh`.** It points `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+  `XDG_CACHE_HOME` and `XDG_STATE_HOME` at scratch folders (removed on exit) unless they are
+  isolated already, sets `WHINCHAT_NO_KEYRING=1` and a session bus address that leads nowhere,
+  and stops (exit 99) if a folder is still in the real profile. The `build-test` job runs
+  `cargo test` through it, and so do `scripts/dev.sh test`, `scripts/ci-distro.sh test`, the
+  integration scripts and `tools/run-gui-tests*.sh`. `tools/test-isolate.sh` tests it.
+- **Podman keeps its images.** Rootless podman keeps its image store below `XDG_DATA_HOME`. The
+  container scripts set `ISOLATE_PODMAN=1` before they source the library: it asks `podman info`
+  for the store in use (before the XDG values change) and names it in a generated
+  `storage.conf` (`CONTAINERS_STORAGE_CONF`), so no image is pulled again. A
+  `containers.conf` or `registries.conf` below the real `XDG_CONFIG_HOME` is passed on through
+  `CONTAINERS_CONF` and `CONTAINERS_REGISTRIES_CONF`; a `CONTAINERS_STORAGE_CONF` you set is
+  kept. The state folders of the test instances go to `$CARGO_TARGET_DIR` when it is set
+  (else `target/`).
+- **Test folders are removed.** The interface's `settings::temp_dir` returns a guard that removes
+  the folder when it is dropped, also when the test fails.
+
 ## Running the checks locally
 
 | What | Command |
 | --- | --- |
-| the required checks | `scripts/dev.sh check`, `cargo test --workspace --locked`, `tools/run-gui-tests.sh` |
+| the required checks | `scripts/dev.sh check`, `scripts/dev.sh test` (`cargo test` with scratch XDG folders), `tools/run-gui-tests.sh` |
 | the QML tests under the CI's Qt (Ubuntu 26.04, Qt 6.10) | `tools/run-gui-tests-container.sh` (podman; builds the image on the first run, no network at test time, checkout mounted read-only) |
 | the Matrix server-side tests (mute, mark unread, ...) | `sh scripts/matrix-integration.sh [test name]` (local Synapse container; the CI job `matrix-integration` runs it too) |
 | a distribution | `scripts/ci-distro.sh container docker.io/library/debian:13` |

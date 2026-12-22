@@ -55,6 +55,8 @@ getrandom = { version = "0.4", optional = true }
 rusty-opus = { version = "1", optional = true }
 
 [dev-dependencies]
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-util"] }
 
 # The program is the real engine in its sandbox: no engine, no program (a scripted peer must never

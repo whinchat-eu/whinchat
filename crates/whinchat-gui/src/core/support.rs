@@ -593,8 +593,8 @@ mod tests {
     fn folders_are_taken_from_urls_and_paths() {
         let d = crate::core::settings::temp_dir("support-folder");
         let p = d.to_str().unwrap();
-        assert_eq!(folder_of(&format!("file://{p}")), Some(d.clone()));
-        assert_eq!(folder_of(p), Some(d));
+        assert_eq!(folder_of(&format!("file://{p}")), Some(d.to_path_buf()));
+        assert_eq!(folder_of(p), Some(d.to_path_buf()));
         assert_eq!(folder_of("relative/dir"), None);
         assert_eq!(folder_of("/nonexistent-folder-for-test"), None);
     }

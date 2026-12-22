@@ -7,7 +7,7 @@
 #   bound to 127.0.0.1 only (the same reason as in matrix-instance.sh: no tun device, no
 #   bridge, no NAT needed for rootless podman)
 # - TLS is served by Mattermost itself with a self-signed CA and server certificate generated
-#   into the state directory (default: <repo>/target/teamserver-instance); the CA is never
+#   into the state directory (default: ${CARGO_TARGET_DIR:-<repo>/target}/teamserver-instance); the CA is never
 #   installed into any trust store, and its key is deleted after signing
 # - no outgoing connection from the server: no diagnostics, no security fix alerts, no
 #   plugins or marketplace, no link previews, no gravatar, no push notifications
@@ -19,7 +19,7 @@
 # Variables (all optional):
 #   CONTAINER=podman|docker       container engine (default: podman)
 #   TEAMSERVER_PORT=18065         HTTPS port of Mattermost on 127.0.0.1 (PostgreSQL uses +1)
-#   TEAMSERVER_STATE_DIR=...      state directory (default: <repo>/target/teamserver-instance)
+#   TEAMSERVER_STATE_DIR=...      state directory (default: ${CARGO_TARGET_DIR:-<repo>/target}/teamserver-instance)
 #   TEAMSERVER_PREFIX=...         name of the containers, volume and label (default:
 #                                 whinchat-teamserver-test), to run a second instance
 #   MM_IMAGE, PG_IMAGE            the images (pinned; see below)
@@ -41,7 +41,7 @@ MM_UID=2000
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-STATE_DIR=${TEAMSERVER_STATE_DIR:-$REPO_DIR/target/teamserver-instance}
+STATE_DIR=${TEAMSERVER_STATE_DIR:-${CARGO_TARGET_DIR:-$REPO_DIR/target}/teamserver-instance}
 ENV_FILE=$STATE_DIR/teamserver.env
 CA_FILE=$STATE_DIR/certs/ca.crt
 SECRET_FILE=$STATE_DIR/db.secret

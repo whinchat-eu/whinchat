@@ -67,7 +67,11 @@ pub struct Bases {
 impl Bases {
     /// The folders of this process's environment (the XDG variables).
     pub fn from_env() -> Option<Self> {
-        Self::from_lookup(&|n| std::env::var_os(n))
+        Self::from_lookup(&|n| std::env::var_os(n)).inspect(|b| {
+            for d in [&b.config, &b.data].into_iter().chain(&b.others) {
+                paths::refuse_real_profile(d);
+            }
+        })
     }
 
     /// The folders for an environment given as a function (`HOME` and the XDG

@@ -2,6 +2,7 @@
 # Writes qml/IconData.js from qml/assets/icons/*.svg. QML cannot read qrc files
 # without a debug switch, so the icon markup is compiled into a JS library.
 # Run after adding or removing an icon.
+set -eu
 cd "$(dirname "$0")/../crates/whinchat-gui/qml" || exit 2
 out=IconData.js
 {

@@ -1194,7 +1194,9 @@ fn whinchat_dir(xdg: Option<&str>, home: Option<&str>, fallback: &str) -> Option
         (_, Some(h)) if !h.is_empty() => PathBuf::from(h).join(fallback),
         _ => return None,
     };
-    Some(base.join("whinchat"))
+    let dir = base.join("whinchat");
+    whinchat_protocol::paths::refuse_real_profile(&dir);
+    Some(dir)
 }
 
 impl LocalPaths {

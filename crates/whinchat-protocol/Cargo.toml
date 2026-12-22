@@ -16,6 +16,13 @@ serde = { version = "1", features = ["derive"] }
 unic-langid = "0.9.6"
 # Secret values are overwritten when dropped (secrets.rs, keybackup.rs).
 zeroize = "1"
+# Only for test builds: removes test folders at exit (`paths::remove_at_exit`).
+libc = { version = "0.2", optional = true }
+
+[features]
+# Test builds refuse the real profile (`paths::refuse_real_profile`); every crate turns it on
+# in its dev-dependencies, so no shipped binary has it.
+test-guard = ["dep:libc"]
 
 [lints]
 workspace = true

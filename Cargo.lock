@@ -7838,6 +7838,7 @@ dependencies = [
  "directories",
  "fluent-bundle",
  "futures-core",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

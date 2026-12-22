@@ -30,6 +30,8 @@ url = "2"
 test-support = ["whinchat-tls/test-server"]
 
 [dev-dependencies]
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 # The integration tests talk to the test homeserver directly for what the trait
 # does not offer (typing notices, the seed users' device lists).
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }

@@ -20,7 +20,7 @@ use whinchat_protocol::{
     TransportInfo, Verification, VerificationId,
 };
 
-use super::settings::{Settings, temp_dir};
+use super::settings::{Settings, TempDir, temp_dir};
 use super::state::{AccState, Init, State, conv_key, presence_from_name, presence_name};
 use super::store::{AccountMeta, Area, StoreData};
 use super::traffic::TrafficLog;
@@ -2110,7 +2110,7 @@ impl BackendFactory for FakeFactory {
 struct Harness {
     core: Arc<Core>,
     factory: Arc<FakeFactory>,
-    dir: PathBuf,
+    dir: TempDir,
     changes: Arc<AtomicUsize>,
 }
 
@@ -2136,7 +2136,7 @@ fn start_with(
 
 /// Starts on the files of an earlier run.
 fn start_in(
-    dir: PathBuf,
+    dir: TempDir,
     factory: &Arc<FakeFactory>,
     prepare: impl FnOnce(&mut CoreConfig, &std::path::Path),
 ) -> Harness {
@@ -3080,7 +3080,7 @@ async fn delete_all_signs_out_every_account_and_removes_every_local_file() {
     let profile_dirs = temp_dir("wipe-profiles");
     let (d1, d2) = (profile_dirs.join("p1"), profile_dirs.join("p2"));
     let (e1, e2) = (d1.clone(), d2.clone());
-    let root = profile_dirs.clone();
+    let root = profile_dirs.to_path_buf();
     let h = start_with("wipe-all", &factory, move |c, dir| {
         c.paths.profile_dir = Some(Arc::new(move |_, p| match p {
             "p1" => Some(e1.clone()),
@@ -3272,6 +3272,14 @@ async fn busy_is_set_while_a_request_runs() {
     assert!(!h.core.snapshot().busy);
 }
 
+/// A test that forgot to isolate the XDG folders fails instead of using the real profile.
+#[test]
+#[should_panic(expected = "must not use the real profile")]
+fn standard_paths_of_the_real_home_panic_in_test_builds() {
+    let home = std::env::var("HOME").expect("HOME is set");
+    let _ = LocalPaths::standard(&|k: &str| (k == "HOME").then(|| home.clone()));
+}
+
 #[test]
 fn standard_paths_follow_xdg_and_stay_inside_whinchats_directories() {
     let env = |pairs: &'static [(&'static str, &'static str)]| {
@@ -3432,7 +3440,7 @@ async fn delete_all_removes_every_profile_but_the_first_accounts() {
     let other = temp_dir("wipe-first");
     let inside = other.join("p2");
     std::fs::create_dir_all(&inside).unwrap();
-    let (i, root) = (inside.clone(), other.clone());
+    let (i, root) = (inside.clone(), other.to_path_buf());
     let h = start_with("wipe-first-run", &factory, move |c, _| {
         c.paths.profile_dir = Some(Arc::new(move |_, p| (!p.is_empty()).then(|| i.clone())));
         c.paths.roots.push(root);
@@ -3739,7 +3747,7 @@ async fn delete_all_also_removes_the_cache_and_the_download_history() {
     let factory = FakeFactory::new(&["p1"]);
     let outside = temp_dir("wipe-app-dirs");
     let (cache, state) = (outside.join("cache"), outside.join("state"));
-    let (c, s, root) = (cache.clone(), state.clone(), outside.clone());
+    let (c, s, root) = (cache.clone(), state.clone(), outside.to_path_buf());
     let h = start_with("wipe-app-dirs-cfg", &factory, move |cfg, _| {
         std::fs::create_dir_all(c.join("sub")).unwrap();
         std::fs::write(c.join("sub").join("body"), "x").unwrap();

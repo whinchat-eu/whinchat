@@ -19,6 +19,8 @@ zeroize = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "net", "io-util", "process", "macros"] }
 
 [dev-dependencies]
+# Tests refuse the real profile (whinchat_protocol::paths::refuse_real_profile).
+whinchat-protocol = { path = "../whinchat-protocol", features = ["test-guard"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
 
 # A tiny backend process for the supervisor tests: it crashes or freezes on

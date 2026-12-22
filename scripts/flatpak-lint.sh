@@ -10,7 +10,7 @@
 # finding fails, unless --warn-only (exit status 0, findings shown as warnings).
 # Not covered: `flatpak-builder-lint builddir|repo`, which needs a finished build
 # (scripts/package-check.sh does the build; see docs/packaging.md).
-set -uo pipefail
+set -euo pipefail
 cd "$(dirname "$0")/.." || exit 2
 WARN_ONLY=0
 [ "${1:-}" = --warn-only ] && WARN_ONLY=1
@@ -35,7 +35,8 @@ note() { echo "  $*"; }
 check() { # name command...
     local name=$1; shift
     local out status
-    out=$("$@" 2>&1); status=$?
+    status=0
+    out=$("$@" 2>&1) || status=$?
     echo "== $name (exit $status)"
     [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /'
     # Lines like "E: id:line code ..." / "W: ...": errors always fail, warnings unless pending.

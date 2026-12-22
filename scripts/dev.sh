@@ -21,7 +21,8 @@ USAGE
 }
 
 build() { cargo build --workspace --locked -j "$JOBS"; }
-run_tests() { cargo test --workspace --locked -j "$JOBS"; }
+# In a subshell: only the tests get the scratch XDG folders (install uses the real ones).
+run_tests() ( . scripts/lib/isolate.sh && cargo test --workspace --locked -j "$JOBS" )
 
 check() {
     cargo fmt --all --check

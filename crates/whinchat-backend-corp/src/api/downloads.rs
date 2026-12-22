@@ -131,7 +131,10 @@ pub(crate) mod test_history {
 
     pub fn path() -> PathBuf {
         FILE.with(|f| f.borrow().clone()).unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("ost-test-downloads-{}.json", std::process::id()))
+            whinchat_protocol::paths::remove_at_exit(
+                std::env::temp_dir()
+                    .join(format!("ost-test-downloads-{}.json", std::process::id())),
+            )
         })
     }
 }

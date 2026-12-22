@@ -5,8 +5,8 @@
 # any ERROR, unless --warn-only (every ERROR is shown as WARN and the exit status is 0; this
 # is what CI runs, so the list stays visible without blocking). --release also turns the
 # known placeholders (repository URL, screenshot URLs, checksum) into ERRORs.
-set -uo pipefail
-cd "$(dirname "$0")/.."
+set -euo pipefail
+cd "$(dirname "$0")/.." || exit 2
 
 VERSION= WARN_ONLY=0 RELEASE=0
 while [ $# -gt 0 ]; do
@@ -57,7 +57,7 @@ rel=$(grep -E "<release [^>]*version=\"$(printf '%s' "$VERSION" | sed 's/[.]/\\.
 if [ -z "$rel" ]; then err "$MI has no <release> for $VERSION"
 else
     date=$(printf '%s' "$rel" | sed -n 's/.*date="\([^"]*\)".*/\1/p')
-    if [[ $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$date" +%F 2>/dev/null | grep -qx "$date"; then
+    if [[ $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$date" +%F 2>/dev/null)" = "$date" ]; then
         ok "metainfo release $VERSION dated $date"
         [[ $date > $(date +%F) ]] && warn "metainfo release date $date is in the future (the owner sets it on release day)"
     else err "metainfo release date is not a valid YYYY-MM-DD date: '$date'"; fi
@@ -116,7 +116,7 @@ if [ -f packaging/release-signing-key.pub ] && ! grep -qvE '^[[:space:]]*(#|$)' 
     msg="packaging/release-signing-key.pub is still the placeholder (the owner adds the public key)"
     [ "$RELEASE" = 1 ] && err "$msg" || warn "$msg"
 elif [ -f packaging/release-signing-key.pub ] && command -v gpg >/dev/null; then
-    fpr=$(gpg --batch --show-keys --with-colons packaging/release-signing-key.pub 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
+    fpr=$(gpg --batch --show-keys --with-colons packaging/release-signing-key.pub 2>/dev/null | awk -F: '/^fpr/{print $10; exit}') || fpr=
     if [ -n "$fpr" ] && grep -q "$fpr" SECURITY.md && grep -q "$fpr" README.md && grep -q "$fpr" docs/releasing.md; then
         ok "the fingerprint of the signing key ($fpr) is in SECURITY.md, README.md and docs/releasing.md"
     else

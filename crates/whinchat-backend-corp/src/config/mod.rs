@@ -1173,7 +1173,9 @@ fn base_dir() -> Result<PathBuf> {
 fn base_dir() -> Result<PathBuf> {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let dir = DIR.get_or_init(|| {
-        std::env::temp_dir().join(format!("whinchat-test-config-{}", std::process::id()))
+        whinchat_protocol::paths::remove_at_exit(
+            std::env::temp_dir().join(format!("whinchat-test-config-{}", std::process::id())),
+        )
     });
     fs::create_dir_all(dir)?;
     Ok(dir.clone())
@@ -1794,10 +1796,10 @@ mod storage_tests {
     }
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
+        let d = whinchat_protocol::paths::remove_at_exit(std::env::temp_dir().join(format!(
             "ost-config-test-{name}-{}",
             uuid::Uuid::new_v4().simple()
-        ));
+        )));
         fs::create_dir_all(&d).unwrap();
         d.join("config.toml")
     }

@@ -5,7 +5,7 @@
 #
 # - one container (official nextcloud image, Apache with TLS), SQLite
 # - bound to 127.0.0.1 only; self-signed CA + server certificate are generated
-#   into the state directory (default: <repo>/target/talk-instance), never
+#   into the state directory (default: ${CARGO_TARGET_DIR:-<repo>/target}/talk-instance), never
 #   installed into any trust store
 # - synthetic users with random passwords, written to an env file (mode 600)
 # - container, volume and state directory are named/labelled "whinchat-talk-test"
@@ -14,7 +14,7 @@
 #   CONTAINER=podman|docker   container engine (default: podman)
 #   TALK_PREFIX=whinchat-talk-test  name and label of container, volume, marker (use another to run a second instance)
 #   TALK_PORT=8443            HTTPS port on 127.0.0.1
-#   TALK_STATE_DIR=...        state directory (default: <repo>/target/talk-instance)
+#   TALK_STATE_DIR=...        state directory (default: ${CARGO_TARGET_DIR:-<repo>/target}/talk-instance)
 #   TALK_BRUTEFORCE=on|off    Nextcloud brute-force protection (default: on)
 #   NEXTCLOUD_IMAGE, TALK_USERS
 #
@@ -32,7 +32,7 @@ TALK_BRUTEFORCE=${TALK_BRUTEFORCE:-on}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-STATE_DIR=${TALK_STATE_DIR:-$REPO_DIR/target/talk-instance}
+STATE_DIR=${TALK_STATE_DIR:-${CARGO_TARGET_DIR:-$REPO_DIR/target}/talk-instance}
 ENV_FILE=$STATE_DIR/talk.env
 CA_FILE=$STATE_DIR/certs/ca.crt
 MARKER=$STATE_DIR/.$PREFIX

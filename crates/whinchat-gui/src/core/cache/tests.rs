@@ -16,14 +16,18 @@ const T0: i64 = 2_000 * DAY;
 
 struct Rig {
     dir: PathBuf,
+    /// Holds the folder of `dir`: removed when the rig goes.
+    _root: crate::core::settings::TempDir,
     keys: Arc<MemoryKeyStore>,
     clock: Arc<AtomicI64>,
 }
 
 impl Rig {
     fn new(name: &str) -> Self {
+        let root = temp_dir(name);
         Self {
-            dir: temp_dir(name).join("cache"),
+            dir: root.join("cache"),
+            _root: root,
             keys: Arc::new(MemoryKeyStore::default()),
             clock: Arc::new(AtomicI64::new(T0)),
         }

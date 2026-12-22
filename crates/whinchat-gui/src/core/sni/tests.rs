@@ -18,7 +18,7 @@ use crate::core::tray::{TrayLabels, event_of};
 struct PrivateBus {
     child: Child,
     address: String,
-    dir: std::path::PathBuf,
+    dir: crate::core::settings::TempDir,
 }
 
 impl PrivateBus {
