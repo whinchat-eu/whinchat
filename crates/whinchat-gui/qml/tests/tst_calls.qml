@@ -176,6 +176,53 @@ Item {
             tryVerify(() => ring.visible)
             verify(!find(ring.content, "acceptAudioButton").visible)
         }
+        function test_the_ring_counts_the_other_calls_in_the_right_number() {
+            caps()
+            Calls.setCalls([ringing({ call: "m1" }), ringing({ call: "m2" })])
+            tryVerify(() => ring.visible)
+            tryVerify(() => find(ring.content, "ringMore").visible)
+            compare(find(ring.content, "ringMore").text, "One more call is ringing.")
+            Calls.setCalls([ringing({ call: "m1" }), ringing({ call: "m2" }), ringing({ call: "m3" })])
+            tryVerify(() => find(ring.content, "ringMore").text === "2 more calls are ringing.")
+            App.setLanguage("de")
+            tryVerify(() => find(ring.content, "ringMore").text === "Es klingeln noch 2 weitere Anrufe.")
+            Calls.setCalls([ringing({ call: "m1" }), ringing({ call: "m2" })])
+            tryVerify(() => find(ring.content, "ringMore").text === "Es klingelt noch ein weiterer Anruf.")
+            App.setLanguage("en")
+        }
+        // Every control of the ring and of the call window can be reached with Tab and has a name.
+        function test_every_button_of_the_ring_and_the_call_window_has_a_name_and_takes_tab() {
+            caps()
+            const check = (root, what) => {
+                const buttons = findAllOf(root, it => it.checkable !== undefined && it.focusPolicy !== undefined && it.visible)
+                verify(buttons.length >= 2, what + ": buttons " + buttons.length)
+                for (const b of buttons) {
+                    verify((b.focusPolicy & Qt.TabFocus) !== 0, what + ": " + b.objectName + " takes no Tab")
+                    verify(String(b.Accessible.name || b.text || "") !== "", what + ": " + b.objectName + " has no name")
+                }
+            }
+            Calls.setCalls([ringing({ kind: "video" })])
+            tryVerify(() => ring.visible)
+            check(ring.content, "ring")
+            Calls.setCalls([running({ kind: "video", videoOn: true })])
+            tryVerify(() => callWindow() !== null && callWindow().visible)
+            wait(50)
+            check(callWindow().content, "call window")
+        }
+        function findAllOf(root, pred) {
+            const out = []
+            const seen = new Set()
+            const walk = it => {
+                if (!it || seen.has(it)) return
+                seen.add(it)
+                if (pred(it)) out.push(it)
+                for (const c of (it.children || [])) walk(c)
+                for (const c of (it.data || [])) walk(c)
+                if (it.contentItem) walk(it.contentItem)
+            }
+            walk(root)
+            return out
+        }
         function test_decline_enter_and_escape_in_the_ring() {
             caps()
             Calls.setCalls([ringing()])
@@ -438,6 +485,31 @@ Item {
             compare(last("markSeen"), [""])
             tryCompare(Calls, "missedUnseen", 0)
         }
+        // The dialog of a small window is as wide as the screen, not as the longest button.
+        function test_the_list_fits_a_small_window_in_german_and_french() {
+            caps()
+            Calls.setLog([entry({ kind: "video" })])
+            list.filter = ""
+            const wide = list.preferredWidth
+            list.preferredWidth = 330
+            for (const lang of ["de", "fr"]) {
+                App.setLanguage(lang)
+                list.show()
+                tryVerify(() => list.opened)
+                tryVerify(() => findAll(list, "callLogRow").length === 1, 3000)
+                tryVerify(() => find(list, "callBackVideo") !== null)
+                wait(50)
+                for (const name of ["markAllSeen", "callBack", "callBackVideo"]) {
+                    const b = find(list, name)
+                    const right = b.mapToItem(list.contentItem, b.width, 0).x
+                    verify(right <= list.contentItem.width + 1, lang + " " + name + " ends at " + right + " of " + list.contentItem.width)
+                }
+                list.close()
+                tryVerify(() => !list.opened)
+            }
+            App.setLanguage("en")
+            list.preferredWidth = wide
+        }
         function test_call_back_needs_a_conversation_and_the_capability() {
             caps()
             Calls.setLog([entry({ kind: "video" })])
@@ -516,6 +588,42 @@ Item {
             tryVerify(() => find(view, "callAudioButton").visible)
             Calls.patchRules({ callsAllowed: false })
             tryVerify(() => !find(view, "callAudioButton").visible)
+        }
+
+        // A small pane has no room for all the buttons: the title would shrink to dots.
+        function test_a_small_pane_moves_the_rarer_header_buttons_into_a_menu() {
+            App.selectConversation("corp:alpha", "c1")
+            wait(30)
+            const wide = view.width
+            tryVerify(() => find(view, "galleryButton").visible)
+            verify(!find(view, "headerMore").visible, "a wide pane has all the buttons")
+            view.width = 400
+            tryVerify(() => find(view, "headerMore").visible)
+            verify(!find(view, "galleryButton").visible)
+            compare(find(view, "headerMore").Accessible.name, "More actions")
+            const menu = find(view, "headerMoreMenu")
+            const texts = []
+            for (let i = 0; i < menu.count; i++)
+                texts.push(menu.itemAt(i).text)
+            compare(texts, ["Reply later", "Files and pictures of this conversation", "Bookmark this conversation", "Open in new window"])
+            view.width = wide
+            tryVerify(() => find(view, "galleryButton").visible)
+            verify(!find(view, "headerMore").visible)
+        }
+        function test_the_words_of_the_level_show_only_where_the_title_keeps_its_room() {
+            App.selectConversation("corp:alpha", "c1")
+            wait(30)
+            const wide = view.width
+            const badge = find(view, "headerSecurity")
+            view.width = 900
+            tryVerify(() => badge.showLabel)
+            App.setLanguage("de")
+            view.width = 600
+            tryVerify(() => !badge.showLabel, 1000, "the long German words would squeeze the title")
+            view.width = 900
+            tryVerify(() => badge.showLabel)
+            App.setLanguage("en")
+            view.width = wide
         }
 
         // ---- the settings page ----
