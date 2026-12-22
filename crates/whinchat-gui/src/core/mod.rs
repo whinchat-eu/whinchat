@@ -34,6 +34,7 @@ pub mod demo;
 #[cfg(target_os = "linux")]
 pub mod desktop;
 mod focus;
+mod errinfo;
 mod fsutil;
 mod hub;
 mod i18n;
@@ -81,6 +82,7 @@ pub mod update;
 pub mod update_parse;
 mod vault;
 pub mod voice;
+pub mod whatsnew;
 mod winprefs;
 mod wipe;
 
@@ -1027,6 +1029,10 @@ pub struct Snapshot {
     pub connection: String,
     pub busy: bool,
     pub error_text: String,
+    /// JSON `{"title", "next", "detail"}` for the error shown (core/errinfo.rs), `""` for none.
+    pub error_info: String,
+    /// The setup wizard of the first start was finished or skipped.
+    pub first_start_done: bool,
     pub language: String,
     pub theme: String,
     pub accent: String,

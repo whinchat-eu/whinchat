@@ -348,6 +348,7 @@ impl Inner {
             let data = inner.read(State::store_data);
             if data.save(&path).is_err() {
                 tracing::warn!("the account store could not be written");
+                inner.update(|s| s.set_error_key("error-storage"));
             }
         });
     }
@@ -399,9 +400,10 @@ impl Inner {
                 return;
             }
             // Hold the lock while writing, so the last write has the last value.
-            let saved = lock(&inner.saved);
-            if saved.save(&path).is_err() {
+            let failed = lock(&inner.saved).save(&path).is_err();
+            if failed {
                 tracing::warn!("the settings file could not be written");
+                inner.update(|s| s.set_error_key("error-storage"));
             }
         });
     }
@@ -1324,6 +1326,10 @@ impl Inner {
             // the person changed since, like the import itself does.
             let current = lock(&inner.saved).clone();
             let settings = Settings {
+                ui: ui::Ui {
+                    first_start_done: current.ui.first_start_done,
+                    ..backup.settings.ui.clone()
+                },
                 alarm: current.alarm.clone(),
                 focus: current.focus.clone(),
                 comfort: current.comfort.clone(),
@@ -2546,10 +2552,24 @@ impl Core {
         let settings_path = config.paths.settings.clone();
         let paths = config.paths;
         let convo = convo::Convo::new(&paths.drafts);
-        let saved = paths.settings.as_deref().map_or_else(
+        let stored = config.initial_store.unwrap_or_else(|| {
+            paths
+                .store
+                .as_deref()
+                .map_or_else(StoreData::default, StoreData::load)
+        });
+        let mut saved = paths.settings.as_deref().map_or_else(
             || Settings::defaults(lang_env.as_deref()),
             |p| Settings::load(p, lang_env.as_deref()),
         );
+        // A profile that has an account is not new, whatever its settings say: no first-start
+        // wizard for it (the flag is kept, so the wizard never comes later).
+        if !saved.ui.first_start_done && !stored.accounts.is_empty() {
+            saved.ui.first_start_done = true;
+            if let Some(p) = settings_path.as_deref() {
+                let _ = saved.save(p);
+            }
+        }
         let language = config
             .language_override
             .filter(|l| settings::valid_language(l))
@@ -2577,12 +2597,6 @@ impl Core {
         };
         // What the organisation fixes replaces the saved choice (the file keeps the choice).
         let shown = policy::shown(&config.policy, &shown);
-        let stored = config.initial_store.unwrap_or_else(|| {
-            paths
-                .store
-                .as_deref()
-                .map_or_else(StoreData::default, StoreData::load)
-        });
         let log = paths
             .traffic
             .as_deref()

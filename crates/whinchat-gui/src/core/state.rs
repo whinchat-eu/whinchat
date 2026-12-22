@@ -413,6 +413,8 @@ pub struct State {
     sso: SsoView,
     /// Fluent key of the shown error (`""` for none), translated when shown.
     error: &'static str,
+    /// What the person was doing when it failed (`errinfo::CONTEXTS`), or `""`.
+    error_ctx: &'static str,
     busy: u32,
     language: String,
     theme: String,
@@ -473,6 +475,7 @@ impl State {
             spaces: SpacesState::default(),
             sso: SsoView::default(),
             error: "",
+            error_ctx: "",
             busy: 0,
             language: init.language.to_string(),
             theme: init.theme.to_string(),
@@ -546,10 +549,19 @@ impl State {
 
     pub fn set_error(&mut self, kind: ErrorKind) {
         self.error = error_key(kind);
+        self.error_ctx = "";
+    }
+
+    /// An error that is told with what the person was doing (`errinfo::CONTEXTS`).
+    pub fn set_error_during(&mut self, context: &'static str, kind: ErrorKind) {
+        self.error = error_key(kind);
+        self.error_ctx = context;
     }
 
     pub fn clear_error(&mut self) {
         self.error = "";
+        self.error_ctx = "";
+        self.error_ctx = "";
     }
 
     pub fn add_busy(&mut self, delta: i32) {
@@ -1419,7 +1431,7 @@ impl State {
     /// The backend's answer for a message shown by [`State::begin_send`].
     pub fn finish_send(&mut self, local_id: &str, result: Result<(), ErrorKind>) {
         if let Err(kind) = result {
-            self.set_error(kind);
+            self.set_error_during("send", kind);
         }
         // The echo event may have replaced the local message already.
         let second = self.second.iter_mut().flat_map(|p| p.messages.iter_mut());
@@ -1457,6 +1469,7 @@ impl State {
 
     pub fn sign_in_prompt(&mut self, browser: bool, url: &str, code: Option<&str>) {
         self.error = "";
+        self.error_ctx = "";
         self.sign_in_state = if browser { "browser" } else { "waiting" };
         self.sign_in_url = url.to_string();
         self.sign_in_code = code.unwrap_or_default().to_string();
@@ -1475,6 +1488,7 @@ impl State {
         self.sign_in_state = "step";
         self.sign_in_step = step;
         self.error = error.map_or("", stepwise_error_key);
+        self.error_ctx = "";
         true
     }
 
@@ -1512,7 +1526,7 @@ impl State {
     pub fn sign_in_failed(&mut self, kind: ErrorKind) {
         self.sign_in_reset();
         self.sign_in_state = "failed";
-        self.set_error(kind);
+        self.set_error_during("sign-in", kind);
     }
 
     /// The sign-in worked but the account is already there.
@@ -1520,12 +1534,14 @@ impl State {
         self.sign_in_reset();
         self.sign_in_state = "failed";
         self.error = ERROR_ACCOUNT_EXISTS;
+        self.error_ctx = "";
     }
 
     /// Leaves a `failed` sign-in together with its error text.
     pub fn sign_in_cancel(&mut self) {
         if self.sign_in_state == "failed" {
             self.error = "";
+            self.error_ctx = "";
         }
         self.sign_in_reset();
     }
@@ -1893,6 +1909,10 @@ impl State {
             } else {
                 self.tr(self.error, None)
             },
+            error_info: super::errinfo::info_json(self.error, self.error_ctx, &|k| {
+                self.tr(k, None)
+            }),
+            first_start_done: self.ui.first_start_done,
             language: self.language.clone(),
             theme: self.theme.clone(),
             accent: self.accent.clone(),

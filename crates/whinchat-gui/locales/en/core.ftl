@@ -87,3 +87,23 @@ voice-error-no-output = No sound output was found.
 voice-error-no-input = No microphone was found, or access to it is not allowed.
 voice-error-output = The sound output failed.
 voice-error-input = The microphone failed.
+
+## Problems: what to do next, shown under the reason (core/errinfo.rs).
+
+error-storage = Whinchat could not save its data.
+error-ctx-send = Your message was not sent.
+error-ctx-sign-in = The sign-in did not work.
+error-next-generic = Try again. If it keeps happening, save a support bundle under Settings > Help and support and pass it to whoever helps you.
+error-next-sign-in-again = Open Settings > Accounts, pick the account and sign in again.
+error-next-sign-in-declined = Start the sign-in again and allow it on the page of the service.
+error-next-sign-in-expired = Start the sign-in again and enter the code before it runs out.
+error-next-organisation = Ask the person who looks after the accounts or the computers of your organisation.
+error-next-network = Check your internet connection and try again. Whinchat connects again by itself when the network is back.
+error-next-rate-limited = Wait a minute, then try again.
+error-next-not-found = Choose the conversation again from the list. It may have been deleted, or you may have left it.
+error-next-permission = Ask someone who manages the conversation or the account, or use another account.
+error-next-input = Check what you typed and try again.
+error-next-unsupported = This service does not offer it. Use another account or the app of the service.
+error-next-insecure = Check the server address. Allow the connection in the account settings only if you trust this network.
+error-next-account-exists = Pick another account, or first remove the old one under Settings > Accounts.
+error-next-storage = Free some space on the disk and check that the data folder can be written to, then try again.

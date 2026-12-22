@@ -120,6 +120,17 @@ pub const VIEWS: &[&str] = &[
     "callList",
     "keys",
     "keysVerify",
+    // Help (F1), the setup assistant (first start; the demo only shows it when asked, at a
+    // step) and a demo error with its next step and details.
+    "help",
+    "wizard",
+    "wizard:language",
+    "wizard:look",
+    "wizard:privacy",
+    "wizard:account",
+    "wizard:notify",
+    "wizard:done",
+    "errorDemo",
 ];
 
 /// The longest `--draft` text (a demo picture needs a few lines).

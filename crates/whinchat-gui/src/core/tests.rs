@@ -37,6 +37,7 @@ mod capsrefresh;
 mod comfort;
 mod convo;
 mod devices;
+mod firststart;
 mod focus;
 mod keys;
 mod media;

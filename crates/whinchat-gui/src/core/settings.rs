@@ -141,9 +141,15 @@ impl Settings {
     /// Reads the file; a missing, broken or incomplete file gives defaults,
     /// and so does each value that is wrong on its own.
     pub fn load(path: &Path, lang: Option<&str>) -> Self {
-        super::fsutil::read_bounded(path, MAX_FILE)
+        let mut s = super::fsutil::read_bounded(path, MAX_FILE)
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .map_or_else(|| Self::defaults(lang), |v| Self::from_value(&v, lang))
+            .map_or_else(|| Self::defaults(lang), |v| Self::from_value(&v, lang));
+        // A file that is there but cannot be read (broken, too big) is a profile of someone who
+        // used the program: the first-start wizard is for a computer without any file.
+        if path.exists() {
+            s.ui.first_start_done = true;
+        }
+        s
     }
 
     /// The settings of a JSON object (the file, or the `gui` part of an
@@ -226,6 +232,8 @@ pub fn temp_dir(name: &str) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -262,6 +270,7 @@ mod tests {
                 show_abbr: true,
                 restore_windows: false,
                 format_bar: false,
+                first_start_done: true,
                 system_reduced_motion: false,
             },
             notifications: {
@@ -322,6 +331,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_profile_without_a_settings_file_is_new() {
+        let dir = temp_dir("settings-first-start");
+        let path = dir.join("gui.json");
+        assert!(!Settings::load(&path, None).ui.first_start_done, "no file");
+        assert!(!Settings::defaults(None).ui.first_start_done);
+        for text in [r#"{"theme":"dark"}"#, "{}", "not json", ""] {
+            std::fs::write(&path, text).unwrap();
+            assert!(Settings::load(&path, None).ui.first_start_done, "{text:?}");
+        }
+        // The flag is written and read back; a file that says "not done" is believed.
+        let mut s = Settings::defaults(None);
+        s.save(&path).unwrap();
+        assert!(Settings::load(&path, None).ui.first_start_done, "the file exists now");
+        s.ui.first_start_done = true;
+        s.save(&path).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["firstStartDone"], true);
+        std::fs::write(&path, r#"{"firstStartDone":false}"#).unwrap();
+        assert!(!Settings::from_value(&json!({"firstStartDone": false}), None).ui.first_start_done);
+    }
+
+    #[test]
     fn theme_names_are_validated() {
         assert!(valid_theme("high-contrast-dark") && valid_theme("system"));
         assert!(!valid_theme("hc-dark") && !valid_theme(""));
@@ -372,7 +404,10 @@ mod tests {
             Settings::defaults(Some("de"))
         );
         std::fs::write(&path, "not json").unwrap();
-        assert_eq!(Settings::load(&path, None), Settings::defaults(None));
+        // A file that exists means the first start is over, however broken it is.
+        let mut broken = Settings::defaults(None);
+        broken.ui.first_start_done = true;
+        assert_eq!(Settings::load(&path, None), broken);
         std::fs::write(&path, r#"{"language":"xx","theme":"dark"}"#).unwrap();
         let s = Settings::load(&path, Some("de"));
         assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
