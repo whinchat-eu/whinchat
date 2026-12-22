@@ -15,9 +15,7 @@ use std::io::{Read, Write};
 use std::time::SystemTime;
 
 use anyhow::anyhow;
-use sequoia_openpgp::crypto::{
-    Decryptor, KeyPair, Password, SessionKey, Signer as CryptoSigner, mpi,
-};
+use sequoia_openpgp::crypto::{Decryptor, KeyPair, SessionKey, Signer as CryptoSigner, mpi};
 use sequoia_openpgp::packet::key::{PublicParts, UnspecifiedRole};
 use sequoia_openpgp::packet::{Key, PKESK, SKESK};
 use sequoia_openpgp::parse::Parse;
@@ -246,7 +244,7 @@ fn unlock(
             .secrets
             .secret(owner)
             .ok_or_else(|| Error::NeedSecret(owner.into(), SecretKind::Passphrase))?;
-        key.decrypt_secret(&Password::from(pw.as_str()))
+        crate::policy::decrypt_secret(key, pw.as_str())
             .map_err(|_| Error::NeedSecret(owner.into(), SecretKind::Passphrase))?
     } else {
         key
@@ -589,10 +587,10 @@ impl DecryptionHelper for Helper<'_> {
                                         Some((owner.clone(), SecretKind::Passphrase, false));
                                     continue;
                                 };
-                                if let Ok(k) = secret
-                                    .role_into_unspecified()
-                                    .decrypt_secret(&Password::from(pw.as_str()))
-                                {
+                                if let Ok(k) = crate::policy::decrypt_secret(
+                                    secret.role_into_unspecified(),
+                                    pw.as_str(),
+                                ) {
                                     k
                                 } else {
                                     self.need = Some((owner.clone(), SecretKind::Passphrase, true));

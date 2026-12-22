@@ -12,7 +12,9 @@
 use std::time::SystemTime;
 
 use sequoia_openpgp::Cert;
+use sequoia_openpgp::packet::key::SecretKeyMaterial;
 use sequoia_openpgp::parse::Parse;
+use sequoia_openpgp::policy::{Policy as _, S2KContext};
 use sequoia_openpgp::serialize::SerializeInto;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
@@ -572,8 +574,16 @@ impl Keyring {
         if !cert.is_tsk() {
             return Err(Error::NoSecret);
         }
+        let p = policy();
         for k in cert.keys().secret() {
             if !secret_algorithm_allowed(k.key().parts_as_public().role_as_unspecified()) {
+                return Err(Error::UnsupportedSecret);
+            }
+            // A key whose passphrase derivation asks for more than the policy allows (Argon2
+            // beyond 256 MiB) could never be unlocked here: refused now, not at every use.
+            if let SecretKeyMaterial::Encrypted(e) = k.key().secret()
+                && p.s2k(e.s2k(), S2KContext::Key).is_err()
+            {
                 return Err(Error::UnsupportedSecret);
             }
         }
