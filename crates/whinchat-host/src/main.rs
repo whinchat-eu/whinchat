@@ -286,8 +286,7 @@ fn apply_network_settings(options: &BTreeMap<String, String>) {
     whinchat_tls::route::set_deny_hosts(
         options
             .get(whinchat_tls::netconf::OPT_DENY_HOSTS)
-            .map(|v| v.split(',').map(str::to_string).collect())
-            .unwrap_or_default(),
+            .map_or_else(Vec::new, |v| v.split(',').map(str::to_string).collect()),
     );
     for (name, value) in net.env(credentials.as_deref()) {
         // SAFETY: still single-threaded here (the runtime starts after this).
@@ -528,6 +527,30 @@ mod tests {
         ] {
             assert!(matches!(telegram_proxy(&o), ProxyPolicy::Blocked), "{o:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_network_options_reach_the_connections_a_host_makes_itself() {
+        // (The proxy stays at its default, so no variable of the environment is touched.)
+        let opts = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        apply_network_settings(&opts(&[
+            ("require_proxy", "true"),
+            ("deny_hosts", "hpb.example.invalid,*.zone.example.invalid"),
+        ]));
+        assert!(whinchat_tls::route::process().0.require_proxy);
+        assert!(whinchat_tls::route::host_denied("hpb.example.invalid"));
+        assert!(whinchat_tls::route::host_denied("a.zone.example.invalid"));
+        assert!(!whinchat_tls::route::host_denied("zone.example.invalid"));
+        // A host that starts without them has none.
+        apply_network_settings(&opts(&[]));
+        assert!(!whinchat_tls::route::process().0.require_proxy);
+        assert!(!whinchat_tls::route::host_denied("hpb.example.invalid"));
     }
 
     #[test]
