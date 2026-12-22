@@ -298,15 +298,20 @@ async fn a_remote_hangup_while_it_rings_is_a_missed_call() {
 
 #[tokio::test]
 async fn without_a_media_engine_no_call_is_started_or_rung_and_no_button_is_offered() {
-    let (h, f) = up("calls-nomedia", MediaMode::Off, slow()).await;
-    // The backend offers calls (the fake does), the program cannot carry one: the interface is
-    // told that nothing can be called, so no button shows.
-    until_ok("caps known", || {
-        let v: serde_json::Value =
-            serde_json::from_str(&h.core.messaging_view().caps_json).unwrap();
-        v[KEY]["replies"] == true
-    })
+    let (h, f) = up_with_media(
+        "calls-nomedia",
+        Capabilities {
+            replies: true,
+            call_audio: true,
+            call_video: true,
+            call_security: CallSecurity::TransportOnly,
+            ..Capabilities::default()
+        },
+        MediaMode::Off,
+    )
     .await;
+    // The backend offers calls, the program cannot carry one: the interface is told that nothing
+    // can be called, so no button shows.
     let v: serde_json::Value = serde_json::from_str(&h.core.messaging_view().caps_json).unwrap();
     for k in ["callAudio", "callVideo", "callScreenShare", "callGroup"] {
         assert_eq!(v[KEY][k], false, "{k}");
@@ -337,12 +342,16 @@ async fn a_backend_that_cannot_start_the_call_leaves_no_call_behind() {
 
 /// Starts with a backend that offers `caps` and waits until the core knows them.
 async fn up_with(name: &str, caps: Capabilities) -> (Harness, Arc<Fake>) {
+    up_with_media(name, caps, MediaMode::Synthetic).await
+}
+
+async fn up_with_media(name: &str, caps: Capabilities, media: MediaMode) -> (Harness, Arc<Fake>) {
     let factory = FakeFactory::new(&["p1"]);
     *factory.setup.lock().unwrap() = Some(Box::new(move |f| {
         *f.caps.lock().unwrap() = caps;
     }));
     let h = start_with(name, &factory, |c, _| {
-        c.calls = cfg(MediaMode::Synthetic, slow());
+        c.calls = cfg(media, slow());
     });
     h.ready(&["p1"]).await;
     let f = factory.fake("p1");

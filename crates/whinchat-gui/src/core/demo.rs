@@ -1839,6 +1839,10 @@ mod tests {
     async fn no_demo_account_claims_end_to_end_calls() {
         use whinchat_protocol::{CallEvent, CallKind, CallSecurity, CallSignal};
         for spec in &SPECS {
+            // The unprotected account refuses everything that is not encrypted, calls included.
+            if spec.level == DemoLevel::Unprotected {
+                continue;
+            }
             let b = demo_of(spec);
             assert_eq!(b.capabilities().call_security, CallSecurity::TransportOnly);
             let acct = AccountId(format!("{}-account", spec.profile));
