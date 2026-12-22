@@ -128,6 +128,8 @@ tempfile = "3"
 whinchat-pgp = { path = "../whinchat-pgp", features = ["testing"] }
 # The Talk backend's hooks for the integration test against the local instance.
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", features = ["test-support"] }
+# The Matrix backend's hooks for the call tests against the local Synapse (`scripts/call-integration.sh`).
+whinchat-backend-matrix = { path = "../whinchat-backend-matrix", features = ["test-support"] }
 # The in-process TURN server of the pump's tests.
 whinchat-stun = { path = "../whinchat-stun", features = ["test-server"] }
 

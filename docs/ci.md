@@ -18,6 +18,11 @@ Nothing in CI holds a signing key: releases are signed by hand (`docs/releasing.
 | `reproducible.yml` | push on `main`/`dev`, Mondays 04:23 UTC, on demand | `repro` | no (`continue-on-error`, a difference is a warning) | 40-90 min |
 | `release-artifacts.yml` | tag `v*`, on demand, push that changes the release scripts (dry run) | `artifacts` | not a check: makes files | 10 min |
 
+The end-to-end call tests (`scripts/call-integration.sh`, `docs/calls.md`) are not a CI job: they need
+the Qt build of the interface (about 3 minutes of compile for the test binary on a warm cache), a
+media program, coturn and Synapse images, and about 3 minutes of run time; run them by hand
+before a release.
+
 Required checks are the ones of `ci.yml` (`build-test`, `lint`, `gui-tests`, `audit`, `deny`,
 `secrets`). The other workflows add checks to a commit but are not part of the branch
 protection, so adding or changing them never blocks a merge.

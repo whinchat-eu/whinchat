@@ -127,6 +127,40 @@ names and roles, the ring and a change of the call state are announced as alerts
 a word and not only a colour, and the colours come from the theme (also in the high-contrast
 theme).
 
+## End-to-end tests
+
+`sh scripts/call-integration.sh` proves calls between **two instances of the program's core**
+against local servers: a throw-away Synapse (`scripts/matrix-instance.sh`) and a coturn container
+(both on 127.0.0.1, random ports, a random shared secret per run; the script removes everything,
+also when a test fails). The tests are `core::tests::e2e_calls` in `crates/whinchat-gui` (ignored
+by default, one at a time); `CALL_FILTER=<part of a test name>` runs one of them.
+
+* Each side is a whole core: its own profile folder, the real Matrix backend signed in as alice or
+  bob, its own **sandboxed `whinchat-media` process** (the program built from the same
+  tree, started through a link of its own, `Seccomp: 2`, `NoNewPrivs: 1` are checked), its own network pump and its own synthetic
+  devices. Nothing opens a real microphone, speaker, camera or screen.
+* Signalling goes through the homeserver in a new private room of two, the TURN server comes from
+  `/voip/turnServer` (Synapse's `turn_uris` and `turn_shared_secret`), the media is real UDP.
+  The media program refuses loopback candidates on purpose, so the test sockets sit on
+  127.0.0.1 but are *named* 192.0.2.10 (TEST-NET-1); the test's socket layer and coturn
+  (`external-ip`) translate. No real interface is used or exposed.
+* A 440 Hz tone is what one side's microphone makes (the other side's is silent, so the direction
+  is proven); what arrives at the other side's speaker is measured: the share of the energy that
+  is the tone, the level, and how much of the expected audio came.
+* Cases: a direct call with the tone both ways and a hangup (both sides log `Ended(Hangup)`, no
+  device and no socket left); "hide my IP address" (every datagram goes to the TURN server, none to
+  the peer, `route` is `Relayed`); 5 % and 20 % loss, reordering, a delay, a blackhole of 3 s;
+  blackholes of 10 s and 20 s; a media process killed with SIGKILL (the call ends as
+  `Failed(Media)` on that side, the other side as `Hangup`, the next call starts a new process).
+  The bad network is a wrapper of the pump's datagram sockets (`Dialer`), so no root and no `tc`.
+* `CALL_TALK=1 sh scripts/call-integration.sh` also starts the Nextcloud instance
+  (`scripts/talk-instance.sh`; it downloads the Talk app from the Nextcloud app store) and runs a
+  Talk one-to-one call through internal signalling (polling). Group calls with a signalling
+  server need extra containers and are not covered.
+
+The script is not part of the blocking CI: the core needs the Qt build (about 3 minutes of
+compile for the test binary on a warm cache) plus two images.
+
 ## Demo and screenshots
 
 `whinchat --demo` runs calls through a synthetic engine: no network, no device. A test pattern
