@@ -8,7 +8,14 @@
 //!   server (a [`relay`] task with the sans-IO client of `whinchat_stun`), whose relayed address it
 //!   offers as a candidate, and a reflexive address from a STUN server on a direct socket. With
 //!   "hide my IP address" only relays are gathered and no direct socket is opened at all.
-//! * Each datagram to a peer is checked again, per destination, whatever route it takes.
+//! * Each datagram to a peer is checked again, per destination, whatever route it takes. A
+//!   peer is an address that the interface accepted as a candidate of the other side
+//!   ([`Pump::allow_peer`]), or one that sent this session an ICE check (a peer-reflexive
+//!   address, RFC 8445 section 7.3.1.3); a datagram to any other address is dropped and counted,
+//!   whatever the media process asks for. A media process that is taken over cannot use the
+//!   call's sockets to reach the rest of the internet.
+//! * What the media process sends is also bounded per call ([`Limit`]): a token bucket for
+//!   packets and one for bytes, roomy enough for audio and video.
 //!
 //! The pump is driven by one task (the hub's call actor) and reports through a channel
 //! ([`NetMsg`]); it holds no call state of its own beyond the sockets of a media session.
@@ -17,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -29,6 +37,7 @@ use crate::core::calls::NetBlock;
 
 pub mod gate;
 pub mod io;
+pub mod peers;
 pub mod relay;
 
 #[cfg(test)]
@@ -91,6 +100,14 @@ impl NetSetup {
 pub const MAX_SOCKETS: usize = 16;
 /// The most relay allocations a session gathers by itself.
 pub const MAX_RELAYS: usize = 2;
+/// The most peer addresses one session may send to (one SDP carries at most 64 candidates).
+pub const MAX_PEERS: usize = 256;
+/// What the media process may send per call and second: packets, and bytes. Audio is about
+/// 50 packets of 100 bytes; a video at 2.5 Mbit/s with its retransmissions about 300 packets.
+/// The bucket holds one second; beyond that the datagrams are dropped, as a full link would.
+pub const MAX_PACKETS_PER_SECOND: u32 = 4000;
+pub const MAX_BYTES_PER_SECOND: u32 = 4 << 20;
+
 /// Socket ids at or above this are the pump's own (relays it allocated); the media process uses
 /// the ids below.
 pub const OWN_SOCKET_BASE: u32 = 0x8000_0000;
@@ -166,6 +183,8 @@ impl Drop for Task {
 
 struct Sock {
     tx: Tx,
+    /// Connected to a call server: the destination is the server, whatever the process names.
+    to_server: bool,
     /// Datagrams may only be sent through this socket after the gate said yes to the peer;
     /// relays are the only sockets whose datagrams do not leave from this device.
     _task: Task,
@@ -177,8 +196,62 @@ struct Server {
     login: Option<(String, String)>,
 }
 
+/// The send budget of a call (shared by the sessions of the call): two token buckets.
+pub struct Limit {
+    packets: f64,
+    bytes: f64,
+    at: tokio::time::Instant,
+}
+
+impl Limit {
+    fn new() -> Self {
+        Self {
+            packets: f64::from(MAX_PACKETS_PER_SECOND),
+            bytes: f64::from(MAX_BYTES_PER_SECOND),
+            at: tokio::time::Instant::now(),
+        }
+    }
+
+    /// Takes one packet of `len` bytes from the budget, or says no (nothing is taken then).
+    fn take(&mut self, len: usize) -> bool {
+        self.take_at(tokio::time::Instant::now(), len)
+    }
+
+    fn take_at(&mut self, now: tokio::time::Instant, len: usize) -> bool {
+        let dt = now.saturating_duration_since(self.at).as_secs_f64();
+        self.at = now;
+        let (pmax, bmax) = (
+            f64::from(MAX_PACKETS_PER_SECOND),
+            f64::from(MAX_BYTES_PER_SECOND),
+        );
+        self.packets = (self.packets + dt * pmax).min(pmax);
+        self.bytes = (self.bytes + dt * bmax).min(bmax);
+        #[allow(clippy::cast_precision_loss)] // at most `MAX_NET_BYTES`
+        let len = len as f64;
+        if self.packets < 1.0 || self.bytes < len {
+            return false;
+        }
+        self.packets -= 1.0;
+        self.bytes -= len;
+        true
+    }
+}
+
+/// What the pump dropped of a session's sends (counted, logged without content or address).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dropped {
+    /// To an address that is no peer of the session.
+    pub stranger: u64,
+    /// Over the send budget of the call.
+    pub over_budget: u64,
+}
+
 struct Session {
     gate: Gate,
+    /// The addresses datagrams may go to (canonical IP and port).
+    peers: HashSet<SocketAddr>,
+    limit: Arc<Mutex<Limit>>,
+    dropped: Dropped,
     relays: Vec<Server>,
     stun: Vec<Server>,
     /// Hosts and ports of the ICE servers: the only targets the media process may connect to.
@@ -296,6 +369,9 @@ impl Pump {
             relays,
             stun,
             allowed,
+            peers: HashSet::new(),
+            limit: Arc::new(Mutex::new(Limit::new())),
+            dropped: Dropped::default(),
             sockets: HashMap::new(),
             next_own: OWN_SOCKET_BASE,
         };
@@ -405,6 +481,7 @@ impl Pump {
                 id,
                 Sock {
                     tx: Tx::Relay(cmd_tx),
+                    to_server: false,
                     _task: Task(tokio::spawn(async move {
                         let _ = run.await;
                         forward.abort();
@@ -442,6 +519,7 @@ impl Pump {
         let out = self.out.clone();
         let dialer = self.dialer.clone();
         let gate = s.gate.clone();
+        let to_server = target.is_some();
         let (task, tx) = match (transport, target) {
             (NetTransport::Udp, None) => {
                 if let Err(b) = gate.bind_udp() {
@@ -508,6 +586,7 @@ impl Pump {
             socket,
             Sock {
                 tx,
+                to_server,
                 _task: Task(task),
             },
         );
@@ -534,16 +613,40 @@ impl Pump {
         if data.len() > MAX_NET_BYTES {
             return Ok(());
         }
+        let to = if sock.to_server {
+            None
+        } else {
+            to.map(canonical)
+        };
+        // The rules first (they name a reason), then: only to a peer, only within the budget.
+        if let Some(to) = to {
+            s.gate.datagram(to.ip(), matches!(sock.tx, Tx::Relay(_)))?;
+            if !s.peers.contains(&to) {
+                if s.dropped.stranger == 0 {
+                    tracing::warn!(target: "whinchat::calls", "the media process sent to an address that is no peer of the call: dropped");
+                }
+                s.dropped.stranger += 1;
+                return Ok(());
+            }
+        }
+        if !s
+            .limit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(data.len())
+        {
+            if s.dropped.over_budget == 0 {
+                tracing::warn!(target: "whinchat::calls", "the media process sends more than a call needs: dropped");
+            }
+            s.dropped.over_budget += 1;
+            return Ok(());
+        }
         match (&sock.tx, to) {
             (Tx::Datagram(tx), to) => {
-                if let Some(to) = to {
-                    s.gate.datagram(to.ip(), false)?;
-                }
                 // (A full queue drops the datagram, as a network would.)
                 let _ = tx.try_send(DgramCmd::Send { to, data });
             }
             (Tx::Relay(tx), Some(to)) => {
-                s.gate.datagram(to.ip(), true)?;
                 let _ = tx.try_send(RelayCmd::Send { peer: to, data });
             }
             #[allow(clippy::collapsible_match)] // `data` moves into `try_send`, a guard cannot
@@ -557,6 +660,52 @@ impl Pump {
             _ => {}
         }
         Ok(())
+    }
+
+    /// An address the interface accepted as a candidate of the other side (or of the media
+    /// server): datagrams of the session may go there. `false` when the session is unknown or
+    /// holds [`MAX_PEERS`] already.
+    pub fn allow_peer(&mut self, session: SessionId, addr: SocketAddr) -> bool {
+        let Some(s) = self.sessions.get_mut(&session) else {
+            return false;
+        };
+        let addr = canonical(addr);
+        if s.peers.len() >= MAX_PEERS && !s.peers.contains(&addr) {
+            return false;
+        }
+        s.peers.insert(addr);
+        true
+    }
+
+    /// A datagram arrived for the session. An ICE check (a STUN Binding request) from an address
+    /// that is no candidate makes it a peer: the address it came from is real (a peer-reflexive
+    /// candidate), and the answer must go there.
+    pub fn note_recv(&mut self, session: SessionId, from: Option<SocketAddr>, data: &[u8]) {
+        if let Some(from) = from
+            && is_binding_request(data)
+        {
+            let _ = self.allow_peer(session, from);
+        }
+    }
+
+    /// Lets the session `session` use the send budget of `with` (the sessions of one call share
+    /// one budget).
+    pub fn share_limit(&mut self, session: SessionId, with: SessionId) {
+        let Some(limit) = self.sessions.get(&with).map(|s| s.limit.clone()) else {
+            return;
+        };
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.limit = limit;
+        }
+    }
+
+    /// What was dropped of a session's sends so far (tests; the program logs it at the end).
+    #[cfg(test)]
+    #[must_use]
+    pub fn dropped(&self, session: SessionId) -> Dropped {
+        self.sessions
+            .get(&session)
+            .map_or_else(Dropped::default, |s| s.dropped)
     }
 
     /// The media process closes a socket.
@@ -602,6 +751,9 @@ impl Pump {
     /// Ends a media session: every socket goes, every allocation is released.
     pub fn close_session(&mut self, session: SessionId) {
         if let Some(mut s) = self.sessions.remove(&session) {
+            if s.dropped != Dropped::default() {
+                tracing::info!(target: "whinchat::calls", stranger = s.dropped.stranger, over_budget = s.dropped.over_budget, "datagrams of the media process that the pump dropped");
+            }
             for (_, sock) in s.sockets.drain() {
                 Self::end(Some(sock));
             }
@@ -640,6 +792,19 @@ impl Pump {
             let _ = tx.try_send(RelayCmd::Close);
         }
     }
+}
+
+/// The form an address is compared in (an IPv4-mapped IPv6 address is the IPv4 address).
+fn canonical(a: SocketAddr) -> SocketAddr {
+    SocketAddr::new(a.ip().to_canonical(), a.port())
+}
+
+/// A STUN Binding request (RFC 8489: type 0x0001, the magic cookie, a length that fits).
+fn is_binding_request(d: &[u8]) -> bool {
+    d.len() >= 20
+        && d[..2] == [0x00, 0x01]
+        && d[4..8] == [0x21, 0x12, 0xa4, 0x42]
+        && usize::from(u16::from_be_bytes([d[2], d[3]])) + 20 == d.len()
 }
 
 // ---- socket tasks ----

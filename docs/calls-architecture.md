@@ -134,9 +134,17 @@ The protocol version is 2 since these three were added (and `MediaError::Unsuppo
 Remote SDP and candidates are **validated before an engine sees them** (`sdp.rs`): size and line
 limits, only `UDP/TLS/RTP/SAVPF`, a DTLS fingerprint is mandatory, no SDES keys, unknown
 attributes are dropped, the output is a re-serialised sanitised form, not the peer's text.
-Candidate addresses with loopback, link-local, unspecified, multicast or broadcast values, port
-0 or host names are refused; `.local` (mDNS) candidates are dropped because they cannot be
-resolved safely here.
+Candidate addresses with loopback, link-local, unspecified, multicast or broadcast values, the
+metadata services of cloud platforms (`169.254.169.254`, `fd00:ec2::254`, `fd20:ce::254`,
+`100.100.100.200`, `192.0.0.192`, `168.63.129.16`, also as IPv4-mapped or NAT64 addresses), port
+0 or host names are refused, in both directions (a local address of that kind is never announced
+either); `.local` (mDNS) candidates are dropped because they cannot be resolved safely here.
+**Data channels are refused**: the engine carries none. The validator sets the port of an
+`m=application` section of a peer to 0 (rejected) and takes its `mid` out of the BUNDLE group;
+the media server then hands the engine the SDP without that section (str0m would set up SCTP for
+it even with port 0) and puts it back, rejected and at its place, into the engine's answer (an
+answer keeps the media lines of the offer). No SCTP association is ever set up, so SCTP is never
+parsed for a peer. A browser that offers a data channel next to the audio still gets the audio.
 
 Media frames are rate-limited in the process (a token bucket; drops are counted in the stats and
 frames are dropped, never queued, when the interface cannot keep up). Audio is mono PCM, signed
@@ -194,7 +202,8 @@ Same recipe as the image decoder (`docs/sandbox.md`): Landlock with no file and 
 right, seccomp with kill on anything outside a short list, `no_new_privs`, non-dumpable,
 closed inherited descriptors, scrubbed environment, `RLIMIT_AS` 2 GiB and 16 descriptors. The list
 is the decoder's plus `ppoll`, `clock_gettime` and `gettid` (and `poll` on x86-64). **No socket, no `openat`,
-no `execve`, no `clone`, no `ptrace`.** A process that cannot apply the sandbox does not start
+no `execve`, no `clone`, no `ptrace`, no executable memory** (`mmap` and `mprotect` only without
+`PROT_EXEC` once the filter is on; see `docs/sandbox.md`). A process that cannot apply the sandbox does not start
 (fail-closed, exit code 3). Landlock does not filter UDP on current kernels (ABI 8), which is one
 more reason the sockets live outside: seccomp alone enforces "no socket" in the media process.
 
@@ -239,6 +248,28 @@ The pump lives in `crates/whinchat-gui/src/core/hub/calls_net.rs` (with `gate.rs
   only open sockets to hosts and ports that appear in the call's ICE server list. When a call
   closes, the pump closes every socket and releases each relay allocation (refresh with
   lifetime 0).
+- **Destinations.** A datagram of the media process goes, directly or through a relay, only to a
+  *peer* of its session: an address of a candidate of the other side that the interface accepted
+  (from the remote SDP or a trickled candidate, see below; at most 256 per session), or an
+  address that sent the session an ICE check (a STUN Binding request; a peer-reflexive candidate,
+  RFC 8445 section 7.3.1.3, which a peer behind a NAT that maps per destination needs). A socket
+  to a call server sends only to that server. Everything else the process asks for is dropped
+  and counted (`Pump::dropped`), logged once per session and kind, and as counts when the session
+  closes, never with content or address.
+- **Send budget.** Per call (the sessions of the participants of a call through a media server
+  share it) a token bucket of 4000 packets and one of 4 MiB per second, holding one second.
+  Audio needs about 50 packets of 100 bytes per second; video at 2.5 Mbit/s with its
+  retransmissions about 300. What is above is dropped, as on a full link.
+- **Candidates of the other side** (`hub/calls_net/peers.rs`), checked in the interface before the
+  engine sees them: never loopback, link-local, unspecified, multicast, broadcast or a metadata
+  service (whatever type the line claims); a private address (RFC 1918, carrier NAT
+  `100.64.0.0/10`, unique-local `fc00::/7`) only when the account's own server resolves to private
+  addresses only (a company or home server), or the person allowed it for the account
+  ("Calls: allow peers in the local network", default off, never exported). Otherwise a
+  participant could make this device send connectivity checks into its own network. A refused
+  candidate is left out of the SDP or not forwarded; one bad candidate does not end the call.
+  Peers on the same LAN still reach each other through their public (reflexive) or relayed
+  candidates where the router allows it.
 
 TLS for `turns:` is done by the interface, with the profile's TLS configuration
 (`whinchat_tls::client_config`), not in the media process: the engine sees a plain byte stream.
@@ -286,10 +317,13 @@ the peer's candidates. Nothing else; no public STUN server is built in. Over a p
 
 ### Residual risks
 
-- A compromised engine can still send datagrams to any public address (the pump does not limit
-  them to the peer's announced candidates), so it could leak data to an address it chooses. It
-  cannot read tokens, keys or messages, and it cannot reach loopback, link-local, multicast,
-  denied or (when a proxy is required) any direct address.
+- A compromised engine can send datagrams only to the peers of its call (the accepted candidates
+  and addresses that sent an ICE check) and its call servers, within the send budget. It can
+  still put what it wants into those datagrams (to the peer, which already gets the media) and
+  could, if it ran its own TURN client over a server socket, name relay peers inside the TURN
+  messages, which the pump does not read (the engine has no TURN client today; the pump does
+  TURN). An ICE check from a forged source address makes that address a peer; only the peer
+  knows the port, and the budget bounds what goes there.
 - ICE servers on a private network are not supported: a TURN server inside a company network is
   not reached. Peers on a private network are.
 - A relay allocation lingers on the server for up to two seconds after the call ends.

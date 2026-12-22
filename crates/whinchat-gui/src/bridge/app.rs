@@ -229,6 +229,9 @@ pub mod qobject {
         #[cxx_name = "setReadReceipts"]
         fn set_read_receipts(self: &App, account_id: &QString, on: bool);
         #[qinvokable]
+        #[cxx_name = "setCallsPrivatePeers"]
+        fn set_calls_private_peers(self: &App, account_id: &QString, on: bool);
+        #[qinvokable]
         #[cxx_name = "setTypingIndicator"]
         fn set_typing_indicator(self: &App, account_id: &QString, on: bool);
         #[qinvokable]
@@ -906,6 +909,10 @@ impl qobject::App {
 
     pub fn set_read_receipts(&self, account_id: &QString, on: bool) {
         send(Command::SetReadReceipts(account_id.to_string(), on));
+    }
+
+    pub fn set_calls_private_peers(&self, account_id: &QString, on: bool) {
+        send(Command::SetCallsPrivatePeers(account_id.to_string(), on));
     }
 
     pub fn set_typing_indicator(&self, account_id: &QString, on: bool) {

@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use crate::engine::{Input, MediaEngine, NetInput};
 use crate::proto::{
-    Command, Event, MAX_AUDIO_FPS, MAX_SESSIONS, MAX_VIDEO_FPS, MediaError, SessionId, Track,
+    Command, Event, MAX_AUDIO_FPS, MAX_SESSIONS, MAX_VIDEO_FPS, MediaError, SdpKind, SessionId,
+    Track,
 };
 use crate::sdp::{validate_candidate, validate_sdp};
 
@@ -52,6 +53,8 @@ struct Limits {
     video: Bucket,
     screen: Bucket,
     dropped: u64,
+    /// Data-channel sections of the peer's offer: back into the engine's answer.
+    rejected: Vec<crate::sdp::Rejected>,
 }
 
 /// The command loop around an engine.
@@ -107,6 +110,16 @@ impl<E: MediaEngine> MediaServer<E> {
                 && let Some(l) = self.sessions.get(session)
             {
                 stats.frames_dropped += l.dropped;
+            }
+            if let Event::Sdp {
+                session,
+                kind: SdpKind::Answer,
+                sdp,
+            } = &mut e
+                && let Some(l) = self.sessions.get_mut(session)
+                && !l.rejected.is_empty()
+            {
+                *sdp = crate::sdp::reinsert_rejected(sdp, &std::mem::take(&mut l.rejected));
             }
             if let Event::State {
                 session,
@@ -168,6 +181,7 @@ impl<E: MediaEngine> MediaServer<E> {
                         video: Bucket::new(MAX_VIDEO_FPS, 10, now),
                         screen: Bucket::new(MAX_VIDEO_FPS, 10, now),
                         dropped: 0,
+                        rejected: Vec::new(),
                     },
                 );
                 Ok(())
@@ -212,10 +226,14 @@ impl<E: MediaEngine> MediaServer<E> {
             Command::CreateAnswer { .. } => Input::CreateAnswer,
             Command::SetRemote { kind, sdp, .. } => {
                 let info = validate_sdp(&sdp).map_err(|_| fail(MediaError::BadSdp))?;
-                Input::SetRemote {
-                    kind,
-                    sdp: info.sanitized,
+                // The engine never sees a data channel; the answer gets it back as rejected.
+                let (sdp, rejected) = crate::sdp::split_rejected(&info.sanitized);
+                if kind == SdpKind::Offer
+                    && let Some(l) = self.sessions.get_mut(&session)
+                {
+                    l.rejected = rejected;
                 }
+                Input::SetRemote { kind, sdp }
             }
             Command::AddRemoteCandidate { candidate, .. } => Input::AddCandidate(
                 validate_candidate(&candidate).map_err(|_| fail(MediaError::BadCandidate))?,

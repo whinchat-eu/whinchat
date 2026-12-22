@@ -22,7 +22,8 @@ export ISOLATE_PODMAN=1
 CONTAINER=${CONTAINER:-podman}
 COTURN_IMAGE=${COTURN_IMAGE:-docker.io/coturn/coturn}
 STATE_DIR=${CALL_STATE_DIR:-${CARGO_TARGET_DIR:-$REPO_DIR/target}/call-instance}
-PREFIX=whinchat-call-test
+# CALL_PREFIX: container names of parallel runs must differ.
+PREFIX=${CALL_PREFIX:-whinchat-call-test}
 NAME=$PREFIX-turn-$$
 
 die() { echo "error: $*" >&2; exit 1; }

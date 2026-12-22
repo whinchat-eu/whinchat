@@ -140,6 +140,13 @@ it becomes a missed call; the rail badge counts it silently.
 * `require_proxy` and `deny_hosts` apply to calls too. When a call would have to leave the
   allowed way (a direct UDP path past a proxy, a host on the deny list), the call is **blocked**
   with a message; it is never sent around the rule. See `docs/calls-architecture.md`.
+* **Addresses in your own network.** A participant's candidates in a private network (such as
+  192.168.x.x) are ignored unless the account's server is itself in a private network or you
+  switch on "Calls: allow peers in the local network" on the account's page (default off; it
+  stays on the device and is not exported). Loopback, link-local and cloud metadata addresses are
+  never used. The program sends call datagrams only to the addresses the other side announced
+  (and accepted by these rules), to the call's relay and STUN servers, and within a send budget;
+  see `docs/calls-architecture.md`, section 5.
 * The call buttons and the call list are not shown while an account cannot call. The window of a
   call never shows a lock that was not negotiated.
 

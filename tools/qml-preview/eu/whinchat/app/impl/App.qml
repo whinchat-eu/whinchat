@@ -184,7 +184,7 @@ QtObject {
             kind: kind, state: "connected", errorText: "", presence: "available", level: level, unread: 0,
             allowUnprotected: false, readReceipts: true, typingIndicator: true, syncOut: false, syncIn: false,
             capCalendar: true, capCalls: true, capReactions: true, capAttachments: true, capReadReceipts: true,
-            capTypingIndicator: true, capPresence: true, capLinkPreviews: true, capVerification: false, capKeyBackup: false,
+            capTypingIndicator: true, capPresence: true, capLinkPreviews: true, capVerification: false, capKeyBackup: false, callsPrivatePeers: false,
             processState: "", processText: "", processTip: "", processRestarts: 0, sandboxSummary: ""
         }, extra || {})
     }
@@ -533,6 +533,7 @@ QtObject {
         mutate(accountId, allowed ? { allowUnprotected: true, state: "connected", errorText: "" } : { allowUnprotected: false })
     }
     function setReadReceipts(accountId, on) { mutate(accountId, { readReceipts: on }) }
+    function setCallsPrivatePeers(accountId, on) { mutate(accountId, { callsPrivatePeers: on }) }
     function setTypingIndicator(accountId, on) { mutate(accountId, { typingIndicator: on }) }
     function setPresence(accountId, name) {
         const p = name === "auto" ? "available" : name

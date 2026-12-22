@@ -508,6 +508,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Calls: the network pump sends datagrams of the media process only to the peers of its call (the
+  candidates of the other side that the interface accepted, and addresses that sent an ICE check)
+  and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
+  everything else is dropped and counted. Candidates of the other side in a private network are
+  used only when the account's server is in one or the new per-account switch "Calls: allow
+  peers in the local network" is on (default off, not exported); loopback, link-local, broadcast,
+  multicast and cloud metadata addresses are refused in both directions. The media process can no
+  longer map executable memory once its sandbox is on (W^X in its seccomp filter), and data
+  channels (`m=application`) of a peer are rejected in the answer instead of being negotiated.
+
 - A poll is no longer sent in a conversation that is set to OpenPGP (its question and answers
   would have gone out as plain text); like a file, it is refused with a reason.
 - Restoring a key backup or importing a secret key that the key list already holds merges it

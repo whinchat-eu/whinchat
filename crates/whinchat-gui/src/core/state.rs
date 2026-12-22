@@ -901,6 +901,12 @@ impl State {
             .is_some()
     }
 
+    pub fn set_calls_private_peers(&mut self, key: &str, on: bool) -> bool {
+        self.slot_mut(key)
+            .map(|s| s.meta.calls_private_peers = on)
+            .is_some()
+    }
+
     pub fn set_read_receipts(&mut self, key: &str, on: bool) -> bool {
         self.slot_mut(key)
             .map(|s| s.meta.read_receipts = on)
@@ -1657,6 +1663,7 @@ impl State {
                     caps: caps_array(c),
                     cap_verification: c.device_verification,
                     cap_key_backup: c.key_backup,
+                    calls_private_peers: s.meta.calls_private_peers,
                 }
             })
             .collect()

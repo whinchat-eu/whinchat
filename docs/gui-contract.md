@@ -167,6 +167,7 @@ of range). They fill lazily when QML first touches them.
 | `processRestarts` | int | restarts since the app started |
 | `capVerification` | bool | the backend can verify devices and people by comparing emoji (`Capabilities::device_verification`); the account settings then offer "Verify device", conversations a people list |
 | `capKeyBackup` | bool | the backend offers the opt-in backup of the encryption keys (`Capabilities::key_backup`); the account settings then have a "Key backup" section |
+| `callsPrivatePeers` | bool | calls of the account accept candidates of the other side in a private network (`setCallsPrivatePeers`; default off, never exported; `docs/calls.md`) |
 | `sandboxSummary` | string | the host's sandbox as one translated sentence (class of the host's report: active, files only, system calls only, unsupported, off, developer switch; never raw paths, ports or the log line); `""` while the host has not reported (the account settings then show "not reported yet") |
 
 ### `AreasModel` (order: as created; without "All")
@@ -289,6 +290,7 @@ Fire and forget unless a return type is given. Unknown ids are ignored.
 | `setAccountArea(accountId, areaId)` | `""` = no area |
 | `setAllowUnprotected(accountId, allowed)` | QML shows the warning dialog first; then the connection is retried |
 | `setReadReceipts(accountId, on)`, `setTypingIndicator(accountId, on)` | privacy per account |
+| `setCallsPrivatePeers(accountId, on)` | calls: peers in a private network (the switch on the account page, shown with `capCalls`) |
 | `setPresence(accountId, name)` | own presence; `accountId` `""` = all accounts |
 
 ### Background processes and older messages

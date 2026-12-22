@@ -1191,3 +1191,80 @@ fn hide_my_address_puts_no_local_address_into_any_sdp_or_candidate() {
         }
     }
 }
+
+/// A peer that offers a data channel next to the audio (as browsers do) gets an answer that
+/// rejects the channel (port 0) and still takes the audio: the engine never runs SCTP.
+#[test]
+fn an_offered_data_channel_is_rejected_and_the_audio_goes_on() {
+    let mut h = Harness::new(52);
+    h.call(&config(false, false));
+    let offer = h.sides[0].sdps[0].1.clone();
+    let mid = offer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=mid:"))
+        .expect("the offer has a mid")
+        .to_string();
+    let with_channel = offer
+        .replace(
+            &format!("a=group:BUNDLE {mid}"),
+            &format!("a=group:BUNDLE {mid} dc"),
+        )
+        + "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:dc\r\na=sctp-port:5000\r\na=max-message-size:262144\r\n"
+        // The transport lines of the audio section, as a browser repeats them.
+        + &offer
+            .lines()
+            .filter(|l| {
+                ["a=fingerprint:", "a=setup:", "a=ice-ufrag:", "a=ice-pwd:"]
+                    .iter()
+                    .any(|p| l.starts_with(p))
+            })
+            .map(|l| format!("{l}\r\n"))
+            .collect::<String>();
+    let mut server = MediaServer::new(WebRtcEngine::new());
+    let now = Instant::now();
+    let session = SessionId(1);
+    let mut events = Vec::new();
+    for c in [
+        Command::Open {
+            session,
+            config: config(false, false),
+        },
+        Command::SetRemote {
+            session,
+            kind: SdpKind::Offer,
+            sdp: with_channel,
+        },
+        Command::CreateAnswer { session },
+    ] {
+        events.extend(server.handle(c, now));
+    }
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Error { .. })),
+        "{events:?}"
+    );
+    let answer = events
+        .iter()
+        .find_map(|e| match e {
+            Event::Sdp {
+                kind: SdpKind::Answer,
+                sdp,
+                ..
+            } => Some(sdp.clone()),
+            _ => None,
+        })
+        .expect("an answer");
+    assert!(answer.contains("m=audio 9 "), "{answer}");
+    // The channel keeps its place (after the audio) and is rejected; no SCTP in the answer.
+    let media: Vec<&str> = answer.lines().filter(|l| l.starts_with("m=")).collect();
+    assert_eq!(media.len(), 2, "{answer}");
+    assert!(media[0].starts_with("m=audio") && media[1].starts_with("m=application 0 "));
+    assert!(!answer.contains("sctp-port"), "{answer}");
+    assert!(whinchat_media::sdp::validate_sdp(&answer).is_ok());
+    assert!(
+        answer
+            .lines()
+            .filter(|l| l.starts_with("m=application"))
+            .all(|l| l.starts_with("m=application 0 ")),
+        "{answer}"
+    );
+}

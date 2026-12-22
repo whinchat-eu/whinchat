@@ -162,6 +162,9 @@ struct Actor {
     offered: std::collections::HashSet<SessionId>,
     /// The ICE servers a call was opened with (its participants' sessions use them too).
     ice: HashMap<CallKey, Vec<IceServer>>,
+    /// Calls that accept candidates of the other side in a private network (the account's
+    /// server is in one, or the person allowed it for the account).
+    private_peers: std::collections::HashSet<CallKey>,
     next_session: u32,
     /// Sessions whose route is lost: the token of the outage and whether the restart was
     /// already asked for (once per outage; the outage ends when the route is back).
@@ -195,6 +198,7 @@ impl Inner {
             media_servers: std::collections::HashSet::new(),
             offered: std::collections::HashSet::new(),
             ice: HashMap::new(),
+            private_peers: std::collections::HashSet::new(),
             next_session: 1,
             ice_down: HashMap::new(),
             restarting: std::collections::HashSet::new(),
@@ -1061,6 +1065,24 @@ impl Actor {
         // are received (the server offers); the call's own session is ours in such a call;
         // otherwise the caller offers.
         let we_offer = self.we_offer(&ck, slot, rec.0);
+        // Only the candidates the interface accepts reach the engine, and only their addresses
+        // receive datagrams of the session.
+        let private_ok = self.private_peers.contains(&ck);
+        let signal = match signal {
+            CallSignal::Offer(sdp) => CallSignal::Offer(self.admit_sdp(session, &sdp, private_ok)),
+            CallSignal::Answer(sdp) => {
+                CallSignal::Answer(self.admit_sdp(session, &sdp, private_ok))
+            }
+            CallSignal::Candidate(c) => {
+                let Some(addr) = super::calls_net::peers::admit(&c, private_ok) else {
+                    tracing::debug!(target: "whinchat::calls", "a candidate of the other side was refused");
+                    return;
+                };
+                let _ = self.pump.allow_peer(session, addr);
+                CallSignal::Candidate(c)
+            }
+            other => other,
+        };
         match (signal, we_offer) {
             (CallSignal::Offer(sdp), false) => {
                 self.send_media(MediaCommand::SetRemote {
@@ -1091,6 +1113,16 @@ impl Actor {
             // An offer to the one who offers, an answer to the one who answers: not for this call.
             _ => {}
         }
+    }
+
+    /// The SDP of the other side without the candidates the interface refuses; the addresses of
+    /// the others become peers of the session in the pump.
+    fn admit_sdp(&mut self, session: SessionId, sdp: &str, private_ok: bool) -> String {
+        let (sdp, peers) = super::calls_net::peers::admit_sdp(sdp, private_ok);
+        for addr in peers {
+            let _ = self.pump.allow_peer(session, addr);
+        }
+        sdp
     }
 
     /// Who makes the offer of a media session: the participants of a call through a media server
@@ -1203,7 +1235,13 @@ impl Actor {
                 self.step(inner, &key, &call, CallInput::Blocked(Block::Privacy), true)
                     .await;
             }
+            MediaEvent::LocalCandidate { candidate, .. }
+                if !super::calls_net::peers::local_ok(&candidate) =>
+            {
+                tracing::warn!(target: "whinchat::calls", "the media process offered a candidate that must not be announced: dropped");
+            }
             MediaEvent::Sdp { kind, sdp, .. } => {
+                let sdp = super::calls_net::peers::local_sdp(&sdp);
                 let signal = match kind {
                     SdpKind::Offer => CallSignal::Offer(sdp),
                     SdpKind::Answer => CallSignal::Answer(sdp),
@@ -1422,6 +1460,15 @@ impl Actor {
         };
         self.ice
             .insert((key.to_string(), call.clone()), ice.clone());
+        let (allowed, server) = inner
+            .read(|s| {
+                s.slot(key)
+                    .map(|x| (x.meta.calls_private_peers, x.meta.server.clone()))
+            })
+            .unwrap_or_default();
+        if allowed || super::calls_net::peers::server_is_private(server.as_deref()).await {
+            self.private_peers.insert((key.to_string(), call.clone()));
+        }
         let session = SessionId(self.next_session);
         self.next_session = self.next_session.wrapping_add(1).max(1);
         // "Hide my IP address": only relays, and no call without one.
@@ -1499,6 +1546,10 @@ impl Actor {
             tracing::info!(target: "whinchat::calls", "a participant is not received: the network rules allow no route");
             return;
         }
+        // One send budget for the whole call.
+        if let Some(main) = self.routes.get(&(ck.clone(), MAIN.to_string())).copied() {
+            self.pump.share_limit(session, main);
+        }
         let policy = MediaPolicy {
             relay_only,
             allow_video: inner.policy.call_video_allowed(),
@@ -1575,6 +1626,7 @@ impl Actor {
                 from,
                 data,
             } => {
+                self.pump.note_recv(session, from, &data);
                 self.send_media(MediaCommand::NetRecv {
                     session,
                     socket,
@@ -1671,6 +1723,7 @@ impl Actor {
         inner.notify_withdraw(&format!("call-{}", call.0));
         self.media_servers.remove(&ck);
         self.ice.remove(&ck);
+        self.private_peers.remove(&ck);
         let sessions: Vec<(String, SessionId)> = self
             .routes
             .iter()

@@ -3,7 +3,7 @@
 //! escape tests (`tests/escape.rs`) run it and check the answer.
 //!
 //! ```text
-//! sandbox-probe <host|decoder|decoder-landlock|plugin|plugin-landlock> <enforce|off|log> <action> [args]
+//! sandbox-probe <host|decoder|decoder-landlock|media|plugin|plugin-landlock> <enforce|off|log> <action> [args]
 //! ```
 //!
 //! It prints `APPLIED <summary>`, then `ALLOWED`, `DENIED <errno>` or
@@ -69,6 +69,7 @@ fn main() -> ExitCode {
         // Not applied: the filter alone is (below).
         "seccomp-only" => Profile::decoder(),
         "decoder" => Profile::decoder(),
+        "media" => Profile::media(),
         "plugin" => Profile::plugin_host(),
         // The plugin host's Landlock rules with the host's system call list.
         "plugin-landlock" => Profile {
@@ -129,8 +130,6 @@ fn main() -> ExitCode {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(1);
-    // SAFETY: a plain query of the process's own id.
-    let me = unsafe { libc::getpid() };
     match action.as_str() {
         "read" => io_outcome(std::fs::read(&arg)),
         "list" => io_outcome(std::fs::read_dir(&arg).map(Iterator::count)),
@@ -252,8 +251,12 @@ fn main() -> ExitCode {
             outcome(r == 0)
         }
         "tgkill-self" => {
-            // SAFETY: signal 0 to a thread of this process.
-            let r = unsafe { libc::syscall(libc::SYS_tgkill, me, me, 0) };
+            // (Asked here: the shortest lists, decoder and media, have no `getpid`.)
+            // SAFETY: a query of the own id, then signal 0 to a thread of this process.
+            let r = unsafe {
+                let me = libc::getpid();
+                libc::syscall(libc::SYS_tgkill, me, me, 0)
+            };
             outcome(r == 0)
         }
         "open-parent-fd" => io_outcome(std::fs::File::open(format!("/proc/{parent}/fd/{arg}"))),
@@ -284,6 +287,25 @@ fn main() -> ExitCode {
                 }
                 let f: extern "C" fn() = std::mem::transmute(page);
                 f();
+            }
+            outcome(true)
+        }
+        // Executable memory in one step: an anonymous mapping that is executable at once.
+        "mmap-exec" => {
+            // SAFETY: maps one page and unmaps it again; nothing runs from it.
+            unsafe {
+                let page = libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                );
+                if page == libc::MAP_FAILED {
+                    return outcome(false);
+                }
+                libc::munmap(page, 4096);
             }
             outcome(true)
         }

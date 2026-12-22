@@ -126,6 +126,9 @@ pub struct AccountMeta {
     /// The person may create, change and delete appointments of this account from
     /// the calendar view, each after a confirmation. Default off; never exported.
     pub calendar_edit: bool,
+    /// Calls of this account accept candidates of the other side in a private network (a
+    /// peer on the same network). Default off; never exported.
+    pub calls_private_peers: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -257,6 +260,7 @@ impl AccountMeta {
             placeholder: false,
             calendar_pairs: Vec::new(),
             calendar_edit: false,
+            calls_private_peers: false,
         }
     }
 
@@ -270,6 +274,7 @@ impl AccountMeta {
             "syncOut": self.sync_out, "syncIn": self.sync_in, "placeholder": self.placeholder,
             "calendarPairs": self.calendar_pairs.iter().map(CalendarPair::to_json).collect::<Vec<_>>(),
             "calendarEdit": self.calendar_edit,
+            "callsPrivatePeers": self.calls_private_peers,
         })
     }
 
@@ -296,6 +301,7 @@ impl AccountMeta {
         m.sync_in = flag("syncIn", false);
         m.placeholder = flag("placeholder", false);
         m.calendar_edit = flag("calendarEdit", false);
+        m.calls_private_peers = flag("callsPrivatePeers", false);
         for p in v
             .get("calendarPairs")
             .and_then(Value::as_array)
