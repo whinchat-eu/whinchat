@@ -16,7 +16,7 @@ ApplicationWindow {
     // A dialog is open: the shortcuts of the main window rest.
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
-        || spaceRooms.visible || personVerify.visible || members.visible || view0.dialogOpen || view1.dialogOpen
+        || spaceRooms.visible || personVerify.visible || members.visible || keysView.visible || view0.dialogOpen || view1.dialogOpen
         || sidebar.conversationList.contextMenu.visible
     readonly property alias pane0: view0
     readonly property alias sidebarItem: sidebar
@@ -329,7 +329,12 @@ ApplicationWindow {
             at = delta > 0 ? -1 : 0
         zones[(at + delta + zones.length) % zones.length].go()
     }
+    // Keys and trust: own keys, contacts' keys with their levels, Matrix device verification.
+    function openKeys() {
+        keysView.open()
+    }
     function closePopups() {
+        keysView.close()
         switcher.close()
         laterView.close()
         laterEditor.close()
@@ -676,6 +681,11 @@ ApplicationWindow {
         onAddAccountRequested: win.openAddAccount()
         onContactsRequested: win.openContacts()
         onScheduledRequested: scheduledList.open()
+        onKeysRequested: win.openKeys()
+    }
+    KeysView {
+        id: keysView
+        onVerifyDeviceRequested: accountId => personVerify.show(accountId)
     }
     SecurityDialog {
         id: security

@@ -42,4 +42,22 @@ QtObject {
     function dismissNotice() { note("dismissNotice", []) }
     function lockKeys() { note("lockKeys", []) }
     function unlockKeys() { note("unlockKeys", []) }
+
+    // ---- key management (docs/keys-and-trust.md); `qr` is what qrJson answers ----
+    property string qr: ""
+    property string publicText: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nDEMO\n-----END PGP PUBLIC KEY BLOCK-----\n"
+    function setTrustLevel(fp, level) { note("setTrustLevel", [fp, level]) }
+    function publicKeyText(fp) { note("publicKeyText", [fp]); return publicText }
+    function exportPublicFile(fp, path) { note("exportPublicFile", [fp, path]) }
+    function generateKey(userId, passphrase, days) { note("generateKey", [userId, passphrase.length, days]) }
+    function renewKey(fp, passphrase, days) { note("renewKey", [fp, passphrase.length, days]) }
+    function revokeKey(fp, passphrase) { note("revokeKey", [fp, passphrase.length]) }
+    function applyRevocation(text) { note("applyRevocation", [text]) }
+    function applyRevocationFile(path) { note("applyRevocationFile", [path]) }
+    function backupKey(fp, path, passphrase) { note("backupKey", [fp, path, passphrase.length]) }
+    function restoreKey(path, passphrase) { note("restoreKey", [path, passphrase.length]) }
+    function qrJson(fp) { return qr }
+    function checkPayload(text) { note("checkPayload", [text]) }
+    function checkPayloadFile(path) { note("checkPayloadFile", [path]) }
+    function seedDemo() { note("seedDemo", []) }
 }

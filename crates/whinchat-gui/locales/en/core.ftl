@@ -58,6 +58,7 @@ error-pgp-no-recipients = Not sent: no one was chosen who can read the message. 
 error-pgp-key-change = Not sent: a different key appeared for a recipient. Decide about it in the OpenPGP settings first.
 error-pgp-expired = Not sent: a key has expired.
 error-pgp-revoked = Not sent: a key was revoked.
+error-pgp-blocked = Not sent: a chosen key is blocked. Choose another key or change its trust level.
 error-pgp-unknown-recipient = Not sent: a chosen key is no longer in the list.
 error-pgp-no-encryption-key = Not sent: a key cannot be used to encrypt.
 error-pgp-locked = Not sent: your key needs its passphrase or PIN. Enter it and send again.

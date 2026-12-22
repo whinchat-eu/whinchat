@@ -172,8 +172,9 @@ address or an internal name: `bob@127.0.0.1` and a mail domain such as `wiki.cor
 - **Fail closed.** While the keyring or the key list is not readable, a conversation that is set
   to encrypt (or was seen encrypted) refuses to send, also for scheduled messages and files.
   Nothing goes out in the clear.
-- **No key generation** in this program and no export. Make and back up keys with GnuPG, Sequoia's
-  `sq` or another tool.
+- **Keys.** Making, renewing, revoking, exporting and backing up keys is described in
+  [keys-and-trust.md](keys-and-trust.md). Only Curve25519 keys are made here, and a key that lives in
+  the GnuPG agent is managed there (this program cannot renew, revoke or back it up).
 
 ## Tests and fuzzing
 

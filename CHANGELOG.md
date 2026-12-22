@@ -39,6 +39,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Keys and trust.** A key manager (Settings > OpenPGP > "Manage keys and trust…", `--view keys` in the
+  demo): your own keys and your contacts' keys with their origin (file, pasted, received, Web Key
+  Directory, key server), dates, algorithm, state and fingerprint; make a new key, renew and revoke
+  it, export public keys, apply a revocation certificate, back up a secret key into a
+  passphrase-protected age file and restore it. Each contact's key has a trust level (unknown,
+  seen, verified, blocked), kept on this computer only; a blocked key is never used, and a changed
+  key of a verified contact stops every send in an encrypted conversation until you decide, never
+  falling back to plain text. A fingerprint comparison dialog shows the fingerprint in groups and a
+  QR code (`whinchat-key:1`), and checks a pasted code; there is no camera. Matrix device
+  verification sits in the same view as a separate section with its own state. New fuzz target
+  `key_import`. See [docs/keys-and-trust.md](docs/keys-and-trust.md).
+
 - Calls, foundation only (no backend offers calls yet and no real WebRTC engine is built in, so
   a real run cannot place a call): the decision document `docs/calls-architecture.md` (str0m in
   a sandboxed process, the interface owns every socket and capture, honest lock levels); the call

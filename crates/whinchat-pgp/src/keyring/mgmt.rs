@@ -269,7 +269,6 @@ mod tests {
     use crate::keyring::{Source, Trust};
     use crate::keys::KeyState;
     use crate::testing::{generate, public_armor};
-    use sequoia_openpgp::serialize::MarshalInto;
 
     const PASS: &str = "correct horse battery";
 
@@ -288,23 +287,6 @@ mod tests {
     fn own_state(r: &Keyring, t: SystemTime) -> (KeyState, Option<i64>) {
         let k = &r.own_keys(t)[0].key;
         (k.state, k.expires_ms)
-    }
-
-    fn revocation_of(c: &Cert) -> Vec<u8> {
-        let mut signer = c
-            .primary_key()
-            .key()
-            .clone()
-            .parts_into_secret()
-            .unwrap()
-            .into_keypair()
-            .unwrap();
-        let rev = CertRevocationBuilder::new()
-            .set_reason_for_revocation(ReasonForRevocation::KeyCompromised, b"")
-            .unwrap()
-            .build(&mut signer, c, None)
-            .unwrap();
-        Packet::from(rev).to_vec().unwrap()
     }
 
     #[test]
@@ -384,7 +366,7 @@ mod tests {
             r.import_public(&public_armor(c), Source::File, now())
                 .unwrap();
         }
-        let bytes = revocation_of(&bob);
+        let bytes = crate::testing::revocation_certificate(&bob);
         let fp = r.apply_revocation(&bytes, now()).unwrap();
         assert_eq!(fp, fp_hex(&bob.fingerprint()));
         let states: Vec<_> = r
@@ -404,7 +386,7 @@ mod tests {
         ));
         let stranger = generate("x@example.invalid", None);
         assert!(
-            r.apply_revocation(&revocation_of(&stranger), now())
+            r.apply_revocation(&crate::testing::revocation_certificate(&stranger), now())
                 .is_err()
         );
         assert_eq!(

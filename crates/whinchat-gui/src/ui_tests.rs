@@ -366,6 +366,7 @@ fn shortcuts_rest_and_esc_closes_under_every_dialog_of_the_real_window() {
         &["--view", "contacts"],
         &["--view", "bookmarks"],
         &["--view", "replyLater"],
+        &["--view", "keys"],
         &["--view", "conversationMenu"],
         &["--view", "dataSheet"],
     ];

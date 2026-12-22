@@ -37,6 +37,8 @@ pub enum SendError {
     KeyChange,
     Expired,
     Revoked,
+    /// A chosen key is blocked by the person.
+    Blocked,
     UnknownRecipient,
     NoEncryptionKey,
     /// The own key needs a passphrase or PIN first.
@@ -58,6 +60,7 @@ impl SendError {
             Self::KeyChange => "error-pgp-key-change",
             Self::Expired => "error-pgp-expired",
             Self::Revoked => "error-pgp-revoked",
+            Self::Blocked => "error-pgp-blocked",
             Self::UnknownRecipient => "error-pgp-unknown-recipient",
             Self::NoEncryptionKey => "error-pgp-no-encryption-key",
             Self::Locked => "error-pgp-locked",
@@ -75,6 +78,7 @@ fn map(e: &Error) -> SendError {
         "key-change" => SendError::KeyChange,
         "expired" => SendError::Expired,
         "revoked" => SendError::Revoked,
+        "blocked" => SendError::Blocked,
         "unknown-recipient" | "unknown-own-key" => SendError::UnknownRecipient,
         "no-encryption-key" | "unsupported-recipient" | "no-signing-key" => {
             SendError::NoEncryptionKey

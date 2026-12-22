@@ -69,6 +69,7 @@ Item {
         case "conversationMenu": window.sidebarItem.conversationList.openMenuOfRow(0); break
         case "calendar": window.openCalendar(); break
         case "contacts": window.openContacts(); break
+        case "keys": Pgp.seedDemo(); window.openKeys(); break
         case "bookmarks": window.openBookmarks(); break
         case "replyLater": window.openReplyLater(); break
         case "mentions": window.openMentions(); break

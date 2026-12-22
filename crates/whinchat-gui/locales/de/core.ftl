@@ -57,6 +57,7 @@ error-pgp-no-recipients = Nicht gesendet: Es wurde niemand gewählt, der die Nac
 error-pgp-key-change = Nicht gesendet: Für einen Empfänger ist ein anderer Schlüssel aufgetaucht. Entscheide zuerst in den OpenPGP-Einstellungen darüber.
 error-pgp-expired = Nicht gesendet: Ein Schlüssel ist abgelaufen.
 error-pgp-revoked = Nicht gesendet: Ein Schlüssel wurde widerrufen.
+error-pgp-blocked = Nicht gesendet: Ein gewählter Schlüssel ist gesperrt. Wähle einen anderen Schlüssel oder ändere seine Vertrauensstufe.
 error-pgp-unknown-recipient = Nicht gesendet: Ein gewählter Schlüssel ist nicht mehr in der Liste.
 error-pgp-no-encryption-key = Nicht gesendet: Ein Schlüssel lässt sich nicht zum Verschlüsseln benutzen.
 error-pgp-locked = Nicht gesendet: Dein Schlüssel braucht seine Passphrase oder PIN. Gib sie ein und sende erneut.
