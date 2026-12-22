@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Whinchat-to-Whinchat encryption with MLS (RFC 9420, OpenMLS with its pure-Rust provider),
+  EXPERIMENTAL, off by default, not externally audited: one-to-one chats of Nextcloud Talk and
+  Mattermost between two Whinchat users, carried as normal messages with a neutral hint line for
+  people without Whinchat. Invitation and acceptance with consent on both sides, a safety number with a
+  QR code, the key pinned per conversation with the four levels of Keys and trust (a blocked key gets
+  no session; a changed key starts unknown and is kept in a history; the MLS keys have a section in
+  Keys and trust); key renewal in turns; lost, duplicated, reordered, edited
+  and deleted messages handled, an out-of-step session is shown and rebuilt; never a fallback to plain
+  text. State sealed like the drafts; a restored older copy never reuses old keys. Lock level
+  "end-to-end" only while a session is active. Policy `mls = "forbidden" | "required"`. Fuzz target
+  `mls_wire`. `docs/mls.md`.
 - Calls: an audible ring tone for incoming calls and a ringback for outgoing ones, made by the program itself while it plays (no sound file), on the chosen speaker through the device layer of calls. Do not disturb, a pause, quiet hours, focus profiles and muted conversations keep it quiet, as they hold back the ring; it stops at once on accept, decline, Esc in the ring window, the caller giving up, the lock and the panic lock, and plays once however many calls, accounts and windows ring. Settings > Calls has a switch and a volume slider. `docs/calls.md`, "The ring tone".
 - Calls: after a route stays lost for 8 s the side that offers restarts ICE once per outage (new offer through the backend, pump gathers again under the same network rules); backends that cannot carry a second offer (Matrix, Talk with a signaling server) are left out (`Capabilities::call_reoffer`) and the reconnect timer ends the call.
 - Calls: a changed network (another Wi-Fi, a cable, a VPN up or down) and a wake-up from standby restart ICE at once instead of after the 8 s outage timer; bursts of changes are one restart. The watcher reads the kernel's address and route tables under `/proc` while a call runs (no privilege, no bus). Matrix calls can now restart too: the new offer and its answer travel as `m.call.negotiate`.
@@ -421,6 +432,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   allocations were gathered: UDP and the first stream). The pump now allocates once per way (UDP,
   TCP, TLS), and the relayed candidates prefer UDP, then TCP, then TLS (they had the same priority).
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
+- A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
 
 - Mattermost: a post that arrives while the channel list is being read (first connection or resync), or that the server sends twice, no longer counts twice in the unread count.
 

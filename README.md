@@ -165,6 +165,11 @@ What exists today:
   a file, the Web Key Directory or a key server (only when you ask), your own key in a file or on a
   smartcard or YubiKey through the GnuPG agent. A changed key is never used until you decide.
   Metadata, files and forward secrecy are not covered. See [docs/pgp.md](docs/pgp.md).
+- **Whinchat-to-Whinchat encryption with MLS (experimental, off by default, not externally
+  audited).** Two Whinchat users encrypt a one-to-one chat of Nextcloud Talk or Mattermost end to end
+  with MLS (RFC 9420, OpenMLS), carried as normal messages; both have to agree, a safety number with a
+  QR code verifies, nothing falls back to plain text. The provider still sees the metadata; not
+  post-quantum. See [docs/mls.md](docs/mls.md).
 - **Keys and trust.** One place for your OpenPGP keys and your contacts' keys: origin, dates,
   fingerprint, trust level (unknown, seen, verified, blocked, kept only on your computer), new
   key, renew, revoke, passphrase-protected backup, fingerprint comparison with a QR code, and

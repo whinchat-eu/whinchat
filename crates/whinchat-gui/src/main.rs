@@ -572,6 +572,20 @@ fn main() {
         core.start_calendar_scheduler();
     }
     bridge::install_core(core.clone());
+    // `WHINCHAT_DEMO_MLS=1`: a demo chat with an active MLS session (docs/mls.md).
+    if options.demo && env("WHINCHAT_DEMO_MLS").is_some() {
+        let core = core.clone();
+        rt.spawn(async move {
+            // Waits for the open conversation's history, at most ten seconds.
+            for _ in 0..100 {
+                if core.mls_demo_ready() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            core.mls_seed_demo();
+        });
+    }
     if options.demo && options.view.as_deref() == Some("callList") {
         let core = core.clone();
         rt.spawn(async move {

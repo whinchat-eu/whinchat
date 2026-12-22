@@ -1,0 +1,308 @@
+//! The glue: two installations (A and B) that pass wire texts by hand, the plan of a send, the
+//! rows, the sealed file and its rollback, the policy.
+
+use std::sync::Arc;
+
+use super::{Body, Mls, Plan, Rule, Status};
+use crate::core::cache::{KeyStore, MemoryKeyStore};
+
+const CONV: &str = "talk:a1|c1";
+
+fn mls(path: Option<std::path::PathBuf>, keys: Option<Arc<MemoryKeyStore>>) -> Arc<Mls> {
+    let m = Mls::new(path, keys.map(|k| k as Arc<dyn KeyStore>), Arc::new(|| {}));
+    m.set_enabled(true);
+    m
+}
+
+/// A invites, B accepts: both active.
+fn pair() -> (Arc<Mls>, Arc<Mls>) {
+    let (a, b) = (mls(None, None), mls(None, None));
+    let invite = a.start(CONV).unwrap();
+    assert_eq!(b.row(CONV, &invite, false), Some(Body::Note("invitation")));
+    let accept = b.accept(CONV).unwrap();
+    assert_eq!(a.row(CONV, &accept, false), Some(Body::Note("started")));
+    (a, b)
+}
+
+#[test]
+fn off_by_default_and_a_wire_message_shows_only_its_hint() {
+    let a = Mls::new(None, None, Arc::new(|| {}));
+    assert!(!a.enabled());
+    assert!(a.start(CONV).is_err());
+    let other = mls(None, None);
+    let invite = other.start(CONV).unwrap();
+    assert!(
+        matches!(a.row(CONV, &invite, false), Some(Body::Hint(h)) if h.starts_with("[Whinchat"))
+    );
+    assert_eq!(a.row(CONV, "plain text", false), None);
+    assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
+#[test]
+fn consent_on_both_sides_then_text_both_ways_and_the_lock_level() {
+    let (a, b) = (mls(None, None), mls(None, None));
+    assert_eq!(a.plan(CONV), Plan::Plain);
+    let invite = a.start(CONV).unwrap();
+    // A waits: nothing goes out in plain text meanwhile.
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-waiting"));
+    assert_eq!(a.row(CONV, &invite, true), Some(Body::Note("own-invite")));
+    // B was only invited: B still writes in plain text until B accepts.
+    b.row(CONV, &invite, false);
+    assert_eq!(b.plan(CONV), Plan::Plain);
+    assert_eq!(b.active(CONV), None);
+    let accept = b.accept(CONV).unwrap();
+    assert_eq!(b.active(CONV), Some(false));
+    a.row(CONV, &accept, false);
+    assert_eq!(a.plan(CONV), Plan::Encrypt);
+    let m = a.encrypt(CONV, "hello").unwrap();
+    assert!(!m.contains("hello"));
+    // The own echo shows the remembered text; the other side decrypts it.
+    assert_eq!(a.row(CONV, &m, true), Some(Body::Text("hello".into())));
+    assert_eq!(b.row(CONV, &m, false), Some(Body::Text("hello".into())));
+    // Shown again (history loaded again): the same text, not "already read".
+    assert_eq!(b.row(CONV, &m, false), Some(Body::Text("hello".into())));
+    // Both see the same safety number; verification is the person's mark.
+    assert_eq!(a.safety_number(CONV), b.safety_number(CONV));
+    let code = b.code_text(CONV).unwrap();
+    assert_eq!(a.check_code(CONV, &code), Some(true));
+    let last = code.chars().last().unwrap();
+    let other = format!(
+        "{}{}",
+        &code[..code.len() - 1],
+        if last == '0' { '1' } else { '0' }
+    );
+    assert_eq!(a.check_code(CONV, &other), Some(false));
+    // The number typed with spaces counts too.
+    assert_eq!(
+        a.check_code(CONV, &a.safety_number(CONV).unwrap()),
+        Some(true)
+    );
+    assert_eq!(a.check_code(CONV, "nonsense"), None);
+    assert_eq!(a.set_level(CONV, "verified"), Ok(None));
+    assert_eq!(a.active(CONV), Some(true));
+}
+
+#[test]
+fn never_plain_text_while_a_session_holds_the_conversation() {
+    let (a, b) = pair();
+    // Switched off with a session: refused, not plain.
+    a.set_enabled(false);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-off"));
+    a.set_enabled(true);
+    // Too long: refused with its reason.
+    let long = "x".repeat(8001);
+    assert_eq!(a.encrypt(CONV, &long), Err("error-mls-too-large"));
+    // Out of step on B: refused until rebuilt.
+    let _lost = a.renewal_for_test();
+    for i in 0..3 {
+        let m = a.encrypt(CONV, &format!("{i}")).unwrap();
+        b.row(CONV, &m, false);
+    }
+    assert_eq!(b.plan(CONV), Plan::Refuse("error-mls-broken"));
+    // Ending is explicit; afterwards plain text is allowed again.
+    let end = b.end(CONV).unwrap();
+    assert_eq!(b.plan(CONV), Plan::Plain);
+    assert_eq!(a.row(CONV, &end, false), Some(Body::Note("ended")));
+    assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
+#[test]
+fn the_policy_can_forbid_or_require() {
+    let (a, b) = pair();
+    a.set_rule(Rule::Forbidden);
+    assert!(!a.enabled());
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-off"));
+    assert!(a.start("talk:a1|c2").is_err());
+    a.set_rule(Rule::Required);
+    assert!(a.enabled());
+    // The person cannot switch it off or end the session.
+    a.set_enabled(false);
+    assert!(a.enabled());
+    assert_eq!(a.end(CONV), Err("error-mls-required"));
+    // An end from the other side does not open plain text.
+    let end = b.end(CONV).unwrap();
+    a.row(CONV, &end, false);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-broken"));
+}
+
+#[test]
+fn a_key_change_resets_the_verification() {
+    let (a, b) = pair();
+    assert_eq!(a.set_level(CONV, "verified"), Ok(None));
+    let first = a.identities().1[0].1["fingerprint"].clone();
+    // B loses everything and starts again with a new identity.
+    let b2 = mls(None, None);
+    let _ = b;
+    let invite = b2.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    let accept = a.accept(CONV).unwrap();
+    b2.row(CONV, &accept, false);
+    let json = a.conv_json(CONV, true);
+    assert_eq!(json["keyChanged"], true);
+    assert_eq!(json["verified"], false);
+    assert_eq!(json["level"], "unknown");
+    assert_eq!(a.active(CONV), Some(false));
+    // The key manager shows the new key and the old one with the level it had.
+    let (own, ids) = a.identities();
+    assert!(own.is_some());
+    let id = &ids[0].1;
+    assert_ne!(id["fingerprint"], first);
+    assert_eq!(id["history"][0]["fingerprint"], first);
+    assert_eq!(id["history"][0]["level"], "verified");
+}
+
+#[test]
+fn a_blocked_identity_gets_no_session() {
+    let (a, b) = pair();
+    // Verified only after comparing in an active session; unknown names are refused.
+    assert_eq!(a.set_level(CONV, "nonsense"), Err("error-mls-state"));
+    assert_eq!(a.set_level("talk:a1|none", "seen"), Err("error-mls-state"));
+    // Blocking ends the session and gives the end to send.
+    let end = a.set_level(CONV, "blocked").unwrap().unwrap();
+    assert_eq!(a.active(CONV), None);
+    assert_eq!(a.plan(CONV), Plan::Plain);
+    assert_eq!(b.row(CONV, &end, false), Some(Body::Note("ended")));
+    assert_eq!(a.set_level(CONV, "verified"), Err("error-mls-state"));
+    // No new session from this side, and an invitation of the blocked key is declined.
+    assert_eq!(a.start(CONV), Err("error-mls-blocked"));
+    let invite = b.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    assert_eq!(a.conv_json(CONV, true)["phase"], "idle");
+    assert_eq!(a.accept(CONV), Err("error-mls-blocked"));
+    assert_eq!(a.conv_json(CONV, true)["level"], "blocked");
+    // Back to "seen": a new session is possible again.
+    assert_eq!(a.set_level(CONV, "seen"), Ok(None));
+    let _ = b.end(CONV);
+    let invite = a.start(CONV).unwrap();
+    b.row(CONV, &invite, false);
+    let accept = b.accept(CONV).unwrap();
+    a.row(CONV, &accept, false);
+    assert_eq!(a.active(CONV), Some(false));
+    assert_eq!(a.identities().1[0].1["level"], "seen");
+}
+
+#[test]
+fn a_blocked_key_that_comes_back_stays_blocked() {
+    let (a, b) = pair();
+    a.set_level(CONV, "blocked").unwrap();
+    // A new key from the other side: a new identity, unknown, the blocked one in the history.
+    let b2 = mls(None, None);
+    let invite = b2.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    assert_eq!(a.conv_json(CONV, true)["level"], "unknown");
+    a.decline(CONV).unwrap();
+    // The blocked key again: blocked, its invitation declined.
+    let _ = b.end(CONV);
+    let invite = b.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    assert_eq!(a.conv_json(CONV, true)["level"], "blocked");
+    assert_eq!(a.conv_json(CONV, true)["phase"], "idle");
+}
+
+#[test]
+fn the_sealed_file_keeps_sessions_and_a_rollback_never_reuses_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mls-state.bin");
+    let keys = Arc::new(MemoryKeyStore::default());
+    let a = mls(Some(path.clone()), Some(keys.clone()));
+    let b = mls(None, None);
+    let invite = a.start(CONV).unwrap();
+    b.row(CONV, &invite, false);
+    let accept = b.accept(CONV).unwrap();
+    a.row(CONV, &accept, false);
+    let m1 = a.encrypt(CONV, "one").unwrap();
+    b.row(CONV, &m1, false);
+    assert_eq!(a.status(), Status::Stored);
+    // Nothing readable in the file.
+    let raw = std::fs::read(&path).unwrap();
+    assert!(!raw.windows(3).any(|w| w == b"one"));
+    let backup = raw.clone();
+    let m2 = a.encrypt(CONV, "two").unwrap();
+    b.row(CONV, &m2, false);
+    drop(a);
+    // Opened again: the session goes on.
+    let a = mls(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(a.plan(CONV), Plan::Encrypt);
+    assert_eq!(a.row(CONV, &m1, true), Some(Body::Text("one".into())));
+    let r = b.encrypt(CONV, "reply").unwrap();
+    assert_eq!(a.row(CONV, &r, false), Some(Body::Text("reply".into())));
+    drop(a);
+    // The older copy is put back: its sessions are restored, never used.
+    std::fs::write(&path, &backup).unwrap();
+    let a = mls(Some(path.clone()), Some(keys.clone()));
+    assert_eq!(a.status(), Status::RolledBack);
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-broken"));
+    assert_eq!(a.conv_json(CONV, true)["phase"], "restored");
+    assert!(a.encrypt(CONV, "with old keys").is_err());
+    // The remembered texts survive; the session is rebuilt with the other side's consent.
+    assert_eq!(a.row(CONV, &m1, true), Some(Body::Text("one".into())));
+    let invite = a.start(CONV).unwrap();
+    assert_eq!(b.row(CONV, &invite, false), Some(Body::Note("invitation")));
+    assert_eq!(b.plan(CONV), Plan::Refuse("error-mls-broken"));
+    let accept = b.accept(CONV).unwrap();
+    a.row(CONV, &accept, false);
+    let m3 = a.encrypt(CONV, "three").unwrap();
+    assert_eq!(b.row(CONV, &m3, false), Some(Body::Text("three".into())));
+    // A damaged file is set aside, and nothing goes out in plain text until the person
+    // starts again.
+    drop(a);
+    std::fs::write(
+        &path,
+        b"WCMLS001garbage-garbage-garbage-garbage-garbage-garbage",
+    )
+    .unwrap();
+    let a = mls(Some(path.clone()), Some(keys));
+    assert_eq!(a.status(), Status::Unreadable);
+    assert!(dir.path().join("mls-state.bin.unreadable").exists());
+    assert_eq!(a.plan(CONV), Plan::Refuse("error-mls-unreadable"));
+    a.forget_unreadable();
+    assert_eq!(a.plan(CONV), Plan::Plain);
+}
+
+#[test]
+fn key_renewal_goes_out_before_the_fiftieth_message() {
+    let (a, b) = pair();
+    for i in 0..whinchat_mls::session::RENEW_AFTER {
+        assert_eq!(a.renewal(CONV), None);
+        let m = a.encrypt(CONV, &format!("{i}")).unwrap();
+        b.row(CONV, &m, false);
+    }
+    let commit = a.renewal(CONV).unwrap();
+    a.renewal_done(CONV, true);
+    assert_eq!(a.row(CONV, &commit, true), Some(Body::Note("own-renewal")));
+    assert_eq!(b.row(CONV, &commit, false), Some(Body::Note("renewed")));
+    let m = a.encrypt(CONV, "after").unwrap();
+    assert_eq!(b.row(CONV, &m, false), Some(Body::Text("after".into())));
+}
+
+#[test]
+fn hostile_rows_change_nothing() {
+    let (a, b) = pair();
+    for bad in [
+        "whinchat-mls:1:msg:AAAA".to_string(),
+        "whinchat-mls:1:invite:AAAA".into(),
+        "whinchat-mls:1:accept:AAAA".into(),
+        format!("whinchat-mls:1:msg:{}", "A".repeat(70_000)),
+        "whinchat-mls:1:end:AAAA".into(),
+    ] {
+        let _ = b.row(CONV, &bad, false);
+        assert_eq!(b.plan(CONV), Plan::Encrypt, "{bad:.40}");
+    }
+    let m = a.encrypt(CONV, "still fine").unwrap();
+    assert_eq!(
+        b.row(CONV, &m, false),
+        Some(Body::Text("still fine".into()))
+    );
+}
+
+impl Mls {
+    /// Test only: a renewal applied on this side, as if the other side never got it.
+    fn renewal_for_test(&self) -> Option<String> {
+        let mut g = self.lock();
+        let id = whinchat_mls::Identity::from_bytes(&g.identity.as_ref()?.to_bytes())?;
+        let c = g.convs.get_mut(CONV)?;
+        let out = c.s.begin_renewal(&id).ok()?;
+        c.s.confirm_renewal().ok()?;
+        Some(out)
+    }
+}

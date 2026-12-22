@@ -118,7 +118,8 @@ Column {
             width: Math.max(body.width, deletedText.visible ? deletedText.width : 0, meta.implicitWidth, senderText.visible ? senderText.implicitWidth : 0,
                              root.externals.length > 0 ? root.extWidth : 0, root.cardWidth, root.reactionsWidth,
                              quote.visible ? quote.implicitWidth : 0, note.visible ? note.wanted : 0,
-                             convoCard.visible ? convoCard.implicitWidth : 0, pollCard.visible ? pollCard.wanted : 0) + 2 * Theme.s3
+                             convoCard.visible ? convoCard.implicitWidth : 0, pollCard.visible ? pollCard.wanted : 0,
+                             badge.visible ? badge.width : 0) + 2 * Theme.s3
             height: content.implicitHeight + 2 * Theme.bubblePad + 2
             radius: Theme.radiusL
             color: root.mine ? Theme.bubbleOwn : Theme.bubbleOther
@@ -203,6 +204,7 @@ Column {
                     font.italic: true
                 }
                 PgpBadge {
+                    id: badge
                     pgp: root.model && root.model.pgpJson !== undefined && root.model.pgpJson !== "" ? Util.parseObject(root.model.pgpJson) : null
                     width: Math.min(Theme.px(300), root.maxWidth)
                     fg: root.fg

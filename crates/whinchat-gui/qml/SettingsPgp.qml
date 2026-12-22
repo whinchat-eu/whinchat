@@ -103,6 +103,9 @@ SettingsPage {
         }
     }
 
+    MlsSettings {
+        Layout.fillWidth: true
+    }
     Txt {
         text: App.tr("pgp-experimental", App.revision)
         color: Theme.warn

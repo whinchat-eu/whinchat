@@ -34,6 +34,7 @@ whinchat-ipc = { path = "../whinchat-ipc" }
 # OpenPGP messages (EXPERIMENTAL, off by default): the interface process does the key handling,
 # never a backend host (core/pgp).
 whinchat-pgp = { path = "../whinchat-pgp" }
+whinchat-mls = { path = "../whinchat-mls" }
 # The QR code of a key fingerprint (core/pgp/qr.rs): pure Rust, no image code.
 qrcode = { version = "0.14", default-features = false }
 whinchat-plugins = { path = "../whinchat-plugins" }

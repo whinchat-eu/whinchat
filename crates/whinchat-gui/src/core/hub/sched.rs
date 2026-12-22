@@ -282,7 +282,7 @@ impl Inner {
         // Files are not encrypted by OpenPGP, so a conversation that is meant to be does not take
         // them: the text would go out and the files could not follow.
         let conv = crate::core::state::conv_key(&a.account, &a.conversation);
-        if !a.files.is_empty() && self.pgp.plan(&conv) != crate::core::pgp::Plan::Plain {
+        if !a.files.is_empty() && !self.sends_plain(&conv) {
             return fail("sched-error-pgp-files");
         }
         let Some(paths) = a
@@ -673,7 +673,7 @@ impl Inner {
         // Nothing goes out when the files could not follow the text.
         if !item.files.is_empty() && item.progress == 0 {
             let key = crate::core::state::conv_key(&item.account, &item.conversation);
-            if self.pgp.plan(&key) != crate::core::pgp::Plan::Plain {
+            if !self.sends_plain(&key) {
                 return Err(RunError::Pgp);
             }
         }
@@ -732,7 +732,7 @@ impl Inner {
         }
         // Files are not encrypted by OpenPGP: none goes into a conversation that is meant to be.
         let key = crate::core::state::conv_key(&item.account, &item.conversation);
-        if self.pgp.plan(&key) != crate::core::pgp::Plan::Plain {
+        if !self.sends_plain(&key) {
             return Err(RunError::Pgp);
         }
         let staging = self.sched_staging(&item.account);

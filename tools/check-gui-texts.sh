@@ -69,7 +69,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
   family policy-setting- require-quantum-safe plugins-enabled check-updates load-external-on-click notification-hide-content
-  family policy-rule- backends servers-talk servers-matrix servers-teamserver max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network require-proxy deny-hosts strict-on-error
+  family policy-rule- backends servers-talk servers-matrix servers-teamserver max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network mls-forbidden mls-required require-proxy deny-hosts strict-on-error
   family net-proxy-mode- system direct manual
   family net-error- ca-empty ca-too-big ca-too-many ca-private-key ca-invalid proxy-url proxy-extra proxy-https proxy-no-proxy proxy-user proxy-password write no-keyring
   family sched-preset- in-30m in-1h in-3h evening tomorrow monday
@@ -128,6 +128,9 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family format- bold italic underline strike code code-block quote bullets numbers heading link color
   family pgp-status- memory unreadable rolled-back
   family pgp-badge- pending locked token no-key invalid too-large not-text multiple
+  family mls-badge- text note warn hint
+  family mls-bar- blocked idle inviting invited active-verified active-unverified out-of-step restored peer-restarted ended-by-peer
+  family mls-verify- match mismatch invalid
   family pgp-badge-sig- none bad unknown-key expired revoked weak
   family pgp-notice- policy imported unchanged key-change own-imported disabled locked unreadable-file not-found fetch-failed bad-server empty too-large too-many malformed unsupported-secret no-secret unsupported-recipient no-recipients unknown-recipient expired revoked no-encryption-key no-signing-key unknown-own-key token not-text failed
   family calldev-error- none failed locked policy

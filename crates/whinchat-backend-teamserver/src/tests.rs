@@ -1000,3 +1000,62 @@ async fn browser_sign_in_is_not_offered() {
     assert_eq!(e.kind(), ErrorKind::Unsupported);
     assert!(!b.capabilities().sso_sign_in);
 }
+
+/// An MLS session of the interface (docs/mls.md) in a Mattermost direct channel: the wire messages
+/// go out and come back unchanged, the other side reads them, and the longest one fits.
+#[tokio::test]
+async fn mls_wire_messages_travel_unchanged_and_decrypt() {
+    use whinchat_mls::{Event, Identity, MAX_PLAINTEXT, Session};
+    let (a_id, b_id) = (Identity::generate().unwrap(), Identity::generate().unwrap());
+    let (mut a, mut b) = (Session::new(), Session::new());
+    let invite = a.invite(&a_id).unwrap();
+    b.receive(&invite, false);
+    let accept = b.accept(&b_id).unwrap();
+    a.receive(&accept, false);
+    let hello = a.encrypt(&a_id, "hello over Mattermost").unwrap();
+    let reply = b.encrypt(&b_id, "reply over Mattermost").unwrap();
+
+    let m = Mock::http().await;
+    script(&m);
+    let post = |tag: &str, user: &str, text: &str, at: i64| {
+        post_json(tag, &dm(), user, "PLACEHOLDER", at)
+            .replace("\"PLACEHOLDER\"", &serde_json::to_string(text).unwrap())
+    };
+    m.on_fn("POST", "/posts", move |req| {
+        let v = req.json();
+        resp(200, &post("pnew", &me(), v["message"].as_str().unwrap(), 5))
+    });
+    let list = post_list(
+        &[
+            post("p1", &me(), &invite, 10),
+            post("p2", &bob(), &accept, 20),
+            post("p3", &me(), &hello, 30),
+            post("p4", &bob(), &reply, 40),
+        ],
+        &["p4", "p3", "p2", "p1"],
+    );
+    m.on(
+        "GET",
+        &format!("/channels/{}/posts", dm()),
+        vec![resp(200, &list)],
+    );
+    let backend = signed_in(&m);
+    let c = ConversationId(dm());
+    backend.send_message(&account(), &c, &hello).await.unwrap();
+    assert_eq!(m.requests_to("/posts")[0].json()["message"], hello.as_str());
+    let got = backend.messages(&account(), &c, 10).await.unwrap();
+    let texts: Vec<&str> = got.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, [&invite, &accept, &hello, &reply]);
+    let mut b2 = Session::load(&b.save()).unwrap();
+    assert_eq!(
+        b2.receive(&got[2].text, false)[0].1,
+        Event::Text("hello over Mattermost".into())
+    );
+    assert_eq!(
+        a.receive(&got[3].text, false)[0].1,
+        Event::Text("reply over Mattermost".into())
+    );
+    // Mattermost keeps at most 16383 characters in a post.
+    let big = a.encrypt(&a_id, &"x".repeat(MAX_PLAINTEXT)).unwrap();
+    assert!(big.chars().count() <= 16_383, "{}", big.chars().count());
+}

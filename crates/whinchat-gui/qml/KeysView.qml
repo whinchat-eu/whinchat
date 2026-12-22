@@ -300,6 +300,11 @@ AppDialog {
         Layout.fillWidth: true
     }
 
+    // ---- MLS identities: one per one-to-one chat with a session (docs/mls.md) ----
+    MlsIdentities {
+        Layout.fillWidth: true
+    }
+
     // ---- Matrix devices: their own state, kept by the Matrix account ----
     Txt {
         text: App.tr("keys-matrix-title", App.revision)

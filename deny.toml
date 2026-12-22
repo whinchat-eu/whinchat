@@ -21,7 +21,18 @@ yanked = "deny"
 #   x25519-dalek, which do not use crypto-bigint); NIST-curve ECDH recipients are refused, and
 #   NIST-curve secret keys are refused. Verifying NIST-curve signatures uses public values only.
 # Drop both when sequoia-openpgp's backend moves to constant-time RSA/NIST code (docs/pgp.md).
-ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2023-0071", "RUSTSEC-2026-0387"]
+#
+# These come with OpenMLS (crates/whinchat-mls, docs/mls.md):
+# - RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, through ed25519-dalek 2 / x25519-dalek 2 of
+#   openmls_rust_crypto): wrong results of the AVX-512 back end. curve25519-dalek 4 selects that
+#   back end only when built with a nightly compiler (`cfg(nightly)` in its build script);
+#   releases are built with stable Rust. Fuzz builds use nightly but are not shipped.
+# - RUSTSEC-2026-0173 (proc-macro-error2 unmaintained): a build-time macro crate of hax-lib.
+# - RUSTSEC-2026-0330, RUSTSEC-2026-0331 (libcrux-kem 0.0.9 panics on short hybrid keys): an
+#   optional dependency of hpke-rs (feature `libcrux`) that is not enabled; it is in Cargo.lock
+#   only. cargo-audit reads the lock file and lists it; it is never compiled.
+# Drop them when openmls_rust_crypto moves to curve25519-dalek 5 and newer hpke-rs.
+ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2023-0071", "RUSTSEC-2026-0387", "RUSTSEC-2026-0620", "RUSTSEC-2026-0173", "RUSTSEC-2026-0330", "RUSTSEC-2026-0331"]
 
 [licenses]
 version = 2

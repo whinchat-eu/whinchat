@@ -30,6 +30,10 @@ pub struct Layer {
     pub crash_reports_forbidden: bool,
     pub ai_forbidden: bool,
     pub pgp_network_forbidden: bool,
+    /// The Whinchat-to-Whinchat encryption (MLS) is off and cannot be switched on.
+    pub mls_forbidden: bool,
+    /// The MLS encryption is on and cannot be switched off; a session cannot be ended.
+    pub mls_required: bool,
     /// No voice or video calls at all.
     pub calls_forbidden: bool,
     /// No video in calls (voice stays).
@@ -154,6 +158,7 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
             "crash_reports",
             "ai",
             "pgp_network",
+            "mls",
             "calls",
             "call_video",
             "screen_share",
@@ -185,6 +190,13 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
     gate(&root, "crash_reports", &mut l.crash_reports_forbidden)?;
     gate(&root, "ai", &mut l.ai_forbidden)?;
     gate(&root, "pgp_network", &mut l.pgp_network_forbidden)?;
+    match root.get("mls") {
+        None => {}
+        Some(Value::String(v)) if v == "allowed" => {}
+        Some(Value::String(v)) if v == "forbidden" => l.mls_forbidden = true,
+        Some(Value::String(v)) if v == "required" => l.mls_required = true,
+        Some(_) => return Err("`mls` must be \"allowed\", \"forbidden\" or \"required\"".into()),
+    }
     gate(&root, "calls", &mut l.calls_forbidden)?;
     gate(&root, "call_video", &mut l.call_video_forbidden)?;
     gate(&root, "screen_share", &mut l.screen_share_forbidden)?;

@@ -392,8 +392,9 @@ impl Inner {
         );
         // Files are not encrypted by this feature: it does not send them in a conversation
         // that is meant to be encrypted.
-        if self.pgp.plan(&conv_key(account, conversation)) != crate::core::pgp::Plan::Plain {
-            return self.update(|s| s.set_error_key("error-pgp-files"));
+        if !self.sends_plain(&conv_key(account, conversation)) {
+            let reason = self.refusal(&conv_key(account, conversation), "error-pgp-files");
+            return self.update(|s| s.set_error_key(reason));
         }
         let id = self.update(|s| s.begin_upload(account, conversation, &name, 0));
         let limit = t.caps.max_attachment_bytes.min(MAX_ATTACHMENT_BYTES);

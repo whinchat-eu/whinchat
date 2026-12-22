@@ -34,6 +34,8 @@ pub struct Policy {
     pub crash_reports_forbidden: bool,
     pub ai_forbidden: bool,
     pub pgp_network_forbidden: bool,
+    pub mls_forbidden: bool,
+    pub mls_required: bool,
     pub calls_forbidden: bool,
     pub call_video_forbidden: bool,
     pub screen_share_forbidden: bool,
@@ -126,6 +128,8 @@ impl Policy {
                 "pgp_network",
                 &mut p.sources,
             );
+            or(l.mls_forbidden, &mut p.mls_forbidden, "mls", &mut p.sources);
+            or(l.mls_required, &mut p.mls_required, "mls", &mut p.sources);
             or(
                 l.calls_forbidden,
                 &mut p.calls_forbidden,
@@ -392,6 +396,18 @@ impl PolicyView {
     #[must_use]
     pub fn pgp_network_allowed(&self) -> bool {
         !self.0.pgp_network_forbidden
+    }
+
+    /// The Whinchat-to-Whinchat encryption (MLS); "forbidden" wins over "required".
+    #[must_use]
+    pub fn mls_allowed(&self) -> bool {
+        !self.0.mls_forbidden
+    }
+
+    /// MLS is on and stays on (only when it is allowed at all).
+    #[must_use]
+    pub fn mls_required(&self) -> bool {
+        self.mls_allowed() && self.0.mls_required
     }
 
     #[must_use]

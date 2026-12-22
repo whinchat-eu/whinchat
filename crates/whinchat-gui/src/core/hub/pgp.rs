@@ -41,6 +41,10 @@ impl Inner {
         key: &str,
         text: &str,
     ) -> Result<String, &'static str> {
+        // An MLS session decides first (`hub/mls.rs`); OpenPGP applies without one.
+        if let Some(r) = self.mls_wire_text(key, text).await {
+            return r;
+        }
         match self.pgp.plan(key) {
             Plan::Plain => return Ok(text.to_string()),
             Plan::Refuse => return Err(crate::core::pgp::SendError::Unavailable.key()),
@@ -50,6 +54,21 @@ impl Inner {
             .encrypt_message(key, text)
             .await
             .map_err(crate::core::pgp::SendError::key)
+    }
+
+    /// Whether a text goes out as typed: neither an MLS session nor OpenPGP wants it encrypted.
+    pub(super) fn sends_plain(&self, key: &str) -> bool {
+        self.mls.plan(key) == crate::core::mls::Plan::Plain && self.pgp.plan(key) == Plan::Plain
+    }
+
+    /// Why a file (or poll) is not sent here: the MLS reason when a session holds the
+    /// conversation, else the OpenPGP one given.
+    pub(super) fn refusal(&self, key: &str, pgp: &'static str) -> &'static str {
+        if self.mls.plan(key) == crate::core::mls::Plan::Plain {
+            pgp
+        } else {
+            "error-mls-files"
+        }
     }
 
     /// A send that could not be encrypted: the message shown as failed, and why.
@@ -66,7 +85,7 @@ impl Inner {
         key: &str,
         out: OutgoingMessage,
     ) -> Result<OutgoingMessage, &'static str> {
-        if self.pgp.plan(key) == Plan::Plain {
+        if self.sends_plain(key) {
             return Ok(out);
         }
         let text = self.pgp_wire_text(key, &out.text).await?;

@@ -29,6 +29,13 @@ impl Inner {
         // What the organisation forbids.
         self.pgp
             .set_network_forbidden(!self.policy.pgp_network_allowed());
+        self.mls.set_rule(if !self.policy.mls_allowed() {
+            crate::core::mls::Rule::Forbidden
+        } else if self.policy.mls_required() {
+            crate::core::mls::Rule::Required
+        } else {
+            crate::core::mls::Rule::Free
+        });
         if let Some(service) = &self.crash_reports {
             service.set_policy_locked(!self.policy.crash_reports_allowed());
         }
