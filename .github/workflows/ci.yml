@@ -38,7 +38,8 @@ jobs:
       # `QT_QPA_PLATFORM=offscreen`: they need the QML modules at run time too. One package at a
       # time: a name that is not there on this runner only skips those tests (they say so).
       - name: Install QML run-time modules for the window tests
-        run: for p in qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-models qml6-module-qtwebengine qt6-qpa-plugins; do sudo apt-get install -y "$p" || echo "not installed here: $p"; done
+        run: |
+          for p in qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-models qml6-module-qtwebengine qt6-qpa-plugins; do sudo apt-get install -y "$p" || echo "not installed here: $p"; done
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --locked
