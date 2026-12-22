@@ -191,7 +191,7 @@ mod tests {
     fn every_backend_has_a_name_and_a_hint_in_every_language() {
         for lang in ["en", "de", "fr"] {
             let l = localizer(lang);
-            for id in ["corp", "talk", "matrix"] {
+            for id in ["corp", "talk", "matrix", "teamserver"] {
                 for key in [format!("backend-{id}"), format!("backend-{id}-hint")] {
                     assert_ne!(l.tr(&key), key, "{lang}: {key}");
                 }

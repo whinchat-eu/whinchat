@@ -2969,6 +2969,9 @@ async fn a_sign_in_that_needs_a_server_asks_for_one() {
     assert!(BackendInfo::of("talk").needs_server && BackendInfo::of("talk").kinds.is_empty());
     let m = BackendInfo::of("matrix");
     assert!(m.needs_server && m.needs_password && m.kinds.is_empty());
+    // Mattermost takes the same form: a server, a user and a password (or a token).
+    let t = BackendInfo::of("teamserver");
+    assert!(t.needs_server && t.needs_password && t.kinds.is_empty() && !t.stepwise);
     assert!(!BackendInfo::of("talk").needs_password && !BackendInfo::of("corp").needs_password);
 }
 

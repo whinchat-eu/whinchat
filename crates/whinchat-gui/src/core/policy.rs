@@ -32,7 +32,7 @@ pub fn view_json(view: &PolicyView) -> String {
     let mut rules: Vec<Value> = Vec::new();
     let mut rule = |id: &str, value: String| {
         let source = match id {
-            "backends" | "servers-talk" | "servers-matrix" => {
+            "backends" | "servers-talk" | "servers-matrix" | "servers-teamserver" => {
                 view.source(&id.replace("servers-", "servers."))
             }
             other => view.source(&other.replace('-', "_")),
@@ -42,7 +42,7 @@ pub fn view_json(view: &PolicyView) -> String {
     if let Some(list) = &p.backends_allow {
         rule("backends", list.join(", "));
     }
-    for backend in ["talk", "matrix"] {
+    for backend in ["talk", "matrix", "teamserver"] {
         if let Some(lists) = p.servers.get(backend) {
             let all: Vec<String> = lists.iter().map(|l| l.join(", ")).collect();
             rule(&format!("servers-{backend}"), all.join(" + "));

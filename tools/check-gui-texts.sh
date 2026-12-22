@@ -19,7 +19,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family process-sandbox- active files-only calls-only unsupported off developer
   family category- account messages contacts presence files calendar metadata
   family feature- messages contacts presence files calendar calendar-sync calls account link-previews gifs external-images read-receipts typing config-fallback updates plugins key-backup crash-reports
-  family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint
+  family backend- corp corp-hint talk talk-hint matrix matrix-hint telegram telegram-hint teamserver teamserver-hint
   family verify-state- starting waiting requested ready emojis confirmed done cancelled failed
   family verify-person- waiting requested emojis confirmed done
   family keybackup-state- idle checking unknown disabled enabled incomplete
@@ -65,7 +65,7 @@ family() { prefix=$1; shift; for v in "$@"; do echo "$prefix$v"; done; }
   family calendar-edit-error- title date time order
   family calendar- tentative free oof elsewhere
   family policy-setting- require-quantum-safe plugins-enabled check-updates load-external-on-click notification-hide-content
-  family policy-rule- backends servers-talk servers-matrix max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network require-proxy deny-hosts strict-on-error
+  family policy-rule- backends servers-talk servers-matrix servers-teamserver max-cache-days max-history-days forced-self-delete-days crash-reports ai pgp-network require-proxy deny-hosts strict-on-error
   family net-proxy-mode- system direct manual
   family net-error- ca-empty ca-too-big ca-too-many ca-private-key ca-invalid proxy-url proxy-extra proxy-https proxy-no-proxy proxy-user proxy-password write no-keyring
   family sched-preset- in-30m in-1h in-3h evening tomorrow monday

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Mattermost backend (`whinchat-backend-teamserver`, backend id `teamserver`) on the official REST API v4 and its WebSocket: sign-in with a password (a second factor as "password, space, code") or a personal access token (user name `[token]`), teams as spaces, public and private channels, direct and group messages, threads, reactions, pins, edit and delete, file upload and download, mentions, Markdown, unread counts and "mark read", mute, presence and incoming typing. A broken connection is made again with a growing wait and a resync (no post lost, none shown twice); an HTTP 429 is waited out as the server says; a message is sent with a client-made `pending_post_id`, so a repeat after a lost answer is not a second post. TLS 1.2 or newer with no switch to skip the check, `require_proxy` and `require_quantum_safe` also hold for the WebSocket, and the data sheet names the one server. Single sign-on is not offered. Tests against a loopback mock server and, with `scripts/teamserver-integration.sh`, against a local Mattermost container; new fuzz target `mm_events`. See `docs/mattermost.md`.
+- The enterprise policy knows the backend `teamserver` (`backends.allow`, `[servers]`), and `network.deny_hosts` now also refuses a server address typed for a Talk, Matrix or Mattermost account.
 - Devices of calls (`docs/device-privacy.md`): microphone, speaker, camera and screen behind
   traits with synthetic implementations for tests and `--demo`; a device host that opens a device
   only for an answered call (or the explicit test of the settings page) and closes it at hang-up,

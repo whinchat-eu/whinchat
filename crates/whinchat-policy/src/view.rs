@@ -458,6 +458,12 @@ impl PolicyView {
     /// # Errors
     /// [`Denied::Server`].
     pub fn check_server(&self, backend: &str, server: &str) -> Result<(), Denied> {
+        // A server the person typed is no exception to `network.deny_hosts`.
+        if let Some(host) = host_of(server)
+            && self.0.deny_hosts.iter().any(|p| matches_pattern(&host, p))
+        {
+            return Err(Denied::Server);
+        }
         let Some(lists) = self.0.servers.get(backend) else {
             return Ok(());
         };
@@ -505,7 +511,7 @@ impl PolicyView {
             Some(s) if !s.is_empty() => self.check_server(backend, s),
             _ if self.0.servers.contains_key(backend)
                 && adding
-                && matches!(backend, "talk" | "matrix") =>
+                && matches!(backend, "talk" | "matrix" | "teamserver") =>
             {
                 Err(Denied::Server)
             }

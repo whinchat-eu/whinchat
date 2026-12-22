@@ -324,7 +324,7 @@ impl Profile {
 
 /// The backends whose profiles each have a folder of their own below the
 /// backend's folder (`<dir>/<backend>/<profile>`), not below `profiles/`.
-pub const PER_PROFILE_BACKENDS: [&str; 3] = ["talk", "matrix", "telegram"];
+pub const PER_PROFILE_BACKENDS: [&str; 4] = ["talk", "matrix", "telegram", "teamserver"];
 
 /// Top-level entries of the app's folder that belong to other accounts or to the
 /// interface: the corporate backend's first account never gets them (the folders of
@@ -336,6 +336,7 @@ const NOT_THE_FIRST_ACCOUNTS: &[&str] = &[
     "talk",
     "matrix",
     "telegram",
+    "teamserver",
     "cache",
     "drafts.bin",
     "scheduled.bin",

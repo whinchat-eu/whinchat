@@ -278,6 +278,15 @@ The integration tests run Synapse (AGPL-3.0, image `matrixdotorg/synapse`) in a
 container on the developer's machine. It is a test fixture: it is not linked,
 copied or shipped.
 
+## Mattermost test instance
+
+`whinchat-backend-teamserver` speaks the documented REST API v4 and WebSocket of Mattermost with
+ordinary crates already in the build (reqwest, rustls, tokio-tungstenite); it links no Mattermost
+code. The integration tests run Mattermost Team Edition (image
+`docker.io/mattermost/mattermost-team-edition`, AGPL-3.0 for the server, MIT for the parts that are
+meant for reuse) and PostgreSQL (image `docker.io/library/postgres`, PostgreSQL licence) in
+containers on the developer's machine. They are test fixtures: not linked, copied or shipped.
+
 ## Phosphor Icons
 
 The icons in `crates/whinchat-gui/qml/assets/icons/` (and `qml/IconData.js`,

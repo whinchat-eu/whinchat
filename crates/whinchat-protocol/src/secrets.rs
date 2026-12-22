@@ -187,7 +187,7 @@ impl Namespace {
     /// Whether `op` on `key` belongs to this account.
     ///
     /// The names are the ones the backends use: `talk:<profile>`,
-    /// `matrix:<profile>`, `telegram:<profile>` (and the read-only
+    /// `matrix:<profile>`, `teamserver:<profile>`, `telegram:<profile>` (and the read-only
     /// `telegram-api`, the application's own key pair) and `teams-tokens[:<profile>]`
     /// with an optional `@<flatpak id>` for the corporate backend. Another
     /// backend id has no keys at all.
@@ -205,12 +205,15 @@ impl Namespace {
         // may read them (to connect), none may change them.
         if op == SecretOp::Get
             && key == "net-proxy-auth"
-            && matches!(self.backend.as_str(), "talk" | "matrix" | "corp")
+            && matches!(
+                self.backend.as_str(),
+                "talk" | "matrix" | "corp" | "teamserver"
+            )
         {
             return true;
         }
         match self.backend.as_str() {
-            "talk" | "matrix" | "telegram" => {
+            "talk" | "matrix" | "telegram" | "teamserver" => {
                 key == format!("{}:{}", self.backend, self.profile)
                     || (self.backend == "telegram" && op == SecretOp::Get && key == "telegram-api")
             }
@@ -372,6 +375,11 @@ mod tests {
         assert!(!tg.allows(Set, "telegram-api"));
         assert!(!tg.allows(Delete, "telegram-api"));
 
+        let ts = Namespace::new("teamserver", "m1");
+        assert!(ts.allows(Set, "teamserver:m1") && ts.allows(Delete, "teamserver:m1"));
+        assert!(!ts.allows(Get, "teamserver:m2") && !ts.allows(Get, "talk:m1"));
+        assert!(!ts.allows(Get, "telegram-api"));
+
         let corp = Namespace::new("corp", "w1");
         assert!(corp.allows(Get, "teams-tokens:w1"));
         assert!(corp.allows(Get, "teams-tokens:w1@eu.whinchat.Whinchat"));
@@ -386,7 +394,7 @@ mod tests {
 
         // The proxy credentials are readable by the backends that use the proxy, never
         // writable. Telegram (TDLib) does not use it, so it gets nothing.
-        for backend in ["talk", "matrix", "corp"] {
+        for backend in ["talk", "matrix", "corp", "teamserver"] {
             let ns = Namespace::new(backend, "a1");
             assert!(ns.allows(Get, "net-proxy-auth"));
             assert!(!ns.allows(Set, "net-proxy-auth"));

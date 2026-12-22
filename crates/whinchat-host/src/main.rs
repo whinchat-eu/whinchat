@@ -29,6 +29,9 @@ fn registry(id: &str) -> Option<Box<dyn BackendFactory>> {
         "talk" => Some(Box::new(whinchat_backend_selfhosted::TalkFactory::new())),
         "matrix" => Some(Box::new(whinchat_backend_matrix::MatrixFactory::new())),
         "telegram" => Some(Box::new(whinchat_backend_telegram::TelegramFactory::new())),
+        "teamserver" => Some(Box::new(
+            whinchat_backend_teamserver::TeamserverFactory::new(),
+        )),
         _ => None,
     }
 }
@@ -156,6 +159,11 @@ fn sandbox(args: &Args) -> Result<whinchat_sandbox::SandboxReport, String> {
             &args.profile,
         )),
         "matrix" => extra_ports.extend(whinchat_backend_matrix::stored_server_port(&args.profile)),
+        "teamserver" => {
+            extra_ports.extend(whinchat_backend_teamserver::stored_server_port(
+                &args.profile,
+            ));
+        }
         _ => {}
     }
     // The proxy of the network settings is the one more place this host connects to.
@@ -519,6 +527,7 @@ mod tests {
         assert_eq!(registry("talk").unwrap().id(), "talk");
         assert_eq!(registry("matrix").unwrap().id(), "matrix");
         assert_eq!(registry("telegram").unwrap().id(), "telegram");
+        assert_eq!(registry("teamserver").unwrap().id(), "teamserver");
         assert!(registry("nope").is_none());
     }
 }

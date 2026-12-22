@@ -6777,6 +6777,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "whinchat-backend-teamserver"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "futures",
+ "getrandom 0.4.4",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tower-layer",
+ "tower-service",
+ "url",
+ "whinchat-protocol",
+ "whinchat-tls",
+]
+
+[[package]]
 name = "whinchat-backend-telegram"
 version = "0.1.0-alpha.1"
 dependencies = [
@@ -6840,6 +6861,7 @@ dependencies = [
  "whinchat-backend-corp",
  "whinchat-backend-matrix",
  "whinchat-backend-selfhosted",
+ "whinchat-backend-teamserver",
  "whinchat-backend-telegram",
  "whinchat-crashreport",
  "whinchat-decoder",

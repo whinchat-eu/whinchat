@@ -44,7 +44,7 @@ pub fn restrictive_value(key: &str) -> bool {
 }
 
 /// The backends a policy can name.
-pub const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram"];
+pub const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram", "teamserver"];
 
 #[cfg(test)]
 mod tests;

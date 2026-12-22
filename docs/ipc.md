@@ -284,7 +284,7 @@ need any of it.
 ## The interface
 
 `whinchat-gui` builds one `ProcessBackendFactory` per backend id from one table
-(`BACKENDS` in `crates/whinchat-gui/src/main.rs`: `corp`, `talk`, `matrix`, `telegram`; a further backend is one
+(`BACKENDS` in `crates/whinchat-gui/src/main.rs`: `corp`, `talk`, `matrix`, `telegram`, `teamserver`; a further backend is one
 more entry there and one in the host's `registry`) and gives them to the core as
 ordinary `BackendFactory` values, plus a `ProcessControl` per backend for the
 states. The interface process creates no backend of its own: it holds no token, no
@@ -359,7 +359,7 @@ is created (before the main connection is served) and from synchronous code.
   `in-process` debug mode and tests; `whinchat_ipc::secrets::BrokerClient` in
   `whinchat-host`. The host does not link the Secret Service client any more. The
   names of the keyring entries are unchanged (service `whinchat`; `talk:<profile>`,
-  `matrix:<profile>`, `telegram:<profile>`, `teams-tokens[:<profile>]`), so what is
+  `matrix:<profile>`, `telegram:<profile>`, `teamserver:<profile>`, `teams-tokens[:<profile>]`), so what is
   stored keeps working.
 - Protocol: `u32` big-endian length (1 ..= 64 KiB + 1 KiB, `MAX_SECRET_FRAME`) and a
   `postcard` value; `SecretRequest` (`Status`, `Get`, `Set`, `Delete`) from the host,

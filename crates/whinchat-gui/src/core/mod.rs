@@ -1004,7 +1004,7 @@ impl BackendInfo {
     pub fn of(id: &str) -> Self {
         let (needs_server, needs_password, kinds) = match id {
             "talk" => (true, false, vec![]),
-            "matrix" => (true, true, vec![]),
+            "matrix" | "teamserver" => (true, true, vec![]),
             "telegram" => (false, false, vec![]),
             _ => (false, false, vec!["work", "personal"]),
         };
