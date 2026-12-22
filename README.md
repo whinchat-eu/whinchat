@@ -111,6 +111,11 @@ What exists today:
 - **Devices of calls.** A microphone, speaker or camera is open only while an answered call needs
   it (or while you run a test on the settings page), and closes at hang-up, lock and panic. No
   recording, no global key for push-to-talk. See [docs/device-privacy.md](docs/device-privacy.md).
+- **Screen sharing (not sendable yet).** A screen is asked for only through the desktop portal on a
+  Wayland session, in the system's own dialog each time; a notice with a *Stop* button stays in
+  the call window, the main window and the tray tooltip while it lives; X11 is refused. The media
+  engine has no video yet, so no real backend offers it: it works in the demo and the tests with a
+  fake portal. See [docs/screen-sharing.md](docs/screen-sharing.md).
 - `whinchat-gui` (the `whinchat` binary): a Qt Quick front end on top of the
   trait. Sign-in in a window of the app (Qt WebEngine, nothing stored, passkeys and security keys work) or with a device code, conversations with
   unread markers, history, sending, live incoming messages, presence, English,

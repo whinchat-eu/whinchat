@@ -43,6 +43,9 @@ being sent finishes; its result is not shown.
 - **Change the keys at the next unlock.** Calls the key rotation of the local stores after the
   stores are opened again. The rotation itself is provided by a hook (`Core::set_key_rotator`);
   while none is registered the setting shows "not available" and nothing changes.
+- **A shared screen closes with the lock.** The lock and the panic lock end every call, and with
+  it the portal session of a screen share, before they return (`docs/screen-sharing.md`); a
+  notice stays visible for as long as a share lives.
 
 ### What it protects
 

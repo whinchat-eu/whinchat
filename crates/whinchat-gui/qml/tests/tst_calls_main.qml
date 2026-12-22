@@ -63,6 +63,21 @@ Item {
             tryVerify(() => win.callWindowItem() !== null, 3000)
             verify(win.currentCall() !== null)
         }
+        function test_the_main_window_shows_the_sharing_strip_while_the_screen_is_shared() {
+            const strip = find(win, "sharingStrip")
+            verify(strip, "Main.qml has the strip")
+            verify(!strip.visible)
+            Calls.setCalls([Calls.make({ account: "corp:alpha", call: "s1", conversation: "c1", state: "active", sharingAsking: true, activeMs: Date.now() - 5000 })])
+            tryVerify(() => strip.visible)
+            compare(find(win, "sharingStripText").text, "Choose what to share in the system dialog. Nothing is shared yet.")
+            Calls.setCalls([Calls.make({ account: "corp:alpha", call: "s1", conversation: "c1", state: "active", sharing: true, activeMs: Date.now() - 5000 })])
+            tryVerify(() => find(win, "sharingStripText").text === "You are sharing your screen")
+            find(win, "sharingStripStop").clicked()
+            compare(Calls.actions[Calls.actions.length - 1].name, "setScreenShare")
+            compare(Calls.actions[Calls.actions.length - 1].args, ["corp:alpha", "s1", false])
+            Calls.setCalls([])
+            tryVerify(() => !strip.visible)
+        }
         function test_the_lock_takes_the_ring_and_the_list_away() {
             Calls.setLog([{ account: "corp:alpha", call: "x1", conversation: "c1", peer: "Demo Bravo", direction: "incoming", kind: "audio", outcome: "missed", reason: "", startedMs: Date.now(), durationMs: 0, seen: false }])
             win.openCallList()

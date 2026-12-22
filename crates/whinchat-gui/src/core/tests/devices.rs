@@ -17,9 +17,9 @@ use crate::core::calls::{CallsConfig, LogOutcome, MediaMode, Timeouts};
 use crate::core::devices::synthetic::{Probe, SyntheticDevices};
 use crate::core::devices::{DeviceError, DeviceKind, DevicesConfig, Slot};
 
-const KEY: &str = "corp:p1";
+pub(super) const KEY: &str = "corp:p1";
 
-fn slow() -> Timeouts {
+pub(super) fn slow() -> Timeouts {
     Timeouts {
         ring: Duration::from_secs(300),
         calling: Duration::from_secs(300),
@@ -45,7 +45,7 @@ async fn up(name: &str, media: MediaMode) -> (Harness, Arc<Fake>, Arc<SyntheticD
     (h, f, devices)
 }
 
-fn incoming(id: &str, kind: CallKind) -> CallInfo {
+pub(super) fn incoming(id: &str, kind: CallKind) -> CallInfo {
     CallInfo {
         id: CallId(id.into()),
         conversation: ConversationId("c1".into()),
@@ -57,23 +57,23 @@ fn incoming(id: &str, kind: CallKind) -> CallInfo {
     }
 }
 
-fn call_event(f: &Fake, e: CallEvent) {
+pub(super) fn call_event(f: &Fake, e: CallEvent) {
     f.emit(Event::Call(e));
 }
 
-fn cmd(h: &Harness, c: CallCommand) {
+pub(super) fn cmd(h: &Harness, c: CallCommand) {
     h.send(Command::Call(c));
 }
 
-fn state_of(h: &Harness) -> Option<CallState> {
+pub(super) fn state_of(h: &Harness) -> Option<CallState> {
     h.core.calls_view().calls.first().map(|c| c.state)
 }
 
-fn outcomes(h: &Harness) -> Vec<LogOutcome> {
+pub(super) fn outcomes(h: &Harness) -> Vec<LogOutcome> {
     h.core.calls_view().log.iter().map(|l| l.outcome).collect()
 }
 
-fn accept(h: &Harness, id: &str, kind: CallKind) {
+pub(super) fn accept(h: &Harness, id: &str, kind: CallKind) {
     cmd(
         h,
         CallCommand::Accept {
@@ -84,7 +84,7 @@ fn accept(h: &Harness, id: &str, kind: CallKind) {
     );
 }
 
-fn hangup(h: &Harness, id: &str) {
+pub(super) fn hangup(h: &Harness, id: &str) {
     cmd(
         h,
         CallCommand::Hangup {
@@ -95,7 +95,7 @@ fn hangup(h: &Harness, id: &str) {
 }
 
 /// An incoming call with its offer, ringing.
-async fn ring(h: &Harness, f: &Fake, id: &str, kind: CallKind) {
+pub(super) async fn ring(h: &Harness, f: &Fake, id: &str, kind: CallKind) {
     call_event(f, CallEvent::Incoming(incoming(id, kind)));
     until_ok("ringing", || state_of(h) == Some(CallState::Ringing)).await;
     call_event(
@@ -122,7 +122,7 @@ async fn ring(h: &Harness, f: &Fake, id: &str, kind: CallKind) {
 }
 
 /// Waits until the actor and the pumps had time to do their work: a few ticks.
-async fn settle() {
+pub(super) async fn settle() {
     tokio::time::sleep(Duration::from_millis(120)).await;
 }
 

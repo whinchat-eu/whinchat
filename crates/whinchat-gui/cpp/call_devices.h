@@ -15,6 +15,7 @@
 
 class QAudioSink;
 class QCamera;
+class QScreenCapture;
 class QImage;
 class QIODevice;
 class QMediaCaptureSession;
@@ -80,5 +81,41 @@ private:
     bool failed_ = false;
 };
 
+// Whether a screen can be shared here at all: only in a Wayland session, where Qt asks the
+// desktop's portal (xdg-desktop-portal ScreenCast, PipeWire) and the portal asks the person.
+// Any other platform (X11: Qt would read the whole root window unasked; offscreen) says no.
+bool screen_share_supported();
+
+// A shared screen: starting it makes the portal show its own dialog, in which the person picks a
+// monitor or a window every time (no choice is remembered); pictures come only after that. The
+// newest picture as RGBA, at most 1280x720 (bigger ones are scaled down).
+class ScreenIn {
+public:
+    ScreenIn();
+    ~ScreenIn();
+    // Starts the request. 0 asked, 1 not supported here (nothing was started), 2 cannot start.
+    int begin();
+    // 0 the dialog is open, 1 pictures flow, 2 the request ended before any picture (the dialog
+    // was closed or the portal said no), 3 the stream broke or ended after pictures flowed.
+    int state() const;
+    bool take();
+    int width() const;
+    int height() const;
+    rust::Slice<const uint8_t> rgba() const;
+    int stride() const;
+    // Stops the capture and the portal session at once.
+    void end();
+
+private:
+    std::unique_ptr<QScreenCapture> capture_;
+    std::unique_ptr<QMediaCaptureSession> session_;
+    std::unique_ptr<QVideoSink> sink_;
+    std::unique_ptr<QImage> latest_;
+    std::unique_ptr<QImage> taken_;
+    bool fresh_ = false;
+    int state_ = 0;
+};
+
+std::unique_ptr<ScreenIn> new_screen_in();
 std::unique_ptr<AudioLive> new_audio_live();
 std::unique_ptr<CamIn> new_cam_in();

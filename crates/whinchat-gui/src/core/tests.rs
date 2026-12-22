@@ -50,6 +50,7 @@ mod process;
 mod quick;
 mod rules;
 mod sched;
+mod screen;
 mod searchwho;
 mod settingsage;
 mod settingsio;

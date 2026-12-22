@@ -32,8 +32,11 @@ pub mod qobject {
         include!("call_devices.h");
         type AudioLive;
         type CamIn;
+        type ScreenIn;
         fn new_audio_live() -> UniquePtr<AudioLive>;
         fn new_cam_in() -> UniquePtr<CamIn>;
+        fn new_screen_in() -> UniquePtr<ScreenIn>;
+        fn screen_share_supported() -> bool;
         fn call_device_list(kind: i32) -> Vec<String>;
         fn call_device_revision() -> u64;
 
@@ -52,6 +55,15 @@ pub mod qobject {
         fn rgba(self: &CamIn) -> &[u8];
         fn failed(self: &CamIn) -> bool;
         fn end(self: Pin<&mut CamIn>);
+
+        fn begin(self: Pin<&mut ScreenIn>) -> i32;
+        fn state(self: &ScreenIn) -> i32;
+        fn take(self: Pin<&mut ScreenIn>) -> bool;
+        fn width(self: &ScreenIn) -> i32;
+        fn height(self: &ScreenIn) -> i32;
+        fn stride(self: &ScreenIn) -> i32;
+        fn rgba(self: &ScreenIn) -> &[u8];
+        fn end(self: Pin<&mut ScreenIn>);
     }
 
     extern "RustQt" {
@@ -186,6 +198,7 @@ use cxx_qt_lib::QString;
 use crate::core::devices::convert::{Resampler, bmp, device_picture, shrink_i420};
 use crate::core::devices::host::{DeviceHost, Failure};
 use crate::core::devices::prefs::{ptt_key_code, ptt_key_name};
+use crate::core::devices::screen::{LinkState, PortalScreen, ScreenLink};
 use crate::core::devices::{
     AudioCapture, AudioPlayback, DeviceError, DeviceFactory, DeviceInfo, DeviceKind, MAX_DEVICES,
     ScreenCapture, VideoCapture, VideoFrame, valid_id,
@@ -203,11 +216,14 @@ const BUF_MAX: usize = 96_000;
 /// The meeting point of the Qt devices (on the Qt thread) and their proxies (in the host's
 /// threads). The proxies write what they *want*; the Qt thread makes it so.
 struct Shared {
-    /// The id each slot should be open with (microphone, speaker, camera); `None`: closed.
-    desired: Mutex<[Option<String>; 3]>,
+    /// The id each slot should be open with (microphone, speaker, camera, screen); `None`: closed.
+    desired: Mutex<[Option<String>; 4]>,
     mic: Mutex<VecDeque<i16>>,
     speaker: Mutex<VecDeque<i16>>,
     camera: Mutex<Option<VideoFrame>>,
+    /// The shared screen: the newest picture, and where the portal request stands.
+    screen: Mutex<Option<VideoFrame>>,
+    screen_link: Mutex<LinkState>,
     errors: Mutex<[Option<DeviceError>; 3]>,
     lists: Mutex<[Vec<DeviceInfo>; 3]>,
     revision: AtomicU64,
@@ -223,10 +239,12 @@ static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 fn shared() -> &'static Arc<Shared> {
     SHARED.get_or_init(|| {
         Arc::new(Shared {
-            desired: Mutex::new([None, None, None]),
+            desired: Mutex::new([None, None, None, None]),
             mic: Mutex::new(VecDeque::new()),
             speaker: Mutex::new(VecDeque::new()),
             camera: Mutex::new(None),
+            screen: Mutex::new(None),
+            screen_link: Mutex::new(LinkState::Failed),
             errors: Mutex::new([None, None, None]),
             lists: Mutex::new([Vec::new(), Vec::new(), Vec::new()]),
             revision: AtomicU64::new(1),
@@ -272,6 +290,7 @@ impl Shared {
 const SLOT_MIC: usize = 0;
 const SLOT_SPK: usize = 1;
 const SLOT_CAM: usize = 2;
+const SLOT_SCR: usize = 3;
 
 /// The microphone as the host sees it: a request to the Qt thread and a buffer.
 struct QtMic {
@@ -392,23 +411,36 @@ impl Drop for QtCamera {
     }
 }
 
-/// Screen sharing is not part of this stage: the real screen does not exist yet, so a request
-/// says "none" and nothing is opened.
-struct NoScreen;
+/// The portal and its stream, as the host sees them: a request to the Qt thread (which runs Qt's
+/// screen capture: the portal's dialog, then PipeWire) and what it reports back. Nothing is asked
+/// of the portal before `start`, and `stop` ends the session on the Qt thread at once.
+struct QtScreenLink {
+    shared: Arc<Shared>,
+}
 
-impl ScreenCapture for NoScreen {
-    fn open(&mut self) -> Result<(), DeviceError> {
-        Err(DeviceError::NoDevice)
+impl ScreenLink for QtScreenLink {
+    fn available(&self) -> bool {
+        lock(&self.shared.thread).is_some() && qobject::screen_share_supported()
     }
 
-    fn read(&mut self) -> Option<VideoFrame> {
-        None
+    fn start(&mut self) {
+        *lock(&self.shared.screen) = None;
+        *lock(&self.shared.screen_link) = LinkState::Asking;
+        self.shared.set_desired(SLOT_SCR, Some(String::new()));
     }
 
-    fn close(&mut self) {}
+    fn state(&self) -> LinkState {
+        *lock(&self.shared.screen_link)
+    }
 
-    fn is_open(&self) -> bool {
-        false
+    fn take(&mut self) -> Option<VideoFrame> {
+        lock(&self.shared.screen).take()
+    }
+
+    fn stop(&mut self) {
+        self.shared.set_desired(SLOT_SCR, None);
+        *lock(&self.shared.screen) = None;
+        *lock(&self.shared.screen_link) = LinkState::Failed;
     }
 }
 
@@ -436,7 +468,9 @@ impl DeviceFactory for QtFactory {
     }
 
     fn screen_capture(&self) -> Box<dyn ScreenCapture> {
-        Box::new(NoScreen)
+        Box::new(PortalScreen::new(QtScreenLink {
+            shared: self.shared.clone(),
+        }))
     }
 
     fn list(&self, kind: DeviceKind) -> Vec<DeviceInfo> {
@@ -530,6 +564,7 @@ pub struct CallDevicesRust {
     spk_pending: Vec<i16>,
     cam: Option<UniquePtr<qobject::CamIn>>,
     cam_id: String,
+    scr: Option<UniquePtr<qobject::ScreenIn>>,
     seen_hotplug: u64,
     last_local: usize,
     last_remote: usize,
@@ -751,6 +786,7 @@ impl qobject::CallDevices {
                 }
             }
         }
+        self.as_mut().sync_screen();
         // Camera.
         match &want[SLOT_CAM] {
             None => {
@@ -776,6 +812,24 @@ impl qobject::CallDevices {
                         me.cam = Some(dev);
                     }
                 }
+            }
+        }
+    }
+
+    /// Starts or ends the portal request (Qt thread).
+    fn sync_screen(mut self: Pin<&mut Self>) {
+        let sh = shared().clone();
+        let want = lock(&sh.desired)[SLOT_SCR].is_some();
+        if !want {
+            if let Some(mut d) = self.as_mut().rust_mut().scr.take() {
+                d.pin_mut().end();
+            }
+        } else if self.rust().scr.is_none() {
+            let mut dev = qobject::new_screen_in();
+            if dev.pin_mut().begin() == 0 {
+                self.as_mut().rust_mut().scr = Some(dev);
+            } else {
+                *lock(&sh.screen_link) = LinkState::Failed;
             }
         }
     }
@@ -825,6 +879,23 @@ impl qobject::CallDevices {
             }
             if spk.failed() {
                 lock(&sh.errors)[SLOT_SPK] = Some(DeviceError::Failed);
+            }
+        }
+        if let Some(scr) = &mut me.scr {
+            *lock(&sh.screen_link) = match scr.state() {
+                0 => LinkState::Asking,
+                1 => LinkState::Live,
+                2 => LinkState::Cancelled,
+                _ => LinkState::Failed,
+            };
+            if scr.pin_mut().take() {
+                let (w, h, stride) = (scr.width(), scr.height(), scr.stride());
+                if let (Ok(w), Ok(h), Ok(stride)) =
+                    (u32::try_from(w), u32::try_from(h), usize::try_from(stride))
+                    && let Ok(f) = device_picture(w, h, stride, scr.rgba(), 1280, 720)
+                {
+                    *lock(&sh.screen) = Some(f);
+                }
             }
         }
         if let Some(cam) = &mut me.cam {
@@ -1088,7 +1159,8 @@ mod tests {
         assert!(!mic.is_open());
         let mut cam = f.video_capture();
         assert_eq!(cam.open("x"), Err(DeviceError::NoDevice));
-        assert_eq!(f.screen_capture().open(), Err(DeviceError::NoDevice));
+        // The real screen refuses without the Qt object, and asks the portal for nothing.
+        assert_eq!(f.screen_capture().open(), Err(DeviceError::Refused));
         assert!(f.is_real());
         assert!(!shared().any_desired());
     }

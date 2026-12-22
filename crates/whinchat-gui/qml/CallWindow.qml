@@ -31,6 +31,9 @@ ApplicationWindow {
     readonly property bool videoCall: row !== null && row.kind === "video"
     readonly property bool canVideo: caps.callVideo === true && rules.videoAllowed !== false
     readonly property bool canShare: caps.callScreenShare === true && rules.screenShareAllowed === true && row !== null && row.state === "active"
+    // Shared (pictures flow) or asked (the system's dialog is open): in both the banner stays.
+    readonly property bool sharing: row !== null && row.sharing === true
+    readonly property bool sharingAsking: row !== null && row.sharingAsking === true
     readonly property var peers: row ? CallUtil.tiles(row) : []
     readonly property string peerName: row ? row.peer : ""
     property bool mini: false
@@ -149,15 +152,16 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Never hidden while the screen is shared.
+            // Never hidden, never dismissable while the screen is shared (or asked for): it goes
+            // only with the share. The stop button is always on it, also in the small window.
             Rectangle {
                 objectName: "sharingBanner"
-                visible: root.row !== null && root.row.sharing === true && !root.over
+                visible: (root.sharing || root.sharingAsking) && !root.over
                 Layout.fillWidth: true
                 implicitHeight: bannerRow.implicitHeight + 2 * Theme.s2
                 color: Theme.warnBg
                 Accessible.role: Accessible.AlertMessage
-                Accessible.name: App.tr("call-sharing-banner", App.revision)
+                Accessible.name: root.sharing ? App.tr("call-sharing-banner", App.revision) : App.tr("call-sharing-asking", App.revision)
                 RowLayout {
                     id: bannerRow
                     anchors.fill: parent
@@ -171,17 +175,32 @@ ApplicationWindow {
                         color: Theme.warn
                     }
                     Txt {
-                        text: App.tr("call-sharing-banner", App.revision)
+                        objectName: "sharingText"
+                        text: root.sharing ? App.tr("call-sharing-banner", App.revision) : App.tr("call-sharing-asking", App.revision)
                         font.bold: true
                         color: Theme.warn
+                        wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
                     AppButton {
                         objectName: "sharingStop"
-                        text: App.tr("call-sharing-stop", App.revision)
+                        text: root.sharing ? App.tr("call-sharing-stop", App.revision) : App.tr("call-sharing-cancel", App.revision)
                         onClicked: Calls.setScreenShare(root.account, root.callId, false)
                     }
                 }
+            }
+
+            // Why a share did not start or ended (refused, dialog closed, stream ended).
+            Txt {
+                objectName: "screenNote"
+                visible: root.row !== null && !root.over && !root.sharing && !root.sharingAsking && (root.row.screenNote || "") !== ""
+                text: root.row && root.row.screenNote ? App.tr(root.row.screenNote, App.revision) : ""
+                wrapMode: Text.WordWrap
+                color: Theme.muted
+                Layout.fillWidth: true
+                Layout.margins: Theme.s2
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
             }
 
             // The small window: name, time, the protection and the three controls that matter.
@@ -445,11 +464,11 @@ ApplicationWindow {
                     }
                     CallButton {
                         objectName: "shareButton"
-                        visible: !root.over && root.canShare
+                        visible: !root.over && (root.canShare || root.sharing || root.sharingAsking)
                         glyph: "monitor-arrow-up"
-                        tip: App.tr(root.row && root.row.sharing ? "call-share-stop" : "call-share-start", App.revision)
-                        active: root.row !== null && root.row.sharing === true
-                        onClicked: Calls.setScreenShare(root.account, root.callId, !(root.row && root.row.sharing))
+                        tip: App.tr(root.sharing || root.sharingAsking ? "call-share-stop" : "call-share-start", App.revision)
+                        active: root.sharing || root.sharingAsking
+                        onClicked: Calls.setScreenShare(root.account, root.callId, !(root.sharing || root.sharingAsking))
                     }
                     CallButton {
                         objectName: "layoutButton"

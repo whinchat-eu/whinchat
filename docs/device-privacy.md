@@ -100,7 +100,7 @@ uses Qt Multimedia. Which one is decided in `main.rs`, never by a setting.
 
 ## Not done here
 
-* **Screen sharing**: the `ScreenCapture` trait and a synthetic screen exist and the host handles
-  them like the others; the real screen (portal, PipeWire) is a later stage.
+* **Sending the screen**: the capture is built (`docs/screen-sharing.md`: the portal's dialog, the
+  notice, closing on lock) but the media engine has no video yet, so no real backend offers it.
 * A recording feature, a global push-to-talk key, a speaker test tone.
 * Release of the microphone while muted (the microphone stays open for the length of a call).

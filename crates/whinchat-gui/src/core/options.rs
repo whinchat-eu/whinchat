@@ -117,6 +117,7 @@ pub const VIEWS: &[&str] = &[
     // Calls (docs/calls.md): the ring of a demo call, a running demo call, the call list.
     "callRinging",
     "callActive",
+    "callSharing",
     "callList",
     "keys",
     "keysVerify",

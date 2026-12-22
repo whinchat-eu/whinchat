@@ -37,7 +37,11 @@ and the settings page says "set by your organisation".
   see your address. Nothing is shown while that is not yet known.
 * **Sharing your screen.** While you share, a banner "You are sharing your screen" with a *Stop*
   button stays in the call window, also in the small window. It cannot be hidden. The program
-  asks the desktop what to share; the program never picks a screen on its own.
+  asks the desktop what to share; the program never picks a screen on its own. The banner follows
+  the real state: while the system's dialog is open it says nothing is shared yet (with *Cancel*),
+  and "You are sharing your screen" only when pictures flow. The main window has the same strip
+  and the tray tooltip says it too. No real backend can send the picture yet (the engine has no
+  video); see `docs/screen-sharing.md`.
 * **Why a call ended.** The window says it in words: hung up, declined, busy, not answered, no
   network path, blocked by the proxy or host rules, blocked by the privacy setting "Hide my IP
   address", not allowed by your organisation, the device went away, or a failure of signalling,

@@ -261,6 +261,7 @@ impl Inner {
         let now = self.notify.clock.now_ms();
         let paused = lock(&self.notify.notifier).paused_until(now).is_some();
         let focus = self.focus_for_tray();
+        let sharing = self.screen_shared();
         let state = self.read(|s| {
             let unread = s.unread_total();
             let tr = |key: &str| s.tr(key, None);
@@ -270,7 +271,10 @@ impl Inner {
                 focus,
                 labels: TrayLabels {
                     title: tr("tray-tooltip"),
-                    tooltip: if unread == 0 {
+                    tooltip: if sharing {
+                        // Never hidden: the tray says it too while the screen is shared.
+                        tr("tray-tooltip-sharing")
+                    } else if unread == 0 {
                         tr("tray-tooltip")
                     } else {
                         s.tr("tray-tooltip-unread", Some(&format!("{{\"n\": {unread}}}")))

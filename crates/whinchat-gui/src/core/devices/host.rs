@@ -25,7 +25,7 @@ use super::convert::{Framer, level, pcm_from_bytes, pcm_to_bytes};
 use super::prefs::DevicePrefs;
 use super::{
     AudioCapture, AudioPlayback, DeviceError, DeviceFactory, DeviceInfo, DeviceKind, FRAME_SAMPLES,
-    ScreenCapture, Slot, VideoCapture, VideoFrame,
+    ScreenCapture, ScreenState, Slot, VideoCapture, VideoFrame,
 };
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -314,6 +314,8 @@ impl State {
             && !self.screen.is_open()
             && let Err(error) = self.screen.open()
         {
+            // A refused or failed share is not tried again by itself: the person asks again.
+            self.calls.iter_mut().for_each(|c| c.screen = false);
             failures.push(Failure {
                 slot: Slot::Screen,
                 error,
@@ -404,6 +406,22 @@ impl DeviceHost {
     #[must_use]
     pub fn open_devices(&self) -> OpenDevices {
         lock(&self.st).open_now()
+    }
+
+    /// Where the screen stands: closed, waiting for the person in the system's dialog, or live.
+    #[must_use]
+    pub fn screen_state(&self) -> ScreenState {
+        lock(&self.st).screen.state()
+    }
+
+    /// Closes the screen at once (the share was stopped by a rule); the calls stay.
+    pub fn stop_screen(&self) {
+        {
+            let mut st = lock(&self.st);
+            st.calls.iter_mut().for_each(|c| c.screen = false);
+            st.screen.close();
+        }
+        self.changed();
     }
 
     /// Panics unless every device is closed (for tests of the privacy rule).
@@ -533,6 +551,8 @@ impl DeviceHost {
         if st.screen.is_open() {
             if let Some(error) = st.screen.failed() {
                 st.screen.close();
+                // Not opened again by a later reconcile: the person asks again.
+                st.calls.iter_mut().for_each(|c| c.screen = false);
                 out.failures.push(Failure {
                     slot: Slot::Screen,
                     error,

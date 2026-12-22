@@ -376,11 +376,22 @@ pub struct Record {
     pub rtt_ms: Option<u32>,
     /// The rules for notifications held the ring back: no window, no sound.
     pub silent: bool,
-    /// The person shares the screen in this call.
+    /// The screen is shared in this call: the person chose in the system's dialog and pictures
+    /// flow. Set only from what the screen device reports, never from the request alone.
     pub sharing: bool,
+    /// The person asked to share and the system's dialog has not been answered yet.
+    pub share_asking: bool,
+    /// The text key of why the last request did not start or ended (`""`: nothing to say).
+    pub screen_note: &'static str,
 }
 
 impl Record {
+    /// The person wants the screen shared (asked, or live): the device host keeps it open.
+    #[must_use]
+    pub fn wants_screen(&self) -> bool {
+        self.sharing || self.share_asking
+    }
+
     /// Whether the peer sees this device's address: a relay-only call never does, otherwise the
     /// path the media process reports.
     #[must_use]
@@ -455,6 +466,8 @@ impl CallBook {
             rtt_ms: None,
             silent: false,
             sharing: false,
+            share_asking: false,
+            screen_note: "",
             info,
         });
         Ok(())
@@ -651,7 +664,12 @@ pub struct CallRow {
     pub rtt_ms: Option<u32>,
     /// The rules for notifications held the ring back (no window, no sound).
     pub silent: bool,
+    /// The screen is shared (live).
     pub sharing: bool,
+    /// Waiting for the person's choice in the system's dialog.
+    pub share_asking: bool,
+    /// Text key of why sharing did not start or stopped (`""`: none).
+    pub screen_note: &'static str,
 }
 
 /// What the organisation's policy and the person's choices say about calls.
@@ -715,6 +733,8 @@ impl From<&Record> for CallRow {
             rtt_ms: r.rtt_ms,
             silent: r.silent,
             sharing: r.sharing,
+            share_asking: r.share_asking,
+            screen_note: r.screen_note,
         }
     }
 }

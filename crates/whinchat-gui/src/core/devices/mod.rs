@@ -20,6 +20,7 @@ pub mod audioproc;
 pub mod convert;
 pub mod host;
 pub mod prefs;
+pub mod screen;
 pub mod synthetic;
 
 pub use host::{ActiveCall, DeviceHost, Failure, Target};
@@ -92,6 +93,10 @@ pub enum DeviceError {
     Failed,
     /// The lock or the panic lock is on: nothing opens.
     Locked,
+    /// This session cannot share the screen safely (no Wayland session, so no portal that asks).
+    Refused,
+    /// The person closed the system's dialog without choosing a screen or a window.
+    Cancelled,
 }
 
 impl DeviceError {
@@ -102,6 +107,8 @@ impl DeviceError {
             Self::NoDevice => "calldev-error-none",
             Self::Failed => "calldev-error-failed",
             Self::Locked => "calldev-error-locked",
+            Self::Refused => "call-screen-refused",
+            Self::Cancelled => "call-screen-cancelled",
         }
     }
 }
@@ -180,10 +187,31 @@ pub trait VideoCapture: Send {
     fn is_open(&self) -> bool;
 }
 
-/// The screen (a window or a monitor the person picks in the system's own dialog). The real one
-/// belongs to screen sharing, which is not part of this stage: only the synthetic one exists.
+/// Where a screen capture stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenState {
+    Closed,
+    /// Asked for; the system's dialog is open and the person has not chosen yet. No picture is
+    /// taken, nothing is shared.
+    Asking,
+    /// The person chose; pictures flow.
+    Live,
+}
+
+/// The screen (a window or a monitor the person picks in the system's own dialog, each time).
+/// The real one is [`screen::PortalScreen`] (see `docs/screen-sharing.md`); the synthetic one is
+/// live at once.
 pub trait ScreenCapture: Send {
+    /// Starts the request. A real screen answers `Err(DeviceError::Refused)` where it cannot ask
+    /// the person; it is `Asking` until the person chose, and then reads pictures.
     fn open(&mut self) -> Result<(), DeviceError>;
+    fn state(&self) -> ScreenState {
+        if self.is_open() {
+            ScreenState::Live
+        } else {
+            ScreenState::Closed
+        }
+    }
     fn read(&mut self) -> Option<VideoFrame>;
     fn failed(&self) -> Option<DeviceError> {
         None
