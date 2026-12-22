@@ -295,14 +295,13 @@ impl Backend for TalkBackend {
         Box::pin(async move {
             whinchat_protocol::paging::check_cursor(cursor)?;
             self.inner.session_for(account).await?;
-            let all = match self.pages.kept(account, cursor) {
-                Some(all) => all,
-                None => {
-                    let _ = self.inner.talk_caps().await;
-                    let all = self.inner.all_conversations().await?;
-                    self.pages.keep(account, &all);
-                    all
-                }
+            let all = if let Some(all) = self.pages.kept(account, cursor) {
+                all
+            } else {
+                let _ = self.inner.talk_caps().await;
+                let all = self.inner.all_conversations().await?;
+                self.pages.keep(account, &all);
+                all
             };
             whinchat_protocol::page_of(all, cursor, limit)
         })

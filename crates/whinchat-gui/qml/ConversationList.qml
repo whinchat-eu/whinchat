@@ -16,8 +16,13 @@ Item {
     // The conversations marked "reply later": {conversationKey: "set" | "due"}.
     readonly property var laterMarks: Util.parseObject(Quick.marksJson) || ({})
 
-    // The rows that pass the filter, in list order (key, accountId, convId, unread, muted).
-    property var shownRows: []
+    // The rows that pass the filter, in list order (key, accountId, convId, unread, muted), built
+    // when a key needs them (`shownRows()`), not on every change of the model: reading thousands
+    // of rows back from the model takes long.
+    property var shownCache: []
+    property bool shownDirty: true
+    // The last filter pass had a filter: clearing it must put every row back.
+    property bool filtered: false
     // The conversation in the second pane of the split view, if any.
     readonly property string secondKey: {
         const o = Util.parseObject(App.second)
@@ -47,6 +52,7 @@ Item {
         return i >= 0 && i < rows.items.count ? rows.items.get(i).model.title : ""
     }
     function pick(i) {
+        const shownRows = root.shownRows()
         if (i < 0 || i >= shownRows.length)
             return false
         view.currentIndex = i
@@ -55,12 +61,14 @@ Item {
     }
     // Alt+Up and Alt+Down: the conversation above or below the selected one.
     function step(delta) {
+        const shownRows = root.shownRows()
         const at = shownRows.findIndex(r => r.key === App.currentKey)
         return pick(at < 0 ? (delta > 0 ? 0 : shownRows.length - 1) : at + delta)
     }
     // Ctrl+Shift+U: the next conversation with unread messages (muted ones do not count),
     // after the selected one, then from the top.
     function nextUnread() {
+        const shownRows = root.shownRows()
         const n = shownRows.length
         const at = shownRows.findIndex(r => r.key === App.currentKey)
         for (let k = 1; k <= n; k++) {
@@ -72,6 +80,7 @@ Item {
     }
     // The row for "Open in split view" by key: the highlighted one, else the first that is not open.
     function splitCandidate() {
+        const shownRows = root.shownRows()
         const cur = view.currentIndex >= 0 ? shownRows[view.currentIndex] : null
         if (cur && cur.key !== App.currentKey && cur.key !== secondKey)
             return cur
@@ -83,17 +92,32 @@ Item {
             || row.accountName.toLowerCase().includes(f)
     }
     function refilter() {
-        const out = []
+        shownDirty = true
+        const on = filter.trim() !== ""
+        // Without a filter every row is in the group already (new rows join by default).
+        if (!on && !filtered)
+            return
         for (let i = 0; i < rows.items.count; i++) {
             const it = rows.items.get(i)
-            it.inShown = matches(it.model, filter)
-            if (it.inShown) {
-                const m = it.model
+            // Only a change is written: every write moves the item between the groups.
+            const want = matches(it.model, filter)
+            if (it.inShown !== want)
+                it.inShown = want
+        }
+        filtered = on
+    }
+    function shownRows() {
+        if (shownDirty) {
+            const out = []
+            for (let i = 0; i < shownGroup.count; i++) {
+                const m = shownGroup.get(i).model
                 out.push({ key: m.key, accountId: m.accountId, convId: m.convId, unread: m.unread, muted: m.muted,
                           markedUnread: m.markedUnread === true })
             }
+            shownCache = out
+            shownDirty = false
         }
-        shownRows = out
+        return shownCache
     }
     onFilterChanged: refilter()
 
@@ -108,6 +132,7 @@ Item {
         model: ConversationsModel
         filterOnGroup: "shown"
         groups: DelegateModelGroup {
+            id: shownGroup
             name: "shown"
             includeByDefault: true
         }
