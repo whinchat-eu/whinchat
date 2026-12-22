@@ -15,9 +15,10 @@ use whinchat_backend_matrix::MatrixBackend;
 use whinchat_backend_matrix::test_support::{TestFactory, backend};
 use whinchat_protocol::{
     AccountId, AccountKind, AttachmentSource, AttachmentUpload, Backend, BackendFactory, BoxStream,
-    ConnectionState, Conversation, ConversationId, ConversationKind, ErrorKind, Event, Mention,
-    MuteSetting, OutgoingMessage, Presence, PrivacySettings, ReactionAction, SecurityPolicy,
-    SignInMethod, Verification, VerificationState, option,
+    CallEvent, CallId, CallKind, CallSecurity, CallSignal, ConnectionState, Conversation,
+    ConversationId, ConversationKind, ErrorKind, Event, Mention, MuteSetting, OutgoingMessage,
+    Presence, PrivacySettings, ReactionAction, RemoteEvent, SecurityPolicy, SignInMethod,
+    Verification, VerificationState, option,
 };
 
 struct Instance {
@@ -1533,5 +1534,253 @@ async fn single_sign_on_trades_a_login_token() {
             .unwrap_err()
             .kind(),
         ErrorKind::SignInDeclined
+    );
+}
+
+// ---- calls --------------------------------------------------------------------
+
+const SDP_OFFER: &str = "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n";
+const SDP_ANSWER: &str = "v=0\r\no=- 2 2 IN IP4 192.0.2.2\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\n";
+const CANDIDATE: &str = "candidate:1 1 udp 2130706431 192.0.2.7 50000 typ host";
+
+fn call_event(f: impl Fn(&CallEvent) -> bool) -> impl FnMut(&Event) -> bool {
+    move |e| matches!(e, Event::Call(c) if f(c))
+}
+
+fn signal_is(call: &CallId, want: CallSignal) -> impl FnMut(&Event) -> bool {
+    let call = call.clone();
+    call_event(
+        move |c| matches!(c, CallEvent::Signal { call: k, signal, .. } if *k == call && *signal == want),
+    )
+}
+
+fn remote_is(call: &CallId, want: RemoteEvent) -> impl FnMut(&Event) -> bool {
+    let call = call.clone();
+    call_event(
+        move |c| matches!(c, CallEvent::Remote { call: k, event } if *k == call && *event == want),
+    )
+}
+
+/// A new private room of two (a call invitation is refused in a public room): `a`'s second
+/// session creates it, the second person joins.
+async fn room_of_two(i: &Instance, a: &str, b: &MatrixBackend, bme: &AccountId) -> ConversationId {
+    let http = raw_http(i);
+    let token = raw_login(i, &http, a).await;
+    let made: serde_json::Value = http
+        .post(format!("{}/_matrix/client/v3/createRoom", i.url))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({
+            "name": unique("Call room"), "preset": "private_chat", "invite": [bme.0],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let conv = ConversationId(made["room_id"].as_str().expect("a room").to_string());
+    b.join_space_room(bme, &conv, &["localhost".to_string()])
+        .await
+        .unwrap();
+    conv
+}
+
+/// An invitation, ring, answer, candidates both ways and a hangup between two people.
+async fn call_exchange(
+    a: &MatrixBackend,
+    ame: &AccountId,
+    b: &MatrixBackend,
+    bme: &AccountId,
+    conv: &ConversationId,
+) {
+    let mut sa = stream(a, ame).await;
+    let mut sb = stream(b, bme).await;
+    // The server hands out no TURN here; that is an empty list, not an error.
+    assert!(a.call_ice_servers(ame).await.unwrap().len() <= 1);
+    // Video is not offered.
+    assert_eq!(
+        a.start_call(ame, conv, CallKind::Video)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unsupported
+    );
+
+    let info = a.start_call(ame, conv, CallKind::Audio).await.unwrap();
+    assert_eq!(info.security, CallSecurity::TransportOnly);
+    // A second call in the same chat is refused.
+    assert!(a.start_call(ame, conv, CallKind::Audio).await.is_err());
+    a.send_call_signal(ame, &info.id, "", &CallSignal::Offer(SDP_OFFER.into()))
+        .await
+        .unwrap();
+
+    let Event::Call(CallEvent::Incoming(ring)) =
+        wait_for(&mut sb, call_event(|c| matches!(c, CallEvent::Incoming(_)))).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(ring.id, info.id);
+    assert_eq!(ring.conversation, *conv);
+    assert_eq!(ring.kind, CallKind::Audio);
+    assert!(!ring.peer.is_empty());
+    wait_for(
+        &mut sb,
+        signal_is(&ring.id, CallSignal::Offer(SDP_OFFER.into())),
+    )
+    .await;
+
+    // Bob answers: the answer, then his candidates.
+    b.accept_call(bme, &ring.id, CallKind::Audio).await.unwrap();
+    b.send_call_signal(bme, &ring.id, "", &CallSignal::Answer(SDP_ANSWER.into()))
+        .await
+        .unwrap();
+    b.send_call_signal(bme, &ring.id, "", &CallSignal::Candidate(CANDIDATE.into()))
+        .await
+        .unwrap();
+    b.send_call_signal(bme, &ring.id, "", &CallSignal::EndOfCandidates)
+        .await
+        .unwrap();
+    wait_for(&mut sa, remote_is(&info.id, RemoteEvent::Accepted)).await;
+    wait_for(
+        &mut sa,
+        signal_is(&info.id, CallSignal::Answer(SDP_ANSWER.into())),
+    )
+    .await;
+    wait_for(
+        &mut sa,
+        signal_is(&info.id, CallSignal::Candidate(CANDIDATE.into())),
+    )
+    .await;
+    wait_for(&mut sa, signal_is(&info.id, CallSignal::EndOfCandidates)).await;
+
+    // Alice's candidates (collected, sent after a short wait) reach bob.
+    a.send_call_signal(ame, &info.id, "", &CallSignal::Candidate(CANDIDATE.into()))
+        .await
+        .unwrap();
+    a.send_call_signal(ame, &info.id, "", &CallSignal::EndOfCandidates)
+        .await
+        .unwrap();
+    wait_for(
+        &mut sb,
+        signal_is(&ring.id, CallSignal::Candidate(CANDIDATE.into())),
+    )
+    .await;
+    wait_for(&mut sb, signal_is(&ring.id, CallSignal::EndOfCandidates)).await;
+
+    // Bob hangs up; alice learns it. A second hangup of a finished call is no error.
+    b.hangup(bme, &ring.id).await.unwrap();
+    wait_for(&mut sa, remote_is(&info.id, RemoteEvent::Hangup)).await;
+    a.hangup(ame, &info.id).await.unwrap();
+    b.hangup(bme, &ring.id).await.unwrap();
+
+    // The next call in the same chat starts clean and is declined.
+    let again = a.start_call(ame, conv, CallKind::Audio).await.unwrap();
+    a.send_call_signal(ame, &again.id, "", &CallSignal::Offer(SDP_OFFER.into()))
+        .await
+        .unwrap();
+    wait_for(
+        &mut sb,
+        call_event(|c| matches!(c, CallEvent::Incoming(i) if i.id == again.id)),
+    )
+    .await;
+    b.decline_call(bme, &again.id).await.unwrap();
+    wait_for(&mut sa, remote_is(&again.id, RemoteEvent::Declined)).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn a_call_is_set_up_and_ended_through_the_homeserver() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let conv = room_of_two(&i, "alice", &b, &bme).await;
+    call_exchange(&a, &ame, &b, &bme, &conv).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn a_call_in_an_encrypted_room_signals_through_encrypted_events() {
+    let i = instance!();
+    let (a, ame) = i.login("carol").await;
+    let (b, bme) = i.login("dave").await;
+    let conv = room(&a, &ame, "Demo Secret").await;
+    assert!(
+        a.security(&ame, Some(&conv))
+            .await
+            .unwrap()
+            .end_to_end
+            .enabled
+    );
+    call_exchange(&a, &ame, &b, &bme, &conv).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn two_calls_at_once_are_a_glare_and_the_smaller_user_id_wins() {
+    let i = instance!();
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let conv = room_of_two(&i, "alice", &b, &bme).await;
+    let mut sa = stream(&a, &ame).await;
+    let mut sb = stream(&b, &bme).await;
+    let ours = a.start_call(&ame, &conv, CallKind::Audio).await.unwrap();
+    let theirs = b.start_call(&bme, &conv, CallKind::Audio).await.unwrap();
+    let offer = CallSignal::Offer(SDP_OFFER.into());
+    // (Bob's offer may find his call already given up when alice's invitation arrived first.)
+    let (ra, rb) = tokio::join!(
+        a.send_call_signal(&ame, &ours.id, "", &offer),
+        b.send_call_signal(&bme, &theirs.id, "", &offer)
+    );
+    ra.unwrap();
+    let _ = rb;
+    // Bob (the larger id) gives up his call and is asked about alice's.
+    wait_for(&mut sb, remote_is(&theirs.id, RemoteEvent::Hangup)).await;
+    wait_for(
+        &mut sb,
+        call_event(|c| matches!(c, CallEvent::Incoming(i) if i.id == ours.id)),
+    )
+    .await;
+    // Alice's call is still hers: bob answers it.
+    b.accept_call(&bme, &ours.id, CallKind::Audio)
+        .await
+        .unwrap();
+    b.send_call_signal(&bme, &ours.id, "", &CallSignal::Answer(SDP_ANSWER.into()))
+        .await
+        .unwrap();
+    wait_for(&mut sa, remote_is(&ours.id, RemoteEvent::Accepted)).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Matrix test instance"]
+async fn only_a_chat_of_two_can_be_called() {
+    let i = instance!();
+    let http = raw_http(&i);
+    let (a, ame) = i.alice().await;
+    let (b, bme) = i.bob().await;
+    let (c, cme) = i.login("carol").await;
+    let token = raw_login(&i, &http, "alice").await;
+    let made: serde_json::Value = http
+        .post(format!("{}/_matrix/client/v3/createRoom", i.url))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({
+            "name": unique("Call room of three"), "preset": "private_chat",
+            "invite": [bme.0, cme.0],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let conv = ConversationId(made["room_id"].as_str().expect("a room").to_string());
+    let via = ["localhost".to_string()];
+    b.join_space_room(&bme, &conv, &via).await.unwrap();
+    c.join_space_room(&cme, &conv, &via).await.unwrap();
+    assert_eq!(
+        a.start_call(&ame, &conv, CallKind::Audio)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unsupported
     );
 }

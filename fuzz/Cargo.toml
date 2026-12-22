@@ -299,6 +299,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "matrix_call_events"
+path = "fuzz_targets/matrix_call_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "matrix_events"
 path = "fuzz_targets/matrix_events.rs"
 test = false
