@@ -129,8 +129,13 @@ encryption, so a message fits the limits of Talk (32 000 characters) and Matterm
   same number. The trust levels are those of [keys-and-trust.md](keys-and-trust.md): *unknown*
   until you compare the number with the other person and mark it *verified*; the level is your
   decision, kept on this computer only. The other side's identity key is pinned per conversation:
-  a session rebuilt with a **different** key starts *unknown* again and the conversation shows that
-  the key changed; a session rebuilt with the same key keeps *verified*.
+  a session rebuilt with a **different** key starts *unknown* again, the old key goes into the
+  conversation's key history and the conversation shows that the key changed; a session rebuilt
+  with the same key keeps its level. The four levels (*unknown*, *seen*, *verified*, *blocked*) are
+  set in the chat bar or in **Keys and trust**, where the MLS keys have a section of their own. A
+  **blocked** key gets no session: blocking ends the running one (the end is sent), starting and
+  accepting are refused, an invitation of that key is dropped (the other side is not told), and the key stays
+  blocked when it comes back after another key.
 - **Never plaintext by accident.** While a session is *Inviting*, *Active* or *Broken*, every send
   in the conversation is encrypted or refused: when the text cannot be encrypted (too long, the
   state not readable, the store locked, out of step) the send fails with the reason and the text

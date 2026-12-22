@@ -18,7 +18,7 @@ QtObject {
     }
     function switchOn(on) { note("switchOn", [on]); view = Object.assign({}, view, { enabled: on }) }
     function act(account, conversation, action) { note("act", [account, conversation, action]) }
-    function setVerified(key, verified) { note("setVerified", [key, verified]) }
+    function setLevel(key, level) { note("setLevel", [key, level]) }
     function checkCode(key, text) { note("checkCode", [key, text]); return codeAnswer }
     function qrJson(key) { return JSON.stringify({ rows: ["1111111", "1000001", "1011101", "1011101", "1011101", "1000001", "1111111"] }) }
     function forgetUnreadable() { note("forgetUnreadable", []) }

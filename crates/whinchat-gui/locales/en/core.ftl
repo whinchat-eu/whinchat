@@ -120,6 +120,7 @@ error-mls-failed = The message could not be encrypted. Nothing was sent.
 error-mls-required = Your organisation requires the encryption; the session cannot be ended.
 error-mls-send = The message of the encrypted session could not be sent. Try again.
 error-mls-not-here = Whinchat encryption works only in one-to-one chats of Nextcloud Talk and Mattermost.
+error-mls-blocked = The other side's key is blocked in Keys and trust: no encrypted chat with it.
 error-mls-files = Files, voice messages and polls are not encrypted by the Whinchat encryption, so none is sent in this conversation.
 mls-row-invitation = Invitation to an end-to-end encrypted chat. Accept or decline it above the message field.
 mls-row-started = The encrypted chat has started.

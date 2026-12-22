@@ -96,6 +96,22 @@ whinchat-key:1?fp=<40 or 64 hex digits>[&uid=<percent-encoded name and address>]
   correctly, no other parameter, nothing after it. Anything else is refused as a whole, not skipped. It
   has the fuzz target `key_import` and a test with hostile input.
 
+## Whinchat-to-Whinchat keys (MLS)
+
+A section of its own lists the MLS identities ([mls.md](mls.md), experimental): this installation's key
+and, per one-to-one chat that had an encrypted chat, the other side's key as a fingerprint (SHA-256 of
+the key, hex in groups of four), its level, a warning when it changed, and the keys it had before with
+the date of the change and the level they had. The levels are the same four:
+
+- *Verified* can be chosen only while the session runs, after comparing its safety number in the chat
+  (the verify dialog of the chat bar marks it, too); taking the mark back sets *seen*.
+- *Blocked* ends the session at once (the other side gets the end), refuses a new one in both
+  directions (an invitation of that key is dropped; the other side is not told), and stays with the key: when the other side
+  comes back later with the same key, it is blocked again.
+- A different key starts as *unknown*, the old one goes into the history (at most ten).
+
+The levels live in the sealed MLS state (`mls-state.bin`), not in the OpenPGP list.
+
 ## Matrix devices
 
 Verifying your own Matrix devices and other people (the emoji comparison, cross-signing) is a

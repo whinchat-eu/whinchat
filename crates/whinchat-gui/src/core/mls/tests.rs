@@ -78,7 +78,7 @@ fn consent_on_both_sides_then_text_both_ways_and_the_lock_level() {
         Some(true)
     );
     assert_eq!(a.check_code(CONV, "nonsense"), None);
-    a.set_verified(CONV, true);
+    assert_eq!(a.set_level(CONV, "verified"), Ok(None));
     assert_eq!(a.active(CONV), Some(true));
 }
 
@@ -128,7 +128,8 @@ fn the_policy_can_forbid_or_require() {
 #[test]
 fn a_key_change_resets_the_verification() {
     let (a, b) = pair();
-    a.set_verified(CONV, true);
+    assert_eq!(a.set_level(CONV, "verified"), Ok(None));
+    let first = a.identities().1[0].1["fingerprint"].clone();
     // B loses everything and starts again with a new identity.
     let b2 = mls(None, None);
     let _ = b;
@@ -139,7 +140,63 @@ fn a_key_change_resets_the_verification() {
     let json = a.conv_json(CONV, true);
     assert_eq!(json["keyChanged"], true);
     assert_eq!(json["verified"], false);
+    assert_eq!(json["level"], "unknown");
     assert_eq!(a.active(CONV), Some(false));
+    // The key manager shows the new key and the old one with the level it had.
+    let (own, ids) = a.identities();
+    assert!(own.is_some());
+    let id = &ids[0].1;
+    assert_ne!(id["fingerprint"], first);
+    assert_eq!(id["history"][0]["fingerprint"], first);
+    assert_eq!(id["history"][0]["level"], "verified");
+}
+
+#[test]
+fn a_blocked_identity_gets_no_session() {
+    let (a, b) = pair();
+    // Verified only after comparing in an active session; unknown names are refused.
+    assert_eq!(a.set_level(CONV, "nonsense"), Err("error-mls-state"));
+    assert_eq!(a.set_level("talk:a1|none", "seen"), Err("error-mls-state"));
+    // Blocking ends the session and gives the end to send.
+    let end = a.set_level(CONV, "blocked").unwrap().unwrap();
+    assert_eq!(a.active(CONV), None);
+    assert_eq!(a.plan(CONV), Plan::Plain);
+    assert_eq!(b.row(CONV, &end, false), Some(Body::Note("ended")));
+    assert_eq!(a.set_level(CONV, "verified"), Err("error-mls-state"));
+    // No new session from this side, and an invitation of the blocked key is declined.
+    assert_eq!(a.start(CONV), Err("error-mls-blocked"));
+    let invite = b.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    assert_eq!(a.conv_json(CONV, true)["phase"], "idle");
+    assert_eq!(a.accept(CONV), Err("error-mls-blocked"));
+    assert_eq!(a.conv_json(CONV, true)["level"], "blocked");
+    // Back to "seen": a new session is possible again.
+    assert_eq!(a.set_level(CONV, "seen"), Ok(None));
+    let _ = b.end(CONV);
+    let invite = a.start(CONV).unwrap();
+    b.row(CONV, &invite, false);
+    let accept = b.accept(CONV).unwrap();
+    a.row(CONV, &accept, false);
+    assert_eq!(a.active(CONV), Some(false));
+    assert_eq!(a.identities().1[0].1["level"], "seen");
+}
+
+#[test]
+fn a_blocked_key_that_comes_back_stays_blocked() {
+    let (a, b) = pair();
+    a.set_level(CONV, "blocked").unwrap();
+    // A new key from the other side: a new identity, unknown, the blocked one in the history.
+    let b2 = mls(None, None);
+    let invite = b2.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    assert_eq!(a.conv_json(CONV, true)["level"], "unknown");
+    a.decline(CONV).unwrap();
+    // The blocked key again: blocked, its invitation declined.
+    let _ = b.end(CONV);
+    let invite = b.start(CONV).unwrap();
+    a.row(CONV, &invite, false);
+    assert_eq!(a.conv_json(CONV, true)["level"], "blocked");
+    assert_eq!(a.conv_json(CONV, true)["phase"], "idle");
 }
 
 #[test]

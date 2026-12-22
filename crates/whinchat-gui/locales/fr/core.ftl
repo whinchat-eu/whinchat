@@ -122,6 +122,7 @@ error-mls-failed = Le message n'a pas pu être chiffré. Rien n'a été envoyé.
 error-mls-required = Ton organisation exige le chiffrement ; la session ne peut pas être terminée.
 error-mls-send = Le message de la session chiffrée n'a pas pu être envoyé. Réessaie.
 error-mls-not-here = Le chiffrement Whinchat ne fonctionne que dans les discussions à deux de Nextcloud Talk et de Mattermost.
+error-mls-blocked = La clé de l'autre côté est bloquée dans « Clés et confiance » : pas de discussion chiffrée avec elle.
 error-mls-files = Les fichiers, messages vocaux et sondages ne sont pas chiffrés par le chiffrement Whinchat, donc aucun n'est envoyé dans cette conversation.
 mls-row-invitation = Invitation à une discussion chiffrée de bout en bout. Accepte-la ou refuse-la au-dessus du champ de message.
 mls-row-started = La discussion chiffrée a commencé.

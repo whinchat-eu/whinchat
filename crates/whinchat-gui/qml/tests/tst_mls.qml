@@ -9,6 +9,7 @@ Item {
     MlsBar { id: bar; accountId: "talk:a1"; convId: "c1"; width: 660 }
     PgpBadge { id: badge; width: 300; y: 400 }
     MlsSettings { id: settings; width: 660; y: 500 }
+    MlsIdentities { id: idents; width: 660; y: 700 }
 
     function conv(phase, extra) {
         const c = Object.assign({ key: "talk:a1|c1", eligible: true, on: true, phase: phase, verified: false,
@@ -73,8 +74,8 @@ Item {
             tryVerify(() => dlg.visible)
             verify(findChild(dlg, "mlsSafetyNumber").text.indexOf("12345 67890") === 0)
             findChild(dlg, "mlsMarkVerified").clicked()
-            compare(Mls.calls[Mls.calls.length - 1].name, "setVerified")
-            compare(Mls.calls[Mls.calls.length - 1].args, ["talk:a1|c1", true])
+            compare(Mls.calls[Mls.calls.length - 1].name, "setLevel")
+            compare(Mls.calls[Mls.calls.length - 1].args, ["talk:a1|c1", "verified"])
             dlg.close()
             conv("active", { verified: true })
             compare(find("mlsLine").text, App.tr("mls-bar-active-verified", 0))
@@ -90,6 +91,38 @@ Item {
             verify(find("mlsAccept").visible && !find("mlsRebuild").visible)
             conv("active", { required: true })
             verify(!find("mlsEnd").visible)
+        }
+
+        function test_a_blocked_key_offers_no_start() {
+            conv("idle", { level: "blocked" })
+            verify(bar.warn)
+            compare(find("mlsLine").text, App.tr("mls-bar-blocked", 0))
+            verify(!find("mlsStart").visible)
+            conv("idle", { level: "seen" })
+            verify(find("mlsStart").visible)
+        }
+
+        function test_identities_in_the_key_manager() {
+            verify(tc.findChild(idents, "mlsNoIdentities").visible)
+            const id = { key: "talk:a1|c1", title: "Demo Bravo", fingerprint: "AAAA BBBB", level: "unknown",
+                         keyChanged: true, phase: "idle",
+                         history: [{ fingerprint: "CCCC DDDD", atMs: 0, level: "verified" }] }
+            Mls.view = { enabled: true, rule: "free", status: "stored", convs: {}, own: "EEEE FFFF", identities: [id] }
+            verify(!tc.findChild(idents, "mlsNoIdentities").visible)
+            verify(tc.findChild(idents, "mlsOwnKey").text.indexOf("EEEE FFFF") > 0)
+            const card = tc.findChild(idents, "mlsIdentity")
+            compare(tc.findChild(card, "mlsFingerprint").text, "AAAA BBBB")
+            verify(tc.findChild(card, "mlsKeyChanged").visible)
+            verify(tc.findChild(card, "mlsHistoryEntry").text.indexOf("CCCC DDDD") > 0)
+            // "Verified" only while a session runs.
+            const levels = tc.findChild(card, "mlsLevels")
+            compare(levels.choices.map(c => c.value), ["unknown", "seen", "blocked"])
+            levels.picked("blocked")
+            compare(Mls.calls[Mls.calls.length - 1].name, "setLevel")
+            compare(Mls.calls[Mls.calls.length - 1].args, ["talk:a1|c1", "blocked"])
+            Mls.view = Object.assign({}, Mls.view, { identities: [Object.assign({}, id, { phase: "active" })] })
+            const levels2 = tc.findChild(tc.findChild(idents, "mlsIdentity"), "mlsLevels")
+            compare(levels2.choices.map(c => c.value), ["unknown", "seen", "verified", "blocked"])
         }
 
         function test_badge_labels() {

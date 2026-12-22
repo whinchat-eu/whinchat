@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EXPERIMENTAL, off by default, not externally audited: one-to-one chats of Nextcloud Talk and
   Mattermost between two Whinchat users, carried as normal messages with a neutral hint line for
   people without Whinchat. Invitation and acceptance with consent on both sides, a safety number with a
-  QR code, the key pinned per conversation; key renewal in turns; lost, duplicated, reordered, edited
+  QR code, the key pinned per conversation with the four levels of Keys and trust (a blocked key gets
+  no session; a changed key starts unknown and is kept in a history; the MLS keys have a section in
+  Keys and trust); key renewal in turns; lost, duplicated, reordered, edited
   and deleted messages handled, an out-of-step session is shown and rebuilt; never a fallback to plain
   text. State sealed like the drafts; a restored older copy never reuses old keys. Lock level
   "end-to-end" only while a session is active. Policy `mls = "forbidden" | "required"`. Fuzz target

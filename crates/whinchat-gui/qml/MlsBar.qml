@@ -16,7 +16,9 @@ Rectangle {
     readonly property var conv: view.convs && view.convs[convKey] ? view.convs[convKey] : ({ phase: "idle", eligible: false })
     readonly property string phase: conv.phase || "idle"
     readonly property bool broken: ["out-of-step", "restored", "peer-restarted", "ended-by-peer"].indexOf(phase) >= 0
-    readonly property bool warn: broken || conv.keyChanged === true || view.status === "unreadable"
+    // The other side's key is blocked in the key manager: no session with it.
+    readonly property bool blocked: conv.level === "blocked" && phase === "idle"
+    readonly property bool warn: broken || blocked || conv.keyChanged === true || view.status === "unreadable"
     readonly property bool shown: Mls.enabled && conv.eligible === true && convId !== ""
 
     function parseView(text) {
@@ -50,6 +52,7 @@ Rectangle {
                 objectName: "mlsLine"
                 Layout.fillWidth: true
                 text: view.status === "unreadable" ? App.tr("mls-bar-unreadable", App.revision)
+                    : root.blocked ? App.tr("mls-bar-blocked", App.revision)
                     : App.tr("mls-bar-" + root.phase + (root.phase === "active" ? (root.conv.verified ? "-verified" : "-unverified") : ""), App.revision)
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSmall
@@ -69,7 +72,7 @@ Rectangle {
             spacing: Theme.s2
             AppButton {
                 objectName: "mlsStart"
-                visible: root.phase === "idle" && view.status !== "unreadable"
+                visible: root.phase === "idle" && !root.blocked && view.status !== "unreadable"
                 text: App.tr("mls-start", App.revision)
                 onClicked: startDialog.open()
             }
@@ -271,7 +274,7 @@ Rectangle {
             AppButton {
                 objectName: "mlsMarkVerified"
                 text: App.tr(root.conv.verified ? "mls-verify-unmark" : "mls-verify-mark", App.revision)
-                onClicked: Mls.setVerified(root.convKey, root.conv.verified !== true)
+                onClicked: Mls.setLevel(root.convKey, root.conv.verified === true ? "seen" : "verified")
             }
             AppButton {
                 kind: "primary"

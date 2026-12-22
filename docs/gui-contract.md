@@ -801,12 +801,15 @@ payload carries the `fingerprint` it named. See `docs/keys-and-trust.md`.
 
 The singleton `Mls` (`bridge/mls.rs`) mirrors `Core::mls_view_json` (property `viewJson`: `enabled`,
 `rule` `free|forbidden|required`, `status` `stored|memory|unreadable|rolled-back`, and `convs`, per
-shown conversation key `{key, eligible, on, phase, verified, keyChanged, hasOffer, required,
-safetyNumber, codeText}`; `phase` is `idle|inviting|invited|active|out-of-step|restored|peer-restarted|ended-by-peer`)
+shown conversation key `{key, eligible, on, phase, verified, level, keyChanged, hasOffer, required,
+safetyNumber, codeText}`, `own` (this installation's key fingerprint or null) and `identities`, a list
+`{key, title, fingerprint, level, keyChanged, phase, history: [{fingerprint, atMs, level}]}` for the key
+manager; `level` is `unknown|seen|verified|blocked`; `phase` is `idle|inviting|invited|active|out-of-step|restored|peer-restarted|ended-by-peer`)
 and has `switchOn(on)`, `act(account, conversation, action)` (`start`, `rebuild`, `accept`, `decline`,
-`end`), `setVerified(key, on)`, `checkCode(key, text)` (`match|mismatch|invalid`), `qrJson(key)` and
+`end`), `setLevel(key, level)` (blocking ends the session and sends the end), `checkCode(key, text)` (`match|mismatch|invalid`), `qrJson(key)` and
 `forgetUnreadable()`. A message row of a session carries `pgpJson` `{mls: text|note|warn|hint}`;
-`PgpBadge.qml` shows it. The bar is `MlsBar.qml` above the composer. See `docs/mls.md`.
+`PgpBadge.qml` shows it. The bar is `MlsBar.qml` above the composer; `MlsIdentities.qml` is the MLS section of
+`KeysView.qml`. See `docs/mls.md`.
 
 The singleton `Calendar` (beside `App`) mirrors `Core::calendar_view`. It is read
 only except for the mirroring switches and the confirmed writing of appointments

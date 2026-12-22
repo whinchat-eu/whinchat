@@ -119,6 +119,7 @@ error-mls-failed = Die Nachricht konnte nicht verschlüsselt werden. Nichts wurd
 error-mls-required = Deine Organisation verlangt die Verschlüsselung; die Sitzung kann nicht beendet werden.
 error-mls-send = Die Nachricht der verschlüsselten Sitzung konnte nicht gesendet werden. Versuch es noch einmal.
 error-mls-not-here = Die Whinchat-Verschlüsselung gibt es nur in Einzelchats von Nextcloud Talk und Mattermost.
+error-mls-blocked = Der Schlüssel der anderen Seite ist in „Schlüssel und Vertrauen“ gesperrt: kein verschlüsselter Chat damit.
 error-mls-files = Dateien, Sprachnachrichten und Umfragen werden von der Whinchat-Verschlüsselung nicht verschlüsselt, deshalb wird in dieser Unterhaltung nichts davon gesendet.
 mls-row-invitation = Einladung zu einem Ende-zu-Ende-verschlüsselten Chat. Nimm sie über dem Eingabefeld an oder lehne sie ab.
 mls-row-started = Der verschlüsselte Chat hat begonnen.

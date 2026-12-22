@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use whinchat_mls::wire;
 use whinchat_mls::{Event, Identity, Phase, Session, Unreadable};
+use whinchat_pgp::keyring::Trust;
 use zeroize::Zeroizing;
 
 pub use store::{Status, files_of, path_beside};
@@ -34,6 +35,8 @@ use crate::core::cache::KeyStore;
 const MAX_SHOWN: usize = 2000;
 /// The prefix of the QR code text of a safety number.
 const CODE_PREFIX: &str = "whinchat-mls:1?sn=";
+/// Earlier keys of the other side kept per conversation (the key change history).
+const MAX_HISTORY: usize = 10;
 
 /// What a send in a conversation must do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,12 +67,22 @@ pub enum Body {
     Hint(&'static str),
 }
 
+/// A key the other side had before, with the level it had then.
+#[derive(Serialize, Deserialize, Clone)]
+struct OldKey {
+    key: String,
+    at_ms: i64,
+    trust: Trust,
+}
+
 struct Conv {
     s: Session,
     /// The other side's identity key, pinned at the first session.
     pin: Option<Vec<u8>>,
-    verified: bool,
+    /// The level of the pinned key: the four levels of the key manager (`docs/keys-and-trust.md`).
+    trust: Trust,
     key_changed: bool,
+    history: Vec<OldKey>,
     shown: HashMap<String, String>,
     order: VecDeque<String>,
 }
@@ -79,8 +92,9 @@ impl Conv {
         Self {
             s: Session::new(),
             pin: None,
-            verified: false,
+            trust: Trust::Unknown,
             key_changed: false,
+            history: Vec::new(),
             shown: HashMap::new(),
             order: VecDeque::new(),
         }
@@ -97,19 +111,70 @@ impl Conv {
         }
     }
 
-    /// Pins the other side's key; a different one resets the verification.
-    fn pin_peer(&mut self) {
-        let Some(key) = self.s.peer_key() else { return };
-        match &self.pin {
-            Some(p) if *p == key => {}
-            Some(_) => {
+    /// Pins the other side's key. A different one goes back to "unknown" and the old one into
+    /// the history; a key that was blocked before is blocked again. A blocked key keeps no
+    /// session: the wire text that tells the other side (decline or end) is returned.
+    fn pin_peer(&mut self) -> Option<String> {
+        let key = self.s.peer_key()?;
+        if self.pin.as_ref() != Some(&key) {
+            if let Some(old) = self.pin.take() {
                 self.key_changed = true;
-                self.verified = false;
-                self.pin = Some(key);
+                self.history.push(OldKey {
+                    key: B64.encode(&old),
+                    at_ms: crate::core::state::now_ms(),
+                    trust: self.trust,
+                });
+                if self.history.len() > MAX_HISTORY {
+                    self.history.remove(0);
+                }
             }
-            None => self.pin = Some(key),
+            let k = B64.encode(&key);
+            let blocked = self
+                .history
+                .iter()
+                .any(|h| h.key == k && h.trust == Trust::Blocked);
+            self.trust = if blocked {
+                Trust::Blocked
+            } else {
+                Trust::Unknown
+            };
+            self.pin = Some(key);
+        }
+        self.drop_if_blocked()
+    }
+
+    fn drop_if_blocked(&mut self) -> Option<String> {
+        if self.trust != Trust::Blocked {
+            return None;
+        }
+        match self.s.phase() {
+            Phase::Idle => None,
+            Phase::Invited => self.s.decline().ok(),
+            _ => Some(self.s.end()),
         }
     }
+}
+
+pub fn trust_name(t: Trust) -> &'static str {
+    match t {
+        Trust::Unknown => "unknown",
+        Trust::Seen => "seen",
+        Trust::Verified => "verified",
+        Trust::Blocked => "blocked",
+    }
+}
+
+/// An identity key as the key manager shows it: SHA-256, hex, in groups of four.
+fn fingerprint(key: &[u8]) -> String {
+    let hex: String = Sha256::digest(key)
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect();
+    hex.as_bytes()
+        .chunks(4)
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -127,8 +192,11 @@ struct File {
 struct ConvFile {
     session: String,
     pin: Option<String>,
-    verified: bool,
+    #[serde(default)]
+    trust: Trust,
     key_changed: bool,
+    #[serde(default)]
+    history: Vec<OldKey>,
     shown: Vec<(String, String)>,
 }
 
@@ -170,8 +238,9 @@ impl Inner {
                 ConvFile {
                     session: B64.encode(&*c.s.save()),
                     pin: c.pin.as_ref().map(|p| B64.encode(p)),
-                    verified: c.verified,
+                    trust: c.trust,
                     key_changed: c.key_changed,
+                    history: c.history.clone(),
                     shown: c
                         .order
                         .iter()
@@ -274,8 +343,9 @@ impl Mls {
                 c.s = s;
             }
             c.pin = f.pin.and_then(|p| B64.decode(p).ok());
-            c.verified = f.verified;
+            c.trust = f.trust;
             c.key_changed = f.key_changed;
+            c.history = f.history;
             for (id, v) in f.shown {
                 c.remember(id, v);
             }
@@ -385,7 +455,7 @@ impl Mls {
     pub fn active(&self, conv: &str) -> Option<bool> {
         let g = self.lock();
         let c = g.convs.get(conv)?;
-        (g.on() && c.s.phase() == Phase::Active).then_some(c.verified)
+        (g.on() && c.s.phase() == Phase::Active).then_some(c.trust == Trust::Verified)
     }
 
     /// What a row shows of `text`; `None` for a text that is not a wire message.
@@ -414,7 +484,10 @@ impl Mls {
                 _ => format!("s:{}", note_of(&e).unwrap_or("damaged")),
             };
             if matches!(e, Event::Started | Event::Invitation) {
-                c.pin_peer();
+                // shortcut: the decline or end for a blocked key is not sent from a row (no
+                // network here); the other side sees its messages go unread. Upgrade when rows
+                // can send.
+                let _ = c.pin_peer();
             }
             if e == Event::Ended && rule == Rule::Required {
                 c.s.keep_closed();
@@ -447,13 +520,19 @@ impl Mls {
                 return Err("error-mls-failed");
             };
             let c = g.convs.entry(conv.to_string()).or_insert_with(Conv::new);
+            // A blocked key gets no session (`docs/keys-and-trust.md`).
+            if c.trust == Trust::Blocked && !matches!(value.as_str(), "s:own-decline" | "s:own-end")
+            {
+                return Err("error-mls-blocked");
+            }
             let out = f(&mut c.s, &id).map_err(|e| match e {
                 whinchat_mls::Error::State => "error-mls-state",
                 whinchat_mls::Error::TooLarge => "error-mls-too-large",
                 whinchat_mls::Error::Failed => "error-mls-failed",
             })?;
-            if value == "s:own-accept" {
-                c.pin_peer();
+            if value == "s:own-accept" && c.pin_peer().is_some() {
+                g.save();
+                return Err("error-mls-blocked");
             }
             if let Some(w) = wire::parse(&out) {
                 c.remember(msg_id(&w), value);
@@ -556,20 +635,64 @@ impl Mls {
         Some(digits == mine)
     }
 
-    pub fn set_verified(&self, conv: &str, verified: bool) {
-        {
+    /// Sets the level of the conversation's pinned key. "verified" needs an active session (the
+    /// safety number was compared); "blocked" ends the session: the wire text to send then.
+    pub fn set_level(&self, conv: &str, level: &str) -> Result<Option<String>, &'static str> {
+        let trust = Trust::parse(level).ok_or("error-mls-state")?;
+        let out = {
             let mut g = self.lock();
-            let Some(c) = g.convs.get_mut(conv) else {
-                return;
+            let Some(c) = g.convs.get_mut(conv).filter(|c| c.pin.is_some()) else {
+                return Err("error-mls-state");
             };
-            if c.s.phase() != Phase::Active {
-                return;
+            if trust == Trust::Verified && c.s.phase() != Phase::Active {
+                return Err("error-mls-state");
             }
-            c.verified = verified;
+            c.trust = trust;
             c.key_changed = false;
+            let out = c.drop_if_blocked();
             g.save();
-        }
+            out
+        };
         self.changed();
+        Ok(out)
+    }
+
+    /// Own key and the keys of the other sides, for the key manager.
+    pub fn identities(&self) -> (Option<String>, Vec<(String, Value)>) {
+        let g = self.lock();
+        let own = g.identity.as_ref().map(|i| fingerprint(&i.public()));
+        let mut list: Vec<(String, Value)> = g
+            .convs
+            .iter()
+            .filter_map(|(k, c)| {
+                let pin = c.pin.as_ref()?;
+                let history: Vec<Value> = c
+                    .history
+                    .iter()
+                    .rev()
+                    .map(|h| {
+                        json!({
+                            "fingerprint": B64.decode(&h.key).map(|b| fingerprint(&b)).unwrap_or_default(),
+                            "atMs": h.at_ms,
+                            "level": trust_name(h.trust),
+                        })
+                    })
+                    .collect();
+                Some((
+                    k.clone(),
+                    json!({
+                        "key": k,
+                        "fingerprint": fingerprint(pin),
+                        "level": trust_name(c.trust),
+                        "keyChanged": c.key_changed,
+                        "phase": c.s.phase().name(),
+                        "history": history,
+                    }),
+                ))
+            })
+            .collect();
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        (own, list)
     }
 
     /// The conversation as the interface shows it.
@@ -582,13 +705,14 @@ impl Mls {
             return json!({"key": conv, "eligible": eligible, "on": on, "phase": "idle"});
         };
         let phase = c.s.phase();
-        let (verified, changed, offer) = (c.verified, c.key_changed, c.s.has_offer());
+        let (trust, changed, offer) = (c.trust, c.key_changed, c.s.has_offer());
         let mut v = json!({
             "key": conv,
             "eligible": eligible,
             "on": on,
             "phase": phase.name(),
-            "verified": verified,
+            "verified": trust == Trust::Verified,
+            "level": trust_name(trust),
             "keyChanged": changed,
             "hasOffer": offer,
             "required": rule == Rule::Required,
@@ -625,6 +749,26 @@ impl Mls {
             g.enabled = true;
             let c = g.convs.entry(conv.to_string()).or_insert_with(Conv::new);
             c.s.receive(&invite, false);
+        }
+        let Ok(accept) = self.accept(conv) else {
+            return Vec::new();
+        };
+        peer.receive(&accept, false);
+        // The other side was verified, then came back with a new key: the key manager shows the
+        // change and the old key in the history.
+        let _ = self.set_level(conv, "verified");
+        let (Some(peer_id), mut peer) = (Identity::generate(), Session::new()) else {
+            return Vec::new();
+        };
+        let Ok(invite) = peer.invite(&peer_id) else {
+            return Vec::new();
+        };
+        {
+            let mut g = self.lock();
+            if let Some(c) = g.convs.get_mut(conv) {
+                c.s.receive(&invite, false);
+                let _ = c.pin_peer();
+            }
         }
         let Ok(accept) = self.accept(conv) else {
             return Vec::new();

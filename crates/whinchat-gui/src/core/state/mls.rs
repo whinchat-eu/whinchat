@@ -71,6 +71,16 @@ impl State {
     }
 
     /// The shown conversations (`account|conversation` keys) with whether each may have a session.
+    /// The title of a conversation (`account|id`), for the key manager.
+    pub fn mls_title(&self, key: &str) -> Option<String> {
+        let (account, id) = key.split_once('|')?;
+        self.slot(account)?
+            .conversations
+            .iter()
+            .find(|c| c.id.0 == id)
+            .map(|c| c.title.clone())
+    }
+
     pub fn mls_conversations(&self) -> Vec<(String, bool)> {
         let mut out = Vec::new();
         let mut add = |sel: &super::Selected| {

@@ -152,10 +152,39 @@ impl super::Core {
         }
     }
 
+    /// Sets the level of a conversation's MLS key; blocking ends the session and tells the
+    /// other side.
+    pub fn mls_set_level(&self, key: &str, level: &str) {
+        match self.inner.mls.set_level(key, level) {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                let (inner, key) = (self.inner.clone(), key.to_string());
+                self.inner.spawn(async move {
+                    if !inner.mls_send_raw(&key, &text).await {
+                        inner.update(|s| s.set_error_key("error-mls-send"));
+                    }
+                });
+            }
+            Err(reason) => self.inner.update(|s| s.set_error_key(reason)),
+        }
+    }
+
     /// What the bar of each shown conversation shows.
     pub fn mls_view_json(&self) -> String {
         let convs = self.inner.read(State::mls_conversations);
         let mls = &self.inner.mls;
+        let (own, ids) = mls.identities();
+        let identities: Vec<Value> = ids
+            .into_iter()
+            .map(|(k, mut v)| {
+                let title = self
+                    .inner
+                    .read(|s| s.mls_title(&k))
+                    .unwrap_or_else(|| k.clone());
+                v["title"] = json!(title);
+                v
+            })
+            .collect();
         let list: serde_json::Map<String, Value> = convs
             .iter()
             .map(|(k, eligible)| (k.clone(), mls.conv_json(k, *eligible)))
@@ -169,6 +198,8 @@ impl super::Core {
             },
             "status": mls.status().name(),
             "convs": list,
+            "own": own,
+            "identities": identities,
         })
         .to_string()
     }

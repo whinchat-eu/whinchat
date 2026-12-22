@@ -25,9 +25,10 @@ pub mod qobject {
         /// `action`: `start`, `rebuild`, `accept`, `decline` or `end`.
         #[qinvokable]
         fn act(self: &Mls, account: &QString, conversation: &QString, action: &QString);
+        /// `unknown`, `seen`, `verified` or `blocked` (the levels of the key manager).
         #[qinvokable]
-        #[cxx_name = "setVerified"]
-        fn set_verified(self: &Mls, key: &QString, verified: bool);
+        #[cxx_name = "setLevel"]
+        fn set_level(self: &Mls, key: &QString, level: &QString);
         /// `match`, `mismatch` or `invalid`.
         #[qinvokable]
         #[cxx_name = "checkCode"]
@@ -87,9 +88,9 @@ impl qobject::Mls {
         }
     }
 
-    pub fn set_verified(&self, key: &QString, verified: bool) {
+    pub fn set_level(&self, key: &QString, level: &QString) {
         if let Some(c) = super::core() {
-            c.mls().set_verified(&key.to_string(), verified);
+            c.mls_set_level(&key.to_string(), &level.to_string());
         }
     }
 
