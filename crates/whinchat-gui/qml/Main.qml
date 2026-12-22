@@ -17,10 +17,11 @@ ApplicationWindow {
     readonly property bool modalOpen: settings.visible || security.visible || switcher.visible || help.visible || calendarDialog.visible || contactsDialog.visible
         || laterView.visible || laterEditor.visible || bookmarksView.visible || bookmarkEditor.visible || mentionsView.visible
         || spaceRooms.visible || personVerify.visible || members.visible || callList.visible || keysView.visible || view0.dialogOpen || view1.dialogOpen
-        || sidebar.conversationList.contextMenu.visible || helpDialog.visible || wizard.shown
+        || sidebar.conversationList.contextMenu.visible || helpDialog.visible || manual.visible || wizard.shown
     readonly property alias keysViewItem: keysView
     readonly property alias wizardItem: wizard
     readonly property alias helpItem: helpDialog
+    readonly property alias manualItem: manual
     readonly property alias pane0: view0
     readonly property alias sidebarItem: sidebar
     readonly property alias spaceRoomsDialog: spaceRooms
@@ -283,6 +284,12 @@ ApplicationWindow {
     function openHelp() {
         helpDialog.open()
     }
+    // The user manual with its search (built in, docs/manual.md).
+    function openManual() {
+        helpDialog.close()
+        settings.close()
+        manual.open()
+    }
     function openSetupWizard() {
         settings.close()
         helpDialog.close()
@@ -399,6 +406,7 @@ ApplicationWindow {
         bookmarkEditor.close()
         help.close()
         helpDialog.close()
+        manual.close()
         calendarDialog.close()
         settings.closePopups()
         security.close()
@@ -820,12 +828,17 @@ ApplicationWindow {
             win.openShortcutHelp()
         }
         onSetupRequested: win.openSetupWizard()
+        onManualRequested: win.openManual()
+    }
+    ManualDialog {
+        id: manual
     }
     PgpDialogs {}
     SettingsDialog {
         id: settings
         onSetupRequested: win.openSetupWizard()
         onHelpRequested: win.openHelp()
+        onManualRequested: win.openManual()
         onAddAccountRequested: win.openAddAccount()
         onContactsRequested: win.openContacts()
         onScheduledRequested: scheduledList.open()

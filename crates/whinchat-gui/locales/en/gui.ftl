@@ -2462,9 +2462,26 @@ keys-verify-qr = QR code of the fingerprint and name
 keys-verify-no-qr = No QR code could be made for this key.
 keys-verify-copy = Copy the text of the code
 keys-verify-paste-title = Check what the other person sent
-keys-verify-paste-hint = This program has no camera function. Paste the text of the other person's code here, or open a text file that holds it. It is only compared; nothing is added or marked.
+keys-verify-paste-hint = Scan the other person's code with the camera, read it from a picture, paste its text here or open a text file that holds it. It is only compared; nothing is added or marked.
 keys-verify-check = Check
 keys-verify-check-file = Open a text file…
+keys-verify-scan = Scan with the camera…
+keys-verify-scan-file = Read the code from a picture…
+qr-scan-title = Scan the code
+qr-scan-hint = Hold the code of the other person in front of the camera. The camera is on only while this window is open. The picture is read by a separate program without network access and is not kept.
+qr-file-hint = Choose a picture with the code, such as a screenshot. It is read by a separate program without network access.
+qr-scan-preview = Picture of the camera
+qr-scan-file = Read from a picture…
+qr-scan-pictures = Pictures
+qr-reading = Reading the picture…
+qr-error-none = No code was found in the picture.
+qr-error-picture = The picture could not be read.
+qr-error-open = The file could not be opened.
+qr-error-too-large = The file is too large.
+qr-error-failed = The camera picture could not be read. Hold the code still and try again.
+qr-error-unavailable = The helper program that reads codes (whinchat-decoder) is missing, so no code can be read. Paste the text of the code instead.
+qr-error-other = This code is not a key code of Whinchat. Its content was not used.
+qr-error-kind = This code is of another kind and cannot be used here.
 keys-verify-same = The code names this key. The fingerprint matches.
 keys-verify-different = WARNING: the code is for a different key ({ $email }). Do not mark this key as verified.
 keys-verify-mark = I compared it: mark as verified
@@ -2531,7 +2548,24 @@ help-locks-calls = Calls
 help-locks-keys = A shield is something else: it marks a key that you have verified. Keys and devices are verified under Settings > OpenPGP > Manage keys and trust.
 help-new-title = What's new
 help-more-title = More help
-help-more-text = Trouble with a service? Settings > Help and support saves a support bundle without any message text. The user manual is the file docs/manual.md of the project.
+help-more-text = Trouble with a service? Settings > Help and support saves a support bundle without any message text. The whole manual, with a search, is under "Open the manual".
+manual-title = Manual
+manual-open = Open the manual
+manual-open-hint = The whole user manual with a search, built into the program: it works offline.
+manual-search = Search the manual
+manual-search-hint = Enter goes to the next hit, Shift+Enter to the one before, Down to the contents. Ctrl+F comes back here.
+manual-prev = Previous hit
+manual-next = Next hit
+manual-contents = Contents of the manual
+manual-no-hits = Nothing found. Try another word or fewer letters.
+manual-hits = { $n ->
+        [one] 1 hit
+       *[other] { $n } hits
+    }
+manual-in-sections = { $sections ->
+        [one] in 1 section
+       *[other] in { $sections } sections
+    }
 shortcut-help-f1 = Open the help
 wizard-name = Setup assistant
 wizard-step-of = Step { $n } of { $total }

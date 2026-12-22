@@ -855,8 +855,9 @@ Rectangle {
                 }
                 onAtYBeginningChanged: if (atYBeginning) root.requestOlder()
 
-                // Stick to the newest message unless the user scrolled up.
-                onContentYChanged: follow = atYEnd
+                // Stick to the newest message unless the user scrolled up. A pixel or two short of
+                // the end counts as the end: the height of new rows is estimated and moves it a little.
+                onContentYChanged: follow = atYEnd || originY + contentHeight + bottomMargin - height - contentY < 2
                 onContentHeightChanged: if (follow) Qt.callLater(toEnd)
                 onHeightChanged: if (follow) Qt.callLater(toEnd)
                 onCountChanged: if (follow) Qt.callLater(toEnd)

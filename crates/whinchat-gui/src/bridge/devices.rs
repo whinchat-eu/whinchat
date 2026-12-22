@@ -183,6 +183,24 @@ pub mod qobject {
         #[cxx_name = "videoUrl"]
         fn video_url(self: &CallDevices, which: &QString, max_width: i32, revision: i32)
         -> QString;
+        /// The scan dialog of a QR code (docs/keys-and-trust.md): opens the camera for it alone;
+        /// answers the key of an error text, or `""`.
+        #[qinvokable]
+        #[cxx_name = "scanStart"]
+        fn scan_start(self: Pin<&mut CallDevices>) -> QString;
+        /// Closes the camera of the scan (the dialog closed).
+        #[qinvokable]
+        #[cxx_name = "scanStop"]
+        fn scan_stop(self: Pin<&mut CallDevices>);
+        /// Sends the newest frame to the decoder process (one at a time) and answers the state
+        /// as JSON: `{scanning, busy, kind, text, error, frames}`.
+        #[qinvokable]
+        #[cxx_name = "scanPoll"]
+        fn scan_poll(self: &CallDevices) -> QString;
+        /// Reads the code of a picture file (decoded in the decoder process, no camera).
+        #[qinvokable]
+        #[cxx_name = "scanFile"]
+        fn scan_file(self: &CallDevices, path: &QString);
     }
 
     impl cxx_qt::Threading for CallDevices {}
@@ -190,7 +208,7 @@ pub mod qobject {
 
 use core::pin::Pin;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -590,6 +608,28 @@ fn s(v: &QString) -> String {
 fn host() -> Option<Arc<DeviceHost>> {
     super::core().map(|c| c.call_devices())
 }
+
+/// The QR reader of the scan dialog: the decoder process beside this program (also in a demo,
+/// so the synthetic camera's code is read in the sandbox), else none.
+fn qr() -> &'static Arc<crate::core::qrscan::QrScan> {
+    static QR: OnceLock<Arc<crate::core::qrscan::QrScan>> = OnceLock::new();
+    QR.get_or_init(|| {
+        #[cfg(unix)]
+        let decoder = whinchat_ipc::decoder::Decoder::default_exe()
+            .filter(|p| p.is_file())
+            .map(|exe| {
+                Arc::new(crate::core::decode::ProcessDecoder(
+                    whinchat_ipc::decoder::Decoder::new(exe),
+                )) as Arc<dyn crate::core::decode::ImageDecoder>
+            });
+        #[cfg(not(unix))]
+        let decoder = None;
+        crate::core::qrscan::QrScan::new(decoder)
+    })
+}
+
+/// The frame that went to the decoder last (its address), so a frame is sent once.
+static QR_LAST_FRAME: AtomicUsize = AtomicUsize::new(0);
 
 fn list_json(list: &[DeviceInfo]) -> String {
     serde_json::Value::Array(
@@ -1060,6 +1100,51 @@ impl qobject::CallDevices {
         self.poll();
     }
 
+    pub fn scan_start(mut self: Pin<&mut Self>) -> QString {
+        qr().reset();
+        QR_LAST_FRAME.store(0, Ordering::SeqCst);
+        let result = host().map_or(Err(DeviceError::Failed), |h| h.scan_start());
+        shared().wake();
+        self.as_mut().refresh_view();
+        match result {
+            Ok(f) => {
+                shared().note_failures(&f);
+                QString::default()
+            }
+            Err(e) => q(e.key()),
+        }
+    }
+
+    pub fn scan_stop(mut self: Pin<&mut Self>) {
+        if let Some(h) = host() {
+            h.scan_stop();
+        }
+        qr().reset();
+        self.as_mut().refresh_view();
+    }
+
+    pub fn scan_poll(&self) -> QString {
+        let scanning = host().is_some_and(|h| h.scanning());
+        if scanning
+            && let (Some(h), Some(core)) = (host(), super::core())
+            && let Some(frame) = h.local_video()
+        {
+            let at = Arc::as_ptr(&frame) as usize;
+            if QR_LAST_FRAME.swap(at, Ordering::SeqCst) != at {
+                qr().frame(&core.runtime(), &frame);
+            }
+        }
+        let mut v = serde_json::to_value(qr().view()).unwrap_or_default();
+        v["scanning"] = serde_json::Value::Bool(scanning);
+        q(&v.to_string())
+    }
+
+    pub fn scan_file(&self, path: &QString) {
+        if let Some(core) = super::core() {
+            qr().file(&core.runtime(), std::path::Path::new(&path.to_string()));
+        }
+    }
+
     pub fn preview_url(&self, _revision: i32) -> QString {
         picture_url(false, 320)
     }
@@ -1116,7 +1201,8 @@ fn ticker(sh: &Arc<Shared>, host: &Arc<DeviceHost>, qt: &CxxQtThread<qobject::Ca
     loop {
         let qt_busy = sh.any_desired();
         let open = !host.open_devices().none();
-        let testing = host.testing();
+        // A QR scan pumps its camera like the test of the settings page.
+        let testing = host.testing() || host.scanning();
         let watching = sh.watching.load(Ordering::SeqCst);
         if !(qt_busy || open || testing || watching) {
             n = 0;

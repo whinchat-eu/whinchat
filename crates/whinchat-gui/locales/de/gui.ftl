@@ -2462,9 +2462,26 @@ keys-verify-qr = QR-Code mit Fingerabdruck und Name
 keys-verify-no-qr = Für diesen Schlüssel konnte kein QR-Code erzeugt werden.
 keys-verify-copy = Text des Codes kopieren
 keys-verify-paste-title = Prüfen, was die andere Person geschickt hat
-keys-verify-paste-hint = Dieses Programm hat keine Kamerafunktion. Füge hier den Text des Codes der anderen Person ein oder öffne eine Textdatei damit. Er wird nur verglichen; nichts wird hinzugefügt oder markiert.
+keys-verify-paste-hint = Scanne den Code der anderen Person mit der Kamera, lies ihn aus einem Bild, füge hier seinen Text ein oder öffne eine Textdatei damit. Er wird nur verglichen; nichts wird hinzugefügt oder markiert.
 keys-verify-check = Prüfen
 keys-verify-check-file = Textdatei öffnen …
+keys-verify-scan = Mit der Kamera scannen …
+keys-verify-scan-file = Code aus einem Bild lesen …
+qr-scan-title = Code scannen
+qr-scan-hint = Halte den Code der anderen Person vor die Kamera. Die Kamera ist nur an, solange dieses Fenster offen ist. Das Bild liest ein eigenes Programm ohne Netzzugang, und es wird nicht aufbewahrt.
+qr-file-hint = Wähle ein Bild mit dem Code, etwa ein Bildschirmfoto. Es wird von einem eigenen Programm ohne Netzzugang gelesen.
+qr-scan-preview = Bild der Kamera
+qr-scan-file = Aus einem Bild lesen …
+qr-scan-pictures = Bilder
+qr-reading = Bild wird gelesen …
+qr-error-none = Im Bild wurde kein Code gefunden.
+qr-error-picture = Das Bild ließ sich nicht lesen.
+qr-error-open = Die Datei ließ sich nicht öffnen.
+qr-error-too-large = Die Datei ist zu groß.
+qr-error-failed = Das Kamerabild ließ sich nicht lesen. Halte den Code ruhig und versuche es erneut.
+qr-error-unavailable = Das Hilfsprogramm, das Codes liest (whinchat-decoder), fehlt, daher lässt sich kein Code lesen. Füge stattdessen den Text des Codes ein.
+qr-error-other = Dieser Code ist kein Schlüsselcode von Whinchat. Sein Inhalt wurde nicht verwendet.
+qr-error-kind = Dieser Code ist von einer anderen Art und lässt sich hier nicht verwenden.
 keys-verify-same = Der Code nennt diesen Schlüssel. Der Fingerabdruck stimmt.
 keys-verify-different = WARNUNG: Der Code gehört zu einem anderen Schlüssel ({ $email }). Markiere diesen Schlüssel nicht als geprüft.
 keys-verify-mark = Verglichen: als geprüft markieren
@@ -2531,7 +2548,24 @@ help-locks-calls = Anrufe
 help-locks-keys = Ein Schild ist etwas anderes: Es kennzeichnet einen Schlüssel, den du geprüft hast. Schlüssel und Geräte prüfst du unter Einstellungen > OpenPGP > Schlüssel und Vertrauen verwalten.
 help-new-title = Was ist neu
 help-more-title = Weitere Hilfe
-help-more-text = Ärger mit einem Dienst? Unter Einstellungen > Hilfe und Support speicherst du ein Support-Paket ohne Nachrichtentext. Das Benutzerhandbuch ist die Datei docs/manual.md des Projekts.
+help-more-text = Ärger mit einem Dienst? Unter Einstellungen > Hilfe und Support speicherst du ein Support-Paket ohne Nachrichtentext. Das ganze Handbuch mit Suche findest du unter „Handbuch öffnen“.
+manual-title = Handbuch
+manual-open = Handbuch öffnen
+manual-open-hint = Das ganze Benutzerhandbuch mit Suche, in das Programm eingebaut: Es funktioniert ohne Netz.
+manual-search = Im Handbuch suchen
+manual-search-hint = Enter springt zum nächsten Treffer, Umschalt+Enter zum vorigen, Pfeil nach unten ins Inhaltsverzeichnis. Strg+F kommt hierher zurück.
+manual-prev = Voriger Treffer
+manual-next = Nächster Treffer
+manual-contents = Inhaltsverzeichnis des Handbuchs
+manual-no-hits = Nichts gefunden. Versuche ein anderes Wort oder weniger Buchstaben.
+manual-hits = { $n ->
+        [one] 1 Treffer
+       *[other] { $n } Treffer
+    }
+manual-in-sections = { $sections ->
+        [one] in 1 Abschnitt
+       *[other] in { $sections } Abschnitten
+    }
 shortcut-help-f1 = Die Hilfe öffnen
 wizard-name = Einrichtungsassistent
 wizard-step-of = Schritt { $n } von { $total }

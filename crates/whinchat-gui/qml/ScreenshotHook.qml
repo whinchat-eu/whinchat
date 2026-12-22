@@ -41,6 +41,27 @@ Item {
         case "quickSwitcher": window.openQuickSwitcher(); break
         case "shortcutHelp": window.openShortcutHelp(); break
         case "help": window.openHelp(); break
+        // The manual, and the manual with a search for a word that every language has.
+        case "manual": window.openManual(); break
+        // The settings of the first account, scrolled to "Calls: allow peers in the local network".
+        case "accountPrivatePeers":
+            window.openSettings("accounts", accountId)
+            later2.run(() => scrollTo("callsPrivatePeers"), 600)
+            break
+        // The passphrase of an import whose key needs 512 MiB of memory: the cost warning.
+        case "importCost":
+            window.openSettings("backup")
+            later2.run(() => reporter.eachObject(window, o => {
+                if (o.objectName === "importPass") {
+                    o.costMib = 512
+                    o.open()
+                }
+            }), 500)
+            break
+        case "manualSearch":
+            window.openManual()
+            later2.run(() => { window.manualItem.field.text = "VPN" }, 300)
+            break
         // The setup assistant, at a step (`wizard`, `wizard:privacy`); the demo does not show it by itself.
         case "wizard": window.openSetupWizard(); break
         // A demo error with its next step and details (a failed edit of somebody else's message).
@@ -99,6 +120,26 @@ Item {
             Pgp.seedDemo()
             window.openKeys()
             later2.run(() => window.keysViewItem.showVerify(""), 300)
+            break
+        // The comparison of a key, then its scan dialog with the demo's synthetic camera, which
+        // shows a code; it is read in the decoder process (`keysScan`), or the dialog itself
+        // (`keysScanOpen`, which keeps the camera picture on screen).
+        case "keysScan":
+        case "keysScanOpen":
+            Pgp.seedDemo()
+            window.openKeys()
+            later2.run(() => {
+                window.keysViewItem.showVerify("")
+                later2.run(() => {
+                    let dlg = null
+                    reporter.eachObject(window, o => { if (o.objectName === "qrScanDialog") dlg = o })
+                    // The demo code is a key code: a dialog that wants another kind stays open.
+                    if (dlg && name === "keysScanOpen")
+                        dlg.wanted = ["mls"]
+                    if (dlg)
+                        dlg.openCamera()
+                }, 400)
+            }, 300)
             break
         case "bookmarks": window.openBookmarks(); break
         // Pictures of the website (docs/gui-contract.md): the menu of a message, a reply, the emoji
@@ -385,7 +426,8 @@ Item {
         id: save
         // A picture of a large file or of a call window needs a moment to load.
         interval: hook.spec && (hook.spec.view === "callActive" || hook.spec.view === "callSharing" || hook.spec.view === "callRinging") ? 3500
-            : hook.spec && hook.spec.view === "viewer" ? 6000 : hook.spec && hook.spec.view === "voicePaused" ? 2000 : 1200
+            : hook.spec && hook.spec.view === "viewer" ? 6000 : hook.spec && hook.spec.view === "voicePaused" ? 2000
+                : hook.spec && String(hook.spec.view).indexOf("keysScan") === 0 ? 3500 : 1200
         onTriggered: {
             if (hook.spec.report) {
                 reporter.run(!hook.spec.view)

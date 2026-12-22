@@ -13,6 +13,7 @@ AppDialog {
     preferredWidth: Theme.px(640)
 
     signal shortcutsRequested
+    signal manualRequested
     signal setupRequested
 
     // The built-in list of "What's new" (a JSON array of texts).
@@ -34,6 +35,12 @@ AppDialog {
     Flow {
         Layout.fillWidth: true
         spacing: Theme.s2
+        AppButton {
+            objectName: "helpManual"
+            text: App.tr("manual-open", App.revision)
+            Accessible.description: App.tr("manual-open-hint", App.revision)
+            onClicked: root.manualRequested()
+        }
         AppButton {
             objectName: "helpShortcuts"
             text: App.tr("shortcut-help-button", App.revision)
@@ -105,6 +112,8 @@ AppDialog {
             Accessible.name: App.tr("call-security-" + modelData, App.revision) + ". " + App.tr("call-security-" + modelData + "-hint", App.revision)
             CallSecurityBadge {
                 security: modelData
+                wrap: true
+                Layout.fillWidth: true
                 Accessible.ignored: true
             }
             Txt {

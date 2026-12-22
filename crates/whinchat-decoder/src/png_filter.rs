@@ -5,7 +5,8 @@
 //! here (the picture is re-encoded without metadata). Rather than trust the library's limits for
 //! them, every chunk except the critical ones and a small `eXIf` (the camera's rotation) is
 //! dropped. The chunks that stay are copied as they are (their CRCs are checked by the library).
-//! The result is never larger than the input.
+//! The result is never larger than the input. A palette that is no whole number of colours
+//! (1 to 256) is refused: the PNG library panics on one.
 
 use whinchat_ipc::decoder::Refusal;
 
@@ -37,6 +38,9 @@ pub fn filter(bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
             .ok_or(Refusal::Malformed)?;
         let keep = match &kind {
             b"IDAT" => true,
+            b"PLTE" if len == 0 || !len.is_multiple_of(3) || len > 3 * 256 => {
+                return Err(Refusal::Malformed);
+            }
             b"IHDR" | b"PLTE" | b"tRNS" | b"IEND" => {
                 other += 1;
                 true
@@ -124,6 +128,13 @@ mod tests {
             chunk(b"tEXt", b"", &mut flood);
         }
         assert_eq!(filter(&flood), Err(Refusal::TooLarge));
+        // A palette that is no whole number of colours, empty, or more than 256.
+        for len in [0, 2, 41, 3 * 257] {
+            let bad = png(&[(b"IHDR", vec![0; 13]), (b"PLTE", vec![0; len])]);
+            assert_eq!(filter(&bad), Err(Refusal::Malformed), "{len}");
+        }
+        let good = png(&[(b"IHDR", vec![0; 13]), (b"PLTE", vec![0; 3 * 256])]);
+        assert_eq!(filter(&good).unwrap(), good);
         // Many IDAT chunks are fine; an oversized eXIf is dropped.
         let mut idat = SIGNATURE.to_vec();
         for _ in 0..10_000 {

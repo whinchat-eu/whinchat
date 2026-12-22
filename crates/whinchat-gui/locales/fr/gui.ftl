@@ -2463,9 +2463,26 @@ keys-verify-qr = Code QR de l’empreinte et du nom
 keys-verify-no-qr = Aucun code QR n’a pu être créé pour cette clé.
 keys-verify-copy = Copier le texte du code
 keys-verify-paste-title = Vérifier ce que l’autre personne a envoyé
-keys-verify-paste-hint = Ce programme n’a pas de fonction caméra. Colle ici le texte du code de l’autre personne ou ouvre un fichier texte qui le contient. Il est seulement comparé ; rien n’est ajouté ni marqué.
+keys-verify-paste-hint = Scanne le code de l’autre personne avec la caméra, lis-le depuis une image, colle ici son texte ou ouvre un fichier texte qui le contient. Il est seulement comparé ; rien n’est ajouté ni marqué.
 keys-verify-check = Vérifier
 keys-verify-check-file = Ouvrir un fichier texte…
+keys-verify-scan = Scanner avec la caméra…
+keys-verify-scan-file = Lire le code dans une image…
+qr-scan-title = Scanner le code
+qr-scan-hint = Tiens le code de l'autre personne devant la caméra. La caméra n'est allumée que tant que cette fenêtre est ouverte. L'image est lue par un programme séparé sans accès au réseau, et elle n'est pas gardée.
+qr-file-hint = Choisis une image avec le code, par exemple une capture d'écran. Elle est lue par un programme séparé sans accès au réseau.
+qr-scan-preview = Image de la caméra
+qr-scan-file = Lire depuis une image…
+qr-scan-pictures = Images
+qr-reading = Lecture de l'image…
+qr-error-none = Aucun code n'a été trouvé dans l'image.
+qr-error-picture = L'image n'a pas pu être lue.
+qr-error-open = Le fichier n'a pas pu être ouvert.
+qr-error-too-large = Le fichier est trop gros.
+qr-error-failed = L'image de la caméra n'a pas pu être lue. Tiens le code immobile et réessaie.
+qr-error-unavailable = Le programme d'aide qui lit les codes (whinchat-decoder) manque : aucun code ne peut être lu. Colle plutôt le texte du code.
+qr-error-other = Ce code n'est pas un code de clé de Whinchat. Son contenu n'a pas été utilisé.
+qr-error-kind = Ce code est d'un autre type et ne peut pas servir ici.
 keys-verify-same = Le code désigne cette clé. L’empreinte correspond.
 keys-verify-different = ATTENTION : le code correspond à une autre clé ({ $email }). Ne marque pas cette clé comme vérifiée.
 keys-verify-mark = Comparé : marquer comme vérifiée
@@ -2532,7 +2549,24 @@ help-locks-calls = Appels
 help-locks-keys = Un bouclier, c'est autre chose : il marque une clé que tu as vérifiée. Les clés et les appareils se vérifient sous Paramètres > OpenPGP > Gérer les clés et la confiance.
 help-new-title = Nouveautés
 help-more-title = Plus d'aide
-help-more-text = Un souci avec un service ? Paramètres > Aide et assistance enregistre un paquet d'assistance sans aucun texte de message. Le manuel d'utilisation est le fichier docs/manual.md du projet.
+help-more-text = Un souci avec un service ? Paramètres > Aide et assistance enregistre un paquet d'assistance sans aucun texte de message. Le manuel complet, avec une recherche, est sous « Ouvrir le manuel ».
+manual-title = Manuel
+manual-open = Ouvrir le manuel
+manual-open-hint = Tout le manuel d'utilisation avec une recherche, intégré au programme : il fonctionne sans réseau.
+manual-search = Chercher dans le manuel
+manual-search-hint = Entrée passe au résultat suivant, Maj+Entrée au précédent, Bas au sommaire. Ctrl+F revient ici.
+manual-prev = Résultat précédent
+manual-next = Résultat suivant
+manual-contents = Sommaire du manuel
+manual-no-hits = Rien trouvé. Essaie un autre mot ou moins de lettres.
+manual-hits = { $n ->
+        [one] 1 résultat
+       *[other] { $n } résultats
+    }
+manual-in-sections = { $sections ->
+        [one] dans 1 section
+       *[other] dans { $sections } sections
+    }
 shortcut-help-f1 = Ouvrir l'aide
 wizard-name = Assistant de configuration
 wizard-step-of = Étape { $n } sur { $total }

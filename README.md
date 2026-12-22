@@ -176,7 +176,8 @@ What exists today:
   post-quantum. See [docs/mls.md](docs/mls.md).
 - **Keys and trust.** One place for your OpenPGP keys and your contacts' keys: origin, dates,
   fingerprint, trust level (unknown, seen, verified, blocked, kept only on your computer), new
-  key, renew, revoke, passphrase-protected backup, fingerprint comparison with a QR code, and
+  key, renew, revoke, passphrase-protected backup, fingerprint comparison with a QR code
+  (shown, or scanned with the camera or from a picture, read in the sandboxed decoder), and
   Matrix device verification in its own section. See [docs/keys-and-trust.md](docs/keys-and-trust.md).
 - **Message cache and search.** Messages you have seen are kept encrypted on this
   computer (the key is in the system keyring; without a keyring the cache stays off) so
@@ -259,7 +260,7 @@ scripts/dev.sh hooks     # enable the git hooks (secret scan before commit)
 
 ## Graphical client
 
-New here? `docs/manual.md` is the short user manual (install, first start, accounts, privacy, calls, troubleshooting). The same help is in the app: F1 or the question mark in the left bar. A setup assistant runs on the first start of a new profile; Settings > General can run it again.
+New here? `docs/manual.md` is the short user manual (install, first start, accounts, privacy, calls, troubleshooting). The same manual is in the app, with a search, in English, German and French: F1 (or the question mark in the left bar), then "Open the manual". A setup assistant runs on the first start of a new profile; Settings > General can run it again.
 
 After `scripts/dev.sh install` Whinchat is in the application menu, or run
 `whinchat`. Options: `--demo`, `--lang en|de|fr`, `--theme <name>` (`system`, `light`,

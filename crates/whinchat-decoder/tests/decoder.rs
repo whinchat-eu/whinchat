@@ -973,3 +973,37 @@ async fn a_decoder_that_lies_about_a_voice_is_not_believed() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[tokio::test]
+async fn a_qr_code_is_read_in_the_sandbox_from_a_frame_and_from_a_picture() {
+    let d = decoder();
+    let png = include_bytes!("../../../fuzz/seeds/decoder_qr/key-code.png");
+    let text = "whinchat-key:1?fp=0123456789ABCDEF0123456789ABCDEF01234567&uid=Demo%20Bob";
+    assert_eq!(d.scan_qr_image(png).await.unwrap().as_deref(), Some(text));
+    // The same picture as a grey frame, as the camera of the scan dialog sends it.
+    let grey = image::load_from_memory(png).unwrap().to_luma8();
+    let (w, h) = grey.dimensions();
+    assert_eq!(
+        d.scan_qr(w, h, grey.as_raw()).await.unwrap().as_deref(),
+        Some(text)
+    );
+    // A frame without a code, and arguments that never reach the process.
+    assert_eq!(d.scan_qr(64, 64, &[200; 64 * 64]).await.unwrap(), None);
+    assert_eq!(
+        d.scan_qr(64, 64, &[0; 10]).await.unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert_eq!(
+        d.scan_qr(1921, 1081, &vec![0; 1921 * 1081])
+            .await
+            .unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert_eq!(
+        d.scan_qr_image(&[]).await.unwrap_err(),
+        DecodeError::BadArgument
+    );
+    assert!(d.scan_qr_image(b"no picture").await.is_err());
+    // The process lives on.
+    assert!(d.scan_qr_image(png).await.unwrap().is_some());
+}

@@ -17,7 +17,7 @@ mod demo;
 mod fetch;
 mod keys;
 mod manage;
-mod qr;
+pub(crate) mod qr;
 mod send;
 mod store;
 mod view;

@@ -39,6 +39,25 @@ Item {
         function type(text) { for (const ch of text) keyClick(ch) }
         function called(prefix) { return Messaging.calls.some(c => c.indexOf(prefix) === 0) }
 
+        function test_the_input_keeps_its_room_in_a_narrow_window() {
+            const frame = findChild(composer, "composerFrame"), send = findChild(composer, "sendButton")
+            const buttons = ["attachButton", "recordButton", "pollButton", "sendLater", "formatToggle"]
+                .map(n => findChild(composer, n)).filter(b => b && b.visible)
+            verify(buttons.length >= 3)
+            for (const w of [360, 900]) {
+                composer.width = w
+                wait(40)
+                verify(frame.width >= 200, w + ": input " + frame.width)
+                for (const b of buttons.concat([send])) {
+                    const p = b.mapToItem(composer, 0, 0)
+                    verify(p.x >= 0 && p.x + b.width <= w + 0.5, w + ": " + b.objectName + " inside: " + p.x + "+" + b.width)
+                }
+            }
+            // Wide: the buttons, the input and the send button share one line.
+            compare(Math.round(buttons[0].mapToItem(composer, 0, buttons[0].height).y),
+                    Math.round(send.mapToItem(composer, 0, send.height).y))
+            composer.width = 520
+        }
         function test_a_mention_is_picked_from_the_list_with_the_keyboard() {
             composer.focusInput()
             type("Hello @Br")

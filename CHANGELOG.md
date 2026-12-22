@@ -70,8 +70,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cache folder and the interface's reaction to both.
 - Setup assistant on the first start of a new profile: language, look, privacy (it only shows the switches that exist and changes none by itself; nothing that sends data is turned on), the first account (the normal sign-in) and notifications. Every step and the whole assistant can be skipped, Back works, Esc skips it; it is never shown for a profile that has an account or a settings file. `firstStartDone` is kept in the settings file (a file without the key counts as done; the settings export does not carry it) and Settings > General has "Run the setup again". `--demo --view wizard[:step]` shows it; plain `--demo` does not.
 - Plain error messages: one shared notice (`ProblemNotice`) with a message in plain words, the next step to take and a folded "Details" (code, step and version only, never a secret or a message). Used for sign-in, a failed send, the offline banner, the stopped-backend notice and, new, a settings or account file that cannot be written (`error-storage`). The places not moved yet are listed in `docs/gui-contract.md`.
-- In-app help (F1, the question mark in the left bar, Settings > General): start tips, the shortcut list, what the padlock levels of messages and of calls mean, and "What's new" built into the program (`crates/whinchat-gui/data/whatsnew.md`, English). Works offline. F1 is reserved: it cannot be chosen as a panic key or push-to-talk key.
+- In-app help (F1, the question mark in the left bar, Settings > General): start tips, the shortcut list, what the padlock levels of messages and of calls mean, and "What's new" built into the program (`crates/whinchat-gui/data/whatsnew.md`, English, German and French). Works offline. F1 is reserved: it cannot be chosen as a panic key or push-to-talk key.
 - `docs/manual.md`: the user manual.
+- The user manual inside the program (Help or Settings > General, "Open the manual"): contents, the
+  text of each section and a full-text search that marks every hit; Enter and Shift+Enter walk the
+  hits, everything works with the keyboard and in a 360 px window. English (`docs/manual.md`),
+  German and French (`crates/whinchat-gui/data/manual.de.md`, `manual.fr.md`), built in: no file or
+  network access. The manual now covers the ring tone, the reconnect after a network change, calls
+  to the local network, the paused voice recording and the memory warning of an import.
+- Keys and trust: the comparison code of a key can be scanned. "Scan with the camera…" opens a
+  scan dialog; the camera opens with it and only for it, and closes with the dialog, when the window
+  is minimised or hidden and at once on the lock and the panic lock. "Read the code from a picture…"
+  takes a picture file instead. Frames and pictures are read only in the sandboxed decoder process
+  (new requests `ScanQr` and `ScanQrImage` of its pipe, with the pure Rust reader `rqrr`); only the
+  text of a code of this program (at most 512 bytes, no control characters) comes back and goes
+  through the strict check of pasted text; other codes are refused. The demo and the tests use a
+  synthetic camera that shows a generated code (`--view keysScan`). Fuzz target `decoder_qr`.
+- "What's new" in the help lists every user-visible change of this version (21 lines) in English,
+  German and French, and marks what is experimental.
 - Mattermost backend (`whinchat-backend-teamserver`, backend id `teamserver`) on the official REST API v4 and its WebSocket: sign-in with a password (a second factor as "password, space, code") or a personal access token (user name `[token]`), teams as spaces, public and private channels, direct and group messages, threads, reactions, pins, edit and delete, file upload and download, mentions, Markdown, unread counts and "mark read", mute, presence and incoming typing. A broken connection is made again with a growing wait and a resync (no post lost, none shown twice); an HTTP 429 is waited out as the server says; a message is sent with a client-made `pending_post_id`, so a repeat after a lost answer is not a second post. TLS 1.2 or newer with no switch to skip the check, `require_proxy` and `require_quantum_safe` also hold for the WebSocket, and the data sheet names the one server. Single sign-on is not offered. Tests against a loopback mock server and, with `scripts/teamserver-integration.sh`, against a local Mattermost container; new fuzz target `mm_events`. See `docs/mattermost.md`.
 - The enterprise policy knows the backend `teamserver` (`backends.allow`, `[servers]`), and `network.deny_hosts` now also refuses a server address typed for a Talk, Matrix or Mattermost account.
 - Screen sharing in calls (`docs/screen-sharing.md`), capture side only: the screen is asked for through the desktop portal (Qt Multimedia's Wayland screen capture; the system's own dialog appears every time, nothing is remembered) and refused on X11. While a share lives, or its dialog is open, a notice that cannot be dismissed stays in the call window (also the small one), in a strip of the main window and in the tray tooltip, with a *Stop sharing* button; "sharing" is shown only when pictures really flow. A cancelled dialog, a refusal or an ended stream only stops the share. Stop, hang-up, lock and panic close the portal session at once. The media engine has no video, so `call_screen_share` stays false for every real backend (no button, the portal is never asked); the path is tested with a fake portal and works in `--demo` (`--view callSharing`). No new dependency.
@@ -466,10 +482,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update names the Nextcloud session in `nextcloudSessionId`); the voices of several participants
   were played one after the other as one stream of twice the length instead of mixed; and the
   candidates sent to Talk named the media section `0` instead of the SDP's first `mid`, which
-  Janus drops as browsers do (the same fix as the Talk web client entry above). The caller of a one-to-one Talk call through a signaling server heard
-  nothing: the other side was announced before its joining answered the call, and its session was
-  never opened.
+  Janus drops as browsers do (the same fix as the Talk web client entry above). The caller of a
+  one-to-one Talk call through a signaling server heard nothing: the other side was announced
+  before its joining answered the call, and its session was never opened.
 
+- A PNG whose palette is no whole number of colours made the decoder process crash (a panic in
+  the PNG library, inside the sandbox; the next picture started a new decoder). Such a palette
+  is now refused before the library sees it. Found by the new fuzz target `decoder_qr`.
+- The message input had no room in a narrow window: at 360 px it was 0 px wide (nothing could be
+  typed), at 480 px a few letters. Below 600 px the input and the send button now get a line of
+  their own and the buttons (attach, record, poll, snippets, later, format, emoji) wrap below.
+- The paused voice recording in a narrow window (360 px, German, French) pushed "Fortsetzen",
+  "Abbrechen" and "Senden" past the right edge and over the note: below 560 px the buttons show
+  their icons only (with names and tips), and the note gives way.
+- The help in a narrow window (360 px, German) no longer runs past the right edge: the call padlock
+  "Bis zum Server verschlüsselt, nicht Ende-zu-Ende" was one line wider than the window and widened
+  the whole dialog. The padlock label of the help wraps now.
 - Quitting no longer crashes now and then ("QMutex: destroying locked mutex", a damaged heap): the program left while Qt's image loader still read a picture. The QML engine and the application are now closed, and Qt's threads ended, before the program exits.
 - A short message with an OpenPGP or MLS line above it no longer shows its time outside the bubble.
 

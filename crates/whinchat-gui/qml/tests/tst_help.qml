@@ -145,6 +145,25 @@ Item {
             tryVerify(() => !win.helpItem.visible, 1000)
             App.setLanguage("en")
         }
+        // The call padlock "Bis zum Server verschlüsselt, nicht Ende-zu-Ende" was one line wider
+        // than a 360 px window and pushed every text of the help past the right edge.
+        function test_nothing_runs_out_of_a_small_window_in_german() {
+            win.width = 360; win.height = 600
+            App.setLanguage("de")
+            win.openHelp()
+            tryVerify(() => win.helpItem.opened && win.helpItem.width <= 360, 1000)
+            wait(50)
+            const box = win.helpItem.contentItem
+            const walk = it => {
+                if (!it || !it.visible || it.width <= 0) return
+                const p = it.mapToItem(box, 0, 0)
+                verify(p.x + it.width <= box.width + 1, "inside: " + it + " " + (it.text || it.objectName))
+                for (let i = 0; i < it.children.length; i++) walk(it.children[i])
+            }
+            walk(box)
+            App.setLanguage("en")
+            win.width = 1000; win.height = 700
+        }
         function test_buttons_and_headings_have_names_for_screen_readers() {
             win.openHelp()
             tryVerify(() => win.helpItem.visible, 1000)

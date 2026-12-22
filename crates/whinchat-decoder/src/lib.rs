@@ -17,4 +17,6 @@ pub mod png_filter;
 #[cfg(unix)]
 pub mod preview;
 #[cfg(unix)]
+pub mod qr;
+#[cfg(unix)]
 pub mod voice;

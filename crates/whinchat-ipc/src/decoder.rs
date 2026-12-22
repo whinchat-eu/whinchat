@@ -82,6 +82,12 @@ pub const MAX_OPUS_PACKETS: usize = 130_000;
 pub const MAX_OGG_PACKET_BYTES: usize = 65_536;
 /// The number of bars of a waveform, at most.
 pub const WAVEFORM_BARS: usize = 64;
+/// The largest grey picture of a QR scan: one side, and the pixels (a 1920 x 1080 camera frame).
+pub const MAX_QR_SIDE: u32 = 4096;
+pub const MAX_QR_PIXELS: usize = 1920 * 1080;
+/// The longest text a QR scan answers, in bytes (the key and the safety-number codes are far
+/// shorter; a longer code is refused, not cut).
+pub const MAX_QR_TEXT_BYTES: usize = 512;
 
 // --- messages -------------------------------------------------------------
 
@@ -120,6 +126,17 @@ pub enum Request {
     /// Encode a recording (mono, 48 kHz, signed 16 bit little endian, at most
     /// [`MAX_VOICE_SECONDS`]) to Opus in Ogg. The answer is [`Response::VoiceEncoded`].
     EncodeVoice { pcm: Vec<u8> },
+    /// QR codes (new variants go last). Read the first QR code in a grey picture
+    /// (`width * height` bytes, one per pixel, row after row; at most [`MAX_QR_SIDE`] a side
+    /// and [`MAX_QR_PIXELS`]). The answer is [`Response::Qr`].
+    ScanQr {
+        width: u32,
+        height: u32,
+        grey: Vec<u8>,
+    },
+    /// The same for a picture file (PNG, JPEG, GIF, WebP), decoded under the bounds of
+    /// [`Request::DecodeImage`].
+    ScanQrImage { bytes: Vec<u8> },
 }
 
 /// A request with the id the answer repeats.
@@ -247,6 +264,9 @@ pub enum Response {
     Voice(DecodedVoice),
     /// The answer to [`Request::EncodeVoice`].
     VoiceEncoded(EncodedVoice),
+    /// The answer to [`Request::ScanQr`] and [`Request::ScanQrImage`]: the text of the first
+    /// code found (UTF-8, at most [`MAX_QR_TEXT_BYTES`]), or `None` when no code was read.
+    Qr(Option<String>),
 }
 
 /// An answer with the id of its request.
@@ -630,6 +650,56 @@ impl Decoder {
         }
     }
 
+    /// The text of the first QR code in a grey picture, `None` when there is none.
+    ///
+    /// # Errors
+    /// [`DecodeError::BadArgument`] for sides of 0, above [`MAX_QR_SIDE`] or [`MAX_QR_PIXELS`]
+    /// pixels, or a length that is not `width * height`, before anything is sent; otherwise as
+    /// [`Self::decode_image`].
+    pub async fn scan_qr(
+        &self,
+        width: u32,
+        height: u32,
+        grey: &[u8],
+    ) -> CallResult<Option<String>> {
+        if !qr_size_ok(width, height, grey.len()) {
+            return Err(DecodeError::BadArgument);
+        }
+        match self
+            .call(Request::ScanQr {
+                width,
+                height,
+                grey: grey.to_vec(),
+            })
+            .await?
+        {
+            Response::Qr(t) if t.as_ref().is_none_or(|t| qr_text_ok(t)) => Ok(t),
+            other => refusal_or_crash(other),
+        }
+    }
+
+    /// The text of the first QR code in a picture file.
+    ///
+    /// # Errors
+    /// As [`Self::decode_image`].
+    pub async fn scan_qr_image(&self, bytes: &[u8]) -> CallResult<Option<String>> {
+        if bytes.is_empty() {
+            return Err(DecodeError::BadArgument);
+        }
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Err(DecodeError::Refused(Refusal::TooLarge));
+        }
+        match self
+            .call(Request::ScanQrImage {
+                bytes: bytes.to_vec(),
+            })
+            .await?
+        {
+            Response::Qr(t) if t.as_ref().is_none_or(|t| qr_text_ok(t)) => Ok(t),
+            other => refusal_or_crash(other),
+        }
+    }
+
     /// What the running decoder's sandbox enforces, `None` before the first
     /// request.
     pub async fn sandbox_report(&self) -> Option<SandboxReport> {
@@ -821,6 +891,22 @@ async fn read_response<R: tokio::io::AsyncRead + Unpin>(r: &mut R) -> io::Result
         return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
     }
     payload(&buf).map_err(bad)
+}
+
+/// Whether the sides and the length of a grey picture are what a QR scan takes.
+#[must_use]
+pub fn qr_size_ok(width: u32, height: u32, len: usize) -> bool {
+    (1..=MAX_QR_SIDE).contains(&width)
+        && (1..=MAX_QR_SIDE).contains(&height)
+        && (width as usize) * (height as usize) <= MAX_QR_PIXELS
+        && len == (width as usize) * (height as usize)
+}
+
+/// Whether the text of a code may be handed on: not too long, no control characters (the
+/// decoder made it UTF-8 already).
+#[must_use]
+pub fn qr_text_ok(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_QR_TEXT_BYTES && !text.chars().any(char::is_control)
 }
 
 #[cfg(test)]

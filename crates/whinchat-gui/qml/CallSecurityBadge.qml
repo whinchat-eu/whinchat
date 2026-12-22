@@ -9,11 +9,13 @@ Item {
     id: root
     property string security: "none"
     property bool showLabel: true
+    // The label wraps inside the width a layout gives (narrow windows); else it is one line.
+    property bool wrap: false
     readonly property string level: security === "e2e" ? "e2e" : security === "transport" ? "encrypted" : "unprotected"
     readonly property string label: App.tr("call-security-" + security, App.revision)
     readonly property string hint: App.tr("call-security-" + security + "-hint", App.revision)
 
-    implicitWidth: row.implicitWidth
+    implicitWidth: wrap ? Theme.iconSize + Theme.s2 + labelText.implicitWidth : row.implicitWidth
     implicitHeight: Math.max(Theme.iconSize, row.implicitHeight)
     Accessible.role: Accessible.StaticText
     Accessible.name: label
@@ -29,12 +31,14 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
         }
         Txt {
+            id: labelText
             visible: root.showLabel
+            width: root.wrap ? Math.max(0, root.width - Theme.iconSize - Theme.s2) : implicitWidth
             text: root.label
             color: Theme.levelColor(root.level, false)
             font.bold: true
             font.pixelSize: Theme.fontSmall
-            wrapMode: Text.NoWrap
+            wrapMode: root.wrap ? Text.Wrap : Text.NoWrap
             anchors.verticalCenter: parent.verticalCenter
         }
     }

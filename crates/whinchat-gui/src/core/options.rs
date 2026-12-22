@@ -135,6 +135,12 @@ pub const VIEWS: &[&str] = &[
     // Help (F1), the setup assistant (first start; the demo only shows it when asked, at a
     // step) and a demo error with its next step and details.
     "help",
+    "manual",
+    "manualSearch",
+    "importCost",
+    "accountPrivatePeers",
+    "keysScan",
+    "keysScanOpen",
     "wizard",
     "wizard:language",
     "wizard:look",

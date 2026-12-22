@@ -159,6 +159,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decoder_qr"
+path = "fuzz_targets/decoder_qr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "decoder_png_filter"
 path = "fuzz_targets/decoder_png_filter.rs"
 test = false

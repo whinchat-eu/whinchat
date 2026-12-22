@@ -8,6 +8,7 @@ SettingsPage {
     title: App.tr("settings-page-general", App.revision)
     signal setupRequested
     signal helpRequested
+    signal manualRequested
 
     ChoiceRow {
         Layout.fillWidth: true
@@ -28,6 +29,12 @@ SettingsPage {
             objectName: "settingsHelp"
             text: App.tr("help-open", App.revision)
             onClicked: page.helpRequested()
+        }
+        AppButton {
+            objectName: "settingsManual"
+            text: App.tr("manual-open", App.revision)
+            Accessible.description: App.tr("manual-open-hint", App.revision)
+            onClicked: page.manualRequested()
         }
         AppButton {
             objectName: "settingsRunSetup"

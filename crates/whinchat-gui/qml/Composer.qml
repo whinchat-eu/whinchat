@@ -554,88 +554,110 @@ Rectangle {
             }
         }
     }
-    RowLayout {
+    // The buttons, the input and the send button in one line; in a narrow window the input
+    // and the send button get a line of their own and the buttons wrap below them.
+    GridLayout {
         id: row
+        readonly property bool narrow: width < Theme.px(600)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.top: formatArea.bottom
         anchors.margins: Theme.s3
-        spacing: Theme.s2
+        columnSpacing: Theme.s2
+        rowSpacing: Theme.s2
 
-        IconButton {
-            objectName: "attachButton"
-            visible: root.canAttach && !root.editing
+        Flow {
+            id: tools
+            // The width of the buttons in one line (a Flow given its own width would keep a wrap).
+            readonly property real oneLine: {
+                let w = 0, n = 0
+                for (let i = 0; i < children.length; i++) {
+                    if (children[i].visible) {
+                        w += children[i].implicitWidth
+                        n++
+                    }
+                }
+                return w + Math.max(0, n - 1) * spacing
+            }
+            Layout.row: row.narrow ? 1 : 0
+            Layout.column: 0
+            Layout.columnSpan: row.narrow ? 3 : 1
+            Layout.fillWidth: row.narrow
+            Layout.preferredWidth: row.narrow ? -1 : oneLine
             Layout.alignment: Qt.AlignBottom
-            enabled: root.usable
-            glyph: "paperclip"
-            tip: App.tr("composer-attach", App.revision)
-            onClicked: root.attachRequested()
-        }
-        IconButton {
-            objectName: "recordButton"
-            // Only where the backend has voice messages; the microphone opens after the consent text.
-            visible: root.caps.voiceMessages === true && root.canAttach && !root.editing
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.usable && !recorder.busyElsewhere
-            glyph: "microphone"
-            tip: App.tr("composer-record", App.revision)
-            onClicked: recorder.ask()
-        }
-        IconButton {
-            objectName: "pollButton"
-            visible: root.caps.polls === true && !root.editing
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.usable
-            glyph: "chart-bar-horizontal"
-            tip: App.tr("poll-create", App.revision)
-            onClicked: root.pollRequested()
-        }
-        PgpComposerButton {
-            Layout.alignment: Qt.AlignBottom
-            conversation: root.draftKey
-            usable: root.usable && !root.editing
-        }
-        IconButton {
-            id: snippetButton
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.usable && !root.editing
-            glyph: "file-text"
-            tip: App.tr("composer-snippets", App.revision)
-            onClicked: root.openSnippets()
-        }
-        IconButton {
-            objectName: "sendLater"
-            visible: !root.editing
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.usable
-            glyph: "clock"
-            tip: App.tr("sched-send-later", App.revision)
-            onClicked: root.sendLater()
-        }
-        FormatButton {
-            id: formatToggle
-            objectName: "formatToggle"
-            visible: root.canFormat
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.usable
-            label: ("Aa")
-            tip: App.tr(App.formatBar ? "format-hide" : "format-show", App.revision)
-            checkable: true
-            checked: App.formatBar
-            onClicked: App.setUi("formatBar", App.formatBar ? "false" : "true")
-        }
-        IconButton {
-            id: emojiButton
-            Layout.alignment: Qt.AlignBottom
-            enabled: root.usable
-            glyph: "smiley"
-            tip: App.tr("composer-emoji", App.revision)
-            onClicked: emojiPicker.openFor(emojiButton)
+            spacing: Theme.s2
+
+            IconButton {
+                objectName: "attachButton"
+                visible: root.canAttach && !root.editing
+                enabled: root.usable
+                glyph: "paperclip"
+                tip: App.tr("composer-attach", App.revision)
+                onClicked: root.attachRequested()
+            }
+            IconButton {
+                objectName: "recordButton"
+                // Only where the backend has voice messages; the microphone opens after the consent text.
+                visible: root.caps.voiceMessages === true && root.canAttach && !root.editing
+                enabled: root.usable && !recorder.busyElsewhere
+                glyph: "microphone"
+                tip: App.tr("composer-record", App.revision)
+                onClicked: recorder.ask()
+            }
+            IconButton {
+                objectName: "pollButton"
+                visible: root.caps.polls === true && !root.editing
+                enabled: root.usable
+                glyph: "chart-bar-horizontal"
+                tip: App.tr("poll-create", App.revision)
+                onClicked: root.pollRequested()
+            }
+            PgpComposerButton {
+                conversation: root.draftKey
+                usable: root.usable && !root.editing
+            }
+            IconButton {
+                id: snippetButton
+                enabled: root.usable && !root.editing
+                glyph: "file-text"
+                tip: App.tr("composer-snippets", App.revision)
+                onClicked: root.openSnippets()
+            }
+            IconButton {
+                objectName: "sendLater"
+                visible: !root.editing
+                enabled: root.usable
+                glyph: "clock"
+                tip: App.tr("sched-send-later", App.revision)
+                onClicked: root.sendLater()
+            }
+            FormatButton {
+                id: formatToggle
+                objectName: "formatToggle"
+                visible: root.canFormat
+                enabled: root.usable
+                label: ("Aa")
+                tip: App.tr(App.formatBar ? "format-hide" : "format-show", App.revision)
+                checkable: true
+                checked: App.formatBar
+                onClicked: App.setUi("formatBar", App.formatBar ? "false" : "true")
+            }
+            IconButton {
+                id: emojiButton
+                enabled: root.usable
+                glyph: "smiley"
+                tip: App.tr("composer-emoji", App.revision)
+                onClicked: emojiPicker.openFor(emojiButton)
+            }
         }
 
         Rectangle {
             id: frame
+            objectName: "composerFrame"
+            Layout.row: 0
+            Layout.column: row.narrow ? 0 : 1
+            Layout.columnSpan: row.narrow ? 2 : 1
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignBottom
             implicitHeight: chip.implicitHeight + Math.min(input.implicitHeight, Theme.px(140)) + Theme.s2 + 2
@@ -744,6 +766,9 @@ Rectangle {
         }
         IconButton {
             id: sendButton
+            objectName: "sendButton"
+            Layout.row: 0
+            Layout.column: 2
             Layout.alignment: Qt.AlignBottom
             enabled: root.usable && input.text.trim() !== ""
             glyph: root.editing ? "check" : "paper-plane-right"
