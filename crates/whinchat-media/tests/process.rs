@@ -469,3 +469,41 @@ fn a_command_that_is_only_refused_does_not_end_the_process() {
     drop(child.stdin.take());
     assert!(wait_exit(&mut child).success());
 }
+
+/// A program that is no media process: it writes its process id where the test says, sends bytes
+/// that are no event, and then ignores everything for five minutes.
+fn rogue_exe(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = dir.join("rogue.sh");
+    std::fs::write(
+        &exe,
+        "#!/bin/sh\necho $$ > \"$PIDFILE\"\nprintf '\\000\\000\\000\\000'\nexec sleep 300\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    exe
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_that_breaks_the_protocol_does_not_outlive_its_handle() {
+    let dir = std::env::temp_dir().join(format!("whinchat-media-rogue-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pid_file = dir.join("pid");
+    let exe = rogue_exe(&dir);
+    let result = spawn_process(&exe, &[("PIDFILE", pid_file.to_str().unwrap())]).await;
+    assert!(result.is_err(), "no `Ready`: no client");
+    let pid: u32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // It is told to end by its closed pipe, and killed a moment later.
+    let gone = async {
+        while std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(10), gone).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(ended.is_ok(), "process {pid} is still running");
+}
