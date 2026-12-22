@@ -206,8 +206,8 @@ pub fn parse(text: &str) -> Result<(Layer, Vec<String>), String> {
             return Err("`servers` must be a table".into());
         };
         for (backend, list) in t {
-            if !matches!(backend.as_str(), "talk" | "matrix") {
-                w.push("`servers` only restricts `talk` and `matrix` (others have no server to type); entry ignored".into());
+            if !matches!(backend.as_str(), "talk" | "matrix" | "teamserver") {
+                w.push("`servers` only restricts `talk`, `matrix` and `teamserver` (others have no server to type); entry ignored".into());
                 continue;
             }
             let mut out = Vec::new();

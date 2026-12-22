@@ -25,6 +25,7 @@ whinchat-crashreport = { path = "../whinchat-crashreport" }
 whinchat-backend-corp = { path = "../whinchat-backend-corp", optional = true }
 whinchat-backend-selfhosted = { path = "../whinchat-backend-selfhosted", optional = true }
 whinchat-backend-matrix = { path = "../whinchat-backend-matrix", optional = true }
+whinchat-backend-teamserver = { path = "../whinchat-backend-teamserver", optional = true }
 whinchat-backend-telegram = { path = "../whinchat-backend-telegram", optional = true }
 # The backends run in their own processes: the supervisor and the remote client.
 whinchat-ipc = { path = "../whinchat-ipc" }
@@ -105,6 +106,7 @@ in-process = [
     "dep:whinchat-backend-corp",
     "dep:whinchat-backend-selfhosted",
     "dep:whinchat-backend-matrix",
+    "dep:whinchat-backend-teamserver",
     "dep:whinchat-backend-telegram",
 ]
 

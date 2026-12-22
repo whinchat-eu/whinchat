@@ -16,6 +16,8 @@ use whinchat_backend_matrix::MatrixFactory;
 #[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_selfhosted::TalkFactory;
 #[cfg(all(debug_assertions, feature = "in-process"))]
+use whinchat_backend_teamserver::TeamserverFactory;
+#[cfg(all(debug_assertions, feature = "in-process"))]
 use whinchat_backend_telegram::TelegramFactory;
 use whinchat_ipc::ProcessBackendFactory;
 use whinchat_protocol::BackendFactory;
@@ -28,7 +30,7 @@ use crate::core::{CoreConfig, LocalPaths};
 
 /// The real backends, by id: the one table. A further backend is one more
 /// line here (and one in `registry` of `whinchat-host`).
-const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram"];
+const BACKENDS: &[&str] = &["corp", "talk", "matrix", "telegram", "teamserver"];
 
 /// The factories of the backends and, by backend id, their supervisors.
 type Registry = (Vec<Arc<dyn BackendFactory>>, Vec<(String, Control)>);
@@ -80,6 +82,7 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
         Arc::new(TalkFactory::new()),
         Arc::new(MatrixFactory::new()),
         Arc::new(TelegramFactory::new()),
+        Arc::new(TeamserverFactory::new()),
     ]
 }
 
@@ -96,10 +99,12 @@ fn in_process_registry() -> Vec<Arc<dyn BackendFactory>> {
 fn profile_dir() -> core::ProfileDir {
     let talk = TalkFactory::new();
     let matrix = MatrixFactory::new();
+    let teamserver = TeamserverFactory::new();
     Arc::new(move |backend, profile| match backend {
         "corp" if !profile.is_empty() => whinchat_backend_corp::config::profile_dir(profile).ok(),
         "talk" => talk.profile_folder(profile),
         "matrix" => matrix.profile_folder(profile),
+        "teamserver" => teamserver.profile_folder(profile),
         _ => None,
     })
 }

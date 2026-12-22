@@ -59,11 +59,12 @@ require_proxy = true                  # plugins, link previews, model downloads 
 deny_hosts = ["*.corp.example", "tracker.example.com"]   # those paths never contact these names
 
 [backends]
-allow = ["talk", "matrix"]            # corp, talk, matrix, telegram
+allow = ["talk", "matrix"]            # corp, talk, matrix, telegram, teamserver (Mattermost)
 
-[servers]                             # only for talk and matrix
+[servers]                             # only for talk, matrix and teamserver
 talk = ["chat.example.com", "*.corp.example"]
 matrix = ["matrix.example.com"]
+teamserver = ["mattermost.example.com"]
 
 [retention]
 max_cache_days = 30                   # the message cache keeps at most this long
@@ -87,7 +88,7 @@ require_quantum_safe = true
 | `crash_reports`, `ai`, `pgp_network` | `"forbidden"` switches off the feature of that name where it exists. The core offers `PolicyView::crash_reports_allowed()`, `ai_allowed()` and `pgp_network_allowed()`; a feature has to ask before it starts. |
 | `calls`, `call_video`, `screen_share` | `"forbidden"` switches calls off at the core: a call is neither started nor answered (an incoming one is declined as blocked by the policy), no media process is started, no microphone or camera is opened. `call_video` keeps voice calls and removes video, and with it screen sharing; `screen_share` removes only the sharing. The core offers `PolicyView::calls_allowed()`, `call_video_allowed()` and `screen_share_allowed()`; a policy can only forbid, there is no value that allows what a backend or the person's settings do not. The proxy rules below (`require_proxy`, `network.deny_hosts`) also hold for the media route of a call (`docs/calls-architecture.md`). |
 | `require_proxy` | The paths that make their own connections (plugin HTTP, link previews, model downloads, PGP key lookup, crash report upload, update check, Telegram) never connect directly. With a proxy in force they use it; with none (or a host on the exception list) the connection is refused with a message. See "Proxy and SSRF". |
-| `network.deny_hosts` | Host names those paths never contact: an exact name or `*.suffix` (subdomains only, like `servers`). The lists of all files add up. It applies with and without a proxy. |
+| `network.deny_hosts` | Host names those paths never contact: an exact name or `*.suffix` (subdomains only, like `servers`). The lists of all files add up. It applies with and without a proxy. A server address typed for an account (Talk, Matrix, Mattermost) is checked against it too, and refused like a server that is not on the `servers` list. |
 | `backends.allow` | The backends that may be used. Accounts of other backends cannot be added, and stored ones are not started (they stay in the list, marked as blocked by the policy). |
 | `servers.<backend>` | Host names a server may have. An entry is an exact name or `*.suffix`, which matches subdomains of the suffix but not the suffix itself. A port in the address does not matter. |
 | `retention.max_cache_days` | Longest time the encrypted message cache may keep messages. The choices in the cache settings are limited to what fits; a longer saved choice is shortened. The steps offered are 1 hour, 1 day, 7 days, 30 days, 90 days and one year, so a limit rounds down to a step (a limit of 0 days turns the cache off). |
