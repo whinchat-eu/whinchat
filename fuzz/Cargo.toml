@@ -493,3 +493,10 @@ path = "fuzz_targets/media_sdp.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "key_import"
+path = "fuzz_targets/key_import.rs"
+test = false
+doc = false
+bench = false
