@@ -13,14 +13,16 @@ use std::time::Duration;
 use whinchat_media::proto::PathKind;
 use whinchat_policy::PolicyView;
 use whinchat_protocol::{
-    Block, CallDirection, CallId, CallInfo, CallInput, CallKind, CallPeer, CallSecurity, CallState,
-    Capabilities, EndReason, InvalidTransition,
+    Block, CallDirection, CallId, CallInfo, CallInput, CallKind, CallNotice, CallPeer,
+    CallSecurity, CallState, Capabilities, EndReason, InvalidTransition, NoticeKind,
 };
 
 /// How many calls can exist at once (a call that is over leaves the book at once).
 pub const MAX_CALLS: usize = 8;
 /// How many log entries are kept in memory.
 pub const MAX_LOG: usize = 200;
+/// The most call hints (`CallEvent::Notice`) kept: one per conversation, the newest ones.
+pub const MAX_NOTICES: usize = 20;
 /// How many signals of a call that is still ringing are held until it is answered.
 pub const MAX_BUFFERED_SIGNALS: usize = 128;
 
@@ -162,6 +164,18 @@ pub struct LogEntry {
     pub duration_ms: i64,
 }
 
+/// A hint about a call on a service where this program cannot take part (the person answers in
+/// the service's own program). Information only: no call, no media, no accept or decline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeRow {
+    pub account: String,
+    pub conversation: String,
+    pub kind: CallKind,
+    pub peer: String,
+    pub what: NoticeKind,
+    pub at_ms: i64,
+}
+
 /// A call that exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -204,6 +218,7 @@ pub enum BookError {
 pub struct CallBook {
     calls: Vec<Record>,
     log: VecDeque<LogEntry>,
+    notices: VecDeque<NoticeRow>,
 }
 
 impl CallBook {
@@ -319,9 +334,36 @@ impl CallBook {
         self.log.truncate(MAX_LOG);
     }
 
-    /// Forgets the log (the panic lock and sign-out do).
+    /// Remembers a hint. A newer hint of the same conversation replaces the older one.
+    pub fn add_notice(&mut self, account: &str, notice: &CallNotice, now_ms: i64) {
+        self.notices
+            .retain(|n| !(n.account == account && n.conversation == notice.conversation.0));
+        self.notices.push_front(NoticeRow {
+            account: account.to_string(),
+            conversation: notice.conversation.0.clone(),
+            kind: notice.kind,
+            peer: notice.peer.clone(),
+            what: notice.what,
+            at_ms: now_ms,
+        });
+        self.notices.truncate(MAX_NOTICES);
+    }
+
+    /// Forgets the hints of one account (it was removed).
+    pub fn drop_notices(&mut self, account: &str) {
+        self.notices.retain(|n| n.account != account);
+    }
+
+    /// The hints, newest first.
+    #[must_use]
+    pub fn notices(&self) -> &VecDeque<NoticeRow> {
+        &self.notices
+    }
+
+    /// Forgets the log and the hints (the panic lock and sign-out do).
     pub fn clear_log(&mut self) {
         self.log.clear();
+        self.notices.clear();
     }
 
     /// The calls of one account (for sign-out and block).
@@ -387,6 +429,8 @@ pub struct CallsView {
     pub calls: Vec<CallRow>,
     /// Newest first.
     pub log: Vec<LogEntry>,
+    /// Hints about calls on services where this program cannot take part, newest first.
+    pub notices: Vec<NoticeRow>,
 }
 
 impl From<&Record> for CallRow {

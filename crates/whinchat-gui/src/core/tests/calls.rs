@@ -7,8 +7,8 @@ use std::time::Duration;
 use whinchat_media::proto::SdpKind;
 use whinchat_media::synthetic::{SAMPLE_CANDIDATE, sample_sdp};
 use whinchat_protocol::{
-    Block, CallDirection, CallError, CallEvent, CallId, CallInfo, CallKind, CallSecurity,
-    CallSignal, CallState, EndReason, RemoteEvent,
+    Block, CallDirection, CallError, CallEvent, CallId, CallInfo, CallKind, CallNotice,
+    CallSecurity, CallSignal, CallState, EndReason, NoticeKind, RemoteEvent,
 };
 
 use super::*;
@@ -604,4 +604,55 @@ async fn mute_and_video_switches_are_kept_in_the_call() {
     })
     .await;
     drop(f);
+}
+
+#[tokio::test]
+async fn a_notice_is_a_hint_and_never_a_call() {
+    let (h, f) = up("calls-notice", MediaMode::Synthetic, slow()).await;
+    let notice = |what| {
+        CallEvent::Notice(CallNotice {
+            conversation: ConversationId("c1".into()),
+            kind: CallKind::Audio,
+            peer: "Peer".into(),
+            what,
+        })
+    };
+    call_event(&f, notice(NoticeKind::Ringing));
+    until_ok("hint", || h.core.calls_view().notices.len() == 1).await;
+    let view = h.core.calls_view();
+    assert!(view.calls.is_empty() && view.log.is_empty());
+    assert_eq!(view.notices[0].what, NoticeKind::Ringing);
+    // The newer hint of the conversation replaces the older one.
+    call_event(&f, notice(NoticeKind::Missed));
+    until_ok("replaced", || {
+        h.core
+            .calls_view()
+            .notices
+            .first()
+            .is_some_and(|n| n.what == NoticeKind::Missed)
+    })
+    .await;
+    assert_eq!(h.core.calls_view().notices.len(), 1);
+    // Nothing was sent to the backend and no device or session was opened.
+    assert!(!noted(&f, "accept_call") && !noted(&f, "decline_call") && !noted(&f, "start_call"));
+    // Out of bounds: dropped.
+    call_event(
+        &f,
+        CallEvent::Notice(CallNotice {
+            conversation: ConversationId("c".repeat(600)),
+            kind: CallKind::Audio,
+            peer: String::new(),
+            what: NoticeKind::Ringing,
+        }),
+    );
+    call_event(&f, notice(NoticeKind::Ended));
+    until_ok("ended", || {
+        h.core
+            .calls_view()
+            .notices
+            .first()
+            .is_some_and(|n| n.what == NoticeKind::Ended)
+    })
+    .await;
+    assert_eq!(h.core.calls_view().notices.len(), 1);
 }

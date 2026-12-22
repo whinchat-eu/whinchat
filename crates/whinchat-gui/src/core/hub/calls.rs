@@ -158,6 +158,7 @@ impl Inner {
             revision: self.calls.revision.load(Ordering::SeqCst),
             calls: book.calls().iter().map(Into::into).collect(),
             log: book.log().iter().cloned().collect(),
+            notices: book.notices().iter().cloned().collect(),
         }
     }
 
@@ -217,6 +218,7 @@ impl Actor {
                 }
             }
             Work::ForgetAccount(key) => {
+                lock(&inner.calls.book).drop_notices(&key);
                 let all = lock(&inner.calls.book).of_account(&key);
                 for call in all {
                     self.step(inner, &key, &call, CallInput::Hangup, false)
@@ -458,6 +460,11 @@ impl Actor {
                     r.backend = security;
                     inner.calls_changed();
                 }
+            }
+            // A hint only: no call, no media, nothing to answer.
+            CallEvent::Notice(notice) => {
+                lock(&inner.calls.book).add_notice(key, &notice, now_ms());
+                inner.calls_changed();
             }
             _ => {}
         }

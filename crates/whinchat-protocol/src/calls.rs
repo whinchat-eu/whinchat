@@ -381,6 +381,42 @@ impl CallInfo {
     }
 }
 
+/// What a hint about a call on a service says (see [`CallNotice`]).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NoticeKind {
+    /// Somebody rings, and the person answers in the service's own program.
+    Ringing,
+    /// A call is running in the conversation (a group call, a Matrix room call); joining is not
+    /// supported here.
+    InProgress,
+    /// A call in the conversation ended.
+    Ended,
+    /// A call nobody here answered.
+    Missed,
+}
+
+/// A hint about a call on a service where this program cannot take part (Teams, Telegram, a Matrix
+/// room call). It is only information: it has no `CallId`, the interface offers neither accept nor
+/// decline for it ("incoming call on <service>, answer in the service's own program"), and it
+/// never opens a device or a media session.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CallNotice {
+    pub conversation: ConversationId,
+    pub kind: CallKind,
+    /// Who rings or started the call; plain text, may be empty when the service does not say.
+    pub peer: String,
+    pub what: NoticeKind,
+}
+
+impl CallNotice {
+    /// Whether every text is within [`MAX_CALL_TEXT`].
+    #[must_use]
+    pub fn is_sane(&self) -> bool {
+        self.conversation.0.len() <= MAX_CALL_TEXT && self.peer.len() <= MAX_CALL_TEXT
+    }
+}
+
 /// What a backend tells about calls on its own (`Event::Call`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -405,6 +441,9 @@ pub enum CallEvent {
         call: CallId,
         security: CallSecurity,
     },
+    /// A call this program cannot take part in; information only, never answerable. Appended
+    /// last: the number of the variants before it is part of the wire format.
+    Notice(CallNotice),
 }
 
 impl CallEvent {
@@ -423,6 +462,7 @@ impl CallEvent {
             }
             Self::PeerLeft { call, peer } => short(&call.0) && short(peer),
             Self::Security { call, .. } => short(&call.0),
+            Self::Notice(n) => n.is_sane(),
         }
     }
 }
@@ -641,5 +681,19 @@ mod tests {
             .collect();
         assert!(!ice_servers_are_sane(&many));
         assert!(ice_servers_are_sane(&many[..MAX_ICE_SERVERS]));
+    }
+
+    #[test]
+    fn a_notice_is_bounded_and_has_no_call_id() {
+        let notice = |peer: String| {
+            CallEvent::Notice(CallNotice {
+                conversation: ConversationId("c".into()),
+                kind: CallKind::Audio,
+                peer,
+                what: NoticeKind::Ringing,
+            })
+        };
+        assert!(notice("A".into()).is_sane());
+        assert!(!notice("A".repeat(MAX_CALL_TEXT + 1)).is_sane());
     }
 }
