@@ -236,6 +236,10 @@ struct Wire {
     tcp_to_turn: AtomicU64,
     tcp_refused: AtomicU64,
     tcp_other: AtomicU64,
+    /// Datagrams, connections and name lookups refused because they went neither to the loopback
+    /// nor to [`FAKE_IP`]: a test must never reach a real service (a public STUN server, say).
+    /// A side whose count is not 0 fails its test when it is dropped.
+    escaped: AtomicU64,
 }
 
 /// How a side reaches the TURN server.
@@ -266,7 +270,18 @@ impl Wire {
             tcp_to_turn: AtomicU64::new(0),
             tcp_refused: AtomicU64::new(0),
             tcp_other: AtomicU64::new(0),
+            escaped: AtomicU64::new(0),
         })
+    }
+
+    /// Whether a packet to `ip` stays on this machine (the loopback or [`FAKE_IP`]); counts the
+    /// ones that would not.
+    fn stays_here(&self, ip: IpAddr) -> bool {
+        let here = ip == FAKE_IP || ip.is_loopback();
+        if !here {
+            self.escaped.fetch_add(1, Ordering::Relaxed);
+        }
+        here
     }
 
     fn roll(&self) -> u32 {
@@ -334,6 +349,9 @@ impl Datagram for BadUdp {
 
     fn send_to<'a>(&'a self, data: &'a [u8], named: SocketAddr) -> BoxFut<'a, io::Result<usize>> {
         Box::pin(async move {
+            if !self.wire.stays_here(named.ip()) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let to = if named.ip() == FAKE_IP {
                 SocketAddr::new(REAL_IP, named.port())
             } else {
@@ -392,7 +410,17 @@ impl std::fmt::Debug for Wire {
 
 impl Dialer for BadDialer {
     fn resolve<'a>(&'a self, host: &'a str) -> BoxFut<'a, io::Result<Vec<IpAddr>>> {
-        SystemDialer.resolve(host)
+        // Addresses only: a name lookup would already ask the resolver, maybe a real one.
+        Box::pin(async move {
+            match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+                Ok(ip) if self.wire.stays_here(ip) => Ok(vec![ip]),
+                Ok(_) => Err(io::ErrorKind::PermissionDenied.into()),
+                Err(_) => {
+                    self.wire.escaped.fetch_add(1, Ordering::Relaxed);
+                    Err(io::ErrorKind::PermissionDenied.into())
+                }
+            }
+        })
     }
 
     fn udp_socket(&self, _toward: IpAddr) -> BoxFut<'_, io::Result<Arc<dyn Datagram>>> {
@@ -415,6 +443,9 @@ impl Dialer for BadDialer {
     fn tcp(&self, named: SocketAddr) -> BoxFut<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async move {
             let w = &self.wire;
+            if !w.stays_here(named.ip()) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
             let way = if named.port() == w.turn_port {
                 Way::Tcp
             } else if named.port() == w.turn_tls_port {
@@ -441,6 +472,43 @@ impl Dialer for BadDialer {
     ) -> BoxFut<'a, io::Result<Box<dyn Stream>>> {
         SystemDialer.tls(host, io)
     }
+}
+
+/// The socket layer of these tests sends nothing to a real address: a datagram, a connection and
+/// a name lookup toward one are refused and counted (the count fails the test of a side); the
+/// loopback and [`FAKE_IP`] work.
+#[tokio::test]
+async fn the_test_sockets_refuse_and_count_what_would_leave_the_machine() {
+    let wire = Wire::new((0, 0), Way::Udp, 1);
+    let dialer = BadDialer { wire: wire.clone() };
+    let sock = dialer.udp_socket(FAKE_IP).await.unwrap();
+    let echo = tokio::net::UdpSocket::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = echo.local_addr().unwrap().port();
+    // A public STUN server's kind of address (TEST-NET-3 here, so it could not leave anyway).
+    let public = SocketAddr::from(([203, 0, 113, 7], 3478));
+    let refused = sock.send_to(b"x", public).await.unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    assert!(dialer.tcp(public).await.is_err());
+    assert!(dialer.resolve("stun.example.com").await.is_err());
+    assert!(dialer.resolve("203.0.113.7").await.is_err());
+    assert_eq!(wire.escaped.load(Ordering::Relaxed), 4);
+    // What stays here goes through, uncounted.
+    sock.send_to(b"a", SocketAddr::new(FAKE_IP, port))
+        .await
+        .unwrap();
+    sock.send_to(b"b", SocketAddr::new(REAL_IP, port))
+        .await
+        .unwrap();
+    assert_eq!(dialer.resolve("192.0.2.10").await.unwrap(), vec![FAKE_IP]);
+    let mut buf = [0u8; 8];
+    for want in [b"a", b"b"] {
+        let (n, _) = tokio::time::timeout(Duration::from_secs(5), echo.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buf[..n], want);
+    }
+    assert_eq!(wire.escaped.load(Ordering::Relaxed), 4);
 }
 
 // ---- one side ----
@@ -636,6 +704,14 @@ impl Drop for Side {
     fn drop(&mut self) {
         // The profile folder of the side (in the system's temporary folder).
         let _ = std::fs::remove_dir_all(&self.h.dir);
+        let escaped = self.wire.escaped.load(Ordering::Relaxed);
+        if escaped > 0 && !std::thread::panicking() {
+            panic!(
+                "{}: {escaped} datagrams, connections or lookups toward something else than the \
+                 loopback and {FAKE_IP} were refused",
+                self.user
+            );
+        }
     }
 }
 
