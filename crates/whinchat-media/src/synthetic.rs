@@ -371,6 +371,46 @@ impl MediaEngine for SyntheticEngine {
             }
             // Nothing here opens a socket, so nothing is reported about one.
             Input::Net(_) => Ok(()),
+            Input::AddLocalCandidate { candidate, .. } => {
+                let s = self
+                    .sessions
+                    .get(&session)
+                    .ok_or(MediaError::UnknownSession)?;
+                if s.config.policy.relay_only && candidate.typ != CandidateType::Relay {
+                    return Err(MediaError::PolicyViolation);
+                }
+                self.out.push_back(Event::LocalCandidate {
+                    session,
+                    candidate: candidate.line,
+                });
+                Ok(())
+            }
+            Input::LocalGatheringDone => Ok(()),
+            Input::RestartIce => {
+                let s = self
+                    .sessions
+                    .get_mut(&session)
+                    .ok_or(MediaError::UnknownSession)?;
+                if s.local.is_none() || s.remote.is_none() {
+                    return Err(MediaError::BadState);
+                }
+                s.local = Some(SdpKind::Offer);
+                s.remote = None;
+                s.remote_candidates = 0;
+                s.remote_done = false;
+                s.state = MediaState::Checking;
+                let sdp = Self::sdp(s, SdpKind::Offer);
+                self.out.push_back(Event::Sdp {
+                    session,
+                    kind: SdpKind::Offer,
+                    sdp,
+                });
+                self.out.push_back(Event::State {
+                    session,
+                    state: MediaState::Checking,
+                });
+                Ok(())
+            }
             Input::GetStats => {
                 let s = self
                     .sessions

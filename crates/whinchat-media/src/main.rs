@@ -10,10 +10,10 @@ fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
     use std::time::{Duration, Instant};
 
+    use whinchat_media::MediaServer;
     use whinchat_media::frame::{FrameReader, encode};
     use whinchat_media::proto::{Command, Event, PROTOCOL_VERSION};
     use whinchat_media::server::sleep_until;
-    use whinchat_media::{MediaServer, SyntheticEngine};
 
     std::panic::set_hook(Box::new(|info| {
         // Where, never what: a message could carry bytes of a peer.
@@ -55,7 +55,7 @@ fn main() -> std::process::ExitCode {
         return ExitCode::from(4);
     }
 
-    let mut server = MediaServer::new(SyntheticEngine::new());
+    let mut server = MediaServer::new(whinchat_media::WebRtcEngine::new());
     let mut reader = FrameReader::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {

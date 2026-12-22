@@ -23,7 +23,7 @@ use whinchat_sandbox::SandboxReport;
 /// The version of this protocol. The process says it first (`Event::Ready`); the interface ends a
 /// process that speaks another one. Bump it with every change of a type below (postcard is not
 /// self-describing).
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The most sessions (peer connections) one process holds: one per remote participant.
 pub const MAX_SESSIONS: usize = 32;
@@ -61,7 +61,13 @@ pub const MAX_VIDEO_FPS: u32 = 60;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(pub u32);
 
-/// Names a network socket the interface holds for a session. Chosen by the process.
+/// The first socket number the interface may choose itself (`Command::AddLocalCandidate`); the
+/// process numbers its own requests below it, so the two never collide.
+pub const EXTERNAL_SOCKET_BASE: u32 = 1 << 31;
+
+/// Names a network socket the interface holds for a session. Chosen by the process for the
+/// sockets it asks for (`Event::NetOpen`), by the interface from [`EXTERNAL_SOCKET_BASE`] up for
+/// the ones it opened on its own (a TURN allocation).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SocketId(pub u32);
 
@@ -256,6 +262,8 @@ pub enum MediaError {
     NetworkBlocked,
     /// The engine failed.
     Engine,
+    /// This build or engine cannot do what was asked (video, a screen track).
+    Unsupported,
 }
 
 /// What kind of transport a socket is.
@@ -355,6 +363,32 @@ pub enum Command {
     },
     /// Ends the process.
     Shutdown,
+    /// A local candidate the interface gathered itself, for example a relayed address that its
+    /// network pump got from a TURN server (the process has no socket and cannot). `socket` is the
+    /// interface's own socket number (from [`EXTERNAL_SOCKET_BASE`] up): the process sends the
+    /// datagrams whose source is this candidate's address as `Event::NetSend` on it, and treats
+    /// `Command::NetRecv` on it as received at this candidate's address. The candidate is signalled
+    /// to the peer with an `Event::LocalCandidate`, like every other one. A server-reflexive
+    /// candidate names the socket of its base. Refused when the session's policy forbids the kind
+    /// (only relayed candidates under `relay_only`).
+    AddLocalCandidate {
+        session: SessionId,
+        socket: SocketId,
+        candidate: String,
+    },
+    /// Starts ICE again after the network changed: the process asks for new sockets, gathers
+    /// again and answers with a new offer (`Event::Sdp`) for the other side to answer. Media
+    /// keeps its keys.
+    RestartIce {
+        session: SessionId,
+    },
+    /// The interface has no more candidates to add with `AddLocalCandidate` (its network pump
+    /// finished asking the STUN and TURN servers). The process answers with
+    /// `Event::EndOfLocalCandidates` once its own sockets are done too. Without this command a
+    /// session that has ICE servers never reports the end of its candidates.
+    LocalGatheringDone {
+        session: SessionId,
+    },
 }
 
 /// What the process sends to the interface.
@@ -497,6 +531,9 @@ impl Command {
             | Self::NetRecv { session, .. }
             | Self::NetClosed { session, .. }
             | Self::GetStats { session }
+            | Self::AddLocalCandidate { session, .. }
+            | Self::RestartIce { session }
+            | Self::LocalGatheringDone { session }
             | Self::Close { session } => Some(*session),
             Self::Shutdown => None,
         }
@@ -524,6 +561,17 @@ impl Command {
             Self::SetRemote { sdp, .. } if sdp.len() > MAX_SIGNAL_BYTES => Err(MediaError::BadSdp),
             Self::AddRemoteCandidate { candidate, .. } if candidate.len() > MAX_CANDIDATE_BYTES => {
                 Err(MediaError::BadCandidate)
+            }
+            Self::AddLocalCandidate {
+                socket, candidate, ..
+            } => {
+                if candidate.len() > MAX_CANDIDATE_BYTES {
+                    Err(MediaError::BadCandidate)
+                } else if socket.0 < EXTERNAL_SOCKET_BASE {
+                    Err(MediaError::BadCommand)
+                } else {
+                    Ok(())
+                }
             }
             Self::Frame { frame, .. } => frame.validate(),
             Self::NetRecv { data, .. } if data.len() > MAX_NET_BYTES => Err(MediaError::BadCommand),

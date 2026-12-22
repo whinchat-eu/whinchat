@@ -79,7 +79,7 @@ first log line is `SandboxReport::summary()`. The interface does not show it yet
 |---|---|---|---|---|
 | `corp`, `talk`, `telegram` (and `matrix`: they take the common host list; Telegram has not been traced with a real TDLib) | the account's own folders (below) | `/usr`, `/lib`, `/lib64`, `/etc/ssl`, `/etc/ca-certificates`, `/etc/pki`, `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`, `/etc/gai.conf`, `/etc/localtime`, `/etc/ld.so.cache`, `/etc/machine-id`, `/run/systemd/resolve`, `/proc/self`, `/sys/devices/system/cpu`, `/sys/fs/cgroup`, `/dev/urandom`, `/dev/random` | 443, 53, the port of the `server` option, the port of the stored server of a Talk profile, the ports of the proxy variables | 120-odd, common list plus `corp` extras |
 | `decoder` | none | none | none, no bind | 12 |
-| `media` (`whinchat-media`) | none | none | none, no bind, no socket call at all | decoder's 12 plus `ppoll`, `clock_gettime` (and `poll` on x86-64) |
+| `media` (`whinchat-media`) | none | none | none, no bind, no socket call at all | decoder's 12 plus `ppoll`, `clock_gettime`, `gettid` (and `poll` on x86-64) |
 
 The ports are ports, not hosts: Landlock cannot filter by host (see the next
 section). 53 is there for the resolver's TCP fallback. A new backend gets its

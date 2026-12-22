@@ -1,5 +1,6 @@
 //! The real `whinchat-media` program behind the client, and the same engine in-process: a call
 //! over the pipes, the sandbox it puts on itself, and hostile bytes on its input.
+#![cfg(feature = "webrtc")]
 
 use std::io::{Read, Write};
 use std::process::{Command as Proc, Stdio};
@@ -129,20 +130,201 @@ async fn call(client: &MediaClient, rx: &mut Receiver<Event>) {
     .await;
 }
 
+/// Power at 440 Hz as a share of the whole signal (Goertzel): 1.0 is a pure tone.
+fn tone_ratio(pcm: &[i16]) -> f64 {
+    let w = 2.0 * std::f64::consts::PI * 440.0 / 48_000.0;
+    let c = 2.0 * w.cos();
+    let (mut s1, mut s2, mut energy) = (0.0f64, 0.0f64, 0.0f64);
+    for &x in pcm {
+        let x = f64::from(x);
+        energy += x * x;
+        let s0 = x + c * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    if energy == 0.0 {
+        return 0.0;
+    }
+    2.0 * (s1 * s1 + s2 * s2 - c * s1 * s2) / (pcm.len() as f64 * energy)
+}
+
+/// Two real `whinchat-media` processes, each under its sandbox and with the real engine, call
+/// each other through a network that this test provides over the pipes (the interface's job in
+/// the program): the engines ask for sockets, the test answers, moves the datagrams and the
+/// signalling, and a 440 Hz tone goes both ways in real time.
 #[tokio::test]
-async fn a_call_runs_through_the_real_process() {
-    let (client, mut rx) = spawn_process(EXE, &env())
+async fn two_real_processes_call_each_other_and_a_tone_comes_through() {
+    use std::collections::BTreeMap;
+    use std::net::SocketAddr;
+    use whinchat_media::proto::{FrameData, MediaFrame, SocketId, Track};
+
+    let (a, mut ra) = spawn_process(EXE, &env())
         .await
         .expect("the process starts");
-    assert_eq!(client.sandbox.profile, "media");
-    if sandbox_possible() {
-        let r = &client.sandbox;
-        assert_eq!(r.seccomp, SeccompState::Kill);
-        assert!(r.fs_rules && r.net_rules && r.net_ports.is_empty() && r.hardened);
-        assert!(!r.developer_override);
+    let (b, mut rb) = spawn_process(EXE, &env())
+        .await
+        .expect("the process starts");
+    for c in [&a, &b] {
+        assert_eq!(c.sandbox.profile, "media");
+        if sandbox_possible() {
+            let r = &c.sandbox;
+            assert_eq!(r.seccomp, SeccompState::Kill);
+            assert!(r.fs_rules && r.net_rules && r.net_ports.is_empty() && r.hardened);
+            assert!(!r.developer_override);
+        }
     }
-    call(&client, &mut rx).await;
-    client.shutdown().await;
+    let clients = [a, b];
+    let cfg = SessionConfig {
+        kind: CallKind::Audio,
+        ice_servers: Vec::new(),
+        policy: MediaPolicy::default(),
+    };
+    for c in &clients {
+        c.send(Command::Open {
+            session: S,
+            config: cfg.clone(),
+        })
+        .await
+        .unwrap();
+    }
+    clients[0]
+        .send(Command::CreateOffer { session: S })
+        .await
+        .unwrap();
+
+    let ips = ["192.0.2.10", "198.51.100.20"];
+    let mut sockets: BTreeMap<SocketAddr, (usize, SocketId)> = BTreeMap::new();
+    let mut mine: [BTreeMap<SocketId, SocketAddr>; 2] = [BTreeMap::new(), BTreeMap::new()];
+    let mut got: [Vec<i16>; 2] = [Vec::new(), Vec::new()];
+    let mut pos = [0usize; 2];
+    let mut connected = [false; 2];
+    let mut tick = tokio::time::interval(Duration::from_millis(20));
+    let started = std::time::Instant::now();
+    loop {
+        assert!(
+            started.elapsed() < Duration::from_secs(40),
+            "no tone in time: {} / {} samples, connected {connected:?}",
+            got[0].len(),
+            got[1].len()
+        );
+        let (who, event) = tokio::select! {
+            Some(e) = ra.recv() => (0usize, e),
+            Some(e) = rb.recv() => (1usize, e),
+            _ = tick.tick() => {
+                for (i, c) in clients.iter().enumerate() {
+                    let pcm: Vec<u8> = (pos[i]..pos[i] + 960)
+                        .flat_map(|n| {
+                            let v = (f64::sin(2.0 * std::f64::consts::PI * 440.0 * n as f64 / 48_000.0)
+                                * 8000.0) as i16;
+                            v.to_le_bytes()
+                        })
+                        .collect();
+                    let pts_us = (pos[i] as u64) * 1_000_000 / 48_000;
+                    pos[i] += 960;
+                    let _ = c.try_send(Command::Frame {
+                        session: S,
+                        frame: MediaFrame { track: Track::Audio, pts_us, data: FrameData::Audio { pcm } },
+                    });
+                }
+                if got.iter().all(|g| g.len() > 48_000 * 4) {
+                    break;
+                }
+                continue;
+            }
+        };
+        let other = 1 - who;
+        match event {
+            Event::NetOpen { socket, .. } => {
+                let addr: SocketAddr = format!("{}:{}", ips[who], 40_000 + socket.0)
+                    .parse()
+                    .unwrap();
+                sockets.insert(addr, (who, socket));
+                mine[who].insert(socket, addr);
+                clients[who]
+                    .send(Command::NetOpened {
+                        session: S,
+                        socket,
+                        local: Some(addr),
+                    })
+                    .await
+                    .unwrap();
+                clients[who]
+                    .send(Command::LocalGatheringDone { session: S })
+                    .await
+                    .unwrap();
+            }
+            Event::NetSend {
+                socket, to, data, ..
+            } => {
+                let (Some(from), Some(to)) = (mine[who].get(&socket).copied(), to) else {
+                    continue;
+                };
+                if let Some(&(dest, dsock)) = sockets.get(&to) {
+                    let _ = clients[dest].try_send(Command::NetRecv {
+                        session: S,
+                        socket: dsock,
+                        from: Some(from),
+                        data,
+                    });
+                }
+            }
+            Event::Sdp { kind, sdp, .. } => {
+                clients[other]
+                    .send(Command::SetRemote {
+                        session: S,
+                        kind,
+                        sdp,
+                    })
+                    .await
+                    .unwrap();
+                if kind == SdpKind::Offer {
+                    clients[other]
+                        .send(Command::CreateAnswer { session: S })
+                        .await
+                        .unwrap();
+                }
+            }
+            Event::LocalCandidate { candidate, .. } => {
+                clients[other]
+                    .send(Command::AddRemoteCandidate {
+                        session: S,
+                        candidate,
+                    })
+                    .await
+                    .unwrap();
+            }
+            Event::EndOfLocalCandidates { .. } => {
+                clients[other]
+                    .send(Command::EndOfRemoteCandidates { session: S })
+                    .await
+                    .unwrap();
+            }
+            Event::State { state, .. } => {
+                connected[who] = state == MediaState::Connected;
+            }
+            Event::Security { security, .. } => assert_eq!(security, CallSecurity::TransportOnly),
+            Event::Frame { frame, .. } => {
+                if let FrameData::Audio { pcm } = frame.data {
+                    got[who].extend(
+                        pcm.as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|b| i16::from_le_bytes(*b)),
+                    );
+                }
+            }
+            Event::Error { error, .. } => panic!("process {who} reported {error:?}"),
+            _ => {}
+        }
+    }
+    for g in &got {
+        // Skip the start-up, measure what is left.
+        let ratio = tone_ratio(&g[48_000..]);
+        assert!(ratio > 0.85, "440 Hz carries {ratio}");
+    }
+    for c in clients {
+        c.shutdown().await;
+    }
 }
 
 #[tokio::test]

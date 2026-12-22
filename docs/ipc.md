@@ -511,7 +511,7 @@ The media process (`whinchat-media`) has a pipe of its own, between the interfac
 without files or network. It is not the backend wire: the frame is a `u32` big-endian length
 (1 ..= `MAX_FRAME_BYTES`, the largest 1080p I420 frame plus 64 KiB), then a postcard
 `Command` (to the process) or `Event` (from it); the process says `Ready { protocol, sandbox }`
-first (protocol 1). Every message has a `validate()` that checks shapes and limits, a
+first (protocol 2). Every message has a `validate()` that checks shapes and limits, a
 message with trailing bytes is refused, and the SDP and candidate strings of the peer are
 re-parsed and re-written by a validator before an engine sees them. The full list of messages
 and the reasoning are in `docs/calls-architecture.md`; the fuzz targets are `media_ipc` and

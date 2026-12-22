@@ -49,7 +49,7 @@ whinchat-translate = { path = "../whinchat-translate" }
 # The class of a host's sandbox report (core/process.rs).
 whinchat-sandbox = { path = "../whinchat-sandbox" }
 # Calls: the client of the sandboxed media process (and its synthetic engine for --demo and tests).
-whinchat-media = { path = "../whinchat-media" }
+whinchat-media = { path = "../whinchat-media", default-features = false, features = ["client"] }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }

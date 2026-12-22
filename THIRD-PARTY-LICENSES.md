@@ -188,9 +188,37 @@ the permissive alternative named here is the one used:
 - `html5ever` (MIT OR Apache-2.0) with `markup5ever` and its helpers: the HTML
   tokenizer for link previews, in the decoder process only
 - `rusty-opus` (BSD-3-Clause): the Opus codec (decoder and encoder) of voice messages, in the
-  decoder process only; a pure Rust implementation of RFC 6716, no dependencies. See
+  decoder process, and of call audio, in the media process; a pure Rust implementation of RFC 6716, no dependencies. See
   `docs/media.md` for why it was chosen and what to know about it.
 - `enumflags2` (MIT OR Apache-2.0): flag sets of `landlock`
+
+## Media process: WebRTC engine (Rust crates)
+
+`whinchat-media` (the sandboxed program that carries calls) uses these crates (the full list with
+licences is checked by `cargo deny check` against `deny.toml`). All are permissive and compatible
+with GPL-3.0-or-later; where a crate offers a choice, the permissive alternative named here is the
+one used. There is no C code in this tree; the C library `aws-lc-sys` that str0m's default crypto
+crate would bring is deliberately not used (see `docs/calls-architecture.md`).
+
+- `str0m` and `str0m-proto` (MIT OR Apache-2.0): the sans-IO WebRTC engine (ICE, DTLS-SRTP, RTP,
+  RTCP, SDP); `dimpl` (MIT OR Apache-2.0): its DTLS implementation; `sctp-proto` (MIT OR
+  Apache-2.0): data channel transport; `is`, `combine` (MIT), `crc` and `crc-catalog` (MIT OR
+  Apache-2.0), `ccm` and `nom` 8 (MIT): their helpers
+- the cryptography under them, from RustCrypto: `aes-gcm` 0.11, `ghash`, `polyval`, `ccm`, `p256`,
+  `p384`, `ecdsa`, `elliptic-curve`, `primeorder`, `primefield`, `ff`, `group`, `wnaf`, `rfc6979`,
+  `sec1`, `crypto-bigint` 0.7, `pem-rfc7468`, `x509-cert`, `der_derive`, `flagset` (Apache-2.0 OR
+  MIT; `flagset` Apache-2.0), plus `hmac`, `sha1`, `sha2`, `aes` and `ctr` as before
+- `rand` 0.9 and `rand_chacha` 0.9 (MIT OR Apache-2.0), `getrandom` 0.3 and 0.4 (MIT OR
+  Apache-2.0), `r-efi` (MIT OR Apache-2.0; the LGPL alternative is not used), `wasip2` and
+  `wit-bindgen` (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; WebAssembly targets only,
+  not built on Linux): helpers of the above
+- `rusty-opus` (BSD-3-Clause): the Opus codec of call audio, see above
+
+Taken over into the source tree: the glue between str0m and RustCrypto (SRTP AES-CM and AES-GCM
+ciphers, SHA-1 and SHA-256 hashes and the DTLS crypto interface) in
+`crates/whinchat-media/src/crypto/`, adapted from the crate `str0m-rust-crypto` of the str0m project
+(Copyright (c) the str0m authors; MIT OR Apache-2.0; the MIT alternative is the one used). The
+certificate generator in the same directory is our own.
 
 ## Plugin runtime (Rust crates, EXPERIMENTAL feature)
 
