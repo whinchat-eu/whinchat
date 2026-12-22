@@ -10,6 +10,8 @@ import eu.whinchat.app
 Rectangle {
     id: root
     property bool narrow: false
+    // A pane too small for all the buttons of the header: the rarer ones move into the "more" menu.
+    readonly property bool tight: width < Theme.px(560)
     property int pane: 0
     // The split view is on: the panes show which one is worked in, and the second can be closed.
     property bool split: false
@@ -315,6 +317,29 @@ Rectangle {
     onHasConversationChanged: if (hasConversation && !narrow && (!split || worked)) focusInput()
 
     TextEdit { id: clip; visible: false }
+    // The header buttons that do not fit a small pane.
+    Menu {
+        id: moreMenu
+        objectName: "headerMoreMenu"
+        MenuItem {
+            text: App.tr("later-header", App.revision)
+            onTriggered: root.replyLater(null)
+        }
+        MenuItem {
+            text: App.tr("gallery-button", App.revision)
+            onTriggered: root.openGallery()
+        }
+        MenuItem {
+            text: App.tr("bookmark-header", App.revision)
+            onTriggered: root.bookmark(null)
+        }
+        MenuItem {
+            visible: root.windowInfo === null
+            height: visible ? implicitHeight : 0
+            text: App.tr("window-open", App.revision)
+            onTriggered: root.windowRequested(root.accountId, root.convId)
+        }
+    }
     Menu {
         id: msgMenu
         property var bubble: null
@@ -603,7 +628,7 @@ Rectangle {
                     onClicked: Calls.start(root.accountId, root.convId, "video")
                 }
                 IconButton {
-                    visible: root.hasConversation
+                    visible: root.hasConversation && !root.tight
                     glyph: "clock"
                     tip: App.tr("later-header", App.revision)
                     iconColor: laterBar.marked ? Theme.accent : Theme.text
@@ -611,13 +636,13 @@ Rectangle {
                 }
                 IconButton {
                     objectName: "galleryButton"
-                    visible: root.hasConversation
+                    visible: root.hasConversation && !root.tight
                     glyph: "images"
                     tip: App.tr("gallery-button", App.revision)
                     onClicked: root.openGallery()
                 }
                 IconButton {
-                    visible: root.hasConversation
+                    visible: root.hasConversation && !root.tight
                     glyph: "bookmark-simple"
                     tip: App.tr("bookmark-header", App.revision)
                     onClicked: root.bookmark(null)
@@ -629,17 +654,33 @@ Rectangle {
                     tip: App.tr("members-button", App.revision)
                     onClicked: root.membersRequested(root.accountId, root.convId)
                 }
+                // The words of the level (long in German and French) show only when the title keeps room.
+                TextMetrics {
+                    id: levelWords
+                    text: App.tr("level-" + root.level, App.revision)
+                    font.bold: true
+                    font.pixelSize: Theme.fontSmall
+                }
                 SecurityIcon {
+                    objectName: "headerSecurity"
                     visible: root.hasConversation
                     level: root.level
-                    showLabel: !root.narrow
+                    showLabel: !root.narrow && root.width >= Theme.px(520) + levelWords.width
                     onClicked: root.securityRequested(root.accountId, root.convId, root.title)
                 }
                 IconButton {
-                    visible: root.hasConversation && root.windowInfo === null
+                    visible: root.hasConversation && root.windowInfo === null && !root.tight
                     glyph: "arrow-square-out"
                     tip: App.tr("window-open", App.revision)
                     onClicked: root.windowRequested(root.accountId, root.convId)
+                }
+                IconButton {
+                    id: moreButton
+                    objectName: "headerMore"
+                    visible: root.hasConversation && root.tight
+                    glyph: "dots-three"
+                    tip: App.tr("header-more", App.revision)
+                    onClicked: moreMenu.popup(moreButton, 0, moreButton.height)
                 }
                 IconButton {
                     visible: root.second
