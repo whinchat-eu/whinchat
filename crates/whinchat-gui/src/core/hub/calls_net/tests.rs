@@ -1387,14 +1387,15 @@ async fn the_send_budget_of_a_call_holds() {
     for s in [S, s2, other] {
         assert!(p.allow_peer(s, to));
     }
+    // The clock of the buckets stands still from here on (no `.await` follows), so a slow
+    // runner cannot refill them between two sends.
+    tokio::time::pause();
     // Packets: twice the budget at once.
     let tries = 2 * u64::from(MAX_PACKETS_PER_SECOND);
     for _ in 0..tries {
         p.net_send(S, SocketId(1), Some(to), vec![0; 100]).unwrap();
     }
-    let over = p.dropped(S).over_budget;
-    // (The bucket fills again while the loop runs: a little more than the budget passes.)
-    assert!(over >= tries / 4 && over <= tries / 2, "{over} of {tries}");
+    assert_eq!(p.dropped(S).over_budget, tries / 2);
     // The second session of the call finds the budget spent; another call does not.
     p.net_send(s2, SocketId(1), Some(to), vec![0; 100]).unwrap();
     assert_eq!(p.dropped(s2).over_budget, 1);
@@ -1403,13 +1404,13 @@ async fn the_send_budget_of_a_call_holds() {
     assert_eq!(p.dropped(other).over_budget, 0);
     // Bytes: large datagrams spend the byte budget before the packet budget.
     let big = super::MAX_NET_BYTES;
-    let fit = (MAX_BYTES_PER_SECOND as usize / big) as u64;
+    // (Less the 100 bytes `other` sent above.)
+    let fit = (MAX_BYTES_PER_SECOND as usize - 100) / big;
     for _ in 0..2 * fit {
         p.net_send(other, SocketId(1), Some(to), vec![0; big])
             .unwrap();
     }
-    let over = p.dropped(other).over_budget;
-    assert!(over >= fit / 2 && over <= fit, "{over} of {}", 2 * fit);
+    assert_eq!(p.dropped(other).over_budget, fit as u64);
 }
 
 /// The bucket refills with the time: half a second gives half the budget back.
