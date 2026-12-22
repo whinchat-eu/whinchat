@@ -660,7 +660,7 @@ impl Mls {
     /// Own key and the keys of the other sides, for the key manager.
     pub fn identities(&self) -> (Option<String>, Vec<(String, Value)>) {
         let g = self.lock();
-        let own = g.identity.as_ref().map(|i| fingerprint(&i.public()));
+        let own = g.identity.as_ref().map(|i| fingerprint(i.public()));
         let mut list: Vec<(String, Value)> = g
             .convs
             .iter()
@@ -672,7 +672,7 @@ impl Mls {
                     .rev()
                     .map(|h| {
                         json!({
-                            "fingerprint": B64.decode(&h.key).map(|b| fingerprint(&b)).unwrap_or_default(),
+                            "fingerprint": B64.decode(&h.key).map_or_else(|_| String::new(), |b| fingerprint(&b)),
                             "atMs": h.at_ms,
                             "level": trust_name(h.trust),
                         })
