@@ -123,6 +123,23 @@ Item {
             verify(!win.wizardItem.active)
             verify(App.firstStartDone)
         }
+        // The German words of the buttons are longer than the room of a small window: they wrap.
+        function test_every_button_stays_inside_a_small_window_in_german() {
+            const wide = win.width
+            win.width = 360
+            App.setLanguage("de")
+            win.wizardItem.open()
+            win.wizardItem.step = win.wizardItem.steps.indexOf("privacy")
+            wait(50)
+            for (const name of ["wizardBack", "wizardSkipStep", "wizardNext", "wizardSkipAll"]) {
+                const b = child(name)
+                verify(b && b.visible, name)
+                const right = b.mapToItem(win.contentItem, b.width, 0).x
+                const left = b.mapToItem(win.contentItem, 0, 0).x
+                verify(left >= 0 && right <= win.width, name + " is at " + left + " to " + right + " in " + win.width)
+            }
+            win.width = wide
+        }
         function test_enter_on_the_heading_goes_on() {
             activate()
             win.wizardItem.open()

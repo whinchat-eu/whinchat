@@ -360,11 +360,15 @@ Rectangle {
                 }
             }
 
-            RowLayout {
+            // The buttons: Back at the left, Skip and Next at the right; in a narrow window (or with
+            // long words) they wrap into a second line instead of leaving the window.
+            Flow {
+                id: nav
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.s3
                 spacing: Theme.s2
                 AppButton {
+                    id: backButton
                     objectName: "wizardBack"
                     visible: root.step > 0
                     kind: "ghost"
@@ -373,9 +377,13 @@ Rectangle {
                     onClicked: root.back()
                 }
                 Item {
-                    Layout.fillWidth: true
+                    // The room that is left pushes the other buttons to the right.
+                    height: 1
+                    width: Math.max(0, nav.width - 1 - (backButton.visible ? backButton.width + nav.spacing : 0)
+                        - (skipButton.visible ? skipButton.width + nav.spacing : 0) - nextButton.width - nav.spacing)
                 }
                 AppButton {
+                    id: skipButton
                     objectName: "wizardSkipStep"
                     visible: root.step > 0 && root.step < root.last
                     kind: "ghost"
@@ -383,6 +391,7 @@ Rectangle {
                     onClicked: root.next()
                 }
                 AppButton {
+                    id: nextButton
                     objectName: "wizardNext"
                     kind: "primary"
                     text: App.tr(root.step >= root.last ? "wizard-finish" : "wizard-next", App.revision)
