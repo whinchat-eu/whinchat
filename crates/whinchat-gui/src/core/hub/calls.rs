@@ -109,7 +109,9 @@ enum Work {
     Command(CallCommand),
     /// A call event of the backend of this account key.
     Backend(String, CallEvent),
-    Media(MediaEvent),
+    /// An event of the media process; a frame holds its slot of [`forward_media`] until the
+    /// actor has handled it.
+    Media(MediaEvent, Option<tokio::sync::OwnedSemaphorePermit>),
     /// The media process (of this start) or its pipe ended.
     MediaGone(u64),
     /// A timer: only valid while the call still has this epoch.
@@ -267,7 +269,7 @@ impl Inner {
     /// Test hook: an event as the media process would send it.
     #[cfg(test)]
     pub(super) fn calls_inject_media(&self, event: MediaEvent) {
-        self.calls.send(Work::Media(event));
+        self.calls.send(Work::Media(event, None));
     }
 
     /// Ends every call at once: the panic lock and the lock screen call this. The media process
@@ -415,7 +417,7 @@ impl Actor {
             }
             Work::Command(c) => self.command(inner, c).await,
             Work::Backend(key, event) => self.backend_event(inner, &key, event).await,
-            Work::Media(event) => self.media_event(inner, event).await,
+            Work::Media(event, _slot) => self.media_event(inner, event).await,
             Work::IceTimer { session, token } => self.ice_timer(inner, session, token).await,
             Work::MediaGone(generation) => {
                 if generation != self.media_gen {
@@ -1447,21 +1449,13 @@ impl Actor {
             MediaMode::Synthetic => Ok(client::spawn_synthetic().await),
             MediaMode::Process(exe) => client::spawn_process(exe.clone(), &[]).await,
         };
-        let Ok((client, mut events)) = started else {
+        let Ok((client, events)) = started else {
             tracing::warn!(target: "whinchat::calls", "the media process did not start");
             return None;
         };
-        let tx = self.tx.clone();
         self.media_gen += 1;
         let generation = self.media_gen;
-        tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
-                if tx.send(Work::Media(event)).is_err() {
-                    return;
-                }
-            }
-            let _ = tx.send(Work::MediaGone(generation));
-        });
+        tokio::spawn(forward_media(events, self.tx.clone(), generation));
         let client = Arc::new(client);
         self.media = Some(client.clone());
         if let Some(inner) = self.inner.upgrade() {
@@ -2082,10 +2076,104 @@ impl Inner {
     }
 }
 
+/// Frames of the media process that may wait in the actor's queue, pictures and sound apart.
+/// Only the newest picture is shown and older sound is stale; a stalled actor (a backend that
+/// takes seconds) or a process that floods must not fill the memory with them.
+const PICTURES_IN_FLIGHT: usize = 4;
+const SOUNDS_IN_FLIGHT: usize = 256;
+
+/// Hands the events of one start of the media process to the actor. The channel from the pipe
+/// is bounded, the actor's queue is not: frames beyond [`PICTURES_IN_FLIGHT`] and
+/// [`SOUNDS_IN_FLIGHT`] are dropped here. Other events always go on (none may be lost).
+async fn forward_media(
+    mut events: mpsc::Receiver<MediaEvent>,
+    tx: mpsc::UnboundedSender<Work>,
+    generation: u64,
+) {
+    let pictures = Arc::new(tokio::sync::Semaphore::new(PICTURES_IN_FLIGHT));
+    let sounds = Arc::new(tokio::sync::Semaphore::new(SOUNDS_IN_FLIGHT));
+    while let Some(event) = events.recv().await {
+        let slot = match &event {
+            MediaEvent::Frame { frame, .. } => {
+                let slots = match frame.data {
+                    FrameData::Video { .. } => &pictures,
+                    FrameData::Audio { .. } => &sounds,
+                };
+                let Ok(slot) = slots.clone().try_acquire_owned() else {
+                    continue;
+                };
+                Some(slot)
+            }
+            _ => None,
+        };
+        if tx.send(Work::Media(event, slot)).is_err() {
+            return;
+        }
+    }
+    let _ = tx.send(Work::MediaGone(generation));
+}
+
 #[derive(Clone, Copy)]
 enum EndReasonOrMissed {
     Missed,
     Ended(whinchat_protocol::EndReason),
+}
+
+#[cfg(test)]
+mod forward_tests {
+    use whinchat_media::proto::MediaFrame;
+
+    use super::*;
+
+    fn picture() -> MediaEvent {
+        MediaEvent::Frame {
+            session: SessionId(1),
+            frame: MediaFrame {
+                track: Track::Camera,
+                pts_us: 0,
+                data: FrameData::Video {
+                    width: 1920,
+                    height: 1080,
+                    i420: vec![0; 1920 * 1080 * 3 / 2],
+                },
+            },
+        }
+    }
+
+    /// A media process that floods pictures while the actor is busy: the actor's queue holds a
+    /// few, the rest is dropped, and the events that are not frames still go through.
+    #[tokio::test]
+    async fn a_flood_of_frames_does_not_fill_the_actor_queue() {
+        let (events, rx) = mpsc::channel(client::CHANNEL_DEPTH);
+        let (tx, mut work) = mpsc::unbounded_channel();
+        tokio::spawn(forward_media(rx, tx, 7));
+        for _ in 0..1000 {
+            let _ = events.try_send(picture());
+            tokio::task::yield_now().await;
+        }
+        assert!(work.len() <= PICTURES_IN_FLIGHT, "{} queued", work.len());
+        // The actor takes them: the slots come free, the next pictures pass.
+        while work.try_recv().is_ok() {}
+        events.send(picture()).await.unwrap();
+        events
+            .send(MediaEvent::Error {
+                session: None,
+                error: MediaError::Engine,
+            })
+            .await
+            .unwrap();
+        drop(events);
+        let mut got = Vec::new();
+        while let Some(w) = work.recv().await {
+            got.push(match w {
+                Work::Media(MediaEvent::Frame { .. }, Some(_)) => "frame",
+                Work::Media(MediaEvent::Error { .. }, None) => "error",
+                Work::MediaGone(7) => "gone",
+                _ => "other",
+            });
+        }
+        assert_eq!(got, ["frame", "error", "gone"]);
+    }
 }
 
 #[cfg(test)]
