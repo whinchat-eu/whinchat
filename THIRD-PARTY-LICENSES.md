@@ -144,6 +144,19 @@ The OpenPGP messages (`crates/whinchat-pgp`, experimental) use Sequoia PGP:
   `sha1collisiondetection` (MIT). `flate2` (MIT OR Apache-2.0) for compression. No
   Nettle, no OpenSSL.
 
+## MLS (Rust crates)
+
+The Whinchat-to-Whinchat encryption (`crates/whinchat-mls`, experimental, `docs/mls.md`) uses
+OpenMLS, https://github.com/openmls/openmls:
+
+- `openmls`, `openmls_rust_crypto`, `openmls_basic_credential`, `openmls_traits`,
+  `openmls_memory_storage`, `openmls_serialization_helpers` (MIT): the MLS implementation and its
+  pure-Rust crypto provider.
+- `hpke-rs`, `hpke-rs-crypto`, `hpke-rs-rust-crypto` (MPL-2.0), `tls_codec`, `tls_codec_derive`
+  (Apache-2.0 OR MIT), `libcrux-*`, `hax-lib*`, `core-models` (Apache-2.0), and RustCrypto crates
+  in older versions (`ed25519-dalek` 2, `x25519-dalek` 2, `curve25519-dalek` 4, `p256`, `k256`,
+  `aes-gcm`, `chacha20poly1305`, ... MIT OR Apache-2.0 or BSD-3-Clause). No C library.
+
 ## Message cache (Rust crates)
 
 The encrypted message cache uses these crates, all permissive licences (checked by

@@ -1,0 +1,26 @@
+[package]
+name = "whinchat-mls"
+description = "Whinchat-to-Whinchat encryption with MLS (RFC 9420): wire format and 1:1 sessions (experimental)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# OpenMLS with its pure-Rust (RustCrypto) provider: no C library. See docs/mls.md.
+openmls = { version = "0.9.2", default-features = false }
+openmls_rust_crypto = "0.6"
+openmls_basic_credential = "0.6"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zeroize = "1"
+
+[lints]
+workspace = true
+
+[features]
+# Out-of-turn renewals for the tests of other crates and the fuzz target.
+testing = []
