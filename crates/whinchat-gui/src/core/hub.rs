@@ -66,6 +66,7 @@ use super::{
 };
 
 mod cachewire;
+mod paging;
 mod rotatewire;
 mod searchwho;
 
@@ -236,6 +237,8 @@ struct Inner {
     convo: convo::Convo,
     /// Voice and video calls: the book of calls and the actor that moves them.
     calls: calls::CallsHub,
+    /// The pages of the conversation lists under way.
+    paging: Mutex<paging::Paging>,
 }
 
 /// Every path `delete_all` removes: the files of the paths, what the
@@ -712,12 +715,17 @@ impl Inner {
     /// Loads the account's conversations. They arrive in chunks; when there is
     /// no list yet, each chunk is shown as it arrives, else the list is replaced
     /// once it is whole (nothing flickers away and back).
-    async fn reload_conversations(&self, key: &str) {
+    async fn reload_conversations(self: &Arc<Self>, key: &str) {
         let (Some(instance), Some(account)) =
             (self.instance(key), self.read(|s| s.account_of(key)))
         else {
             return;
         };
+        match self.reload_first_page(key).await {
+            Some(Ok(())) => return self.reload_spaces(key).await,
+            Some(Err(e)) => return self.conversations_failed(key, &e).await,
+            None => {}
+        }
         let progressive = self.read(|s| s.conversation_count(key)) == 0;
         let mut chunks = instance.conversations_stream(&account, LIMIT);
         let mut all = Vec::new();
@@ -729,15 +737,7 @@ impl Inner {
                         self.update(|s| s.set_conversations(key, all.clone()));
                     }
                 }
-                Err(e) => {
-                    self.update(|s| s.account_failed(key, e.kind()));
-                    // Not reachable: the list of the last time, from the cache.
-                    if e.kind() != ErrorKind::InsecureConnection {
-                        let cached = self.cached_conversations(key).await;
-                        self.update(|s| s.set_cached_conversations(key, cached));
-                    }
-                    return;
-                }
+                Err(e) => return self.conversations_failed(key, &e).await,
             }
         }
         self.cache_conversations(key, &all);
@@ -745,6 +745,15 @@ impl Inner {
             self.update(|s| s.set_conversations(key, all));
         }
         self.reload_spaces(key).await;
+    }
+
+    async fn conversations_failed(&self, key: &str, e: &whinchat_protocol::Error) {
+        self.update(|s| s.account_failed(key, e.kind()));
+        // Not reachable: the list of the last time, from the cache.
+        if e.kind() != ErrorKind::InsecureConnection {
+            let cached = self.cached_conversations(key).await;
+            self.update(|s| s.set_cached_conversations(key, cached));
+        }
     }
 
     fn stop_events(&self, key: &str) {
@@ -2536,6 +2545,8 @@ impl Inner {
             Command::Sched(c) => self.sched_command(c),
             Command::Rules(c) => self.rules_command(c),
             Command::Ai(c) => self.ai_command(c),
+            Command::LoadMoreConversations => self.load_more_all(),
+            Command::SearchConversationsOnServer(q) => self.conv_search(&q, true),
             Command::LoadOlder {
                 account,
                 conversation,
@@ -2791,6 +2802,7 @@ impl Core {
             ),
             convo,
             calls: calls::CallsHub::new(config.calls, devices),
+            paging: Mutex::default(),
         });
         inner.calls_start_actor();
         let traffic = Arc::downgrade(&inner);

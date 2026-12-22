@@ -144,6 +144,8 @@ Item {
         case "replyLater": window.openReplyLater(); break
         case "mentions": window.openMentions(); break
         case "searchFilters": searchFilters(); break
+        case "conversationsEnd": window.sidebarItem.conversationList.scrollToEnd(); break
+        case "conversationSearch": conversationSearch(); break
         case "muteList": muteList(); break
         case "voiceCard": voiceCard(); break
         case "voiceRecord": voiceRecord(); break
@@ -222,6 +224,13 @@ Item {
         f.expanded = true
         f.range = "month"
         f.sender = "Demo"
+    }
+    // The title search with the services asked: the first word of the last loaded title.
+    function conversationSearch() {
+        const r = window.sidebarItem
+        const l = r.conversationList
+        r.searchField.text = l.titleAt(l.shown - 1).split(" ")[0]
+        later2.run(() => App.searchConversationsOnServer(r.searchField.text), 500)
     }
     function muteList() {
         for (const id of ["c3", "c5"])

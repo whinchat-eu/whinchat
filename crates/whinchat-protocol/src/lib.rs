@@ -16,6 +16,7 @@ pub mod keybackup;
 #[cfg(unix)]
 pub mod layout;
 pub mod model;
+pub mod paging;
 pub mod paths;
 pub mod privacy;
 pub mod richtext;
@@ -46,6 +47,7 @@ pub use model::{
     OutgoingMessage, Person, Poll, PollOption, Presence, Reaction, ReactionAction, ReplyRef,
     RichText, Sender, SignInMethod, SignInOutcome, SignInPrompt,
 };
+pub use paging::{ConversationPage, MAX_PAGE, PageSnapshot, page_of, search_titles};
 pub use privacy::{DataCategory, DataFlow, DataSheet, PrivacySettings, TrafficRecord};
 pub use security::{
     EndToEndInfo, ProtectionLevel, SecurityInfo, SecurityPolicy, TransportInfo, Verification,

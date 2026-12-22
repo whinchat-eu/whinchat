@@ -427,6 +427,13 @@ pub struct Capabilities {
     /// The strongest protection the backend can reach for a call; what a call really has is
     /// told per call. `CallSecurity::None` when it offers no calls.
     pub call_security: crate::calls::CallSecurity,
+    /// The conversation list comes in pages (`Backend::conversations_page`): the interface
+    /// loads the first page, the next ones when the person scrolls, and a few in the
+    /// background. Without it the list holds what `conversations` returns.
+    pub conversation_paging: bool,
+    /// `Backend::search_conversations` finds conversations by title among all of the account's
+    /// conversations, also those the interface has not loaded yet.
+    pub conversation_search: bool,
 }
 
 /// The text formatting a service can show. The composer offers only what is on; whatever

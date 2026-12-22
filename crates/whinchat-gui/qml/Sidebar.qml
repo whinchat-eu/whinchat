@@ -100,6 +100,7 @@ Rectangle {
             Layout.fillHeight: true
             onOpened: (accountId, convId, messageId) => root.messageRequested(accountId, convId, messageId)
             onContactRequested: (accountId, name) => root.contactRequested(accountId, name)
+            onConversationChosen: (accountId, convId) => root.chosen(accountId, convId)
         }
         ConversationList {
             id: list

@@ -351,6 +351,11 @@ pub enum Command {
     Ai(AiCommand),
     /// Starts the host process of an account again (after it failed).
     RestartProcess(String),
+    /// The conversation list was scrolled to its end: the next page of every account that has one.
+    LoadMoreConversations,
+    /// Asks the services of the accounts that can search titles for `query` (the loaded lists
+    /// answer with every `Search` already).
+    SearchConversationsOnServer(String),
     /// The upward scroll reached the top of the conversation: loads older messages.
     LoadOlder {
         account: String,
@@ -1126,6 +1131,11 @@ pub struct Snapshot {
     pub focused_pane: i32,
     /// `{"query", "building", "total", "hits": [...]}` of the global search, `""` for none.
     pub search_json: String,
+    /// Some account's conversation list goes on beyond what is loaded (`state/paging.rs`).
+    pub conversations_more: bool,
+    /// `{"query", "running", "server", "asked", "hits": [...]}` of the title search over all
+    /// conversations, `""` for none.
+    pub conv_search_json: String,
     /// `{"available", "building", "indexed", "accounts": [...]}` of the message cache.
     pub cache_json: String,
     /// The message the interface scrolls to once, `""` for none.

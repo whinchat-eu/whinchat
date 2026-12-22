@@ -68,6 +68,34 @@ Item {
             wait(50)
             compare(v.count, 0)
         }
+        // The rows for the keys are built when a key needs them: they follow the filter and new rows.
+        function test_keys_follow_the_filter_and_new_rows() {
+            App.setConversations(convs(40))
+            wait(50)
+            cl.filter = "conv 3"
+            wait(50)
+            verify(cl.pick(0))
+            compare(cl.lastConv, "c3")
+            verify(cl.pick(1))
+            compare(cl.lastConv, "c30")
+            const more = convs(40)
+            more.unshift(row(300, "a1"))
+            App.setConversations(more)
+            wait(50)
+            verify(cl.pick(0))
+            compare(cl.lastConv, "c300", "a new matching row counts")
+            cl.filter = ""
+            wait(50)
+            compare(cl.shownRows().length, 41, "every row is back")
+            const hot = convs(3)
+            hot[2].unread = 2
+            App.setConversations(hot)
+            wait(50)
+            verify(cl.nextUnread())
+            compare(cl.lastConv, "c2")
+            App.setConversations([])
+            wait(50)
+        }
         function test_choose_gives_account_and_conversation() {
             App.setConversations([row(1, "a2")])
             wait(50)

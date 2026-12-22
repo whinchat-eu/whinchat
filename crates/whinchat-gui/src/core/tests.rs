@@ -46,6 +46,7 @@ mod keys;
 mod media;
 mod messaging;
 mod notify;
+mod paging;
 mod perf;
 mod policy;
 mod privlock;
@@ -1477,6 +1478,32 @@ impl Backend for Fake {
                 return Err(Error::new(k, "x"));
             }
             Ok(self.convs.lock().unwrap().clone())
+        })
+    }
+    fn conversations_page<'a>(
+        &'a self,
+        _: &'a AccountId,
+        cursor: Option<&'a str>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::ConversationPage>> {
+        Box::pin(async move {
+            self.log(format!("page {} {limit}", cursor.unwrap_or("-")));
+            if let Some(k) = *self.convs_error.lock().unwrap() {
+                return Err(Error::new(k, "x"));
+            }
+            whinchat_protocol::page_of(self.convs.lock().unwrap().clone(), cursor, limit)
+        })
+    }
+    fn search_conversations<'a>(
+        &'a self,
+        _: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        Box::pin(async move {
+            self.log(format!("search_conversations {query}"));
+            let all = self.convs.lock().unwrap().clone();
+            Ok(whinchat_protocol::search_titles(all, query, limit))
         })
     }
     fn messages<'a>(

@@ -270,9 +270,7 @@ A soak of 2 h is a script and a manual run, not a CI job.
 
 ## Not done
 
-* The conversation list shows at most 50 conversations per account (`LIMIT` in
-  `reload_conversations`); there is no "load more". With 200 conversations per account only
-  the newest 50 are listed.
+* (Done in Etappe 6 of Paket 11, see below: the conversation list loads in pages.)
 * Scrolling up in a conversation asks the backend for the newest `have + 100` messages again
   at every step, because the backend call only offers "the newest N". The cost is quadratic in
   the history (10,000 messages is the limit). A "before this message" call in the backend
@@ -283,3 +281,39 @@ A soak of 2 h is a script and a manual run, not a CI job.
   on the dispatch thread.
 * `Cache::mentions` scans every message of the account (10 to 37 ms at 200,000 messages).
 * The scene graph cost of long lists is not measured (see the caveats).
+
+# Conversation list in pages (Paket 11, Etappe 6)
+
+The limit of 50 conversations per account is gone (`docs/conversations.md`). The same tools as
+above, one account with 1,000 and with 5,000 conversations (`WHINCHAT_DEMO_SCALE=1:1000:10`,
+`1:5000:10`), before (`c710a9b`) and after, back to back on the shared machine (load average 7
+to 15). `tools/perf-cache.sh core` now also measures the title search and scrolling the list to
+its end; the first page is still 50 rows, so the start does not change.
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| Core start until the first rows (1,000 / 5,000) | 27 / 42 ms | 20 / 43 ms |
+| GUI offscreen, first rows, median of 3 (1,000 / 5,000) | 178 / 197 ms | 189 / 183 ms |
+| GUI memory after 10 s, RSS (1,000 / 5,000) | 258 / 285 MB | 263 / 294 MB (the background fill has 250 rows instead of 50) |
+| GUI idle CPU in 10 s | 20 to 30 ms | 20 to 30 ms |
+| Rows the list can reach (one account) | 50 | all 5,000 |
+| One scroll step at the end of the list (one page of 50), p50 / p95 (5,000) | (none) | 3.1 / 5.5 ms; model refresh 1.1 / 2.0 ms |
+| Title search over the loaded list, p50 / p95 | (none) | 0.06 / 0.09 ms |
+| Title search asking the service (demo), p50 / p95 | (none) | 2.2 / 2.3 ms (mostly the test's 2 ms poll) |
+| Rows of the list model with all 5,000 loaded, p50 | 0.016 ms (50 rows) | 1.6 ms (5,000 rows) |
+| Switching a conversation with all 5,000 loaded, p50 | 2.1 ms (50 rows) | 4.7 ms (5,000 rows) |
+| Core RSS with all 5,000 loaded | 94 MB (50 rows) | 109 MB |
+
+What grows with the list is linear in the rows the person loaded: the list model, the unread
+total of the snapshot and of the account rows. With the default (the first page and four
+background pages, 250 rows per account) it stays below a millisecond. The offscreen numbers do
+not include the scene graph of a 5,000-row list (see the caveats).
+
+The list's QML filter (`ConversationList.refilter`) used to run over every row on each change
+of the model and read each row back to build the rows for the keys. With thousands of rows that
+blocked the UI thread: a QML bench (5,000 synthetic rows, five refilters per size) took 28.6 s
+in total, one refilter at 2,000 rows 28 ms, at 5,000 rows 20 to 296 ms depending on the load.
+Now a change of the model costs nothing while no filter is typed, and the rows for the keys
+are built when a key needs them (6 ms at 5,000 rows, then cached). The bench took 0.5 s;
+setting or clearing a filter at 5,000 rows stays at about 90 to 140 ms, as before.
+

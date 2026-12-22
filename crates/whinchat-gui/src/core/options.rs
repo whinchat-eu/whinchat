@@ -103,6 +103,8 @@ pub const VIEWS: &[&str] = &[
     "thread",
     "mentions",
     "searchFilters",
+    "conversationsEnd",
+    "conversationSearch",
     "muteList",
     "voiceCard",
     "voiceRecord",

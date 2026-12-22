@@ -31,6 +31,8 @@ pub const ID: &str = "teamserver";
 /// account (the server address is given to the factory, see the crate docs).
 pub struct TeamserverBackend {
     pub(crate) inner: Arc<Inner>,
+    /// The whole conversation list of the last first page, for the next pages.
+    pages: whinchat_protocol::PageSnapshot,
 }
 
 impl std::fmt::Debug for TeamserverBackend {
@@ -98,6 +100,7 @@ impl TeamserverBackend {
         lock(&inner.state).policy = policy;
         Ok(Self {
             inner: Arc::new(inner),
+            pages: whinchat_protocol::PageSnapshot::default(),
         })
     }
 
@@ -123,6 +126,8 @@ impl Backend for TeamserverBackend {
         let privacy = self.inner.privacy();
         let edit = privacy.feature_enabled(feature::EDIT);
         Capabilities {
+            conversation_paging: true,
+            conversation_search: true,
             attachments: true,
             max_attachment_bytes: crate::files::MAX_BYTES,
             reactions: privacy.feature_enabled(feature::REACTIONS),
@@ -228,6 +233,7 @@ impl Backend for TeamserverBackend {
     fn sign_out<'a>(&'a self, account: &'a AccountId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.inner.session_for(account).await?;
+            self.pages.clear();
             self.inner.sign_out().await
         })
     }
@@ -240,6 +246,41 @@ impl Backend for TeamserverBackend {
         Box::pin(async move {
             let s = self.inner.session_for(account).await?;
             self.inner.conversations(&s, limit).await
+        })
+    }
+
+    fn conversations_page<'a>(
+        &'a self,
+        account: &'a AccountId,
+        cursor: Option<&'a str>,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<whinchat_protocol::ConversationPage>> {
+        Box::pin(async move {
+            whinchat_protocol::paging::check_cursor(cursor)?;
+            let s = self.inner.session_for(account).await?;
+            // Mattermost lists the channels of the account in one answer (with a few requests
+            // for teams and read state): the next pages come from the kept list.
+            let all = if let Some(all) = self.pages.kept(account, cursor) {
+                all
+            } else {
+                let all = self.inner.conversations(&s, usize::MAX).await?;
+                self.pages.keep(account, &all);
+                all
+            };
+            whinchat_protocol::page_of(all, cursor, limit)
+        })
+    }
+
+    fn search_conversations<'a>(
+        &'a self,
+        account: &'a AccountId,
+        query: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Conversation>>> {
+        Box::pin(async move {
+            let s = self.inner.session_for(account).await?;
+            let all = self.inner.conversations(&s, usize::MAX).await?;
+            Ok(whinchat_protocol::search_titles(all, query, limit))
         })
     }
 
