@@ -156,6 +156,41 @@ pub mod fuzzing {
         crate::login::fuzz_bodies(body);
     }
 
+    /// The call signaling of Talk: the settings, the call list, the pull answer of the internal
+    /// signaling and the frames of the signaling server's WebSocket. What the decoders accept
+    /// must be bounded, and what they hand on must be sane.
+    pub fn talk_signaling(data: &[u8]) {
+        use whinchat_protocol::calls::{MAX_SIGNAL_BYTES, ice_servers_are_sane};
+        if let Ok(s) = crate::callwire::parse_settings(data) {
+            assert!(ice_servers_are_sane(&s.ice));
+            if let Some(server) = &s.server {
+                let _ = crate::hpbwire::websocket_url(server);
+            }
+        }
+        let _ = crate::callwire::parse_call_list(data);
+        let _ = crate::callwire::parse_joined_room(data);
+        if let Ok(items) = crate::callwire::parse_pull(data) {
+            for item in items {
+                if let crate::callwire::Pulled::Message(m) = item {
+                    let len = match &m.kind {
+                        crate::callwire::MsgKind::Offer(s)
+                        | crate::callwire::MsgKind::Answer(s)
+                        | crate::callwire::MsgKind::Candidate(s) => s.len(),
+                        _ => 0,
+                    };
+                    assert!(len <= MAX_SIGNAL_BYTES);
+                    assert!(crate::callwire::valid_session_id(&m.from));
+                }
+            }
+        }
+        if let Ok(text) = std::str::from_utf8(data)
+            && let Some(frame) = crate::hpbwire::parse(text)
+            && let crate::hpbwire::In::Message { from, data } = frame
+        {
+            let _ = crate::callwire::parse_message(&data, Some(&from));
+        }
+    }
+
     /// A server address as the person typed it, under both policies.
     pub fn server(input: &str) {
         for allow_unprotected in [false, true] {

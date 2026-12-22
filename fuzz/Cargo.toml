@@ -138,6 +138,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "talk_signaling"
+path = "fuzz_targets/talk_signaling.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "text_utils"
 path = "fuzz_targets/text_utils.rs"
 test = false

@@ -1,0 +1,1 @@
+{"type": "message", "message": {"sender": {"type": "session", "sessionid": "sig-bob"}, "data": {"from": "sig-bob", "to": "sig-me", "type": "offer", "roomType": "video", "sid": "sid1", "payload": {"type": "offer", "sdp": "v=0\r\n"}}}}

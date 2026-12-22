@@ -1,0 +1,1 @@
+{"type": "event", "event": {"target": "participants", "type": "update", "update": {"roomid": "room1234", "users": [{"sessionId": "nc-bob", "inCall": 7}]}}}

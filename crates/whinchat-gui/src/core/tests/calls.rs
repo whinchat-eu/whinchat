@@ -605,3 +605,232 @@ async fn mute_and_video_switches_are_kept_in_the_call() {
     .await;
     drop(f);
 }
+
+// ---- a call through a media server: one session of its own and one per participant ----
+
+fn signal_to(f: &Fake, id: &str, peer: &str, signal: CallSignal) {
+    call_event(
+        f,
+        CallEvent::Signal {
+            call: CallId(id.into()),
+            peer: peer.into(),
+            signal,
+        },
+    );
+}
+
+fn joined(f: &Fake, id: &str, peer: &str) {
+    call_event(
+        f,
+        CallEvent::PeerJoined {
+            call: CallId(id.into()),
+            peer: whinchat_protocol::CallPeer {
+                id: peer.into(),
+                name: peer.to_uppercase(),
+            },
+        },
+    );
+}
+
+fn sent_to(f: &Fake, peer: &str, answer: bool) -> bool {
+    f.signals_peers.lock().unwrap().iter().any(|(p, s)| {
+        p == peer
+            && if answer {
+                matches!(s, CallSignal::Answer(_))
+            } else {
+                matches!(s, CallSignal::Offer(_))
+            }
+    })
+}
+
+#[tokio::test]
+async fn a_call_through_a_media_server_has_a_session_per_participant() {
+    let (h, f) = up("calls-sfu", MediaMode::Synthetic, slow()).await;
+    start_call(&h, CallKind::Audio);
+    until_ok("the offer went out", || sent_to(&f, "", false)).await;
+    // The backend says the media goes through a server, and who is there.
+    call_event(
+        &f,
+        CallEvent::MediaServer {
+            call: CallId("out-1".into()),
+        },
+    );
+    call_event(
+        &f,
+        CallEvent::Remote {
+            call: CallId("out-1".into()),
+            event: RemoteEvent::Accepted,
+        },
+    );
+    joined(&f, "out-1", "bob");
+    joined(&f, "out-1", "carol");
+    // Each participant's offer comes from the server and is answered in the session of that
+    // participant, to that participant.
+    for who in ["bob", "carol"] {
+        signal_to(
+            &f,
+            "out-1",
+            who,
+            CallSignal::Offer(sample_sdp(SdpKind::Offer, false)),
+        );
+    }
+    until_ok("both answered", || {
+        sent_to(&f, "bob", true) && sent_to(&f, "carol", true)
+    })
+    .await;
+    // Candidates of a participant's session are for that participant.
+    until_ok("candidates of bob's session", || {
+        f.signals_peers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(p, s)| p == "bob" && matches!(s, CallSignal::Candidate(_)))
+    })
+    .await;
+    // The answer of the server to the call's own offer makes the call active; what a
+    // participant's session does is that participant's.
+    assert_eq!(state_of(&h), Some(CallState::Connecting));
+    signal_to(
+        &f,
+        "out-1",
+        "",
+        CallSignal::Answer(sample_sdp(SdpKind::Answer, false)),
+    );
+    signal_to(
+        &f,
+        "out-1",
+        "",
+        CallSignal::Candidate(SAMPLE_CANDIDATE.into()),
+    );
+    signal_to(&f, "out-1", "", CallSignal::EndOfCandidates);
+    until_ok("active", || state_of(&h) == Some(CallState::Active)).await;
+    let view = h.core.calls_view();
+    assert_eq!(view.calls[0].peers.len(), 2);
+    // A participant leaves: its session is closed and nothing more is sent for it.
+    call_event(
+        &f,
+        CallEvent::PeerLeft {
+            call: CallId("out-1".into()),
+            peer: "bob".into(),
+        },
+    );
+    until_ok("one participant left", || {
+        h.core.calls_view().calls[0].peers.len() == 1
+    })
+    .await;
+    let before = f.signals_peers.lock().unwrap().len();
+    signal_to(
+        &f,
+        "out-1",
+        "bob",
+        CallSignal::Offer(sample_sdp(SdpKind::Offer, false)),
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(f.signals_peers.lock().unwrap().len(), before);
+    assert_eq!(state_of(&h), Some(CallState::Active));
+    cmd(
+        &h,
+        CallCommand::Hangup {
+            account: KEY.into(),
+            call: "out-1".into(),
+        },
+    );
+    until_ok("ended", || h.core.calls_view().calls.is_empty()).await;
+    assert_eq!(log_outcomes(&h), vec![LogOutcome::Ended(EndReason::Hangup)]);
+}
+
+#[tokio::test]
+async fn an_answered_call_through_a_media_server_makes_its_own_offer() {
+    let (h, f) = up("calls-sfu-in", MediaMode::Synthetic, slow()).await;
+    call_event(&f, CallEvent::Incoming(incoming("in-1", CallKind::Audio)));
+    until_ok("ringing", || state_of(&h) == Some(CallState::Ringing)).await;
+    cmd(
+        &h,
+        CallCommand::Accept {
+            account: KEY.into(),
+            call: "in-1".into(),
+            kind: CallKind::Audio,
+        },
+    );
+    until_ok("connecting", || state_of(&h) == Some(CallState::Connecting)).await;
+    // An answered call waits for the caller's offer, unless the backend says it publishes.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!sent_to(&f, "", false));
+    call_event(
+        &f,
+        CallEvent::MediaServer {
+            call: CallId("in-1".into()),
+        },
+    );
+    until_ok("the call's own offer", || sent_to(&f, "", false)).await;
+    // Only one offer, however often the backend repeats itself.
+    call_event(
+        &f,
+        CallEvent::MediaServer {
+            call: CallId("in-1".into()),
+        },
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let offers = f
+        .signals_peers
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(p, s)| p.is_empty() && matches!(s, CallSignal::Offer(_)))
+        .count();
+    assert_eq!(offers, 1);
+    signal_to(
+        &f,
+        "in-1",
+        "",
+        CallSignal::Answer(sample_sdp(SdpKind::Answer, false)),
+    );
+    signal_to(&f, "in-1", "", CallSignal::EndOfCandidates);
+    until_ok("active", || state_of(&h) == Some(CallState::Active)).await;
+}
+
+#[tokio::test]
+async fn participants_beyond_the_session_limit_are_not_received() {
+    let (h, f) = up("calls-sfu-many", MediaMode::Synthetic, slow()).await;
+    start_call(&h, CallKind::Audio);
+    until_ok("the offer went out", || sent_to(&f, "", false)).await;
+    call_event(
+        &f,
+        CallEvent::MediaServer {
+            call: CallId("out-1".into()),
+        },
+    );
+    call_event(
+        &f,
+        CallEvent::Remote {
+            call: CallId("out-1".into()),
+            event: RemoteEvent::Accepted,
+        },
+    );
+    for i in 0..40 {
+        joined(&f, "out-1", &format!("p{i:02}"));
+    }
+    until_ok("all announced", || {
+        h.core.calls_view().calls[0].peers.len() == 40
+    })
+    .await;
+    for i in 0..40 {
+        signal_to(
+            &f,
+            "out-1",
+            &format!("p{i:02}"),
+            CallSignal::Offer(sample_sdp(SdpKind::Offer, false)),
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let answered = f
+        .signals_peers
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(p, s)| !p.is_empty() && matches!(s, CallSignal::Answer(_)))
+        .count();
+    // (The call's own session and 24 of the others; the rest stay in the list without media.)
+    assert!((1..=25).contains(&answered), "{answered}");
+    assert_eq!(state_of(&h), Some(CallState::Connecting));
+}

@@ -502,7 +502,11 @@ Calls add six requests, two responses and one event to the wire (appended at the
 enums, version 8 as above): `StartCall { account, conversation, kind }` is answered with
 `CallInfo`, `AcceptCall`, `DeclineCall`, `Hangup` and `SendCallSignal { account, call, peer,
 signal }` with `Ok` (an empty `peer` is the one other side of a 1:1 call), `CallIceServers` with
-`IceServers`. Everything the other side does arrives as `Event::Call(CallEvent)`. A backend
+`IceServers`. Everything the other side does arrives as `Event::Call(CallEvent)` (the last
+variant of `CallEvent`, `MediaServer { call }`, says that the call's media goes through a media
+server: one session for the call's own media, one more for every participant announced by
+`PeerJoined`; the `peer` of a `CallEvent::Signal` and of `SendCallSignal` names that
+participant's session, an empty one is the call's own). A backend
 that does not offer calls answers `Unsupported`. `Frame::check` bounds the strings of a call
 (identifiers and names 512 bytes, a signal 64 KiB, at most 8 ICE servers with 8 addresses each)
 and counts the lists inside for `MAX_NESTED_ITEMS`; `IceServer`'s `Debug` never prints a credential.

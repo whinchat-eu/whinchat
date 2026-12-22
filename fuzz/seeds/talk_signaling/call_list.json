@@ -1,0 +1,1 @@
+{"ocs": {"meta": {"status": "ok"}, "data": [{"actorType": "users", "actorId": "bob", "displayName": "Bob", "lastPing": 1, "sessionId": "example-session"}]}}

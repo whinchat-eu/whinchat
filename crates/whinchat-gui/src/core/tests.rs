@@ -923,6 +923,8 @@ struct Fake {
     /// and the error they fail with instead.
     call_seq: Mutex<u32>,
     signals_out: Mutex<Vec<whinchat_protocol::CallSignal>>,
+    /// The same signals with the participant they were sent for.
+    signals_peers: Mutex<Vec<(String, whinchat_protocol::CallSignal)>>,
     call_error: Mutex<Option<ErrorKind>>,
     caps: Mutex<Capabilities>,
     /// Plays a backend behind IPC: the capabilities it reports until `refresh_capabilities` is
@@ -1012,6 +1014,7 @@ impl Fake {
             sso_redirect: Mutex::new(None),
             call_seq: Mutex::new(0),
             signals_out: Mutex::new(Vec::new()),
+            signals_peers: Mutex::new(Vec::new()),
             call_error: Mutex::new(None),
             caps: Mutex::new(all_caps()),
             caps_snapshot: Mutex::new(None),
@@ -1919,6 +1922,10 @@ impl Backend for Fake {
         Box::pin(async move {
             self.log(format!("send_call_signal {call} peer={peer:?}"));
             self.signals_out.lock().unwrap().push(signal.clone());
+            self.signals_peers
+                .lock()
+                .unwrap()
+                .push((peer.to_string(), signal.clone()));
             Ok(())
         })
     }
