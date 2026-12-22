@@ -107,6 +107,12 @@ impl Inner {
         let Some(sender) = ev.get("sender").and_then(Value::as_str) else {
             return Vec::new();
         };
+        // With the switch "Calls" off nobody rings (a call that runs is not cut off by it).
+        if ev.get("type").and_then(Value::as_str) == Some("m.call.invite")
+            && !self.privacy().feature_enabled("calls")
+        {
+            return Vec::new();
+        }
         let (sender_joined, name) = match sender.parse::<OwnedUserId>() {
             Ok(uid) => match room.get_member_no_sync(&uid).await.ok().flatten() {
                 Some(m) => (
