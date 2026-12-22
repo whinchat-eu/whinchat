@@ -143,6 +143,62 @@ load_external_on_click = true
 }
 
 #[test]
+fn deny_hosts_holds_for_every_spelling_of_a_typed_server_address() {
+    let d = folder();
+    put(
+        d.path(),
+        "10-a.toml",
+        "policy_version = 1\n[network]\ndeny_hosts = [\"bad.example.com\", \"*.zone.example.com\", \"198.51.100.7\", \"xn--bcher-kva.example\"]\n",
+    );
+    let v = view(d.path());
+    for typed in [
+        "bad.example.com",
+        "BAD.Example.COM",
+        "bad.example.com.",
+        "bad.example.com:8443",
+        "https://bad.example.com",
+        "https://bad.example.com:8443/nextcloud/",
+        "http://user@bad.example.com",
+        "https://user:pw@bad.example.com/",
+        "  bad.example.com  ",
+        "bad%2eexample.com",
+        "bad\u{3002}example.com",
+        "a.zone.example.com",
+        "x.y.zone.example.com/path",
+        "198.51.100.7",
+        "https://198.51.100.7:8448",
+        // Another spelling of the same address.
+        "0xc6336407",
+        "3325256711",
+        "198.51.100.7.",
+        "b\u{fc}cher.example",
+    ] {
+        for backend in ["talk", "matrix", "teamserver"] {
+            assert_eq!(
+                v.check_server(backend, typed),
+                Err(Denied::Server),
+                "{backend}: {typed}"
+            );
+            assert_eq!(
+                v.check_account(backend, Some(typed), true),
+                Err(Denied::Server),
+                "{backend}: {typed}"
+            );
+        }
+    }
+    // What the list does not name stays possible: the suffix itself for `*.`, look-alikes.
+    for typed in [
+        "zone.example.com",
+        "xbad.example.com",
+        "bad.example.com.evil.example",
+        "good.example.com",
+        "198.51.100.8",
+    ] {
+        assert_eq!(v.check_server("talk", typed), Ok(()), "{typed}");
+    }
+}
+
+#[test]
 fn the_proxy_rules_merge_as_restrictions() {
     let d = folder();
     put(
