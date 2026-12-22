@@ -68,6 +68,7 @@ error-pgp-too-large = Not sent: the message is too long to encrypt (at most 128 
 error-pgp-token = Not sent: the GnuPG agent or the token did not sign. Check that it is plugged in and unlocked.
 error-pgp-failed = Not sent: the message could not be encrypted.
 error-pgp-files = Files are not encrypted by OpenPGP, so none is sent in this conversation. Switch OpenPGP off here to send it.
+error-pgp-poll = Polls are not encrypted by OpenPGP, so none is sent in this conversation. Switch OpenPGP off here to send it.
 
 # Pictures and voice messages: reasons the core gives (docs/media.md)
 viewer-error-off = files are not available for this account

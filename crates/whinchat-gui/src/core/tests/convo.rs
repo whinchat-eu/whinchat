@@ -821,3 +821,55 @@ async fn the_author_closes_a_poll_and_an_account_without_polls_gets_no_calls() {
         f.calls()
     );
 }
+
+#[tokio::test]
+async fn a_poll_is_not_sent_in_a_conversation_that_is_meant_to_be_encrypted() {
+    let factory = FakeFactory::new(&["p1"]);
+    *factory.setup.lock().unwrap() = Some(with_poll(false, false));
+    let h = start("convo-poll-pgp", &factory);
+    h.ready(&["p1"]).await;
+    let f = factory.fake("p1");
+    h.select("corp:p1", "c1");
+    until_ok("history", || h.core.message_rows().len() == 1).await;
+    let create = || {
+        convo(
+            &h,
+            ConvoCommand::PollCreate {
+                account: "corp:p1".into(),
+                conversation: "c1".into(),
+                question: "Tea?".into(),
+                options: vec!["Yes".into(), "No".into()],
+                multiple: false,
+            },
+        );
+    };
+    // Encryption is on for this conversation: the question and the answers would be plain text.
+    let pgp = h.core.pgp();
+    pgp.set_enabled(true);
+    pgp.set_conv(
+        &crate::core::state::conv_key("corp:p1", "c1"),
+        true,
+        &[],
+        None,
+    );
+    create();
+    until_ok("error", || !h.core.snapshot().error_text.is_empty()).await;
+    h.idle().await;
+    assert!(
+        !f.calls().iter().any(|c| c.starts_with("poll")),
+        "{:?}",
+        f.calls()
+    );
+    // Switched off for the conversation, the same poll goes out.
+    pgp.set_conv(
+        &crate::core::state::conv_key("corp:p1", "c1"),
+        false,
+        &[],
+        None,
+    );
+    create();
+    until_ok("created", || {
+        f.calls().contains(&"poll c1 Tea? Yes/No false".to_string())
+    })
+    .await;
+}

@@ -70,6 +70,7 @@ error-pgp-too-large = Non envoyé : le message est trop long pour être chiffré
 error-pgp-token = Non envoyé : l'agent GnuPG ou le jeton n'a pas signé. Vérifie qu'il est branché et déverrouillé.
 error-pgp-failed = Non envoyé : le message n'a pas pu être chiffré.
 error-pgp-files = Les fichiers ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactive OpenPGP ici pour l'envoyer.
+error-pgp-poll = Les sondages ne sont pas chiffrés par OpenPGP, aucun n'est donc envoyé dans cette conversation. Désactive OpenPGP ici pour l'envoyer.
 
 ## Machine translated: Images et messages vocaux : motifs du noyau (docs/media.md)
 viewer-error-off = les fichiers ne sont pas disponibles pour ce compte
