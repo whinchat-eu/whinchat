@@ -15,6 +15,7 @@ use super::*;
 use crate::core::CallCommand;
 use crate::core::calls::{CallsConfig, LogOutcome, MediaMode, Timeouts};
 
+mod hideip;
 mod restart;
 
 const KEY: &str = "corp:p1";

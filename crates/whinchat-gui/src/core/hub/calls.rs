@@ -1249,10 +1249,13 @@ impl Actor {
             self.note_route(session, *state);
         }
         match event {
+            // (The setting as it is now counts too: switched on during a call, a new address of
+            // this device, such as one an ICE restart gathers on another network, stays hidden.)
             MediaEvent::Sdp { .. } | MediaEvent::LocalCandidate { .. }
-                if lock(&inner.calls.book)
+                if (lock(&inner.calls.book)
                     .get(&key, &call)
                     .is_some_and(|r| r.hide_ip)
+                    || inner.calls_hide_ip())
                     && match &event {
                         MediaEvent::Sdp { sdp, .. } => names_a_local_address(sdp),
                         MediaEvent::LocalCandidate { candidate, .. } => {

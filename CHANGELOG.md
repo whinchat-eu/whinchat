@@ -543,6 +543,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   network.
 - Calls: whether the account's server is in a private network is no longer asked of the local
   resolver when the network settings route the server through a proxy (the proxy resolves it).
+- Calls: "Hide my IP address" switched on during a call also holds for that call: a new host or
+  reflexive candidate (for example after an ICE restart on another network) is not sent, and the
+  call ends as blocked for privacy.
 - Calls: the network pump sends datagrams of the media process only to the peers of its call (the
   candidates of the other side that the interface accepted, and addresses that sent an ICE check)
   and to the call's servers, within a send budget per call (4000 packets and 4 MiB per second);
