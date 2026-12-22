@@ -76,7 +76,7 @@ fn the_title_search_merges_what_the_services_found() {
     assert_eq!(j["hits"].as_array().unwrap().len(), 1);
     assert_eq!(j["hits"][0]["fromServer"], false);
     // An answer to another query is dropped.
-    s.conv_search_found(&k, "other", vec![conv("z", "Garden z", None)]);
+    s.conv_search_found(&k, "other", vec![conv("z", "Garden z", None)], true);
     assert_eq!(ids(&s, &k), ["a", "b"]);
     s.conv_search_found(
         &k,
@@ -85,6 +85,7 @@ fn the_title_search_merges_what_the_services_found() {
             conv("a", "Garden club", Some(5)),
             conv("g", "Garden old", Some(1)),
         ],
+        false,
     );
     assert_eq!(ids(&s, &k), ["a", "b", "g"], "the find joins the list");
     let j: serde_json::Value = serde_json::from_str(&s.conv_search_json()).unwrap();
@@ -99,6 +100,10 @@ fn the_title_search_merges_what_the_services_found() {
         got,
         [("g", true), ("a", false)],
         "only the new find is from the server"
+    );
+    assert_eq!(
+        j["narrow"], false,
+        "an answer to another query does not count"
     );
     s.begin_conv_search("", &[]);
     assert_eq!(s.conv_search_json(), "");
@@ -237,6 +242,14 @@ async fn the_server_search_finds_what_is_not_loaded_and_only_on_demand() {
             .count(),
         1
     );
+    assert_eq!(j["narrow"], false);
+    // A query that the service has more hits for than it gives: the person is told to type more.
+    h.send(Command::SearchConversationsOnServer("room".into()));
+    h.until("narrow", |s| {
+        serde_json::from_str::<serde_json::Value>(&s.conv_search_json)
+            .is_ok_and(|j| j["running"] == false && j["narrow"] == true)
+    })
+    .await;
     // Too short a query asks nobody; clearing ends it; the lock blanks it.
     h.send(Command::SearchConversationsOnServer("ro".into()));
     h.until("cleared", |s| s.conv_search_json.is_empty()).await;

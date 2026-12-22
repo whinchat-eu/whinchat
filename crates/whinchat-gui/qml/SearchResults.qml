@@ -26,6 +26,8 @@ Item {
     readonly property bool convAsked: convResult ? convResult.asked === true : false
     readonly property bool convRunning: convResult ? convResult.running === true : false
     readonly property bool convServer: convResult ? convResult.server === true : false
+    // A service had more hits than it gave: the person should type more of the name.
+    readonly property bool convNarrow: convResult ? convResult.narrow === true : false
     readonly property alias filters: filterBar
     readonly property alias hitView: view
 
@@ -205,6 +207,7 @@ Item {
             Txt {
                 visible: root.convAsked
                 text: root.convRunning ? App.tr("search-conversations-running", App.revision)
+                    : root.convNarrow ? App.tr("search-conversations-narrow", App.revision)
                     : root.convHits.some(h => h.fromServer) ? ""
                     : App.tr("search-conversations-none", App.revision)
                 color: Theme.sidebarMuted

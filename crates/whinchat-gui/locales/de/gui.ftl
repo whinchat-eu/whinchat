@@ -1010,6 +1010,7 @@ search-conversations-found = auf dem Server gefunden
 search-conversations-server = Alle Unterhaltungen auf den Servern durchsuchen
 search-conversations-running = Die Server werden gefragt …
 search-conversations-none = Die Server haben keine weiteren Unterhaltungen mit diesem Namen gefunden.
+search-conversations-narrow = Viele Unterhaltungen passen: tippe mehr vom Namen.
 search-filters = Filter
 search-filters-active = Filter ({ $n })
 search-filters-show = Suchfilter anzeigen

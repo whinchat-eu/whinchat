@@ -22,6 +22,9 @@ pub struct ConvSearch {
     asked: bool,
     /// Conversation keys the services found, in their order.
     found: Vec<String>,
+    /// A service gave as many hits as it was asked for: there may be more, the person should
+    /// type more of the name.
+    narrow: bool,
 }
 
 impl State {
@@ -111,6 +114,7 @@ impl State {
             pending: servers.iter().cloned().collect(),
             asked: !servers.is_empty(),
             found: Vec::new(),
+            narrow: false,
         };
     }
 
@@ -125,11 +129,18 @@ impl State {
 
     /// The answer of one account to the search for `query`; an answer to an older query is
     /// dropped. The conversations found join the account's list (so that they open like the
-    /// others), after what is loaded.
-    pub fn conv_search_found(&mut self, key: &str, query: &str, found: Vec<Conversation>) {
+    /// others), after what is loaded. `full`: the service gave as many as it was asked for.
+    pub fn conv_search_found(
+        &mut self,
+        key: &str,
+        query: &str,
+        found: Vec<Conversation>,
+        full: bool,
+    ) {
         if self.conv_search.query != query || !self.conv_search.pending.remove(key) {
             return;
         }
+        self.conv_search.narrow |= full;
         let Some(slot) = self.slot(key) else {
             return;
         };
@@ -160,7 +171,7 @@ impl State {
         }
     }
 
-    /// `{"query", "running", "server", "asked", "hits": [...]}`, `""` without a search. `hits`
+    /// `{"query", "running", "server", "asked", "narrow", "hits": [...]}`, `""` without a search. `hits`
     /// are those the services found that were not loaded (`fromServer: true`, first, so that
     /// they are in view) and then the loaded conversations whose title matches (at most 8).
     pub fn conv_search_json(&self) -> String {
@@ -200,6 +211,7 @@ impl State {
             "running": !self.conv_search.pending.is_empty(),
             "server": !self.conv_search_accounts().is_empty(),
             "asked": self.conv_search.asked,
+            "narrow": self.conv_search.narrow,
             "hits": hits,
         })
         .to_string()

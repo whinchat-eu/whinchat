@@ -118,5 +118,15 @@ Item {
                 return t !== null && t.visible
             }, 2000)
         }
+        function test_with_more_hits_than_given_the_person_types_more() {
+            results.visible = true
+            results.query = "room"
+            App.convSearchJson = JSON.stringify({ query: "room", running: false, server: true, asked: true,
+                                                  narrow: true, hits: [] })
+            tryVerify(() => {
+                const t = find(results, c => c.text === "Many conversations match: type more of the name.")
+                return t !== null && t.visible
+            }, 2000)
+        }
     }
 }

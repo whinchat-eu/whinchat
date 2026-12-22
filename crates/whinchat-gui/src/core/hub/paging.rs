@@ -158,7 +158,7 @@ impl Inner {
             let (Some(instance), Some(account)) =
                 (self.instance(&key), self.read(|s| s.account_of(&key)))
             else {
-                self.update(|s| s.conv_search_found(&key, &q, Vec::new()));
+                self.update(|s| s.conv_search_found(&key, &q, Vec::new(), false));
                 continue;
             };
             let (inner, q) = (self.clone(), q.clone());
@@ -170,7 +170,8 @@ impl Inner {
                         tracing::debug!("the conversation search failed: {:?}", e.kind());
                         Vec::new()
                     });
-                inner.update(|s| s.conv_search_found(&key, &q, found));
+                let full = found.len() >= SEARCH_HITS;
+                inner.update(|s| s.conv_search_found(&key, &q, found, full));
             });
         }
     }

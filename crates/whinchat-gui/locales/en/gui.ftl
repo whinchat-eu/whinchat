@@ -1010,6 +1010,7 @@ search-conversations-found = found on the server
 search-conversations-server = Search all conversations on the servers
 search-conversations-running = Asking the servers …
 search-conversations-none = The servers found no other conversations with this name.
+search-conversations-narrow = Many conversations match: type more of the name.
 search-filters = Filters
 search-filters-active = Filters ({ $n })
 search-filters-show = Show the search filters

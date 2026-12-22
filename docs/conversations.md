@@ -25,7 +25,8 @@ every word, above the message hits. Where an account's backend has
 queries of at most 200 characters); what it finds joins the account's list, so it opens like any
 other conversation, and is marked "found on the server" at the top of the hits (what was loaded
 already stays a plain hit). "The servers found no other conversations with this name." says
-when there was nothing new. Clearing the field and the panic lock end the search.
+when there was nothing new; when a service gives as many hits as asked for, the person is told
+to type more of the name instead. Clearing the field and the panic lock end the search.
 
 How each backend pages and searches:
 
