@@ -601,12 +601,51 @@ fn main() {
         engine.load(&QUrl::from("qrc:/qt/qml/eu/whinchat/app/qml/Main.qml"));
         core::perfmark::mark("qml-loaded", 0);
     }
-    if let Some(app) = app.as_mut() {
-        let code = app.exec();
-        core.shutdown();
-        recorder.clean_shutdown();
-        std::process::exit(code);
+    let Some(code) = app.as_mut().map(|app| app.exec()) else {
+        return;
+    };
+    core.shutdown();
+    // `exit` runs Qt's global destructors: Qt's own threads must be gone by then. The engine
+    // owns the image loader thread (a quit while a picture loaded crashed in it), the
+    // application waits for Qt's thread pool.
+    drop(engine);
+    drop(app);
+    if cfg!(debug_assertions) {
+        qt_threads_left_at_exit();
     }
+    recorder.clean_shutdown();
+    std::process::exit(code);
+}
+
+/// The line a debug build writes when Qt's threads outlive the teardown.
+const QT_THREADS_AT_EXIT: &str = "WHINCHAT-QT-THREADS-AT-EXIT ";
+
+/// Debug builds: says which of Qt's threads still run when the program exits (a test looks for it).
+fn qt_threads_left_at_exit() {
+    const QT_THREADS: [&str; 4] = [
+        "QQuickPixmapRea",
+        "QQmlThread",
+        "Thread (pooled)",
+        "QSGRenderThread",
+    ];
+    let left = || -> Vec<String> {
+        std::fs::read_dir("/proc/self/task")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok())
+            .map(|name| name.trim_end().to_string())
+            .filter(|name| QT_THREADS.contains(&name.as_str()))
+            .collect()
+    };
+    // A joined thread can stay listed for a moment while it leaves (after Qt's own code ended).
+    for _ in 0..20 {
+        if left().is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    eprintln!("{QT_THREADS_AT_EXIT}{:?}", left());
 }
 
 #[cfg(test)]

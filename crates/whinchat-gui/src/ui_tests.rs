@@ -152,6 +152,10 @@ fn report(args: &[&str]) -> Option<Value> {
         }
     }
     let text = reader.join().expect("the reader ends");
+    // Qt's threads outlived the teardown: `exit` can crash in them (see `main`).
+    if let Some(line) = text.lines().find(|l| l.contains(super::QT_THREADS_AT_EXIT)) {
+        panic!("{args:?}: {line}");
+    }
     if let Some(at) = text.find(MARKER) {
         let line = text[at + MARKER.len()..].lines().next().unwrap_or_default();
         return Some(serde_json::from_str(line).expect("the report is JSON"));
