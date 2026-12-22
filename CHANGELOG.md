@@ -401,6 +401,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calls, bug hunt: a blocked account (insecure connection, policy) no longer places, answers or
+  rings a call; "Delete all local data" ends running calls and wipes the call log and
+  `devices.json`; signing an account out forgets its call-log lines; Matrix honors the "Calls"
+  privacy switch (capabilities, start, incoming invite); quitting the program hangs up running
+  calls so the peer is told.
 - Calls, privacy review: under "Hide my IP address" the media process can no longer open a socket
   to a STUN server of the call, and an SDP or candidate that names a direct address is not
   forwarded (the call ends as blocked); the signaling WebSocket of Talk calls obeys
