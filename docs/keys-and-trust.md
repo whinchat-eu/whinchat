@@ -131,7 +131,7 @@ whinchat-key:1?fp=<40 or 64 hex digits>[&uid=<percent-encoded name and address>]
     (`whinchat-decoder`: no network, no files, Landlock and seccomp, `docs/sandbox.md`), which reads
     it with `rqrr` (pure Rust) and answers only the text of the first code: at most 512 bytes of
     UTF-8 without control characters, else nothing. A file is decoded under the bounds of every
-    picture (and made at most 1600 pixels a side). Frames and pictures are not kept.
+    picture (and made at most 1440 pixels a side). Frames and pictures are not kept.
   - **What is handed on:** only a code of this program (`whinchat-key:` here; the scan dialog
     also knows the `whinchat-mls:` safety-number code for later use). Any other code (a web address,
     say) is reported as "not a key code of Whinchat" and its content is dropped. The text then goes

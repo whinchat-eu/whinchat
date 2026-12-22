@@ -5,11 +5,12 @@
 //! text is at most `MAX_QR_TEXT_BYTES` of UTF-8 without control characters. Anything else is
 //! "no code", never a cut text.
 
-use whinchat_ipc::decoder::{MAX_QR_TEXT_BYTES, Refusal, qr_size_ok, qr_text_ok};
+use whinchat_ipc::decoder::{MAX_QR_PIXELS, MAX_QR_TEXT_BYTES, Refusal, qr_size_ok, qr_text_ok};
 
 /// A picture file is made this small before it is searched (a code on a screenshot or a photo
-/// still has modules of a few pixels).
-pub const FILE_SIDE: u32 = 1600;
+/// still has modules of a few pixels). A square of it fits the pixel bound of a frame.
+pub const FILE_SIDE: u32 = 1440;
+const _: () = assert!((FILE_SIDE as usize) * (FILE_SIDE as usize) <= MAX_QR_PIXELS);
 /// At most this many candidate codes of one picture are decoded (each costs time).
 pub const MAX_GRIDS: usize = 8;
 
@@ -90,6 +91,25 @@ mod tests {
         let sn = format!("whinchat-mls:1?sn={}", "0123456789".repeat(6));
         let (w, h, grey) = picture(&sn, 3);
         assert_eq!(scan_grey(w, h, &grey).unwrap(), Some(sn));
+    }
+
+    #[test]
+    fn a_large_square_photo_is_made_small_enough_to_be_read() {
+        // A square picture of a phone: made at most FILE_SIDE a side, it must still fit the
+        // pixel bound of a frame.
+        let text = "whinchat-key:1?fp=0123456789ABCDEF0123456789ABCDEF01234567";
+        let (w, h, grey) = picture(text, 50);
+        assert!(w > FILE_SIDE && h > FILE_SIDE, "{w}");
+        let mut png = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut png),
+            &grey,
+            w,
+            h,
+            image::ExtendedColorType::L8,
+        )
+        .unwrap();
+        assert_eq!(scan_file(&png).unwrap().as_deref(), Some(text));
     }
 
     #[test]

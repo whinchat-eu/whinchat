@@ -316,7 +316,7 @@ let shown = decoder.parse_preview(&html, &image, "https://example.com/page").awa
   the profile did not change (no new call, no Landlock ABI 9). Fuzz target `decoder_voice`.
 - QR codes (`docs/keys-and-trust.md`): `ScanQr` takes a grey picture (a camera frame of the scan
   dialog, at most 4096 a side and 1920 x 1080 pixels, the length exactly width x height) and
-  `ScanQrImage` a picture file (decoded under the bounds of `DecodeImage`, then at most 1600 a
+  `ScanQrImage` a picture file (decoded under the bounds of `DecodeImage`, then at most 1440 a
   side); both answer `Qr`, the text of the first code (at most 8 candidates are read) when it is
   at most 512 bytes of UTF-8 without control characters, else none. The reader is pure Rust
   (`rqrr`), so the profile did not change. Fuzz target `decoder_qr`; the handle checks the answer
