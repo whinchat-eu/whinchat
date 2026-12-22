@@ -2239,6 +2239,7 @@ call-net-direct-forbidden = The call was blocked: "Hide my IP address" is on, so
 calldev-error-none = No microphone, speaker or camera was found. Plug one in or choose another device in the settings.
 calldev-error-failed = The device did not start or stopped. Another program may be using it.
 calldev-error-locked = The program is locked. No microphone or camera is opened while it is locked.
+calldev-error-policy = The organisation's policy does not allow calls here. No microphone or camera is opened.
 ## Calls (docs/calls.md)
 
 settings-page-calls = Calls

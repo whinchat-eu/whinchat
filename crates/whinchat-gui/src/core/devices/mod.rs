@@ -92,6 +92,8 @@ pub enum DeviceError {
     Failed,
     /// The lock or the panic lock is on: nothing opens.
     Locked,
+    /// The organisation's policy forbids calls (or video): nothing opens, not even for a test.
+    Forbidden,
 }
 
 impl DeviceError {
@@ -102,6 +104,7 @@ impl DeviceError {
             Self::NoDevice => "calldev-error-none",
             Self::Failed => "calldev-error-failed",
             Self::Locked => "calldev-error-locked",
+            Self::Forbidden => "calldev-error-policy",
         }
     }
 }

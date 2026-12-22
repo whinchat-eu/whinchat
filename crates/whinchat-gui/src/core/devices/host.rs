@@ -135,6 +135,10 @@ struct State {
     prefs_path: Option<PathBuf>,
     locked: bool,
     hidden: bool,
+    /// The policy: calls at all, and video (camera and screen) in them. A device that a call or
+    /// a test of the settings page needs is not opened where the policy forbids the call.
+    calls_ok: bool,
+    video_ok: bool,
     calls: Vec<ActiveCall>,
     test: Option<Test>,
     test_max: Duration,
@@ -198,22 +202,22 @@ impl State {
     }
 
     fn want_mic(&self) -> bool {
-        self.in_call() || self.test.is_some_and(|t| t.mic)
+        self.calls_ok && (self.in_call() || self.test.is_some_and(|t| t.mic))
     }
 
     fn want_speaker(&self) -> bool {
-        self.in_call()
+        self.calls_ok && self.in_call()
     }
 
     fn want_camera(&self) -> bool {
-        if self.hidden && self.prefs.camera_off_when_hidden {
+        if !self.calls_ok || !self.video_ok || (self.hidden && self.prefs.camera_off_when_hidden) {
             return false;
         }
         self.calls.iter().any(|c| c.video) || self.test.is_some_and(|t| t.camera)
     }
 
     fn want_screen(&self) -> bool {
-        self.calls.iter().any(|c| c.screen)
+        self.calls_ok && self.video_ok && self.calls.iter().any(|c| c.screen)
     }
 
     fn open_now(&self) -> OpenDevices {
@@ -360,6 +364,8 @@ impl DeviceHost {
             prefs_path,
             locked: false,
             hidden: false,
+            calls_ok: true,
+            video_ok: true,
             calls: Vec::new(),
             test: None,
             test_max: TEST_MAX,
@@ -390,6 +396,19 @@ impl DeviceHost {
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::SeqCst)
+    }
+
+    /// The organisation's policy for calls: whether calls are allowed at all, and whether video
+    /// (camera and screen) is. Where it says no, no device opens for a call or a test, whatever
+    /// the interface asks. Set once when the hub starts.
+    pub fn set_policy(&self, calls: bool, video: bool) {
+        {
+            let mut st = lock(&self.st);
+            st.calls_ok = calls;
+            st.video_ok = video;
+            st.reconcile();
+        }
+        self.changed();
     }
 
     /// Whether the devices are real ones (only the program's `main` makes that so).
@@ -662,6 +681,9 @@ impl DeviceHost {
             st.hidden = hidden;
             if hidden {
                 st.ptt_held = false;
+                // A test of the settings page is for someone who looks at it: hidden to the
+                // tray or minimised, it ends (the microphone does not listen to nobody).
+                st.test = None;
             }
             st.reconcile()
         };
@@ -767,6 +789,9 @@ impl DeviceHost {
             if !mic && !camera {
                 return Ok(Vec::new());
             }
+            if (mic && !st.calls_ok) || (camera && !(st.calls_ok && st.video_ok)) {
+                return Err(DeviceError::Forbidden);
+            }
             st.test = Some(Test {
                 mic,
                 camera,
@@ -871,6 +896,61 @@ mod tests {
             screen: false,
             muted: false,
         }
+    }
+
+    #[test]
+    fn a_policy_that_forbids_calls_keeps_every_device_closed_even_for_a_test() {
+        let (h, _, p) = host();
+        h.set_policy(false, false);
+        assert_eq!(h.test_start(true, false).err(), Some(DeviceError::Forbidden));
+        assert_eq!(h.test_start(false, true).err(), Some(DeviceError::Forbidden));
+        assert_eq!(h.test_start(true, true).err(), Some(DeviceError::Forbidden));
+        assert!(!h.testing());
+        // Not even a call that was somehow reported as answered opens a thing.
+        let mut c = call("a", true);
+        c.screen = true;
+        assert!(h.sync_calls(&[c]).is_empty());
+        h.assert_closed();
+        assert!(!p.any_open());
+        assert_eq!(p.opened_total(Slot::Microphone), 0);
+        assert_eq!(p.opened_total(Slot::Camera), 0);
+    }
+
+    #[test]
+    fn a_policy_that_forbids_video_leaves_the_microphone_and_closes_the_camera() {
+        let (h, _, p) = host();
+        h.set_policy(true, false);
+        assert!(h.test_start(true, false).is_ok());
+        assert!(h.open_devices().microphone);
+        assert_eq!(h.test_start(true, true).err(), Some(DeviceError::Forbidden));
+        h.test_stop();
+        let mut c = call("a", true);
+        c.screen = true;
+        assert!(h.sync_calls(&[c]).is_empty());
+        let o = h.open_devices();
+        assert!(o.microphone && o.speaker && !o.camera && !o.screen, "{o:?}");
+        assert_eq!(p.opened_total(Slot::Camera), 0);
+        assert_eq!(p.opened_total(Slot::Screen), 0);
+    }
+
+    #[test]
+    fn hiding_the_window_ends_the_settings_test_and_closes_its_devices() {
+        let (h, _, p) = host();
+        assert!(h.test_start(true, true).unwrap().is_empty());
+        let o = h.open_devices();
+        assert!(o.microphone && o.camera, "{o:?}");
+        assert!(h.set_window_hidden(true).is_empty());
+        assert!(!h.testing());
+        h.assert_closed();
+        assert!(!p.any_open());
+        // Showing the window starts nothing again: a test needs a new click.
+        assert!(h.set_window_hidden(false).is_empty());
+        assert!(!h.testing());
+        h.assert_closed();
+        // A call is not a test: the microphone of an answered call goes on while hidden.
+        h.sync_calls(&[call("a", false)]);
+        assert!(h.set_window_hidden(true).is_empty());
+        assert!(h.open_devices().microphone);
     }
 
     #[test]

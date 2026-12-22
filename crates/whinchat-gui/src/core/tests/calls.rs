@@ -453,6 +453,41 @@ async fn a_policy_that_forbids_calls_blocks_starting_and_declines_incoming() {
     assert_eq!(h.core.calls_view().log.len(), 2);
 }
 
+/// The settings page can test the microphone and the camera; where the policy forbids calls (or
+/// video) the core refuses that too, whatever the interface asks (a hidden button is no gate).
+#[tokio::test]
+async fn a_policy_that_forbids_calls_or_video_keeps_the_settings_test_from_opening_a_device() {
+    use crate::core::devices::DeviceError;
+    let (h, _f) = policy_harness(
+        "calls-policy-test",
+        "policy_version = 1\ncalls = \"forbidden\"\n",
+    )
+    .await;
+    let devices = h.core.call_devices();
+    assert_eq!(
+        devices.test_start(true, false).err(),
+        Some(DeviceError::Forbidden)
+    );
+    assert_eq!(
+        devices.test_start(false, true).err(),
+        Some(DeviceError::Forbidden)
+    );
+    devices.assert_closed();
+    let (h, _f) = policy_harness(
+        "calls-policy-test-video",
+        "policy_version = 1\ncall_video = \"forbidden\"\n",
+    )
+    .await;
+    let devices = h.core.call_devices();
+    assert_eq!(
+        devices.test_start(false, true).err(),
+        Some(DeviceError::Forbidden)
+    );
+    assert!(devices.test_start(true, false).is_ok());
+    devices.test_stop();
+    devices.assert_closed();
+}
+
 #[tokio::test]
 async fn a_policy_that_forbids_video_still_allows_voice() {
     let (h, f) = policy_harness(

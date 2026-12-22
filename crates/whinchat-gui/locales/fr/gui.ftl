@@ -2240,6 +2240,7 @@ call-net-direct-forbidden = L’appel a été bloqué : « Masquer mon adresse I
 calldev-error-none = Aucun micro, haut-parleur ou caméra n’a été trouvé. Branche-en un ou choisis un autre appareil dans les réglages.
 calldev-error-failed = L’appareil ne démarre pas ou s’est arrêté. Un autre programme l’utilise peut-être.
 calldev-error-locked = Le programme est verrouillé. Aucun micro ni aucune caméra ne s’ouvre tant qu’il est verrouillé.
+calldev-error-policy = La politique de ton organisation n’autorise pas les appels ici. Aucun micro ni aucune caméra ne s’ouvre.
 ## Machine translated: Appels (docs/calls.md)
 
 settings-page-calls = Appels
