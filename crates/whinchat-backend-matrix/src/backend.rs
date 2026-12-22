@@ -163,10 +163,11 @@ impl Backend for MatrixBackend {
             // One-to-one calls (`m.call.*`, VoIP version 1). The media is DTLS-SRTP between
             // the two programs: not end-to-end, even in an encrypted room (that protects only
             // the signalling). No group calls (MatrixRTC needs a LiveKit client), no screen
-            // sharing. No `call_reoffer`: `m.call.negotiate` is not built, a second offer on a
-            // running call is refused (`call::Calls::local_signal`).
+            // sharing. A new offer on a running call (an ICE restart) travels as
+            // `m.call.negotiate` (`call_reoffer`).
             // The person's switch "Calls" turns every call function off for the account.
             call_audio: self.calls_enabled(),
+            call_reoffer: self.calls_enabled(),
             call_video: self.calls_enabled() && crate::call::VIDEO,
             call_security: if self.calls_enabled() {
                 CallSecurity::TransportOnly
@@ -1057,7 +1058,7 @@ mod tests {
         assert!(!c.calendar && !c.calls);
         // One-to-one calls with audio, transport protection only; nothing else.
         assert!(c.call_audio && !c.call_video && !c.call_screen_share && !c.call_group);
-        assert!(!c.call_reoffer, "m.call.negotiate is not built");
+        assert!(c.call_reoffer, "a new offer travels as m.call.negotiate");
         assert_eq!(c.call_security, CallSecurity::TransportOnly);
         // Marked unread is room account data, a mute is a push rule of the account.
         assert!(c.mark_unread && c.mute_chats);
@@ -1082,6 +1083,7 @@ mod tests {
             .insert(feature::CALLS.to_string());
         let c = b.capabilities();
         assert!(!c.call_audio && !c.call_video && !c.call_screen_share && !c.call_group);
+        assert!(!c.call_reoffer);
         assert_eq!(c.call_security, CallSecurity::None);
         let started = b
             .start_call(

@@ -100,13 +100,23 @@ and the unstable spelling and sent with the unstable one. Details and limits in
 ## Calls (one to one)
 
 A call between two people uses the Matrix VoIP events of version 1 (`m.call.invite`,
-`m.call.answer`, `m.call.candidates`, `m.call.hangup`, `m.call.reject`, `m.call.select_answer`).
-The backend carries the signalling only; the media runs in `whinchat-media`
-(`docs/calls-architecture.md`). Capabilities: `call_audio`, nothing else (`call_video`,
-`call_screen_share`, `call_group` and `call_reoffer` are off), `call_security` is `TransportOnly`.
-`m.call.negotiate` is not built: a second offer on a running call (an ICE restart after a long
-outage) is refused and an incoming `negotiate` is ignored, so a call that lost its route and does
-not get it back ends when its reconnect timer runs out.
+`m.call.answer`, `m.call.candidates`, `m.call.hangup`, `m.call.reject`, `m.call.select_answer`,
+`m.call.negotiate`). The backend carries the signalling only; the media runs in `whinchat-media`
+(`docs/calls-architecture.md`). Capabilities: `call_audio` and `call_reoffer` (`call_video`,
+`call_screen_share` and `call_group` are off), `call_security` is `TransportOnly`.
+
+**ICE restart** (`call_reoffer`): the specification names `m.call.negotiate` for "media pause,
+hold/resume, ICE restarts and voice/video call up/downgrading", sent by either party once the call
+is answered. A new offer of ours on a running call (after a long outage or a changed network) goes
+out as `m.call.negotiate` with `description: {type: "offer", sdp}` and a `lifetime` of 60 s; the
+peer's `negotiate` answer is handed to the engine, once. A `negotiate` offer of the peer is handed
+over as an offer, and our answer goes back as `negotiate` with `type: "answer"`. Taken only from the
+party in the call, only after the answer, only within its `lifetime` (missing or 0: ignored),
+with an SDP of at most the usual size; an answer nobody waits for, another type (`pranswer`) and
+more than 32 renegotiations of one call are ignored. Each renegotiation gives the peer's candidates
+a new budget of 128. In this program only the caller restarts (`docs/calls-architecture.md`), so
+there is no glare of two `negotiate` offers; a `negotiate` offer that another client sends to our
+caller's side is not answered (the hub takes offers only on the answering side).
 
 What the backend does:
 
@@ -162,8 +172,8 @@ off. What the backend does: a `call.member` event of somebody else in a room (al
 `InProgress`), and its end a hint `Ended`; nothing can be joined. A MatrixRTC call in a room of
 two is not answered either: only the hint shows.
 
-Not supported inside one-to-one calls: `m.call.negotiate` (hold, renegotiation: an event of that
-type is ignored), `m.call.replaces`, DTMF, and version 0 clients. Tested against transcripts
+Not supported inside one-to-one calls: hold and stream metadata (`sdp_stream_metadata`,
+`m.call.sdp_stream_metadata_changed`), `m.call.replaces`, DTMF, and version 0 clients. Tested against transcripts
 (`call.rs`), the fuzz target `matrix_call_events` and, with the Synapse test instance, in
 `tests/integration.rs` (an invitation, answer, candidates both ways, hangup and decline between two
 people; a glare; an encrypted room; a room of three refused). Synapse refuses a call invitation in

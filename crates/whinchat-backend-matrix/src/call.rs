@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! One-to-one calls (Matrix `VoIP` version 1: `m.call.invite`, `answer`, `candidates`, `hangup`,
-//! `reject`, `select_answer`), as a pure state machine over JSON events.
+//! `reject`, `select_answer`, and `negotiate` for a new offer on a running call, such as an ICE
+//! restart), as a pure state machine over JSON events.
 //!
 //! Nothing here touches the network or the SDK: [`Calls::on_event`] takes an event of a room
 //! exactly as the sync delivers it (already decrypted) and says what to emit
@@ -33,6 +34,11 @@ pub const VERSION: &str = "1";
 pub const INVITE_LIFETIME_MS: i64 = 60_000;
 /// The longest lifetime of somebody else's invitation that is believed.
 const MAX_LIFETIME_MS: i64 = 120_000;
+/// How long a renegotiation of ours (`m.call.negotiate`) is valid, in milliseconds.
+pub const NEGOTIATE_LIFETIME_MS: i64 = 60_000;
+/// The most renegotiations the peer may start or answer during one call (each gives the
+/// candidates a fresh budget, so this bounds them too).
+const MAX_NEGOTIATIONS: usize = 32;
 /// How long a call waits for its offer after `start_call` before it is forgotten.
 const OFFER_WAIT_MS: i64 = 30_000;
 /// The longest Matrix user id (the specification says 255 bytes).
@@ -132,6 +138,12 @@ struct Call {
     /// Remote candidates before the answer, with the party that sent them.
     early: Vec<(String, String)>,
     remote_taken: usize,
+    /// A renegotiation of ours waits for the peer's answer.
+    awaiting_answer: bool,
+    /// The peer renegotiated: our next answer goes out as `m.call.negotiate`.
+    owe_answer: bool,
+    /// Renegotiations taken from the peer.
+    negotiations: usize,
 }
 
 /// The calls of one account, and the `MatrixRTC` rooms that were reported.
@@ -210,6 +222,22 @@ fn reason_event(reason: Option<&str>) -> RemoteEvent {
 }
 
 impl Call {
+    /// The invitation was answered: from now on either side may renegotiate.
+    fn established(&self) -> bool {
+        matches!(self.phase, Phase::Connected | Phase::Answered)
+    }
+
+    fn negotiate(&self, id: &str, kind: &str, sdp: &str) -> Action {
+        self.send(
+            id,
+            "m.call.negotiate",
+            json!({
+                "lifetime": NEGOTIATE_LIFETIME_MS,
+                "description": {"type": kind, "sdp": sdp},
+            }),
+        )
+    }
+
     fn content(&self, id: &str, extra: Value) -> Value {
         let mut c = json!({"call_id": id, "party_id": self.party, "version": VERSION});
         if let (Some(m), Some(e)) = (c.as_object_mut(), extra.as_object()) {
@@ -322,6 +350,9 @@ impl Calls {
                 flush_armed: false,
                 early: Vec::new(),
                 remote_taken: 0,
+                awaiting_answer: false,
+                owe_answer: false,
+                negotiations: 0,
             },
         );
         Ok(CallInfo {
@@ -408,6 +439,21 @@ impl Calls {
                     json!({"answer": {"type": "answer", "sdp": sdp}}),
                 ));
                 actions.extend(call.flush(id));
+            }
+            // A new offer on a running call (an ICE restart) and the answer to the peer's.
+            CallSignal::Offer(sdp) if call.established() => {
+                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
+                    return Err(bad());
+                }
+                call.awaiting_answer = true;
+                actions.push(call.negotiate(id, "offer", sdp));
+            }
+            CallSignal::Answer(sdp) if call.owe_answer && call.established() => {
+                if sdp.is_empty() || sdp.len() > MAX_SDP_BYTES {
+                    return Err(bad());
+                }
+                call.owe_answer = false;
+                actions.push(call.negotiate(id, "answer", sdp));
             }
             CallSignal::Candidate(c) => {
                 if c.is_empty() || c.len() > MAX_CANDIDATE_BYTES || c.chars().any(char::is_control)
@@ -544,6 +590,7 @@ impl Calls {
         match kind {
             "answer" => out.extend(self.answer(content, id, party)),
             "candidates" => out.extend(self.candidates(content, id, party)),
+            "negotiate" => out.extend(self.negotiate(ev, content, id, party, f.now_ms)),
             "hangup" | "reject" => {
                 out.extend(self.ended(kind, text(content, "reason"), id, party));
             }
@@ -554,7 +601,7 @@ impl Calls {
                     out.push(remote(id, RemoteEvent::Hangup));
                 }
             }
-            // `negotiate` (hold, renegotiation) and the rest are not supported: ignored.
+            // The rest (`sdp_stream_metadata_changed`, ...) is not supported: ignored.
             _ => {}
         }
         out
@@ -653,6 +700,9 @@ impl Calls {
                 flush_armed: false,
                 early: Vec::new(),
                 remote_taken: 0,
+                awaiting_answer: false,
+                owe_answer: false,
+                negotiations: 0,
             },
         );
         // (An empty own party id means there are no random numbers: the call cannot be answered.)
@@ -716,6 +766,60 @@ impl Calls {
         }
         out.extend(call.flush(id));
         out
+    }
+
+    /// `m.call.negotiate`: a new offer of the peer on the running call (an ICE restart, for
+    /// instance), or its answer to ours. Only the party in the call, only once the invitation
+    /// was answered, only within its lifetime, and only an answer we wait for.
+    fn negotiate(
+        &mut self,
+        ev: &Value,
+        content: &Value,
+        id: &str,
+        party: &str,
+        now_ms: i64,
+    ) -> Vec<Action> {
+        let Some(call) = self.calls.get_mut(id) else {
+            return Vec::new();
+        };
+        if call.peer_party.as_deref() != Some(party)
+            || !call.established()
+            || call.negotiations >= MAX_NEGOTIATIONS
+        {
+            return Vec::new();
+        }
+        let lifetime = content
+            .get("lifetime")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .clamp(0, MAX_LIFETIME_MS);
+        if lifetime == 0 || age_ms(ev, now_ms) >= lifetime {
+            return Vec::new();
+        }
+        let Some(description) = content.get("description") else {
+            return Vec::new();
+        };
+        let Some(sdp) = text(description, "sdp")
+            .filter(|s| !s.is_empty() && s.len() <= MAX_SDP_BYTES)
+            .map(str::to_string)
+        else {
+            return Vec::new();
+        };
+        let new = match text(description, "type") {
+            Some("offer") => {
+                call.owe_answer = true;
+                CallSignal::Offer(sdp)
+            }
+            Some("answer") if call.awaiting_answer => {
+                call.awaiting_answer = false;
+                CallSignal::Answer(sdp)
+            }
+            _ => return Vec::new(),
+        };
+        call.negotiations += 1;
+        // The candidates of the new round get a budget of their own.
+        call.remote_taken = 0;
+        vec![signal(id, &call.peer_user, new)]
     }
 
     fn candidates(&mut self, content: &Value, id: &str, party: &str) -> Vec<Action> {
